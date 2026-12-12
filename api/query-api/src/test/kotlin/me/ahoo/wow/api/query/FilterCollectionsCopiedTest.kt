@@ -46,7 +46,7 @@ class FilterCollectionsCopiedTest {
             val fields = linkedSetOf<QueryField<*>>(QueryField("title"))
             SearchFilter("wow", fields) to { fields += QueryField("body") }
         },
-        listCase("having IN", 1.0, 2.0) { HavingExpression.In("total", it) },
+        listCase("having IN", 1.0, 2.0) { HavingExpression.In.of("total", it) },
         listCase<HavingExpression>("having AND", HavingExpression.IsNull("a"), HavingExpression.IsNull("b")) {
             HavingExpression.And(it)
         },

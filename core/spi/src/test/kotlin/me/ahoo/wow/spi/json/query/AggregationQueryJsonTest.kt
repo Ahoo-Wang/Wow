@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.exc.InvalidTypeIdException
+import java.math.BigDecimal
 
 /** The 17 JSON tests of 9.x `AggregationQueryTest`, read and written by [QueryProtocolJson.mapper]. */
 @Suppress("LargeClass")
@@ -354,6 +355,19 @@ class AggregationQueryJsonTest {
     }
 
     @Test
+    fun `a having operand reads and writes the number its text spells`() {
+        val json = """{"groupBy":[{"type":"terms","field":"status","alias":"status"}],""" +
+            """"metrics":[{"type":"count","alias":"paid"}],"having":{"type":"in","metric":"paid",""" +
+            """"values":[9007199254740993,0.30000000000000001]}}"""
+
+        val having = requireNotNull(read(json).having) as HavingExpression.In
+
+        having.values.assert().containsExactly(BigDecimal("9007199254740993"), BigDecimal("0.30000000000000001"))
+        mapper.writeValueAsString(read(json)).assert()
+            .endsWith(""""having":{"type":"in","metric":"paid","values":[9007199254740993,0.30000000000000001]}}""")
+    }
+
+    @Test
     fun `having should round trip and omit when absent`() {
         val json = """
             {
@@ -370,7 +384,7 @@ class AggregationQueryJsonTest {
         val having = requireNotNull(query.having) as HavingExpression.And
 
         having.operands.assert().containsExactly(
-            HavingExpression.Condition("paid", ComparisonOperator.GT, 10.0),
+            HavingExpression.Condition.of("paid", ComparisonOperator.GT, 10.0),
             HavingExpression.IsNull("paid", negated = true),
         )
         mapper.writeValueAsString(query).assert().contains(

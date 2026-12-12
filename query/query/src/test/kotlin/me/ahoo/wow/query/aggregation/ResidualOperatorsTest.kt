@@ -35,6 +35,7 @@ import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
 import java.time.Instant
 
 class ResidualOperatorsTest {
@@ -147,7 +148,7 @@ class ResidualOperatorsTest {
     fun `fill rows take part in HAVING like real rows`() {
         runTest {
             val fill = DateHistogramFill(day, listOf(AggregationMetric.Count("count")))
-            val having = HavingExpression.Condition("count", ComparisonOperator.GT, 0.0)
+            val having = HavingExpression.Condition.of("count", ComparisonOperator.GT, 0.0)
             fill.fill(flowOf(bucket(day1, 2), bucket(day4, 1)))
                 .filter { it.matchesHaving(having) }
                 .map { it["day"].longValue() }
@@ -163,12 +164,12 @@ class ResidualOperatorsTest {
     @Test
     fun `HAVING fails every comparison on a null metric`() {
         val row = json("""{"count":null}""")
-        row.matchesHaving(HavingExpression.Condition("count", ComparisonOperator.NE, 1.0)).assert().isFalse()
-        row.matchesHaving(HavingExpression.Between("count", 0.0, 2.0)).assert().isFalse()
-        row.matchesHaving(HavingExpression.In("count", listOf(1.0))).assert().isFalse()
+        row.matchesHaving(HavingExpression.Condition.of("count", ComparisonOperator.NE, 1.0)).assert().isFalse()
+        row.matchesHaving(HavingExpression.Between.of("count", 0.0, 2.0)).assert().isFalse()
+        row.matchesHaving(HavingExpression.In.of("count", listOf(1.0))).assert().isFalse()
         row.matchesHaving(HavingExpression.IsNull("count")).assert().isTrue()
         row.matchesHaving(HavingExpression.IsNull("count", negated = true)).assert().isFalse()
-        json("{}").matchesHaving(HavingExpression.Condition("count", ComparisonOperator.EQ, 1.0)).assert().isFalse()
+        json("{}").matchesHaving(HavingExpression.Condition.of("count", ComparisonOperator.EQ, 1.0)).assert().isFalse()
     }
 
     @Test
@@ -182,13 +183,13 @@ class ResidualOperatorsTest {
             ComparisonOperator.LT to 4.0,
             ComparisonOperator.LTE to 3.0,
         ).forEach { (operator, value) ->
-            row.matchesHaving(HavingExpression.Condition("count", operator, value)).assert().isTrue()
-            row.matchesHaving(HavingExpression.Condition("count", operator, value + 10)).assert()
+            row.matchesHaving(HavingExpression.Condition.of("count", operator, value)).assert().isTrue()
+            row.matchesHaving(HavingExpression.Condition.of("count", operator, value + 10)).assert()
                 .isEqualTo(operator in setOf(ComparisonOperator.NE, ComparisonOperator.LT, ComparisonOperator.LTE))
         }
-        row.matchesHaving(HavingExpression.Between("count", 3.0, 4.0)).assert().isTrue()
-        row.matchesHaving(HavingExpression.Between("count", 4.0, 5.0)).assert().isFalse()
-        row.matchesHaving(HavingExpression.In("count", listOf(1.0, 3.0))).assert().isTrue()
+        row.matchesHaving(HavingExpression.Between.of("count", 3.0, 4.0)).assert().isTrue()
+        row.matchesHaving(HavingExpression.Between.of("count", 4.0, 5.0)).assert().isFalse()
+        row.matchesHaving(HavingExpression.In.of("count", listOf(1.0, 3.0))).assert().isTrue()
         val matches = HavingExpression.IsNull("count", negated = true)
         val fails = HavingExpression.IsNull("count")
         row.matchesHaving(HavingExpression.And(listOf(matches, fails))).assert().isFalse()
@@ -199,20 +200,44 @@ class ResidualOperatorsTest {
     fun `HAVING ranges and lists an exact metric exactly and a double metric in doubles`() {
         // 2^53 + 1 and a third to 19 digits, exactly: neither is the double it rounds to (#7590).
         val exact = json("""{"sum":9007199254740993,"mean":0.3333333333333333333}""")
-        exact.matchesHaving(HavingExpression.Between("sum", 0.0, 9007199254740992.0)).assert().isFalse()
-        exact.matchesHaving(HavingExpression.In("sum", listOf(9007199254740992.0))).assert().isFalse()
-        exact.matchesHaving(HavingExpression.Between("mean", 0.0, 1.0 / 3)).assert().isFalse()
-        exact.matchesHaving(HavingExpression.In("mean", listOf(1.0 / 3))).assert().isFalse()
+        exact.matchesHaving(HavingExpression.Between.of("sum", 0.0, 9007199254740992.0)).assert().isFalse()
+        exact.matchesHaving(HavingExpression.In.of("sum", listOf(9007199254740992.0))).assert().isFalse()
+        exact.matchesHaving(HavingExpression.Between.of("mean", 0.0, 1.0 / 3)).assert().isFalse()
+        exact.matchesHaving(HavingExpression.In.of("mean", listOf(1.0 / 3))).assert().isFalse()
         // A double metric meets the operand's double: 0.1 + 0.2 is the double 0.30000000000000004.
         val double = WowJson.mapper.createObjectNode().put("total", 0.1 + 0.2)
-        double.matchesHaving(HavingExpression.In("total", listOf(0.30000000000000004))).assert().isTrue()
-        double.matchesHaving(HavingExpression.Between("total", 0.30000000000000004, 1.0)).assert().isTrue()
+        double.matchesHaving(HavingExpression.In.of("total", listOf(0.30000000000000004))).assert().isTrue()
+        double.matchesHaving(HavingExpression.Between.of("total", 0.30000000000000004, 1.0)).assert().isTrue()
         // A NaN metric has no order: only NE holds, as in doubles.
         val nan = WowJson.mapper.createObjectNode().put("total", Double.NaN)
         ComparisonOperator.entries.forEach { operator ->
-            nan.matchesHaving(HavingExpression.Condition("total", operator, 1.0)).assert()
+            nan.matchesHaving(HavingExpression.Condition.of("total", operator, 1.0)).assert()
                 .isEqualTo(operator == ComparisonOperator.NE)
         }
+    }
+
+    @Test
+    fun `HAVING meets an exact metric with the number the operand's text spells, a double metric with its double`() {
+        // 2^53 + 1 and 2^53, exactly (#9037).
+        val past = json("""{"sum":9007199254740993}""")
+        val below = json("""{"sum":9007199254740992}""")
+        val operand = BigDecimal("9007199254740993")
+        past.matchesHaving(HavingExpression.Condition.of("sum", ComparisonOperator.EQ, operand)).assert().isTrue()
+        past.matchesHaving(HavingExpression.Condition.of("sum", ComparisonOperator.GT, operand)).assert().isFalse()
+        below.matchesHaving(HavingExpression.Condition.of("sum", ComparisonOperator.EQ, operand)).assert().isFalse()
+        below.matchesHaving(HavingExpression.Condition.of("sum", ComparisonOperator.LT, operand)).assert().isTrue()
+        past.matchesHaving(HavingExpression.Between.of("sum", operand, operand)).assert().isTrue()
+        below.matchesHaving(HavingExpression.In.of("sum", listOf(operand))).assert().isFalse()
+        // A double metric meets the operand's double, whatever digits past it the text carries.
+        val double = WowJson.mapper.createObjectNode().put("total", 0.1 + 0.2)
+        double.matchesHaving(
+            HavingExpression.Condition.of("total", ComparisonOperator.EQ, BigDecimal("0.300000000000000044"))
+        )
+            .assert().isTrue()
+        // An operand past every store's digits is its double, 0, as it was compared before.
+        json("""{"sum":0}""").matchesHaving(
+            HavingExpression.Condition.of("sum", ComparisonOperator.GTE, BigDecimal("1E-20000")),
+        ).assert().isTrue()
     }
 
     @Test

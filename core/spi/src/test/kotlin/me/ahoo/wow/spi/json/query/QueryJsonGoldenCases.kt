@@ -297,11 +297,11 @@ internal object QueryJsonGoldenCases {
                 listOf(
                     HavingExpression.And(
                         listOf(
-                            HavingExpression.Condition("count", ComparisonOperator.GTE, 1.0),
-                            HavingExpression.Between("sum", 0.0, 10.5),
+                            HavingExpression.Condition.of("count", ComparisonOperator.GTE, 1.0),
+                            HavingExpression.Between.of("sum", 0.0, 10.5),
                         ),
                     ),
-                    HavingExpression.In("count", listOf(1.0, 2.0)),
+                    HavingExpression.In.of("count", listOf(1.0, 2.0)),
                     HavingExpression.IsNull("avg"),
                     HavingExpression.IsNull("p95", negated = true),
                 ),

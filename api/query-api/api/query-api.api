@@ -1152,16 +1152,18 @@ public final class me/ahoo/wow/api/query/HavingExpression$And$Companion {
 public final class me/ahoo/wow/api/query/HavingExpression$Between : me/ahoo/wow/api/query/HavingExpression {
 	public static final field Companion Lme/ahoo/wow/api/query/HavingExpression$Between$Companion;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getLower ()D
+	public final fun getLower ()Ljava/math/BigDecimal;
 	public final fun getMetric ()Ljava/lang/String;
-	public final fun getUpper ()D
+	public final fun getUpper ()Ljava/math/BigDecimal;
 	public fun hashCode ()I
 	public static final fun of (Ljava/lang/String;DD)Lme/ahoo/wow/api/query/HavingExpression$Between;
+	public static final fun of (Ljava/lang/String;Ljava/math/BigDecimal;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Between;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/api/query/HavingExpression$Between$Companion {
 	public final fun of (Ljava/lang/String;DD)Lme/ahoo/wow/api/query/HavingExpression$Between;
+	public final fun of (Ljava/lang/String;Ljava/math/BigDecimal;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Between;
 }
 
 public final class me/ahoo/wow/api/query/HavingExpression$Condition : me/ahoo/wow/api/query/HavingExpression {
@@ -1169,14 +1171,16 @@ public final class me/ahoo/wow/api/query/HavingExpression$Condition : me/ahoo/wo
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getMetric ()Ljava/lang/String;
 	public final fun getOperator ()Lme/ahoo/wow/api/query/ComparisonOperator;
-	public final fun getValue ()D
+	public final fun getValue ()Ljava/math/BigDecimal;
 	public fun hashCode ()I
 	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/ComparisonOperator;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/ComparisonOperator;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/api/query/HavingExpression$Condition$Companion {
 	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/ComparisonOperator;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/ComparisonOperator;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
 }
 
 public final class me/ahoo/wow/api/query/HavingExpression$In : me/ahoo/wow/api/query/HavingExpression {
@@ -1186,11 +1190,13 @@ public final class me/ahoo/wow/api/query/HavingExpression$In : me/ahoo/wow/api/q
 	public final fun getValues ()Ljava/util/List;
 	public fun hashCode ()I
 	public static final fun of (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/api/query/HavingExpression$In;
+	public static final fun ofDecimals (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/api/query/HavingExpression$In;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/api/query/HavingExpression$In$Companion {
 	public final fun of (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/api/query/HavingExpression$In;
+	public final fun ofDecimals (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/api/query/HavingExpression$In;
 }
 
 public final class me/ahoo/wow/api/query/HavingExpression$IsNull : me/ahoo/wow/api/query/HavingExpression {
@@ -2553,15 +2559,23 @@ public final class me/ahoo/wow/api/query/dsl/FilterDslKt {
 public final class me/ahoo/wow/api/query/dsl/HavingDsl {
 	public final fun and (Lme/ahoo/wow/api/query/HavingExpression;Lme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/HavingExpression;
 	public final fun between (Ljava/lang/String;DD)Lme/ahoo/wow/api/query/HavingExpression;
+	public final fun between (Ljava/lang/String;Ljava/math/BigDecimal;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression;
 	public final fun eq (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression;
+	public final fun eq (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression;
 	public final fun gt (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression;
+	public final fun gt (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression;
 	public final fun gte (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression;
+	public final fun gte (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression;
 	public final fun isIn (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/api/query/HavingExpression;
+	public final fun isInDecimals (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/api/query/HavingExpression;
 	public final fun isNotNull (Ljava/lang/String;)Lme/ahoo/wow/api/query/HavingExpression;
 	public final fun isNull (Ljava/lang/String;)Lme/ahoo/wow/api/query/HavingExpression;
 	public final fun lt (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression;
+	public final fun lt (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression;
 	public final fun lte (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression;
+	public final fun lte (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression;
 	public final fun ne (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression;
+	public final fun ne (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression;
 	public final fun or (Lme/ahoo/wow/api/query/HavingExpression;Lme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/HavingExpression;
 }
 

@@ -511,7 +511,7 @@ class PostgresSnapshotSqlCompilerTest {
                     ),
                 ),
             ),
-            having = HavingExpression.Condition("double", ComparisonOperator.GT, 1.0),
+            having = HavingExpression.Condition.of("double", ComparisonOperator.GT, 1.0),
             limit = 7,
         )
         val statement = aggregations.compile(QueryAdmission.Trusted.aggregate(query, schema), GroupWindow.First(7))

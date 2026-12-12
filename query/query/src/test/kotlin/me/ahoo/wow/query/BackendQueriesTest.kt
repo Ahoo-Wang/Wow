@@ -255,7 +255,7 @@ internal class BackendQueriesTest : BackendQueriesFixtures() {
         val query = AggregationQuery(
             groupBy = listOf(AggregationGroup.Terms(QueryField("name"), "name")),
             metrics = listOf(AggregationMetric.Count("count")),
-            having = HavingExpression.Condition("count", ComparisonOperator.GT, 1.0),
+            having = HavingExpression.Condition.of("count", ComparisonOperator.GT, 1.0),
         )
         assertThrows<QuerySchemaValidationException> { QueryAdmission.Trusted.aggregate(query, none) }
             .violation.assert().isEqualTo(QueryViolation.StorageUnsupported("HAVING"))

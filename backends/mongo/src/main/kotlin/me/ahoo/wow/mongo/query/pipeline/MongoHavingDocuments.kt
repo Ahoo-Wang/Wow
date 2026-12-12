@@ -15,7 +15,9 @@ package me.ahoo.wow.mongo.query.pipeline
 
 import com.mongodb.client.model.Filters
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.query.mongoOperator
+import me.ahoo.wow.query.backend.exactHavingOperand
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.bson.types.Decimal128
@@ -24,12 +26,12 @@ import java.math.BigDecimal
 /**
  * Compiles [HavingExpression] into the post-derivation `$match` filter over projected metric aliases. A metric is
  * compared as MongoDB computed it (#7590), as the core's residual HAVING compares it: a double against the operand as a
- * double, an integer or a Decimal128 exactly against the operand's shortest decimal text, so a sum of 2^53 + 1 is past
- * 2^53 and an exact average of 1/3 is not the double 0.3333333333333333. MongoDB compares numbers of different BSON
- * types by value, exactly. The BSON comparison total order still ranks `null` and `NaN` below every number, so every
- * numeric form conjoins `$ne: null` and `$ne: Decimal128.NaN` guards, and [HavingExpression.IsNull] treats `NaN` as
- * `null` too, matching [me.ahoo.wow.mongo.ExactBson] on the residual path. The first `$project` and every derived stage
- * carry ALL metric aliases forward, so the alias always exists.
+ * double, an integer or a Decimal128 exactly against the number the operand's text spells (#9037), so a sum of 2^53 + 1
+ * is past 2^53, equals `9007199254740993`, and an exact average of 1/3 is not the double 0.3333333333333333. MongoDB
+ * compares numbers of different BSON types by value, exactly. The BSON comparison total order still ranks `null` and
+ * `NaN` below every number, so every numeric form conjoins `$ne: null` and `$ne: Decimal128.NaN` guards, and
+ * [HavingExpression.IsNull] treats `NaN` as `null` too, matching [me.ahoo.wow.mongo.ExactBson] on the residual path.
+ * The first `$project` and every derived stage carry ALL metric aliases forward, so the alias always exists.
  */
 internal fun HavingExpression.toHavingDocument(): Bson = when (this) {
     is HavingExpression.And -> Filters.and(operands.map { it.toHavingDocument() })
@@ -58,9 +60,12 @@ internal fun HavingExpression.toHavingDocument(): Bson = when (this) {
 
 /**
  * The `$expr` of a numeric condition on [metric]: [condition] of the metric and an operand, in doubles where the metric
- * is a double, else with the operand as a Decimal128 of its shortest decimal text.
+ * is a double, else with the operand as a Decimal128 of the number its text spells.
  */
-private fun numericHavingMatch(metric: String, condition: (value: String, operand: (Double) -> Any) -> Document): Bson =
+private fun numericHavingMatch(
+    metric: String,
+    condition: (value: String, operand: (BigDecimal) -> Any) -> Document,
+): Bson =
     Document(
         "\$expr",
         Document(
@@ -73,7 +78,7 @@ private fun numericHavingMatch(metric: String, condition: (value: String, operan
                     "\$cond",
                     listOf(
                         Document("\$eq", listOf(Document("\$type", "\$$metric"), "double")),
-                        condition("\$$metric") { it },
+                        condition("\$$metric", BigDecimal::toDouble),
                         condition("\$$metric", ::exactOperand),
                     ),
                 ),
@@ -81,8 +86,18 @@ private fun numericHavingMatch(metric: String, condition: (value: String, operan
         ),
     )
 
-/** An operand compared with an exact metric: its shortest decimal text (admission keeps every operand finite). */
-private fun exactOperand(value: Double): Any = Decimal128(BigDecimal.valueOf(value))
+/**
+ * An operand compared with an exact metric: the number its text spells ([exactHavingOperand], #9037), or, where no
+ * Decimal128 holds it exactly (past 34 digits), its double's shortest decimal text, as it was compared before.
+ */
+private fun exactOperand(value: BigDecimal): Any {
+    val exact = value.exactHavingOperand()
+    return try {
+        ExactBson.decimal128(exact)
+    } catch (_: IllegalArgumentException) {
+        Decimal128(BigDecimal.valueOf(exact.toDouble()))
+    }
+}
 
 /** Null or a legacy NaN (BSON matches both double and Decimal128 NaN against [Decimal128.NaN]). */
 private val NULL_OR_NAN: List<Any?> = listOf(null, Decimal128.NaN)

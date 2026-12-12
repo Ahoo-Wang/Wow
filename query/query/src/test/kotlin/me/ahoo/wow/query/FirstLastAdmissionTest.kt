@@ -140,7 +140,7 @@ class FirstLastAdmissionTest {
             AggregationQuery(
                 groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
                 metrics = listOf(first),
-                having = HavingExpression.Condition("open", ComparisonOperator.GT, 1.0),
+                having = HavingExpression.Condition.of("open", ComparisonOperator.GT, 1.0),
             )
         }.message.assert().contains("cannot reference FIRST or LAST metric")
     }

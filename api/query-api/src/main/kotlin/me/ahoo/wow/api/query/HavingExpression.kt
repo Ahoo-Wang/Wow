@@ -15,6 +15,7 @@ package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import java.math.BigDecimal
 
 /**
  * A condition on an aggregation's groups, read after their metrics are computed.
@@ -23,10 +24,14 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  */
 @ExperimentalWowApi
 sealed interface HavingExpression {
+    /**
+     * [metric] [operator] [value]. The operand is the number its text spells: a metric its store computes exactly meets
+     * it exactly, so a sum of 2^53 + 1 equals `9007199254740993`; a metric computed in doubles meets its double.
+     */
     class Condition @InternalWowApi constructor(
         val metric: String,
         val operator: ComparisonOperator,
-        val value: Double
+        val value: BigDecimal
     ) : HavingExpression {
         override fun equals(other: kotlin.Any?): Boolean =
             this === other || other is Condition && valueFields() == other.valueFields()
@@ -35,7 +40,7 @@ sealed interface HavingExpression {
 
         override fun toString(): String = "Condition(metric=$metric, operator=$operator)"
 
-        private fun valueFields(): List<kotlin.Any?> = listOf(metric, operator, value)
+        private fun valueFields(): List<kotlin.Any?> = listOf(metric, operator, value.byValue())
 
         companion object {
             /** A [Condition] of the given values. */
@@ -43,12 +48,25 @@ sealed interface HavingExpression {
             fun of(
                 metric: String,
                 operator: ComparisonOperator,
-                value: Double,
+                value: BigDecimal,
             ): Condition = Condition(metric, operator, value)
+
+            /** A [Condition] whose operand is [value]'s shortest decimal text. */
+            @JvmStatic
+            fun of(
+                metric: String,
+                operator: ComparisonOperator,
+                value: Double,
+            ): Condition = Condition(metric, operator, value.operand { conditionNotFinite(metric) })
         }
     }
 
-    class Between @InternalWowApi constructor(val metric: String, val lower: Double, val upper: Double) : HavingExpression {
+    /** [lower] ≤ [metric] ≤ [upper], each bound the number its text spells, as [Condition]'s operand is. */
+    class Between @InternalWowApi constructor(
+        val metric: String,
+        val lower: BigDecimal,
+        val upper: BigDecimal
+    ) : HavingExpression {
         override fun equals(other: kotlin.Any?): Boolean =
             this === other || other is Between && valueFields() == other.valueFields()
 
@@ -56,21 +74,30 @@ sealed interface HavingExpression {
 
         override fun toString(): String = "Between(metric=$metric)"
 
-        private fun valueFields(): List<kotlin.Any?> = listOf(metric, lower, upper)
+        private fun valueFields(): List<kotlin.Any?> = listOf(metric, lower.byValue(), upper.byValue())
 
         companion object {
             /** A [Between] of the given values. */
             @JvmStatic
-            fun of(metric: String, lower: Double, upper: Double): Between = Between(metric, lower, upper)
+            fun of(metric: String, lower: BigDecimal, upper: BigDecimal): Between = Between(metric, lower, upper)
+
+            /** A [Between] whose bounds are [lower]'s and [upper]'s shortest decimal texts. */
+            @JvmStatic
+            fun of(metric: String, lower: Double, upper: Double): Between = Between(
+                metric,
+                lower.operand { betweenNotFinite(metric) },
+                upper.operand { betweenNotFinite(metric) },
+            )
         }
     }
 
+    /** [metric] equals one of [values], each the number its text spells, as [Condition]'s operand is. */
     class In @InternalWowApi constructor(
         val metric: String,
-        values: List<Double>,
+        values: List<BigDecimal>,
     ) : HavingExpression {
         /** Its values, copied: a collection its caller changes later changes neither this expression nor its hash. */
-        val values: List<Double> = values.copied()
+        val values: List<BigDecimal> = values.copied()
 
         override fun equals(other: kotlin.Any?): Boolean =
             this === other || other is In && valueFields() == other.valueFields()
@@ -79,12 +106,18 @@ sealed interface HavingExpression {
 
         override fun toString(): String = "In(metric=$metric, size=${values.size})"
 
-        private fun valueFields(): List<kotlin.Any?> = listOf(metric, values)
+        private fun valueFields(): List<kotlin.Any?> = listOf(metric, values.map { it.byValue() })
 
         companion object {
             /** A [In] of the given values. */
             @JvmStatic
-            fun of(metric: String, values: List<Double>): In = In(metric, values)
+            @JvmName("ofDecimals")
+            fun of(metric: String, values: List<BigDecimal>): In = In(metric, values)
+
+            /** A [In] whose values are the shortest decimal texts of [values]. */
+            @JvmStatic
+            fun of(metric: String, values: List<Double>): In =
+                In(metric, values.map { value -> value.operand { inNotFinite(metric) } })
         }
     }
 
@@ -150,3 +183,18 @@ sealed interface HavingExpression {
         }
     }
 }
+
+/** [this] with no trailing zeros: `2.5` and `2.50` are one operand, equal and of one hash. */
+private fun BigDecimal.byValue(): BigDecimal = stripTrailingZeros()
+
+/** A double operand's shortest decimal text; a NaN or an infinity, which no store orders, is refused with [message]. */
+private inline fun Double.operand(message: () -> String): BigDecimal {
+    require(isFinite(), message)
+    return BigDecimal.valueOf(this)
+}
+
+internal fun conditionNotFinite(metric: String): String = "having condition [$metric] value must be finite."
+
+internal fun betweenNotFinite(metric: String): String = "having between [$metric] bounds must be finite."
+
+internal fun inNotFinite(metric: String): String = "having in [$metric] values must be finite."

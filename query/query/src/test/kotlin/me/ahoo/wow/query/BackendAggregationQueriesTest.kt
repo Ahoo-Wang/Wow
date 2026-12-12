@@ -54,7 +54,7 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
                 metrics = listOf(AggregationMetric.Count("count")),
                 sort = listOf(Sort(QueryField("count"), Sort.Direction.DESC)),
                 limit = 5,
-                having = HavingExpression.Condition("count", ComparisonOperator.GT, 1.0),
+                having = HavingExpression.Condition.of("count", ComparisonOperator.GT, 1.0),
             )
             val admitted = QueryAdmission.Trusted.aggregate(query, schema)
             backend.aggregate(admitted).toList().assert().hasSize(1)
@@ -71,7 +71,7 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
             val query = AggregationQuery(
                 groupBy = listOf(AggregationGroup.Terms(QueryField("name"), "name")),
                 metrics = listOf(AggregationMetric.Count("count")),
-                having = HavingExpression.Condition("count", ComparisonOperator.GTE, 1.0),
+                having = HavingExpression.Condition.of("count", ComparisonOperator.GTE, 1.0),
             )
             backend.aggregate(QueryAdmission.Trusted.aggregate(query, schema)).toList().assert().isEmpty()
             // A summary cannot carry a HAVING, so the empty summary is never a row a HAVING removed.
@@ -112,7 +112,7 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
                 groupBy = unsorted.groupBy,
                 metrics = unsorted.metrics,
                 limit = 1,
-                having = HavingExpression.Condition("count", ComparisonOperator.GT, 2.0),
+                having = HavingExpression.Condition.of("count", ComparisonOperator.GT, 2.0),
             )
             val all = RecordingBackend(groups = { groups })
             assertThrows<QueryRequestException> {
@@ -131,7 +131,7 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
                 metrics = listOf(AggregationMetric.Count("count")),
                 sort = listOf(Sort(QueryField("name"), Sort.Direction.ASC)),
                 limit = 1,
-                having = HavingExpression.Condition("count", ComparisonOperator.GT, 2.0),
+                having = HavingExpression.Condition.of("count", ComparisonOperator.GT, 2.0),
             )
             val residual = schema.withStorage(
                 StorageSupport(aggregation = AggregationSupport(having = SupportMode.RESIDUAL))
@@ -152,7 +152,7 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
                 metrics = listOf(AggregationMetric.Count("count")),
                 sort = listOf(Sort(QueryField("name"), Sort.Direction.ASC)),
                 limit = 1,
-                having = HavingExpression.Condition("count", ComparisonOperator.GT, 2.0),
+                having = HavingExpression.Condition.of("count", ComparisonOperator.GT, 2.0),
             )
             val residual = schema.withStorage(
                 StorageSupport(aggregation = AggregationSupport(having = SupportMode.RESIDUAL))
@@ -220,7 +220,7 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
             // Two groups, a HAVING, or a metric type the storage does not order by stay residual.
             val residual = listOf(
                 query.copy(groupBy = listOf(name, AggregationGroup.Terms(QueryField("aggregateId"), "aggregate"))),
-                query.copy(having = HavingExpression.Condition("count", ComparisonOperator.GT, 0.0)),
+                query.copy(having = HavingExpression.Condition.of("count", ComparisonOperator.GT, 0.0)),
                 query.copy(
                     metrics = listOf(
                         AggregationMetric.Numeric(
@@ -285,7 +285,7 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
                     ),
                 ),
                 metrics = listOf(AggregationMetric.Count("count")),
-                having = HavingExpression.Condition("count", ComparisonOperator.GT, 5.0),
+                having = HavingExpression.Condition.of("count", ComparisonOperator.GT, 5.0),
                 limit = 10,
             )
             val residual = schema.withStorage(
@@ -348,7 +348,7 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
                 metrics = listOf(AggregationMetric.Count("count")),
                 sort = listOf(Sort(QueryField("count"), Sort.Direction.DESC)),
                 limit = 3,
-                having = HavingExpression.Condition("count", ComparisonOperator.LT, 5.0),
+                having = HavingExpression.Condition.of("count", ComparisonOperator.LT, 5.0),
             )
 
             backend.aggregate(QueryAdmission.Trusted.aggregate(query, schema)).toList()
@@ -375,7 +375,7 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
                     ),
                 ),
                 metrics = listOf(AggregationMetric.Count("count")),
-                having = HavingExpression.Condition("count", ComparisonOperator.GTE, 2.0),
+                having = HavingExpression.Condition.of("count", ComparisonOperator.GTE, 2.0),
                 limit = 10,
             )
             val residualDense = schema.withStorage(

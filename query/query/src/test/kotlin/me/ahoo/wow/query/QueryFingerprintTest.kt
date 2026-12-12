@@ -161,9 +161,9 @@ class QueryFingerprintTest {
                 sort = listOf(Sort(QueryField(alias), Sort.Direction.DESC)),
                 having = HavingExpression.And(
                     listOf(
-                        HavingExpression.Between(alias, lower, upper),
-                        HavingExpression.Condition("${alias}P", ComparisonOperator.GT, constant),
-                        HavingExpression.In(alias, listOf(lower, upper)),
+                        HavingExpression.Between.of(alias, lower, upper),
+                        HavingExpression.Condition.of("${alias}P", ComparisonOperator.GT, constant),
+                        HavingExpression.In.of(alias, listOf(lower, upper)),
                     ),
                 ),
             )
@@ -172,7 +172,7 @@ class QueryFingerprintTest {
             .isEqualTo(fingerprintOf(QueryType.AGGREGATION, aggregation("total", 1.0, 2.0, 3.0, 50.0)))
         queryShapeOf(QueryType.AGGREGATION, secret).assert()
             .doesNotContain("secret", "1357", "9753", "8642", "95")
-        val otherHaving = secret.copy(having = HavingExpression.Condition("secretAlias", ComparisonOperator.LT, 1.0))
+        val otherHaving = secret.copy(having = HavingExpression.Condition.of("secretAlias", ComparisonOperator.LT, 1.0))
         fingerprintOf(QueryType.AGGREGATION, otherHaving).assert()
             .isNotEqualTo(fingerprintOf(QueryType.AGGREGATION, secret))
     }

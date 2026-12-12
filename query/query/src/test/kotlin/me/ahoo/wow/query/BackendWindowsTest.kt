@@ -118,7 +118,7 @@ class BackendWindowsTest {
                     ),
                     derived("rank", DerivedExpression.Rank("gmv", listOf("province"))),
                 ),
-                having = HavingExpression.Condition("rank", ComparisonOperator.LTE, 1.0),
+                having = HavingExpression.Condition.of("rank", ComparisonOperator.LTE, 1.0),
                 sort = byProvinceAndCity,
                 limit = 2,
             )
