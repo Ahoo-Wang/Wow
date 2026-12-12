@@ -17,6 +17,8 @@ wow {
 
 application {
     mainClass.set("me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogServerKt")
+    // Silence JDK 25's restricted native-access warning from Netty (System::loadLibrary in unnamed module).
+    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
 // The console (roadmap 7.2c), served by the server as static resources from the distribution's ui/ folder
