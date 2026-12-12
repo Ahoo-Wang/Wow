@@ -170,6 +170,42 @@ describe("a dataset's decimals, read as its descriptor declares them (#9023)", (
     ]);
   });
 
+  it('reads a decimal under a map key its pattern declares, not a key it excludes or a pattern of strings', async () => {
+    stubFetch(request =>
+      request.method === 'GET'
+        ? json(
+            JSON.stringify({
+              ...ORDERS,
+              fields: [],
+              dynamic: [
+                {
+                  pattern: 'rates.{key}',
+                  types: [QueryValueTypes.DECIMAL],
+                  kind: QueryValueKind.SCALAR,
+                  excludedKeys: ['note'],
+                },
+                {
+                  pattern: 'tags.{key}',
+                  types: [QueryValueTypes.STRING],
+                  kind: QueryValueKind.SCALAR,
+                },
+              ],
+            }),
+          )
+        : json(
+            '{"list":[{"rates":{"fx":123456789012345678.9012,"note":123456789012345678.9012},' +
+              '"tags":{"x":123456789012345678.9012}}],"limited":false}',
+          ),
+    );
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    expect((await orders.list(matchAll)).list).toEqual([
+      {
+        rates: { fx: '123456789012345678.9012', note: 123456789012345680 },
+        tags: { x: 123456789012345680 },
+      },
+    ]);
+  });
+
   it('reads a cursor, a single row and a stream so', async () => {
     service(request => {
       const kind = (request.body as { kind: string }).kind;
