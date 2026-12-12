@@ -172,6 +172,8 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
                 },
             )
         }
+        // A concrete class written by an enabled @JsonValue member returning a platform scalar (#9052).
+        jsonValueScalarSchemaOf(rawClass)?.let { return CustomDefinition(it) }
         check(!isApplicationClass(rawClass) || isWrittenAsObject(rawClass, mapper)) {
             "Jackson does not write ${rawClass.name} as an object (a custom serializer or @JsonValue), so its " +
                 "schema cannot be introspected: ${declaration(rawClass.name)}."
@@ -267,6 +269,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         }
         ValueClassProperties.jsonValueOf(kotlinType, held)?.let { valued ->
             classes[valued.wrapper.java.name]?.let { return CustomPropertyDefinition(declaredCopy(it)) }
+            jsonValueScalarSchemaOf(valued.wrapper.java)?.let { return CustomPropertyDefinition(it) }
             error(
                 "Wow's JSON writes $key, a $kotlinType, as the value of its @JsonValue member ${valued.member}, a " +
                     "${valued.member.typeName}, where the JVM holds the value class's property, a ${held.name}, so " +
@@ -316,6 +319,25 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         if (!isOwnClass(rawClass)) return null
         val member = ValueMember.of(rawClass) ?: return null
         return member.takeUnless { rawClass.isEnum && isScalar(member.rawType) }
+    }
+
+    /**
+     * The scalar JSON Schema auto-derived for a concrete class written by an enabled `@JsonValue` member whose return
+     * type is a known platform scalar ([WireTypes.SCALARS]), unless the class declares a custom serializer or object
+     * identity of its own (#9052). Null for enumerations, interfaces, abstract classes, value classes without
+     * `@JsonValue`, or `@JsonValue` members returning non-scalar types.
+     */
+    private fun jsonValueScalarSchemaOf(rawClass: Class<*>): ObjectNode? {
+        if (!isApplicationClass(rawClass) || hasOwnSerializer(rawClass) || hasObjectIdentity(rawClass)) return null
+        val member = ValueMember.of(rawClass)?.takeIf { it.byJsonValue } ?: return null
+        val scalarClass = (member.kotlinType?.classifier as? KClass<*>)?.java?.takeIf { it in WireTypes.SCALARS }
+            ?: member.rawType.takeIf { it in WireTypes.SCALARS }
+            ?: return null
+        val scalar = WireTypes.SCALARS.getValue(scalarClass)
+        val schema = mapper.createObjectNode().put(TYPE, scalar.type.keyword)
+        scalar.format?.let { schema.put(WireTypes.FORMAT, it) }
+        WireTypes.BOUNDS[scalarClass]?.let { WireTypes.putBounds(schema, it) }
+        return schema
     }
 
     /** The stop on [rawClass], a value type Jackson writes as the value of its [member], met as a type of its own. */
