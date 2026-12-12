@@ -106,7 +106,8 @@ function pagedQueries(source: ViewSource): PagedQuery[] {
 }
 
 function lastQuery(source: ViewSource): PagedQuery {
-  return pagedQueries(source).at(-1)!;
+  const queries = pagedQueries(source);
+  return queries[queries.length - 1];
 }
 
 function codes(issues: readonly Issue[]): string[] {
@@ -139,7 +140,7 @@ describe('DashboardViewRuntime adopting the stored board (#9067)', () => {
     await nextTask();
 
     const config = saved.config as DashboardViewConfig;
-    const added = config.panels.at(-1)!;
+    const added = config.panels[config.panels.length - 1];
     const state = runtime.getSnapshot();
     expect(state.dirty).toBe(false);
     expect(idsOf(state.applied.panels)).toEqual(idsOf(config.panels));

@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { readSaved } from './storedConfig.js';
 import { askLabels } from './labelIds.js';
 import type { ReferenceLabels } from './referenceLabels.js';
 import { dequal } from 'dequal';
@@ -456,13 +457,16 @@ export class DataViewRuntime<
 
   /**
    * Replaces the draft with the store's state, used by "reload" on a
-   * conflict. The adopted draft lands as an edit to it would (#9067): with
-   * 改了就跑 on it runs once it admits (`syncAutoApply`), and a question
-   * refused keeps the one applied, as `revert` does; with it off it waits
-   * for Apply, which the 正在显示 band and the Apply dot say.
+   * conflict, read as opening reads it (`readSaved`). The adopted draft
+   * lands as an edit to it would (#9067, `syncAutoApply`): with 改了就跑 on
+   * a changed question that admits runs, and one refused keeps the one
+   * applied, as `revert` does; a changed range, a record view and 改了就跑
+   * off wait for Apply, which the 正在显示 band and the Apply dot say.
    */
-  adoptSaved(instance: ViewInstance): void {
+  adoptSaved(stored: ViewInstance): void {
     if (this.disposed) return;
+    // Read as opening reads it: under the paths aliases rename (#3519).
+    const instance = readSaved(stored, this.context.definition, this.kinds);
     const draft = instance.config as C;
     this.store.setState({
       saved: instance,

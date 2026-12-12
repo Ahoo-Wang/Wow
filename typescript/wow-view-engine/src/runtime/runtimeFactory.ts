@@ -26,12 +26,8 @@
 import type { ReferenceLabels } from './referenceLabels.js';
 import { queryFailureReporter } from './failure/failures.js';
 import { panelsOf, type PanelDefinition } from '../dashboard/index.js';
-import { analysisScope } from '../analysis/index.js';
 import type {
-  AnalysisCapability,
-  AnalysisViewConfig,
   DataViewConfig,
-  DataViewDefinition,
   DashboardViewConfig,
   FieldDefinition,
   FilterTree,
@@ -42,7 +38,7 @@ import type {
   ViewInstance,
   ViewScope,
 } from '../model/index.js';
-import { issue, readFilter, type FieldKindRegistry } from '../filter/index.js';
+import { issue, type FieldKindRegistry } from '../filter/index.js';
 import type { RuntimeEnvironment } from './environment.js';
 import type { RequestRunner } from './requestRunner.js';
 import type { RecordSource } from './source.js';
@@ -60,7 +56,7 @@ import {
 } from './dashboardRuntime.js';
 import type { DefinitionRegistry } from './definitions.js';
 import type { SourceCapabilities } from './capabilities.js';
-import { withCanonicalNames } from '../capabilities/index.js';
+import { readConfig, readSaved } from './storedConfig.js';
 import { ValueCandidateSources } from './valueCandidates.js';
 import { ViewCommandError } from './write.js';
 
@@ -268,7 +264,7 @@ export class RuntimeFactory {
     // definition renames aliases to (#3519), so a press names its groups
     // as a binding names its field.
     return {
-      instance: readSaved(instance, definition, this.host.kinds) ?? instance,
+      instance: readSaved(instance, definition, this.host.kinds),
       definition,
       fields: panelFields(definition),
     };
@@ -356,75 +352,6 @@ export class RuntimeFactory {
   private newRuntimeId(): string {
     return `runtime-${(this.sequence += 1)}`;
   }
-}
-
-/**
- * A data config as a runtime over `definition` reads it: under the paths
- * its aliases rename (#3519), and each condition as its field's kind reads
- * it (`readFilter`) — an `EQ` saved before its field became an enum is the
- * `IN` of its one value, in the editor and on the bar as in the query.
- * The config itself where nothing reads differently.
- */
-function readConfig<C extends DataViewConfig>(
-  config: C,
-  definition: ViewDefinition,
-  kinds: FieldKindRegistry,
-): C {
-  if (definition.kind !== 'data') return config;
-  const named = withCanonicalNames(config, definition.narrowing?.renamed ?? {});
-  const filter = readFilter(definition.fields, named.filter, kinds);
-  const read = filter === named.filter ? named : { ...named, filter };
-  return read.kind === 'analysis' && definition.analysis
-    ? (readAnalysisFilters(read, definition, definition.analysis, kinds) as C)
-    : read;
-}
-
-/**
- * An analysis's own filters — each metric's and each expanded element's —
- * read as `readFilter` reads the root one, against every field the view can
- * name (`AnalysisScope.reachable`): the analysis editor holds them as the
- * enum offers them too. The config itself where none reads differently; a
- * member that is not a list is left for admission to say.
- */
-function readAnalysisFilters(
-  config: AnalysisViewConfig,
-  definition: DataViewDefinition,
-  capability: AnalysisCapability,
-  kinds: FieldKindRegistry,
-): AnalysisViewConfig {
-  if (!Array.isArray(config.metrics)) return config;
-  const elements = Array.isArray(config.elements) ? config.elements : [];
-  const fields = [
-    ...analysisScope(definition, capability, { elements }).reachable.values(),
-  ];
-  const read = <T extends object>(entry: T): T => {
-    const held = (entry as { filter?: FilterTree } | null)?.filter;
-    if (!held) return entry;
-    const filter = readFilter(fields, held, kinds);
-    return filter === held ? entry : { ...entry, filter };
-  };
-  const metrics = config.metrics.map(metric => read(metric));
-  const readElements = elements.map(element => read(element));
-  const changed =
-    metrics.some((metric, index) => metric !== config.metrics[index]) ||
-    readElements.some((element, index) => element !== elements[index]);
-  if (!changed) return config;
-  return {
-    ...config,
-    metrics: metrics as AnalysisViewConfig['metrics'],
-    ...(config.elements ? { elements: readElements } : {}),
-  };
-}
-
-/** A saved instance whose data config is read as `readConfig` reads it. */
-function readSaved(
-  instance: ViewInstance | null,
-  definition: ViewDefinition,
-  kinds: FieldKindRegistry,
-): ViewInstance | null {
-  if (!instance || instance.config.kind === 'dashboard') return instance;
-  const config = readConfig(instance.config, definition, kinds);
-  return config === instance.config ? instance : { ...instance, config };
 }
 
 function capabilityOf(definition: ViewDefinition, config: ViewConfig): boolean {

@@ -365,6 +365,7 @@ src/
     runtimeStore.ts           — The store both runtimes are made of: the state, its listeners, the refresh timer's bookkeeping and the rollover's (`expiresAt`), dirty-against-saved; `hasError`
     savedConditions.ts        — `conditionsDrifted`: whether the conditions in force are other than the ones the view was saved with
     scope.ts                  — What an injected scope does to admission: the merge, and what it alone is refused for
+    storedConfig.ts           — `readConfig` / `readSaved`: a stored data config as a runtime reads it — under the paths aliases rename (#3519), each condition as its field's kind reads it — on opening, for a board's panel view, and on a reload (`adoptSaved`)
     source.ts                 — resolveSource — three QueryApi methods, and `describe`, the capability descriptor, where the source has one
     localEval.ts              — zero-dependency filter, sort, projection, and aggregation evaluator backing `localSource`
     sources.ts                — `scopedSource`, `snapshotSource`, and zero-dependency `localSource` combinators over `ViewSource`

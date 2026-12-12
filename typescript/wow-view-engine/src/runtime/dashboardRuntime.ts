@@ -559,9 +559,9 @@ export class DashboardViewRuntime
    * stored config, written in one state with the panels brought in line
    * (`sync`), as `commit` writes an edit, so no subscriber sees a draft the
    * screen does not show. It is not an apply: a board the stored config
-   * stops (`blocksBoard`) is shown as opening it would show it — its
-   * panels, none running, its error above them — rather than leaving the
-   * board it replaced running under it. Nothing is recorded: no step of the
+   * stops (`blocksBoard`) is shown with its panels, none running, and its
+   * error above them, rather than leaving the board it replaced running
+   * under it. Nothing is recorded: no step of the
    * history (it starts again), not dirty.
    */
   adoptSaved(stored: ViewInstance): void {

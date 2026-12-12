@@ -319,6 +319,34 @@ describe('改了就跑: a view reloaded from the store (#9067)', () => {
     expect(vi.mocked(source.aggregate).mock.calls.length).toBe(before);
   });
 
+  it('stops the run an earlier edit armed when the adopted config changed its range', () => {
+    const { runtime, clock, source } = analysis();
+    const applied = runtime.getSnapshot().applied;
+    const before = vi.mocked(source.aggregate).mock.calls.length;
+    runtime.edit(topFive());
+    expect(clock.timers).toBe(1);
+
+    // The range is Apply's (D20): the adopted config waits for it.
+    runtime.adoptSaved(
+      stored(
+        analysisConfig({
+          ...topFive(),
+          filter: {
+            op: 'and',
+            children: [
+              { field: 'warehouse', operator: FilterOperator.EQ, value: 'SH' },
+            ],
+          },
+        }),
+      ),
+    );
+    clock.advance(AUTO_APPLY_DELAY_MS * 2);
+
+    expect(runtime.getSnapshot().applied).toBe(applied);
+    expect(vi.mocked(source.aggregate).mock.calls.length).toBe(before);
+    expect(clock.timers).toBe(0);
+  });
+
   it('leaves the adopted question waiting for Apply with auto-apply off, and says it waits', () => {
     const { runtime, clock, source } = analysis();
     runtime.setAutoApply(false);
