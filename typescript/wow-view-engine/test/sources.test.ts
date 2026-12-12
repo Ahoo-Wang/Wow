@@ -407,5 +407,230 @@ describe('localSource', () => {
     await expect(
       source.paged({ filter: ALL }, { signal: controller.signal }),
     ).rejects.toThrow('cancelled');
+
+    const nonErrorAbort = new AbortController();
+    nonErrorAbort.abort('stopped');
+    await expect(
+      source.describe?.('v1', { signal: nonErrorAbort.signal }),
+    ).rejects.toThrow('aborted');
+  });
+
+  it('evaluates logical, metadata, comparison, string, null/empty, existence, and search filters', async () => {
+    const rich: RecordData[] = [
+      {
+        aggregateId: 'a-1',
+        tenantId: 't-1',
+        ownerId: 'o-1',
+        spaceId: 'sp-1',
+        deleted: false,
+        firstEventTime: 2_000,
+        state: {
+          code: 'Alpha',
+          score: 10,
+          note: '',
+          tags: [],
+          optional: null,
+          extra: { deep: 'val' },
+        },
+      },
+      {
+        aggregateId: 'a-2',
+        tenantId: 't-2',
+        ownerId: 'o-2',
+        spaceId: 'sp-2',
+        deleted: false,
+        firstEventTime: 500,
+        state: {
+          code: 'Beta',
+          score: 20,
+          note: 'hello world',
+          tags: ['x'],
+          optional: 'present',
+        },
+      },
+      {
+        aggregateId: 'a-3',
+        tenantId: 't-1',
+        ownerId: 'o-1',
+        spaceId: 'sp-1',
+        deleted: true,
+        firstEventTime: 3_000,
+        state: {
+          code: 'Gamma',
+          score: 30,
+          note: 'archived',
+        },
+      },
+    ];
+    const source = localSource(rich, { now: () => new Date(1_500) });
+    const ids = async (expr: Parameters<typeof source.paged>[0]['filter']) =>
+      (await source.paged({ filter: expr })).list.map(
+        r => (r as RecordData).aggregateId,
+      );
+
+    expect(await ids(filter.matchNone())).toEqual([]);
+    expect(
+      await ids(
+        filter.or([
+          filter.eq('state.code', 'Alpha'),
+          filter.eq('state.score', 20),
+        ]),
+      ),
+    ).toEqual(['a-1', 'a-2']);
+    expect(await ids(filter.nor([filter.eq('state.code', 'Alpha')]))).toEqual([
+      'a-2',
+    ]);
+    expect(await ids(filter.deletion(DeletionState.ACTIVE))).toEqual([
+      'a-1',
+      'a-2',
+    ]);
+    expect(await ids(filter.deletion(DeletionState.ALL))).toEqual([
+      'a-1',
+      'a-2',
+      'a-3',
+    ]);
+    expect(await ids(filter.id('a-1'))).toEqual(['a-1']);
+    expect(await ids(filter.ids(['a-1', 'a-2']))).toEqual(['a-1', 'a-2']);
+    expect(await ids(filter.aggregateId('a-2'))).toEqual(['a-2']);
+    expect(await ids(filter.aggregateIds(['a-2']))).toEqual(['a-2']);
+    expect(await ids(filter.tenantId('t-2'))).toEqual(['a-2']);
+    expect(await ids(filter.ownerId('o-1'))).toEqual(['a-1']);
+    expect(await ids(filter.spaceId('sp-2'))).toEqual(['a-2']);
+    expect(
+      await ids(filter.search('world', { fields: ['state.note'] })),
+    ).toEqual(['a-2']);
+
+    expect(await ids(filter.ne('state.code', 'Alpha'))).toEqual(['a-2']);
+    expect(await ids(filter.isIn('state.code', ['Alpha', 'Other']))).toEqual([
+      'a-1',
+    ]);
+    expect(await ids(filter.notIn('state.code', ['Alpha']))).toEqual(['a-2']);
+    expect(await ids(filter.gt('state.score', 10))).toEqual(['a-2']);
+    expect(await ids(filter.gte('state.score', 10))).toEqual(['a-1', 'a-2']);
+    expect(await ids(filter.lt('state.score', 20))).toEqual(['a-1']);
+    expect(await ids(filter.lte('state.score', 20))).toEqual(['a-1', 'a-2']);
+    expect(
+      await ids(
+        filter.startsWith('state.code', 'Al', StringComparison.CASE_SENSITIVE),
+      ),
+    ).toEqual(['a-1']);
+    expect(
+      await ids(
+        filter.endsWith('state.code', 'ta', StringComparison.CASE_SENSITIVE),
+      ),
+    ).toEqual(['a-2']);
+    expect(
+      await ids(
+        filter.contains('state.score', '10', StringComparison.CASE_SENSITIVE),
+      ),
+    ).toEqual([]);
+    expect(await ids(filter.isNull('state.optional'))).toEqual(['a-1']);
+    expect(await ids(filter.isNotNull('state.optional'))).toEqual(['a-2']);
+    expect(await ids(filter.isEmpty('state.note'))).toEqual(['a-1']);
+    expect(await ids(filter.isEmpty('state.tags'))).toEqual(['a-1']);
+    expect(await ids(filter.exists('state.extra.deep'))).toEqual(['a-1']);
+    expect(await ids(filter.notExists('state.extra.deep'))).toEqual(['a-2']);
+    expect(await ids(filter.afterNow('firstEventTime'))).toEqual(['a-1']);
+  });
+
+  it('sorts with multi-field tie-breakers and nullish-last ordering, and projects nested paths on cursor', async () => {
+    const items: RecordData[] = [
+      {
+        aggregateId: '1',
+        state: { group: 'B', rank: undefined, nested: { a: 1 } },
+      },
+      { aggregateId: '2', state: { group: 'A', rank: 2, nested: { a: 2 } } },
+      { aggregateId: '3', state: { group: 'A', rank: 1, nested: { a: 3 } } },
+      {
+        aggregateId: '4',
+        state: { group: 'B', rank: undefined, nested: { a: 4 } },
+      },
+    ];
+    const source = localSource(items, { fullRecords: false });
+    const sorted = await source.paged({
+      filter: ALL,
+      sort: [
+        { field: 'state.group', direction: SortDirection.ASC },
+        { field: 'state.rank', direction: SortDirection.ASC },
+      ],
+    });
+    expect(sorted.list.map(r => (r as RecordData).aggregateId)).toEqual([
+      '3',
+      '2',
+      '1',
+      '4',
+    ]);
+
+    const cur = await source.cursor({
+      filter: ALL,
+      projection: {
+        include: ['aggregateId', 'state.nested.a', 'state.missing'],
+      },
+      size: 2,
+    });
+    expect(cur.list).toEqual([
+      { aggregateId: '1', state: { nested: { a: 1 } } },
+      { aggregateId: '2', state: { nested: { a: 2 } } },
+    ]);
+  });
+
+  it('computes DISTINCT_COUNT, ANY, FIRST, LAST, filtered metrics, and grouped limit', async () => {
+    const data: RecordData[] = [
+      { aggregateId: '1', state: { group: 'A', label: 'x', amount: 10 } },
+      { aggregateId: '2', state: { group: 'A', label: 'y', amount: 20 } },
+      { aggregateId: '3', state: { group: 'B', label: 'x', amount: 30 } },
+      { aggregateId: '4', state: { group: undefined, label: 'z', amount: 40 } },
+    ];
+    const source = localSource(data);
+
+    const agg = await source.aggregate({
+      metrics: [
+        aggregation.distinctCount(
+          aggregation.field('state.label'),
+          'distinctLabels',
+        ),
+        aggregation.any('state.label', 'anyLabel'),
+        aggregation.first('state.label', 'firstLabel'),
+        aggregation.last('state.label', 'lastLabel'),
+        aggregation.avg(aggregation.field('state.label'), 'nonNumericAvg'),
+        aggregation.count('bigCount', {
+          filter: filter.gt('state.amount', 15),
+        }),
+      ],
+    });
+    expect(agg.rows).toEqual([
+      {
+        distinctLabels: 3,
+        anyLabel: 'x',
+        firstLabel: 'x',
+        lastLabel: 'z',
+        nonNumericAvg: null,
+        bigCount: 3,
+      },
+    ]);
+
+    const empty = await source.aggregate({
+      filter: filter.matchNone(),
+      metrics: [
+        aggregation.any('state.label', 'anyLabel'),
+        aggregation.last('state.label', 'lastLabel'),
+      ],
+    });
+    expect(empty.rows).toEqual([{ anyLabel: null, lastLabel: null }]);
+
+    const limited = await source.aggregate({
+      groupBy: [
+        {
+          alias: 'g',
+          type: AggregationGroupType.TERMS,
+          field: 'state.group',
+        },
+      ],
+      metrics: [aggregation.count('c')],
+      sort: [{ field: 'c', direction: SortDirection.DESC }],
+      limit: 2,
+    });
+    expect(limited.rows).toHaveLength(2);
+    expect(limited.rows[0]).toEqual({ g: 'A', c: 2 });
   });
 });
