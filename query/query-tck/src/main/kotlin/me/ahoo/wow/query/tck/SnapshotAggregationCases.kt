@@ -46,6 +46,7 @@ import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.DAY
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.T0
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -222,6 +223,87 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
         )
         rows.map { it.path("status").stringValue() }.assert().containsExactly("NEW", "CANCELLED")
         Unit
+    }
+
+    @Test
+    fun `groups ordered by a metric of values of several kinds come in the order a list gives them`() = blocking {
+        // One record a value, on consecutive days: a missing value, a null, two numbers, a string, a boolean.
+        val values = listOf("m1" to "\"text\"", "m2" to "42", "m3" to "7", "m4" to "true", "m5" to null, "m6" to "null")
+        val fixture = given(
+            values.mapIndexed { index, (id, value) ->
+                val mixed = value?.let { ""","probeMixed":$it""" }.orEmpty()
+                snapshot(id, """{"name":"$id","createdAt":${T0 + index * DAY}$mixed}""")
+            },
+        )
+        val ids = AggregateIdsFilter(values.map { it.first })
+        val field = checkNotNull(fixture.schema.field(MIXED))
+        fun listed(direction: Sort.Direction) = blocking {
+            fixture.ids(ids, listOf(Sort(MIXED, direction), Sort(QueryField("aggregateId"), Sort.Direction.ASC)))
+        }
+        if (field.binding(QueryCapability.SORT) == null) {
+            // A storage that holds one kind per field binds no sort to a field of several (PostgreSQL, Elasticsearch).
+            val refused = runCatching { listed(Sort.Direction.ASC) }.exceptionOrNull()
+            (refused as QuerySchemaValidationException).violation.assert()
+                .isEqualTo(QueryViolation.UnsupportedCapability(MIXED, setOf(QueryCapability.SORT)))
+        } else {
+            // A missing value and a null first (by id), then numbers, strings and booleans: the list's order.
+            listed(Sort.Direction.ASC).assert().containsExactly("m5", "m6", "m3", "m2", "m1", "m4")
+            listed(Sort.Direction.DESC).assert().containsExactly("m4", "m1", "m2", "m3", "m5", "m6")
+        }
+        val createdAt = QueryField("state.createdAt")
+        val metrics = listOfNotNull(
+            AggregationMetric.Any(MIXED, "value"),
+            AggregationMetric.First(MIXED, "value", createdAt)
+                .takeIf { fixture.schema.storage.aggregation.firstLast != SupportMode.NONE },
+            AggregationMetric.Last(MIXED, "value", createdAt)
+                .takeIf { fixture.schema.storage.aggregation.firstLast != SupportMode.NONE },
+        )
+
+        // Each group is one record: by its name, or by its day, the record's index.
+        fun grouped(
+            group: AggregationGroup,
+            metric: AggregationMetric,
+            direction: Sort.Direction,
+            limit: Int,
+        ) = blocking {
+            fixture.aggregate(
+                AggregationQuery(
+                    filter = ids,
+                    groupBy = listOf(group),
+                    metrics = listOf(metric),
+                    sort = listOf(Sort(QueryField("value"), direction), Sort(QueryField("group"), Sort.Direction.ASC)),
+                    limit = limit,
+                ),
+            ).map { row ->
+                val key = row.path("group")
+                if (key.isString) key.stringValue() else values[((key.longValue() - T0) / DAY).toInt()].first
+            }
+        }
+        val byName = AggregationGroup.Terms(QueryField("state.name"), "group")
+        if (field.binding(QueryCapability.AGGREGATE_TERMS) == null) {
+            val refused = runCatching { grouped(byName, metrics.first(), Sort.Direction.ASC, values.size) }
+                .exceptionOrNull()
+            (refused as QuerySchemaValidationException).violation.assert()
+                .isEqualTo(QueryViolation.UnsupportedCapability(MIXED, setOf(QueryCapability.AGGREGATE_TERMS)))
+            return@blocking
+        }
+        // The storage's own top N where it takes one, and the core's after a dense fill, which every storage that
+        // fills in the core leaves to it (MongoDB orders natively on the first, residually on the second).
+        val groups = listOfNotNull(
+            byName,
+            AggregationGroup.DateHistogram(createdAt, "group", AggregationDateUnit.DAY, dense = true)
+                .takeIf { fixture.schema.field(createdAt)?.binding(QueryCapability.AGGREGATE_TEMPORAL) != null },
+        )
+        Sort.Direction.entries.forEach { direction ->
+            val listed = listed(direction)
+            groups.forEach { group ->
+                metrics.forEach { metric ->
+                    val label = "${metric.javaClass.simpleName} by ${group.javaClass.simpleName} $direction"
+                    grouped(group, metric, direction, values.size).assert().describedAs(label).isEqualTo(listed)
+                    grouped(group, metric, direction, 3).assert().describedAs("$label, top 3").isEqualTo(listed.take(3))
+                }
+            }
+        }
     }
 
     @Test

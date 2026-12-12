@@ -42,7 +42,8 @@ import org.junit.jupiter.api.assertThrows
  * PostgreSQL's: the query TCK's order state ([QueryBackendSpec.DECLARATION]) compiled once over the reference's facts
  * and once over [PostgresSnapshotStorageAdapter]'s, the facts of the table this module creates (#6968). The reference
  * grants a capability when PostgreSQL or MongoDB grants it: beyond PostgreSQL, only a sort and a grouping by an array,
- * which MongoDB grants (the MongoDB module's test of the same name holds the rest).
+ * and the match, sort and grouping of a value of several kinds, which PostgreSQL stores as `jsonb` and MongoDB grants
+ * (the MongoDB module's test of the same name holds the rest).
  */
 class MemoryReferenceCapabilitiesTest {
     private val type = AggregateType("reference", "order")
@@ -51,13 +52,18 @@ class MemoryReferenceCapabilitiesTest {
     private val postgresSchema: QueryModelSchema by lazy { schemaOver(PostgresSnapshotStorageAdapter) }
 
     @Test
-    fun `the memory reference should grant a field what PostgreSQL grants, and beyond it sort and terms over an array`() {
+    fun `the memory reference should grant a field what PostgreSQL grants, and beyond it what MongoDB grants an array or a value of several kinds`() {
         val extra = paths(memorySchema).associateWith { path ->
             capabilities(memorySchema, path) - capabilities(postgresSchema, path)
         }.filterValues { it.isNotEmpty() }
         val byArray = setOf(QueryCapability.SORT, QueryCapability.AGGREGATE_TERMS)
         extra.assert().describedAs("what memory grants and PostgreSQL does not, by field").isEqualTo(
-            mapOf("access.teams" to byArray, "state.keywords" to byArray, "state.probeTags" to byArray),
+            mapOf(
+                "access.teams" to byArray,
+                "state.keywords" to byArray,
+                "state.probeMixed" to setOf(QueryCapability.EXACT_MATCH) + byArray,
+                "state.probeTags" to byArray,
+            ),
         )
         val missing = paths(postgresSchema).associateWith { path ->
             capabilities(postgresSchema, path) - capabilities(memorySchema, path)

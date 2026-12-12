@@ -208,6 +208,7 @@ abstract class SnapshotQueryFixtures internal constructor() {
         const val MAX_LIST = 100
         val AMOUNT = QueryField("state.amount")
         val KEYWORDS = QueryField("state.keywords")
+        val MIXED = QueryField("state.probeMixed")
 
         fun ObjectNode.id(): String = path("aggregateId").stringValue()
     }

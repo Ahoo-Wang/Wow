@@ -227,6 +227,8 @@ abstract class QueryBackendSpec : SnapshotMatrixCases() {
             field("state.probeText") { types(QueryValueType.STRING) }
             field("state.probeNumber") { types(QueryValueType.INTEGER) }
             field("state.probeTags") { items { types(QueryValueType.STRING) } }
+            // A value of several kinds: a list and an aggregation's groups order it by kind (#8964).
+            field("state.probeMixed") { types(QueryValueType.STRING, QueryValueType.INTEGER, QueryValueType.BOOLEAN) }
             // The access attributes the Manifest of an aggregate types: one single, one multiple.
             field("access.region") { types(QueryValueType.STRING) }
             field("access.teams") { items { types(QueryValueType.STRING) } }
