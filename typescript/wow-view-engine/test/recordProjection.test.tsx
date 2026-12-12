@@ -36,6 +36,7 @@ import {
 import { FIRST_PAGE, recordProjection } from '../src/record/compile.js';
 import { without } from '../src/model/json.js';
 import { useOpenView, useRecordTable } from '../src/react/index.js';
+import { memorySource } from '../src/testing/index.js';
 import { NOW, recordConfig, testSource, resourcesOf } from './fixtures.js';
 import {
   AggregationFunction,
@@ -309,6 +310,150 @@ describe('compileRecord carries the projection', () => {
     };
     expect(paged.projection).toEqual(expected);
     expect(cursor.projection).toEqual(expected);
+  });
+
+  it('keeps a sorted field the view does not show, for a cursor worked out of the last row', () => {
+    const sorted = config({
+      sort: [{ field: 'state.retries', direction: SortDirection.DESC }],
+    });
+    const cursor = compileRecord(definition({ paging: 'cursor' }), sorted, {
+      kinds: builtinFieldKindRegistry,
+      context,
+      page: FIRST_PAGE.cursor,
+    });
+    expect(cursor.projection).toEqual({
+      include: [
+        'state.id',
+        'state.status',
+        'state.error.errorCode',
+        'eventTime',
+        'state.retries',
+      ],
+    });
+  });
+});
+
+/**
+ * A sort orders rows and reads none of a row, so it asks for its field as
+ * the view reads that field: an array of objects by its element titles,
+ * as its column and its card do (#9044). Asked whole, the event stream's
+ * payloads came back on every page the moment a header click sorted by it.
+ */
+describe('a sort naming a shown array of objects', () => {
+  const events = (
+    record: Partial<NonNullable<DataViewDefinition['record']>> = {},
+  ): DataViewDefinition => ({
+    id: 'events',
+    title: 'Events',
+    kind: 'data',
+    source: 'events',
+    fields: [
+      {
+        name: 'aggregateId',
+        label: 'Aggregate',
+        kind: 'string',
+        sortable: true,
+      },
+      {
+        name: 'body',
+        label: 'Events',
+        kind: 'elementMatch',
+        sortable: true,
+        elementTitle: 'name',
+        elements: [
+          { name: 'name', label: 'Event', kind: 'string' },
+          { name: 'body', label: 'Payload', kind: 'string' },
+        ],
+      },
+    ],
+    record: {
+      rowKey: 'aggregateId',
+      paging: 'paged',
+      layouts: ['table'],
+      ...record,
+    },
+  });
+  const sorted = (field: string, hidden?: true) =>
+    recordConfig({
+      sort: [{ field, direction: SortDirection.DESC }],
+      table: {
+        columns: [
+          { field: 'aggregateId' },
+          { field: 'body', ...(hidden ? { hidden } : {}) },
+        ],
+      },
+      card: { title: 'aggregateId', fields: [] },
+    });
+
+  it('asks the array by its element titles, as unsorted', () => {
+    expect(recordProjection(events(), sorted('aggregateId')).include).toEqual([
+      'aggregateId',
+      'body.name',
+    ]);
+    expect(recordProjection(events(), sorted('body')).include).toEqual([
+      'aggregateId',
+      'body.name',
+    ]);
+  });
+
+  it('asks its element titles where its column is hidden, as the view would read it', () => {
+    expect(recordProjection(events(), sorted('body', true)).include).toEqual([
+      'aggregateId',
+      'body.name',
+    ]);
+  });
+
+  it('asks the array whole where the host names it whole in rowFields', () => {
+    const read = events({ rowFields: ['body'] });
+    expect(recordProjection(read, sorted('body')).include).toEqual([
+      'aggregateId',
+      'body',
+    ]);
+  });
+
+  it('asks the page by the titles, and every cell still reads them', async () => {
+    const source = memorySource([
+      {
+        aggregateId: 'a',
+        body: [
+          { name: 'OrderCreated', body: 'payload' },
+          { name: 'OrderPaid', body: 'payload' },
+        ],
+      },
+      { aggregateId: 'b', body: [{ name: 'OrderCreated', body: 'payload' }] },
+    ]);
+    const paged = vi.spyOn(source, 'paged');
+    const engine = new ViewEngine({
+      resources: resourcesOf([events()], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'stream',
+            definitionId: 'events',
+            title: 'Stream',
+            scope: 'personal',
+            revision: '1',
+            config: sorted('body'),
+          },
+        ],
+      }),
+    });
+    const { result } = renderHook(() => {
+      const opened = useOpenView(engine, 'stream');
+      return useRecordTable(opened.runtime as RecordViewRuntime | null);
+    });
+    await waitFor(() => expect(result.current.status).toBe('success'));
+
+    expect((paged.mock.lastCall?.[0] as PagedQuery).projection).toEqual({
+      include: ['aggregateId', 'body.name'],
+    });
+    expect(result.current.rows.map(row => row.data)).toEqual([
+      {
+        aggregateId: 'a',
+        body: [{ name: 'OrderCreated' }, { name: 'OrderPaid' }],
+      },
+      { aggregateId: 'b', body: [{ name: 'OrderCreated' }] },
+    ]);
   });
 });
 

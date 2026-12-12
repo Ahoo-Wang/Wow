@@ -98,7 +98,10 @@ function compileSort(config: RecordViewConfig, rowKey: string): FieldSort[] {
  *   not come up blank waiting for a second one;
  * - the sort, so a source that works the next cursor out of the last row
  *   finds its values there — Wow's own backend adds them itself, but
- *   `ViewSource` is a port anyone implements;
+ *   `ViewSource` is a port anyone implements. A sort orders rows and reads
+ *   none of a row, so it asks for its field as the view reads it: an array
+ *   of objects by its element titles (below), never whole. No Wow
+ *   descriptor grants a cursor sort to an array;
  * - every summary but `COUNT`: the page scope is the rows on screen added
  *   up (`pageSummaries`), and it is also what the row falls back to when
  *   the totals' own aggregation fails. `COUNT` counts rows and reads none;
@@ -134,9 +137,10 @@ export function recordProjection(
   // elements: the cell, the card and the CSV read nothing else of them, and
   // the rest can be most of the page — an event stream's events carry their
   // payloads and stack traces (10 KB a page of titles against 860 KB whole,
-  // measured on the compensation service). The detail reads the record
-  // whole on its own, and a host that reads the array names it whole in
-  // `rowFields`, which the ancestor rule below then keeps.
+  // measured on the compensation service). A sort naming the array asks
+  // the same (#9044). The detail reads the record whole on its own, and a
+  // host that reads the array names it whole in `rowFields`, which the
+  // ancestor rule below then keeps.
   const shownPath = new Map<string, string>();
   for (const field of valued) {
     const title = field.elementTitle;
@@ -163,7 +167,7 @@ export function recordProjection(
   // and so does the menu that offers every stage but this one (D83).
   if (capability.layouts.includes('kanban') && config.kanban)
     asked.push(config.kanban.lane);
-  for (const sort of config.sort) asked.push(sort.field);
+  for (const sort of config.sort) asked.push(shown(sort.field));
   for (const summary of config.summaries ?? [])
     if (summary.function !== AggregationMetricTypes.COUNT)
       asked.push(summary.field);
