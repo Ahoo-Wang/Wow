@@ -28,6 +28,8 @@ interface Props {
   activeContext: string | null;
   records: readonly TopologyRecord[];
   crossLinks: readonly CrossContextLink[];
+  /** Set when the estate was read cut: what the counts are the first of (#9105). */
+  ofFirst?: string | null;
   selection: TopologySelection | null;
   canRemove: boolean;
   removing: boolean;
@@ -44,6 +46,7 @@ export const TopologyInspector = memo(function TopologyInspector({
   activeContext,
   records,
   crossLinks,
+  ofFirst = null,
   selection,
   canRemove,
   removing,
@@ -293,6 +296,11 @@ export const TopologyInspector = memo(function TopologyInspector({
               </div>
             </div>
           </div>
+          {ofFirst ? (
+            <p className="text-muted-foreground" data-testid="inspector-of-first">
+              {ofFirst}
+            </p>
+          ) : null}
 
           <div className="space-y-2">
             <div className="font-semibold">

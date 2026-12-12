@@ -77,7 +77,7 @@ data class TreeOwner(@field:Sensitive(SensitivityLevel.DISPLAY) val phone: Strin
 /** A recursion only through a property Jackson reads and never writes, which no read answers. */
 data class InboxLoop(
     @field:Sensitive(SensitivityLevel.CONFIDENTIAL) val secret: String,
-    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val previous: InboxLoop?,
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val previous: InboxLoop? = null,
 )
 
 /** A recursive type of nothing sensitive: the query module's fixture of a recursive state (`recursive-tree.defs.json`). */

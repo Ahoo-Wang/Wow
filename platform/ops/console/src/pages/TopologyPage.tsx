@@ -57,6 +57,7 @@ import {
   type TopologyRecord,
 } from "@/topology/topologyGraph.ts";
 import { TOPOLOGY_WORDS } from "@/topology/topologyWords.ts";
+import { useTopologyRead } from "@/topology/useTopologyRead.ts";
 import type { TopologySelection } from "@/topology/types.ts";
 import { problemText } from "@/views/parkedCommands.ts";
 
@@ -97,12 +98,22 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
   const words = TOPOLOGY_WORDS[locale];
   const { topology } = useServices();
 
-  const [serverRecords, setServerRecords] = useState<TopologyRecord[]>([]);
   const [importedRecords, setImportedRecords] = useState<TopologyRecord[] | null>(
     null,
   );
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<TopologyError | null>(null);
+  const loadFailed = useCallback(
+    (detail: string | null) =>
+      setError(detail === null ? null : { kind: "load", detail }),
+    [],
+  );
+  const {
+    records: serverRecords,
+    cut: serverCut,
+    loading,
+    load,
+    mountedRef,
+  } = useTopologyRead(topology, loadFailed);
   const [removing, setRemoving] = useState(false);
 
   const [level, setLevel] = useState<"L1" | "L2">("L1");
@@ -135,52 +146,6 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
   const autoFitKeyRef = useRef<string | null>(null);
   const autoFitPassesRef = useRef(0);
   const manualZoomRef = useRef(false);
-  const mountedRef = useRef(true);
-  const loadSeqRef = useRef(0);
-
-  const load = useCallback(async () => {
-    const seq = ++loadSeqRef.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const next = await topology.list();
-      if (!mountedRef.current || seq !== loadSeqRef.current) return;
-      setServerRecords(next);
-    } catch (failure) {
-      if (!mountedRef.current || seq !== loadSeqRef.current) return;
-      setError({ kind: "load", detail: problemText(failure) });
-    } finally {
-      if (mountedRef.current && seq === loadSeqRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [topology]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    const seq = ++loadSeqRef.current;
-    topology
-      .list()
-      .then((next) => {
-        if (!mountedRef.current || seq !== loadSeqRef.current) return;
-        setServerRecords(next);
-        setError(null);
-      })
-      .catch((failure) => {
-        if (!mountedRef.current || seq !== loadSeqRef.current) return;
-        setError({ kind: "load", detail: problemText(failure) });
-      })
-      .finally(() => {
-        if (mountedRef.current && seq === loadSeqRef.current) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      mountedRef.current = false;
-      loadSeqRef.current += 1;
-    };
-  }, [topology]);
-
   useEffect(() => {
     if (!searchOpen && !ctxMenuOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
@@ -214,6 +179,11 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
   }, [searchOpen, ctxMenuOpen]);
 
   const baseRecords = importedRecords ?? serverRecords;
+  // How many contexts a cut read holds, which the map, the inspector and search say they are the first of.
+  const cutAt =
+    importedRecords === null && serverCut ? serverRecords.length : null;
+  const ofFirst =
+    cutAt === null ? null : words.ofFirst.replace("{count}", String(cutAt));
   const crossLinks = useMemo(
     () => buildCrossContextLinks(baseRecords),
     [baseRecords],
@@ -708,7 +678,7 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
         }
       }
     },
-    [topology, load],
+    [topology, load, mountedRef],
   );
 
   const handleImportFiles = useCallback(
@@ -944,6 +914,11 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
             ) : null}
             {searchOpen && searchQuery.trim() ? (
               <div className="absolute right-0 top-full z-40 mt-1 max-h-80 w-96 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-border bg-card p-1 shadow-xl">
+                {ofFirst ? (
+                  <div className="px-2.5 pt-1.5 text-[11px] text-muted-foreground">
+                    {ofFirst}
+                  </div>
+                ) : null}
                 {searchHits.length === 0 ? (
                   <div className="p-2.5 text-xs text-muted-foreground">
                     {words.noMatches}
@@ -1159,6 +1134,16 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
         </div>
       ) : null}
 
+      {cutAt !== null ? (
+        <div className="shrink-0 px-4 pt-3" data-testid="topology-cut">
+          <Alert>
+            <AlertDescription>
+              {words.cutNotice.replace("{count}", String(cutAt))}
+            </AlertDescription>
+          </Alert>
+        </div>
+      ) : null}
+
       {/* Workspace: Canvas + Inspector */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -1336,6 +1321,7 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
             activeContext={resolvedContext}
             records={records}
             crossLinks={crossLinks}
+            ofFirst={ofFirst}
             selection={effectiveSelection}
             canRemove={isOperator(caller)}
             removing={removing}

@@ -61,7 +61,7 @@ private fun table() = listOf(
         "region",
         supertypes = "(@Access val region: String = \"\", val shelf: Int = 0)",
         members = "@J.JsonCreator constructor(@JsonProperty(\"region\", access = JsonProperty.Access.WRITE_ONLY) " +
-            "region: String) : this(region, 0)",
+            "region: String = \"\") : this(region, 0)",
     ),
     Row(
         "#7849 6",
@@ -69,7 +69,7 @@ private fun table() = listOf(
         "region",
         supertypes = "(@Access val region: String = \"\", val shelf: Int = 0)",
         members = "companion object { @JvmStatic @J.JsonCreator fun of(@JsonProperty(\"region\", access = " +
-            "JsonProperty.Access.WRITE_ONLY) region: String) = DocumentState(region, 0) }",
+            "JsonProperty.Access.WRITE_ONLY) region: String = \"\") = DocumentState(region, 0) }",
     ),
     Row(
         "#7849 7",

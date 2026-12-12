@@ -28,6 +28,7 @@ import tools.jackson.databind.deser.impl.MethodProperty
 import tools.jackson.databind.deser.impl.SetterlessProperty
 import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.ser.BeanPropertyWriter
@@ -199,6 +200,22 @@ internal fun readKindOf(settable: SettableBeanProperty, builder: Boolean): Node.
             else -> Node.Read.OTHER
         }
     }
+}
+
+/**
+ * Whether the reader gives [settable] a value of its class's own where the JSON leaves it out: a Kotlin creator's
+ * parameter with a default, which the Kotlin module gives; a setter or a field, which keeps the value the class gave
+ * it. Not a creator's parameter of no default, which is read as `null` or refused, nor a Java creator's, which Jackson
+ * reads as `null` or its primitive's zero, nor a property of the class's [builder], which hands the class whatever the
+ * builder holds (a Lombok builder, `null`).
+ */
+internal fun isDefaulted(settable: SettableBeanProperty, builder: Boolean): Boolean {
+    if (builder) return false
+    if (settable !is CreatorProperty) return true
+    // None where Jackson builds the property with no parameter of the class behind it, such as an unwrapped one's.
+    val parameter = (settable.member ?: return false) as AnnotatedParameter
+    if (!parameter.owner.declaringClass.isAnnotationPresent(Metadata::class.java)) return false
+    return KotlinCreators.parameterOf(parameter)?.isOptional == true
 }
 
 internal fun readKindOf(definition: BeanPropertyDefinition): Node.Read? = when {

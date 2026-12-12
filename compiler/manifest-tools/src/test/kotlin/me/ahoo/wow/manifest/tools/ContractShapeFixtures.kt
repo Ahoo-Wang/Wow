@@ -69,7 +69,7 @@ class CsIgnoral(val a: String, val b: String, @JsonIgnore val c: String)
 
 class CsInclusion(@JsonInclude(JsonInclude.Include.NON_NULL) val a: String?)
 
-class CsAccess(val r: String, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val w: String)
+class CsAccess(val r: String, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val w: String = "")
 
 enum class CsLetter { A, B }
 

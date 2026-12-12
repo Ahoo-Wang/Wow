@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.KNOCK
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
 import me.ahoo.wow.spi.json.StateJson
@@ -36,7 +35,7 @@ class UnwrittenReadsCorpusDeclaredTest {
         private const val SUB = "a constructor parameter of UcSub"
         private const val BUILT = "UcBuiltInstantiatedHeld"
 
-        private val SAME: List<Row> = Writer.entries.flatMap {
+        private val SAME: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 // The declared type's getter lists a subclass of its concrete type: the type's own object first, then the
                 // subclass, as `main` checked a property's type before the subtypes it lists, of the value and of a list's
@@ -81,7 +80,7 @@ class UnwrittenReadsCorpusDeclaredTest {
         }
 
         /** Step 4's rows of [KeptAtMain.OWN_DECLARATIONS]: where it keeps `main`'s answer, the model's answer there. */
-        private val OWN_DECLARATIONS: List<Row> = Writer.entries.flatMap {
+        private val OWN_DECLARATIONS: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 // The class read as's own getter, which lists no subclass.
                 Row(UcHoldsBaseListed::class.java, it, emptyList(), listOf("held.base.pin, $BASE")),
@@ -101,7 +100,7 @@ class UnwrittenReadsCorpusDeclaredTest {
         }
 
         /** Step 4's rows of [KeptAtMain.UNTYPED_SUBTYPES]: concrete property listings with no type id are not walked. */
-        private val UNTYPED_SUBTYPES: List<Row> = Writer.entries.flatMap {
+        private val UNTYPED_SUBTYPES: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 Row(UcBaseListedImpl::class.java, it, emptyList(), listOf("base.pin, $BASE")),
                 Row(UcBasesListedImpl::class.java, it, emptyList(), listOf("bases[].pin, $BASE")),

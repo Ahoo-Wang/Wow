@@ -567,8 +567,9 @@ export function sinkAnomalies(suite) {
 }
 
 /**
- * The ceiling suite's table: each run's backlog and the commits a second the sink drained it at; then each arm's
- * median, and the head's against the base's (the first arm's), read against CODEC.bar.
+ * The ceiling suite's table: each run's backlog and the commits a second the sink drained it at; then each declared
+ * arm's median, and the head's (the second arm's) against the base's (the first arm's), read against CODEC.bar; an arm
+ * with no round measured is named, and nothing is compared.
  */
 function ceilingTable(suite) {
   const lines = [
@@ -592,19 +593,25 @@ function ceilingTable(suite) {
       ]);
     }
   }
-  const medians = [...byArm].map(([arm, rates]) => [
-    arm,
-    quantile(rates, 0.5),
-    rates,
-  ]);
+  // Each arm by its declared place, never by the order its runs were met (#9082): with the base's first round failed,
+  // the head's runs come first and would read as the base.
+  const ids = (suite.arms ?? []).map(arm => arm.id ?? arm);
+  const medians = ids.map(arm => {
+    const rates = byArm.get(arm) ?? [];
+    return [arm, rates.length > 0 ? quantile(rates, 0.5) : undefined, rates];
+  });
   lines.push(
     '',
-    ...medians.map(
-      ([arm, median, rates]) =>
-        `- ${arm}: ${num(median, 0)} commits a second, the median of ${rates.map(it => num(it, 0)).join(', ')}.`,
+    ...medians.map(([arm, median, rates]) =>
+      rates.length > 0
+        ? `- ${arm}: ${num(median, 0)} commits a second, the median of ${rates.map(it => num(it, 0)).join(', ')}.`
+        : `- ${arm}: no round measured; no comparison.`,
     ),
   );
-  if (medians.length === 2) {
+  if (
+    medians.length === 2 &&
+    medians.every(([, , rates]) => rates.length > 0)
+  ) {
     const [[base, of], [head, at]] = medians;
     const change = at / of - 1;
     lines.push(

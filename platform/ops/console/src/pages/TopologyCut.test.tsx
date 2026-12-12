@@ -1,0 +1,148 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { Fetcher } from "@ahoo-wang/fetcher";
+import { MemoryViewStore } from "@ahoo-wang/wow-view-engine";
+import { memorySource } from "@ahoo-wang/wow-view-engine/testing";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import { ServicesProvider } from "@/app/services.tsx";
+import { I18nProvider, type Locale } from "@/i18n.tsx";
+import { ROUTES } from "@/router.tsx";
+import { CallerStore } from "@/services/caller.ts";
+import type { OpsServices } from "@/services/ops.ts";
+import type { TopologyRecord } from "@/topology/topologyGraph.ts";
+import type { TopologyRead } from "@/topology/topologyService.ts";
+import { createOpsEngine } from "@/views/engine.ts";
+
+/*
+ * The topology page reads the estate in pages (#9105). When the read stops at
+ * its bound, the map, the inspector's counts and search say they hold the
+ * first contexts by name; a read that fails shows its failure, not a part of
+ * the estate; leaving the page stops the read.
+ */
+
+function context(name: string): TopologyRecord {
+  return {
+    service: `${name}-service`,
+    version: "1.0.0",
+    syncedAt: "100",
+    name,
+    description: null,
+    published: [],
+    aggregates: [],
+    subscriptions: [],
+  } as unknown as TopologyRecord;
+}
+
+const RECORDS = [context("ctx-a"), context("ctx-b")];
+
+function renderTopology(
+  list: (signal?: AbortSignal) => Promise<TopologyRead>,
+  locale: Locale = "en",
+) {
+  const callers = new CallerStore(null, null);
+  callers.set({ user: "alice", tenant: "(platform)", roles: ["ops.viewer"] });
+  const services: OpsServices = {
+    callers,
+    fetcher: new Fetcher({ baseURL: "" }),
+    commands: {
+      retry: vi.fn(async () => ({})),
+      skip: vi.fn(async () => ({})),
+      markRecoverable: vi.fn(async () => ({})),
+      applyRetrySpec: vi.fn(async () => ({})),
+    },
+    engine: createOpsEngine({
+      source: memorySource([]),
+      store: new MemoryViewStore(),
+    }),
+    history: vi.fn(async () => ({ streams: [], cut: false })),
+    topology: { list, remove: vi.fn(async () => ({})) },
+  };
+  const router = createMemoryRouter(ROUTES, { initialEntries: ["/topology"] });
+  return render(
+    <I18nProvider initial={locale}>
+      <ServicesProvider services={services}>
+        <RouterProvider router={router} />
+      </ServicesProvider>
+    </I18nProvider>,
+  );
+}
+
+describe("the topology page's read of a large estate", () => {
+  it("says the map, the inspector's counts and search hold the first contexts by name when the read was cut", async () => {
+    renderTopology(async () => ({ records: RECORDS, cut: true }));
+    expect(await screen.findByTestId("topology-cut")).toHaveTextContent(
+      "The map shows the first 2 active contexts by name: the estate holds more than one read takes, and the rest are not shown.",
+    );
+    expect(screen.getByTestId("inspector-of-first")).toHaveTextContent(
+      "Of the first 2 contexts by name",
+    );
+    await userEvent.type(
+      screen.getByPlaceholderText(
+        "Search contexts, aggregates, commands, events, sagas...",
+      ),
+      "ctx",
+    );
+    expect(
+      await screen.findAllByText("Of the first 2 contexts by name"),
+    ).toHaveLength(2);
+  });
+
+  it("says so in Chinese too", async () => {
+    renderTopology(async () => ({ records: RECORDS, cut: true }), "zh-CN");
+    expect(await screen.findByTestId("topology-cut")).toHaveTextContent(
+      "地图只显示按名称排序的前 2 个活跃上下文",
+    );
+    expect(screen.getByTestId("inspector-of-first")).toHaveTextContent(
+      "仅含按名称排序的前 2 个上下文",
+    );
+  });
+
+  it("says nothing of a cut when it read the whole estate", async () => {
+    renderTopology(async () => ({ records: RECORDS, cut: false }));
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    expect(screen.queryByTestId("topology-cut")).toBeNull();
+    expect(screen.queryByTestId("inspector-of-first")).toBeNull();
+  });
+
+  it("shows a read that fails as a failure, with no map (a page failing midway fails the read: topologyService's row)", async () => {
+    renderTopology(async () => {
+      throw new Error("storage down");
+    });
+    const alert = await screen.findByText("Could not load static topology");
+    expect(alert).toBeVisible();
+    expect(screen.getByText("storage down")).toBeVisible();
+    expect(screen.queryByTestId("topology-l1-canvas")).toBeNull();
+    expect(screen.queryByTestId("topology-cut")).toBeNull();
+  });
+
+  it("stops the read when the page is left", async () => {
+    const signals: AbortSignal[] = [];
+    const { unmount } = renderTopology(
+      (signal) =>
+        new Promise<TopologyRead>(() => {
+          if (signal) signals.push(signal);
+        }),
+    );
+    expect(
+      await within(document.body).findByText("Loading static topology…"),
+    ).toBeVisible();
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+    unmount();
+    expect(signals[0].aborted).toBe(true);
+  });
+});
