@@ -27,7 +27,13 @@ import {
   AggregationGroupType,
   type AggregationGroup,
 } from './groups.js';
-import { HavingExpressionType, type HavingExpression } from './having.js';
+import {
+  HavingExpressionType,
+  requireBetweenBounds,
+  requireConditionValue,
+  requireInValues,
+  type HavingExpression,
+} from './having.js';
 import { AggregationMetricType, type AggregationMetric } from './metrics.js';
 import { AGGREGATION_LIMITS, type AggregationQuery } from './types.js';
 
@@ -310,11 +316,7 @@ function validateHaving(
           anyAliases,
           edgeAliases,
         );
-        if (!Number.isFinite(expression.value)) {
-          throw new TypeError(
-            `having condition [${expression.metric}] value must be finite.`,
-          );
-        }
+        requireConditionValue(expression.metric, expression.value);
         break;
       case HavingExpressionType.BETWEEN:
         requireValidHavingMetric(
@@ -323,19 +325,11 @@ function validateHaving(
           anyAliases,
           edgeAliases,
         );
-        if (
-          !Number.isFinite(expression.lower) ||
-          !Number.isFinite(expression.upper)
-        ) {
-          throw new TypeError(
-            `having between [${expression.metric}] bounds must be finite.`,
-          );
-        }
-        if (expression.lower > expression.upper) {
-          throw new TypeError(
-            `having between [${expression.metric}] lower bound must not exceed upper bound.`,
-          );
-        }
+        requireBetweenBounds(
+          expression.metric,
+          expression.lower,
+          expression.upper,
+        );
         break;
       case HavingExpressionType.IN:
         requireValidHavingMetric(
@@ -344,16 +338,7 @@ function validateHaving(
           anyAliases,
           edgeAliases,
         );
-        if (expression.values.length === 0) {
-          throw new TypeError(
-            `having in [${expression.metric}] values must not be empty.`,
-          );
-        }
-        if (!expression.values.every(Number.isFinite)) {
-          throw new TypeError(
-            `having in [${expression.metric}] values must be finite.`,
-          );
-        }
+        requireInValues(expression.metric, expression.values);
         break;
       case HavingExpressionType.IS_NULL:
         requireValidHavingMetric(

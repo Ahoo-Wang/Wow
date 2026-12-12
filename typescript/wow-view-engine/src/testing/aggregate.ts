@@ -19,6 +19,7 @@ import {
   AggregationGroupScope,
   AggregationGroupType,
   AggregationMetricType,
+  ComparisonOperator,
   DerivedExpressionType,
   HavingExpressionType,
   SortDirection,
@@ -42,6 +43,7 @@ import { arithmetic, evaluated } from './expression.js';
 import { compares, criteria } from './filter.js';
 import { compareValues, instantOf, numberOf, valueAt } from './values.js';
 import type { RecordData } from '../model/record.js';
+import { compareNumbers, isExactNumberText } from '../model/values.js';
 
 /**
  * One aggregation over the records a query's root filter has already
@@ -496,15 +498,38 @@ function derive(expression: DerivedExpression, row: RecordData): number | null {
 }
 
 /**
+ * An operand as the service meets an exact metric with it: the number its
+ * text spells, but 0 for one a double cannot tell from 0 (`'1e-400'`), as
+ * the service compares it.
+ */
+function exactOperand(operand: number | string): number | `${number}` {
+  return Number(operand) === 0 ? 0 : (operand as number | `${number}`);
+}
+
+/**
  * Whether one grouped row survives the having. A metric with no number
  * passes no comparison, range or set — there is nothing to compare — and
- * only `IS_NULL` asks about that.
+ * only `IS_NULL` asks about that. A metric is compared as the service
+ * compares it (#9037): one this source computed, a `number`, is a double and
+ * meets the operand's double; one that is a number's exact text, a `MIN` or
+ * `MAX` of a field held so, meets the operand exactly, so `'9007199254740993'`
+ * equals the operand `'9007199254740993'` and is past `9007199254740992`.
  */
 function keeps(having: HavingExpression, row: RecordData): boolean {
   const numberAt = (metric: string) => {
     const value = row[metric];
-    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    return isExactNumberText(value) ? value : null;
   };
+  /** Whether `value` meets `operand` by `operator`, as the service compares it. */
+  const meets = (
+    operator: ComparisonOperator,
+    value: number | `${number}`,
+    operand: number | string,
+  ) =>
+    typeof value === 'number'
+      ? compares(operator, value, Number(operand))
+      : compares(operator, compareNumbers(value, exactOperand(operand)), 0);
   switch (having.type) {
     case HavingExpressionType.AND:
       return having.operands.every(operand => keeps(operand, row));
@@ -512,15 +537,24 @@ function keeps(having: HavingExpression, row: RecordData): boolean {
       return having.operands.some(operand => keeps(operand, row));
     case HavingExpressionType.CONDITION: {
       const value = numberAt(having.metric);
-      return value !== null && compares(having.operator, value, having.value);
+      return value !== null && meets(having.operator, value, having.value);
     }
     case HavingExpressionType.BETWEEN: {
       const value = numberAt(having.metric);
-      return value !== null && value >= having.lower && value <= having.upper;
+      return (
+        value !== null &&
+        meets(ComparisonOperator.GTE, value, having.lower) &&
+        meets(ComparisonOperator.LTE, value, having.upper)
+      );
     }
     case HavingExpressionType.IN: {
       const value = numberAt(having.metric);
-      return value !== null && having.values.includes(value);
+      return (
+        value !== null &&
+        having.values.some(operand =>
+          meets(ComparisonOperator.EQ, value, operand),
+        )
+      );
     }
     case HavingExpressionType.IS_NULL:
       return (numberAt(having.metric) === null) !== (having.negated === true);
