@@ -21,6 +21,7 @@ import {
   AggregationExpressionOperators,
   AggregationMetricTypes,
   DerivedExpressionTypes,
+  isValueMetric,
   SortDirections,
 } from '../model/index.js';
 import {
@@ -44,16 +45,20 @@ import {
   type DateGroup,
 } from './timeAxis.js';
 import { bucketReach, metricReach } from './metricWindow.js';
-import { isAdditiveMetric, measuresText, readsOffSums } from './additive.js';
+import { isAdditiveMetric, readsOffSums } from './additive.js';
 import { previousCompanion, yearAgoAlias } from './serverLines.js';
+import { apartIn, deltaOf } from './metricCompare.js';
 import {
-  amountCurrency,
   companionAliases,
   currenciesAcross,
   derivedOperands,
 } from './currency.js';
 import { companionReading, joinCurrencies } from '../model/currency.js';
-import { isExactNumberText, measuredNumber } from '../model/values.js';
+import {
+  doubleHolds,
+  isExactNumberText,
+  measuredNumber,
+} from '../model/values.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -67,9 +72,16 @@ export interface MetricCardData {
    * written out as its column reads it rather than dropped for not being
    * one; nothing is measured, compared or aimed at over a moment. A number
    * the source sent as its exact text is that text, as its column shows it
-   * (#9149); what it is compared and aimed at with is its double.
+   * (#9149); what it is compared and aimed at with is its double
+   * (`measured`).
    */
   value: number | string | null;
+  /**
+   * The double a headline that is a number's exact text is measured by: the
+   * number its target bar is drawn at (#9149). Left out where the headline
+   * is a number, or a text that is no number.
+   */
+  measured?: number;
   /**
    * The headline against another metric. `unmatched` where the question's
    * dates cut either metric's own dates short, or miss one altogether
@@ -265,14 +277,15 @@ export function metricCard(
     spec.compare !== undefined &&
     (reach.has(spec.metric) || reach.has(spec.compare.metric));
   const written = headline[spec.metric];
+  // A number's exact text is shown as it came; a text that is no number
+  // (a moment) is shown too, measured or not.
+  const exact = value !== null && isExactNumberText(written);
   return {
     type: 'metric',
-    // A number's exact text is shown as it came; a text that is no number
-    // (a moment) is shown too, measured or not.
-    value:
-      value !== null && isExactNumberText(written)
-        ? written
-        : (value ?? (typeof written === 'string' ? written : null)),
+    value: exact
+      ? written
+      : (value ?? (typeof written === 'string' ? written : null)),
+    ...(exact && value !== null ? { measured: value } : {}),
     ...(spec.compare
       ? {
           compare: unmatched
@@ -540,7 +553,8 @@ function yearAgo(
   delete period.unmatched;
   const alias = yearAgoAlias(metric);
   // The year-ago value is the metric's own, under another alias.
-  const text = measuresText(config.metrics.find(one => one.alias === metric));
+  const entry = config.metrics.find(one => one.alias === metric);
+  const text = entry !== undefined && !isValueMetric(entry);
   const read = (key: string) => measuredNumber(row[key], text) ?? null;
   const value = read(metric);
   const counted = previousCompanion(alias);
@@ -663,17 +677,26 @@ function summed(
       );
       const measured = inReach.filter(
         bucket =>
-          measuredNumber(bucket[metric.alias], measuresText(metric)) !==
+          measuredNumber(bucket[metric.alias], !isValueMetric(metric)) !==
           undefined,
       );
       if (currenciesAcross(metric.alias, config, measured)) {
         row[metric.alias] = null;
         continue;
       }
-      const total = inReach.reduce<number | null>((sum, bucket) => {
-        const value = read(bucket, metric.alias);
-        return sum === null || value === UNMEASURED ? null : sum + value;
-      }, 0);
+      // A sum of exact texts a double does not hold is a rounded figure
+      // the card would show as if exact: nothing, as before they were
+      // measured (#9149).
+      const rounds = inReach.some(bucket => {
+        const value = bucket[metric.alias];
+        return isExactNumberText(value) && !doubleHolds(value);
+      });
+      const total = rounds
+        ? null
+        : inReach.reduce<number | null>((sum, bucket) => {
+            const value = read(bucket, metric.alias);
+            return sum === null || value === UNMEASURED ? null : sum + value;
+          }, 0);
       row[metric.alias] = total;
       if (total !== null) {
         // Same in-reach measured buckets `currenciesAcross` checked above.
@@ -736,28 +759,4 @@ function evaluate(
     default:
       return null;
   }
-}
-
-/** Whether metrics `a` and `b` on `row` are amounts in different currencies. */
-function apartIn(
-  config: Pick<AnalysisViewConfig, 'metrics'>,
-  row: RecordData,
-  a: string,
-  b: string,
-): boolean {
-  const one = amountCurrency(a, config, row);
-  const other = amountCurrency(b, config, row);
-  return one !== undefined && other !== undefined && one !== other;
-}
-
-function deltaOf(
-  value: number | null,
-  compare: number | null,
-  mode: 'delta' | 'percent',
-): number | null {
-  if (value === null || compare === null) return null;
-  if (mode === 'delta') return value - compare;
-  // By the comparison's size, as a period change is (`changeOf`): a loss of
-  // 50 against a planned loss of 100 beat the plan by half of it, +50%.
-  return compare === 0 ? null : (value - compare) / Math.abs(compare);
 }

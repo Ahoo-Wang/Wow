@@ -415,6 +415,9 @@ export function MetricCard({
       ? messages.label('label.chart.period.whole')
       : undefined;
   const figure = data.value === null ? '—' : show(data.value);
+  // The bar is drawn at the number the headline is measured by: its double
+  // where it is shown as a number's exact text (#9149).
+  const aimed = typeof data.value === 'number' ? data.value : data.measured;
   return (
     <div
       data-slot="metric-card"
@@ -494,8 +497,8 @@ export function MetricCard({
           })}
         </span>
       )}
-      {data.target !== undefined && typeof data.value === 'number' && (
-        <TargetBar value={data.value} target={data.target} show={show} />
+      {data.target !== undefined && aimed !== undefined && (
+        <TargetBar value={aimed} target={data.target} show={show} />
       )}
       {/*
         The trend takes whatever height the card has left, so a card sized

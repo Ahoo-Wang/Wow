@@ -42,8 +42,8 @@ export function isExactNumberText(value: unknown): value is `${number}` {
 /**
  * The number a reader measures a value by (#9149): a `number` as it is; a
  * number's exact text (`isExactNumberText`) by its double where `text`
- * says the value is a number, as an analysis metric's is by its function
- * (`measuresText`); anything else nothing. A point drawn from
+ * says the value is a number, as every analysis metric's is but one
+ * record's value (`isValueMetric`); anything else nothing. A point drawn from
  * `'9007199254740993'` is drawn at `9007199254740992`, and its tooltip,
  * reading table, data label and gauge value say that number, so a mark and
  * its words agree; a table cell, a card's headline and an export keep the

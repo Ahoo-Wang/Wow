@@ -33,6 +33,7 @@ import {
   type AnalysisGroup,
   type AnalysisMetric,
   type AnalysisViewConfig,
+  type BoxplotData,
   type DataViewDefinition,
   type MetricCardData,
   type RecordData,
@@ -227,6 +228,14 @@ describe('a chart measures a metric by its function (metricReader)', () => {
   });
 
   it.each([
+    [
+      AggregationMetricType.PERCENTILE,
+      {
+        type: AggregationMetricType.PERCENTILE,
+        expression: { type: 'field', field: 'amount' },
+        percentile: 50,
+      },
+    ],
     [AggregationMetricType.COUNT, { type: AggregationMetricType.COUNT }],
     [
       AggregationMetricType.DISTINCT_COUNT,
@@ -360,16 +369,26 @@ describe('a metric card adds exact-text buckets (metricCard summed)', () => {
     }) as MetricCardData;
   };
 
-  it('adds them by their doubles in one currency', () => {
-    expect(card([dayRow(D1, LONG, 'USD'), dayRow(D2, '2', 'USD')]).value).toBe(
-      LONG_DOUBLE + 2,
+  it('adds texts a double holds by their doubles in one currency', () => {
+    expect(card([dayRow(D1, '1.5', 'USD'), dayRow(D2, '2', 'USD')]).value).toBe(
+      3.5,
     );
     expect(card([dayRow(D1, 1, 'USD'), dayRow(D2, 2, 'USD')]).value).toBe(3);
   });
 
+  it('shows no whole added from a text a double does not hold, as main did', () => {
+    // Summed in doubles it would be a rounded figure shown as if exact.
+    expect(
+      card([dayRow(D1, LONG, 'USD'), dayRow(D2, '2', 'USD')]).value,
+    ).toBeNull();
+    expect(
+      card([dayRow(D1, MONEY, 'USD'), dayRow(D2, 2, 'USD')]).value,
+    ).toBeNull();
+  });
+
   it('adds no dollars to yen when the amounts are exact texts', () => {
     expect(
-      card([dayRow(D1, MONEY, 'USD'), dayRow(D2, LONG, 'JPY')]).value,
+      card([dayRow(D1, '1.5', 'USD'), dayRow(D2, '2', 'JPY')]).value,
     ).toBeNull();
     expect(card([dayRow(D1, 1, 'USD'), dayRow(D2, 2, 'JPY')]).value).toBeNull();
   });
@@ -394,9 +413,18 @@ describe("a metric card shows the row's exact text and measures its double", () 
       { timeZone: 'UTC', now: CONTEXT.now },
     ) as MetricCardData;
 
-  it('shows the headline of a card with no trend as its text', () => {
-    expect(card({ metric: 'a' }, [{ a: MONEY }]).value).toBe(MONEY);
-    expect(card({ metric: 'a' }, [{ a: 12.5 }]).value).toBe(12.5);
+  it('shows the headline of a card with no trend as its text, measured by its double', () => {
+    expect(card({ metric: 'a' }, [{ a: MONEY }])).toMatchObject({
+      value: MONEY,
+      measured: Number(MONEY),
+    });
+    const number = card({ metric: 'a' }, [{ a: 12.5 }]);
+    expect(number.value).toBe(12.5);
+    expect('measured' in number).toBe(false);
+    // An ANY's digits are no number: nothing measures them.
+    expect('measured' in card({ metric: 'code' }, [{ code: '12345' }])).toBe(
+      false,
+    );
   });
 
   it('compares the text by its double, the delta too', () => {
@@ -469,6 +497,76 @@ describe("a metric card shows the row's exact text and measures its double", () 
     );
     expect(shown.value).toBe('12345');
     expect(shown.compare?.delta).toBeNull();
+  });
+});
+
+describe('a boxplot of a minimum, percentiles and a maximum sent as their exact text', () => {
+  const quantile = (alias: string, percentile: number): AnalysisMetric => ({
+    type: AggregationMetricType.PERCENTILE,
+    alias,
+    expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+    percentile,
+  });
+  const MIN: AnalysisMetric = {
+    ...A,
+    alias: 'low',
+    function: AggregationFunction.MIN,
+  } as AnalysisMetric;
+  const MAX: AnalysisMetric = {
+    ...A,
+    alias: 'high',
+    function: AggregationFunction.MAX,
+  } as AnalysisMetric;
+  const box = (row: RecordData) =>
+    shapeChart(
+      analysisConfig({
+        groups: [
+          { type: AggregationGroupType.TERMS, field: 'wh', alias: 'wh' },
+        ],
+        metrics: [
+          MIN,
+          quantile('q1', 25),
+          quantile('q2', 50),
+          quantile('q3', 75),
+          MAX,
+        ],
+        layout: 'chart',
+        chart: {
+          type: 'boxplot',
+          boxplot: {
+            category: 'wh',
+            low: 'low',
+            q1: 'q1',
+            median: 'q2',
+            q3: 'q3',
+            high: 'high',
+          },
+        },
+      }),
+      [row],
+      undefined,
+      { timeZone: 'UTC' },
+    ) as BoxplotData;
+
+  it('is drawn at their doubles', () => {
+    const drawn = box({
+      wh: 'n',
+      low: '1',
+      q1: '2.5',
+      q2: '3',
+      q3: '4.5',
+      high: LONG,
+    });
+    expect(drawn.boxes).toEqual([
+      expect.objectContaining({
+        low: 1,
+        q1: 2.5,
+        median: 3,
+        q3: 4.5,
+        high: LONG_DOUBLE,
+      }),
+    ]);
+    expect(drawn.omitted).toBe(0);
   });
 });
 

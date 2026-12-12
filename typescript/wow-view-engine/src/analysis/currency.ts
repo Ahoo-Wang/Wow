@@ -24,10 +24,10 @@ import {
   AggregationExpressionTypes,
   AggregationMetricTypes,
   DerivedExpressionTypes,
+  isValueMetric,
 } from '../model/index.js';
 import { companionReading, joinCurrencies } from '../model/currency.js';
 import { measuredNumber } from '../model/values.js';
-import { measuresText } from './additive.js';
 import { issue } from '../filter/index.js';
 import { analysisScope } from './capability.js';
 import { metricFieldOf, metricFunctionOf } from './metricFormat.js';
@@ -374,7 +374,7 @@ export function currenciesAcross(
   const entry = byAlias.get(metric);
   if (!entry) return false;
   const measured = rows.filter(
-    row => measuredNumber(row[metric], measuresText(entry)) !== undefined,
+    row => measuredNumber(row[metric], !isValueMetric(entry)) !== undefined,
   );
   // A row whose currency nobody could read (its records hold none) says
   // nothing either way; it must not hide a yen day beside a dollar day.

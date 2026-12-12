@@ -14,6 +14,7 @@
 import { issue } from '../filter/index.js';
 import {
   AggregationMetricTypes,
+  isValueMetric,
   type AnalysisViewConfig,
   type CartesianSpec,
   type ChartType,
@@ -24,7 +25,7 @@ import {
 } from '../model/index.js';
 import { joinCurrencies } from '../model/currency.js';
 import { measuredNumber } from '../model/values.js';
-import { isAdditiveMetric, measuresText } from './additive.js';
+import { isAdditiveMetric } from './additive.js';
 import { isPercentStacked, stacks } from './chartOptions.js';
 import { currenciesAcross, metricCurrencyUnit } from './currency.js';
 
@@ -195,7 +196,12 @@ function crossesAtAPoint(
   for (const row of rows)
     for (const metric of metrics) {
       const entry = byAlias.get(metric);
-      if (measuredNumber(row[metric], measuresText(entry)) === undefined)
+      if (
+        measuredNumber(
+          row[metric],
+          entry !== undefined && !isValueMetric(entry),
+        ) === undefined
+      )
         continue;
       const readings = entry
         ? metricCurrencyUnit(entry, byAlias, row).readings

@@ -18,11 +18,15 @@ import type {
   DerivedSeries,
   RecordData,
 } from '../model/index.js';
-import { AggregationDateUnits, SortDirections } from '../model/index.js';
+import {
+  AggregationDateUnits,
+  isValueMetric,
+  SortDirections,
+} from '../model/index.js';
 import type { CartesianData } from './cartesian.js';
 import { isPercentStacked } from './chartOptions.js';
 import { timeGroup } from './timeAxis.js';
-import { isAdditiveMetric, measuresText } from './additive.js';
+import { isAdditiveMetric } from './additive.js';
 import {
   hiddenMetricRoom,
   isPrevious,
@@ -502,6 +506,8 @@ export function deriveLines(
       derived.kind === 'moving-average'
         ? movingWindow(config, derived)
         : undefined;
+    // A line of a metric that is a number reads its exact text (#9149).
+    const of = config.metrics.find(metric => metric.alias === derived.metric);
     const server =
       derived.kind === 'trend' || x === undefined
         ? undefined
@@ -510,9 +516,7 @@ export function deriveLines(
             x,
             derived,
             window,
-            measuresText(
-              config.metrics.find(metric => metric.alias === derived.metric),
-            ),
+            of !== undefined && !isValueMetric(of),
           );
     // What the projection declares of a metric it declares of the lines
     // the source drew from it: the hole the kernel's own running line and

@@ -266,6 +266,7 @@ src/
     defaults.ts               — defaultAnalysisConfig — the first metric the capability can express; the one builder of a dimension (`groupOfType` over `GroupFacts`) and of a metric (`metricOfSummary`, `summaryChoices`, `summaryOf`), `groupableFields`, `aliasOf`, `DEFAULT_MISSING_KEY`, `DEFAULT_PERCENTILE`
     limitBounds.ts            — `limitBounds`, the range 「前 N 组」 takes and what a blank stands for: a leaf, so the split's fold reads it without the defaults above it
     expressions.ts            — Aggregate and derived expression walks; a time between two moments held to its units and its two times (`DATE_DIFF`, N3)
+    metricCompare.ts          — `deltaOf`, a card's headline against what it is compared with, and `apartIn`, two amounts in different currencies, which have no difference
     metricWindow.ts           — `metricReach`: how a metric's own dates sit in the question's (`out`, `clipped`), and `withoutOutOfReach`, the rows with a metric out of them read as null
     metricCondition.ts        — `metricCondition`: a metric's own condition as its name reads it (D20 显示名) — the whole condition, and the one value of one field that names it (「金额的合计 · 已发运」) when there is one
     metricOrder.ts            — `moveMetric`: a metric moved as far as the order allows — a derived metric after what it reads, a metric before what reads it — and where it stopped (D71)

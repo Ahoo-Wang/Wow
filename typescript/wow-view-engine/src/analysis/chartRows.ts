@@ -13,9 +13,13 @@
 
 import { readInstant } from '../filter/index.js';
 import type { AnalysisViewConfig, RecordData } from '../model/index.js';
-import { AggregationGroupTypes, SortDirections } from '../model/index.js';
+import {
+  AggregationGroupTypes,
+  isValueMetric,
+  SortDirections,
+} from '../model/index.js';
 import { measuredNumber } from '../model/values.js';
-import { isAdditiveMetric, measuresText } from './additive.js';
+import { isAdditiveMetric } from './additive.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -90,15 +94,18 @@ export function measure(row: RecordData, alias: string): Measured {
 
 /**
  * `measure` for the metrics of `config`: a number, or a number's exact
- * text by its double where the metric's value is a number
- * (`measuresText`, `measuredNumber`). An alias that names no metric of
- * `config` reads as `measure` does.
+ * text by its double where the metric's value is a number, which is every
+ * metric but one record's value (`isValueMetric`: an `ANY`, `FIRST` or
+ * `LAST`, whose digits may be a string field's, #9149). An alias that
+ * names no metric of `config` reads as `measure` does.
  */
 export function metricReader(
   config: Pick<AnalysisViewConfig, 'metrics'>,
 ): RowReader {
   const text = new Set(
-    config.metrics.filter(measuresText).map(metric => metric.alias),
+    config.metrics
+      .filter(metric => !isValueMetric(metric))
+      .map(metric => metric.alias),
   );
   return (row, alias) =>
     measuredNumber(row[alias], text.has(alias)) ?? UNMEASURED;

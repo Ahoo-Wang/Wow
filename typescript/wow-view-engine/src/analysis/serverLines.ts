@@ -465,7 +465,7 @@ function expressionOf(
  * `undefined` when the rows do not carry it (the source computed none, or
  * the query was compiled without it). A number's exact text is read by its
  * double where `text`: the line's metric is a number by its function
- * (`measuresText`, #9149).
+ * (`isValueMetric`, #9149).
  */
 export function serverLineValues(
   rows: readonly RecordData[],
