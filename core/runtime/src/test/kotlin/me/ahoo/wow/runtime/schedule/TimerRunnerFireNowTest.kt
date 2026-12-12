@@ -27,6 +27,7 @@ import me.ahoo.wow.runtime.node.CommandOutcomeStatus
 import me.ahoo.wow.runtime.node.TriggerStatus
 import me.ahoo.wow.runtime.node.TriggeredCommand
 import me.ahoo.wow.runtime.timer.DetailedTimerFirer
+import me.ahoo.wow.runtime.timer.ManualTimerClaim
 import me.ahoo.wow.runtime.timer.TimerFireResult
 import me.ahoo.wow.runtime.timer.TimerFirer
 import me.ahoo.wow.runtime.timer.TimerLoop
@@ -130,13 +131,13 @@ class TimerRunnerFireNowTest {
             val inflight = async { runner.fireNow(slow.owner, "k") }
             entered.await()
             runner.fireNow(slow.owner, "k").status.assert().isEqualTo(TriggerStatus.IN_PROGRESS)
-            runner.claimForManualJob(slow.owner, "k", baseNow.toEpochMilli())
-                .assert().isEqualTo(TimerRunner.ManualTimerClaim.InProgress)
+            runner.manualJobs.claim(slow.owner, "k")
+                .assert().isEqualTo(ManualTimerClaim.InProgress)
             release.complete(Unit)
             inflight.await().status.assert().isEqualTo(TriggerStatus.EXECUTED)
 
-            runner.claimForManualJob(orderType.ref("t1", "absent"), "k", baseNow.toEpochMilli())
-                .assert().isEqualTo(TimerRunner.ManualTimerClaim.None)
+            runner.manualJobs.claim(orderType.ref("t1", "absent"), "k")
+                .assert().isEqualTo(ManualTimerClaim.None)
 
             val raceStore = object : TimerStore by store {
                 var loseNext = true
@@ -152,8 +153,8 @@ class TimerRunnerFireNowTest {
             val raced = newTimer("race-1").also { store.put(it) }
             raceRunner.fireNow(raced.owner, "k").status.assert().isEqualTo(TriggerStatus.IN_PROGRESS)
             raceStore.loseNext = true
-            raceRunner.claimForManualJob(raced.owner, "k", baseNow.toEpochMilli())
-                .assert().isEqualTo(TimerRunner.ManualTimerClaim.InProgress)
+            raceRunner.manualJobs.claim(raced.owner, "k")
+                .assert().isEqualTo(ManualTimerClaim.InProgress)
             runner.stop()
         } finally {
             loop.close()
@@ -200,8 +201,8 @@ class TimerRunnerFireNowTest {
                 concurrentFire.status.assert().isEqualTo(TriggerStatus.IN_PROGRESS)
                 concurrentFire.timerStatus.assert().isEqualTo(TimerStatus.FIRING)
 
-                val concurrentClaim = runner.claimForManualJob(timer.owner, "k", baseNow.toEpochMilli())
-                concurrentClaim.assert().isEqualTo(TimerRunner.ManualTimerClaim.InProgress)
+                val concurrentClaim = runner.manualJobs.claim(timer.owner, "k")
+                concurrentClaim.assert().isEqualTo(ManualTimerClaim.InProgress)
 
                 settleRelease.complete(Unit)
                 first.await().status.assert().isEqualTo(TriggerStatus.EXECUTED)
@@ -387,17 +388,17 @@ class TimerRunnerFireNowTest {
                     baseNow.toEpochMilli() - 1_000,
                     expiredSlotDue
                 )
-                val held = runner.claimForManualJob(expiredManual.owner, "k", baseNow.toEpochMilli())
-                    as TimerRunner.ManualTimerClaim.Held
-                runner.releaseManualJob(held, advance = false, realNow = baseNow.toEpochMilli())
+                val held = runner.manualJobs.claim(expiredManual.owner, "k")
+                    as ManualTimerClaim.Held
+                runner.manualJobs.release(held, advance = false, realNow = baseNow.toEpochMilli())
                 val restoredManual = store.find(expiredManual.owner, "k")!!
                 restoredManual.status.assert().isEqualTo(TimerStatus.PENDING)
                 restoredManual.dueAt.assert().isEqualTo(expiredSlotDue)
 
                 listOf(TimerStatus.CANCELLED, TimerStatus.FIRED, TimerStatus.PARKED).forEachIndexed { idx, status ->
                     val base = putSettled(store, "status-$idx", status)
-                    runner.claimForManualJob(base.owner, "k", baseNow.toEpochMilli())
-                        .assert().isEqualTo(TimerRunner.ManualTimerClaim.None)
+                    runner.manualJobs.claim(base.owner, "k")
+                        .assert().isEqualTo(ManualTimerClaim.None)
                     if (status == TimerStatus.PARKED) {
                         val parkedRes = runner.fireNow(base.owner, "k")
                         parkedRes.status.assert().isEqualTo(TriggerStatus.PARKED)
@@ -430,16 +431,16 @@ class TimerRunnerFireNowTest {
 
                 val oneShot = newTimer("oneshot-release", rule = ScheduleRule.At(baseNow.toEpochMilli() + 60_000))
                     .also { store.put(it) }
-                val oneShotHeld = runner.claimForManualJob(oneShot.owner, "k", baseNow.toEpochMilli())
-                    as TimerRunner.ManualTimerClaim.Held
-                runner.releaseManualJob(oneShotHeld, advance = true, realNow = baseNow.toEpochMilli())
+                val oneShotHeld = runner.manualJobs.claim(oneShot.owner, "k")
+                    as ManualTimerClaim.Held
+                runner.manualJobs.release(oneShotHeld, advance = true, realNow = baseNow.toEpochMilli())
                 store.find(oneShot.owner, "k")!!.status.assert().isEqualTo(TimerStatus.PENDING)
 
                 val badRule = newTimer("bad-release", rule = ScheduleRule.Cron("0 0 0 30 2 *", "Invalid/Zone"))
                     .also { store.put(it) }
-                val badHeld = runner.claimForManualJob(badRule.owner, "k", baseNow.toEpochMilli())
-                    as TimerRunner.ManualTimerClaim.Held
-                runner.releaseManualJob(badHeld, advance = true, realNow = baseNow.toEpochMilli())
+                val badHeld = runner.manualJobs.claim(badRule.owner, "k")
+                    as ManualTimerClaim.Held
+                runner.manualJobs.release(badHeld, advance = true, realNow = baseNow.toEpochMilli())
                 store.find(badRule.owner, "k")!!.status.assert().isEqualTo(TimerStatus.PENDING)
 
                 var raceMode = "GONE"
@@ -485,8 +486,8 @@ class TimerRunnerFireNowTest {
 
                 val claimLossTimer = newTimer("claim-loss-part").also { store.put(it) }
                 raceMode = "SIMPLE_LOSS"
-                raceRunner.claimForManualJob(claimLossTimer.owner, "k", baseNow.toEpochMilli())
-                    .assert().isEqualTo(TimerRunner.ManualTimerClaim.InProgress)
+                raceRunner.manualJobs.claim(claimLossTimer.owner, "k")
+                    .assert().isEqualTo(ManualTimerClaim.InProgress)
 
                 raceRunner.stop()
                 runner.stop()

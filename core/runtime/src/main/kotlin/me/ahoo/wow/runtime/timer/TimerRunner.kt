@@ -47,6 +47,7 @@ import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
+import java.time.Clock
 import java.time.Instant
 import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
@@ -114,6 +115,11 @@ import kotlin.time.TimeSource
  *
  * At least once, applied once: a crash after sending and before writing sends the timer again, and its target finds
  * the request id committed already.
+ *
+ * **A lapsed claim of a slot not due yet**, which only a manual run or fire takes ([ManualJobClaims.claim], [fireNow]) and
+ * a node that died inside it leaves, is put back PENDING at its slot's time, with no send and no attempt counted: the
+ * loop claims only slots that are due, so its target would refuse it as not due, and its attempts would be spent on a
+ * slot that was never late.
  */
 @InternalWowApi
 class TimerRunner(
@@ -126,8 +132,12 @@ class TimerRunner(
     private val classification: FailureClassification = RuntimeFailures.DEFAULT,
     private val timeSource: TimeSource = loop.timeSource,
 ) : PartitionWork {
-    private val options: TimerOptions get() = loop.options
+    internal val options: TimerOptions get() = loop.options
+    internal val clock: Clock get() = loop.clock
     private val parts = ConcurrentHashMap<Int, Part>()
+
+    /** The claims manual `@OnSchedule` job runs take on their job instances' tick timers. */
+    internal val manualJobs = ManualJobClaims(this)
 
     /** What this runner works out from a timer's rule before the claim, and logs when it cannot read the rule. */
     internal val ruleReading = TimerRuleReading(loop)
@@ -283,62 +293,10 @@ class TimerRunner(
         }
     }
 
-    /**
-     * Atomically claims a pending [key] timer of [owner] for the duration of a manual `@OnSchedule` job run, so
-     * [TimerLoop] on any node cannot fire a regular tick for the same job instance concurrently.
-     */
-    internal suspend fun claimForManualJob(owner: AggregateRef, key: String, realNow: Long): ManualTimerClaim {
-        val loaded = store.find(owner, key) ?: return ManualTimerClaim.None
-        if (loaded.status == TimerStatus.FIRING && loaded.dueAt > realNow) {
-            return ManualTimerClaim.InProgress
-        }
-        if (loaded.status != TimerStatus.PENDING && loaded.status != TimerStatus.FIRING) {
-            return ManualTimerClaim.None
-        }
-        val part = parts[loaded.partition]
-        if (part != null && !reserveLocal(part, loaded.id)) {
-            return ManualTimerClaim.InProgress
-        }
-        val claim = loaded.copyWith(
-            status = TimerStatus.FIRING,
-            dueAt = realNow + options.claimTtl.inWholeMilliseconds,
-        )
-        var won = false
-        try {
-            won = store.settle(listOf(TimerChange(loaded, claim))).single()
-        } finally {
-            if (!won) {
-                part?.sending?.remove(loaded.id)
-            }
-        }
-        if (!won) {
-            return ManualTimerClaim.InProgress
-        }
-        return ManualTimerClaim.Held(loaded, claim, part)
-    }
+    /** The partition [partition] this runner sends, or null when it does not own it. */
+    internal fun partOf(partition: Int): Part? = parts[partition]
 
-    /**
-     * Releases a [claim] taken by [claimForManualJob]: when [advance] is true (a full manual run covering a slot that
-     * was already due), advances the recurring timer to its next slot so [TimerLoop] does not re-run the same slot;
-     * otherwise restores the timer to PENDING as loaded.
-     */
-    internal suspend fun releaseManualJob(claim: ManualTimerClaim.Held, advance: Boolean, realNow: Long) {
-        try {
-            val next = if (advance) {
-                runCatching { ScheduleSlots.afterFired(claim.claimed, realNow) }.getOrNull()
-                    ?.copyWith(outcome = TimerOutcomes.COMMITTED)
-                    ?: restoredPending(claim.loaded)
-            } else {
-                restoredPending(claim.loaded)
-            }
-            store.settle(listOf(TimerChange(claim.claimed, next)))
-            offer(next)
-        } finally {
-            claim.part?.sending?.remove(claim.loaded.id)
-        }
-    }
-
-    private fun reserveLocal(part: Part, timerId: String): Boolean = synchronized(part) {
+    internal fun reserveLocal(part: Part, timerId: String): Boolean = synchronized(part) {
         if (!part.sending.add(timerId)) {
             return false
         }
@@ -346,7 +304,7 @@ class TimerRunner(
         true
     }
 
-    private fun restoredPending(loaded: Timer): Timer = if (loaded.status == TimerStatus.PENDING) {
+    internal fun restoredPending(loaded: Timer): Timer = if (loaded.status == TimerStatus.PENDING) {
         loaded
     } else {
         loaded.copyWith(
@@ -454,13 +412,6 @@ class TimerRunner(
             outcome = observed,
             command = TriggeredCommand(timer.requestId, timer.commandType, timer.target, status),
         )
-    }
-
-    /** Claim state of a job instance's tick timer during a manual `@OnSchedule` run. */
-    internal sealed interface ManualTimerClaim {
-        data object None : ManualTimerClaim
-        data object InProgress : ManualTimerClaim
-        class Held(val loaded: Timer, val claimed: Timer, val part: Part?) : ManualTimerClaim
     }
 
     /**
@@ -633,6 +584,14 @@ class TimerRunner(
     @Suppress("TooGenericExceptionCaught") // Whatever fails is a technical failure of this attempt.
     private suspend fun attempt(part: Part, timer: Timer) {
         val now = loop.clock.millis()
+        if (timer.status == TimerStatus.FIRING && timer.slotDueAt > now) {
+            // A lapsed claim of a slot not due yet, which only a manual run or fire takes (#8971): put back as it was,
+            // in this round's batch, with no claim, no send and no attempt; its slot is sent when it comes due. From
+            // the row as loaded, so a claim renewed meanwhile, or a timer cancelled, replaced or fired, keeps its row.
+            part.busy.remove(timer.id)
+            settle(part, timer, restoredPending(timer))
+            return
+        }
         // Everything the rule says of this send, read before the claim: a rule this node cannot step through fails the
         // attempt before anything is sent. No suspension in it, so no cancellation of this runner's to tell apart.
         val slots = try {
@@ -831,7 +790,7 @@ class TimerRunner(
     }
 
     @Suppress("TooGenericExceptionCaught") // A failed write is retried by the next poll.
-    private suspend fun <T> quietly(action: String, block: suspend () -> T): T? = try {
+    internal suspend fun <T> quietly(action: String, block: suspend () -> T): T? = try {
         block()
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -885,6 +844,7 @@ class TimerRunner(
 
     private companion object {
         val logger = KotlinLogging.logger {}
+
         val DUE_ORDER: Comparator<Timer> = compareBy<Timer>({ it.dueAt }, { it.id })
         const val NANOS_PER_SECOND = 1_000_000_000.0
     }
