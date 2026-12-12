@@ -37,6 +37,15 @@ test('PR Safety re-runs when a label is added or removed', () => {
     assert.ok(types[1].split(/,\s*/).includes(type), type);
 });
 
+test('PR Safety cancels no run of its own', () => {
+  // A required check whose latest run is cancelled blocks the pull request
+  // with every check green: two label events a moment apart did that while
+  // the workflow had a concurrency group (#9144, #9169).
+  const workflow = read('.github/workflows/pr-safety.yml');
+  assert.doesNotMatch(workflow, /^concurrency:/m);
+  assert.doesNotMatch(workflow, /^\s*cancel-in-progress:/m);
+});
+
 test(`no labeler, workflow or script applies ${LABEL}`, () => {
   const scripts = readdirSync(join(ROOT, '.github/scripts'))
     .filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))
