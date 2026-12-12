@@ -12,7 +12,8 @@
  */
 
 import type { FilterOperator } from './dsl/filter/operator.js';
-import { isJsonNumber, type TextNumbers } from './exactJson.js';
+import type { TextNumbers } from './exactJson.js';
+import { isJsonNumber } from './jsonNumber.js';
 import { marksNumberAt } from './numberPaths.js';
 
 /** The operators whose one operand is `value`. */

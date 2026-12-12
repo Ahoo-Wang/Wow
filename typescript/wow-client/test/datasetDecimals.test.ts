@@ -152,6 +152,24 @@ describe("a dataset's decimals, read as its descriptor declares them (#9023)", (
     ]);
   });
 
+  it('reads them so where the descriptor declares decimals alone', async () => {
+    stubFetch(request =>
+      request.method === 'GET'
+        ? json(
+            JSON.stringify({
+              ...ORDERS,
+              fields: ORDERS.fields.filter(field => field.path === 'amount'),
+            }),
+          )
+        : listOf(['123456789012345678.9012', '0.1']),
+    );
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    expect((await orders.list(matchAll)).list).toEqual([
+      { amount: '123456789012345678.9012' },
+      { amount: 0.1 },
+    ]);
+  });
+
   it('reads a cursor, a single row and a stream so', async () => {
     service(request => {
       const kind = (request.body as { kind: string }).kind;

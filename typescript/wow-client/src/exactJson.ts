@@ -12,6 +12,7 @@
  */
 
 import { doubleHolds, plainNumber } from './decimalText.js';
+import { isJsonNumber } from './jsonNumber.js';
 
 /**
  * Which numbers of a JSON value a client reads and writes as their exact
@@ -512,17 +513,6 @@ export function parseJson(text: string, marks?: TextNumbers): unknown {
   return new Parser(text).parse(marks);
 }
 
-/** JSON's number grammar. */
-const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
-
-/**
- * Whether `text` is a JSON number, the one grammar {@link stringifyJson}
- * writes a marked string unquoted in (internal).
- */
-export function isJsonNumber(text: string): boolean {
-  return JSON_NUMBER.test(text);
-}
-
 /**
  * `value` written as `JSON.stringify` writes it, but each string `marks`
  * marks goes on the wire as the JSON number it spells, unquoted: `{"price":
@@ -563,7 +553,7 @@ function replace(
   }
   if (mine === true) {
     if (typeof value !== 'string') return value;
-    if (!JSON_NUMBER.test(value)) {
+    if (!isJsonNumber(value)) {
       throw new TypeError(`Not a JSON number: [${value}].`);
     }
     numbers.push(value);

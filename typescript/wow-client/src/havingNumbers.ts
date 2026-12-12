@@ -12,7 +12,8 @@
  */
 
 import type { HavingExpressionType } from './dsl/aggregation/index.js';
-import { isJsonNumber, type TextNumbers } from './exactJson.js';
+import type { TextNumbers } from './exactJson.js';
+import { isJsonNumber } from './jsonNumber.js';
 import { recordNumbers } from './recordNumbers.js';
 
 const CONDITION: HavingExpressionType = 'condition';

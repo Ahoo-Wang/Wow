@@ -878,6 +878,11 @@ test("a library's own tests, goldens and scripts rerun only that package", () =>
     'typescript',
     'viewEngine',
   ]);
+  // The table both packages' doubleHolds answer reruns both (#9023).
+  assert.deepEqual(
+    on(['typescript/wow-client/test/fixtures/double-holds.json']),
+    ['typescript', 'sdk', 'viewEngine'],
+  );
   // Source still reaches everything built on it.
   assert.ok(scopes(['typescript/wow-client/src/index.ts']).viewEngine);
   assert.ok(scopes(['typescript/wow-generator/src/cli.ts']).docs);
