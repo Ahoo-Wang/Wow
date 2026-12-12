@@ -221,7 +221,7 @@ db.getCollection("wow_log__shop__order").insertOne(
 db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true })
 ```
 
-日志集合为访问策略下的 `events` 查询所读的每个访问属性保有一个索引，名为 `access_<name>` 加上每个查询索引名末尾的指纹（见下文）：声明属性的索引以租户开头，包含每一个流。内置的 `owner` 和 `space` 的索引方式不同。有其中之一的流还会在自己的字段 `access_key` 中保存按租户限定的值（租户的长度、一个冒号、租户，再接值），`access_owner` 和 `access_space` 是这些键的稀疏索引。因此，两者都没有的聚合（例如由任务创建的聚合）的流不会添加索引项；对 owner 或 space 的相等与 `$in` 只读取该租户的索引项，在 `anyOf` 中也是如此。取反与 `isNull` 不走它自己的访问索引，与 PostgreSQL 相同。读取所有租户的查询（`Wow-Scope: tenant=*`）没有用来限定键的租户，所以它对 owner 或 space 的相等会扫描集合。`access_key` 是存储自己的字段：记录和 SPI 都不会读取它。
+日志集合为访问策略下的 `events` 查询所读的每个访问属性保有一个索引，名为 `access_<name>` 加上每个查询索引名末尾的指纹（见下文）：声明属性的索引以租户开头，包含每一个流。内置的 `owner` 和 `space` 的索引方式不同。有其中之一的流还会在自己的字段 `access_key` 中保存按租户限定的值（租户的长度、一个冒号、租户，再接值），`access_owner` 和 `access_space` 是这些键的稀疏索引。因此，两者都没有的聚合（例如由任务创建的聚合）的流不会添加索引项；对 owner 或 space 的相等与 `$in` 只读取该租户的索引项，在 `anyOf` 中也是如此。取反与 `isNull` 不走它自己的访问索引，与 PostgreSQL 相同。读取所有租户的查询（`Wow-Scope: tenant=*`）没有用来限定键的租户，所以它对 owner 或 space 的相等会扫描集合。`access_key` 是存储自己的字段：记录和 SPI 都不会读取它。没有值的声明属性不像 owner 和 space 那样被省去：每个存储都把它保存为显式的 `null`，多值属性则保存为空数组，因为访问策略的 `isNull()` 和 `isEmpty()` 由它作答（[编写访问策略](../guide/ownership#write-an-access-policy)）。在这里，每个这样的流都会在该属性的索引中添加一个索引项，与有值的流一样；每个这样的快照也会在快照集合上该属性的索引中添加一个：估算这些索引的大小时，按该类型的全部流和快照计，而不是只按有值的计。
 
 声明了访问属性的聚合类型，其快照集合在持有显式 `null` 声明属性的快照文档上还会保存 `access_null`（按名称排序的数组，无显式 `null` 时移除该字段），并维护一个部分多键索引，名为 `access_null_marker` 加指纹（`{tenant_id: 1, access_null: 1, _id: 1}`，部分过滤 `{deleted: false, access_null: {$exists: true}}`）。访问策略对声明属性的 `isNull()` 编译为 `{access_null: "<name>"}`，使计数查询走纯索引覆盖（`COUNT_SCAN`，读取 0 份文档），不受缺失键比例影响。
 
