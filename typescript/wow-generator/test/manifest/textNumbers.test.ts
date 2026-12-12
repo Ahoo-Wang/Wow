@@ -78,181 +78,6 @@ describe('the exact numbers of a schema', () => {
     ]);
   });
 
-  it("marks a property beside a map's exact values by its own marks, none for a string or a plain number (#9030)", () => {
-    const string = { type: 'string' };
-    const int = { type: 'integer', format: 'int32' };
-    const derived = numbers({});
-    // The client reads an own mark before the map's `'*'`: an unmarked
-    // property would be read, filtered and grouped as a map key.
-    expect(
-      derived.marks(
-        {
-          type: 'object',
-          properties: { color: string, count: int, id: long },
-          additionalProperties: long,
-        },
-        'Attributes',
-      ),
-    ).toEqual({
-      members: {
-        color: { members: {} },
-        count: { members: {} },
-        id: true,
-        '*': true,
-      },
-    });
-    // Declared in one part of an allOf, the map in another.
-    expect(
-      derived.marks(
-        {
-          allOf: [
-            object({ color: string }),
-            { type: 'object', additionalProperties: long },
-          ],
-        },
-        'Attributes',
-      ),
-    ).toEqual({ members: { color: { members: {} }, '*': true } });
-    expect(
-      derived.marks(
-        {
-          allOf: [
-            {
-              type: 'object',
-              properties: { color: string },
-              additionalProperties: long,
-            },
-            object({ count: int }),
-          ],
-        },
-        'Attributes',
-      ),
-    ).toEqual({
-      members: { color: { members: {} }, count: { members: {} }, '*': true },
-    });
-    // A class by reference, its map in an unwrapped allOf part, as the
-    // Manifest writes an any-getter's (SchemaShapes.additionalPropertiesOf).
-    expect(
-      numbers({ Item: object({ sku: string, qty: int }) }).marks(
-        {
-          allOf: [ref('Item'), { type: 'object', additionalProperties: long }],
-        },
-        'Item',
-      ),
-    ).toEqual({
-      members: { sku: { members: {} }, qty: { members: {} }, '*': true },
-    });
-    // Two parts that each declare properties beside a map: all of them.
-    expect(
-      derived.marks(
-        {
-          allOf: [
-            {
-              type: 'object',
-              properties: { color: string },
-              additionalProperties: long,
-            },
-            {
-              type: 'object',
-              properties: { count: int },
-              additionalProperties: long,
-            },
-          ],
-        },
-        'Attributes',
-      ),
-    ).toEqual({
-      members: { color: { members: {} }, count: { members: {} }, '*': true },
-    });
-    // Alternatives: a name one declares that the other's map may hold as a
-    // key is read by the map's marks, as before; one both declare is not.
-    expect(
-      derived.marks(
-        {
-          oneOf: [
-            {
-              type: 'object',
-              properties: { color: string, label: string },
-              additionalProperties: long,
-            },
-            {
-              type: 'object',
-              properties: { count: int, label: string },
-              additionalProperties: long,
-            },
-          ],
-        },
-        'Attributes',
-      ),
-    ).toEqual({ members: { label: { members: {} }, '*': true } });
-    expect(
-      derived.marks(
-        {
-          anyOf: [
-            {
-              type: 'object',
-              properties: { color: string },
-              additionalProperties: long,
-            },
-            object({ id: long }),
-          ],
-        },
-        'Attributes',
-      ),
-    ).toEqual({ members: { color: { members: {} }, id: true, '*': true } });
-    // Beside a reference, and beside the cases a member tells apart.
-    expect(
-      numbers({ Base: object({ label: string }) }).marks(
-        { $ref: '#/$defs/Base', additionalProperties: long },
-        'Attributes',
-      ),
-    ).toEqual({ members: { label: { members: {} }, '*': true } });
-    expect(
-      derived.marks(
-        {
-          allOf: [
-            {
-              oneOf: [
-                object({ kind: { enum: ['a'] }, n: long }),
-                object({ kind: { enum: ['b'] }, n: int }),
-              ],
-            },
-            {
-              type: 'object',
-              properties: { label: string },
-              additionalProperties: long,
-            },
-          ],
-        },
-        'Attributes',
-      ),
-    ).toEqual({
-      by: 'kind',
-      cases: {
-        a: { members: { n: true, label: { members: {} }, '*': true } },
-        b: { members: { label: { members: {} }, '*': true } },
-      },
-    });
-    // A map of plain values marks nothing, its properties nothing either.
-    expect(
-      derived.marks(
-        {
-          type: 'object',
-          properties: { color: string },
-          additionalProperties: int,
-        },
-        'Attributes',
-      ),
-    ).toBeUndefined();
-    // A map alone, and an object alone, are marked as before.
-    expect(
-      derived.marks({ type: 'object', additionalProperties: long }, 'Map'),
-    ).toEqual({ members: { '*': true } });
-    expect(derived.marks(object({ color: string, id: long }), 'Item')).toEqual({
-      members: { id: true },
-    });
-  });
-
   it('keeps every part of an allOf, and members said beside the cases in every case', () => {
     const derived = numbers({
       Tagged: {
@@ -553,5 +378,107 @@ describe('the exact numbers of a schema', () => {
     expect((thrown as GeneratorError).message).toContain(
       'one is `Node`, a recursive type not yet read',
     );
+  });
+});
+
+/**
+ * A property declared beside a map's exact values (`additionalProperties`)
+ * is marked by its own marks, `{}` where it has no exact number: the client
+ * reads an own mark before the map's `'*'`, so an unmarked property would be
+ * read, filtered and grouped as a key of the map (#9030).
+ */
+describe("a property beside a map's exact values (#9030)", () => {
+  const string = { type: 'string' };
+  const int = { type: 'integer', format: 'int32' };
+  const map = (
+    properties: Record<string, unknown>,
+    values: unknown = long,
+  ) => ({
+    type: 'object',
+    properties,
+    additionalProperties: values,
+  });
+  const attributes = (schema: unknown, defs: Record<string, unknown> = {}) =>
+    numbers(defs).marks(schema, 'Attributes');
+  const plain = { members: {} };
+
+  it('is marked by its own marks, none for a string or a plain number', () => {
+    expect(attributes(map({ color: string, count: int, id: long }))).toEqual({
+      members: { color: plain, count: plain, id: true, '*': true },
+    });
+  });
+
+  it('is marked wherever the object declares it: another allOf part, or a class by reference with the map in an unwrapped part', () => {
+    expect(attributes({ allOf: [object({ color: string }), map({})] })).toEqual(
+      { members: { color: plain, '*': true } },
+    );
+    expect(
+      attributes({ allOf: [map({ color: string }), object({ count: int })] }),
+    ).toEqual({ members: { color: plain, count: plain, '*': true } });
+    expect(
+      attributes({ allOf: [map({ color: string }), map({ count: int })] }),
+    ).toEqual({ members: { color: plain, count: plain, '*': true } });
+    // As the Manifest writes an any-getter's (SchemaShapes.additionalPropertiesOf).
+    expect(
+      attributes(
+        {
+          allOf: [ref('Item'), { type: 'object', additionalProperties: long }],
+        },
+        { Item: object({ sku: string, qty: int }) },
+      ),
+    ).toEqual({ members: { sku: plain, qty: plain, '*': true } });
+  });
+
+  it('is marked beside a reference', () => {
+    expect(
+      attributes(
+        { $ref: '#/$defs/Base', additionalProperties: long },
+        { Base: object({ label: string }) },
+      ),
+    ).toEqual({ members: { label: plain, '*': true } });
+  });
+
+  it('is marked in each case a member tells apart, said beside the cases or in a part of their own', () => {
+    const tagged = {
+      oneOf: [
+        object({ kind: { enum: ['a'] }, n: long }),
+        object({ kind: { enum: ['b'] }, n: int }),
+      ],
+    };
+    const cases = {
+      by: 'kind',
+      cases: {
+        a: { members: { n: true, label: plain, '*': true } },
+        b: { members: { label: plain, '*': true } },
+      },
+    };
+    expect(attributes({ allOf: [tagged, map({ label: string })] })).toEqual(
+      cases,
+    );
+    expect(attributes({ ...map({ label: string }), ...tagged })).toEqual(cases);
+  });
+
+  it("is marked across a union's alternatives only where no other alternative's map may hold it as a key", () => {
+    expect(
+      attributes({
+        oneOf: [
+          map({ color: string, label: string }),
+          map({ count: int, label: string }),
+        ],
+      }),
+    ).toEqual({ members: { label: plain, '*': true } });
+    expect(
+      attributes({ anyOf: [map({ color: string }), object({ id: long })] }),
+    ).toEqual({ members: { color: plain, id: true, '*': true } });
+  });
+
+  it('leaves a map of plain values, a map alone and an object alone as they were', () => {
+    expect(attributes(map({ color: string }, int))).toBeUndefined();
+    expect(attributes({ type: 'object', additionalProperties: long })).toEqual({
+      members: { '*': true },
+    });
+    expect(attributes(object({ color: string, id: long }))).toEqual({
+      members: { id: true },
+    });
   });
 });

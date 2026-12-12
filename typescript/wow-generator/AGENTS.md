@@ -111,6 +111,7 @@ src/
     aggregates.ts             — An aggregate's model: commands, lifecycle, access, events, state, exact numbers
     serviceRoutes.ts          — A service route's model
     textNumbers.ts            — Exact-number marks of a schema
+    textNumberShapes.ts       — The shapes those marks are read into, combined across allOf and alternatives
   openapi/                    — Reading the document: OpenApiDocument (endpoints listed once), components, references, operations, responses, schemas
   naming/                     — Identifiers and cases (naming.ts); the en-US order of names (order.ts); ModelInfo; file layout and combinePaths (paths.ts)
   analysis/                   — OpenAPI document + configuration → GenerationModel, as plain data; no ts-morph

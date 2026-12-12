@@ -67,8 +67,8 @@ export function pastSafeIntegers(
   return { ...members, [PAST_SAFE]: true } as TextNumbers;
 }
 
-/** Whether `marks`, of one kind, are {@link pastSafeIntegers}'. */
-function pastSafe(marks: TextNumbers | undefined): boolean {
+/** Whether `marks`, of one kind, are {@link pastSafeIntegers}' (internal). */
+export function pastSafe(marks: TextNumbers | undefined): boolean {
   return typeof marks === 'object' && PAST_SAFE in marks;
 }
 
@@ -124,6 +124,16 @@ export function textNumbersBy(
   return { [BY]: { discriminant, cases } };
 }
 
+/**
+ * The discriminant and cases of marks of one kind, where they are a
+ * {@link textNumbersBy}'s (internal).
+ */
+export function chosenBy(
+  marks: object,
+): TextNumbersByName[typeof BY] | undefined {
+  return BY in marks ? (marks as TextNumbersByName)[BY] : undefined;
+}
+
 /** Whether `marks` marks nothing, so plain `JSON.parse` reads the value. */
 export function marksNothing(marks: TextNumbers | undefined): boolean {
   if (marks === undefined) return true;
@@ -149,9 +159,10 @@ class Captured {
 
 /**
  * The marks of a value of one kind, a number or else an object or array:
- * lazy marks read, and the side of a {@link textNumbersOr} that kind takes.
+ * lazy marks read, and the side of a {@link textNumbersOr} that kind takes
+ * (internal).
  */
-function kind(
+export function kind(
   marks: TextNumbers | undefined,
   compound: boolean,
 ): TextNumbers | undefined {
@@ -181,8 +192,8 @@ function own(
     : undefined;
 }
 
-/** The marks of a member or item, by name, of a value whose own marks are `marks`. */
-function child(
+/** The marks of a member or item, by name, of a value whose own marks are `marks` (internal). */
+export function child(
   marks: TextNumbers | undefined,
   name: string,
 ): TextNumbers | undefined {
@@ -522,133 +533,4 @@ function replace(
     define(copy, key, replace(object[key], child(mine, key), numbers, prefix));
   }
   return copy;
-}
-
-/**
- * Whether `marks` mark the value at the dotted `path` as an exact number
- * (internal): the path's members in turn, as the parser reads them (#9030).
- * A member the marks name is an object's (an array's items are never
- * named), read by its own marks. Any other is read by `'*'`, which the
- * marks do not say is a map's or an array's (a generated union of an object
- * and an array names members beside its items): as a map's value under
- * that key, and as the member of each item of an array, which a path
- * crosses without naming it. Either may hold, so both are read. A lazy mark
- * is followed, the object side of a {@link textNumbersOr} is taken, and
- * every case of a {@link textNumbersBy}, an object's, is read: a path names
- * no case, so it is marked where any case marks it (#7615), as the server
- * reads an event body path in every event that declares it.
- *
- * @param marks - The marks of the value the path starts at
- * @param path - The path, `state.ownerKey`
- */
-export function marksNumberAt(
-  marks: TextNumbers | undefined,
-  path: string,
-): boolean {
-  return numberMarkAt(marks, path) !== undefined;
-}
-
-/**
- * The marks of a number at the dotted `path`, as {@link marksNumberAt}
- * finds it (internal): `true` where any marks read it as its text, else
- * {@link pastSafeIntegers}' where any read it so, else `undefined`. An
- * aggregation's key or stored value of the field is read with them.
- */
-export function numberMarkAt(
-  marks: TextNumbers | undefined,
-  path: string,
-): TextNumbers | undefined {
-  let at: readonly TextNumbers[] = marks === undefined ? [] : [marks];
-  for (const name of path.split('.')) {
-    at = [...new Set(at.flatMap(each => membersOf(each, name)))];
-    if (at.length === 0) return undefined;
-  }
-  return strongest(at.map(each => numberMark(each)));
-}
-
-/**
- * The marks of a number `marks` mark: of the number itself, or of an
- * array's items (an own `'*'`), where they are an array of numbers. A
- * recursive mark is read once (`seen`).
- */
-function numberMark(
-  marks: TextNumbers,
-  seen: Set<TextNumbers> = new Set(),
-): TextNumbers | undefined {
-  const mine = kind(marks, false);
-  const number =
-    mine === true ? true : pastSafe(mine) ? pastSafeIntegers() : undefined;
-  const compound = kind(marks, true);
-  if (
-    compound === undefined ||
-    compound === true ||
-    readBefore(seen, marks, compound)
-  ) {
-    return number;
-  }
-  return strongest([
-    number,
-    // An array's items, where the value may be an array.
-    ...(Object.prototype.hasOwnProperty.call(compound, '*')
-      ? [numberMark((compound as Record<string, TextNumbers>)['*']!, seen)]
-      : []),
-  ]);
-}
-
-/**
- * Whether the marks, as given or as read, are in `seen`; adds them. A lazy
- * mark is known by its function as well as by what it returns, which a
- * hand-written one may build anew at each call.
- */
-function readBefore(
-  seen: Set<TextNumbers>,
-  given: TextNumbers,
-  read: TextNumbers,
-): boolean {
-  if (seen.has(given) || seen.has(read)) return true;
-  seen.add(given).add(read);
-  return false;
-}
-
-/** `true` when any of `marks` is, else a {@link pastSafeIntegers} one, else `undefined`. */
-function strongest(
-  marks: readonly (TextNumbers | undefined)[],
-): TextNumbers | undefined {
-  if (marks.includes(true)) return true;
-  return marks.find(pastSafe);
-}
-
-/**
- * The marks of the member `name` of a value marked `marks`, as the parser
- * reads it ({@link child}): the member the marks name; else `'*'`, a map's
- * value under the key `name`, and also, since `'*'` may be an array's items,
- * the member `name` of each item.
- * Each case of a {@link textNumbersBy}, an object's, is read, but for its
- * discriminant, a string wherever a case applies. A recursive mark is read
- * once (`seen`), so a path ends.
- *
- * @param object - The value is an object: a case of a `textNumbersBy`
- */
-function membersOf(
-  marks: TextNumbers,
-  name: string,
-  seen: Set<TextNumbers> = new Set(),
-  object = false,
-): TextNumbers[] {
-  const at = kind(marks, true);
-  if (at === undefined || at === true || readBefore(seen, marks, at)) {
-    return [];
-  }
-  if (BY in at) {
-    if (name === at[BY].discriminant) return [];
-    return Object.values(at[BY].cases).flatMap(each =>
-      membersOf(each, name, seen, true),
-    );
-  }
-  const member = child(at, name);
-  if (member === undefined) return [];
-  // A member the marks name is an object's.
-  return object || Object.prototype.hasOwnProperty.call(at, name)
-    ? [member]
-    : [member, ...membersOf(member, name, seen)];
 }

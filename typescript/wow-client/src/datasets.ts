@@ -250,14 +250,13 @@ export function descriptorNumbers(
     if (typeof field.scope === 'string') arrays.add(field.scope);
   }
   const root = node();
-  /** The node at `path`, each array crossed by its items, but at `array`. */
-  const nodeAt = (path: string, array?: string): Node => {
+  const nodeAt = (path: string): Node => {
     let at = root;
     let prefix = '';
     for (const segment of path.split('.')) {
       at = step(at, segment === '{key}' ? '*' : segment);
       prefix = prefix === '' ? segment : `${prefix}.${segment}`;
-      if (arrays.has(prefix) && prefix !== array) at = step(at, '*');
+      if (arrays.has(prefix)) at = step(at, '*');
     }
     return at;
   };
@@ -268,17 +267,10 @@ export function descriptorNumbers(
   // own: none unless it is declared an integer, never the pattern's.
   for (const entry of descriptor.dynamic ?? []) {
     const at = entry.pattern.lastIndexOf('{key}');
-    const map = entry.pattern.slice(0, Math.max(0, at - 1));
     for (const key of entry.excludedKeys ?? []) {
       nodeAt(
         `${entry.pattern.slice(0, at)}${key}${entry.pattern.slice(at + 5)}`,
       );
-      // An element's items, each a map: the marks do not say the element is
-      // an array, and a path names the key right after it, so the element
-      // names the key too, with the items' own node (#9030).
-      if (arrays.has(map)) {
-        nodeAt(map, map).members.set(key, nodeAt(`${map}.${key}`));
-      }
     }
   }
   // A field that may also hold a string is left as JSON reads it: a digit
