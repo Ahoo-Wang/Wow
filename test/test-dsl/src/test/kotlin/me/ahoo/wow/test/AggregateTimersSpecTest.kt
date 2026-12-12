@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.test
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -26,9 +27,11 @@ import me.ahoo.wow.api.lifecycle.AggregateDeleted
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.RetryDefaults
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerStatus
 import org.junit.jupiter.api.Test
@@ -220,6 +223,37 @@ class AggregateTimersSpecTest {
             timer("expire")?.status.assert().isEqualTo(ScheduledTimer.Status.CANCELLED)
             expectNothingDue(1.minutes * 31)
         }
+    }
+
+    @Test
+    fun `a deleting stream that sets a schedule, recorded again, should keep the timer it set`(): Unit = runBlocking {
+        val model = ticketModel()
+        val codec = EventCodec()
+        val ref = model.type.ref("acme", "t-1")
+        val expireType = model.commandTypes.first { it.type == Expire::class.java }.name
+        val body = WowJson.mapper.valueToTree<ObjectNode>(Expire("unpaid"))
+        fun stream(version: Int, vararg events: Any) = EventStreamRecord(
+            ref = ref,
+            version = version,
+            commandId = "c-$version",
+            requestId = "r-$version",
+            commandType = expireType,
+            commitTime = 1_000L * version,
+            events = events.map { codec.encode(model, it) },
+            scope = Scope.NONE,
+            operator = null,
+        )
+        val timers = AggregateTimers(model, ref, codec, emptyList())
+        timers.record(stream(1, ScheduleSet("expire", ScheduleRule.after(30.minutes), ref, expireType, body)))
+        val deleting = stream(
+            2,
+            AggregateDeleted(),
+            ScheduleSet("cleanup", ScheduleRule.after(1.days), ref, expireType, body),
+        )
+        timers.record(deleting)
+        timers.record(deleting)
+        timers.find("expire")?.status.assert().isEqualTo(TimerStatus.CANCELLED)
+        timers.find("cleanup")?.status.assert().isEqualTo(TimerStatus.PENDING)
     }
 
     @Test

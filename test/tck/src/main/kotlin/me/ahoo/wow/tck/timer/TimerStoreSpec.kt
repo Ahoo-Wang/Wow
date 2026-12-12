@@ -287,6 +287,17 @@ abstract class TimerStoreSpec {
     }
 
     @Test
+    fun `cancelling all of an owner's timers at a version takes the one held at it and leaves the next`(): Unit =
+        runBlocking {
+            val held = timer(key = "held", version = 4)
+            val next = timer(key = "next", version = 5)
+            listOf(held, next).forEach { store.put(it) }
+            store.cancelAll(owner, 4).assert().isEqualTo(1)
+            store.find(owner, "held")?.status.assert().isEqualTo(TimerStatus.CANCELLED)
+            store.find(owner, "next")?.status.assert().isEqualTo(TimerStatus.PENDING)
+        }
+
+    @Test
     fun `owners whose tenant and id join alike keep their timers apart`(): Unit = runBlocking {
         // `t` / `x/y` and `t/x` / `y` both join to `context.order/t/x/y`.
         val slashedId = ownerOf("t-$run", "x/y")
