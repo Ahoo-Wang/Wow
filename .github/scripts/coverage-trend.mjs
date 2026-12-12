@@ -34,8 +34,9 @@ import {
 // Each total is read up to three times while Codecov answers a 5xx or 429 or
 // does not answer (codecov-report.mjs's `retrying`). A total still unanswered,
 // or a flag of the nightly's own report whose totals Codecov did not answer
-// until the wait's end (its uploads all in), is left out like a total the
-// report lacks, and named in the summary and a warning; the flags that were
+// until the wait's end (its uploads all in; the night's overall, which holds
+// its sessions, is then left out too), is left out like a total the report
+// lacks, and named in the summary and a warning; the flags that were
 // read are judged as ever. When no total could be compared and one went
 // unanswered, nothing was judged, so the job fails, as it does when Codecov
 // does not hold the report in time.
@@ -142,7 +143,9 @@ export function weekOld(runs, at) {
 
 /**
  * The week's comparison of `head` with `base`, each total read through
- * `retrying` (`sleep` waits between the tries).
+ * `retrying` (`sleep` waits between the tries). The `unanswered` flags of the
+ * head (the wait could not check them) are not read, nor is the head's
+ * overall total, which holds their sessions unchecked: each is named.
  */
 export async function trend({
   head,
@@ -155,7 +158,12 @@ export async function trend({
 }) {
   const read = retrying(totalsOf, { sleep, log });
   return compareTotals({
-    now: await readTotals({ sha: head, totalsOf: read, flags, unanswered }),
+    now: await readTotals({
+      sha: head,
+      totalsOf: read,
+      flags,
+      unanswered: unanswered.length ? ['overall', ...unanswered] : [],
+    }),
     then: await readTotals({ sha: base, totalsOf: read, flags }),
   });
 }
