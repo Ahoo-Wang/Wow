@@ -102,4 +102,35 @@ describe('a Manifest', () => {
       'the route pick of probe: parameters[0] has no in; the route pick of probe: parameters[1] has no name',
     );
   });
+
+  it('listing a route parameter twice is refused naming the route and the parameter, not as a generator bug (#9043)', async () => {
+    // The generated method declared it twice and its compilation failed, exit
+    // 1, asking for a report of a wow-generator bug.
+    const limit = {
+      name: 'limit',
+      in: 'query',
+      schema: { type: 'integer' },
+      required: false,
+    };
+    expect(
+      await generateFailing(
+        manifest([
+          {
+            name: 'probe',
+            aggregates: [],
+            routes: [
+              {
+                name: 'search',
+                route: { method: 'GET', path: '/probe/search' },
+                parameters: [limit, limit],
+                response: { type: 'object' },
+              },
+            ],
+          },
+        ]),
+      ),
+    ).toContain(
+      'the route search of probe lists the query parameter limit twice',
+    );
+  });
 });
