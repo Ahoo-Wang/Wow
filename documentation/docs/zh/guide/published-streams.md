@@ -37,7 +37,7 @@ fun onOrderStockConfirmed(
 ```
 
 - **事件类。** `OrderStockConfirmed` 是 ordering api 中的类。payment 的领域模块为生成的 `OrderStateView` 索取 ordering api 的契约，`implementation(wow.contract(project(":eshop-ordering-api")))`；payment 的服务无需写一行就能找到 ordering 的契约（`META-INF/wow/contract.json`）。
-- **状态。** `OrderStateView` 由 ordering api 根据契约生成：事件流带状态的每个聚合一个视图，名字是状态类名加 `View`。它包含状态的字段：ordering 要求的字段不可空，其余可空。api 里的类（`OrderItem`、`OrderStatus`）直接引用；ordering 领域内部的类型复制成视图里的嵌套类；自由结构的内容是 `ObjectNode`（任意值是 `JsonNode`）。视图里没有的字段会被忽略，所以 ordering 增加字段不会破坏读者。上游发布时不带状态（`publishState = false`）时，api 不为它生成视图，处理函数把状态声明为可空：对没有状态的事件流使用不可空的状态，节点启动时会失败。
+- **状态。** `OrderStateView` 由 ordering api 根据契约生成：事件流带状态的每个聚合一个视图，名字是状态类名加 `View`。它包含状态的字段：ordering 要求的字段不可空，其余可空。只写属性（schema 中的 `writeOnly`，见 [Manifest 指南](./manifest)）不是视图的字段，也不是视图所复制的类的字段，因为任何读取都不会答出它，任何事件流也不携带它。所有属性都是只写属性的类生成为没有字段的普通类，它的所有实例彼此相等；只有只写属性的状态也保留视图，就是这样一个普通类。api 里的类（`OrderItem`、`OrderStatus`）直接引用；ordering 领域内部的类型复制成视图里的嵌套类；自由结构的内容是 `ObjectNode`（任意值是 `JsonNode`）。视图里没有的字段会被忽略，所以 ordering 增加字段不会破坏读者。上游发布时不带状态（`publishState = false`）时，api 不为它生成视图，处理函数把状态声明为可空：对没有状态的事件流使用不可空的状态，节点启动时会失败。
 - **访问属性。** 每条发布记录的 `access` 是提交之后聚合的访问属性（属主与空间也在其中），即上游随事件流发布的访问属性，带不带状态都有；事件流未盖章时为 `null`。
 - **聚合。** `aggregates` 中的所有聚合属于同一个上下文，写作 `context.aggregate`。
 - **种类。** Saga、投影和反应器以同样的方式读取发布的事件流。
