@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -21,6 +21,10 @@ import { runGenerate } from '../../src/cli/runGenerate';
 const ORDERING_MANIFEST = resolve(
   __dirname,
   '../manifests/eshop-ordering.json',
+);
+const SERVICE_ROUTES_MANIFEST = resolve(
+  __dirname,
+  '../fixtures/service-routes.manifest.json',
 );
 
 describe('emitSchemas option for Manifest generation', () => {
@@ -109,6 +113,128 @@ describe('emitSchemas option for Manifest generation', () => {
       expect(checkCode).toBe(0);
     } finally {
       rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  it('emits service routes and transitive array/object $defs when present', async () => {
+    const out = mkdtempSync(join(tmpdir(), 'wow-gen-schemas-routes-'));
+    try {
+      const result = await new CodeGenerator({
+        inputPath: SERVICE_ROUTES_MANIFEST,
+        outputDir: out,
+        emitSchemas: true,
+        logger: new ConsoleLogger({ level: 'quiet' }),
+      }).generate();
+
+      const schemasFile = result.files.find(file =>
+        file.endsWith('/shop/schemas.ts'),
+      );
+      expect(schemasFile).toBeDefined();
+      const content = readFileSync(schemasFile!, 'utf8');
+      expect(content).toContain('export const ShopSchemas =');
+      expect(content).toContain('"routes":');
+      expect(content).toContain('"summary":');
+      expect(content).toContain('"replaceNotes":');
+      expect(content).toContain('"ping":');
+      expect(content).toContain('"sample.Summary":');
+      expect(content).toContain('"sample.Note":');
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves command idProperty, event descriptions, and handles omitted optional metadata', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wow-gen-schemas-edge-'));
+    const manifestFile = join(dir, 'manifest.json');
+    const out = join(dir, 'out');
+    const manifest = {
+      format: 1,
+      service: { name: 'edge-service' },
+      contexts: [
+        {
+          name: 'edge',
+          aggregates: [
+            {
+              name: 'item',
+              state: { schema: '#/$defs/edge.item' },
+              commands: [
+                {
+                  name: 'UpsertItem',
+                  schema: '#/$defs/edge.item.UpsertItem',
+                  idProperty: 'itemId',
+                  routes: [{ method: 'POST', path: '/edge/item/upsert' }],
+                },
+              ],
+              events: [
+                {
+                  name: 'ItemUpserted',
+                  schema: '#/$defs/edge.item.ItemUpserted',
+                  description: 'Item was upserted.',
+                },
+              ],
+            },
+          ],
+        },
+        {
+          name: 'empty',
+        },
+      ],
+      $defs: {
+        'edge.item': {
+          type: 'object',
+          properties: {
+            itemId: { type: 'string' },
+            status: { $ref: '#/$defs/edge.Status' },
+          },
+          required: ['itemId'],
+        },
+        'edge.Status': {
+          type: 'string',
+          enum: ['OPEN', 'CLOSED'],
+          'x-wow-enum-descriptions': {
+            OPEN: 'Open item',
+            CLOSED: 'Closed item',
+          },
+        },
+        'edge.item.UpsertItem': {
+          type: 'object',
+          properties: { itemId: { type: 'string' } },
+          required: ['itemId'],
+        },
+        'edge.item.ItemUpserted': {
+          type: 'object',
+          properties: { itemId: { type: 'string' } },
+          required: ['itemId'],
+        },
+      },
+    };
+    writeFileSync(manifestFile, JSON.stringify(manifest), 'utf8');
+    try {
+      const result = await new CodeGenerator({
+        inputPath: manifestFile,
+        outputDir: out,
+        emitSchemas: true,
+        logger: new ConsoleLogger({ level: 'quiet' }),
+      }).generate();
+
+      const edgeSchemas = readFileSync(
+        result.files.find(file => file.endsWith('/edge/schemas.ts'))!,
+        'utf8',
+      );
+      expect(edgeSchemas).toContain('"idProperty": "itemId"');
+      expect(edgeSchemas).toContain('"description": "Item was upserted."');
+      expect(edgeSchemas).toContain('"x-wow-enum-descriptions"');
+      expect(edgeSchemas).toContain('"edge.Status"');
+
+      const emptySchemas = readFileSync(
+        result.files.find(file => file.endsWith('/empty/schemas.ts'))!,
+        'utf8',
+      );
+      expect(emptySchemas).toContain('export const EmptySchemas =');
+      expect(emptySchemas).toContain('"$defs": {}');
+      expect(emptySchemas).not.toContain('"routes":');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
