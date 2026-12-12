@@ -17,6 +17,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.single
@@ -380,7 +381,12 @@ internal class ManifestSchemaReader(
         var result = this
         (schema["title"] as? String)?.let { result = result.copy(title = DeclarationValue.Set(it)) }
         (schema["description"] as? String)?.let { result = result.copy(description = DeclarationValue.Set(it)) }
-        schema.listedValues()?.let { result = result.copy(enumValues = DeclarationValue.Set(it)) }
+        schema.listedValues()?.let { values ->
+            result = result.copy(enumValues = DeclarationValue.Set(values))
+            schema.enumDescriptions(values)?.let { descriptions ->
+                result = result.copy(enumDescriptions = DeclarationValue.Set(descriptions))
+            }
+        }
         if (queryFacts != ManifestQueryFacts.NONE && schema["deprecated"] == true) {
             result = result.copy(deprecated = DeclarationValue.Set(QueryDeprecation()))
         }
@@ -423,6 +429,16 @@ internal class ManifestSchemaReader(
     private fun Map<*, *>.listedValues(): List<JsonNode>? = when {
         "const" in this -> listOf(this["const"].jsonValue())
         else -> (this["enum"] as? List<*>)?.map { it.jsonValue() }
+    }
+
+    private fun Map<*, *>.enumDescriptions(values: List<JsonNode>): Map<JsonNode, String>? {
+        val raw = this[SchemaDialect.ENUM_DESCRIPTIONS] as? Map<*, *> ?: return null
+        val mapped = linkedMapOf<JsonNode, String>()
+        values.forEach { value ->
+            val key = if (value.isString) value.asString() else value.toString()
+            (raw[key] as? String)?.takeIf(String::isNotBlank)?.let { mapped[value] = it }
+        }
+        return mapped.takeIf { it.isNotEmpty() }
     }
 
     private fun Map<*, *>.list(key: String): List<*> = this[key] as? List<*> ?: emptyList<Any?>()
