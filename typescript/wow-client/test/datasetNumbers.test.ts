@@ -371,6 +371,45 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
     }
   });
 
+  it('reads a map key its pattern excludes by its own declaration, not the pattern’s', async () => {
+    const mapped = descriptor(
+      [
+        { path: 'attributes.ratio', types: [QueryValueTypes.DECIMAL] },
+        { path: 'attributes.count', types: [QueryValueTypes.INTEGER] },
+      ],
+      {
+        dynamic: [
+          {
+            pattern: 'attributes.{key}',
+            types: [QueryValueTypes.INTEGER],
+            kind: QueryValueKind.SCALAR,
+            nullable: true,
+            excludedKeys: ['count', 'ratio'],
+          },
+        ],
+      } as unknown as Partial<QueryModelDescriptor>,
+    );
+    service(
+      () =>
+        json(
+          '{"list":[{"attributes":{"ratio":9007199254740993,' +
+            '"count":9007199254740993,"weight":9007199254740993}}],"limited":false}',
+        ),
+      () => json(JSON.stringify(mapped)),
+    );
+    const rows = new DatasetClient(client()).dataset('shop', 'orders');
+    expect((await rows.list(matchAll)).list).toEqual([
+      {
+        attributes: {
+          // A decimal: not this pull request's (see #9023).
+          ratio: 9007199254740992,
+          count: '9007199254740993',
+          weight: '9007199254740993',
+        },
+      },
+    ]);
+  });
+
   it('takes the marks of each new descriptor the client reads', async () => {
     const republished = descriptor([
       { path: 'member', types: [QueryValueTypes.INTEGER] },

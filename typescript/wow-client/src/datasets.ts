@@ -174,7 +174,7 @@ export function descriptorNumbers(
     if (field.scope !== undefined) arrays.add(field.scope);
   }
   const root = node();
-  const mark = (path: string) => {
+  const nodeAt = (path: string): Node => {
     let at = root;
     let prefix = '';
     for (const segment of path.split('.')) {
@@ -182,8 +182,21 @@ export function descriptorNumbers(
       prefix = prefix === '' ? segment : `${prefix}.${segment}`;
       if (arrays.has(prefix)) at = step(at, '*');
     }
-    at.exact = true;
+    return at;
   };
+  const mark = (path: string) => {
+    nodeAt(path).exact = true;
+  };
+  // A map key a pattern excludes is a field of its own, whose marks are its
+  // own: none unless it is declared an integer, never the pattern's.
+  for (const entry of descriptor.dynamic ?? []) {
+    const at = entry.pattern.lastIndexOf('{key}');
+    for (const key of entry.excludedKeys ?? []) {
+      nodeAt(
+        `${entry.pattern.slice(0, at)}${key}${entry.pattern.slice(at + 5)}`,
+      );
+    }
+  }
   for (const field of [
     ...descriptor.fields,
     ...(descriptor.dynamic ?? []).map(entry => ({
@@ -214,7 +227,7 @@ function step(at: Node, name: string): Node {
 
 /** A node's marks: its members', and a number of its own read as its text. */
 function marks(at: Node): TextNumbers {
-  if (at.members.size === 0) return EXACT;
+  if (at.members.size === 0) return at.exact ? EXACT : {};
   return at.exact ? pastSafeIntegers(members(at)) : members(at);
 }
 
