@@ -14,7 +14,14 @@
 import { describe, expect, it } from 'vitest';
 import { compareNumbers, doubleHolds } from '../src/model/values.js';
 import { readNumber } from '../src/filter/values.js';
-import { parseNumber } from '../src/ui/filter/inputs/number.js';
+import {
+  asciiDigits,
+  groupMarkOf,
+  integerDigits,
+  integerOf,
+  parseNumber,
+  withoutGrouping,
+} from '../src/ui/filter/inputs/numberText.js';
 
 /**
  * A number's exact text against a double (#9015): which texts a double
@@ -90,36 +97,85 @@ describe('readNumber', () => {
 });
 
 describe('parseNumber, the list chips and board options', () => {
-  it('reads what Number reads as the number it reads, in every language', () => {
-    for (const locale of ['en', 'de-DE', 'tr', 'pt-BR']) {
-      expect(parseNumber('12.345678901234567', true, locale)).toBe(
-        12.345678901234567,
-      );
-      expect(parseNumber('0.5', true, locale)).toBe(0.5);
-      expect(parseNumber('-3', true, locale)).toBe(-3);
-    }
-  });
-
-  it('keeps the digits of a number written as JSON writes it past a double, before Number rounds it', () => {
-    expect(parseNumber('0.1000000000000000001', true, 'de-DE')).toBe(
+  it("reads a JSON number's text on a field read exactly, its digits past a double", () => {
+    expect(parseNumber(' 42 ', true)).toBe(42);
+    expect(parseNumber('-0.5', true)).toBe(-0.5);
+    expect(parseNumber('9007199254740993', true)).toBe('9007199254740993');
+    expect(parseNumber('0.1000000000000000001', true)).toBe(
       '0.1000000000000000001',
     );
-    expect(parseNumber('09007199254740993', true)).toBe('9007199254740993');
-    expect(parseNumber('+9007199254740993.', true)).toBe('9007199254740993');
-    expect(parseNumber('9007199254740993', false)).toBe(9007199254740992);
+    expect(parseNumber('', true)).toBeNull();
   });
 
-  it('reads what Number refuses as the boxes read it, on a field read exactly', () => {
-    expect(parseNumber('9.007.199.254.740.993', true, 'de-DE')).toBe(
-      '9007199254740993',
-    );
-    expect(parseNumber('12,5', true, 'de-DE')).toBe(12.5);
-    expect(parseNumber('1,234', true, 'en')).toBe(1234);
-    expect(parseNumber('1,234', false, 'en')).toBeNull();
-    expect(parseNumber('abc', true, 'en')).toBeNull();
-    // Typed into a list, a second decimal mark is no number, as on main.
-    expect(parseNumber('1.2.5', true, 'en')).toBeNull();
-    expect(parseNumber('1,2,5', true, 'de-DE')).toBeNull();
-    expect(parseNumber('1.234,5', true, 'en')).toBeNull();
+  it("refuses on a field read exactly what is no JSON number's text, in any language", () => {
+    for (const text of [
+      '09007199254740993',
+      '+5',
+      '.5',
+      '5.',
+      '1e3',
+      '1,234',
+      '12,5',
+      '1.2.5',
+      '١٢',
+      'abc',
+    ])
+      expect(parseNumber(text, true)).toBeNull();
+  });
+
+  it('reads what Number reads on any other field, as on main', () => {
+    expect(parseNumber('9007199254740993')).toBe(9007199254740992);
+    expect(parseNumber('+5')).toBe(5);
+    expect(parseNumber('1e3')).toBe(1000);
+    expect(parseNumber('1,234')).toBeNull();
+    expect(parseNumber(' ')).toBeNull();
+  });
+});
+
+describe('the digits box of an integer field', () => {
+  it('reads the digits of every script by their Unicode value, with no table of scripts', () => {
+    expect(asciiDigits('0٣۷९৫๙０𝟗𝟡')).toBe('037959099');
+    expect(asciiDigits('a1.')).toBe('a1.');
+  });
+
+  it('takes a leading minus and digits, and nothing else', () => {
+    expect(integerDigits('-١٢')).toBe('-12');
+    expect(integerDigits('\u221212')).toBe('-12');
+    expect(integerDigits('\uFF0D１２')).toBe('-12');
+    expect(integerDigits('')).toBe('');
+    expect(integerDigits('-')).toBe('-');
+    for (const text of [
+      '1.5',
+      '1,5',
+      '1٫5',
+      '１．５',
+      '1e3',
+      '+5',
+      '--5',
+      '5-',
+      '1 000',
+      '\u200F-5',
+      '十二',
+    ])
+      expect(integerDigits(text)).toBeUndefined();
+  });
+
+  it('leaves out white space and the language group mark of a paste, and nothing else', () => {
+    expect(groupMarkOf('en')).toBe(',');
+    expect(groupMarkOf('de-DE')).toBe('.');
+    expect(withoutGrouping(' 9,007 199\u202F254 ', ',')).toBe('9007199254');
+    expect(withoutGrouping('9.007.199', '.')).toBe('9007199');
+    expect(withoutGrouping('1.5', ',')).toBe('1.5');
+    expect(withoutGrouping('1.5', '')).toBe('1.5');
+  });
+
+  it('reads the digits as the number a double holds, else their text', () => {
+    expect(integerOf('')).toBeNull();
+    expect(integerOf('-')).toBeUndefined();
+    expect(integerOf('007')).toBe(7);
+    expect(integerOf('-0042')).toBe(-42);
+    expect(integerOf('9007199254740993')).toBe('9007199254740993');
+    expect(integerOf('9'.repeat(300))).toBe('9'.repeat(300));
+    expect(integerOf('9'.repeat(301))).toBeUndefined();
   });
 });

@@ -726,7 +726,7 @@ src/
         duration.tsx          — A time since another moment: the earlier time among the fields beside it, a comparison, an amount and a unit
         daterange.tsx         — A day or a span of days, with the time of day where the field carries one
         number.tsx            — A number, a range of two; Base UI `NumberField`
-        numberText.ts         — How the number boxes read a number's text (#9015): `readTyped`, what is typed or pasted in the surface's language as Base UI's number field reads it; `numberOfDigits`, a number's text as the number a double holds or its digits; `digitsOf`, a value as the digits box shows it
+        numberText.ts         — A number's text on a field the source reads exactly (#9015): `integerDigits`, what an integer field's digits box holds (a leading minus and digits of any script, `asciiDigits` by their Unicode value); `withoutGrouping`, a paste's white space and group mark left out; `integerOf`, the digits as the number a double holds or their text; `digitsOf`, a value as the box shows it; `parseNumber`, a list's or a board option's value, a JSON number's text on a field read exactly
         relative.tsx          — Which side of now a relative window lies on
         candidates.ts         — `useCandidates`: a reference field's candidates searched from its `OptionSource` — debounced, aborted on change, paged, with a retry
         remote.tsx            — A value the host looks up: chips over a searchable `Combobox` (F-04), the host's whole list, or typed ids without either

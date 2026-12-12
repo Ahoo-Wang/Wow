@@ -67,7 +67,7 @@ import {
   PopoverTrigger,
 } from '../components/popover.js';
 import { ValueChips } from '../filter/inputs/chips.js';
-import { parseNumber } from '../filter/inputs/number.js';
+import { parseNumber } from '../filter/inputs/numberText.js';
 import { FilterValueEditor } from '../filter/FilterValueEditor.js';
 import { IconTooltip } from '../kit/IconButton.js';
 import { useSaidText, useViewMessages } from '../kit/MessagesProvider.js';
@@ -438,7 +438,7 @@ function SourceField({
   const messages = useViewMessages();
   // A reference id typed into the list is named as the engine knows it,
   // its id until then.
-  const { labels, locale } = useSurfaceDisplay();
+  const { labels } = useSurfaceDisplay();
   const remote = field.kind === 'reference' ? field.remote : undefined;
   const labelOf = (value: string | number): string =>
     remote !== undefined && labels ? labels.text(remote, value) : String(value);
@@ -475,14 +475,14 @@ function SourceField({
               value={writeValue(field.options ?? null)}
               values={values}
               label={messages.label('label.filters.list')}
-              // A number a double cannot hold keeps its digits (#9015):
-              // each panel's field takes it as its source reads it, the
-              // digits where the source reads them exactly, else the
-              // number they read as.
+              // A number option is a JSON number's text, and one a double
+              // cannot hold keeps its digits (#9015): each panel's field
+              // takes it as its source reads it, the digits where the
+              // source reads them exactly, else the number they read as.
               parse={text => {
                 const trimmed = text.trim();
                 if (!trimmed) return null;
-                return numeric ? parseNumber(trimmed, true, locale) : trimmed;
+                return numeric ? parseNumber(trimmed, true) : trimmed;
               }}
               unparsable={messages.label('label.filter.not-a-number')}
               inputMode={numeric ? 'decimal' : 'text'}
