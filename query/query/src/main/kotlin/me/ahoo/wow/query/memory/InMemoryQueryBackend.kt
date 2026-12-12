@@ -45,6 +45,7 @@ import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
+import me.ahoo.wow.query.schema.QueryStorageFamily
 import me.ahoo.wow.query.schema.QueryValueBindings
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.StorageSupport
@@ -317,13 +318,34 @@ internal class InMemoryStorageAdapter(
         if (scalars.isEmpty() || scalars.any { it.kind != QueryValueKind.SCALAR }) return capabilities
         if (!dateStrings && scalars.any { it.semanticType == Temporal.Date }) return capabilities
         VALUE_CAPABILITIES.forEach { capability ->
-            val families = scalars.map { it.storageFamilies(capability) }
-            if (families.all { sets -> sets.isNotEmpty() && sets.all(Set<*>::isNotEmpty) }) capabilities += capability
+            if (grants(capability, scalars.map { it.storageFamilies(capability) })) capabilities += capability
         }
         return capabilities
     }
 
+    /** Whether the storage families each scalar needs for [capability] are all held, a cursor's within one kind. */
+    private fun grants(capability: QueryCapability, families: List<List<Set<QueryStorageFamily>>>): Boolean =
+        families.all { sets -> sets.isNotEmpty() && sets.all(Set<*>::isNotEmpty) } &&
+            (capability != QueryCapability.CURSOR_SORT || families.withinOneCursorFamily())
+
+    /**
+     * Whether every value a cursor reads is of one kind: numbers, strings, booleans or dates. A cursor resumes after a
+     * position by comparing values, which MongoDB does within one kind alone (a `$gt` over a number matches no string),
+     * so MongoDB orders a cursor by no value whose types span two kinds, and the reference grants nothing MongoDB
+     * refuses (#6968): a field declared a string or an integer sorts a list and a page, not a cursor.
+     */
+    private fun List<List<Set<QueryStorageFamily>>>.withinOneCursorFamily(): Boolean =
+        CURSOR_FAMILIES.any { family -> all { sets -> sets.all(family::containsAll) } }
+
     companion object {
+        /** The kinds a cursor orders within, as MongoDB orders one: a number of any width, text, a boolean, a date. */
+        private val CURSOR_FAMILIES = listOf(
+            setOf(QueryStorageFamily.INTEGRAL, QueryStorageFamily.SIGNED_INTEGRAL, QueryStorageFamily.NUMERIC),
+            setOf(QueryStorageFamily.STRING, QueryStorageFamily.EXACT_STRING),
+            setOf(QueryStorageFamily.BOOLEAN),
+            setOf(QueryStorageFamily.DATE),
+        )
+
         private val VALUE_CAPABILITIES = listOf(
             QueryCapability.EXACT_MATCH,
             QueryCapability.LITERAL_MATCH,
