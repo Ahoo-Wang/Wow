@@ -4137,6 +4137,63 @@ test("a sessions table keeps each session's place, and a run without a pair is a
   assert.deepEqual(unpairedLines(alone), []);
   assert.deepEqual(anomalies(short), anomalies(alone));
   assert.match(renderReport([short]), /## Anomalies\n\nNone:/);
-  assert.match(renderReport([short]), /- axon-pg@100k 1-wow-e1-own: no pair/);
+  // The report names them under its anomalies, apart from the suite's own summary.
+  const section = renderReport([short])
+    .split('## Anomalies')[1]
+    .split('\n## ')[0];
+  assert.match(
+    section,
+    /Runs without a pair \(a note, not an anomaly[^\n]*\n\n- axon-pg@100k 1-wow-e1-own: no pair/,
+  );
   assert.doesNotMatch(renderSuite(suite), /Runs without a pair/);
+});
+
+test('a session whose up failed keeps its places in the session tables, two runs a scenario or one sweep (#9083)', () => {
+  const options = dir => ({
+    benchPath: fakeSessionBench(dir),
+    out: join(dir, 'out'),
+    warmUp: 30,
+    measure: 40,
+    repeats: 2,
+    fraction: 0.8,
+    installs: { axon: '/builds/axon-server' },
+  });
+  const failedUp = (suite, kinds) => ({
+    ...suite,
+    sessions: suite.sessions.map(session =>
+      session.name === '1-wow' ? { ...session, status: 'failed' } : session,
+    ),
+    ...Object.fromEntries(
+      kinds.map(kind => [
+        kind,
+        suite[kind].filter(it => !(it.arm === 'wow' && it.round === 0)),
+      ]),
+    ),
+  });
+  // Each rate twice a session: the failed session holds two places.
+  const sameRate = runSuite(
+    'axon-pg-same-rate',
+    options(mkdtempSync(join(tmpdir(), 'bench-'))),
+  );
+  assert.match(
+    renderSuite(failedUp(sameRate, ['runs'])),
+    /\| E1 \| Rate \| -, -, 1000\/s, 1000\/s \| 1000\/s, 1000\/s, 1000\/s, 1000\/s \|/,
+  );
+  // A suite recorded without one of its sessions still lists that session's runs, after the others.
+  assert.match(
+    renderSuite({
+      ...sameRate,
+      sessions: sameRate.sessions.filter(session => session.name !== '1-wow'),
+    }),
+    /\| E1 \| Rate \| 1000\/s, 1000\/s, 1000\/s, 1000\/s \| 1000\/s, 1000\/s, 1000\/s, 1000\/s \|/,
+  );
+  // A sweep a session: the failed session's peak is `-` in its place.
+  const peaks = runSuite(
+    'axon-pg',
+    options(mkdtempSync(join(tmpdir(), 'bench-'))),
+  );
+  assert.match(
+    renderSuite(failedUp(peaks, ['runs', 'sweeps'])),
+    /\| E1 \| -; ≥ 13000\/s at 16384 \(top step\) \| 800\/s at 64; 800\/s at 64 \|/,
+  );
 });

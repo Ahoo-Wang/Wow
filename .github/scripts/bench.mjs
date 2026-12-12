@@ -2888,9 +2888,39 @@ const SESSION_METRICS = [
 ];
 
 /**
- * A sessions suite's open-loop runs of one view, per scenario and metric, the arms side by side in session order: each
- * of an arm's sessions keeps its place, `-` where it ran no such run (#9083: an own-share run its sweep found no
- * sustainable rate for), so the n-th entry of each arm is its n-th session's.
+ * One arm's entries of [items] (runs or sweeps of one scenario or sweep, every arm's) in session order (#9083): each of
+ * its sessions keeps a place as wide as the most entries any arm's session has, `-` for each it lacks (a session whose
+ * `up` failed, an own-share run its sweep found no sustainable rate for), so the n-th entry of each arm is the same
+ * one of its sessions. A round its entries name and its sessions do not comes after them. Empty when the arm has none.
+ */
+function sessionSlots(suite, id, items, text, separator) {
+  const own = items.filter(item => item.arm === id);
+  if (own.length === 0) return '';
+  const counts = new Map();
+  for (const item of items) {
+    const key = `${item.arm}\n${item.round}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const width = Math.max(...counts.values());
+  const rounds = [
+    ...new Set([
+      ...(suite.sessions ?? [])
+        .filter(session => session.arm === id)
+        .map(session => session.round),
+      ...own.map(item => item.round),
+    ]),
+  ];
+  return rounds
+    .flatMap(round => {
+      const found = own.filter(item => item.round === round).map(text);
+      return [...found, ...Array(width - found.length).fill('-')];
+    })
+    .join(separator);
+}
+
+/**
+ * A sessions suite's open-loop runs of one view, per scenario and metric, the arms side by side in session order, each
+ * session in its place (sessionSlots).
  */
 function viewTable(suite, view) {
   const ids = suite.arms.map(arm => arm.id);
@@ -2900,34 +2930,16 @@ function viewTable(suite, view) {
     `| Scenario | Metric | ${ids.join(' | ')} |`,
     `| --- | --- | ${ids.map(() => '---').join(' | ')} |`,
   ];
-  // An arm's rounds in session order; a suite recorded without its sessions, the rounds its runs name.
-  const roundsOf = id => [
-    ...new Set(
-      (suite.sessions?.length ? suite.sessions : runs)
-        .filter(each => each.arm === id)
-        .map(each => each.round),
-    ),
-  ];
   for (const scenario of [...new Set(runs.map(run => run.scenario))]) {
-    const values = (id, format) => {
-      const own = runs.filter(
-        run => run.arm === id && run.scenario === scenario,
-      );
-      if (own.length === 0) return '-';
-      return roundsOf(id)
-        .map(
-          round =>
-            own
-              .filter(run => run.round === round)
-              .map(run =>
-                run.status === 'ok'
-                  ? format(run.metrics, run)
-                  : `**${run.status}**`,
-              )
-              .join(', ') || '-',
-        )
-        .join(', ');
-    };
+    const values = (id, format) =>
+      sessionSlots(
+        suite,
+        id,
+        runs.filter(run => run.scenario === scenario),
+        run =>
+          run.status === 'ok' ? format(run.metrics, run) : `**${run.status}**`,
+        ', ',
+      ) || '-';
     for (const [label, format] of SESSION_METRICS) {
       lines.push(
         `| ${scenario} | ${label} | ${ids.map(id => values(id, format)).join(' | ')} |`,
@@ -2951,14 +2963,15 @@ function sessionTables(suite) {
   const row = (label, key, text) => {
     const cells = ids.map(
       id =>
-        (suite.sweeps ?? [])
-          .filter(
-            run => run.arm === id && (run.label ?? run.scenario) === label,
-          )
-          .map(run =>
-            run.status === 'ok' ? text(run[key]) : `**${run.status}**`,
-          )
-          .join('; ') || '-',
+        sessionSlots(
+          suite,
+          id,
+          (suite.sweeps ?? []).filter(
+            run => (run.label ?? run.scenario) === label,
+          ),
+          run => (run.status === 'ok' ? text(run[key]) : `**${run.status}**`),
+          '; ',
+        ) || '-',
     );
     const ratio = peakRatio(suite, label, key);
     const noise = aaSpread(suite, label, key);
