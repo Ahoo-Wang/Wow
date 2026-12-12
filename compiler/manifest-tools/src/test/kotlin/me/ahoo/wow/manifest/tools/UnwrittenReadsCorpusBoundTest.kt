@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.KNOCK
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
 import org.junit.jupiter.api.Test
@@ -32,7 +31,7 @@ class UnwrittenReadsCorpusBoundTest {
     companion object {
         private const val PLAIN = "a constructor parameter of UnwrittenReadsTest\$Plain"
 
-        private val SAME: List<Row> = Writer.entries.flatMap {
+        private val SAME: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 // A recursive abstract type read as one class, held directly, in a list, or over the argument its getter
                 // writes it over: held from its first entry, so the value of its own type it writes is not walked, as
@@ -94,7 +93,7 @@ class UnwrittenReadsCorpusBoundTest {
             )
         }
 
-        private val CHANGED: List<Row> = Writer.entries.flatMap {
+        private val CHANGED: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 // A type whose arguments grow through what its writer writes, held directly or in a list: `main`'s walk
                 // overflowed its stack, as on `UnwrittenReadsModelTest`'s growing types; the walk goes into a type of
@@ -123,7 +122,7 @@ class UnwrittenReadsCorpusBoundTest {
         }
 
         /** Step 4's rows of [KeptAtMain.OWN_DECLARATIONS]: where it keeps `main`'s answer, the model's answer there. */
-        private val OWN_DECLARATIONS: List<Row> = Writer.entries.flatMap {
+        private val OWN_DECLARATIONS: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 // The model's object of the class read as at its own value of its type, one of its own there, walked
                 // once below its first.
@@ -180,7 +179,7 @@ class UnwrittenReadsCorpusBoundTest {
         }
 
         /** Step 4's rows: the model's answer on each fixture. */
-        private val STEP_4: List<Row> = OWN_DECLARATIONS + Writer.entries.flatMap {
+        private val STEP_4: List<Row> = OWN_DECLARATIONS + CORPUS_WRITERS.flatMap {
             listOf(
                 Row(UcHoldsChain::class.java, it, emptyList(), listOf("held.value.pin, $KNOCK")),
                 Row(UcHoldsChains::class.java, it, emptyList(), listOf("held[].value.pin, $KNOCK")),

@@ -13,12 +13,27 @@
 
 import type { Fetcher } from "@ahoo-wang/fetcher";
 import { WaitPlan } from "@ahoo-wang/wow-client";
+import { filter } from "@ahoo-wang/wow-client/dsl";
 import { OpsClient, OpsContract } from "@/generated/index.ts";
+import { readPages } from "@/services/readPages.ts";
 import { fromSnapshots, type TopologyRecord } from "./topologyGraph.ts";
+
+/**
+ * The most pages the estate is read in: 5,000 contexts at the service's
+ * default page size (100). Past it the page says the map is cut.
+ */
+export const TOPOLOGY_MAX_READS = 50;
+
+/** The active contexts, and whether the read stopped at its bound before the last. */
+export interface TopologyRead {
+  records: TopologyRecord[];
+  /** The records are the first ones by aggregate id, the context's name, not the whole estate. */
+  cut: boolean;
+}
 
 /** Reads active bounded-context topologies from `ops.topology` and lets operators remove decommissioned ones. */
 export interface TopologyService {
-  list(): Promise<TopologyRecord[]>;
+  list(signal?: AbortSignal): Promise<TopologyRead>;
   remove(contextName: string, reason?: string): Promise<unknown>;
 }
 
@@ -27,11 +42,28 @@ const WAIT_SNAPSHOT = { wait: WaitPlan.of(OpsContract.Wait.snapshot()) };
 export function topologyService(fetcher: Fetcher): TopologyService {
   const client = new OpsClient({ fetcher }).topology;
   return {
-    async list() {
-      const snapshots = await client.snapshots.list({
-        filter: { op: "eq", field: "state.status", value: "active" },
-      });
-      return fromSnapshots(snapshots.list);
+    /**
+     * Every active context, page by page through the service's cursor, by
+     * aggregate id (the context's name) ascending: the service orders and
+     * compares the ids, and names no page size, so its default decides (#9105).
+     */
+    async list(signal) {
+      const read = await readPages(
+        async (cursor: string | undefined, signal?: AbortSignal) => {
+          const page = await client.snapshots.cursor(
+            {
+              filter: filter.eq("state.status", "active"),
+              sort: [{ field: "aggregateId", direction: "asc" }],
+              ...(cursor === undefined ? {} : { cursor }),
+            },
+            signal ? { signal } : undefined,
+          );
+          return { rows: page.list, next: page.nextCursor ?? undefined };
+        },
+        TOPOLOGY_MAX_READS,
+        signal,
+      );
+      return { records: fromSnapshots(read.rows), cut: read.cut };
     },
     async remove(contextName, reason) {
       const trimmed = reason?.trim();

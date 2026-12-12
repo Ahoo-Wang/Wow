@@ -14,7 +14,8 @@
 import { Fetcher } from "@ahoo-wang/fetcher";
 import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { topologyService } from "./topologyService.ts";
+import type { TopologyState } from "@/generated/index.ts";
+import { TOPOLOGY_MAX_READS, topologyService } from "./topologyService.ts";
 
 function mockFetch(status: number, body: unknown) {
   const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
@@ -31,6 +32,69 @@ function mockFetch(status: number, body: unknown) {
   );
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type":
+        status < 300 ? "application/json" : "application/problem+json",
+    },
+  });
+}
+
+/** A snapshot of the active context `name`, whose aggregate id is its name, as a service syncs it. */
+function snapshot(name: string): {
+  aggregateId: string;
+  state: TopologyState;
+} {
+  return {
+    aggregateId: name,
+    state: {
+      context: {
+        name,
+        description: null,
+        aggregates: [],
+        subscriptions: [],
+        published: [],
+      },
+      digest: "d",
+      removed: false,
+      service: `${name}-service`,
+      status: "active",
+      syncedAt: "1760000000000",
+      version: "1.0.0",
+    },
+  };
+}
+
+/** `count` contexts from `from`: `ctx-<n>`. */
+function contexts(from: number, count: number) {
+  return Array.from({ length: count }, (_, index) =>
+    snapshot(`ctx-${from + index}`),
+  );
+}
+
+type PageBody = { status?: number } & Record<string, unknown>;
+
+/** Answers each request with the next of `pages`; one with a `status` is a problem. */
+function pagedFetch(pages: PageBody[]) {
+  const fetchMock = vi.fn<
+    (url: string, init?: RequestInit) => Promise<Response>
+  >(async () => {
+    const page = pages.shift() ?? {};
+    return json(page, page.status ?? 200);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+/** The bodies of the requests `fetchMock` was sent. */
+function bodies(fetchMock: { mock: { calls: [string, RequestInit?][] } }) {
+  return fetchMock.mock.calls.map(
+    ([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>,
+  );
 }
 
 describe("topologyService", () => {
@@ -93,29 +157,38 @@ describe("topologyService", () => {
           },
         },
       ],
-      limited: false,
+      nextCursor: null,
     });
 
     const svc = topologyService(new Fetcher({ baseURL: "" }));
-    const records = await svc.list();
+    const { records, cut } = await svc.list();
 
     expect(records.map((r) => r.name)).toEqual([
       "eshop-basket",
       "eshop-ordering",
     ]);
+    expect(cut).toBe(false);
+    // One page that is the last: one request, as one list was.
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(String(url)).toContain("/ops/topology/snapshot/query");
     expect(init?.method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toMatchObject({
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      kind: "cursor",
       filter: { op: "eq", field: "state.status", value: "active" },
+      sort: [{ field: "aggregateId", direction: "asc" }],
     });
+    // No page size: the service's default decides.
+    expect(body.size).toBeUndefined();
+    expect(body.limit).toBeUndefined();
+    expect(body.cursor).toBeUndefined();
   });
 
   it("returns an empty list and propagates failures from list()", async () => {
-    mockFetch(200, { list: [], limited: false });
+    mockFetch(200, { list: [], nextCursor: null });
     const svc = topologyService(new Fetcher({ baseURL: "" }));
-    expect(await svc.list()).toEqual([]);
+    expect(await svc.list()).toEqual({ records: [], cut: false });
 
     mockFetch(500, {
       title: "Internal error",
@@ -123,6 +196,113 @@ describe("topologyService", () => {
       detail: "storage down",
     });
     await expect(svc.list()).rejects.toThrow();
+  });
+
+  it("reads every active context past one page, each page from the cursor the one before answered (#9105)", async () => {
+    const fetchMock = pagedFetch([
+      { list: contexts(0, 100), nextCursor: "c1" },
+      { list: contexts(100, 20), nextCursor: null },
+    ]);
+    const { records, cut } = await topologyService(
+      new Fetcher({ baseURL: "" }),
+    ).list();
+    expect(records).toHaveLength(120);
+    expect(records.map((record) => record.name)).toContain("ctx-119");
+    expect(cut).toBe(false);
+    expect(bodies(fetchMock).map((body) => body.cursor)).toEqual([
+      undefined,
+      "c1",
+    ]);
+  });
+
+  it("reads a full page that names more, then an empty last page, as the whole estate", async () => {
+    const fetchMock = pagedFetch([
+      { list: contexts(0, 100), nextCursor: "c1" },
+      { list: [], nextCursor: null },
+    ]);
+    const { records, cut } = await topologyService(
+      new Fetcher({ baseURL: "" }),
+    ).list();
+    expect(records).toHaveLength(100);
+    expect(cut).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops at its bound of pages and says the estate is cut, holding the first pages", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const at = Number(
+        (JSON.parse(String(init?.body)) as { cursor?: string }).cursor ?? 0,
+      );
+      return json({ list: contexts(at, 2), nextCursor: String(at + 2) });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { records, cut } = await topologyService(
+      new Fetcher({ baseURL: "" }),
+    ).list();
+    expect(fetchMock).toHaveBeenCalledTimes(TOPOLOGY_MAX_READS);
+    expect(cut).toBe(true);
+    expect(records).toHaveLength(TOPOLOGY_MAX_READS * 2);
+    expect(records.map((record) => record.name)).toContain(
+      `ctx-${TOPOLOGY_MAX_READS * 2 - 1}`,
+    );
+  });
+
+  it("fails the whole read when a later page fails, as one request does", async () => {
+    pagedFetch([
+      { list: contexts(0, 100), nextCursor: "c1" },
+      { status: 500, title: "Internal error", detail: "storage down" },
+    ]);
+    await expect(
+      topologyService(new Fetcher({ baseURL: "" })).list(),
+    ).rejects.toThrow();
+  });
+
+  it("sends no further page once its signal is aborted", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn(async () => {
+      controller.abort();
+      return json({ list: contexts(0, 100), nextCursor: "c1" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      topologyService(new Fetcher({ baseURL: "" })).list(controller.signal),
+    ).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands each page's request the read's signal", async () => {
+    const fetchMock = pagedFetch([
+      { list: contexts(0, 1), nextCursor: "c1" },
+      { list: [], nextCursor: null },
+    ]);
+    const controller = new AbortController();
+    await topologyService(new Fetcher({ baseURL: "" })).list(controller.signal);
+    const signals = fetchMock.mock.calls.map(([, init]) => init?.signal);
+    expect(signals).toHaveLength(2);
+    expect(signals.every((signal) => signal && !signal.aborted)).toBe(true);
+    controller.abort();
+    expect(signals.every((signal) => signal?.aborted)).toBe(true);
+  });
+
+  it("hands the service its own cursor back and never compares ids itself, whatever their characters", async () => {
+    // Ids whose order differs by collation (case, accents, digits): the
+    // service sorts and compares them, so the console only passes back the
+    // opaque cursor it answered and keeps every row it sent.
+    const odd = ["Ctx-Z", "ctx-10", "ctx-9", "ctx-É", "ctx-a"];
+    const fetchMock = pagedFetch([
+      { list: odd.slice(0, 3).map(snapshot), nextCursor: "opaque/+=" },
+      { list: odd.slice(3).map(snapshot), nextCursor: null },
+    ]);
+    const { records } = await topologyService(
+      new Fetcher({ baseURL: "" }),
+    ).list();
+    expect(records.map((record) => record.name).sort()).toEqual(
+      [...odd].sort(),
+    );
+    expect(bodies(fetchMock)[1]).toMatchObject({
+      cursor: "opaque/+=",
+      sort: [{ field: "aggregateId", direction: "asc" }],
+    });
   });
 
   it("sends RemoveTopology with trimmed reason or empty body when blank/omitted", async () => {

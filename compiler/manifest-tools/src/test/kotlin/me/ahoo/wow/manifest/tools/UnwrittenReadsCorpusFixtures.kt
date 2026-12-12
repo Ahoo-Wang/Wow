@@ -25,6 +25,13 @@ import tools.jackson.core.TokenStreamLocation
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
 
+/**
+ * The writers the corpus answers for: a command's body and an event. A state is written by Wow's JSON too and walked as
+ * an event is, its refusals narrowed to values its class gives no default of: [UnwrittenReadsStatesTest] holds it.
+ */
+internal val CORPUS_WRITERS: List<UnwrittenReads.Writer> =
+    listOf(UnwrittenReads.Writer.COMMAND_BODY, UnwrittenReads.Writer.WOW_JSON)
+
 // The comparison corpus of UnwrittenReadsCorpusTest: how a value is read (a constructor's parameter, a setter, a field, a
 // builder's property, an any-setter) against where the class that reads it comes from (a class read `as` another, a
 // subtype listed on the class, a subtype listed on the property, an unwrapped member), each reading a value no getter

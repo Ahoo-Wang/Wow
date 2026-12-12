@@ -298,6 +298,7 @@ export function AdminPage() {
                 brands={lists.value.brands}
                 categories={lists.value.categories}
                 stocks={stocks}
+                held={lists.refreshing === true}
                 act={act}
                 feedbackAt={feedbackAt}
               />
@@ -475,24 +476,31 @@ function stockText(stocks: Loaded<ReadonlyMap<string, Stock>>, id: string): Reac
 /**
  * One product: its price, its publication, its stock in the inventory, and,
  * opened, its name, description, brand and category, or its discontinuation.
+ * While the products are read again after an action (`held`), the row shows
+ * the product as it was before it, so none of its actions does anything:
+ * Publish or Delist would act on the status shown, and every action on a
+ * product just discontinued. They keep their focus, marked `aria-disabled`.
  */
 function ProductRow({
   product,
   brands,
   categories,
   stocks,
-  act,
+  held,
+  act: actOnRow,
   feedbackAt,
 }: {
   product: Snapshot<ProductState>;
   brands: readonly Snapshot<BrandState>[];
   categories: readonly Snapshot<CategoryState>[];
   stocks: Loaded<ReadonlyMap<string, Stock>>;
+  held: boolean;
   act: Act;
   feedbackAt: (place: string) => ReactNode;
 }) {
   const { clients } = useSession();
   const [editing, setEditing] = useState(false);
+  const act: Act = (...action) => (held ? Promise.resolve() : actOnRow(...action));
   const id = product.aggregateId;
   const state = product.state;
   const place = `product:${id}`;
@@ -541,6 +549,7 @@ function ProductRow({
               size="sm"
               variant="outline"
               aria-label={`Change the price of ${state.name}`}
+              aria-disabled={held}
             >
               Change
             </Button>
@@ -582,6 +591,7 @@ function ProductRow({
               size="sm"
               variant="outline"
               aria-label={`Receive stock of ${state.name}`}
+              aria-disabled={held}
             >
               Receive
             </Button>
@@ -594,6 +604,7 @@ function ProductRow({
                 size="sm"
                 variant="outline"
                 aria-label={`Delist ${state.name}`}
+                aria-disabled={held}
                 onClick={() =>
                   act(
                     place,
@@ -608,6 +619,7 @@ function ProductRow({
               <Button
                 size="sm"
                 aria-label={`Publish ${state.name}`}
+                aria-disabled={held}
                 onClick={() =>
                   act(
                     place,
@@ -678,7 +690,7 @@ function ProductRow({
                       product={state}
                     />
                     <div>
-                      <Button type="submit" aria-label={`Save ${state.name}`}>
+                      <Button type="submit" aria-label={`Save ${state.name}`} aria-disabled={held}>
                         Save
                       </Button>
                     </div>
@@ -710,6 +722,7 @@ function ProductRow({
                       type="submit"
                       variant="destructive"
                       aria-label={`Discontinue ${state.name}`}
+                      aria-disabled={held}
                     >
                       Discontinue
                     </Button>

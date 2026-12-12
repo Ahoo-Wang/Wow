@@ -27,6 +27,7 @@ import { ROUTES } from "@/router.tsx";
 import { CallerStore } from "@/services/caller.ts";
 import type { OpsServices } from "@/services/ops.ts";
 import { createOpsEngine } from "@/views/engine.ts";
+import type { HistoryRead } from "./entryHistory.ts";
 import { ParkedHistory } from "./ParkedHistory.tsx";
 import { ParkedReading } from "./ParkedReading.tsx";
 
@@ -43,49 +44,52 @@ const FIRST = "payment-service:Saga.onEvent:shop.payment:(0):p-1";
 const SECOND = "payment-service:Saga.onEvent:shop.payment:(0):p-2";
 
 /** One history step of entry `id`, whose reason is `reason`. */
-function historyOf(id: string, reason: string): EventStream[] {
-  return [
-    {
-      aggregateId: id,
-      tenantId: "(0)",
-      version: 1,
-      commitTime: AT,
-      commandId: `c-${id}`,
-      requestId: `r-${id}`,
-      commandType: "ops.parked.RecordParked",
-      events: [
-        {
-          name: "ops.parked.ParkedRecorded",
-          revision: 1,
-          body: {
-            entry: {
-              service: "payment-service",
-              context: "shop",
-              subscription: "Saga.onEvent",
-              aggregate: {
+function historyOf(id: string, reason: string): HistoryRead {
+  return {
+    cut: false,
+    streams: [
+      {
+        aggregateId: id,
+        tenantId: "(0)",
+        version: 1,
+        commitTime: AT,
+        commandId: `c-${id}`,
+        requestId: `r-${id}`,
+        commandType: "ops.parked.RecordParked",
+        events: [
+          {
+            name: "ops.parked.ParkedRecorded",
+            revision: 1,
+            body: {
+              entry: {
+                service: "payment-service",
                 context: "shop",
-                name: "payment",
-                tenantId: "(0)",
-                id,
+                subscription: "Saga.onEvent",
+                aggregate: {
+                  context: "shop",
+                  name: "payment",
+                  tenantId: "(0)",
+                  id,
+                },
+                fromVersion: 2,
+                reason,
+                failedAt: AT,
+                recordedAt: AT,
+                retries: 0,
+                retrySpec: {
+                  maxRetries: 3,
+                  initialBackoff: "PT1M",
+                  claimTtl: "PT2M",
+                },
+                recoverable: "unknown",
+                status: "exhausted",
               },
-              fromVersion: 2,
-              reason,
-              failedAt: AT,
-              recordedAt: AT,
-              retries: 0,
-              retrySpec: {
-                maxRetries: 3,
-                initialBackoff: "PT1M",
-                claimTtl: "PT2M",
-              },
-              recoverable: "unknown",
-              status: "exhausted",
             },
           },
-        },
-      ],
-    } as unknown as EventStream,
-  ];
+        ],
+      } as unknown as EventStream,
+    ],
+  };
 }
 
 /** A promise and the hands that settle it, for a reading that answers when the row says. */
@@ -163,9 +167,9 @@ const HISTORY_ROWS: HistoryRow[] = [
 
 describe("the parked entry's detail panel, stepping between entries", () => {
   it.each(HISTORY_ROWS)("$name", async (row) => {
-    const first = deferred<EventStream[]>();
-    const firstAgain = deferred<EventStream[]>();
-    const second = deferred<EventStream[]>();
+    const first = deferred<HistoryRead>();
+    const firstAgain = deferred<HistoryRead>();
+    const second = deferred<HistoryRead>();
     let firstReads = 0;
     const source = vi.fn((id: string) => {
       if (id !== FIRST) return second.promise;
@@ -205,9 +209,9 @@ describe("the parked entry's detail panel, stepping between entries", () => {
   });
 
   it("a step back to an entry, read again, keeps its own steps when the entry left answers late", async () => {
-    const first = deferred<EventStream[]>();
-    const firstAgain = deferred<EventStream[]>();
-    const second = deferred<EventStream[]>();
+    const first = deferred<HistoryRead>();
+    const firstAgain = deferred<HistoryRead>();
+    const second = deferred<HistoryRead>();
     let firstReads = 0;
     const source = vi.fn((id: string) => {
       if (id !== FIRST) return second.promise;
@@ -382,7 +386,7 @@ describe("the parked entry's detail panel, stepping between entries", () => {
     const history = vi.fn((id: string) =>
       id === FIRST
         ? Promise.resolve(historyOf(FIRST, "the history of the first entry"))
-        : new Promise<never[]>(() => {}),
+        : new Promise<HistoryRead>(() => {}),
     );
     const callers = new CallerStore(null);
     callers.set({
@@ -405,7 +409,7 @@ describe("the parked entry's detail panel, stepping between entries", () => {
       }),
       history,
       topology: {
-        list: vi.fn(async () => []),
+        list: vi.fn(async () => ({ records: [], cut: false })),
         remove: vi.fn(async () => ({})),
       },
     };

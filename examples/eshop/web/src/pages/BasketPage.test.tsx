@@ -22,6 +22,7 @@ import {
   ALICE,
   ERIN,
   fakeServices,
+  holdReads,
   problemAnswer,
   renderShop,
   result,
@@ -388,5 +389,140 @@ describe("the basket when the catalog's names read does not answer (#9107)", () 
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Wow mug")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+/**
+ * A basket of one item whose reads can be held: `basket.items` is what the
+ * next read answers. The controls of a row act on the quantity it shows, so
+ * between a change's answer and the basket read again they are held (#9108).
+ */
+function heldBasket(quantity = 2) {
+  const basket = { items: [{ productId: "mug", unitPrice: 8.5, quantity }] };
+  const services = fakeServices([
+    [
+      "GET",
+      /^\/eshop-basket\/basket\/state$/,
+      () => ({
+        json: stateView("eshop-basket", "basket", "alice", { checkouts: 0, items: basket.items }, "alice"),
+      }),
+    ],
+    [
+      "POST",
+      /^\/eshop-catalog\/product\/snapshot\/query$/,
+      () => ({ json: { list: [], limited: false } }),
+    ],
+    ["POST", /(change-basket-item-quantity|remove-basket-item)$/, () => ({ json: result() })],
+    ["POST", /checkout-basket$/, () => ({ events: [] })],
+  ]);
+  const reads = holdReads(services.transport, "GET", /^\/eshop-basket\/basket\/state$/);
+  const commands = () =>
+    services.received.filter((r) => r.method === "POST" && !r.path.endsWith("/query"));
+  return { basket, reads, commands, received: services.received };
+}
+
+describe("the basket while it is read again after a change (#9108)", () => {
+  it("holds One more until the change shows, then builds the next press on it", async () => {
+    const { basket, reads, commands } = heldBasket();
+    renderShop("/basket", ALICE, reads.transport);
+    const more = await screen.findByRole("button", { name: "One mug more" });
+    reads.hold();
+    await userEvent.click(more);
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    expect(commands()).toHaveLength(1);
+    // The first change answered; the row still shows 2 while the basket is read again.
+    expect(screen.getByTestId("quantity")).toHaveTextContent("2");
+    expect(more).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(more);
+    expect(commands()).toHaveLength(1);
+    basket.items = [{ productId: "mug", unitPrice: 8.5, quantity: 3 }];
+    reads.release();
+    await waitFor(() => expect(screen.getByTestId("quantity")).toHaveTextContent("3"));
+    expect(more).toHaveAttribute("aria-disabled", "false");
+    await userEvent.click(more);
+    await waitFor(() => expect(commands()).toHaveLength(2));
+    expect(commands().map((r) => r.body)).toEqual([
+      { productId: "mug", quantity: 3 },
+      { productId: "mug", quantity: 4 },
+    ]);
+  });
+
+  it("holds One less until the change shows", async () => {
+    const { basket, reads, commands } = heldBasket(3);
+    renderShop("/basket", ALICE, reads.transport);
+    const less = await screen.findByRole("button", { name: "One mug less" });
+    reads.hold();
+    await userEvent.click(less);
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    expect(less).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(less);
+    expect(commands().map((r) => r.body)).toEqual([{ productId: "mug", quantity: 2 }]);
+    basket.items = [{ productId: "mug", unitPrice: 8.5, quantity: 2 }];
+    reads.release();
+    await waitFor(() => expect(screen.getByTestId("quantity")).toHaveTextContent("2"));
+    await userEvent.click(less);
+    await waitFor(() => expect(commands()).toHaveLength(2));
+    expect(commands()[1].body).toEqual({ productId: "mug", quantity: 1 });
+  });
+
+  it("sends nothing for the row of an item removed until the basket shows it gone", async () => {
+    const { basket, reads, commands } = heldBasket();
+    renderShop("/basket", ALICE, reads.transport);
+    await screen.findByRole("button", { name: "Remove mug" });
+    reads.hold();
+    await userEvent.click(screen.getByRole("button", { name: "Remove mug" }));
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    // The removed item's row is still shown; none of its controls acts.
+    expect(screen.getByRole("button", { name: "One mug more" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "One mug more" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove mug" }));
+    expect(commands().map((r) => r.path)).toEqual(["/eshop-basket/basket/remove-basket-item"]);
+    basket.items = [];
+    reads.release();
+    expect(await screen.findByText(/Your basket is empty/)).toBeInTheDocument();
+  });
+
+  it("holds Check out until the change shows", async () => {
+    const { reads, commands } = heldBasket();
+    renderShop("/basket", ALICE, reads.transport);
+    const more = await screen.findByRole("button", { name: "One mug more" });
+    reads.hold();
+    await userEvent.click(more);
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    const checkOut = screen.getByRole("button", { name: "Check out" });
+    expect(checkOut).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(checkOut);
+    expect(commands().map((r) => r.path)).toEqual([
+      "/eshop-basket/basket/change-basket-item-quantity",
+    ]);
+    reads.release();
+    await waitFor(() => expect(checkOut).toHaveAttribute("aria-disabled", "false"));
+    await userEvent.click(checkOut);
+    await waitFor(() => expect(commands()).toHaveLength(2));
+    expect(commands()[1].path).toBe("/eshop-basket/basket/checkout-basket");
+  });
+
+  it("names the basket when the read again fails, and its retry gives the controls back", async () => {
+    const { basket, reads, commands } = heldBasket();
+    renderShop("/basket", ALICE, reads.transport);
+    const more = await screen.findByRole("button", { name: "One mug more" });
+    reads.hold();
+    await userEvent.click(more);
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    basket.items = [{ productId: "mug", unitPrice: 8.5, quantity: 3 }];
+    reads.fail();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The basket service did not answer (502 Bad Gateway).",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByTestId("quantity")).toHaveTextContent("3"));
+    const again = screen.getByRole("button", { name: "One mug more" });
+    expect(again).toHaveAttribute("aria-disabled", "false");
+    await userEvent.click(again);
+    await waitFor(() => expect(commands()).toHaveLength(2));
+    expect(commands()[1].body).toEqual({ productId: "mug", quantity: 4 });
   });
 });

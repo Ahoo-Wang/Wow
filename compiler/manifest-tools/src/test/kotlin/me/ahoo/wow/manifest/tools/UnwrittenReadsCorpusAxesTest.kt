@@ -82,7 +82,7 @@ class UnwrittenReadsCorpusAxesTest {
             UcHoldsPurseOwnListed::class.java,
         )
 
-        private val SAME: List<Row> = Writer.entries.flatMap {
+        private val SAME: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 // The built class's own ignoral for writing only (`allowSetters`): it excuses no read.
                 Row(
@@ -212,7 +212,7 @@ class UnwrittenReadsCorpusAxesTest {
             ),
         )
 
-        private val CHANGED: List<Row> = Writer.entries.flatMap {
+        private val CHANGED: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 // The declared type's getter lists a class that is no subtype of its type, which `main`'s walk could not
                 // narrow the type to: left out, and the subtype listed beside it walked. In a build the walk of
@@ -277,7 +277,7 @@ class UnwrittenReadsCorpusAxesTest {
                 listOf("pin, a setter of UcUnwrappedMarked"),
                 listOf("pin, a setter of UcUnwrappedMarkedSub"),
             ),
-        ) + Writer.entries.flatMap {
+        ) + CORPUS_WRITERS.flatMap {
             listOf(
                 // The class read as reads the declared type's setter under another name: named by the name and the
                 // override Jackson reads it by (a label only).
@@ -300,14 +300,14 @@ class UnwrittenReadsCorpusAxesTest {
         /** Step 4's rows of [KeptAtMain.OWN_DECLARATIONS]: where it keeps `main`'s answer, the model's answer there. */
         private val OWN_DECLARATIONS: List<Row> =
             // The builder reads `code`, which the built class's ignoral does not reach and no writer writes.
-            Writer.entries.map {
+            CORPUS_WRITERS.map {
                 Row(
                     UcIgnoredOnBuilt::class.java,
                     it,
                     emptyList(),
                     listOf("code, a property of its builder UcIgnoredOnBuilt\$Builder")
                 )
-            } + Writer.entries.flatMap {
+            } + CORPUS_WRITERS.flatMap {
                 listOf(
                     // A concrete type's class read as reads `number`, which the type's getters do not write.
                     Row(
@@ -471,7 +471,7 @@ class UnwrittenReadsCorpusAxesTest {
             )
 
         /** Step 4's rows of [KeptAtMain.UNWRAPPED_OBJECTS]. */
-        private val UNWRAPPED_OBJECTS: List<Row> = Writer.entries.flatMap {
+        private val UNWRAPPED_OBJECTS: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 // `pin` of the `Knock` the class read as unwraps, in its place, and where the declared type's getter
                 // wrote it.
@@ -490,7 +490,7 @@ class UnwrittenReadsCorpusAxesTest {
         private val STEP_4: List<Row> = OWN_DECLARATIONS + UNWRAPPED_OBJECTS + listOf(
             Row(UcHoldsSoloHeld::class.java, Writer.COMMAND_BODY, emptyList(), listOf("held.knock.pin, $KNOCK")),
             Row(UcHoldsKnockHidden::class.java, Writer.COMMAND_BODY, emptyList(), listOf("held.knock.pin, $KNOCK")),
-        ) + Writer.entries.flatMap {
+        ) + CORPUS_WRITERS.flatMap {
             listOf(
                 Row(UcHoldsKnockUnwrapped::class.java, it, emptyList(), listOf("held.pin, $KNOCK")),
                 Row(UcHoldsKnockConverted::class.java, it, emptyList(), emptyList()),

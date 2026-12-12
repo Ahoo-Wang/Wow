@@ -37,20 +37,20 @@ class StateViewWriteOnlyTest {
     /** A state whose secret no read answers: a write-only property the class marks. */
     data class VaultState(
         val id: String,
-        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String,
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String = "",
     )
 
     /** A state whose hidden value is a Kotlin `private val` constructor property, write-only as Jackson reads it. */
-    data class HiddenState(val id: String, private val hidden: String)
+    data class HiddenState(val id: String, private val hidden: String = "")
 
     /** A state whose every property is write-only. */
     data class PinState(
-        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "",
     )
 
     /** A class of the domain a view copies, whose every property is write-only. */
     data class SealedCard(
-        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val cvv: String,
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val cvv: String = "",
     )
 
     /** A state that holds a [SealedCard]. */
@@ -68,7 +68,7 @@ class StateViewWriteOnlyTest {
     /** A state whose own `secret` is write-only, beside an entry whose `secret` is not. */
     data class LedgerState(
         val id: String,
-        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String,
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String = "",
         val entry: LedgerEntry,
     )
 

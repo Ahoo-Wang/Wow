@@ -252,14 +252,13 @@ export function foreignOf(samples, endedAt, seconds) {
 
 /**
  * The table's rows: per backend and step, each arm's sweeps and their figures, in [order] (the arms as the command
- * named them, the first the base; arms.txt), else by name.
+ * named them, the first the base; arms.txt), else by name. The base is the arm the command named first whether or not
+ * it swept (#9083): where it has no sweep at a step, its row says so (`noSweep`) and no arm has a ratio, never one
+ * against the next arm; so does a named arm's.
  */
 export function rowsOf(sessions, order = [], host = []) {
   const named = [...new Set(sessions.map(session => session.arm))].sort();
-  const arms = [
-    ...order.filter(arm => named.includes(arm)),
-    ...named.filter(arm => !order.includes(arm)),
-  ];
+  const arms = [...order, ...named.filter(arm => !order.includes(arm))];
   const rows = [];
   for (const backend of [
     ...new Set(sessions.map(session => session.backend)),
@@ -305,7 +304,10 @@ export function rowsOf(sessions, order = [], host = []) {
       const base = of(arms[0]).map(step => step.throughput);
       for (const arm of arms) {
         const runs = of(arm);
-        if (runs.length === 0) continue;
+        if (runs.length === 0) {
+          rows.push({ backend, concurrency, arm, noSweep: true });
+          continue;
+        }
         const throughputs = runs.map(step => step.throughput);
         const mid = median(throughputs);
         const mean = key => {
@@ -411,7 +413,14 @@ export function tableOf(rows, profile = '') {
       '| Clients | Arm | Throughput a sweep (/s) | × first arm (median, range) | Own spread | Refused (most) | p50 ms | p99 ms | Calls/s | Streams/call | Call ms | Statement ms | Driver ms | Snapshots/write | Write call ms | Write statement ms | Write driver ms | Leaders writing | Groups waiting | Widest window | Store cores | Kafka cores | Foreign cores (mean, worst second) |',
       '| ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     );
+    const columns = lines.at(-2).split(' | ').length;
     for (const row of rows.filter(each => each.backend === backend)) {
+      if (row.noSweep) {
+        lines.push(
+          `| ${num(row.concurrency)} | ${row.arm} | no sweep |${' - |'.repeat(columns - 3)}`,
+        );
+        continue;
+      }
       const ratio = Number.isFinite(row.ratio)
         ? `${num(row.ratio, 3)} (${num(row.range[0], 3)}–${num(row.range[1], 3)})`
         : '-';
