@@ -41,14 +41,14 @@ import me.ahoo.wow.query.schema.QueryViolation
 /**
  * The access restriction of a dataset bound to an aggregate ([DatasetAccess]) on ClickHouse: one semi-join of the
  * dataset's rows on the current access records of their aggregate, which the Sink keeps in that aggregate's
- * `<ctx>_<agg>_state` in [database] (`wow.clickhouse.database`). That table holds one row per commit, replaced by
+ * `<ctx>__<agg>__state` in [database] (`wow.clickhouse.database`). That table holds one row per commit, replaced by
  * version, so after `FINAL` each aggregate's row is its newest commit's: its `access` column holds the attributes after
  * it as JSON text ([me.ahoo.wow.spi.access.AccessValues]), empty when it recorded none, and the Sink computes a typed
  * column of each declared attribute from it, `access_<name>` (`Nullable(T)`, or `Array(T)` for a multiple one):
  *
  * ```sql
  * (<tenant column>, <id column>) IN (
- *   SELECT tenant_id, aggregate_id FROM <database>.<ctx>_<agg>_state FINAL
+ *   SELECT tenant_id, aggregate_id FROM <database>.<ctx>__<agg>__state FINAL
  *   WHERE tenant_id IN (<the query's tenants>) AND access != '' AND <predicate>)
  * ```
  *

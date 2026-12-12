@@ -240,7 +240,7 @@ class ReferenceActionsServerTest {
 
         val MEMBER_STATE = WarehouseTable(
             MemoryWarehouse.DATABASE,
-            "crm_member_state",
+            "crm__member__state",
             "uuid-member-state",
             "ReplacingMergeTree",
             listOf(SourceColumn("tenant_id", "String"), SourceColumn("state", "String")),

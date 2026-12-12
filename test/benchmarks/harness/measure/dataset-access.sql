@@ -5,7 +5,7 @@
 -- of the accounts have a second commit that moved them to another owner, in a part of its own that merges stay off,
 -- so `FINAL` merges them on every query. Statements end with a semicolon at the end of a line.
 
-CREATE TABLE IF NOT EXISTS `default`.`transfer_account_state`
+CREATE TABLE IF NOT EXISTS `default`.`transfer__account__state`
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -35,15 +35,15 @@ ORDER BY (tenant_id, aggregate_id)
 SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
-SYSTEM STOP MERGES `default`.`transfer_account_state`;
+SYSTEM STOP MERGES `default`.`transfer__account__state`;
 
-INSERT INTO `default`.`transfer_account_state` (id, tenant_id, aggregate_id, version, owner_id, access)
+INSERT INTO `default`.`transfer__account__state` (id, tenant_id, aggregate_id, version, owner_id, access)
 SELECT concat(tenant, '/a', toString(number), '@1'), tenant, concat('a', toString(number)), 1,
        concat('u', toString((number + 50) % 100)),
        concat('{"owner":"u', toString((number + 50) % 100), '","space":null}')
 FROM numbers(100000) ARRAY JOIN ['(0)', 'other'] AS tenant;
 
-INSERT INTO `default`.`transfer_account_state` (id, tenant_id, aggregate_id, version, owner_id, access)
+INSERT INTO `default`.`transfer__account__state` (id, tenant_id, aggregate_id, version, owner_id, access)
 SELECT concat(tenant, '/a', toString(number), '@2'), tenant, concat('a', toString(number)), 2,
        concat('u', toString(number % 100)),
        concat('{"owner":"u', toString(number % 100), '","space":null}')

@@ -73,9 +73,9 @@ export const CEILING = { rate: 1000, seconds: 120, accounts: 1000, rounds: 2 };
 
 /** The sink's tables of the benchmark's account, in the order the tables show them. */
 const SINK_TABLES = [
-  'transfer_account_state_events',
-  'transfer_account_state',
-  'transfer_account_events',
+  'transfer__account__state_events',
+  'transfer__account__state',
+  'transfer__account__events',
 ];
 
 /**

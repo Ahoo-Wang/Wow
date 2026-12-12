@@ -66,7 +66,7 @@ class ClickHouseSinkEngineTest {
         listOf(Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
             refusal(ddl).assert().contains(
                 "are not the Sink's",
-                "shop_order_state is ordered by (tenant_id), where the Sink orders it by (tenant_id, aggregate_id)",
+                "shop__order__state is ordered by (tenant_id), where the Sink orders it by (tenant_id, aggregate_id)",
             )
         }
     }

@@ -24,7 +24,7 @@ import java.util.Currency
 data class FlatColumn(val name: String, val type: String, val expression: String, val property: String = name)
 
 /**
- * The flat columns of the state, computed on `<ctx>_<agg>_state` and selected by `<ctx>_<agg>_state_flat`: one per
+ * The flat columns of the state, computed on `<ctx>__<agg>__state` and selected by `<ctx>__<agg>__state_flat`: one per
  * top-level scalar property of the state
  * schema, a JSON Schema of the Manifest's `$defs`, in the schema's order. A property that is an object, an array, a
  * reference or a composition is left out: nested expansion is deferred.

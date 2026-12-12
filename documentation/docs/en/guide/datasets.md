@@ -20,7 +20,7 @@ A dataset is a JSON file named `<context>.<dataset>.json`, on the class path und
   "identity": "id",
   "eventTime": "commit_time",
   "scope": { "tenant": "tenant_id", "owner": "owner_id", "space": "space_id" },
-  "storage": { "table": "eshop_ordering_order_state_flat" },
+  "storage": { "table": "eshop_ordering__order__state_flat" },
   "fields": {
     "id": { "types": ["string"], "nullable": false, "description": "The commit of the order's current state: ref@version." },
     "tenant_id": { "types": ["string"], "nullable": false },
@@ -42,7 +42,7 @@ A dataset is a JSON file named `<context>.<dataset>.json`, on the class path und
 | `identity` | The column that identifies a row: the target of id filters and the tie-breaker of every list, page and cursor, so never a sensitive column ([below](#protection)) |
 | `eventTime` | The column a relative-time filter reads by default, and the order of FIRST and LAST metrics: never a sensitive column either |
 | `scope` | The columns of each row's tenant, owner and space: a row is shown only to callers whose scope it is in. `"tenantless": true` instead declares a table with no tenant column, whose rows are all the default tenant's and read by its callers; every table the ClickHouse sink writes has one, `tenant_id`, so a tenantless dataset over it, or one naming another tenant column, is refused ([below](#protection)). `access` names the aggregate each row is of, whose access policy then decides the rows ([below](#rows-of-an-aggregate-with-an-access-policy)) |
-| `storage` | The backend's binding: on ClickHouse, the `table` it reads and an optional `deduplicate` (`"NONE"` by default, or `"FINAL"` on a replacing or collapsing MergeTree engine). `<ctx>_<agg>_state` is a `ReplacingMergeTree`, so a dataset declared directly over `_state` without `"deduplicate": "FINAL"` reads every unmerged commit row until ClickHouse merges parts; prefer `<ctx>_<agg>_state_flat`, which already reads `_state FINAL` and needs no `deduplicate`, or set `"deduplicate": "FINAL"` on `_state` |
+| `storage` | The backend's binding: on ClickHouse, the `table` it reads and an optional `deduplicate` (`"NONE"` by default, or `"FINAL"` on a replacing or collapsing MergeTree engine). `<ctx>__<agg>__state` is a `ReplacingMergeTree`, so a dataset declared directly over `_state` without `"deduplicate": "FINAL"` reads every unmerged commit row until ClickHouse merges parts; prefer `<ctx>__<agg>__state_flat`, which already reads `_state FINAL` and needs no `deduplicate`, or set `"deduplicate": "FINAL"` on `_state` |
 | `lineage` | Where its protection comes from: `source`, the default, or `none` ([below](#protection)) |
 | `fields` | Each column: its `types`, `nullable`, an optional `semantic` type, `enum` values and a `description` |
 
@@ -56,10 +56,10 @@ A dataset's columns are protected as their source is, whether the dataset declar
 
 | Table | Its protected columns |
 | --- | --- |
-| `<ctx>_<agg>_state_flat` | Each flat column whose state property is `@Sensitive`, masked as the state masks it |
-| `<ctx>_<agg>_state` | The same flat columns. The `state` and `state_numbers` columns, documents holding the protected values |
-| `<ctx>_<agg>_state_events`, `<ctx>_<agg>_events` | The `state`, `state_numbers`, `events` and `body` columns, documents holding the protected values |
-| `<ctx>_<agg>_state_mv`, `<ctx>_<agg>_events_mv` | As `_state` and `_events`, the tables these views fill and read as |
+| `<ctx>__<agg>__state_flat` | Each flat column whose state property is `@Sensitive`, masked as the state masks it |
+| `<ctx>__<agg>__state` | The same flat columns. The `state` and `state_numbers` columns, documents holding the protected values |
+| `<ctx>__<agg>__state_events`, `<ctx>__<agg>__events` | The `state`, `state_numbers`, `events` and `body` columns, documents holding the protected values |
+| `<ctx>__<agg>__state_mv`, `<ctx>__<agg>__events_mv` | As `_state` and `_events`, the tables these views fill and read as |
 
 - **A declaration only tightens.** A field may declare `sensitive`: at a higher level, or with a mask that keeps less of the value, it is masked as declared. A declaration looser than its source, a lower level or a mask that keeps more, is refused, and the node does not start; the message names the state's path. A service's dataset has no approver, so loosening a protection is a change to the state's `@Sensitive`, reviewed with the code. A dataset that must lower one belongs in the [analytics catalog](../data/datasets#sources).
 - **The identity and the event time are never protected.** A dataset compares both raw: its `identity` in id filters and as the tie-breaker of every list, page and cursor, its `eventTime` as the order of FIRST and LAST metrics. A dataset whose `identity` or `eventTime` names a column it declares `sensitive`, at either level, a column its source protects, or a column with a sensitive field inside or above it, is refused, and the node does not start; the message names the column, its role and the sensitive field. An application's `QuerySchemaSource` bean that protects either column fails each query of the dataset with `500 wow.query.failed`, naming it. Name a column that holds no sensitive value. The analytics catalog refuses such a definition too ([Datasets and the Analytics Catalog](../data/datasets)).
@@ -79,7 +79,7 @@ A dataset whose rows are each of one aggregate names that aggregate in its scope
 
 When the aggregate has an access policy ([Write an access policy](./ownership#write-an-access-policy)), the policy's `read` decides the rows, in place of the owner and space columns:
 
-- **By what the aggregate is now.** A row shows exactly when the caller may read its aggregate as it is now, whatever the row recorded when it was written. On ClickHouse these are the attributes of the aggregate's newest commit in the sink's `<context>_<aggregate>_state`, in the database the sink writes to, so a transfer or a changed attribute shows in the dataset once the sink has written that commit. An attribute a later version of the service declares gets its column on `_state` (`access_<name>`) when that version's sink starts, but each row keeps the attributes it was written with, so it has no value in an aggregate's newest row until the aggregate's next commit; to read it at once, reset the sink's subscription of the aggregate, `wow.clickhouse-sink.<aggregate>`, which writes every commit again with the attributes the log holds now ([Rebuild the warehouse](../operate/clickhouse#rebuild-the-warehouse)).
+- **By what the aggregate is now.** A row shows exactly when the caller may read its aggregate as it is now, whatever the row recorded when it was written. On ClickHouse these are the attributes of the aggregate's newest commit in the sink's `<context>_<aggregate>_state`, in the database the sink writes to, so a transfer or a changed attribute shows in the dataset once the sink has written that commit. An attribute a later version of the service declares gets its column on `_state` (`access_<name>`) when that version's sink starts, but each row keeps the attributes it was written with, so it has no value in an aggregate's newest row until the aggregate's next commit; to read it at once, reset the sink's subscription of the aggregate, `wow.clickhouse-sink@2.<aggregate>` by default, which writes every commit again with the attributes the log holds now ([Rebuild the warehouse](../operate/clickhouse#rebuild-the-warehouse)).
 - **All of an aggregate's rows or none.** The policy's whole predicate is decided on the aggregate, never on a row's own columns, and every operation of the dataset (a list, a page, a count, an aggregation) reads the same rows.
 - **No attributes, no rows.** A row is hidden from every caller the policy restricts when the warehouse holds no attributes of its aggregate: an aggregate the sink has not written yet. A policy that grants a caller every aggregate reads every row.
 - **Services and trusted code.** A service reading as itself and trusted in-process code are read by no access policy, bounded by the tenant, as for any query.

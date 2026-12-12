@@ -1,7 +1,7 @@
 -- Run on any node of the cluster; {cluster}, {shard}, {replica} and {database} are the macros ClickHouse defines for it.
 -- The Sink inserts into and reads the Distributed tables, which carry the names it expects; a _local table is one shard's replicated copy.
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_events_local` ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events_local` ON CLUSTER '{cluster}'
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -33,7 +33,7 @@ SETTINGS replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
 -- _state has the columns of _state_events but the events and the headers, and computes the flat ones.
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_local` ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_local` ON CLUSTER '{cluster}'
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -72,7 +72,7 @@ ORDER BY (tenant_id, aggregate_id)
 SETTINGS replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_events_local` ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__events_local` ON CLUSTER '{cluster}'
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -99,34 +99,34 @@ COMMENT 'wow-sink-format:1';
 
 -- Every commit of an aggregate goes to one shard: the sharding key is its tenant and id. The Sink reads the format from
 -- the comment of the tables it expects, these Distributed ones, which `AS` does not copy.
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_events` ON CLUSTER '{cluster}'
-AS `default`.`shop_order_state_events_local`
-ENGINE = Distributed('{cluster}', `default`, `shop_order_state_events_local`, sipHash64(tenant_id, aggregate_id))
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events` ON CLUSTER '{cluster}'
+AS `default`.`shop__order__state_events_local`
+ENGINE = Distributed('{cluster}', `default`, `shop__order__state_events_local`, sipHash64(tenant_id, aggregate_id))
 COMMENT 'wow-sink-format:1';
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_state` ON CLUSTER '{cluster}'
-AS `default`.`shop_order_state_local`
-ENGINE = Distributed('{cluster}', `default`, `shop_order_state_local`, sipHash64(tenant_id, aggregate_id))
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__state` ON CLUSTER '{cluster}'
+AS `default`.`shop__order__state_local`
+ENGINE = Distributed('{cluster}', `default`, `shop__order__state_local`, sipHash64(tenant_id, aggregate_id))
 COMMENT 'wow-sink-format:1';
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_events` ON CLUSTER '{cluster}'
-AS `default`.`shop_order_events_local`
-ENGINE = Distributed('{cluster}', `default`, `shop_order_events_local`, sipHash64(tenant_id, aggregate_id))
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__events` ON CLUSTER '{cluster}'
+AS `default`.`shop__order__events_local`
+ENGINE = Distributed('{cluster}', `default`, `shop__order__events_local`, sipHash64(tenant_id, aggregate_id))
 COMMENT 'wow-sink-format:1';
 
 -- The views run on every node, from its own shard's local tables.
-CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_state_mv` ON CLUSTER '{cluster}' TO `default`.`shop_order_state_local` AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__state_mv` ON CLUSTER '{cluster}' TO `default`.`shop__order__state_local` AS
 (SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers
-FROM `default`.`shop_order_state_events_local`)
+FROM `default`.`shop__order__state_events_local`)
 COMMENT 'wow-sink-format:1';
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_events_mv` ON CLUSTER '{cluster}' TO `default`.`shop_order_events_local` AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__events_mv` ON CLUSTER '{cluster}' TO `default`.`shop__order__events_local` AS
 (SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
-FROM `default`.`shop_order_state_events_local`
+FROM `default`.`shop__order__state_events_local`
 ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
-CREATE OR REPLACE VIEW `default`.`shop_order_state_flat` ON CLUSTER '{cluster}' AS
+CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` ON CLUSTER '{cluster}' AS
 SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
-FROM `default`.`shop_order_state` FINAL
-COMMENT 'wow-sink-format:1 wow-sink-flat:abec05d592597f99';
+FROM `default`.`shop__order__state` FINAL
+COMMENT 'wow-sink-format:1 wow-sink-flat:efb4cace2ef9b18d';

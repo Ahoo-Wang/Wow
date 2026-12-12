@@ -45,8 +45,8 @@ import kotlin.time.Duration.Companion.days
  * keys, newer nodes' fields, and legacy `wow_catalog` rows without `declared_paths`.
  */
 class DatasetUndeclaredSubPathTest {
-    private val stateId = DatasetFixtures.id("crm_member_state")
-    private val eventsId = DatasetFixtures.id("crm_member_events")
+    private val stateId = DatasetFixtures.id("crm__member__state")
+    private val eventsId = DatasetFixtures.id("crm__member__events")
 
     private fun wowState(
         sensitive: List<FieldSensitivity> = listOf(
@@ -83,7 +83,7 @@ class DatasetUndeclaredSubPathTest {
                 connection = FakeCatalog.CONNECTION,
                 engine = "clickhouse",
                 database = FakeCatalog.DATABASE,
-                table = "crm_member_state",
+                table = "crm__member__state",
                 tableUuid = "uuid-member-state",
                 tableEngine = "ReplacingMergeTree",
                 columns = columns,
@@ -264,7 +264,7 @@ class DatasetUndeclaredSubPathTest {
                     connection = FakeCatalog.CONNECTION,
                     engine = "clickhouse",
                     database = FakeCatalog.DATABASE,
-                    table = "crm_member_events",
+                    table = "crm__member__events",
                     tableUuid = "uuid-events",
                     tableEngine = "ReplacingMergeTree",
                     columns = listOf(SourceColumn("tenant_id", "String"), SourceColumn("body", "String")),

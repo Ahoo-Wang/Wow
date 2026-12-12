@@ -68,6 +68,7 @@ public final class me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider : me/ahoo/
 	public static final field Companion Lme/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider$Companion;
 	public static final field DDL Lme/ahoo/wow/spi/config/ProviderOption;
 	public static final field DEDUPLICATION_WINDOW Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
+	public static final field DEFAULT_GENERATION I
 	public static final field ENABLED Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field GENERATION Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field INSERT_INTERVAL Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;

@@ -64,11 +64,12 @@ class ClickHouseSinkProviderTest {
     fun `the sink's subscriptions keep their name in the first generation and carry a raised one`() {
         val endpoint = "endpoint" to "http://127.0.0.1:1"
         ClickHouseSinks.processorOf(1).assert().isEqualTo(ClickHouseSinks.PROCESSOR)
-        ClickHouseSinkProvider.processorOf(SinkConfig.of("clickhouse", "clickhouse", mapOf(endpoint)))
-            .assert().isEqualTo("wow.clickhouse-sink")
         ClickHouseSinkProvider.processorOf(
-            SinkConfig.of("clickhouse", "clickhouse", mapOf(endpoint, "sink.generation" to "2")),
-        ).assert().isEqualTo("wow.clickhouse-sink@2")
+            SinkConfig.of("clickhouse", "clickhouse", mapOf(endpoint, "sink.generation" to "1")),
+        ).assert().isEqualTo("wow.clickhouse-sink")
+        ClickHouseSinkProvider.processorOf(
+            SinkConfig.of("clickhouse", "clickhouse", mapOf(endpoint, "sink.generation" to "3")),
+        ).assert().isEqualTo("wow.clickhouse-sink@3")
         assertThrows<IllegalArgumentException> { ClickHouseSinks.processorOf(0) }
     }
 
@@ -102,7 +103,7 @@ class ClickHouseSinkProviderTest {
                     resources = StoreResources.of(mapOf("m" to manifest, "c" to it))
                 ),
             )
-            shared.processor.assert().isEqualTo(ClickHouseSinks.PROCESSOR)
+            shared.processor.assert().isEqualTo("wow.clickhouse-sink@2")
             shared.toString().assert().contains("default")
             assertThrows<IllegalArgumentException> { shared.sinkOf("bank", "account") }
             // The application's client stays open.

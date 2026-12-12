@@ -84,7 +84,7 @@ spring:
       on-profile: clickhouse
 wow:
   clickhouse:
-    # The order stream is written to ClickHouse by the Sink (eshop_ordering_order_state_flat, ...), and the sales
+    # The order stream is written to ClickHouse by the Sink (eshop_ordering__order__state_flat, ...), and the sales
     # dataset, META-INF/wow/dataset/eshop-ordering.sales.json, is queried there: /wow/dataset/eshop-ordering/sales/query.
     endpoint: http://localhost:8123
     sink:

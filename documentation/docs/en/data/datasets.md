@@ -32,7 +32,7 @@ A definition names the sources under aliases, the joins that bring them in, the 
   "name": "order_customers",
   "definition": {
     "sources": [
-      { "alias": "o", "sourceId": "default:wow:shop_order_state" },
+      { "alias": "o", "sourceId": "default:wow:shop__order__state" },
       { "alias": "c", "sourceId": "default:crm:customers" }
     ],
     "subject": "o",

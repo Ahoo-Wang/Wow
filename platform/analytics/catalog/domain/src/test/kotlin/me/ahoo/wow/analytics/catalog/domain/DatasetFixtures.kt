@@ -39,7 +39,7 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
  */
 object DatasetFixtures {
     val ORDERS_ID = id("orders")
-    val MEMBERS_ID = id("shop_member_state")
+    val MEMBERS_ID = id("shop__member__state")
     val REGIONS_ID = id("regions")
     val DRAFT_ID = id("draft")
 
@@ -86,7 +86,7 @@ object DatasetFixtures {
                 connection = FakeCatalog.CONNECTION,
                 engine = "clickhouse",
                 database = FakeCatalog.DATABASE,
-                table = "shop_member_state",
+                table = "shop__member__state",
                 tableUuid = "uuid-members",
                 tableEngine = "ReplacingMergeTree",
                 columns = columns,

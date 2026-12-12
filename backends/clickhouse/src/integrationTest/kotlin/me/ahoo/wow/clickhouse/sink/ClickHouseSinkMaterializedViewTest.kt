@@ -55,34 +55,34 @@ class ClickHouseSinkMaterializedViewTest {
             sinks(Ddl.AUTO, dashed).sinkOf("shop", "order").write(listOf(recordOf()))
             sinks(Ddl.VALIDATE, dashed).sinkOf("shop", "order").prepare()
             sinks(Ddl.AUTO, dashed).sinkOf("shop", "order").prepare()
-            count("shop_order_state", dashed).assert().isEqualTo(1)
-            count("shop_order_events", dashed).assert().isEqualTo(2)
+            count("shop__order__state", dashed).assert().isEqualTo(1)
+            count("shop__order__events", dashed).assert().isEqualTo(2)
         }
 
     @Test
     fun `a state materialized view altered with WHERE 1 = 0 should be refused by validate and auto`(): Unit = runTest {
         sinks(Ddl.AUTO).sinkOf("shop", "order").prepare()
-        execute("DROP VIEW `$database`.`shop_order_state_mv`")
+        execute("DROP VIEW `$database`.`shop__order__state_mv`")
         val schema = sinks().schemaOf(ORDER)
         val altered = schema.ddl[3].replace(
-            "FROM `$database`.`shop_order_state_events`)",
-            "FROM `$database`.`shop_order_state_events` WHERE 1 = 0)",
+            "FROM `$database`.`shop__order__state_events`)",
+            "FROM `$database`.`shop__order__state_events` WHERE 1 = 0)",
         )
         execute(altered)
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
             refusal(ddl).assert()
                 .contains("are not the Sink's")
-                .contains("shop_order_state_mv selects (")
+                .contains("shop__order__state_mv selects (")
                 .contains("WHERE 1 = 0")
                 .contains("where the Sink selects (")
         }
-        count("shop_order_state_events").assert().isEqualTo(0)
+        count("shop__order__state_events").assert().isEqualTo(0)
     }
 
     @Test
     fun `an events materialized view altered with WHERE 1 = 0 should be refused by validate and auto`(): Unit = runTest {
         sinks(Ddl.AUTO).sinkOf("shop", "order").prepare()
-        execute("DROP VIEW `$database`.`shop_order_events_mv`")
+        execute("DROP VIEW `$database`.`shop__order__events_mv`")
         val schema = sinks().schemaOf(ORDER)
         val altered = schema.ddl[4].replace(
             "ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)",
@@ -92,60 +92,60 @@ class ClickHouseSinkMaterializedViewTest {
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
             refusal(ddl).assert()
                 .contains("are not the Sink's")
-                .contains("shop_order_events_mv selects (")
+                .contains("shop__order__events_mv selects (")
                 .contains("WHERE 1 = 0")
                 .contains("where the Sink selects (")
         }
-        count("shop_order_state_events").assert().isEqualTo(0)
+        count("shop__order__state_events").assert().isEqualTo(0)
     }
 
     @Test
     fun `a materialized view pointing to another target table should be refused by validate and auto`(): Unit = runTest {
         sinks(Ddl.AUTO).sinkOf("shop", "order").prepare()
-        execute("CREATE TABLE `$database`.`other_state` AS `$database`.`shop_order_state`")
-        execute("DROP VIEW `$database`.`shop_order_state_mv`")
+        execute("CREATE TABLE `$database`.`other_state` AS `$database`.`shop__order__state`")
+        execute("DROP VIEW `$database`.`shop__order__state_mv`")
         val schema = sinks().schemaOf(ORDER)
-        execute(schema.ddl[3].replace("TO `$database`.`shop_order_state`", "TO `$database`.`other_state`"))
+        execute(schema.ddl[3].replace("TO `$database`.`shop__order__state`", "TO `$database`.`other_state`"))
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
             refusal(ddl).assert()
                 .contains("are not the Sink's")
-                .contains("shop_order_state_mv writes to `$database`.`other_state`")
-                .contains("where the Sink writes to `$database`.`shop_order_state`")
+                .contains("shop__order__state_mv writes to `$database`.`other_state`")
+                .contains("where the Sink writes to `$database`.`shop__order__state`")
         }
-        count("shop_order_state_events").assert().isEqualTo(0)
+        count("shop__order__state_events").assert().isEqualTo(0)
     }
 
     @Test
     fun `a materialized view without a TO target should be refused by validate and auto`(): Unit = runTest {
         sinks(Ddl.AUTO).sinkOf("shop", "order").prepare()
-        execute("DROP VIEW `$database`.`shop_order_state_mv`")
+        execute("DROP VIEW `$database`.`shop__order__state_mv`")
         val schema = sinks().schemaOf(ORDER)
-        execute(schema.ddl[3].replace("TO `$database`.`shop_order_state`", "ENGINE = Memory"))
+        execute(schema.ddl[3].replace("TO `$database`.`shop__order__state`", "ENGINE = Memory"))
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
             refusal(ddl).assert()
                 .contains("are not the Sink's")
-                .contains("shop_order_state_mv has no target table")
-                .contains("where the Sink writes to `$database`.`shop_order_state`")
+                .contains("shop__order__state_mv has no target table")
+                .contains("where the Sink writes to `$database`.`shop__order__state`")
         }
-        count("shop_order_state_events").assert().isEqualTo(0)
+        count("shop__order__state_events").assert().isEqualTo(0)
     }
 
     @Test
     fun `a plain VIEW keeping the format comment should be refused by validate and auto`(): Unit = runTest {
         sinks(Ddl.AUTO).sinkOf("shop", "order").prepare()
-        execute("DROP VIEW `$database`.`shop_order_state_mv`")
+        execute("DROP VIEW `$database`.`shop__order__state_mv`")
         val columns = ClickHouseSinkSchema.STATE_COLUMNS.joinToString(", ") { it.name }
         execute(
-            "CREATE VIEW `$database`.`shop_order_state_mv` AS " +
-                "(SELECT $columns FROM `$database`.`shop_order_state_events`) " +
+            "CREATE VIEW `$database`.`shop__order__state_mv` AS " +
+                "(SELECT $columns FROM `$database`.`shop__order__state_events`) " +
                 "COMMENT '${ClickHouseSinkSchema.FORMAT_COMMENT}'",
         )
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
             refusal(ddl).assert()
                 .contains("are not the Sink's")
-                .contains("shop_order_state_mv is a View, where the Sink makes a MaterializedView")
+                .contains("shop__order__state_mv is a View, where the Sink makes a MaterializedView")
         }
-        count("shop_order_state_events").assert().isEqualTo(0)
+        count("shop__order__state_events").assert().isEqualTo(0)
     }
 
     @Test
@@ -153,13 +153,16 @@ class ClickHouseSinkMaterializedViewTest {
         runTest {
             val schema = sinks().schemaOf(ORDER)
             // Create local tables, Distributed tables in front, and materialized views between the local tables.
-            val localStateEvents = schema.ddl[0].replace("`shop_order_state_events`", "`shop_order_state_events_local`")
-            val localState = schema.ddl[1].replace("`shop_order_state`", "`shop_order_state_local`")
-            val localEvents = schema.ddl[2].replace("`shop_order_events`", "`shop_order_events_local`")
+            val localStateEvents = schema.ddl[0].replace(
+                "`shop__order__state_events`",
+                "`shop__order__state_events_local`"
+            )
+            val localState = schema.ddl[1].replace("`shop__order__state`", "`shop__order__state_local`")
+            val localEvents = schema.ddl[2].replace("`shop__order__events`", "`shop__order__events_local`")
             execute(localStateEvents)
             execute(localState)
             execute(localEvents)
-            listOf("shop_order_state_events", "shop_order_state", "shop_order_events").forEach { table ->
+            listOf("shop__order__state_events", "shop__order__state", "shop__order__events").forEach { table ->
                 execute(
                     "CREATE TABLE `$database`.`$table` AS `$database`.`${table}_local` " +
                         "ENGINE = Distributed('default', `$database`, `${table}_local`, sipHash64(tenant_id, aggregate_id)) " +
@@ -167,11 +170,11 @@ class ClickHouseSinkMaterializedViewTest {
                 )
             }
             val localStateMv = schema.ddl[3]
-                .replace("`shop_order_state`", "`shop_order_state_local`")
-                .replace("`shop_order_state_events`", "`shop_order_state_events_local`")
+                .replace("`shop__order__state`", "`shop__order__state_local`")
+                .replace("`shop__order__state_events`", "`shop__order__state_events_local`")
             val localEventsMv = schema.ddl[4]
-                .replace("`shop_order_events`", "`shop_order_events_local`")
-                .replace("`shop_order_state_events`", "`shop_order_state_events_local`")
+                .replace("`shop__order__events`", "`shop__order__events_local`")
+                .replace("`shop__order__state_events`", "`shop__order__state_events_local`")
             execute(localStateMv)
             execute(localEventsMv)
             execute(schema.flatView(FlatLineage.EMPTY.then(schema.flatFingerprint)))
@@ -180,17 +183,17 @@ class ClickHouseSinkMaterializedViewTest {
             sinks(Ddl.VALIDATE).sinkOf("shop", "order").prepare()
 
             // Altering the local MV to filter out rows is refused.
-            execute("DROP VIEW `$database`.`shop_order_state_mv`")
+            execute("DROP VIEW `$database`.`shop__order__state_mv`")
             execute(
                 localStateMv.replace(
-                    "FROM `$database`.`shop_order_state_events_local`)",
-                    "FROM `$database`.`shop_order_state_events_local` WHERE 1 = 0)",
+                    "FROM `$database`.`shop__order__state_events_local`)",
+                    "FROM `$database`.`shop__order__state_events_local` WHERE 1 = 0)",
                 ),
             )
             refusal(Ddl.VALIDATE).assert()
-                .contains("shop_order_state_mv selects (")
+                .contains("shop__order__state_mv selects (")
                 .contains("WHERE 1 = 0")
-                .contains("shop_order_state_events_local")
+                .contains("shop__order__state_events_local")
         }
 
     private companion object {

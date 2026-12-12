@@ -48,19 +48,19 @@ class ClickHouseEarlierTablesTest {
                     .exceptionOrNull()
                 error?.message.assert()
                     .contains("are not the Sink's")
-                    .contains("shop_order_state_events has no schema_fingerprint String")
-                    .contains("shop_order_state has no schema_fingerprint String")
-                    .contains("shop_order_events has no event_index UInt32")
+                    .contains("shop__order__state_events has no schema_fingerprint String")
+                    .contains("shop__order__state has no schema_fingerprint String")
+                    .contains("shop__order__events has no event_index UInt32")
                     .contains("drop them, and raise the Sink's generation")
             }
-            count("shop_order_state_events").assert().isEqualTo(0)
+            count("shop__order__state_events").assert().isEqualTo(0)
 
             val schema = sinks().schemaOf(ORDER)
             // The views first, then the tables they read and fill.
             with(schema) { listOf(stateFlat, eventsView, stateView, events, state, stateEvents) }
                 .forEach { execute("DROP TABLE $database.`$it`") }
             sinks().sinkOf("shop", "order").write(listOf(recordOf()))
-            count("shop_order_state_events").assert().isEqualTo(1)
+            count("shop__order__state_events").assert().isEqualTo(1)
             sinks(Ddl.VALIDATE).sinkOf("shop", "order").prepare()
         }
 

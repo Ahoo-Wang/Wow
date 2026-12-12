@@ -38,7 +38,7 @@ import java.nio.file.Path
 private const val LIST = """{"kind":"list","filter":{"op":"match-all"}}"""
 
 /** The flat table of `bank.account`, as the ClickHouse Sink names it. */
-private const val ACCOUNT_FLAT = "bank_account_state_flat"
+private const val ACCOUNT_FLAT = "bank__account__state_flat"
 
 /** A dataset file over [table], whose `owner` [owner] declares (nothing by default), of [lineage] when given. */
 private fun accountsFile(table: String = ACCOUNT_FLAT, owner: String = "", lineage: String? = null): String =
@@ -60,7 +60,7 @@ private fun accountsFile(table: String = ACCOUNT_FLAT, owner: String = "", linea
 
 /**
  * The account's owner `CONFIDENTIAL` in its state, and the application's dataset backend: the in-memory storage, its
- * table `bank_account_state_flat` holding the row the ClickHouse Sink writes, and what its tables hold read as the
+ * table `bank__account__state_flat` holding the row the ClickHouse Sink writes, and what its tables hold read as the
  * ClickHouse backend reads the Sink's tables of the node's Manifest.
  */
 @Configuration(proxyBeanMethods = false)

@@ -74,12 +74,12 @@ class ClickHouseSinkGenerationTest {
     private fun versions(): List<Int> = if (!tableExists()) {
         emptyList()
     } else {
-        client.queryAll("SELECT version FROM $database.bank_account_state_events FINAL ORDER BY version")
+        client.queryAll("SELECT version FROM $database.bank__account__state_events FINAL ORDER BY version")
             .map { it.getInteger("version") }
     }
 
     private fun tableExists(): Boolean = client.queryAll(
-        "SELECT count() AS n FROM system.tables WHERE database = '$database' AND name = 'bank_account_state_events'",
+        "SELECT count() AS n FROM system.tables WHERE database = '$database' AND name = 'bank__account__state_events'",
     ).single().getLong("n") > 0
 
     private fun execute(sql: String) {

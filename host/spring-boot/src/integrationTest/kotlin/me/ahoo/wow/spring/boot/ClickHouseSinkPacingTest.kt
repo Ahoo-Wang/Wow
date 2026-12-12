@@ -94,14 +94,14 @@ class ClickHouseSinkPacingTest {
         execute("SYSTEM FLUSH LOGS")
         val inserts = count(
             "SELECT count() AS n FROM system.query_log WHERE type = 'QueryFinish' AND query_kind = 'Insert' " +
-                "AND has(tables, '$database.shop_order_state_events')",
+                "AND has(tables, '$database.shop__order__state_events')",
         ).toInt()
         // The parts of the Sink's three tables: its catalog row adds one to wow_catalog besides.
         val parts = count(
             "SELECT count() AS n FROM system.part_log WHERE database = '$database' AND event_type = 'NewPart' " +
-                "AND table IN ('shop_order_state_events', 'shop_order_state', 'shop_order_events')",
+                "AND table IN ('shop__order__state_events', 'shop__order__state', 'shop__order__events')",
         )
-        count("SELECT count() AS n FROM $database.shop_order_state_events FINAL")
+        count("SELECT count() AS n FROM $database.shop__order__state_events FINAL")
             .assert().isEqualTo((AGGREGATES * COMMITS).toLong())
         // One write is one insert: what the node wrote is what ClickHouse logged.
         counting.writes.get().assert().isEqualTo(inserts)

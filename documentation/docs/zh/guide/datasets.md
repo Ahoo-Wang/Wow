@@ -20,7 +20,7 @@ outline: deep
   "identity": "id",
   "eventTime": "commit_time",
   "scope": { "tenant": "tenant_id", "owner": "owner_id", "space": "space_id" },
-  "storage": { "table": "eshop_ordering_order_state_flat" },
+  "storage": { "table": "eshop_ordering__order__state_flat" },
   "fields": {
     "id": { "types": ["string"], "nullable": false, "description": "The commit of the order's current state: ref@version." },
     "tenant_id": { "types": ["string"], "nullable": false },
@@ -42,7 +42,7 @@ outline: deep
 | `identity` | 标识一行的列：id 过滤的目标，也是每个列表、分页和游标的决胜排序列，所以不能是敏感列（[见下文](#protection)） |
 | `eventTime` | 相对时间过滤默认读取的列，也是 FIRST 和 LAST 指标的排序依据：同样不能是敏感列 |
 | `scope` | 每一行的租户、所有者和空间所在的列：只有作用域包含某一行的调用方才能看到它。改用 `"tenantless": true` 则声明一张没有租户列的表：它的每一行都属于默认租户，由该租户的调用方读取；ClickHouse sink 写的每张表都有租户列 `tenant_id`，所以基于它的 tenantless 数据集，或指明别的租户列的数据集，会被拒绝（[见下文](#protection)）。`access` 指明每一行属于哪个聚合，此时由该聚合的访问策略决定能读哪些行（[见下文](#rows-of-an-aggregate-with-an-access-policy)） |
-| `storage` | 后端的绑定：在 ClickHouse 上，是它读取的 `table` 以及可选的 `deduplicate`（默认为 `"NONE"`，或在替换/折叠 MergeTree 引擎上设为 `"FINAL"`）。`<ctx>_<agg>_state` 是 `ReplacingMergeTree`，因此直接基于 `_state` 声明却不写 `"deduplicate": "FINAL"` 的数据集，在 ClickHouse 合并分区之前会读到每次提交尚未合并的所有行；优先使用已经按 `_state FINAL` 读取且无需 `deduplicate` 的 `<ctx>_<agg>_state_flat`，或在 `_state` 上设置 `"deduplicate": "FINAL"` |
+| `storage` | 后端的绑定：在 ClickHouse 上，是它读取的 `table` 以及可选的 `deduplicate`（默认为 `"NONE"`，或在替换/折叠 MergeTree 引擎上设为 `"FINAL"`）。`<ctx>__<agg>__state` 是 `ReplacingMergeTree`，因此直接基于 `_state` 声明却不写 `"deduplicate": "FINAL"` 的数据集，在 ClickHouse 合并分区之前会读到每次提交尚未合并的所有行；优先使用已经按 `_state FINAL` 读取且无需 `deduplicate` 的 `<ctx>__<agg>__state_flat`，或在 `_state` 上设置 `"deduplicate": "FINAL"` |
 | `lineage` | 它的保护从哪里来：`source`（默认）或 `none`（[见下文](#protection)） |
 | `fields` | 每一列：它的 `types`、`nullable`、可选的 `semantic` 类型、`enum` 值和 `description` |
 
@@ -56,10 +56,10 @@ outline: deep
 
 | 表 | 它受保护的列 |
 | --- | --- |
-| `<ctx>_<agg>_state_flat` | 状态属性带 `@Sensitive` 的每个扁平列，按状态的方式脱敏 |
-| `<ctx>_<agg>_state` | 同样的扁平列；以及 `state`、`state_numbers` 列，即含有受保护值的文档 |
-| `<ctx>_<agg>_state_events`、`<ctx>_<agg>_events` | `state`、`state_numbers`、`events` 和 `body` 列，即含有受保护值的文档 |
-| `<ctx>_<agg>_state_mv`、`<ctx>_<agg>_events_mv` | 同 `_state` 和 `_events`：这两个视图填充并读作这两张表 |
+| `<ctx>__<agg>__state_flat` | 状态属性带 `@Sensitive` 的每个扁平列，按状态的方式脱敏 |
+| `<ctx>__<agg>__state` | 同样的扁平列；以及 `state`、`state_numbers` 列，即含有受保护值的文档 |
+| `<ctx>__<agg>__state_events`、`<ctx>__<agg>__events` | `state`、`state_numbers`、`events` 和 `body` 列，即含有受保护值的文档 |
+| `<ctx>__<agg>__state_mv`、`<ctx>__<agg>__events_mv` | 同 `_state` 和 `_events`：这两个视图填充并读作这两张表 |
 
 - **声明只能收紧。** 字段可以声明 `sensitive`：级别更高，或者脱敏后保留的部分更少，就按声明脱敏。比来源更松的声明（级别更低，或保留得更多）会被拒绝，节点不会启动；错误信息指明状态里的路径。服务自己的数据集没有审批人，所以放宽保护就是修改状态上的 `@Sensitive`，随代码评审。需要降低保护的数据集应放在[分析目录](../data/datasets#sources)里。
 - **身份列和事件时间列从不受保护。** 数据集按原值比较这两列：`identity` 用于 id 过滤，并作为每个列表、分页和游标的决胜排序列；`eventTime` 是 FIRST 和 LAST 指标的排序依据。数据集的 `identity` 或 `eventTime` 指向它声明为 `sensitive` 的列（无论哪个级别）、来源所保护的列，或其内部或上层有敏感字段的列，都会被拒绝，节点不会启动；错误信息指明该列、它的角色以及那个敏感字段。应用的 `QuerySchemaSource` bean 若保护了这两列之一，该数据集的每个查询都会以 `500 wow.query.failed` 失败，并指出该列。请改用不持有敏感值的列。分析目录同样拒绝这样的定义（[数据集与分析目录](../data/datasets)）。
@@ -79,7 +79,7 @@ outline: deep
 
 该聚合有访问策略时（[编写访问策略](./ownership#write-an-access-policy)），由策略的 `read` 决定能读哪些行，取代所有者和空间列：
 
-- **按聚合现在的样子。** 调用方能读某行所属聚合现在的样子时，这一行才显示，与这一行写入时记录了什么无关。在 ClickHouse 上，用的是 Sink 写入的数据库里 `<context>_<aggregate>_state` 中该聚合最新一次提交的属性，所以转移或属性变更会在 Sink 写入那次提交之后反映到数据集里。服务的后续版本新声明的属性，在该版本的 Sink 启动时就在 `_state` 上有了它的列（`access_<name>`），但每一行保留写入时的属性，所以在聚合下一次提交之前，该聚合最新一行里没有它的值；要立即读到，可以重置该聚合的 Sink 订阅 `wow.clickhouse-sink.<aggregate>`，它会按日志现在保存的属性重新写入每次提交（[重建数仓](../operate/clickhouse#rebuild-the-warehouse)）。
+- **按聚合现在的样子。** 调用方能读某行所属聚合现在的样子时，这一行才显示，与这一行写入时记录了什么无关。在 ClickHouse 上，用的是 Sink 写入的数据库里 `<context>_<aggregate>_state` 中该聚合最新一次提交的属性，所以转移或属性变更会在 Sink 写入那次提交之后反映到数据集里。服务的后续版本新声明的属性，在该版本的 Sink 启动时就在 `_state` 上有了它的列（`access_<name>`），但每一行保留写入时的属性，所以在聚合下一次提交之前，该聚合最新一行里没有它的值；要立即读到，可以重置该聚合的 Sink 订阅（默认是 `wow.clickhouse-sink@2.<aggregate>`），它会按日志现在保存的属性重新写入每次提交（[重建数仓](../operate/clickhouse#rebuild-the-warehouse)）。
 - **一个聚合的行要么全显示，要么全不显示。** 策略的整个谓词按聚合判定，从不按某一行自己的列判定；数据集的每种操作（列表、分页、计数、聚合）读到的都是同样的行。
 - **没有属性，就没有行。** 数仓里没有某个聚合的属性时，对受策略限制的每个调用方，这个聚合的行都隐藏：Sink 还没写入的聚合。对某个调用方授予全部聚合的策略，让它读到所有行。
 - **服务与受信任代码。** 以服务自身身份读取的服务，以及受信任的进程内代码，不受访问策略约束，只受租户限制，与任何查询一样。

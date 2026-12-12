@@ -60,13 +60,15 @@ class ClickHouseDatasetSourcesTest {
 
     @Test
     fun `a flat column should hold its state property's value, masked as the state masks it`() {
-        val source = checkNotNull(sources.sourceOf(over("crm_member_state_flat")))
-        source.description.assert().isEqualTo("crm_db.crm_member_state_flat, the ClickHouse Sink's table of crm.member")
+        val source = checkNotNull(sources.sourceOf(over("crm__member__state_flat")))
+        source.description.assert().isEqualTo(
+            "crm_db.crm__member__state_flat, the ClickHouse Sink's table of crm.member"
+        )
         source.columns.assert().isEqualTo(mapOf("phone" to PHONE))
         // The table may name its database, the one the Sink writes to.
-        sources.sourceOf(over("$DATABASE.crm_member_state_flat")).assert().isEqualTo(source)
+        sources.sourceOf(over("$DATABASE.crm__member__state_flat")).assert().isEqualTo(source)
         // A state that protects nothing: its flat table is known, with nothing protected.
-        columnsOf("crm_store_state_flat").assert().isEmpty()
+        columnsOf("crm__store__state_flat").assert().isEmpty()
     }
 
     /**
@@ -76,7 +78,9 @@ class ClickHouseDatasetSourcesTest {
     @Test
     fun `a flat column at a level this version does not know should be masked as confidential, warned of once`() {
         val manifest = CatalogFixtures.MANIFEST.copyWith(defs = phoneAt("later"))
-        val column = checkNotNull(ClickHouseDatasetSources(manifest, DATABASE).sourceOf(over("crm_member_state_flat")))
+        val column = checkNotNull(
+            ClickHouseDatasetSources(manifest, DATABASE).sourceOf(over("crm__member__state_flat"))
+        )
             .columns.getValue("phone")
         val keep = QueryMask.Keep.of(prefix = 3, suffix = 4)
         column.assert().isEqualTo(Masked.of("state.phone", SensitivityLevel.CONFIDENTIAL, keep))
@@ -104,14 +108,14 @@ class ClickHouseDatasetSourcesTest {
                 ("MemberState" to state + ("properties" to properties + ("pin" to pin) + ("shown" to shown))),
         )
         val sources = ClickHouseDatasetSources(manifest, DATABASE)
-        checkNotNull(sources.sourceOf(over("crm_member_state_flat"))).columns.assert().isEqualTo(
+        checkNotNull(sources.sourceOf(over("crm__member__state_flat"))).columns.assert().isEqualTo(
             mapOf(
                 "phone" to PHONE,
                 "pin" to Masked("state.pin", SensitivityLevel.CONFIDENTIAL, QueryMask.FULL, writeOnly = true),
                 "shown" to Masked("state.shown", SensitivityLevel.CONFIDENTIAL, QueryMask.FULL, writeOnly = true),
             ),
         )
-        (checkNotNull(sources.sourceOf(over("crm_member_state"))).columns["state"] as Opaque).paths.assert()
+        (checkNotNull(sources.sourceOf(over("crm__member__state"))).columns["state"] as Opaque).paths.assert()
             .contains("state.pin")
     }
 
@@ -126,20 +130,20 @@ class ClickHouseDatasetSourcesTest {
 
     @Test
     fun `a document column with protected paths in it should be opaque, as is state_numbers`() {
-        val state = columnsOf("crm_member_state")
+        val state = columnsOf("crm__member__state")
         // The flat columns computed on _state are masked as _state_flat's.
         state["phone"].assert().isEqualTo(PHONE)
         val document = state["state"] as Opaque
         document.paths.assert().contains("state.phone", "state.address.street", "state.cards.{key}", "state.notes")
         (state["state_numbers"] as Opaque).paths.assert().containsExactlyInAnyOrder("state.phone", "state.notes")
-        val history = columnsOf("crm_member_state_events")
+        val history = columnsOf("crm__member__state_events")
         history.keys.assert().containsExactlyInAnyOrder("state", "state_numbers", "events")
         // A schedule's command among the events, whole (#7433).
         history["events"].assert().isEqualTo(Opaque.of(listOf("events.body.phone", "events.body.command")))
-        columnsOf("crm_member_events").assert()
+        columnsOf("crm__member__events").assert()
             .isEqualTo(mapOf("body" to Opaque.of(listOf("body.phone", "body.command"))))
         // Nothing protected in the state: no document column is opaque.
-        columnsOf("crm_store_state").assert().isEmpty()
+        columnsOf("crm__store__state").assert().isEmpty()
 
         // A top-level sensitive property named `body` on `_state` stays Masked (not confused with `_events.body`).
         @Suppress("UNCHECKED_CAST")
@@ -153,7 +157,7 @@ class ClickHouseDatasetSourcesTest {
                 ("MemberState" to memberState + ("properties" to properties + ("body" to bodyProp))),
         )
         val withBodyColumns = checkNotNull(
-            ClickHouseDatasetSources(withBody, DATABASE).sourceOf(over("crm_member_state")),
+            ClickHouseDatasetSources(withBody, DATABASE).sourceOf(over("crm__member__state")),
         ).columns
         withBodyColumns["body"].assert().isEqualTo(
             Masked.of("state.body", SensitivityLevel.CONFIDENTIAL, QueryMask.FULL),
@@ -162,7 +166,12 @@ class ClickHouseDatasetSourcesTest {
 
     @Test
     fun `each table of the Sink should hold one aggregate's rows, by their id and tenant columns, as the Sink writes them`() {
-        val tables = listOf("crm_member_state_flat", "crm_member_state", "crm_member_state_events", "crm_member_events")
+        val tables = listOf(
+            "crm__member__state_flat",
+            "crm__member__state",
+            "crm__member__state_events",
+            "crm__member__events"
+        )
         tables.forEach { table ->
             val source = checkNotNull(sources.sourceOf(over(table)))
             source.aggregate.assert().describedAs(table).isEqualTo(AggregateType("crm", "member"))
@@ -195,13 +204,13 @@ class ClickHouseDatasetSourcesTest {
 
     @Test
     fun `the Sink's materialized views should read as the tables they fill`() {
-        val stateView = checkNotNull(sources.sourceOf(over("crm_member_state_mv")))
+        val stateView = checkNotNull(sources.sourceOf(over("crm__member__state_mv")))
         stateView.description.assert()
-            .isEqualTo("crm_db.crm_member_state_mv, the ClickHouse Sink's table of crm.member")
-        stateView.columns.assert().isEqualTo(columnsOf("crm_member_state"))
+            .isEqualTo("crm_db.crm__member__state_mv, the ClickHouse Sink's table of crm.member")
+        stateView.columns.assert().isEqualTo(columnsOf("crm__member__state"))
         stateView.aggregate.assert().isEqualTo(AggregateType("crm", "member"))
         stateView.tenant.assert().isEqualTo("tenant_id")
-        columnsOf("crm_member_events_mv").assert().isEqualTo(columnsOf("crm_member_events"))
+        columnsOf("crm__member__events_mv").assert().isEqualTo(columnsOf("crm__member__events"))
     }
 
     @Test
@@ -209,7 +218,7 @@ class ClickHouseDatasetSourcesTest {
         val tenantless = QueryDataset.of(AggregateType("crm", "rows")) {
             tenantless()
             identity("id")
-            storage(WowJson.mapper.createObjectNode().put("table", "crm_member_state_flat"))
+            storage(WowJson.mapper.createObjectNode().put("table", "crm__member__state_flat"))
             listOf("id", "tenant_id").forEach { field(it) { types(QueryValueType.STRING) } }
         }
         val datasets = QueryDatasets(listOf(tenantless))
@@ -217,13 +226,15 @@ class ClickHouseDatasetSourcesTest {
             QueryEngine.Builder(CatalogFixtures.MANIFEST).datasets(datasets, InMemoryDatasetStorage(sources = sources))
                 .build()
         }.message.assert()
-            .contains("declares itself tenantless, but reads crm_db.crm_member_state_flat, the ClickHouse Sink's table")
+            .contains(
+                "declares itself tenantless, but reads crm_db.crm__member__state_flat, the ClickHouse Sink's table"
+            )
     }
 
     @Test
     fun `a table the Sink does not write, or of another database, should be unknown`() {
         sources.sourceOf(over("crm_member_orders")).assert().isNull()
-        sources.sourceOf(over("other_db.crm_member_state_flat")).assert().isNull()
+        sources.sourceOf(over("other_db.crm__member__state_flat")).assert().isNull()
         assertThrows<IllegalArgumentException> { sources.sourceOf(over("a.b.c")) }
         sources.toString().assert().startsWith("ClickHouseDatasetSources(crm_db, [")
     }
@@ -238,7 +249,7 @@ class ClickHouseDatasetSourcesTest {
             contexts = listOf(aggregate("shop-a"), aggregate("shop_a")),
             defs = mapOf("State" to mapOf("type" to "object", "properties" to emptyMap<String, Any>())),
         )
-        ClickHouseDatasetSources(shared, DATABASE).sourceOf(over("shop_a_order_state_flat")).assert().isNull()
+        ClickHouseDatasetSources(shared, DATABASE).sourceOf(over("shop_a__order__state_flat")).assert().isNull()
     }
 
     @Test
@@ -251,11 +262,11 @@ class ClickHouseDatasetSourcesTest {
             return provider.open(config) as QueryDatasetSources
         }
         open(mapOf("client" to client, "manifest" to CatalogFixtures.MANIFEST))
-            .sourceOf(over("crm_member_state_flat"))!!.columns.assert().isEqualTo(mapOf("phone" to PHONE))
-        open(mapOf("client" to client)).sourceOf(over("crm_member_state_flat")).assert().isNull()
+            .sourceOf(over("crm__member__state_flat"))!!.columns.assert().isEqualTo(mapOf("phone" to PHONE))
+        open(mapOf("client" to client)).sourceOf(over("crm__member__state_flat")).assert().isNull()
         // Bindings over a client of their own tell them too.
         val own = open(mapOf("manifest" to CatalogFixtures.MANIFEST), settings + ("endpoint" to "http://127.0.0.1:1"))
-        own.sourceOf(over("crm_member_state_flat"))!!.columns.keys.assert().containsExactly("phone")
+        own.sourceOf(over("crm__member__state_flat"))!!.columns.keys.assert().containsExactly("phone")
         (own as AutoCloseable).close()
     }
 

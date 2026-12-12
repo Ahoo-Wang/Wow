@@ -59,6 +59,8 @@ import kotlin.time.Duration.Companion.minutes
  *   version's within the format, are no reason. `auto` creates what is missing with it, adds to an existing table only
  *   the columns Wow added within the format ([ClickHouseColumn.added]) and the computed ones, and leaves it otherwise
  *   as it is, so one of another format, or of another column's type or a column of the format missing, is refused.
+ *   Before its first check, `auto` or `validate` warns once of the tables a release candidate left under the names it
+ *   gave them ([FormerTables]), which the Sink no longer writes.
  * - **The flat view across versions**: during a rolling upgrade, writers of two state schemas run at
  *   once. The view's comment keeps the fingerprints of the definitions it was created with ([FlatLineage]): a writer
  *   replaces it only when its own definition is newer than every one before it, so an older instance that restarts
@@ -99,6 +101,10 @@ class ClickHouseSink internal constructor(
     /** With `ddl=none`, whether the one attempt to append the `wow_catalog` rows was made. */
     @Volatile
     private var catalogTried = false
+
+    /** Whether the tables left under a release candidate's names were looked for ([FormerTables]): once a Sink. */
+    @Volatile
+    private var formerLooked = false
 
     init {
         require(batchSize >= 1) { "A batch holds at least one record." }
@@ -190,10 +196,31 @@ class ClickHouseSink internal constructor(
             if (!due()) {
                 return
             }
+            if (!formerLooked) {
+                warnOfFormer()
+            }
             val lineage = if (ddl.creates) create() else lineage()
             validate(lineage)
             describe()
             checkedAt = clock()
+        }
+    }
+
+    /**
+     * Warns of the tables and views left under a release candidate's names ([FormerTables]), once: a failure to look
+     * is only logged, and looked again at the next check, never failing the write.
+     */
+    private suspend fun warnOfFormer() {
+        try {
+            FormerTables.warningOf(schema, statements)?.let { logger.warn { it } }
+            formerLooked = true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Looking for the old tables never fails the Sink's writes.
+            failure: Exception,
+        ) {
+            logger.debug(failure) { "The tables of ${schema.type} under their former names were not looked for." }
         }
     }
 

@@ -49,7 +49,7 @@ class DatasetPublicationIntegrationTest {
         listOf(DATABASE, VIEWS).forEach { execute("DROP DATABASE IF EXISTS $it") }
         execute("CREATE DATABASE $DATABASE")
         execute(
-            "CREATE TABLE $DATABASE.shop_order_state (id String, tenant_id String, owner_id String, version UInt32, " +
+            "CREATE TABLE $DATABASE.shop__order__state (id String, tenant_id String, owner_id String, version UInt32, " +
                 "state String) ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, id)",
         )
         execute(
@@ -69,7 +69,7 @@ class DatasetPublicationIntegrationTest {
                 "ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
         )
         execute(
-            "INSERT INTO $DATABASE.shop_order_state VALUES " +
+            "INSERT INTO $DATABASE.shop__order__state VALUES " +
                 "('o1', 't1', 'u1', 1, '{\"customerId\":\"c1\",\"phone\":\"13800000000\"}'), " +
                 "('o1', 't1', 'u1', 2, '{\"customerId\":\"c1\",\"phone\":\"13912345678\"}'), " +
                 "('o2', 't2', 'u2', 1, '{\"customerId\":\"c1\",\"phone\":\"13700000000\"}')",
@@ -91,17 +91,17 @@ class DatasetPublicationIntegrationTest {
 
     private fun appendRow() {
         val uuid = client.queryAll(
-            "SELECT toString(uuid) AS uuid FROM system.tables WHERE database = '$DATABASE' AND name = 'shop_order_state'",
+            "SELECT toString(uuid) AS uuid FROM system.tables WHERE database = '$DATABASE' AND name = 'shop__order__state'",
         ).single().getString("uuid")
         val columns = runBlocking {
             ClickHouseWarehouseCatalog(client, "warehouse", listOf(DATABASE))
-                .table(DATABASE, "shop_order_state")!!.columns
+                .table(DATABASE, "shop__order__state")!!.columns
         }
         execute(
             "INSERT INTO $DATABASE.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, " +
                 "aggregate, ownership, tenant_column, owner_column, space_column, sensitive, `references`, " +
                 "event_revisions, fingerprint, columns_hash, access, declared_paths) VALUES (1, '$DATABASE', " +
-                "'shop_order_state', '$uuid', 'state', 'shop-service', 'shop', 'order', 'owner', 'tenant_id', " +
+                "'shop__order__state', '$uuid', 'state', 'shop-service', 'shop', 'order', 'owner', 'tenant_id', " +
                 "'owner_id', '', [('state.phone', 'display', '{\"keepPrefix\":3,\"keepSuffix\":4}', '', 0)], [], {}, " +
                 // No access policy of the orders: the default rule reads their rows, which the catalog's datasets may.
                 "'f-1', '${CatalogTrust.columnsHash(columns)}', 'default', ['state.customerId', 'state.phone'])",
@@ -124,7 +124,7 @@ class DatasetPublicationIntegrationTest {
             "wow.analytics.catalog.datasets.database" to VIEWS,
             "wow.analytics.catalog.datasets.refresh-interval" to "100ms",
         ).use { node ->
-            val orders = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "shop_order_state")
+            val orders = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "shop__order__state")
             eventually("the Wow table adopted") {
                 node.get("/analytics-catalog/source/$orders/state", Who.VIEWER).status == OK
             }

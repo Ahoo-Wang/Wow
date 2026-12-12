@@ -324,7 +324,7 @@ class AnalyticsCatalogServerTest {
         )
         val STATE = WarehouseTable(
             MemoryWarehouse.DATABASE,
-            "shop_order_state",
+            "shop__order__state",
             "uuid-state",
             "ReplacingMergeTree",
             listOf(SourceColumn("tenant_id", "String"), SourceColumn("state", "String")),

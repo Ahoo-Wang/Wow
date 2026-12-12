@@ -2,7 +2,7 @@
 -- benchmark's account, with the codecs it creates, held to the Sink's DDL by ScaleCheckDdlTest. The harness also creates
 -- it without its codecs (LZ4), and fills both from the same rows. Statements end with a semicolon at the end of a line.
 
-CREATE TABLE IF NOT EXISTS `default`.`transfer_account_state_events`
+CREATE TABLE IF NOT EXISTS `default`.`transfer__account__state_events`
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),

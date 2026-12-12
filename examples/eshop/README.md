@@ -121,7 +121,7 @@ Work package E.5, after the classic eShop's `PaymentProcessor`. One aggregate, `
 
 ## Sales
 
-Work package E.6. The ordering's `clickhouse` profile turns on the ClickHouse Sink: it writes the order stream to `eshop_ordering_order_state_events`, with the views `eshop_ordering_order_state` and `eshop_ordering_order_state_flat`. The dataset file `META-INF/wow/dataset/eshop-ordering.sales.json` of the ordering server declares the `eshop-ordering.sales` dataset over the flat view: one row per order in its current state, with its `status` and `totalAmount` beside the system columns (`aggregate_id`, `owner_id`, the buyer, `commit_time`, ...). The items are a list, which the flat view leaves out, so the dataset has no revenue per product.
+Work package E.6. The ordering's `clickhouse` profile turns on the ClickHouse Sink: it writes the order stream to `eshop_ordering__order__state_events`, with the views `eshop_ordering__order__state` and `eshop_ordering__order__state_flat`. The dataset file `META-INF/wow/dataset/eshop-ordering.sales.json` of the ordering server declares the `eshop-ordering.sales` dataset over the flat view: one row per order in its current state, with its `status` and `totalAmount` beside the system columns (`aggregate_id`, `owner_id`, the buyer, `commit_time`, ...). The items are a list, which the flat view leaves out, so the dataset has no revenue per product.
 
 The ordering serves it at `/wow/dataset/eshop-ordering/sales/query`. For example, the revenue by status, then the shipped revenue by day:
 

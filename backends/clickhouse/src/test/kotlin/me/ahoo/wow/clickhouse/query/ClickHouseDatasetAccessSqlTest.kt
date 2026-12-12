@@ -56,7 +56,7 @@ class ClickHouseDatasetAccessSqlTest {
     @Test
     fun `the restriction should be one semi-join on the newest record of the query's tenants`() {
         sql(InFilter(department, listOf("sales")), TenantIdFilter("t1")).assert().isEqualTo(
-            "(`tenant_id`, `id`) IN (SELECT tenant_id, aggregate_id FROM `wow`.`bi_document_state` FINAL " +
+            "(`tenant_id`, `id`) IN (SELECT tenant_id, aggregate_id FROM `wow`.`bi__document__state` FINAL " +
                 "WHERE tenant_id IN ({p0:String}) AND access != '' AND `access_department` IN ({p2:String}))",
         )
         sql(MatchAllFilter, OrFilter(listOf(TenantIdFilter("t1"), TenantIdFilter("t2"))))
@@ -76,7 +76,7 @@ class ClickHouseDatasetAccessSqlTest {
             field("id") { types(QueryValueType.STRING) }
         }
         sql(MatchAllFilter, MatchAllFilter, tenantless).assert().isEqualTo(
-            "`id` IN (SELECT aggregate_id FROM `wow`.`bi_document_state` FINAL " +
+            "`id` IN (SELECT aggregate_id FROM `wow`.`bi__document__state` FINAL " +
                 "WHERE tenant_id = {p0:String} AND access != '' AND 1)",
         )
     }
@@ -195,7 +195,7 @@ class ClickHouseDatasetAccessSqlTest {
         /** The bound aggregate's `_state`, its access columns as the Sink computes them. */
         val STATE = ClickHouseTable(
             "wow",
-            "bi_document_state",
+            "bi__document__state",
             "ReplacingMergeTree",
             listOf(
                 ClickHouseColumn("tenant_id", "String"),

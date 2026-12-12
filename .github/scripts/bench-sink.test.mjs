@@ -84,9 +84,9 @@ if (opt('program') === 'clickhouse-insert') {
   }
   fs.writeFileSync(out + '/sink.json', JSON.stringify({ sink: 'clickhouse', accounts: Number(opt('accounts')), expected, written, ...backlog,
     parts: [
-      { table: 'transfer_account_events', parts: String(expected / 10), rows: String(expected) },
-      { table: 'transfer_account_state', parts: String(expected / 10), rows: String(expected) },
-      { table: 'transfer_account_state_events', parts: String(expected / 10), rows: String(expected) },
+      { table: 'transfer__account__events', parts: String(expected / 10), rows: String(expected) },
+      { table: 'transfer__account__state', parts: String(expected / 10), rows: String(expected) },
+      { table: 'transfer__account__state_events', parts: String(expected / 10), rows: String(expected) },
     ],
     // The sink's inserts over 10 s on the base's build (--install), 10.5 s (12.5 s, slowHead) on the head's.
     inserts: { inserts: String(expected / 10), writtenRows: String(expected), firstMs: '1000',
@@ -297,7 +297,7 @@ test('the sink runs each scenario once, and counts its inserts and each table’
   );
   const spread = suite.runs[0].measure;
   assert.equal(spread.commitsPerInsert, 10);
-  assert.deepEqual(spread.parts.transfer_account_state, {
+  assert.deepEqual(spread.parts.transfer__account__state, {
     parts: 1300,
     rows: 13000,
   });

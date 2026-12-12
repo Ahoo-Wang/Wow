@@ -40,7 +40,7 @@ import tools.jackson.databind.node.ObjectNode
  */
 class ClickHouseWriteOnlyDatasetTest {
     private val database = ClickHouseContainers.DATABASE
-    private val table = "crm_vault_state_flat"
+    private val table = "crm__vault__state_flat"
     private val manifest = Manifest(
         contexts = listOf(
             ContextManifest(

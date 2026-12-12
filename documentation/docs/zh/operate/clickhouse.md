@@ -27,7 +27,7 @@ spring:
       on-profile: clickhouse
 wow:
   clickhouse:
-    # The order stream is written to ClickHouse by the Sink (eshop_ordering_order_state_flat, ...), and the sales
+    # The order stream is written to ClickHouse by the Sink (eshop_ordering__order__state_flat, ...), and the sales
     # dataset, META-INF/wow/dataset/eshop-ordering.sales.json, is queried there: /wow/dataset/eshop-ordering/sales/query.
     endpoint: http://localhost:8123
     sink:
@@ -57,14 +57,14 @@ fun analyticsCatalogClickHouseClient(environment: Environment): Client {
 
 ## 表 {#the-tables}
 
-每个聚合类型一组，以它的上下文和聚合命名（`eshop_ordering_order`）：
+每个聚合类型一组，以它的上下文、聚合和表命名，像每个存储的名字一样用 `__` 连接（`eshop_ordering__order__state`）：
 
 | 表 | 保存 |
 | --- | --- |
-| `<ctx>_<agg>_state_events` | Sink 插入的基表：每次提交一行，带着它的事件和提交之后的状态。按提交的月份分区，按租户、聚合和版本排序 |
-| `<ctx>_<agg>_state` | 每个聚合的当前状态，由物化视图从基表填充：基表的列，但没有事件与 headers，它们由历史保留；以及 ClickHouse 由它们计算的访问列与展平列 |
-| `<ctx>_<agg>_events` | 每个事件一行，由物化视图填充 |
-| `<ctx>_<agg>_state_flat` | 当前状态的一个视图，带它的展平列：状态的每个顶层标量都是一个有类型的列，供分析工具使用 |
+| `<ctx>__<agg>__state_events` | Sink 插入的基表：每次提交一行，带着它的事件和提交之后的状态。按提交的月份分区，按租户、聚合和版本排序 |
+| `<ctx>__<agg>__state` | 每个聚合的当前状态，由物化视图从基表填充：基表的列，但没有事件与 headers，它们由历史保留；以及 ClickHouse 由它们计算的访问列与展平列 |
+| `<ctx>__<agg>__events` | 每个事件一行，由物化视图填充 |
+| `<ctx>__<agg>__state_flat` | 当前状态的一个视图，带它的展平列：状态的每个顶层标量都是一个有类型的列，供分析工具使用 |
 
 `wow.aggregates.[<context>.<aggregate>].clickhouse.history.enabled: false` 只保留当前状态：Sink 随后直接写 `_state`，也就没有 `_state_events` 和 `_events`。`...history.ttl` 则让历史保留一段时间，而不是永久保留；它是一个时长，读法与每个存储选项相同：`7d`、`168h` 或 `P7D`。表已存在之后再设置、修改或取消它，下一次 `auto` 启动会应用它：`ALTER TABLE <db>.<table> MODIFY TTL …`（ClickHouse 随后以 mutation 把它应用到已存的行）或 `REMOVE TTL`；在此之前 `validate` 拒绝这些表，并给出这些语句。
 
@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
 ENGINE = ReplacingMergeTree(written_at)
 ORDER BY (`database`, `table`, fingerprint);
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_events`
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events`
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -135,7 +135,7 @@ ORDER BY (tenant_id, aggregate_id, version)
 SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_state`
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__state`
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -174,7 +174,7 @@ ORDER BY (tenant_id, aggregate_id)
 SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_events`
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__events`
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -199,21 +199,21 @@ ORDER BY (tenant_id, aggregate_id, version, event_index)
 SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_state_mv` TO `default`.`shop_order_state` AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__state_mv` TO `default`.`shop__order__state` AS
 (SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers
-FROM `default`.`shop_order_state_events`)
+FROM `default`.`shop__order__state_events`)
 COMMENT 'wow-sink-format:1';
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_events_mv` TO `default`.`shop_order_events` AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__events_mv` TO `default`.`shop__order__events` AS
 (SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
-FROM `default`.`shop_order_state_events`
+FROM `default`.`shop__order__state_events`
 ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
-CREATE OR REPLACE VIEW `default`.`shop_order_state_flat` AS
+CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` AS
 SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
-FROM `default`.`shop_order_state` FINAL
-COMMENT 'wow-sink-format:1 wow-sink-flat:abec05d592597f99';
+FROM `default`.`shop__order__state` FINAL
+COMMENT 'wow-sink-format:1 wow-sink-flat:efb4cace2ef9b18d';
 ```
 
 排序键就是一行的身份：键与先前某行相同的行，在 ClickHouse 合并时替换它。
@@ -291,29 +291,49 @@ Sink 不使用 ClickHouse 的 `async_insert`，也不需要它：Sink 自己把�
 
 `wow.clickhouse.ddl` 决定 Sink 在第一次写入之前以及之后不时怎样对待它的表：`auto`（默认）创建缺失的部分并校验其余部分；`validate` 只检查；`none` 两者都不做。被删除或被修改过的表会让写入失败，订阅会重试，直到它恢复成 Sink 期望的样子。
 
-Sink 保有的每张表和每个视图都在注释里写明 Sink 表的格式：`wow-sink-format:1`。Sink 期望的表或视图存在、至少有上面的列且各列类型相同（顺序不限）、并写明这个格式，才算 Sink 的：其他列，无论是运维自己加的（普通、`MATERIALIZED` 或 `ALIAS`）还是更新版本在同一格式内加的，都不构成理由。否则 Sink 拒绝写入，逐一指出是哪一个、哪里不对（`<table> is not of format 1`、`<table> has no <column> <type>`、`<table> has <column> <type>, not <type>`）。表还必须以 Sink 的方式保存行，才算 Sink 的：它的引擎（`ReplacingMergeTree`，`_state` 带 `version`；`Replicated…` 或 `Shared…` 视为同一个引擎）、`ORDER BY` 和 `PARTITION BY`（`<table> is ordered by (tenant_id), where the Sink orders it by (tenant_id, aggregate_id)`），因为换了它们，`FINAL` 读取的计数就不同；`Distributed` 表按它指向的本地表检查，读的是 Sink 所连节点上的那张。物化视图（`_state_mv`、`_events_mv`）还必须满足引擎为 `MaterializedView`、`TO` 指向 `_state` 或 `_events`（分布式表下解析为其本地表），且 `SELECT` 与 Sink 的定义一致（`<view> is a View, where the Sink makes a MaterializedView`、`<view> writes to …, where the Sink writes to …`、`<view> selects (…), where the Sink selects (…)`）。`auto` 用这个注释创建缺失的部分；对已存在的表，只添加 Wow 在同一格式内新增的列（带默认值：`ALTER TABLE <db>.<table> ADD COLUMN IF NOT EXISTS <column> <type> DEFAULT <default>`；10.0 没有这样的列）以及下面的计算列，`validate` 会给出这些语句。别的格式的表，或缺少格式中其他列、或列类型不同的表，在任何模式下都会被拒绝，并保持原样。这些表里没有日志之外的东西：删掉它们，Sink 的新一代即可从日志重新填充（[重建数仓](#rebuild-the-warehouse)）。`none` 在写入前什么也不检查，但任何写入都不会悄悄丢掉值：每次插入都设置 `input_format_skip_unknown_fields=0` 与 `input_format_json_ignore_unknown_keys_in_named_tuple=0`，所以表里没有对应列、或其具名元组里没有对应元素的字段会让插入被拒绝，并指出该字段；订阅会重试，最终搁置该聚合。搁置条目的原因写的是 ClickHouse 的错误码 `com.clickhouse.client.api.ServerException: clickhouse server error code 117`，不写字段，因为 ClickHouse 的消息还可能接着引用该行；字段见节点搁置时的警告日志 `Subscription wow.clickhouse-sink.<aggregate> parks <context>.<aggregate>/<tenant>/<id> from version <n> after <n> attempts.`，其异常即 ClickHouse 的消息。Sink 不写的列（运维自己的列）取其默认值。
+Sink 保有的每张表和每个视图都在注释里写明 Sink 表的格式：`wow-sink-format:1`。Sink 期望的表或视图存在、至少有上面的列且各列类型相同（顺序不限）、并写明这个格式，才算 Sink 的：其他列，无论是运维自己加的（普通、`MATERIALIZED` 或 `ALIAS`）还是更新版本在同一格式内加的，都不构成理由。否则 Sink 拒绝写入，逐一指出是哪一个、哪里不对（`<table> is not of format 1`、`<table> has no <column> <type>`、`<table> has <column> <type>, not <type>`）。表还必须以 Sink 的方式保存行，才算 Sink 的：它的引擎（`ReplacingMergeTree`，`_state` 带 `version`；`Replicated…` 或 `Shared…` 视为同一个引擎）、`ORDER BY` 和 `PARTITION BY`（`<table> is ordered by (tenant_id), where the Sink orders it by (tenant_id, aggregate_id)`），因为换了它们，`FINAL` 读取的计数就不同；`Distributed` 表按它指向的本地表检查，读的是 Sink 所连节点上的那张。物化视图（`_state_mv`、`_events_mv`）还必须满足引擎为 `MaterializedView`、`TO` 指向 `_state` 或 `_events`（分布式表下解析为其本地表），且 `SELECT` 与 Sink 的定义一致（`<view> is a View, where the Sink makes a MaterializedView`、`<view> writes to …, where the Sink writes to …`、`<view> selects (…), where the Sink selects (…)`）。`auto` 用这个注释创建缺失的部分；对已存在的表，只添加 Wow 在同一格式内新增的列（带默认值：`ALTER TABLE <db>.<table> ADD COLUMN IF NOT EXISTS <column> <type> DEFAULT <default>`；10.0 没有这样的列）以及下面的计算列，`validate` 会给出这些语句。别的格式的表，或缺少格式中其他列、或列类型不同的表，在任何模式下都会被拒绝，并保持原样。这些表里没有日志之外的东西：删掉它们，Sink 的新一代即可从日志重新填充（[重建数仓](#rebuild-the-warehouse)）。`none` 在写入前什么也不检查，但任何写入都不会悄悄丢掉值：每次插入都设置 `input_format_skip_unknown_fields=0` 与 `input_format_json_ignore_unknown_keys_in_named_tuple=0`，所以表里没有对应列、或其具名元组里没有对应元素的字段会让插入被拒绝，并指出该字段；订阅会重试，最终搁置该聚合。搁置条目的原因写的是 ClickHouse 的错误码 `com.clickhouse.client.api.ServerException: clickhouse server error code 117`，不写字段，因为 ClickHouse 的消息还可能接着引用该行；字段见节点搁置时的警告日志 `Subscription wow.clickhouse-sink@2.<aggregate> parks <context>.<aggregate>/<tenant>/<id> from version <n> after <n> attempts.`，其异常即 ClickHouse 的消息。Sink 不写的列（运维自己的列）取其默认值。
 
-10.0 预发布版写的表随升级重建：它们写明格式 1，但事件的数据在那里叫 `payload`，而现在叫 `body`，Sink 会拒绝它们并指出列（`<ctx>_<agg>_events has no body String`，以及历史表 `events` 的类型不同）。预发布版建的、没有 `declared_paths` 的 `wow_catalog` 也要重建：Sink 不会修改它，分析目录也拒绝读取它。删掉它们并提高 Sink 的代数（[重建数仓](#rebuild-the-warehouse)）。在什么都不检查的 `ddl: none` 下，向它们的插入会被拒绝。
+10.0 预发布版建的、没有 `declared_paths` 的 `wow_catalog` 随升级重建：Sink 不会修改它，分析目录也拒绝读取它。删掉它，Sink 会重新建它。10.0 beta 写的表也用候选版的名字（[从候选版升级](#upgrade-from-a-release-candidate)），而且事件的数据在那里叫 `payload`，现在叫 `body`：重建它们，不要改名，因为改名后 Sink 会拒绝它们并指出列（`<ctx>__<agg>__events has no body String`，以及历史表 `events` 的类型不同）。在什么都不检查的 `ddl: none` 下，向它们的插入会被拒绝。
 
 Sink 既不检查也不更改列的编解码器，所以早先版本建的表保留建表时的编解码器。要让它用上面的编解码器，对每一列执行 `ALTER TABLE <db>.<table> MODIFY COLUMN <column> <type> CODEC(<codec>)`，此后写入与合并的部分会用它；或者删掉 Sink 的表并调高它的代数，让它重新填满（[重建数仓](#rebuild-the-warehouse)）。
 
 滚动升级期间，一个服务的两个版本可能同时写入两种状态 schema。展平视图在注释里、格式之后，记住创建它所用的定义的指纹（`wow-sink-format:1 wow-sink-flat:<指纹>,…`），写入者只会用更新的定义替换它，所以重启的旧节点不会撤销新节点的视图。
 
+### 从候选版升级 {#upgrade-from-a-release-candidate}
+
+候选版的 Sink 把聚合的表命名为 `<ctx>_<agg>_<suffix>`，各部分只用一个 `_` 连接，所以其他存储都接受的两个声明可能共用一张表：上下文 `a-b` 的聚合 `c` 与上下文 `a` 的聚合 `b-c`，或者聚合 `order` 的 `_state_events` 与聚合 `order_state` 的 `_events`。10.0 像每个存储一样用 `__` 连接。它既不改名、不修改，也不写候选版的表：它以新名字建自己的表，旧表保持原样。它的订阅默认是第 2 代 `wow.clickhouse-sink@2.<aggregate>`，而候选版的订阅除非调高过，都是第 1 代 `wow.clickhouse-sink.<aggregate>`。按默认配置，升级就是一次无需先删表的[数仓重建](#rebuild-the-warehouse)：
+
+- **重放什么。** 服务发布的每个流，从日志开头写进新表：旧表里的每个提交都再写一遍，按 Sink 自己的速率（它的批大小与插入间隔，每个节点每个聚合类型一次一个插入），与调高代数时一样。重放追上之前，新表落后于日志，其间产生的提交排在它之前的所有提交之后到达。
+- **旧表**继续以原名应答，停在升级那一刻，在删掉之前一直占着磁盘。`storage.table` 指向旧表的数据集、或旧表的分析目录源，在改指新名字之前读的都是这些停住的行，旧表删掉后则会失败。滚动升级期间，候选版的节点继续写旧表，升级后的节点写新表，两组表互不收对方的行。
+- **旧一代的检查点**像任何一次调高代数之后一样，被列为遗留，并在每个节点首次启动时告警：跳过它停放的条目。
+- **显式设置的代数**（`wow.clickhouse.sink.generation`，或存储的 `sink.generation`）保持不变。如果它仍是写旧表的那一代，Sink 会把那一代的检查点续写进新的空表，新表就只有升级之后的提交：把它加一。
+
+`auto` 或 `validate` 下的 Sink 在第一次检查之前，会对它在本聚合旧名字下找到、注释写明 Sink 格式的表和视图告警一次，并给出两条出路：`The ClickHouse tables of <context>.<aggregate> in <db> are left under the names a release candidate's Sink gave them: …`。新表重新填满后再删掉旧表。
+
+要不重放而保住这些行，就给表改名。这只适用于 Sink 在单节点上建的表，不适用于集群上手写的表：那里 `Distributed` 表在引擎里写着它的本地表名，复制表保留建表时在 Keeper 中的路径，改名不会把它移到新名字下。集群请重建。
+
+1. 停掉所有节点。
+2. 删掉每个聚合的视图，它们不存行，却写着所读、所填的表名：`DROP VIEW <db>.<ctx>_<agg>_state_mv`，然后是 `<ctx>_<agg>_events_mv` 和 `<ctx>_<agg>_state_flat`。
+3. 给它的表改名：`RENAME TABLE <db>.<ctx>_<agg>_state_events TO <db>.<ctx>__<agg>__state_events, <db>.<ctx>_<agg>_state TO <db>.<ctx>__<agg>__state, <db>.<ctx>_<agg>_events TO <db>.<ctx>__<agg>__events`，不保留历史时只有 `_state`。如果升级后的节点已经建了新表，先删掉它们。
+4. 把 `wow.clickhouse.sink.generation` 设为写旧表的那一代（除非调高过，就是 1），然后启动节点。
+
+Sink 随后把那一代的检查点续写进改名后的表，并在 `ddl: auto` 下在它们之上重新建视图（`validate` 下请按[DDL](#the-columns-and-the-ddl)自己建）。之前写入的每一行都能以新名字读到，下一个提交只落一次。代数就留在设定的值：以后再调高，就像任何一次调高一样重建。
+
 ### 状态 schema 变化时 {#when-the-state-schema-changes}
 
 `_state` 至少有写入者期望的计算列、且每一列的指纹相同，才算 Sink 的。写入者不期望的计算列（别的写入者的）保持原样。
 
-- **新增属性或访问属性。** `auto` 在展平视图选取它之前加上它的列：`ALTER TABLE <db>.<ctx>_<agg>_state ADD COLUMN IF NOT EXISTS <列> <类型> MATERIALIZED <表达式> COMMENT 'wow:<指纹>' AFTER <它前面的列>`。这只改元数据：之前写入的 part 在读取时计算，直到合并重写它，而 `_state` 随写入不断合并。要立即在每个 part 里算出来，可执行 `ALTER TABLE <db>.<ctx>_<agg>_state MATERIALIZE COLUMN <列>`，这是一次 mutation，可选。在 `validate` 下，Sink 拒绝写入，并给出添加这些列的语句。旧的写入者遇到自己不计算的列，照常写入。
+- **新增属性或访问属性。** `auto` 在展平视图选取它之前加上它的列：`ALTER TABLE <db>.<ctx>__<agg>__state ADD COLUMN IF NOT EXISTS <列> <类型> MATERIALIZED <表达式> COMMENT 'wow:<指纹>' AFTER <它前面的列>`。这只改元数据：之前写入的 part 在读取时计算，直到合并重写它，而 `_state` 随写入不断合并。要立即在每个 part 里算出来，可执行 `ALTER TABLE <db>.<ctx>__<agg>__state MATERIALIZE COLUMN <列>`，这是一次 mutation，可选。在 `validate` 下，Sink 拒绝写入，并给出添加这些列的语句。旧的写入者遇到自己不计算的列，照常写入。
 - **属性的类型变了**（字段变为可空、小数的标度变了、字符串变成数字）。这一列的定义不同，ClickHouse 不重写每一行就无法修改它：Sink 拒绝写入，指出这一列、它的类型以及这个版本计算的类型。类型变化不能滚动进行：旧的写入者会一直写到被替换；之后删除这些表并调高 Sink 的代数（[重建数仓](#rebuild-the-warehouse)）。
-- **删除属性。** 它的列保留，每次插入仍然计算，直到你删除它：没有写入者再计算它之后，执行 `ALTER TABLE <db>.<ctx>_<agg>_state DROP COLUMN <列>`。
+- **删除属性。** 它的列保留，每次插入仍然计算，直到你删除它：没有写入者再计算它之后，执行 `ALTER TABLE <db>.<ctx>__<agg>__state DROP COLUMN <列>`。
 - **后来声明的访问属性** 立即有它的列，但每一行保留写入时的属性：聚合最新的一行在它下一次提交之前没有这个属性的值。
 
 在集群上，一列要加到本地表和分布式表上，这两条语句 Sink 自己无法执行：
 
 ```sql
-ALTER TABLE `default`.`shop_order_state_local` ON CLUSTER '{cluster}'
+ALTER TABLE `default`.`shop__order__state_local` ON CLUSTER '{cluster}'
     ADD COLUMN IF NOT EXISTS `weight` Float64 MATERIALIZED JSONExtract(state, 'weight', 'Float64') COMMENT 'wow:<fingerprint>' AFTER `state_version`;
-ALTER TABLE `default`.`shop_order_state` ON CLUSTER '{cluster}'
+ALTER TABLE `default`.`shop__order__state` ON CLUSTER '{cluster}'
     ADD COLUMN IF NOT EXISTS `weight` Float64 MATERIALIZED JSONExtract(state, 'weight', 'Float64') COMMENT 'wow:<fingerprint>' AFTER `state_version`;
 ```
 
@@ -331,7 +351,7 @@ Sink 按上面的名字插入和读取它的表，所以这些名字是分布式
 -- Run on any node of the cluster; {cluster}, {shard}, {replica} and {database} are the macros ClickHouse defines for it.
 -- The Sink inserts into and reads the Distributed tables, which carry the names it expects; a _local table is one shard's replicated copy.
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_events_local` ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events_local` ON CLUSTER '{cluster}'
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -363,7 +383,7 @@ SETTINGS replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
 -- _state has the columns of _state_events but the events and the headers, and computes the flat ones.
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_local` ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_local` ON CLUSTER '{cluster}'
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -402,7 +422,7 @@ ORDER BY (tenant_id, aggregate_id)
 SETTINGS replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_events_local` ON CLUSTER '{cluster}'
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__events_local` ON CLUSTER '{cluster}'
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -429,37 +449,37 @@ COMMENT 'wow-sink-format:1';
 
 -- Every commit of an aggregate goes to one shard: the sharding key is its tenant and id. The Sink reads the format from
 -- the comment of the tables it expects, these Distributed ones, which `AS` does not copy.
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_events` ON CLUSTER '{cluster}'
-AS `default`.`shop_order_state_events_local`
-ENGINE = Distributed('{cluster}', `default`, `shop_order_state_events_local`, sipHash64(tenant_id, aggregate_id))
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events` ON CLUSTER '{cluster}'
+AS `default`.`shop__order__state_events_local`
+ENGINE = Distributed('{cluster}', `default`, `shop__order__state_events_local`, sipHash64(tenant_id, aggregate_id))
 COMMENT 'wow-sink-format:1';
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_state` ON CLUSTER '{cluster}'
-AS `default`.`shop_order_state_local`
-ENGINE = Distributed('{cluster}', `default`, `shop_order_state_local`, sipHash64(tenant_id, aggregate_id))
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__state` ON CLUSTER '{cluster}'
+AS `default`.`shop__order__state_local`
+ENGINE = Distributed('{cluster}', `default`, `shop__order__state_local`, sipHash64(tenant_id, aggregate_id))
 COMMENT 'wow-sink-format:1';
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_events` ON CLUSTER '{cluster}'
-AS `default`.`shop_order_events_local`
-ENGINE = Distributed('{cluster}', `default`, `shop_order_events_local`, sipHash64(tenant_id, aggregate_id))
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__events` ON CLUSTER '{cluster}'
+AS `default`.`shop__order__events_local`
+ENGINE = Distributed('{cluster}', `default`, `shop__order__events_local`, sipHash64(tenant_id, aggregate_id))
 COMMENT 'wow-sink-format:1';
 
 -- The views run on every node, from its own shard's local tables.
-CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_state_mv` ON CLUSTER '{cluster}' TO `default`.`shop_order_state_local` AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__state_mv` ON CLUSTER '{cluster}' TO `default`.`shop__order__state_local` AS
 (SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers
-FROM `default`.`shop_order_state_events_local`)
+FROM `default`.`shop__order__state_events_local`)
 COMMENT 'wow-sink-format:1';
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_events_mv` ON CLUSTER '{cluster}' TO `default`.`shop_order_events_local` AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__events_mv` ON CLUSTER '{cluster}' TO `default`.`shop__order__events_local` AS
 (SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
-FROM `default`.`shop_order_state_events_local`
+FROM `default`.`shop__order__state_events_local`
 ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
-CREATE OR REPLACE VIEW `default`.`shop_order_state_flat` ON CLUSTER '{cluster}' AS
+CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` ON CLUSTER '{cluster}' AS
 SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
-FROM `default`.`shop_order_state` FINAL
-COMMENT 'wow-sink-format:1 wow-sink-flat:abec05d592597f99';
+FROM `default`.`shop__order__state` FINAL
+COMMENT 'wow-sink-format:1 wow-sink-flat:efb4cace2ef9b18d';
 ```
 
 - **设置 `wow.clickhouse.ddl: validate`。** 此时 Sink 不创建任何东西，期望的表或视图缺失、缺少格式中的列或列类型不同、以另一种引擎、排序或分区保存行、物化视图的引擎、目标或 `SELECT` 不符，或没有写明 Sink 的格式时拒绝写入，并指出是哪一个。`Distributed` 表按它的本地表检查，物化视图也按这些本地表检查；历史 TTL 不同时，给出的语句作用于本地表并带 `ON CLUSTER`。分布式表能通过，因为 ClickHouse 报告它们的列与本地表相同。Sink 从分布式表自己的注释读取格式，`AS` 不会复制注释，所以示例给每一张都写了 `COMMENT`。`auto` 会在端点所连的那一个节点上把缺失的表建成单机表；`none` 什么也不检查。
@@ -474,7 +494,7 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:abec05d592597f99';
   `wow` 是 `wow.clickhouse.username` 中的用户。
 
 - **去重。** `non_replicated_deduplication_window` 对复制表不适用，对应的设置是 `replicated_deduplication_window`；示例把它设为 Sink 的默认值。`wow.clickhouse.sink.deduplication-window` 只设置 Sink 自己创建的表。
-- **展平视图** 就是 Sink 的语句加上 `ON CLUSTER`。它的列，以及 `_state` 的计算列，来自聚合的状态 schema 与访问属性：要得到另一个聚合的语句，让 Sink 先对一个单机 ClickHouse 创建一次，再读取 `SHOW CREATE TABLE <ctx>_<agg>_state` 与 `SHOW CREATE VIEW <ctx>_<agg>_state_flat`。分布式的 `_state` 通过 `AS` 从 `_state_local` 取得计算列，并按名字从分片读取。
+- **展平视图** 就是 Sink 的语句加上 `ON CLUSTER`。它的列，以及 `_state` 的计算列，来自聚合的状态 schema 与访问属性：要得到另一个聚合的语句，让 Sink 先对一个单机 ClickHouse 创建一次，再读取 `SHOW CREATE TABLE <ctx>__<agg>__state` 与 `SHOW CREATE VIEW <ctx>__<agg>__state_flat`。分布式的 `_state` 通过 `AS` 从 `_state_local` 取得计算列，并按名字从分片读取。
 - **`wow_catalog`** 不在示例中。分析目录读取它，Sink 通过端点所连的节点写入它。没有它时，Sink 记录写入失败并继续；要使用分析目录，就按上面的语句，在 Sink 和分析目录都能访问到的地方创建它。
 
 ## 命令不写入 {#commands-are-not-written}
@@ -485,7 +505,7 @@ Wow 9.x 的 BI 同步还会创建一张命令表 `<ctx>_<agg>_command`，由命�
 
   ```sql
   SELECT version, command_type, commit_time, operator_id, request_id
-  FROM shop_order_state_events FINAL
+  FROM shop__order__state_events FINAL
   WHERE tenant_id = 't1' AND aggregate_id = 'order-1'
   ORDER BY version
   ```
@@ -508,7 +528,7 @@ ClickHouse 无法连接或不能写入时（连接被拒绝或超时、存活副
 Sink 是一个有自己检查点的订阅，所以数仓从来不是任何东西唯一的副本：Sink 的新一代从日志开头把它重新填满。
 
 1. 删掉要重新填充的聚合类型的 Sink 表与视图（[表](#the-tables)），或者 Sink 的整个数据库。
-2. 把 `wow.clickhouse.sink.generation` 加一，默认 1。
+2. 把 `wow.clickhouse.sink.generation` 加一，默认 2。
 3. 滚动重启节点。
 
 Sink 随后作为新的订阅 `wow.clickhouse-sink@<n>.<aggregate>` 运行，它写的每个流一个，各自从日志开头写起；在 `ddl: auto` 下，它在第一次插入之前重新建表。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，表会像吸收重放一样吸收它：它们的 `ReplacingMergeTree` 引擎以提交的 `ref@version` 为键，每个提交只留一份。不删表就调高代数，新一代会把每个提交再写一遍，表会把第二份合并掉：带 `FINAL` 的读取（扁平视图就是这样读的）立刻只数到每个提交和事件一次，不带 `FINAL` 读表则可能在 ClickHouse 合并分片之前数到两次。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。

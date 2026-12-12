@@ -57,15 +57,17 @@ class ClickHouseSinkIntegrationTest {
         sink.write(listOf(recordOf(version = 2, state = SinkFixtures.stateOf(2, total = "99.90"))))
         sink.write(listOf(recordOf(id = "order-2", version = 1)))
 
-        count("shop_order_state_events").assert().isEqualTo(3)
-        count("shop_order_events").assert().isEqualTo(6)
-        count("shop_order_state FINAL").assert().isEqualTo(2)
-        val current = row("SELECT version, state FROM $database.shop_order_state FINAL WHERE aggregate_id = 'order-1'")
+        count("shop__order__state_events").assert().isEqualTo(3)
+        count("shop__order__events").assert().isEqualTo(6)
+        count("shop__order__state FINAL").assert().isEqualTo(2)
+        val current = row(
+            "SELECT version, state FROM $database.shop__order__state FINAL WHERE aggregate_id = 'order-1'"
+        )
         current.getLong("version").assert().isEqualTo(2)
         current.getString("state").assert().isEqualTo(SinkFixtures.stateOf(2, total = "99.90"))
 
         val event = row(
-            "SELECT id, event_index, event_name, event_revision, body, causation_id FROM $database.shop_order_events " +
+            "SELECT id, event_index, event_name, event_revision, body, causation_id FROM $database.shop__order__events " +
                 "WHERE aggregate_id = 'order-1' AND version = 1 ORDER BY event_index LIMIT 1",
         )
         event.getString("id").assert().isEqualTo("shop.order/tenant-1/order-1@1")
@@ -83,7 +85,7 @@ class ClickHouseSinkIntegrationTest {
             listOf(recordOf(version = 1), recordOf(version = 2, state = SinkFixtures.stateOf(2, total = "0.10")))
         )
 
-        val columns = ClientStatements(client).columns(database, "shop_order_state_flat")
+        val columns = ClientStatements(client).columns(database, "shop__order__state_flat")
             .associate { it.name to it.type }
         columns.assert().containsEntry("total", "Decimal(38, 2)")
             .containsEntry("price", "Decimal(38, 0)")
@@ -96,7 +98,7 @@ class ClickHouseSinkIntegrationTest {
             .containsEntry("state_version", "Int64")
             .containsEntry("commit_time", "DateTime64(3, 'UTC')")
             .doesNotContainKeys("items", "address")
-        val flat = row("SELECT * FROM $database.shop_order_state_flat")
+        val flat = row("SELECT * FROM $database.shop__order__state_flat")
         flat.getLong("version").assert().isEqualTo(2)
         flat.getBigDecimal("total").assert().isEqualTo(BigDecimal("0.10"))
         flat.getBigDecimal("price").assert().isEqualTo(BigDecimal("1500"))
@@ -116,8 +118,8 @@ class ClickHouseSinkIntegrationTest {
         val records = (1..3).map { recordOf(version = it) }
         sink.write(records)
         sink.write(records)
-        count("shop_order_state_events").assert().isEqualTo(3)
-        count("shop_order_events").assert().isEqualTo(6)
+        count("shop__order__state_events").assert().isEqualTo(3)
+        count("shop__order__events").assert().isEqualTo(6)
     }
 
     @Test
@@ -130,12 +132,12 @@ class ClickHouseSinkIntegrationTest {
         val sink = sinks().sinkOf("shop", "order")
         sink.write(records)
         sink.write(records)
-        count("shop_order_state_events").assert().isEqualTo(MONTHS.toLong())
-        count("shop_order_events").assert().isEqualTo(2L * MONTHS)
-        count("shop_order_state FINAL").assert().isEqualTo(1)
+        count("shop__order__state_events").assert().isEqualTo(MONTHS.toLong())
+        count("shop__order__events").assert().isEqualTo(2L * MONTHS)
+        count("shop__order__state FINAL").assert().isEqualTo(1)
         row(
             "SELECT uniqExact(partition) AS n FROM system.parts " +
-                "WHERE database = '$database' AND table = 'shop_order_state_events' AND active",
+                "WHERE database = '$database' AND table = 'shop__order__state_events' AND active",
         ).getLong("n").assert().isEqualTo(MONTHS.toLong())
     }
 
@@ -147,9 +149,9 @@ class ClickHouseSinkIntegrationTest {
             recordOf(id = "order-$it", commitTime = start.plusMonths(it.toLong()).toInstant().toEpochMilli())
         }
         sinks().sinkOf("shop", "order").write(records)
-        count("shop_order_state_events").assert().isEqualTo(size.toLong())
-        count("shop_order_events").assert().isEqualTo(2L * size)
-        count("shop_order_state FINAL").assert().isEqualTo(size.toLong())
+        count("shop__order__state_events").assert().isEqualTo(size.toLong())
+        count("shop__order__events").assert().isEqualTo(2L * size)
+        count("shop__order__state FINAL").assert().isEqualTo(size.toLong())
     }
 
     @Test
@@ -159,10 +161,10 @@ class ClickHouseSinkIntegrationTest {
         val records = (1..3).map { recordOf(version = it) }
         sink.write(records)
         records.forEach { sink.write(listOf(it)) }
-        count("shop_order_state_events FINAL").assert().isEqualTo(3)
-        count("shop_order_events FINAL").assert().isEqualTo(6)
-        client.queryAll("OPTIMIZE TABLE $database.shop_order_state_events FINAL")
-        count("shop_order_state_events").assert().isEqualTo(3)
+        count("shop__order__state_events FINAL").assert().isEqualTo(3)
+        count("shop__order__events FINAL").assert().isEqualTo(6)
+        client.queryAll("OPTIMIZE TABLE $database.shop__order__state_events FINAL")
+        count("shop__order__state_events").assert().isEqualTo(3)
     }
 
     @Test
@@ -175,11 +177,11 @@ class ClickHouseSinkIntegrationTest {
         sink.write(listOf(recordOf(version = 1)))
         sink.write(listOf(recordOf(version = 2)))
         sink.write(listOf(recordOf(version = 2)))
-        count("shop_order_state").assert().isEqualTo(2)
-        count("shop_order_state FINAL").assert().isEqualTo(1)
-        row("SELECT version FROM $database.shop_order_state_flat").getLong("version").assert().isEqualTo(2)
-        ClientStatements(client).comment(database, "shop_order_state_events").assert().isNull()
-        ClientStatements(client).comment(database, "shop_order_events").assert().isNull()
+        count("shop__order__state").assert().isEqualTo(2)
+        count("shop__order__state FINAL").assert().isEqualTo(1)
+        row("SELECT version FROM $database.shop__order__state_flat").getLong("version").assert().isEqualTo(2)
+        ClientStatements(client).comment(database, "shop__order__state_events").assert().isNull()
+        ClientStatements(client).comment(database, "shop__order__events").assert().isNull()
     }
 
     @Test
@@ -189,7 +191,7 @@ class ClickHouseSinkIntegrationTest {
             aggregates = mapOf(ORDER to AggregateSinkOptions(historyTtl = 30.days)),
         )
         sinks(options).sinkOf("shop", "order").prepare()
-        listOf("shop_order_state_events", "shop_order_events").forEach { table ->
+        listOf("shop__order__state_events", "shop__order__events").forEach { table ->
             row("SELECT engine_full FROM system.tables WHERE database = '$database' AND name = '$table'")
                 .getString("engine_full").assert().contains("TTL toDateTime(commit_time) + toIntervalSecond(2592000)")
         }
@@ -199,7 +201,7 @@ class ClickHouseSinkIntegrationTest {
     fun `validate should refuse tables that are not there`(): Unit = runTest {
         val sink = sinks(ClickHouseSinkOptions(database = database, ddl = Ddl.VALIDATE)).sinkOf("shop", "order")
         val error = runCatching { sink.write(listOf(recordOf())) }.exceptionOrNull()
-        error?.message.assert().contains("shop_order_state_events does not exist")
+        error?.message.assert().contains("shop__order__state_events does not exist")
     }
 
     @Test
@@ -211,8 +213,8 @@ class ClickHouseSinkIntegrationTest {
             sink.schema.expected.forEach {
                 ClickHouseSinkSchema.hasFormat(statements.comment(database, it.name)).assert().isTrue()
             }
-            val state = sink.schema.expected.single { it.name == "shop_order_state" }
-            statements.columns(database, "shop_order_state").assert()
+            val state = sink.schema.expected.single { it.name == "shop__order__state" }
+            statements.columns(database, "shop__order__state").assert()
                 .isEqualTo(
                     state.columns.orEmpty() + state.computed.map { ClickHouseColumn(it.name, it.type, it.comment) },
                 )
@@ -221,40 +223,40 @@ class ClickHouseSinkIntegrationTest {
     @Test
     fun `a table whose comment does not say the format is refused, and left as it is`(): Unit = runTest {
         sinks().sinkOf("shop", "order").prepare()
-        execute("ALTER TABLE $database.shop_order_state MODIFY COMMENT ''")
-        execute("ALTER TABLE $database.shop_order_events MODIFY COMMENT 'wow-sink-format:2'")
+        execute("ALTER TABLE $database.shop__order__state MODIFY COMMENT ''")
+        execute("ALTER TABLE $database.shop__order__events MODIFY COMMENT 'wow-sink-format:2'")
         val statements = ClientStatements(client)
-        val columns = statements.columns(database, "shop_order_state")
+        val columns = statements.columns(database, "shop__order__state")
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
             val sink = sinks(ClickHouseSinkOptions(database = database, ddl = ddl)).sinkOf("shop", "order")
             val error = runCatching { sink.write(listOf(recordOf())) }.exceptionOrNull()
             error?.message.assert()
                 .contains("are not the Sink's")
-                .contains("shop_order_state is not of format 1")
-                .contains("shop_order_events is not of format 1")
+                .contains("shop__order__state is not of format 1")
+                .contains("shop__order__events is not of format 1")
         }
-        statements.columns(database, "shop_order_state").assert().isEqualTo(columns)
-        statements.comment(database, "shop_order_state").assert().isEmpty()
-        count("shop_order_state_events").assert().isEqualTo(0)
+        statements.columns(database, "shop__order__state").assert().isEqualTo(columns)
+        statements.comment(database, "shop__order__state").assert().isEmpty()
+        count("shop__order__state_events").assert().isEqualTo(0)
         // With ddl=none nothing is checked: the write goes through.
         sinks(ClickHouseSinkOptions(database = database, ddl = Ddl.NONE)).sinkOf("shop", "order")
             .write(listOf(recordOf()))
-        count("shop_order_state_events").assert().isEqualTo(1)
+        count("shop__order__state_events").assert().isEqualTo(1)
     }
 
     @Test
     fun `a table with an operator's own columns should be the Sink's, and written`(): Unit = runTest {
         sinks().sinkOf("shop", "order").prepare()
-        execute("ALTER TABLE $database.shop_order_events ADD COLUMN region String DEFAULT 'eu'")
-        execute("ALTER TABLE $database.shop_order_state_events ADD COLUMN day Date MATERIALIZED toDate(commit_time)")
-        execute("ALTER TABLE $database.shop_order_state ADD COLUMN cents Int64 ALIAS toInt64(version) * 100")
+        execute("ALTER TABLE $database.shop__order__events ADD COLUMN region String DEFAULT 'eu'")
+        execute("ALTER TABLE $database.shop__order__state_events ADD COLUMN day Date MATERIALIZED toDate(commit_time)")
+        execute("ALTER TABLE $database.shop__order__state ADD COLUMN cents Int64 ALIAS toInt64(version) * 100")
         // Under every mode: the row leaves those columns out, and they take their defaults.
         listOf(Ddl.VALIDATE, Ddl.AUTO, Ddl.NONE).forEachIndexed { at, ddl ->
             sinks(ClickHouseSinkOptions(database = database, ddl = ddl)).sinkOf("shop", "order")
                 .write(listOf(recordOf(version = at + 1)))
         }
-        count("shop_order_state_events").assert().isEqualTo(3)
-        row("SELECT region FROM $database.shop_order_events LIMIT 1").getString("region").assert().isEqualTo("eu")
+        count("shop__order__state_events").assert().isEqualTo(3)
+        row("SELECT region FROM $database.shop__order__events LIMIT 1").getString("region").assert().isEqualTo("eu")
     }
 
     /**
@@ -273,21 +275,21 @@ class ClickHouseSinkIntegrationTest {
         }
         preRelease.forEach { execute(it) }
         val statements = ClientStatements(client)
-        val columns = statements.columns(database, "shop_order_events")
+        val columns = statements.columns(database, "shop__order__events")
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
             val sink = sinks(ClickHouseSinkOptions(database = database, ddl = ddl)).sinkOf("shop", "order")
             val error = runCatching { sink.write(listOf(recordOf())) }.exceptionOrNull()
             error?.message.assert()
-                .contains("shop_order_events has no body String: not the columns of the Sink's format 1")
-                .contains("shop_order_state_events has events Array(Tuple(name LowCardinality(String), revision")
+                .contains("shop__order__events has no body String: not the columns of the Sink's format 1")
+                .contains("shop__order__state_events has events Array(Tuple(name LowCardinality(String), revision")
                 .contains("raise the Sink's generation (wow.clickhouse.sink.generation")
         }
-        statements.columns(database, "shop_order_events").assert().isEqualTo(columns)
-        count("shop_order_state_events").assert().isEqualTo(0)
+        statements.columns(database, "shop__order__events").assert().isEqualTo(columns)
+        count("shop__order__state_events").assert().isEqualTo(0)
         val none = sinks(ClickHouseSinkOptions(database = database, ddl = Ddl.NONE)).sinkOf("shop", "order")
         runCatching { none.write(listOf(recordOf())) }.exceptionOrNull()?.message.assert()
             .contains("Tuple doesn't have element with name 'body'")
-        count("shop_order_state_events").assert().isEqualTo(0)
+        count("shop__order__state_events").assert().isEqualTo(0)
     }
 
     /**
@@ -306,7 +308,7 @@ class ClickHouseSinkIntegrationTest {
             val none = sinks(ClickHouseSinkOptions(database = database, ddl = Ddl.NONE)).sinkOf("shop", "order")
             runCatching { none.write(listOf(recordOf())) }.exceptionOrNull()?.message.assert()
                 .contains("Unknown field found while parsing JSONEachRow format: headers")
-            count("shop_order_state_events").assert().isEqualTo(0)
+            count("shop__order__state_events").assert().isEqualTo(0)
         }
 
     @Test
@@ -315,11 +317,13 @@ class ClickHouseSinkIntegrationTest {
             val sink = sinks().sinkOf("shop", "order")
             sink.write(listOf(recordOf(version = 1)))
             val tier = ClickHouseColumn("tier", "LowCardinality(String)", added = "'standard'")
-            sink.schema.addStoredColumns("shop_order_events", listOf(tier)).forEach { execute(it) }
+            sink.schema.addStoredColumns("shop__order__events", listOf(tier)).forEach { execute(it) }
             val statements = ClientStatements(client)
-            statements.columns(database, "shop_order_events").last().assert()
+            statements.columns(database, "shop__order__events").last().assert()
                 .isEqualTo(ClickHouseColumn("tier", "LowCardinality(String)"))
-            row("SELECT tier FROM $database.shop_order_events LIMIT 1").getString("tier").assert().isEqualTo("standard")
+            row(
+                "SELECT tier FROM $database.shop__order__events LIMIT 1"
+            ).getString("tier").assert().isEqualTo("standard")
         }
 
     @Test
@@ -327,21 +331,21 @@ class ClickHouseSinkIntegrationTest {
         sinks().sinkOf("shop", "order").write(listOf(recordOf(version = 1)))
         // The state had a weight all along; this version declares it.
         execute(
-            "ALTER TABLE $database.shop_order_state UPDATE state = replaceOne(state, '{', '{\"weight\":2.5,') " +
+            "ALTER TABLE $database.shop__order__state UPDATE state = replaceOne(state, '{', '{\"weight\":2.5,') " +
                 "WHERE 1 SETTINGS mutations_sync = 1",
         )
         val newer = sinksOf(withWeight("number")).sinkOf("shop", "order")
         newer.prepare()
         // Added after the stored columns' last, computed from the parts written before it when they are read.
-        row("SELECT weight FROM $database.shop_order_state FINAL").getDouble("weight").assert().isEqualTo(2.5)
-        row("SELECT weight FROM $database.shop_order_state_flat").getDouble("weight").assert().isEqualTo(2.5)
-        execute("ALTER TABLE $database.shop_order_state MATERIALIZE COLUMN weight SETTINGS mutations_sync = 1")
-        row("SELECT weight FROM $database.shop_order_state FINAL").getDouble("weight").assert().isEqualTo(2.5)
+        row("SELECT weight FROM $database.shop__order__state FINAL").getDouble("weight").assert().isEqualTo(2.5)
+        row("SELECT weight FROM $database.shop__order__state_flat").getDouble("weight").assert().isEqualTo(2.5)
+        execute("ALTER TABLE $database.shop__order__state MATERIALIZE COLUMN weight SETTINGS mutations_sync = 1")
+        row("SELECT weight FROM $database.shop__order__state FINAL").getDouble("weight").assert().isEqualTo(2.5)
         newer.write(listOf(recordOf(version = 2)))
-        count("shop_order_state FINAL").assert().isEqualTo(1)
+        count("shop__order__state FINAL").assert().isEqualTo(1)
         // An older writer finds a column it does not compute, and writes on.
         sinks().sinkOf("shop", "order").write(listOf(recordOf(version = 3)))
-        count("shop_order_state_events").assert().isEqualTo(3)
+        count("shop__order__state_events").assert().isEqualTo(3)
     }
 
     @Test
@@ -351,14 +355,14 @@ class ClickHouseSinkIntegrationTest {
             val error = runCatching {
                 sinksOf(withWeight("integer")).sinkOf("shop", "order").prepare()
             }.exceptionOrNull()
-            error?.message.assert().contains("shop_order_state has weight Float64 (wow:")
+            error?.message.assert().contains("shop__order__state has weight Float64 (wow:")
                 .contains("which this version computes as Int64")
             val missing = runCatching {
                 sinksOf(withWeight("number", "height"), Ddl.VALIDATE).sinkOf("shop", "order").prepare()
             }.exceptionOrNull()
             missing?.message.assert()
-                .contains("shop_order_state lacks height, which a Sink with ddl=auto adds: ALTER TABLE")
-            ClientStatements(client).columns(database, "shop_order_state").map { it.name }.assert()
+                .contains("shop__order__state lacks height, which a Sink with ddl=auto adds: ALTER TABLE")
+            ClientStatements(client).columns(database, "shop__order__state").map { it.name }.assert()
                 .doesNotContain("height")
         }
 
@@ -383,7 +387,7 @@ class ClickHouseSinkIntegrationTest {
             defs = SinkFixtures.MANIFEST.defs,
         )
         sinksOf(manifest).sinkOf("shop", "order").write(listOf(recordOf()))
-        val state = row("SELECT access_colors, access_region FROM $database.shop_order_state FINAL")
+        val state = row("SELECT access_colors, access_region FROM $database.shop__order__state FINAL")
         state.getList<String>("access_colors").assert().containsExactly("blue", "red")
         state.getObject("access_region").assert().isNull()
     }
@@ -422,11 +426,11 @@ class ClickHouseSinkIntegrationTest {
         sinks().sinkOf("shop", "order").write(listOf(recordOf(version = 3)))
 
         val statements = ClientStatements(client)
-        statements.columns(database, "shop_order_state_flat").map { it.name }.assert().contains("weight")
-        FlatLineage.of(statements.comment(database, "shop_order_state_flat")).fingerprints
+        statements.columns(database, "shop__order__state_flat").map { it.name }.assert().contains("weight")
+        FlatLineage.of(statements.comment(database, "shop__order__state_flat")).fingerprints
             .assert().containsExactly(old.schema.flatFingerprint, new.schema.flatFingerprint)
         statements.comment(database, "absent").assert().isNull()
-        count("shop_order_state_events").assert().isEqualTo(3)
+        count("shop__order__state_events").assert().isEqualTo(3)
     }
 
     private fun count(table: String): Long = row("SELECT count() AS n FROM $database.$table").getLong("n")

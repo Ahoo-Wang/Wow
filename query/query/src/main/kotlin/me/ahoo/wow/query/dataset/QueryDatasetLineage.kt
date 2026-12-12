@@ -79,7 +79,7 @@ fun interface QueryDatasetSources {
  */
 @ExperimentalWowApi
 class QueryDatasetSource @InternalWowApi constructor(
-    /** What the table holds, such as `the state of shop.order, in shop_order_state_flat`. */
+    /** What the table holds, such as `the state of shop.order, in shop__order__state_flat`. */
     val description: String,
     /** The protected columns, by name. */
     val columns: Map<String, Column> = emptyMap(),

@@ -157,17 +157,25 @@ class ClickHouseSinkProvider : SinkProvider {
         /**
          * The generation of the Sink's subscriptions ([ClickHouseSinks.processorOf]): raising it starts them as new
          * subscriptions, which write the warehouse again from the beginning of the log, after its tables were dropped
-         * (#7097).
+         * (#7097). 2 by default ([DEFAULT_GENERATION]).
          */
         @JvmField
         val GENERATION: ProviderOption.Defaulted<Int> = ProviderOption.int(
             "sink.generation",
-            "the generation of the Sink's subscriptions, 1 by default: raised, they start again as " +
+            "the generation of the Sink's subscriptions, $DEFAULT_GENERATION by default: raised, they start again as " +
                 "wow.clickhouse-sink@<generation>.<aggregate>, new subscriptions, and write every published stream " +
                 "again from the beginning of the log, once the Sink's tables were dropped. Only raise it: a lower one " +
                 "resumes that generation's checkpoints.",
-            1,
+            DEFAULT_GENERATION,
         )
+
+        /**
+         * The generation the Sink's subscriptions take by default: 2, since its tables were named
+         * `<ctx>__<agg>__<suffix>` in place of a release candidate's `<ctx>_<agg>_<suffix>` (#8640). A release
+         * candidate's subscriptions were generation 1 unless raised, so a node upgraded with the default fills the new
+         * tables from the beginning of the log, and does not resume into them from where the old tables stopped.
+         */
+        const val DEFAULT_GENERATION: Int = 2
 
         /** Each aggregate type's history, which the host gives the Sink; not set under `wow.clickhouse`. */
         @JvmField

@@ -60,7 +60,7 @@ class DatasetViewIntegrationTest {
             execute("CREATE DATABASE $it")
         }
         execute(
-            "CREATE TABLE $DATABASE.shop_member_state (id String, tenant_id String, owner_id String, version UInt32, " +
+            "CREATE TABLE $DATABASE.shop__member__state (id String, tenant_id String, owner_id String, version UInt32, " +
                 "state String) ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, id)",
         )
         execute(
@@ -69,7 +69,7 @@ class DatasetViewIntegrationTest {
         )
         execute("CREATE TABLE $DATABASE.regions (code String, name String) ENGINE = MergeTree ORDER BY code")
         execute(
-            "INSERT INTO $DATABASE.shop_member_state VALUES " +
+            "INSERT INTO $DATABASE.shop__member__state VALUES " +
                 "('m1', 't1', 'u1', 1, '{\"customer\":{\"phone\":\"13800000000\",\"name\":\"Old\"}}'), " +
                 "('m1', 't1', 'u1', 2, '{\"customer\":{\"phone\":\"13900000000\",\"name\":\"Ann\"}}'), " +
                 "('m1', 't2', 'u2', 1, '{\"customer\":{\"phone\":\"13700000000\",\"name\":\"Other tenant\"}}')",
@@ -130,7 +130,7 @@ class DatasetViewIntegrationTest {
         val plan = client.queryAll(
             "EXPLAIN indexes = 1 SELECT * FROM ${artifact.database}.${artifact.view} WHERE tenant_id = 't1'",
         ).map { it.getString("explain").trim() }
-        val merged = plan.dropWhile { it != "ReadFromMergeTree ($DATABASE.shop_member_state)" }.drop(1)
+        val merged = plan.dropWhile { it != "ReadFromMergeTree ($DATABASE.shop__member__state)" }.drop(1)
             .takeWhile { !it.startsWith("ReadFromMergeTree") }
         merged.assert().describedAs(plan.joinToString("\n")).contains("PrimaryKey")
             .anyMatch { it.startsWith("Condition:") && "tenant_id" in it }
@@ -138,7 +138,7 @@ class DatasetViewIntegrationTest {
 
     private companion object {
         const val DATABASE = "wow_dataset_it"
-        val MEMBERS_ID = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "shop_member_state")
+        val MEMBERS_ID = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "shop__member__state")
         val ORDERS_ID = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "orders")
         val REGIONS_ID = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "regions")
 
@@ -148,7 +148,7 @@ class DatasetViewIntegrationTest {
                     connection = "warehouse",
                     engine = "clickhouse",
                     database = DATABASE,
-                    table = "shop_member_state",
+                    table = "shop__member__state",
                     tableUuid = "u",
                     tableEngine = "ReplacingMergeTree",
                     columns = listOf(

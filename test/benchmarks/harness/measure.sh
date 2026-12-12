@@ -272,7 +272,7 @@ measure_clickhouse_insert() {
       lz4) ddl=$(printf '%s' "$wow" | perl -pe 's/ CODEC\((?:[^()]|\([^()]*\))*\)//g') ;;
       *) ddl=$wow ;;
     esac
-    clickhouse "$(printf '%s' "$ddl" | sed "s/\`transfer_account_state_events\`/\`codec_$arm\`/")" >/dev/null
+    clickhouse "$(printf '%s' "$ddl" | sed "s/\`transfer__account__state_events\`/\`codec_$arm\`/")" >/dev/null
   done
   clickhouse "CREATE TABLE codec_source AS codec_lz4 ENGINE = MergeTree ORDER BY tuple()" >/dev/null
   clickhouse "INSERT INTO codec_source
@@ -369,7 +369,7 @@ measure_clickhouse_insert() {
 }
 
 # The tables the sink keeps of the benchmark's account (context transfer), as ClickHouse names them.
-SINK_TABLES="'transfer_account_state_events', 'transfer_account_state', 'transfer_account_events'"
+SINK_TABLES="'transfer__account__state_events', 'transfer__account__state', 'transfer__account__events'"
 
 # The sink's counts (D413's "before" and "after"): one node on --backend (postgres) with --sink's sink (clickhouse, the
 # default, switched on by wow.clickhouse.sink.enabled; elasticsearch, the search server's, on PostgreSQL only),
@@ -492,7 +492,7 @@ measure_sink() {
     inserts=$(clickhouse "SELECT count() AS inserts, sum(written_rows) AS writtenRows,
         toUnixTimestamp64Milli(min(event_time_microseconds - toIntervalMillisecond(query_duration_ms))) AS firstMs,
         toUnixTimestamp64Milli(max(event_time_microseconds)) AS lastMs FROM system.query_log
-        WHERE type = 'QueryFinish' AND query_kind = 'Insert' AND has(tables, 'default.transfer_account_state_events')
+        WHERE type = 'QueryFinish' AND query_kind = 'Insert' AND has(tables, 'default.transfer__account__state_events')
           AND event_time_microseconds >= fromUnixTimestamp64Milli(toInt64($since))
         FORMAT JSONEachRow" | jq -s '.[0]')
     printf '{"sink":"clickhouse","accounts":%s,"rate":%s,"seconds":%s,"expected":%s,"written":%s,"parts":%s,"inserts":%s,"backlog":%s,"drainMs":%s}\n' \
@@ -528,7 +528,7 @@ sink_stop() {
 # documents (the account's index, wow_events__transfer__account), 0 while there are none.
 sink_written() {
   if [ "$(opt sink clickhouse)" = clickhouse ]; then
-    clickhouse "SELECT count() FROM transfer_account_state_events" 2>/dev/null || echo 0
+    clickhouse "SELECT count() FROM transfer__account__state_events" 2>/dev/null || echo 0
   else
     curl -sf "$ELASTICSEARCH_URL/wow_events__transfer__account/_count" 2>/dev/null | jq -r '.count // 0' || echo 0
   fi

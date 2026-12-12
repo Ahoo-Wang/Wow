@@ -72,11 +72,11 @@ class ClickHouseSinkRefusalTest {
     private fun count(): Long = if (!tableExists()) {
         0
     } else {
-        client.queryAll("SELECT count() AS n FROM $database.bank_account_state_events FINAL").single().getLong("n")
+        client.queryAll("SELECT count() AS n FROM $database.bank__account__state_events FINAL").single().getLong("n")
     }
 
     private fun tableExists(): Boolean = client.queryAll(
-        "SELECT count() AS n FROM system.tables WHERE database = '$database' AND name = 'bank_account_state_events'",
+        "SELECT count() AS n FROM system.tables WHERE database = '$database' AND name = 'bank__account__state_events'",
     ).single().getLong("n") > 0
 
     private fun execute(sql: String) {
@@ -118,7 +118,7 @@ class ClickHouseSinkRefusalTest {
         const val OK = 200
 
         /** The ClickHouse Sink's subscription of the account's streams. */
-        const val SINK = "wow.clickhouse-sink.account"
+        const val SINK = "wow.clickhouse-sink@2.account"
         const val SUFFIX = 8
         const val TIMEOUT_SECONDS = 30L
         const val TIMEOUT_NANOS = 60_000_000_000L

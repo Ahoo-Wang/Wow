@@ -48,10 +48,10 @@ class ClickHouseCatalogIntegrationTest {
                 "currentUser() AS me FROM $database.wow_catalog FINAL ORDER BY `table`",
         )
         rows.map { it.getString("table") }.assert().containsExactly(
-            "crm_member_events",
-            "crm_member_state",
-            "crm_member_state_events",
-            "crm_member_state_flat",
+            "crm__member__events",
+            "crm__member__state",
+            "crm__member__state_events",
+            "crm__member__state_flat",
         )
         val statements = ClientStatements(client)
         rows.forEach { row ->
@@ -65,19 +65,19 @@ class ClickHouseCatalogIntegrationTest {
         }
         val sensitive = client.queryAll(
             "SELECT s.path AS path, s.level AS level, s.mask AS mask FROM $database.wow_catalog FINAL " +
-                "ARRAY JOIN sensitive AS s WHERE `table` = 'crm_member_state_flat'",
+                "ARRAY JOIN sensitive AS s WHERE `table` = 'crm__member__state_flat'",
         ).single()
         sensitive.getString("path").assert().isEqualTo("phone")
         sensitive.getString("level").assert().isEqualTo("display")
         sensitive.getString("mask").assert().isEqualTo("""{"keepPrefix":3,"keepSuffix":4}""")
         val stateDeclared = client.queryAll(
             "SELECT path FROM $database.wow_catalog FINAL ARRAY JOIN declared_paths AS path " +
-                "WHERE `table` = 'crm_member_state' ORDER BY path",
+                "WHERE `table` = 'crm__member__state' ORDER BY path",
         ).map { it.getString("path") }
         stateDeclared.assert().contains("state.phone", "state.address.street", "state.cards.{key}")
         client.queryAll(
             "SELECT length(declared_paths) AS n FROM $database.wow_catalog FINAL " +
-                "WHERE `table` = 'crm_member_state_flat'",
+                "WHERE `table` = 'crm__member__state_flat'",
         ).single().getLong("n").assert().isEqualTo(0)
     }
 
@@ -115,7 +115,7 @@ class ClickHouseCatalogIntegrationTest {
         sinks().sinkOf("crm", "member").prepare()
         execute("DROP TABLE $database.wow_catalog")
         sinks(Ddl.VALIDATE).sinkOf("crm", "member").write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
-        client.queryAll("SELECT count() AS n FROM $database.crm_member_state_events").single().getLong("n")
+        client.queryAll("SELECT count() AS n FROM $database.crm__member__state_events").single().getLong("n")
             .assert().isEqualTo(1)
     }
 

@@ -63,7 +63,7 @@ class FakeCatalog(override val connection: String = CONNECTION) : WarehouseCatal
 object SourceFixtures {
     const val SINK = "wow_sink"
     const val ORDERS = "orders"
-    const val STATE = "shop_order_state"
+    const val STATE = "shop__order__state"
 
     val ORDERS_ID = AnalyticsCatalogContext.sourceIdOf(FakeCatalog.CONNECTION, FakeCatalog.DATABASE, ORDERS)
     val STATE_ID = AnalyticsCatalogContext.sourceIdOf(FakeCatalog.CONNECTION, FakeCatalog.DATABASE, STATE)

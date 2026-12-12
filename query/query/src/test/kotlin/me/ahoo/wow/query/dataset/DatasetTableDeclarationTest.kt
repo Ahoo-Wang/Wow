@@ -57,7 +57,7 @@ class DatasetTableDeclarationTest {
         columns: Map<String, QueryDatasetSource.Column> = emptyMap(),
         declaresAccess: Boolean = false,
     ): QueryDatasetSource = QueryDatasetSource.of(
-        "${aggregate.context}_${aggregate.name}_state_flat, the Sink's table of $aggregate",
+        "${aggregate.context}__${aggregate.name}__state_flat, the Sink's table of $aggregate",
         columns,
         aggregate = aggregate,
         id = "aggregate_id",
@@ -118,7 +118,9 @@ class DatasetTableDeclarationTest {
     @Test
     fun `a dataset over a governed aggregate's rows that binds no aggregate, or another, should be refused`() {
         refusal(dataset { tenant("tenant_id") }).assert()
-            .contains("Dataset [docs.document_rows] reads docs_document_state_flat, the Sink's table of docs.document")
+            .contains(
+                "Dataset [docs.document_rows] reads docs__document__state_flat, the Sink's table of docs.document"
+            )
             .contains("whose rows are of docs.document, which is read through its access policy, but binds no")
             .contains("""Declare "scope": {"access": {"aggregate": "docs.document", "id": "aggregate_id"}}.""")
         refusal(
@@ -178,7 +180,7 @@ class DatasetTableDeclarationTest {
                 access("docs.document", "parent_id")
             },
         ).assert()
-            .contains("Dataset [docs.document_rows] binds docs.document by parent_id, but reads docs_document_state")
+            .contains("Dataset [docs.document_rows] binds docs.document by parent_id, but reads docs__document__state")
             .contains("""whose rows hold their docs.document id in aggregate_id: declare "id": "aggregate_id"""")
     }
 
@@ -193,7 +195,9 @@ class DatasetTableDeclarationTest {
             lineage(QueryDatasetLineage.NONE)
         }
         refusal(dataset(none)).assert()
-            .contains("Dataset [docs.document_rows] declares \"lineage\": \"none\", but reads docs_document_state_flat")
+            .contains(
+                "Dataset [docs.document_rows] declares \"lineage\": \"none\", but reads docs__document__state_flat"
+            )
             .contains("""which holds the protected values of [phone]: declare "lineage": "source", the default""")
         // Its source's protection inherited, it is served; and so is none over a table with no protected column.
         build(QueryDatasets(listOf(dataset(bound))))
@@ -209,7 +213,7 @@ class DatasetTableDeclarationTest {
                 access("docs.document", "aggregate_id")
             },
         ).assert()
-            .contains("Dataset [docs.document_rows] declares itself tenantless, but reads docs_document_state_flat")
+            .contains("Dataset [docs.document_rows] declares itself tenantless, but reads docs__document__state_flat")
             .contains("""whose rows each hold their tenant in tenant_id: declare "scope": {"tenant": "tenant_id"}""")
         // With no lineage, over a table with no protected column: refused alike.
         refusal(
@@ -218,7 +222,7 @@ class DatasetTableDeclarationTest {
                 access("docs.document", "aggregate_id")
                 lineage(QueryDatasetLineage.NONE)
             },
-        ).assert().contains("declares itself tenantless, but reads docs_document_state_flat")
+        ).assert().contains("declares itself tenantless, but reads docs__document__state_flat")
         refusal(
             dataset {
                 tenant("region_id")
