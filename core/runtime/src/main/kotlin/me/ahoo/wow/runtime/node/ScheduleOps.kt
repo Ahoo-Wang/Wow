@@ -173,7 +173,11 @@ class ScheduleOps internal constructor(
             var held = true
             val outcome = try {
                 if (refused) {
-                    InstanceOutcome(TriggerStatus.FAILED, reason = refusedReason(context, job, bindings, instanceRef))
+                    InstanceOutcome(
+                        TriggerStatus.FAILED,
+                        reason = refusedReason(context, job, bindings, instanceRef),
+                        refused = true,
+                    )
                 } else {
                     val slot = slotOf(claim, state)
                     val tick = syntheticTickEvent(context, job, state, instanceRef, partition, slot, scope)
@@ -237,11 +241,19 @@ class ScheduleOps internal constructor(
         instanceRef: AggregateRef,
     ): String =
         "Job '${job.name}' has ${bindings.size} handlers (${bindings.joinToString { it.name }}): a run of the due " +
-            "slot of instance '${instanceRef.id}' with no 'now' and no filter is refused, as it would lose the slot " +
-            "for a handler that fails or have the regular tick run it again for the others. Nothing was run. Fire the " +
-            "slot's own tick instead: fire-timer on the instance's tick timer (context '${context.context}', " +
+            "slot of instance '${instanceRef.id}' with ${fullRunOf(job)} is refused, as it would lose the slot for " +
+            "a handler that fails or have the regular tick run it again for the others. Nothing was run for this " +
+            "instance. Fire the slot's own tick instead: fire-timer on the instance's tick timer (context " +
+            "'${context.context}', " +
             "aggregate '${ScheduleJobs.AGGREGATE}', tenantId '${instanceRef.tenantId}', id '${instanceRef.id}', " +
             "key '${ScheduleJobs.TICK_KEY}') runs every handler through its own subscription."
+
+    /** What a full run of a slot of [job] leaves out: what makes a run of its due slot that slot's run. */
+    private fun fullRunOf(job: ScheduleJob): String = if (job.scope == JobScope.TENANT) {
+        "no 'now' and no 'aggregateIds' (the 'tenantId' of a TENANT job selects its instance, it filters nothing)"
+    } else {
+        "no 'now', no 'tenantId' and no 'aggregateIds'"
+    }
 
     /**
      * The slot a run runs: the claimed one, or with no claim the one after the job instance's last, the first when it

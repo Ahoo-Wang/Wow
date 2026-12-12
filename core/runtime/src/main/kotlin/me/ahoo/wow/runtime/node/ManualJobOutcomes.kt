@@ -16,12 +16,16 @@ package me.ahoo.wow.runtime.node
 import me.ahoo.wow.kernel.ProcessorBinding
 import java.time.Instant
 
-/** What one job instance's manual run came to ([ScheduleOps.runJob]): a status, its commands, why. */
+/**
+ * What one job instance's manual run came to ([ScheduleOps.runJob]): a status, its commands, why, and whether the run
+ * was [refused] (a full run of the due slot of a job of several handlers), nothing run.
+ */
 internal class InstanceOutcome(
     val status: TriggerStatus,
     val commands: List<TriggeredCommand> = emptyList(),
     val filteredOut: Int = 0,
     val reason: String? = null,
+    val refused: Boolean = false,
 ) {
     /**
      * This outcome of a run that found its claim lost at its end: failed for [reason], its commands executed, and the
@@ -75,6 +79,21 @@ internal class HandlerRuns(private val handlers: Int) {
 }
 
 /**
+ * How many of a run's several instances were refused and how many ran, before the first failure's reason: none of
+ * the run's instances is named by that reason but the first that failed.
+ */
+private fun refusedCount(job: String, outcomes: List<InstanceOutcome>): String {
+    val refused = outcomes.count { it.refused }
+    if (refused == 0 || outcomes.size == 1) {
+        return ""
+    }
+    val ran = outcomes.count {
+        !it.refused && it.status != TriggerStatus.DISABLED && it.status != TriggerStatus.IN_PROGRESS
+    }
+    return "$refused of ${outcomes.size} instances of job '$job' were refused and $ran ran. "
+}
+
+/**
  * The answer of a manual run of the job [job] from its instances' [outcomes]: disabled when every instance is, failed
  * when one failed or one command did, in progress when none ran and one was running, no work when no command was
  * derived, executed otherwise.
@@ -109,6 +128,7 @@ internal fun jobTriggerResultOf(
     }
     val failedCommand = commands.firstOrNull { it.status == CommandOutcomeStatus.FAILED }
     val failureReason = outcomes.firstOrNull { it.status == TriggerStatus.FAILED }?.reason
+        ?.let { refusedCount(job, outcomes) + it }
     if (failureReason != null || failedCommand != null) {
         return result(
             TriggerStatus.FAILED,

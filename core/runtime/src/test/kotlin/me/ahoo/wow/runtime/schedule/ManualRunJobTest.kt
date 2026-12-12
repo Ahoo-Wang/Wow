@@ -527,8 +527,9 @@ class ManualRunJobTest {
             val result = n.schedules.runJob(RunJobRequest(SHOP, PAIR.name))
             result.status.assert().isEqualTo(TriggerStatus.FAILED)
             result.commands.assert().isEmpty()
-            result.reason!!.assert().contains("is refused")
-            result.reason!!.assert().contains("Nothing was run.")
+            result.reason!!.assert().startsWith("Job '${PAIR.name}' has 2 handlers (Jobs.first, Jobs.second)")
+            result.reason!!.assert().contains("with no 'now', no 'tenantId' and no 'aggregateIds' is refused")
+            result.reason!!.assert().contains("Nothing was run for this instance.")
             result.reason!!.assert().contains(
                 "fire-timer on the instance's tick timer (context '$SHOP', aggregate '${ScheduleJobs.AGGREGATE}', " +
                     "tenantId '${PAIR_REF.tenantId}', id '${PAIR_REF.id}', key '${ScheduleJobs.TICK_KEY}')"
@@ -546,6 +547,46 @@ class ManualRunJobTest {
             listOf(n).rounds(5)
             runs.count("first").assert().isEqualTo(1)
             runs.count("second").assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `a full run of a sharded job of two handlers refuses its due shard and runs the others, saying how many`(): Unit =
+        runBlocking {
+            val runs = Runs()
+            val handlers = listOf(
+                runs.handler("first", PAIR_SHARDED, { "first-$it" }),
+                runs.handler("second", PAIR_SHARDED, { "second-$it" }),
+            )
+            val clock = Clock.fixed(Instant.ofEpochMilli(SLOT_DUE + 5_000), java.time.ZoneOffset.UTC)
+            val n = node("shard-node", TimedBackends(partitions = SHARDS), handlers, clock, 5.seconds)
+            n.start()
+            val later = SLOT_DUE + 3_600_000
+            val shards = (0 until SHARDS).map { ScheduleJobModel.shardRef(SHOP, PAIR_SHARDED.name, it, SHARDS) }
+            shards.forEachIndexed { shard, ref -> n.tickDue(ref, if (shard == 0) SLOT_DUE else later) }
+
+            val result = n.schedules.runJob(RunJobRequest(SHOP, PAIR_SHARDED.name))
+            result.status.assert().isEqualTo(TriggerStatus.FAILED)
+            result.reason!!.assert().startsWith(
+                "1 of $SHARDS instances of job '${PAIR_SHARDED.name}' were refused and ${SHARDS - 1} ran. "
+            )
+            result.reason!!.assert().contains("of instance '${shards[0].id}' with")
+            result.reason!!.assert().contains("Nothing was run for this instance.")
+            val ran = (1 until SHARDS).flatMap { listOf("first-$it", "second-$it") }
+            result.commands.map { it.ref.id }.assert().containsExactlyInAnyOrderElementsOf(ran)
+            runs.count("first", 0).assert().isEqualTo(0)
+            runs.count("second", 0).assert().isEqualTo(0)
+            (1 until SHARDS).forEach { shard ->
+                runs.count("first", shard).assert().isEqualTo(1)
+                runs.count("second", shard).assert().isEqualTo(1)
+            }
+            shards.forEachIndexed { shard, ref ->
+                val tick = n.tick(ref)
+                val dueAt = if (shard == 0) SLOT_DUE else later
+                tick.status.assert().isEqualTo(TimerStatus.PENDING)
+                tick.slot.assert().isEqualTo(1L)
+                tick.slotDueAt.assert().isEqualTo(dueAt)
+                tick.dueAt.assert().isEqualTo(dueAt + 60_000)
+            }
         }
 
     @Test
@@ -580,6 +621,7 @@ class ManualRunJobTest {
         val TAKEN_UNTIL: Long = SLOT_DUE + 600_000
         val PAIR = ScheduleJob("pair", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SYSTEM)
         val PAIR_REF = ScheduleJobModel.refOf(SHOP, PAIR.name)
+        val PAIR_SHARDED = ScheduleJob("pair-sharded", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SHARDED)
         val AS_OF: Instant = Instant.parse("2020-01-01T06:00:00Z")
     }
 }
