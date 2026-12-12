@@ -53,15 +53,20 @@ internal object BaselineGate {
         val version = manifest.service?.version
         val builtManifest = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
         checkGeneratorRevision(recorded, builtManifest, owner, baseline.name, update, report)
+        val peers = peerContracts(classpath)
         val result = ManifestCompatibility.compare(
             recorded.manifest,
             builtManifest.manifest,
-            peerContracts(classpath),
+            peers,
             baseline.name,
             current.name,
             recorded.eventTombstones,
+            recorded.storedCommands,
         )
-        val built = builtManifest.copy(eventTombstones = EventTombstones.next(recorded, builtManifest.manifest))
+        val built = builtManifest.copy(
+            eventTombstones = EventTombstones.next(recorded, builtManifest.manifest),
+            storedCommands = StoredCommands.next(recorded, builtManifest.manifest, peers),
+        )
         val allowed = Baseline.allowsBreaking(recorded.line, version)
         report.writeText(result.render() + lineOf(recorded.line, version, allowed))
         val within = result.breaking.takeUnless { allowed }.orEmpty()
@@ -119,8 +124,10 @@ internal object BaselineGate {
                     "-P$ALLOW_BREAKING.\n"
             }.orEmpty() + unreadableText("$owner refuses to record", refusedUnreadable, null)
         }
+        val carried = carried(existing, revisionChanged, replacedUnreadable)
         val recorded = recordedBase.copy(
-            eventTombstones = nextTombstones(existing, recordedBase, revisionChanged, replacedUnreadable),
+            eventTombstones = EventTombstones.next(carried, recordedBase.manifest, recordedBase.generatorRevision),
+            storedCommands = StoredCommands.next(carried, recordedBase.manifest, peers, recordedBase.generatorRevision),
         )
         recorded.write(baseline)
         val revisionNote = revisionChangedNote(existing, recorded, baseline.name)
@@ -188,6 +195,7 @@ internal object BaselineGate {
                 baseline.name,
                 manifest.name,
                 existing.eventTombstones,
+                existing.storedCommands,
             ) to null
         } catch (malformed: MalformedSchemaException) {
             if (malformed.source != baseline.name) throw malformed
@@ -249,16 +257,12 @@ internal object BaselineGate {
         error(message)
     }
 
-    private fun nextTombstones(
-        existing: Baseline?,
-        recorded: Baseline,
-        revisionChanged: Boolean,
-        replacedUnreadable: String?,
-    ): Map<String, EventTombstone> = if (revisionChanged || replacedUnreadable != null) {
-        emptyMap()
-    } else {
-        EventTombstones.next(existing, recorded.manifest, recorded.generatorRevision)
-    }
+    /**
+     * The baseline whose removed fields a record carries: [existing], unless a schema generator's change or an
+     * unreadable baseline replaced ([replacedUnreadable]) left nothing compared, which carries nothing.
+     */
+    private fun carried(existing: Baseline?, revisionChanged: Boolean, replacedUnreadable: String?): Baseline? =
+        existing.takeUnless { revisionChanged || replacedUnreadable != null }
 
     private fun generatorRevisionMismatch(
         owner: String,

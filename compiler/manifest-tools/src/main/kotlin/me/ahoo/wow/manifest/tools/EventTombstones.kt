@@ -46,67 +46,79 @@ internal data class EventTombstone(
  * Tracks, serializes and checks per-event removed-field tombstones in a service's [Baseline] (#8486): when a field is
  * removed from an event at the same revision, Wow's JSON ignores the unknown name in older stored records, so the
  * removal breaks only readers; if a later release adds a field of the same name back at that revision with an
- * incompatible shape, older stored records still carry the previous value and fail to load.
+ * incompatible shape, older stored records still carry the previous value and fail to load. The walk that keeps and
+ * checks the removed fields ([nextRemoved], [readded]) and the reading of an entry serve the body of a command timers
+ * store as well ([StoredCommands], #8837).
  */
 internal object EventTombstones {
     private const val REVISION = "revision"
-    private const val FIELDS = "fields"
-    private const val DEFS = "\$defs"
+    const val FIELDS = "fields"
+    const val DEFS = "\$defs"
 
     /** Decodes [raw] from a baseline JSON object (`eventTombstones`), or empty when absent. */
-    fun read(file: File, raw: Any?): Map<String, EventTombstone> {
+    fun read(file: File, raw: Any?): Map<String, EventTombstone> =
+        entries(file, Baseline.EVENT_TOMBSTONES, raw).mapValues { (eventKey, entry) ->
+            val at = "${Baseline.EVENT_TOMBSTONES}.$eventKey"
+            EventTombstone(
+                readRevision(file, at, entry[REVISION]),
+                readFields(file, at, entry[FIELDS], optional = false),
+                readDefs(file, at, entry[DEFS]),
+            )
+        }
+
+    /** The entries of the baseline's member [member], each a JSON object by its key; empty when [raw] is absent. */
+    fun entries(file: File, member: String, raw: Any?): Map<String, Map<*, *>> {
         if (raw == null) return emptyMap()
         val entries = raw as? Map<*, *> ?: unreadable(
             file,
-            "at ${Baseline.EVENT_TOMBSTONES}: expected a JSON object, got ${SchemaShapes.jsonTypeName(raw)}",
+            "at $member: expected a JSON object, got ${SchemaShapes.jsonTypeName(raw)}",
         )
         return entries.entries.associate { (key, value) ->
-            val eventKey = key.toString()
+            val entryKey = key.toString()
             val entry = value as? Map<*, *> ?: unreadable(
                 file,
-                "at ${Baseline.EVENT_TOMBSTONES}.$eventKey: expected a JSON object, got ${SchemaShapes.jsonTypeName(value)}",
+                "at $member.$entryKey: expected a JSON object, got ${SchemaShapes.jsonTypeName(value)}",
             )
-            val revision = readRevision(file, eventKey, entry[REVISION])
-            val fieldsRaw = entry[FIELDS] as? Map<*, *> ?: unreadable(
-                file,
-                "at ${Baseline.EVENT_TOMBSTONES}.$eventKey.$FIELDS: expected a JSON object, got " +
-                    SchemaShapes.jsonTypeName(entry[FIELDS]),
-            )
-            val fields = fieldsRaw.entries.associate { (fieldKey, schema) ->
-                val path = fieldKey.toString()
-                if (schema !is Map<*, *> && schema !is Boolean) {
-                    unreadable(
-                        file,
-                        "at ${Baseline.EVENT_TOMBSTONES}.$eventKey.$FIELDS.$path: expected a JSON Schema object or " +
-                            "boolean, got ${SchemaShapes.jsonTypeName(schema)}",
-                    )
-                }
-                path to schema
-            }
-            val defs = readDefs(file, eventKey, entry[DEFS])
-            eventKey to EventTombstone(revision, fields, defs)
+            entryKey to entry
         }
     }
 
-    private fun readRevision(file: File, eventKey: String, raw: Any?): Int = when (raw) {
-        is Int -> raw
-        is Long -> raw.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
-            ?: unreadable(
-                file,
-                "at ${Baseline.EVENT_TOMBSTONES}.$eventKey.$REVISION: expected an integer, got $raw",
-            )
-        else -> unreadable(
+    /**
+     * The removed fields of the entry at [at], each the JSON Schema it last had by its path; empty when [raw] is absent
+     * and [optional].
+     */
+    fun readFields(file: File, at: String, raw: Any?, optional: Boolean): Map<String, Any?> {
+        if (raw == null && optional) return emptyMap()
+        val fields = raw as? Map<*, *> ?: unreadable(
             file,
-            "at ${Baseline.EVENT_TOMBSTONES}.$eventKey.$REVISION: expected an integer, got " +
-                SchemaShapes.jsonTypeName(raw),
+            "at $at.$FIELDS: expected a JSON object, got ${SchemaShapes.jsonTypeName(raw)}",
         )
+        return fields.entries.associate { (fieldKey, schema) ->
+            val path = fieldKey.toString()
+            if (schema !is Map<*, *> && schema !is Boolean) {
+                unreadable(
+                    file,
+                    "at $at.$FIELDS.$path: expected a JSON Schema object or boolean, got " +
+                        SchemaShapes.jsonTypeName(schema),
+                )
+            }
+            path to schema
+        }
     }
 
-    private fun readDefs(file: File, eventKey: String, raw: Any?): Map<String, Any?> {
+    private fun readRevision(file: File, at: String, raw: Any?): Int = when (raw) {
+        is Int -> raw
+        is Long -> raw.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
+            ?: unreadable(file, "at $at.$REVISION: expected an integer, got $raw")
+        else -> unreadable(file, "at $at.$REVISION: expected an integer, got ${SchemaShapes.jsonTypeName(raw)}")
+    }
+
+    /** The `$defs` of the entry at [at], which its fields' schemas refer to; empty when [raw] is absent. */
+    fun readDefs(file: File, at: String, raw: Any?): Map<String, Any?> {
         if (raw == null) return emptyMap()
         val map = raw as? Map<*, *> ?: unreadable(
             file,
-            "at ${Baseline.EVENT_TOMBSTONES}.$eventKey.$DEFS: expected a JSON object, got ${SchemaShapes.jsonTypeName(raw)}",
+            "at $at.$DEFS: expected a JSON object, got ${SchemaShapes.jsonTypeName(raw)}",
         )
         return map.entries.associate { (key, value) -> key.toString() to value }
     }
@@ -155,8 +167,16 @@ internal object EventTombstones {
                     if (currentEvent.revision != oldEvent.revision) return@forEach
                     val prior = existing.eventTombstones["$scope.${oldEvent.name}"]
                         ?.takeIf { it.revision == currentEvent.revision }
-                    nextForEvent(oldEvent, currentEvent, existing.manifest.defs, current.defs, prior)?.let {
-                        result["$scope.${currentEvent.name}"] = it
+                    val (fields, defs) = nextRemoved(
+                        oldEvent.schema,
+                        currentEvent.schema,
+                        existing.manifest.defs,
+                        current.defs,
+                        prior?.fields.orEmpty(),
+                        prior?.defs.orEmpty(),
+                    )
+                    if (fields.isNotEmpty()) {
+                        result["$scope.${currentEvent.name}"] = EventTombstone(currentEvent.revision, fields, defs)
                     }
                 }
             }
@@ -164,16 +184,23 @@ internal object EventTombstones {
         return result
     }
 
-    private fun nextForEvent(
-        oldEvent: EventManifest,
-        currentEvent: EventManifest,
+    /**
+     * The fields a stored body has lost, as the baseline keeps them once the body's schema moves from [oldSchema] to
+     * [newSchema]: [priorFields] (with their [priorDefs]) less each that [newSchema] holds again, with the sub-fields
+     * the re-added object leaves out, and each field [newSchema] removes, with its last schema; then the `$defs` those
+     * schemas reach. Both sorted, either empty.
+     */
+    fun nextRemoved(
+        oldSchema: String,
+        newSchema: String,
         oldDefs: Map<String, Any?>,
         currentDefs: Map<String, Any?>,
-        prior: EventTombstone?,
-    ): EventTombstone? {
-        val fields = prior?.fields?.toMutableMap() ?: linkedMapOf()
-        val defs = prior?.defs?.toMutableMap() ?: linkedMapOf()
-        val liveCurrent = collectLiveProperties(mapOf(REF to currentEvent.schema), currentDefs)
+        priorFields: Map<String, Any?>,
+        priorDefs: Map<String, Any?>,
+    ): Pair<Map<String, Any?>, Map<String, Any?>> {
+        val fields = priorFields.toMutableMap()
+        val defs = priorDefs.toMutableMap()
+        val liveCurrent = collectLiveProperties(mapOf(REF to newSchema), currentDefs)
         // A field re-added as a live (non-readOnly) property is now guarded by the current schema; preserve tombstones
         // for any sub-fields of a tombstoned object that the re-added object leaves out.
         fields.keys.toList().forEach { path ->
@@ -183,16 +210,14 @@ internal object EventTombstones {
         }
         recordRemoved(
             prefix = "",
-            oldRaw = mapOf(REF to oldEvent.schema),
-            newRaw = mapOf(REF to currentEvent.schema),
+            oldRaw = mapOf(REF to oldSchema),
+            newRaw = mapOf(REF to newSchema),
             oldDefs = oldDefs,
             newDefs = currentDefs,
             fields = fields,
             tombstoneDefs = defs,
         )
-        if (fields.isEmpty()) return null
-        val prunedDefs = pruneDefs(fields.values, defs)
-        return EventTombstone(currentEvent.revision, fields.toSortedMap(), prunedDefs.toSortedMap())
+        return fields.toSortedMap() to pruneDefs(fields.values, defs).toSortedMap()
     }
 
     /**
@@ -211,24 +236,39 @@ internal object EventTombstones {
         if (tombstone == null || tombstone.revision != baseline.revision || current.revision > baseline.revision) {
             return emptyList()
         }
-        val live = collectLiveProperties(mapOf(REF to current.schema), currentDefs)
-        if (live.isEmpty()) return emptyList()
         val comparator = SchemaCompatibility(tombstone.defs, currentDefs, baselineSource, currentSource)
-        return tombstone.fields.entries.flatMap { (fieldPath, oldSchema) ->
+        return readded("$path.schema", current.schema, tombstone.fields, comparator) { fieldPath, change ->
+            change.copy(
+                description = "${change.description}: field '$fieldPath' was previously removed from " +
+                    "${baseline.name} at revision ${baseline.revision}, so records stored before its removal " +
+                    "still hold its earlier value and no longer read as written. Raise the event's " +
+                    "@Revision, with its @Upgrade from revision ${baseline.revision}, or use a new field name",
+            )
+        }
+    }
+
+    /**
+     * Each field of [removed] that the body of [currentSchema] holds again as a live property, compared with the schema
+     * it last had as a stored value is ([SchemaDirection.STORED]) by [comparator], whose baseline `$defs` are those
+     * [removed]'s schemas reach: its [ChangeKind.UNREADABLE] changes, at [schemaPath] and the field's path, each as
+     * [describe] words it for the field.
+     */
+    fun readded(
+        schemaPath: String,
+        currentSchema: String,
+        removed: Map<String, Any?>,
+        comparator: SchemaCompatibility,
+        describe: (String, ManifestChange) -> ManifestChange,
+    ): List<ManifestChange> {
+        if (removed.isEmpty()) return emptyList()
+        val live = collectLiveProperties(mapOf(REF to currentSchema), comparator.currentDefs)
+        return removed.entries.flatMap { (fieldPath, oldSchema) ->
             val newSchema = live[fieldPath] ?: return@flatMap emptyList()
-            val fullPath = "$path.schema.$fieldPath"
             comparator.Comparison(SchemaDirection.STORED, commandBody = false)
-                .also { it.compare(fullPath, oldSchema, newSchema, null) }
+                .also { it.compare("$schemaPath.$fieldPath", oldSchema, newSchema, null) }
                 .reported
                 .filter { it.kind == ChangeKind.UNREADABLE }
-                .map { change ->
-                    change.copy(
-                        description = "${change.description}: field '$fieldPath' was previously removed from " +
-                            "${baseline.name} at revision ${baseline.revision}, so records stored before its removal " +
-                            "still hold its earlier value and no longer read as written. Raise the event's " +
-                            "@Revision, with its @Upgrade from revision ${baseline.revision}, or use a new field name",
-                    )
-                }
+                .map { describe(fieldPath, it) }
         }
     }
 
