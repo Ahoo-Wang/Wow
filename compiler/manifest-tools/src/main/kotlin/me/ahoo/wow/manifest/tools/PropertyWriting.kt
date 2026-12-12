@@ -204,11 +204,13 @@ internal fun readKindOf(settable: SettableBeanProperty, builder: Boolean): Node.
 
 /**
  * Whether the reader gives [settable] a value of its class's own where the JSON leaves it out: a Kotlin creator's
- * parameter with a default, which the Kotlin module gives; a setter, a field or a builder's property, which keeps the
- * value the class gave it. Not a creator's parameter of no default, which is read as `null` or refused, nor a Java
- * creator's, which Jackson reads as `null` or its primitive's zero.
+ * parameter with a default, which the Kotlin module gives; a setter or a field, which keeps the value the class gave
+ * it. Not a creator's parameter of no default, which is read as `null` or refused, nor a Java creator's, which Jackson
+ * reads as `null` or its primitive's zero, nor a property of the class's [builder], which hands the class whatever the
+ * builder holds (a Lombok builder, `null`).
  */
-internal fun isDefaulted(settable: SettableBeanProperty): Boolean {
+internal fun isDefaulted(settable: SettableBeanProperty, builder: Boolean): Boolean {
+    if (builder) return false
     if (settable !is CreatorProperty) return true
     // None where Jackson builds the property with no parameter of the class behind it, such as an unwrapped one's.
     val parameter = (settable.member ?: return false) as AnnotatedParameter

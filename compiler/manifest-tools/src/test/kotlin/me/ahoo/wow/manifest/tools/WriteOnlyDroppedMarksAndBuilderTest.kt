@@ -22,6 +22,12 @@ import com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.spi.json.CommandBodyJson
@@ -222,8 +228,17 @@ class WriteOnlyDroppedMarksAndBuilderTest {
         readWith.pin.assert().isEqualTo("p")
         WowJson.mapper.valueToTree<JsonNode>(readWith).has("pin").assert().isFalse()
 
+        // As a state its builder's pin, which Wow's JSON writes none of, is refused (#9078); as a command it is carried.
+        assertThrownBy<IllegalStateException> {
+            SchemaIntrospector(javaClass.classLoader).complete(stateFragment(BuiltWithPin::class.java))
+        }.hasMessageContaining("(${BuiltWithPin::class.java.name}): pin, a property of its builder")
+        val withPinCommand = AggregateManifest(
+            "plan",
+            state = StateManifest(schemaRef(BuiltWithoutPin::class.java.name)),
+            commands = listOf(CommandManifest("Pin", schema = schemaRef(BuiltWithPin::class.java.name))),
+        )
         val completedWith = SchemaIntrospector(javaClass.classLoader)
-            .complete(stateFragment(BuiltWithPin::class.java))
+            .complete(Manifest(contexts = listOf(ContextManifest("shop", aggregates = listOf(withPinCommand)))))
         val propsWith = defOf(completedWith, BuiltWithPin::class.java)["properties"] as Map<*, *>
         propsWith.keys.assert().containsExactlyInAnyOrder("sku", "pin")
         (propsWith["pin"] as Map<*, *>)["writeOnly"].assert().isEqualTo(true)

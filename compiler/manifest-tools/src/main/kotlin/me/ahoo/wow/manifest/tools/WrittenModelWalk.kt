@@ -513,7 +513,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             ownSerializer = own?.takeIf { unwrapping == null && it.javaClass != plain?.javaClass }
                 ?.javaClass?.name,
             sensitive = isSensitive(member, written.type),
-            defaulted = settable != null && isDefaulted(settable),
+            defaulted = settable != null && isDefaulted(settable, builder),
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),
             shapes = writtenShapesOf(written, definition, internalName, suppressed, read),
         )
@@ -641,7 +641,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
                 ?.let { Node.Unwrapping(it.prefix, it.suffix) },
             ownSerializer = null,
             sensitive = isSensitive(member, settable.type),
-            defaulted = isDefaulted(settable),
+            defaulted = isDefaulted(settable, builder),
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),
             shapes = shapes,
         )

@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
@@ -26,6 +27,8 @@ import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonPOJOBuilder
 
 /**
  * A state's class reads only what Wow's JSON writes of it, the writer of its snapshot, of the state a node shares and of
@@ -93,6 +96,22 @@ class UnwrittenReadsStatesTest {
     class HoldsUnwrappedDefaulted(val note: String) {
         @JsonUnwrapped
         var inner: UnwrappedDefaulted = UnwrappedDefaulted(secret = "s")
+    }
+
+    /** A state its builder builds, whose builder reads a secret the state writes none of, and holds none of it. */
+    @JsonDeserialize(builder = BuiltState.Builder::class)
+    class BuiltState(val note: String, @get:JsonIgnore val secret: String) {
+        @JsonPOJOBuilder(withPrefix = "with")
+        class Builder {
+            private var note: String = ""
+            private var secret: String? = null
+
+            fun withNote(value: String): Builder = apply { note = value }
+
+            fun withSecret(value: String): Builder = apply { secret = value }
+
+            fun build(): BuiltState = BuiltState(note, checkNotNull(secret) { "no secret" })
+        }
     }
 
     /** Entries an `@JsonAnySetter` reads into a map of the class's own, which no any-getter writes. */
@@ -196,6 +215,9 @@ class UnwrittenReadsStatesTest {
             },
             row(HoldsUnwrapped("n"), "secret, a constructor parameter of ${UnwrappedWriteOnly::class.java.name}") {
                 (it as HoldsUnwrapped).inner.secret
+            },
+            row(BuiltState("n", "s"), "secret, a property of its builder ${BuiltState.Builder::class.java.name}") {
+                (it as BuiltState).secret
             },
         )
 
