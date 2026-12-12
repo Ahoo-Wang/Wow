@@ -319,10 +319,6 @@ class DatasetReferenceActionsTest {
      * Two commands sent by name to one aggregate share their class, [NamedCommand]: they are told apart by their names,
      * not by their order, so a call retried with them in the other order has each answered with its own first commit.
      */
-    /**
-     * Two commands sent by name to one aggregate share their class, [NamedCommand]: they are told apart by their names,
-     * not by their order, so a call retried with them in the other order has each answered with its own first commit.
-     */
     @Test
     fun `two named commands to one row, swapped on the retry, are each answered with their own commit`(): Unit =
         runBlocking {
