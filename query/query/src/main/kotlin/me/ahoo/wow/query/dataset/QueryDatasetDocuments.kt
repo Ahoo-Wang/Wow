@@ -56,7 +56,7 @@ import tools.jackson.databind.node.ObjectNode
  *     "tenant": "tenant_id", "owner": "owner_id", "space": "space_id",
  *     "access": { "aggregate": "shop.order", "id": "order_id" }
  *   },
- *   "storage": { "table": "db.shop_order_state_flat" },
+ *   "storage": { "table": "db.shop__order__state_flat" },
  *   "lineage": "source",
  *   "fields": {
  *     "id": { "types": ["string"], "nullable": false },

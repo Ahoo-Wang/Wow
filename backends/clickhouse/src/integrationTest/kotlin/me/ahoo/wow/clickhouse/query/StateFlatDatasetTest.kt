@@ -81,7 +81,7 @@ class StateFlatDatasetTest {
         space("space_id")
         identity("id")
         eventTime("commit_time")
-        storage(WowJson.mapper.createObjectNode().put("table", "shop_order_state_flat"))
+        storage(WowJson.mapper.createObjectNode().put("table", "shop__order__state_flat"))
         listOf("id", "tenant_id", "aggregate_id", "owner_id", "space_id", "status").forEach { name ->
             field(name) {
                 types(QueryValueType.STRING)

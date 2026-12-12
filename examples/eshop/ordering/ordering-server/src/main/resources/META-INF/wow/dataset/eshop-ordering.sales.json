@@ -3,7 +3,7 @@
   "identity": "id",
   "eventTime": "commit_time",
   "scope": { "tenant": "tenant_id", "owner": "owner_id", "space": "space_id" },
-  "storage": { "table": "eshop_ordering_order_state_flat" },
+  "storage": { "table": "eshop_ordering__order__state_flat" },
   "fields": {
     "id": { "types": ["string"], "nullable": false, "description": "The commit of the order's current state: ref@version." },
     "tenant_id": { "types": ["string"], "nullable": false },

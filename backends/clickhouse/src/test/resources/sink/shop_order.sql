@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
 ENGINE = ReplacingMergeTree(written_at)
 ORDER BY (`database`, `table`, fingerprint);
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_state_events`
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events`
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -56,7 +56,7 @@ ORDER BY (tenant_id, aggregate_id, version)
 SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_state`
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__state`
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -95,7 +95,7 @@ ORDER BY (tenant_id, aggregate_id)
 SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
-CREATE TABLE IF NOT EXISTS `default`.`shop_order_events`
+CREATE TABLE IF NOT EXISTS `default`.`shop__order__events`
 (
     `id` String CODEC(ZSTD(1)),
     `tenant_id` String CODEC(ZSTD(1)),
@@ -120,18 +120,18 @@ ORDER BY (tenant_id, aggregate_id, version, event_index)
 SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_state_mv` TO `default`.`shop_order_state` AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__state_mv` TO `default`.`shop__order__state` AS
 (SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers
-FROM `default`.`shop_order_state_events`)
+FROM `default`.`shop__order__state_events`)
 COMMENT 'wow-sink-format:1';
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop_order_events_mv` TO `default`.`shop_order_events` AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__events_mv` TO `default`.`shop__order__events` AS
 (SELECT id, tenant_id, aggregate_id, version, toUInt32(event_index) AS event_index, event.name AS event_name, event.revision AS event_revision, event.body AS body, command_id, request_id, command_type, commit_time, owner_id, space_id, correlation_id, causation_id
-FROM `default`.`shop_order_state_events`
+FROM `default`.`shop__order__state_events`
 ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
-CREATE OR REPLACE VIEW `default`.`shop_order_state_flat` AS
+CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` AS
 SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
-FROM `default`.`shop_order_state` FINAL
-COMMENT 'wow-sink-format:1 wow-sink-flat:abec05d592597f99';
+FROM `default`.`shop__order__state` FINAL
+COMMENT 'wow-sink-format:1 wow-sink-flat:efb4cace2ef9b18d';

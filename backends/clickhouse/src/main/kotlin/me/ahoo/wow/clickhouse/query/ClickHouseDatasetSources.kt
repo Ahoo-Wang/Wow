@@ -50,8 +50,12 @@ import java.util.concurrent.ConcurrentHashMap
  * `state_numbers` when the state protects a top-level value. Each of these tables holds one aggregate's rows, its id in
  * `aggregate_id`, and each row's tenant in `tenant_id` ([QueryDatasetSource.aggregate], [QueryDatasetSource.tenant]),
  * as the Sink writes them ([ClickHouseSinkSchema]), and says whether the Manifest's aggregate declares access
- * attributes ([QueryDatasetSource.declaresAccess]). Another table, or a table of another database, is unknown (null),
- * as is a table name two aggregates of the Manifest share.
+ * attributes ([QueryDatasetSource.declaresAccess]). A table under the name a release candidate's Sink gave it
+ * (`<ctx>_<agg>_<suffix>`, [ClickHouseSinkSchema.formerNamesOf]) is known as the one of the name it has now, since it
+ * holds the same values until it is dropped, unless that name is an aggregate's name now, which wins: two valid
+ * declarations never make one aggregate's former name another's name now, since a name now holds two runs of `__`
+ * and a former one at most one, but a Manifest built in code may. Another table, or a table of another database, is
+ * unknown (null), as is a table name two aggregates of the Manifest share, a former one among them.
  */
 @InternalWowApi
 class ClickHouseDatasetSources(
@@ -64,7 +68,10 @@ class ClickHouseDatasetSources(
     }.toSet()
 
     private val tables: Map<String, QueryDatasetSource> = SinkTables(manifest, ClickHouseSinkOptions(database))
-        .let { sink -> sink.types.flatMap { sourcesOf(sink, it) } }
+        .let { sink ->
+            val current = sink.types.flatMapTo(HashSet()) { ClickHouseSinkSchema.namesOf(it) }
+            sink.types.flatMap { sourcesOf(sink, it, current) }
+        }
         .groupBy({ it.first }, { it.second })
         .filterValues { it.size == 1 }
         .mapValues { it.value.single() }
@@ -74,7 +81,15 @@ class ClickHouseDatasetSources(
         return if (storage.database == database) tables[storage.table] else null
     }
 
-    private fun sourcesOf(sink: SinkTables, type: AggregateType): List<Pair<String, QueryDatasetSource>> {
+    /**
+     * The sources of [type]'s tables, under their names and their former ones; a former name that is any aggregate's
+     * [current] name is left out, so that a table the Sink writes is never made unknown by another's former name.
+     */
+    private fun sourcesOf(
+        sink: SinkTables,
+        type: AggregateType,
+        current: Set<String>,
+    ): List<Pair<String, QueryDatasetSource>> {
         val schema = sink.schemaOf(type)
         val entries = sink.catalogOf(schema).associateBy { it.role }
         val flat = flatOf(schema, entries[CatalogEntries.STATE_FLAT], writeOnlyOf(type))
@@ -89,14 +104,19 @@ class ClickHouseDatasetSources(
         val state = flat + documentsOf(entries[CatalogEntries.STATE], STATE)
         val events = entries[CatalogEntries.EVENTS]?.let { documentsOf(it, BODY) }
         // A materialized view `TO` a table reads as that table: the Sink's two, with the history.
-        return listOfNotNull(
-            source(schema.stateFlat, flat),
-            source(schema.state, state),
-            entries[CatalogEntries.STATE_EVENTS]?.let { source(schema.stateEvents, documentsOf(it, STATE, EVENTS)) },
-            entries[CatalogEntries.STATE_EVENTS]?.let { source(schema.stateView, state) },
-            events?.let { source(schema.events, it) },
-            events?.let { source(schema.eventsView, it) },
+        val columns = listOfNotNull(
+            schema.stateFlat to flat,
+            schema.state to state,
+            entries[CatalogEntries.STATE_EVENTS]?.let { schema.stateEvents to documentsOf(it, STATE, EVENTS) },
+            entries[CatalogEntries.STATE_EVENTS]?.let { schema.stateView to state },
+            events?.let { schema.events to it },
+            events?.let { schema.eventsView to it },
         )
+        // A table a release candidate's Sink left under its former name holds the same values, unmasked, until it is
+        // dropped: a dataset over it is held to them as over the table of the name it has now.
+        val former = ClickHouseSinkSchema.formerNamesOf(type).entries.associate { (old, now) -> now to old }
+        return columns.map { (table, of) -> source(table, of) } +
+            columns.mapNotNull { (table, of) -> former.getValue(table).takeIf { it !in current }?.let { source(it, of) } }
     }
 
     /**

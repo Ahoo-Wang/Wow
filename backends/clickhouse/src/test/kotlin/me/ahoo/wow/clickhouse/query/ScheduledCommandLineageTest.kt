@@ -65,7 +65,7 @@ class ScheduledCommandLineageTest {
 
     /** A `lineage: source` dataset over [table], its document [column] among its fields. */
     private fun over(table: String, column: String): QueryDataset =
-        QueryDataset.of(AggregateType("shop", table.removePrefix("shop_"))) {
+        QueryDataset.of(AggregateType("shop", table.removePrefix("shop__").replace("__", "_"))) {
             tenant("tenant_id")
             identity("id")
             storage(InMemoryDatasetStorage.binding(table))
@@ -86,14 +86,14 @@ class ScheduledCommandLineageTest {
 
     @Test
     fun `a source dataset over the events' bodies should be refused, a schedule's command holding any value`() {
-        val dataset = over("shop_order_events", "body")
+        val dataset = over("shop__order__events", "body")
         assertThrows<IllegalArgumentException> { engine(dataset, "body") }.message.assert()
             .contains("Dataset [shop.order_events] reads [body]", "holds the protected values [body.command]")
     }
 
     @Test
     fun `a source dataset over the state's events should be refused, a schedule's command among them`() {
-        val dataset = over("shop_order_state_events", "events")
+        val dataset = over("shop__order__state_events", "events")
         assertThrows<IllegalArgumentException> { engine(dataset, "events") }.message.assert()
             .contains("reads [events]", "holds the protected values [events.body.command]")
     }

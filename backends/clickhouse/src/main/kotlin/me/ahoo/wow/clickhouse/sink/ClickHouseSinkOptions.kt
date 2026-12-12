@@ -23,8 +23,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * How the Sink keeps one aggregate type's commits.
  *
- * - [history]: whether it keeps every commit in `<ctx>_<agg>_state_events` (and every event in `<ctx>_<agg>_events`);
- *   when false only the current state is kept, written to `<ctx>_<agg>_state` directly.
+ * - [history]: whether it keeps every commit in `<ctx>__<agg>__state_events` (and every event in `<ctx>__<agg>__events`);
+ *   when false only the current state is kept, written to `<ctx>__<agg>__state` directly.
  * - [historyTtl]: how long the history is kept, by commit time; forever when null. Only with [history].
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal

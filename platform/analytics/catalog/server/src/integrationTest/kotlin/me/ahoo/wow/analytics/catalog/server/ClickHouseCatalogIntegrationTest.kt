@@ -49,7 +49,7 @@ class ClickHouseCatalogIntegrationTest {
         execute("DROP DATABASE IF EXISTS $DATABASE")
         execute("CREATE DATABASE $DATABASE")
         execute(
-            "CREATE TABLE $DATABASE.shop_order_state (id String, tenant_id String, owner_id String, state String) " +
+            "CREATE TABLE $DATABASE.shop__order__state (id String, tenant_id String, owner_id String, state String) " +
                 "ENGINE = ReplacingMergeTree ORDER BY (tenant_id, id)",
         )
         execute(
@@ -83,7 +83,7 @@ class ClickHouseCatalogIntegrationTest {
         client.execute(sql).get(1, TimeUnit.MINUTES).close()
     }
 
-    /** Appends the Sink's row of `shop_order_state`, with the table's own uuid and column hash. */
+    /** Appends the Sink's row of `shop__order__state`, with the table's own uuid and column hash. */
     private fun appendRow(fingerprint: String) {
         val table = runBlocking { catalog.table(DATABASE, STATE) }!!
         val hash = CatalogTrust.columnsHash(table.columns)
@@ -212,7 +212,7 @@ class ClickHouseCatalogIntegrationTest {
         execute("DROP DATABASE IF EXISTS $legacyDb")
         execute("CREATE DATABASE $legacyDb")
         execute(
-            "CREATE TABLE $legacyDb.shop_order_state (id String, tenant_id String, state String) " +
+            "CREATE TABLE $legacyDb.shop__order__state (id String, tenant_id String, state String) " +
                 "ENGINE = ReplacingMergeTree ORDER BY (tenant_id, id)",
         )
         execute(
@@ -244,7 +244,7 @@ class ClickHouseCatalogIntegrationTest {
 
     private companion object {
         const val DATABASE = "wow_catalog_it"
-        const val STATE = "shop_order_state"
+        const val STATE = "shop__order__state"
         const val UUID_LENGTH = 36
         const val OK = 200
     }

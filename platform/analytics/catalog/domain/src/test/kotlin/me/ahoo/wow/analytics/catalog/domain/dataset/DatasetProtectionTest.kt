@@ -98,7 +98,7 @@ class DatasetProtectionTest {
     }
 
     private fun memberStateSource(): SourceState = wowSource(
-        table = "crm_member_state",
+        table = "crm__member__state",
         role = "state",
         columns = listOf(
             SourceColumn("tenant_id", "String"),
@@ -145,7 +145,7 @@ class DatasetProtectionTest {
     )
 
     private fun memberEventsSource(): SourceState = wowSource(
-        table = "crm_member_events",
+        table = "crm__member__events",
         role = "events",
         columns = listOf(
             SourceColumn("tenant_id", "String"),
@@ -165,7 +165,7 @@ class DatasetProtectionTest {
 
     @Test
     fun `computed flat columns of _state, state_numbers, map entries, arrays and tuple positions should keep their protection`() {
-        val stateId = DatasetFixtures.id("crm_member_state")
+        val stateId = DatasetFixtures.id("crm__member__state")
         val stateDataset = bound(
             DatasetDefinition(
                 sources = listOf(DatasetSource("m", stateId)),
@@ -218,7 +218,7 @@ class DatasetProtectionTest {
 
     @Test
     fun `a map entry inside _events body should keep the map values' protection`() {
-        val eventsId = DatasetFixtures.id("crm_member_events")
+        val eventsId = DatasetFixtures.id("crm__member__events")
         val eventsDataset = bound(
             DatasetDefinition(
                 sources = listOf(DatasetSource("e", eventsId)),
@@ -232,7 +232,7 @@ class DatasetProtectionTest {
 
     @Test
     fun `filters and join keys reading sensitive values should require an approver`() {
-        val stateId = DatasetFixtures.id("crm_member_state")
+        val stateId = DatasetFixtures.id("crm__member__state")
         val sources = SOURCES + (stateId to memberStateSource())
 
         // Filter on a CONFIDENTIAL JSON field and a map entry.
@@ -307,9 +307,9 @@ class DatasetProtectionTest {
 
     @Test
     fun `overlapping or disagreeing top-level marks should fall back to a full mask`() {
-        val stateId = DatasetFixtures.id("crm_member_state")
+        val stateId = DatasetFixtures.id("crm__member__state")
         val overlap = wowSource(
-            table = "crm_member_state",
+            table = "crm__member__state",
             role = "state",
             columns = listOf(SourceColumn("tenant_id", "String"), SourceColumn("state", "String")),
             sensitive = listOf(
@@ -318,9 +318,9 @@ class DatasetProtectionTest {
             ),
             declaredPaths = listOf("state.cards", "state.cards.{key}", "state.cards.{key}.cvv"),
         )
-        val eventsId = DatasetFixtures.id("crm_member_events")
+        val eventsId = DatasetFixtures.id("crm__member__events")
         val multiRevision = wowSource(
-            table = "crm_member_events",
+            table = "crm__member__events",
             role = "events",
             columns = listOf(SourceColumn("tenant_id", "String"), SourceColumn("body", "String")),
             sensitive = listOf(
@@ -461,7 +461,7 @@ class DatasetProtectionTest {
     }
 
     private fun displayPhoneState(tightenWholeTo: SensitivityLevel? = null): SourceState = wowSource(
-        table = "crm_member_state",
+        table = "crm__member__state",
         role = "state",
         columns = listOf(SourceColumn("tenant_id", "String"), SourceColumn("state", "String")),
         sensitive = listOf(
@@ -476,7 +476,7 @@ class DatasetProtectionTest {
 
     @Test
     fun `tightening a Wow source's whole JSON column via ReviewSourceSensitivity should protect every sub-path`() {
-        val stateId = DatasetFixtures.id("crm_member_state")
+        val stateId = DatasetFixtures.id("crm__member__state")
         val definition = DatasetDefinition(
             sources = listOf(DatasetSource("m", stateId)),
             subject = "m",

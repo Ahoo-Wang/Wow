@@ -36,7 +36,7 @@ import org.junit.jupiter.api.Test
  * `body` bound unprotected.
  */
 class ScheduledCommandBindingTest {
-    private val eventsId = DatasetFixtures.id("shop_order_events")
+    private val eventsId = DatasetFixtures.id("shop__order__events")
 
     /** An aggregate's events as the Sink keeps them, its `wow_catalog` row's marks the schedule's command alone. */
     private val events = SourceState().apply {
@@ -45,7 +45,7 @@ class ScheduledCommandBindingTest {
                 connection = FakeCatalog.CONNECTION,
                 engine = "clickhouse",
                 database = FakeCatalog.DATABASE,
-                table = "shop_order_events",
+                table = "shop__order__events",
                 tableUuid = "uuid-events",
                 tableEngine = "MergeTree",
                 columns = COLUMNS.map { SourceColumn(it, "String") },

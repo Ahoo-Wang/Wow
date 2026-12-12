@@ -100,20 +100,20 @@ data class ClickHouseObject(
 
 /**
  * The tables and views of one aggregate [type], in [database], named after the
- * type (`<ctx>_<agg>`, [prefixOf]):
+ * type (`<ctx>__<agg>__<suffix>`, [nameOf]):
  *
- * - `<ctx>_<agg>_state_events`, the base table the Sink inserts into: a ReplacingMergeTree partitioned by the month
+ * - `<ctx>__<agg>__state_events`, the base table the Sink inserts into: a ReplacingMergeTree partitioned by the month
  *   of `commit_time`, ordered by `(tenant_id, aggregate_id, version)`, one row per commit ([ClickHouseRows]); with a TTL
  *   on `commit_time` when [AggregateSinkOptions.historyTtl] is set.
- * - `<ctx>_<agg>_state`, a ReplacingMergeTree(version) ordered by `(tenant_id, aggregate_id)`, the current state:
- *   filled by the materialized view `<ctx>_<agg>_state_mv` from the base table, with the base table's columns but
+ * - `<ctx>__<agg>__state`, a ReplacingMergeTree(version) ordered by `(tenant_id, aggregate_id)`, the current state:
+ *   filled by the materialized view `<ctx>__<agg>__state_mv` from the base table, with the base table's columns but
  *   the events and the headers, which the history keeps ([STATE_COLUMNS]); and the columns ClickHouse computes from
  *   them when a row is inserted ([computed]): an access column per access attribute ([accessColumns]), then a
  *   flat column per top-level scalar of the state ([flatColumns]), each with its fingerprint in its comment.
- * - `<ctx>_<agg>_events`, a ReplacingMergeTree ordered by `(tenant_id, aggregate_id, version, event_index)`, one row
- *   per event: filled by `<ctx>_<agg>_events_mv`, which `ARRAY JOIN`s the
+ * - `<ctx>__<agg>__events`, a ReplacingMergeTree ordered by `(tenant_id, aggregate_id, version, event_index)`, one row
+ *   per event: filled by `<ctx>__<agg>__events_mv`, which `ARRAY JOIN`s the
  *   base table's `events`; under the same TTL.
- * - `<ctx>_<agg>_state_flat`, a view of `_state FINAL`: the system columns and the flat columns `_state` computes
+ * - `<ctx>__<agg>__state_flat`, a view of `_state FINAL`: the system columns and the flat columns `_state` computes
  *   ([FlatColumns]); its definition's [flatFingerprint] and those of the writers before it are kept
  *   in its comment ([FlatLineage]), so that during a rolling upgrade an older writer leaves a newer
  *   writer's view as it is.
@@ -144,13 +144,12 @@ class ClickHouseSinkSchema(
     /** The columns `_state` computes, in its order: the access columns, then the flat ones. */
     val computed: List<ComputedColumn> = accessColumns + flatColumns.map(ComputedColumn::of)
 
-    private val prefix = prefixOf(type)
-    val stateEvents: String = "${prefix}_state_events"
+    val stateEvents: String = nameOf(type, STATE_EVENTS)
     val state: String = stateOf(type)
-    val events: String = "${prefix}_events"
-    val stateFlat: String = "${prefix}_state_flat"
-    val stateView: String = "${prefix}_state_mv"
-    val eventsView: String = "${prefix}_events_mv"
+    val events: String = nameOf(type, EVENTS)
+    val stateFlat: String = nameOf(type, STATE_FLAT)
+    val stateView: String = nameOf(type, STATE_MV)
+    val eventsView: String = nameOf(type, EVENTS_MV)
 
     /** The table the Sink inserts into: the base table, or `_state` without the history. */
     val target: String get() = if (aggregate.history) stateEvents else state
@@ -321,7 +320,7 @@ class ClickHouseSinkSchema(
     private fun flatSelect(): List<String> = (FLAT_SYSTEM_COLUMNS.map { it.name } + flatColumns.map { it.name })
         .map(::identifier)
 
-    override fun toString(): String = "ClickHouseSinkSchema($database.$prefix)"
+    override fun toString(): String = "ClickHouseSinkSchema($database.${prefixOf(type)})"
 
     @InternalWowApi
     companion object {
@@ -432,29 +431,42 @@ class ClickHouseSinkSchema(
             }
         }
 
-        /** The names of [type]'s tables start with `<ctx>_<agg>`, each part folded as every store folds it. */
+        /**
+         * The names of [type]'s tables start with `<ctx>__<agg>`, each part folded as every store folds it, and joined
+         * with `__` as every store joins them (`wow_snapshot__<ctx>__<agg>`).
+         */
         fun prefixOf(type: AggregateType): String =
-            NameRules.storagePart(type.context) + "_" + NameRules.storagePart(type.name)
+            NameRules.storagePart(type.context) + SEPARATOR + NameRules.storagePart(type.name)
+
+        /** The name of [type]'s table or view [suffix] (`state`, `state_events`, ...): `<ctx>__<agg>__<suffix>`. */
+        private fun nameOf(type: AggregateType, suffix: String): String = prefixOf(type) + SEPARATOR + suffix
 
         /**
          * The name of [type]'s `_state`, its current state: one row per aggregate after `FINAL`, its newest commit's,
          * with the access attributes after it, which a dataset bound to [type] reads its rows by.
          */
-        fun stateOf(type: AggregateType): String = "${prefixOf(type)}_state"
+        fun stateOf(type: AggregateType): String = nameOf(type, STATE)
 
         /** The names of every table and view of [type], whether it keeps its history or not. */
-        fun namesOf(type: AggregateType): List<String> = prefixOf(type).let { prefix ->
-            SUFFIXES.map { prefix + it }
+        fun namesOf(type: AggregateType): List<String> = SUFFIXES.map { nameOf(type, it) }
+
+        /**
+         * The names a release candidate's Sink gave [type]'s tables and views, the parts and the suffix joined with one
+         * `_` (`<ctx>_<agg>_state_events`), each with the name it has now, in [namesOf]' order: what a Sink finds left
+         * in its database from before the names it writes ([FormerTables]).
+         */
+        fun formerNamesOf(type: AggregateType): Map<String, String> {
+            val prefix = NameRules.storagePart(type.context) + "_" + NameRules.storagePart(type.name)
+            return SUFFIXES.associate { "${prefix}_$it" to nameOf(type, it) }
         }
 
         /**
          * The tables and views that several of [types] would share; empty when there is none, else by name, each with
-         * the aggregates that would share it. Reading a Manifest already refuses two aggregates of a context whose
-         * names fold to one part (`order-item` and `order_item`, `Order` and `order`) and a name whose part holds
-         * `__`, for every store. What this check still finds is ClickHouse's own: its prefix joins the context and the
-         * aggregate with one `_`, so context `a-b` with aggregate `c` meets context `a` with aggregate `b-c`, and a
-         * suffix joins with one `_` too, so one aggregate's table may be another's (`order`'s `_state_events` is
-         * `order_state`'s `_events`).
+         * the aggregates that would share it. A context folds to no `_` run and no `_` at its end (`ContextName`), an
+         * aggregate to no `__`, and no suffix holds `__`, so the context is what comes before a name's first `__` and
+         * the suffix what comes after its last: two names meet only for two aggregates of one context whose names fold
+         * to one part (`order-item` and `order_item`, `Order` and `order`). Reading a Manifest refuses those for every
+         * store; this check also holds a Manifest built in code, which nothing read.
          */
         fun collisionsOf(types: Collection<AggregateType>): Map<String, List<AggregateType>> =
             types.distinct()
@@ -463,7 +475,15 @@ class ClickHouseSinkSchema(
                 .filterValues { it.size > 1 }
                 .toSortedMap()
 
-        private val SUFFIXES = listOf("_state_events", "_state", "_events", "_state_flat", "_state_mv", "_events_mv")
+        /** What joins the context, the aggregate and the suffix in a name, as in every store's names. */
+        private const val SEPARATOR = "__"
+        private const val STATE_EVENTS = "state_events"
+        private const val STATE = "state"
+        private const val EVENTS = "events"
+        private const val STATE_FLAT = "state_flat"
+        private const val STATE_MV = "state_mv"
+        private const val EVENTS_MV = "events_mv"
+        private val SUFFIXES = listOf(STATE_EVENTS, STATE, EVENTS, STATE_FLAT, STATE_MV, EVENTS_MV)
         private const val FINGERPRINT_LENGTH = 16
     }
 }

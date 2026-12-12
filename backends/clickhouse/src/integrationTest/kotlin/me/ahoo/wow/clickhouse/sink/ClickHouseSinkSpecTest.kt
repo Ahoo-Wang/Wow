@@ -63,7 +63,7 @@ class ClickHouseSinkSpecTest : SinkSpec() {
 
     override suspend fun written(ref: AggregateRef): List<Int> =
         ClickHouseSinkIntegrationTest.client.queryAll(
-            "SELECT version FROM $database.shop_order_state_events WHERE aggregate_id = '${ref.id}' ORDER BY version",
+            "SELECT version FROM $database.shop__order__state_events WHERE aggregate_id = '${ref.id}' ORDER BY version",
         ).map { it.getInteger("version") }
 
     private companion object {

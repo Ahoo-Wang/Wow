@@ -22,7 +22,7 @@ import java.time.Duration
  * Where a dataset's records live, read from its [storage][QueryDataset.storage] binding:
  *
  * ```json
- * "storage": { "table": "db.shop_order_state_flat", "deduplicate": "FINAL" }
+ * "storage": { "table": "db.shop__order__state_flat", "deduplicate": "FINAL" }
  * ```
  *
  * `table` is `database.table`, or a table of the default database ([ClickHouseDatasetOptions.database]);

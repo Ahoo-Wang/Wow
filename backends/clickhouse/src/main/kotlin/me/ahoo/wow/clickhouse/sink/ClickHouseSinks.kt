@@ -24,9 +24,10 @@ import me.ahoo.wow.query.policy.GovernedAggregates
  * [manifest] declares, its tables in [options]' database, its flat view's columns from the aggregate's state schema
  * in the Manifest's `$defs` ([FlatColumns]).
  *
- * The runtime assembles them as the published streams' sinks, `PublishedSinks(published, PROCESSOR, masks = null)
- * { context, stream -> sinks.sinkOf(context, stream.aggregate) }`, so each is a sink subscription named
- * `clickhouse-sink.<aggregate>`, writing the values as committed: a read of the tables masks what it returns.
+ * The runtime assembles them as the published streams' sinks, `PublishedSinks(published, processorOf(generation),
+ * masks = null) { context, stream -> sinks.sinkOf(context, stream.aggregate) }`, so each is a sink subscription named
+ * `wow.clickhouse-sink@2.<aggregate>` in the default generation ([processorOf]), writing the values as committed: a
+ * read of the tables masks what it returns.
  */
 @InternalWowApi
 class ClickHouseSinks internal constructor(
@@ -44,8 +45,8 @@ class ClickHouseSinks internal constructor(
         check(collisions.isEmpty()) {
             "The ClickHouse Sink would write several aggregates of the Manifest into the same tables: " +
                 collisions.entries.joinToString("; ") { (name, shared) -> "$name of ${shared.joinToString(" and ")}" } +
-                ". Table names are the aggregate's `<context>_<aggregate>` in lower case, other characters than " +
-                "[a-z0-9_] as `_`, and are part of the storage format: rename one of the aggregates."
+                ". Table names are the aggregate's `<context>__<aggregate>__<table>`, each part in lower case, other " +
+                "characters than [a-z0-9_] as `_`, and are part of the storage format: rename one of the aggregates."
         }
     }
 
@@ -91,8 +92,9 @@ class ClickHouseSinks internal constructor(
 
         /**
          * The processor name of the Sink's subscriptions in [generation] (`sink.generation`): [PROCESSOR] in the first,
-         * so that nothing is renamed, and `wow.clickhouse-sink@<generation>` from the second on, new subscriptions
-         * that write the warehouse again from the beginning of the log (#7097).
+         * a release candidate's unless raised, and `wow.clickhouse-sink@<generation>` from the second on, the default
+         * ([ClickHouseSinkProvider.DEFAULT_GENERATION]), new subscriptions that write the warehouse again from the
+         * beginning of the log (#7097).
          */
         @JvmStatic
         fun processorOf(generation: Int): String {

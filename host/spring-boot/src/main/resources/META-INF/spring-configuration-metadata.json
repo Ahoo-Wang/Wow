@@ -432,9 +432,9 @@
   }, {
     "name" : "wow.clickhouse.sink.generation",
     "type" : "java.lang.Integer",
-    "description" : "The generation of the Sink's subscriptions, 1 by default: raised, they start again as wow.clickhouse-sink@<generation>.<aggregate>, new subscriptions, and write every published stream again from the beginning of the log, once the Sink's tables were dropped. Only raise it: a lower one resumes that generation's checkpoints.",
+    "description" : "The generation of the Sink's subscriptions, 2 by default: raised, they start again as wow.clickhouse-sink@<generation>.<aggregate>, new subscriptions, and write every published stream again from the beginning of the log, once the Sink's tables were dropped. Only raise it: a lower one resumes that generation's checkpoints.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
-    "defaultValue" : 1
+    "defaultValue" : 2
   }, {
     "name" : "wow.clickhouse.sink.insert-interval",
     "type" : "java.time.Duration",

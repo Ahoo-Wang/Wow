@@ -46,14 +46,14 @@ class ClickHouseSinkTest {
             listOf(ClickHouseCatalog.ddl("default")) + sink.schema.ddl +
                 sink.schema.flatView(FlatLineage(listOf(sink.schema.flatFingerprint))),
         )
-        statements.inserts.map { it.first }.assert().containsOnly("`default`.`shop_order_state_events`")
+        statements.inserts.map { it.first }.assert().containsOnly("`default`.`shop__order__state_events`")
         statements.inserts.map { it.third }.assert()
             .containsExactly("shop.order/tenant-1/order-1@1", "shop.order/tenant-1/order-1@2")
         statements.inserts.first().second.assert().isEqualTo(
             ClickHouseRows.bodyOf(listOf(recordOf())).toString(Charsets.UTF_8)
         )
         sink.toString().assert()
-            .isEqualTo("ClickHouseSink(default.shop_order_state_events, wow.clickhouse.sink.insert-interval=1s)")
+            .isEqualTo("ClickHouseSink(default.shop__order__state_events, wow.clickhouse.sink.insert-interval=1s)")
         // Paced: its subscription starts an insert no sooner than a second after the last one started.
         sink.minWriteInterval.assert().isEqualTo(1.seconds)
         sinks(ClickHouseSinkOptions(insertInterval = Duration.ZERO)).sinkOf("shop", "order").minWriteInterval
@@ -123,7 +123,7 @@ class ClickHouseSinkTest {
         )
         sinks(options).sinkOf("shop", "order").write(listOf(recordOf()))
         val (table, body) = statements.inserts.single()
-        table.assert().isEqualTo("`default`.`shop_order_state`")
+        table.assert().isEqualTo("`default`.`shop__order__state`")
         // The current state's own columns: no events and no headers.
         body.assert().isEqualTo(ClickHouseRows.bodyOf(listOf(recordOf()), history = false).toString(Charsets.UTF_8))
     }
@@ -141,15 +141,15 @@ class ClickHouseSinkTest {
     fun `validate should name what is missing or different and write nothing`(): Unit = runTest {
         val sink = sinks(ClickHouseSinkOptions(ddl = Ddl.VALIDATE)).sinkOf("shop", "order")
         statements.create(sink.schema)
-        statements.tables.remove("default.shop_order_events_mv")
-        statements.tables.remove("default.shop_order_events")
-        statements.tables["default.shop_order_state"] = listOf(ClickHouseColumn("id", "String"))
+        statements.tables.remove("default.shop__order__events_mv")
+        statements.tables.remove("default.shop__order__events")
+        statements.tables["default.shop__order__state"] = listOf(ClickHouseColumn("id", "String"))
         val error = runCatching { sink.write(listOf(recordOf())) }.exceptionOrNull()
         error.assert().isInstanceOf(IllegalStateException::class.java)
         error!!.message.assert()
-            .contains("shop_order_events does not exist")
-            .contains("shop_order_events_mv does not exist")
-            .contains("shop_order_state has no tenant_id String; no aggregate_id String;")
+            .contains("shop__order__events does not exist")
+            .contains("shop__order__events_mv does not exist")
+            .contains("shop__order__state has no tenant_id String; no aggregate_id String;")
         statements.inserts.assert().isEmpty()
         // Once the tables are there, the next write prepares again and succeeds.
         statements.create(sink.schema)
@@ -161,17 +161,17 @@ class ClickHouseSinkTest {
     fun `a table whose comment does not say the format is refused, and never altered`(): Unit = runTest {
         val sink = sinks(ClickHouseSinkOptions(ddl = Ddl.VALIDATE)).sinkOf("shop", "order")
         statements.create(sink.schema)
-        statements.comments["default.shop_order_state"] = ""
-        statements.comments["default.shop_order_events"] = "wow-sink-format:2"
-        statements.comments["default.shop_order_state_mv"] = "an operator's note"
+        statements.comments["default.shop__order__state"] = ""
+        statements.comments["default.shop__order__events"] = "wow-sink-format:2"
+        statements.comments["default.shop__order__state_mv"] = "an operator's note"
         val error = runCatching { sink.write(listOf(recordOf())) }.exceptionOrNull()
         error.assert().isInstanceOf(IllegalStateException::class.java)
         error!!.message.assert()
             .contains("The ClickHouse tables of shop.order in default are not the Sink's")
-            .contains("shop_order_state is not of format 1")
-            .contains("shop_order_events is not of format 1")
-            .contains("shop_order_state_mv is not of format 1")
-            .doesNotContain("shop_order_state_events is not")
+            .contains("shop__order__state is not of format 1")
+            .contains("shop__order__events is not of format 1")
+            .contains("shop__order__state_mv is not of format 1")
+            .doesNotContain("shop__order__state_events is not")
             .contains("raise the Sink's generation (wow.clickhouse.sink.generation")
         statements.executed.assert().isEmpty()
         statements.inserts.assert().isEmpty()
@@ -181,9 +181,9 @@ class ClickHouseSinkTest {
     fun `auto creates what is missing with the format, and refuses an existing table without it`(): Unit = runTest {
         val sink = sinks().sinkOf("shop", "order")
         statements.create(sink.schema)
-        statements.comments["default.shop_order_state_events"] = ""
+        statements.comments["default.shop__order__state_events"] = ""
         val error = runCatching { sink.write(listOf(recordOf())) }.exceptionOrNull()
-        error!!.message.assert().contains("shop_order_state_events is not of format 1")
+        error!!.message.assert().contains("shop__order__state_events is not of format 1")
         // CREATE … IF NOT EXISTS leaves the existing table as it is: nothing but the creations ran.
         statements.executed.all { it.startsWith("CREATE ") }.assert().isTrue()
         statements.inserts.assert().isEmpty()
@@ -195,14 +195,14 @@ class ClickHouseSinkTest {
             val sink = sinks().sinkOf("shop", "order")
             statements.create(sink.schema)
             // A _state created before the state schema had its properties: its stored columns alone.
-            statements.tables["default.shop_order_state"] = ClickHouseSinkSchema.STATE_COLUMNS
+            statements.tables["default.shop__order__state"] = ClickHouseSinkSchema.STATE_COLUMNS
             val error = runCatching { sink.write(listOf(recordOf())) }.exceptionOrNull()
             val alters = sink.schema.addColumns(sink.schema.computed)
             statements.executed.filter { it.startsWith("ALTER") }.assert().isEqualTo(alters)
             statements.executed.indexOf(alters.last()).assert()
                 .isLessThan(statements.executed.indexOfFirst { it.startsWith("CREATE OR REPLACE VIEW") })
             // The recording server added nothing, so the check after it still finds them missing.
-            val lacking = "shop_order_state lacks access_owner, access_space, status, note, quantity"
+            val lacking = "shop__order__state lacks access_owner, access_space, status, note, quantity"
             error!!.message.assert().contains(lacking)
         }
 
@@ -210,12 +210,12 @@ class ClickHouseSinkTest {
     fun `validate should name the computed columns missing, with the statements that add them`(): Unit = runTest {
         val sink = sinks(ClickHouseSinkOptions(ddl = Ddl.VALIDATE)).sinkOf("shop", "order")
         statements.create(sink.schema)
-        statements.tables["default.shop_order_state"] = statements.tables.getValue("default.shop_order_state")
+        statements.tables["default.shop__order__state"] = statements.tables.getValue("default.shop__order__state")
             .filterNot { it.name == "total" }
         val error = runCatching { sink.write(listOf(recordOf())) }.exceptionOrNull()
         val total = sink.schema.computed.single { it.name == "total" }
         error!!.message.assert().contains(
-            "shop_order_state lacks total, which a Sink with ddl=auto adds: " +
+            "shop__order__state lacks total, which a Sink with ddl=auto adds: " +
                 sink.schema.addColumns(listOf(total)).single(),
         )
         statements.executed.assert().isEmpty()
@@ -225,11 +225,11 @@ class ClickHouseSinkTest {
     fun `a computed column of another definition should be refused, and nothing added`(): Unit = runTest {
         val sink = sinks().sinkOf("shop", "order")
         statements.create(sink.schema)
-        statements.tables["default.shop_order_state"] = statements.tables.getValue("default.shop_order_state")
+        statements.tables["default.shop__order__state"] = statements.tables.getValue("default.shop__order__state")
             .map { if (it.name == "total") ClickHouseColumn("total", "Float64", "wow:0123456789abcdef") else it }
             .filterNot { it.name == "paid" }
         val error = runCatching { sink.write(listOf(recordOf())) }.exceptionOrNull()
-        error!!.message.assert().contains("shop_order_state has total Float64 (wow:0123456789abcdef)")
+        error!!.message.assert().contains("shop__order__state has total Float64 (wow:0123456789abcdef)")
             .contains("raise the Sink's generation (wow.clickhouse.sink.generation")
         statements.executed.none { it.startsWith("ALTER") }.assert().isTrue()
         statements.inserts.assert().isEmpty()

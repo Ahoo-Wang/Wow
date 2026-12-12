@@ -77,7 +77,7 @@ class ClickHouseCatalogTest {
         val entries = sinks().catalogOf(CatalogFixtures.MEMBER).associateBy { it.role }
         entries.keys.assert().containsExactly("state_events", "state", "events", "state_flat")
         val state = entries.getValue("state")
-        state.table.assert().isEqualTo("crm_member_state")
+        state.table.assert().isEqualTo("crm__member__state")
         state.service.assert().isEqualTo("crm-service")
         state.context.assert().isEqualTo("crm")
         state.aggregate.assert().isEqualTo("member")
@@ -239,15 +239,15 @@ class ClickHouseCatalogTest {
         val rows = body.trimEnd().lines().map { WowJson.mapper.readTree(it) }
         rows.map { it["table"].asString() }.assert()
             .containsExactly(
-                "crm_member_state_events",
-                "crm_member_state",
-                "crm_member_events",
-                "crm_member_state_flat"
+                "crm__member__state_events",
+                "crm__member__state",
+                "crm__member__events",
+                "crm__member__state_flat"
             )
         val row = rows[1]
         row["format"].asInt().assert().isEqualTo(ClickHouseCatalog.FORMAT)
         row["database"].asString().assert().isEqualTo("default")
-        row["table_uuid"].asString().assert().isEqualTo(statements.uuidOf("crm_member_state"))
+        row["table_uuid"].asString().assert().isEqualTo(statements.uuidOf("crm__member__state"))
         row["sensitive"].values().map { it["path"].asString() }.assert().contains("state.phone")
         row["references"].values().first()["aggregate"].asString().assert().isEqualTo("member")
         row["event_revisions"]["member_registered"].asInt().assert().isEqualTo(2)
@@ -272,13 +272,13 @@ class ClickHouseCatalogTest {
             },
         )
         statements.create(schema)
-        statements.comments["default.crm_member_state_flat"] =
+        statements.comments["default.crm__member__state_flat"] =
             "${ClickHouseSinkSchema.FORMAT_COMMENT} ${FlatLineage(listOf(schema.flatFingerprint)).comment}"
         sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
         sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER, version = 2)))
         statements.catalog.size.assert().isEqualTo(1)
         // The flat view replaced by another writer: another uuid, so another row.
-        statements.uuids["default.crm_member_state_flat"] = "00000000-0000-0000-0000-000000000001"
+        statements.uuids["default.crm__member__state_flat"] = "00000000-0000-0000-0000-000000000001"
         sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER, version = 3)))
         statements.catalog.size.assert().isEqualTo(2)
     }
@@ -286,7 +286,7 @@ class ClickHouseCatalogTest {
     @Test
     fun `with ddl none the rows should be appended for the tables whose uuid is readable`(): Unit = runTest {
         val sink = sinks(ClickHouseSinkOptions(ddl = Ddl.NONE)).sinkOf("crm", "member")
-        statements.tables["default.crm_member_state"] = ClickHouseSinkSchema.STATE_COLUMNS
+        statements.tables["default.crm__member__state"] = ClickHouseSinkSchema.STATE_COLUMNS
         sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
         statements.executed.assert().isEmpty()
         statements.catalog.single().second.trimEnd().lines().size.assert().isEqualTo(1)
@@ -306,7 +306,7 @@ class ClickHouseCatalogTest {
     fun `cancellation during describe should propagate without advancing readiness state (#8344)`(): Unit = runTest {
         // Under ddl=none, cancelling describe() must not mark catalogTried so the next prepare() retries.
         val noneSink = sinks(ClickHouseSinkOptions(ddl = Ddl.NONE)).sinkOf("crm", "member")
-        statements.tables["default.crm_member_state"] = ClickHouseSinkSchema.STATE_COLUMNS
+        statements.tables["default.crm__member__state"] = ClickHouseSinkSchema.STATE_COLUMNS
         statements.failCatalog = CancellationException("cancelled")
         assertThrows<CancellationException> { noneSink.prepare() }
         statements.catalog.assert().isEmpty()

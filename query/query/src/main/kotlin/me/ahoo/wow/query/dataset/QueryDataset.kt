@@ -290,7 +290,7 @@ class QueryDatasetBuilder(private val name: AggregateType) {
         title = value
     }
 
-    /** The backend's binding of the dataset, such as `{"table": "db.shop_order_state_flat"}`. */
+    /** The backend's binding of the dataset, such as `{"table": "db.shop__order__state_flat"}`. */
     fun storage(value: ObjectNode) {
         storage = value
     }

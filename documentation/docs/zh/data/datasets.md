@@ -32,7 +32,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
   "name": "order_customers",
   "definition": {
     "sources": [
-      { "alias": "o", "sourceId": "default:wow:shop_order_state" },
+      { "alias": "o", "sourceId": "default:wow:shop__order__state" },
       { "alias": "c", "sourceId": "default:crm:customers" }
     ],
     "subject": "o",

@@ -58,7 +58,7 @@ class ClickHouseSinkVersionsTest {
         )
     }
 
-    private fun lineage(): FlatLineage = FlatLineage.of(statements.comments["default.shop_order_state_flat"])
+    private fun lineage(): FlatLineage = FlatLineage.of(statements.comments["default.shop__order__state_flat"])
 
     @Test
     fun `an older writer restarting during a rolling upgrade should leave the newer writer's flat view`(): Unit =
@@ -95,7 +95,7 @@ class ClickHouseSinkVersionsTest {
         val first = sinkOf(SinkFixtures.MANIFEST)
         statements.create(first.schema)
         // A view an operator created, without the format or a lineage: replaced once, to record both.
-        statements.comments["default.shop_order_state_flat"] = ""
+        statements.comments["default.shop__order__state_flat"] = ""
         first.write(listOf(recordOf(version = 1)))
         sinkOf(SinkFixtures.MANIFEST).write(listOf(recordOf(version = 2)))
         statements.flatViews.size.assert().isEqualTo(1)
@@ -113,11 +113,11 @@ class ClickHouseSinkVersionsTest {
         statements.flatViews.size.assert().isEqualTo(2)
 
         // A table dropped meanwhile: seen once the interval has passed, and the writes fail until it is back.
-        statements.tables.remove("default.shop_order_events")
+        statements.tables.remove("default.shop__order__events")
         old.write(listOf(recordOf(version = 3)))
         now += 1.minutes.inWholeMilliseconds
         val error = runCatching { old.write(listOf(recordOf(version = 4))) }.exceptionOrNull()
-        error!!.message.assert().contains("shop_order_events does not exist")
+        error!!.message.assert().contains("shop__order__events does not exist")
         statements.create(new.schema)
         old.write(listOf(recordOf(version = 4)))
         statements.inserts.size.assert().isEqualTo(5)
@@ -128,10 +128,10 @@ class ClickHouseSinkVersionsTest {
         val new = sinkOf(newer, Ddl.VALIDATE)
         val old = sinkOf(SinkFixtures.MANIFEST)
         statements.create(old.schema)
-        statements.comments["default.shop_order_state_flat"] =
+        statements.comments["default.shop__order__state_flat"] =
             "${ClickHouseSinkSchema.FORMAT_COMMENT} ${FlatLineage(listOf(old.schema.flatFingerprint)).comment}"
         val error = runCatching { new.write(listOf(recordOf())) }.exceptionOrNull()
-        error!!.message.assert().contains("shop_order_state_flat has no weight Float64")
+        error!!.message.assert().contains("shop__order__state_flat has no weight Float64")
         statements.executed.assert().isEmpty()
     }
 
@@ -186,31 +186,6 @@ class ClickHouseSinkVersionsTest {
     )
 
     @Test
-    fun `aggregates whose tables would be the same should fail the sinks with both named`() {
-        val dashed = runCatching {
-            ClickHouseSinks(
-                statements,
-                manifestOf(AggregateType("shop", "order-item"), AggregateType("shop", "Order_Item")),
-            )
-        }.exceptionOrNull()
-        dashed.assert().isInstanceOf(IllegalStateException::class.java)
-        dashed!!.message.assert()
-            .contains("shop_order_item_state of shop.order-item and shop.Order_Item")
-            .contains("rename one of the aggregates")
-        // One aggregate's table is another's.
-        val nested = runCatching {
-            ClickHouseSinks(
-                statements,
-                manifestOf(AggregateType("shop", "order"), AggregateType("shop", "order_state"))
-            )
-        }.exceptionOrNull()
-        nested!!.message.assert().contains("shop_order_state_events of shop.order and shop.order_state")
-        // Context and aggregate split otherwise.
-        ClickHouseSinkSchema.collisionsOf(listOf(AggregateType("a_b", "c"), AggregateType("a", "b_c"))).keys
-            .assert().contains("a_b_c_state")
-    }
-
-    @Test
     fun `aggregates of distinct tables should keep their names`() {
         val sinks = ClickHouseSinks(
             statements,
@@ -218,16 +193,16 @@ class ClickHouseSinkVersionsTest {
         )
         sinks.schemaOf(
             AggregateType("Billing-EU", "invoice")
-        ).target.assert().isEqualTo("billing_eu_invoice_state_events")
-        sinks.schemaOf(ORDER).target.assert().isEqualTo("shop_order_state_events")
+        ).target.assert().isEqualTo("billing_eu__invoice__state_events")
+        sinks.schemaOf(ORDER).target.assert().isEqualTo("shop__order__state_events")
         ClickHouseSinkSchema.collisionsOf(listOf(ORDER, ORDER)).assert().isEmpty()
         ClickHouseSinkSchema.namesOf(ORDER).assert().containsExactly(
-            "shop_order_state_events",
-            "shop_order_state",
-            "shop_order_events",
-            "shop_order_state_flat",
-            "shop_order_state_mv",
-            "shop_order_events_mv",
+            "shop__order__state_events",
+            "shop__order__state",
+            "shop__order__events",
+            "shop__order__state_flat",
+            "shop__order__state_mv",
+            "shop__order__events_mv",
         )
     }
 }
