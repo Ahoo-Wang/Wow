@@ -34,6 +34,14 @@ export interface TopologyWords {
   importedBadge: string;
   clearFocus: string;
   zoomReset: string;
+  zoomFit: string;
+  enterFullscreen: string;
+  exitFullscreen: string;
+  switchContext: string;
+  filterContexts: string;
+  moreItems: string;
+  showLess: string;
+  showAll: string;
   bannerL1: string;
   bannerL2: string;
   expandInside: string;
@@ -123,6 +131,10 @@ export interface TopologyWords {
   no: string;
   collapseAgg: string;
   expandAgg: string;
+  collapseProc: string;
+  expandProc: string;
+  collapseAll: string;
+  expandAll: string;
   legendSync: string;
   legendAsync: string;
   legendEvent: string;
@@ -151,6 +163,14 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     importedBadge: "Local preview",
     clearFocus: "Clear focus",
     zoomReset: "Reset",
+    zoomFit: "Fit",
+    enterFullscreen: "Fullscreen",
+    exitFullscreen: "Exit fullscreen",
+    switchContext: "Switch context",
+    filterContexts: "Filter contexts...",
+    moreItems: "more",
+    showLess: "Show less",
+    showAll: "Show all",
     bannerL1:
       "L1 Context Map: shows what each context owns and how contexts collaborate. Click a card or edge to inspect; click 'Inspect Inside' for L2.",
     bannerL2:
@@ -244,6 +264,10 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     no: "No",
     collapseAgg: "Collapse aggregate",
     expandAgg: "Expand aggregate",
+    collapseProc: "Collapse processor",
+    expandProc: "Expand processor",
+    collapseAll: "Collapse all",
+    expandAll: "Expand all",
     legendSync: "Sync Call (HTTP)",
     legendAsync: "Async Command (Kafka)",
     legendEvent: "Event Stream",
@@ -270,6 +294,14 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     importedBadge: "本地预览",
     clearFocus: "清除高亮",
     zoomReset: "重置",
+    zoomFit: "适配",
+    enterFullscreen: "全屏",
+    exitFullscreen: "退出全屏",
+    switchContext: "切换上下文",
+    filterContexts: "筛选上下文...",
+    moreItems: "更多",
+    showLess: "收起",
+    showAll: "展开全部",
     bannerL1:
       "L1 上下文协作地图：一眼看清各上下文有什么、上下文间如何协作。点击连线或卡片查看契约，点击「展开内部」钻入 L2。",
     bannerL2:
@@ -363,6 +395,10 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     no: "否",
     collapseAgg: "折叠聚合根",
     expandAgg: "展开聚合根",
+    collapseProc: "折叠处理器",
+    expandProc: "展开处理器",
+    collapseAll: "全部折叠",
+    expandAll: "全部展开",
     legendSync: "同步调用 calls (HTTP)",
     legendAsync: "异步命令 derives (Kafka)",
     legendEvent: "事件流 published / log",

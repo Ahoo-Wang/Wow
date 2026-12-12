@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   computeL2CausalHighlight,
   hasL2Node,
@@ -29,10 +29,15 @@ interface Props {
   zoom: number;
   selection: TopologySelection | null;
   collapsedAggs: ReadonlySet<string>;
+  collapsedProcs?: ReadonlySet<string>;
   words: TopologyWords;
   onSelect: (sel: TopologySelection | null) => void;
   onToggleCollapseAgg: (key: string) => void;
+  onToggleCollapseProc?: (key: string) => void;
+  onToggleAllAggs?: (collapse: boolean) => void;
+  onToggleAllProcs?: (collapse: boolean) => void;
   onJumpPeer: (contextName: string) => void;
+  onLayoutChange?: (size: { w: number; h: number }) => void;
 }
 
 interface NodeRect {
@@ -44,15 +49,21 @@ interface NodeRect {
   cy: number;
 }
 
-interface DrawnEdge {
+interface EdgeGeometry {
   id: string;
   d: string;
   color: string;
-  width: number;
+  baseWidth: number;
+  activeWidth: number;
   dash: string;
   marker: string;
-  dimmed: boolean;
-  active: boolean;
+  produces: boolean;
+}
+
+function laneCoord(min: number, max: number, index: number, slots: number): number {
+  if (max <= min) return (min + max) / 2;
+  const slot = index % slots;
+  return min + ((slot + 0.5) / slots) * (max - min);
 }
 
 function protocolBadge(item: L2BoundaryItem, words: TopologyWords) {
@@ -100,23 +111,34 @@ function protocolBadge(item: L2BoundaryItem, words: TopologyWords) {
   );
 }
 
-export function TopologyL2Canvas({
+export const TopologyL2Canvas = memo(function TopologyL2Canvas({
   model,
   records,
   zoom,
   selection,
   collapsedAggs,
+  collapsedProcs,
   words,
   onSelect,
   onToggleCollapseAgg,
+  onToggleCollapseProc,
+  onToggleAllAggs,
+  onToggleAllProcs,
   onJumpPeer,
+  onLayoutChange,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const inboundColRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const aggColRef = useRef<HTMLDivElement>(null);
   const procColRef = useRef<HTMLDivElement>(null);
+  const outboundColRef = useRef<HTMLDivElement>(null);
+  const zoomRef = useRef(zoom);
+  useLayoutEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
   const [svgSize, setSvgSize] = useState({ w: 1200, h: 640 });
-  const [drawnEdges, setDrawnEdges] = useState<DrawnEdge[]>([]);
+  const [edgeGeometries, setEdgeGeometries] = useState<EdgeGeometry[]>([]);
 
   const rawSelectedNodeId =
     selection && "l2NodeId" in selection ? selection.l2NodeId : null;
@@ -142,7 +164,7 @@ export function TopologyL2Canvas({
 
     const compute = () => {
       const cRect = container.getBoundingClientRect();
-      const scale = zoom || 1;
+      const scale = zoomRef.current || 1;
       const toRel = (el: HTMLElement | null): NodeRect | null => {
         if (!el) return null;
         const r = el.getBoundingClientRect();
@@ -156,9 +178,11 @@ export function TopologyL2Canvas({
         };
       };
 
+      const inboundColBox = toRel(inboundColRef.current);
       const frameBox = toRel(frameRef.current);
       const aggColBox = toRel(aggColRef.current);
       const procColBox = toRel(procColRef.current);
+      const outboundColBox = toRel(outboundColRef.current);
 
       const rectMap = new Map<string, NodeRect>();
       container.querySelectorAll<HTMLElement>("[data-l2-node]").forEach((el) => {
@@ -167,6 +191,13 @@ export function TopologyL2Canvas({
         if (id && rect) rectMap.set(id, rect);
       });
 
+      const handlerToProc = new Map<string, string>();
+      for (const p of model.procs) {
+        for (const h of p.handlers) {
+          handlerToProc.set(`hdl:${h.name}`, `proc:${p.name}`);
+        }
+      }
+
       const resolveRect = (nodeId: string): NodeRect | null => {
         const direct = rectMap.get(nodeId);
         if (direct) return direct;
@@ -174,43 +205,55 @@ export function TopologyL2Canvas({
           const aggName = nodeId.slice(4).split(".")[0];
           return rectMap.get(`agg:${aggName}`) ?? null;
         }
+        if (nodeId.startsWith("hdl:")) {
+          const procId = handlerToProc.get(nodeId);
+          return procId ? (rectMap.get(procId) ?? null) : null;
+        }
         return null;
       };
 
       const frameTop = frameBox ? frameBox.top : 96;
       const frameBottom = frameBox ? frameBox.bottom : 500;
-      const leftGutter = frameBox ? frameBox.left - 18 : 260;
-      const midGutter =
-        aggColBox && procColBox ? (aggColBox.right + procColBox.left) / 2 : 760;
-      const rightGutter = frameBox ? frameBox.right + 18 : 1120;
+      const inGutterMin = inboundColBox ? inboundColBox.right + 10 : 256;
+      const inGutterMax = frameBox ? frameBox.left - 10 : 300;
+      const innerLeftMin = frameBox ? frameBox.left + 8 : 318;
+      const innerLeftMax = aggColBox ? aggColBox.left - 8 : 344;
+      const midGutterMin = aggColBox ? aggColBox.right + 12 : 840;
+      const midGutterMax = procColBox ? procColBox.left - 12 : 900;
+      const outGutterMin = frameBox ? frameBox.right + 10 : 1210;
+      const outGutterMax = outboundColBox ? outboundColBox.left - 10 : 1254;
+      const innerTopMin = aggColBox ? aggColBox.top - 16 : frameTop + 72;
+      const innerTopMax = aggColBox ? aggColBox.top - 4 : frameTop + 84;
 
-      let topLoopIdx = 0;
-      let bottomLoopIdx = 0;
-      const next: DrawnEdge[] = [];
+      let innerLoopIdx = 0;
+      let topBusIdx = 0;
+      let bottomBusIdx = 0;
+      const next: EdgeGeometry[] = [];
 
       for (const e of model.edges) {
         const a = resolveRect(e.from);
         const b = resolveRect(e.to);
         if (!a || !b || a === b) continue;
 
-        const active = highlight ? highlight.edgeSet.has(e.id) : false;
-        const dimmed = Boolean(highlight && !active);
-
         let color = "var(--chart-1)";
-        let width = active ? 2.5 : 1.5;
+        let baseWidth = 1.5;
+        let activeWidth = 2.5;
         let dash = "";
         let marker = "url(#l2-arr-cmd)";
 
         if (e.kind === "produces") {
           color = "var(--chart-3)";
-          width = active ? 2.4 : 1.5;
+          baseWidth = 1.5;
+          activeWidth = 2.4;
           marker = "url(#l2-arr-evt)";
         } else if (e.kind === "event") {
           color = "var(--chart-4)";
           marker = "url(#l2-arr-evt)";
+          if (e.wildcard) dash = "6 4";
         } else if (e.kind === "call") {
           color = "var(--chart-5)";
-          width = active ? 3.0 : 2.2;
+          baseWidth = 2.2;
+          activeWidth = 3.0;
           marker = "url(#l2-arr-call)";
         } else if (e.kind === "receipt") {
           color =
@@ -233,48 +276,62 @@ export function TopologyL2Canvas({
         }
 
         let d: string;
-        const r = 10;
+        const r = 8;
 
         if (e.kind === "transform") {
           const x = a.left;
           const xOut = x - 18;
           d = `M ${x} ${a.cy} C ${xOut} ${a.cy}, ${xOut} ${b.cy}, ${x} ${b.cy}`;
         } else if (e.loop === "top") {
-          const yBus = Math.max(12, frameTop - 16 - topLoopIdx * 13);
-          const xExit = rightGutter + topLoopIdx * 7;
-          const xEnter = leftGutter - topLoopIdx * 7;
-          topLoopIdx++;
-          d = `M ${a.right} ${a.cy} L ${xExit - r} ${a.cy} Q ${xExit} ${a.cy} ${xExit} ${a.cy - r} L ${xExit} ${yBus + r} Q ${xExit} ${yBus} ${xExit - r} ${yBus} L ${xEnter + r} ${yBus} Q ${xEnter} ${yBus} ${xEnter} ${yBus + r} L ${xEnter} ${b.cy - r} Q ${xEnter} ${b.cy} ${xEnter + r} ${b.cy} L ${b.left} ${b.cy}`;
+          // Route intra-context Processor -> Command strictly inside the Bounded Context frame gutters.
+          const xMid = laneCoord(midGutterMin, midGutterMax, innerLoopIdx, 5);
+          const yInner = laneCoord(innerTopMin, innerTopMax, innerLoopIdx, 4);
+          const xInnerLeft = laneCoord(innerLeftMin, innerLeftMax, innerLoopIdx, 5);
+          innerLoopIdx++;
+          d = `M ${a.left} ${a.cy} L ${xMid + r} ${a.cy} Q ${xMid} ${a.cy} ${xMid} ${a.cy - r} L ${xMid} ${yInner + r} Q ${xMid} ${yInner} ${xMid - r} ${yInner} L ${xInnerLeft + r} ${yInner} Q ${xInnerLeft} ${yInner} ${xInnerLeft} ${yInner + r} L ${xInnerLeft} ${b.cy - r} Q ${xInnerLeft} ${b.cy} ${xInnerLeft + r} ${b.cy} L ${b.left} ${b.cy}`;
         } else if (e.loop === "bottom") {
-          const yBus = frameBottom + 18 + bottomLoopIdx * 14;
-          const xEnter = leftGutter - 6 - bottomLoopIdx * 7;
-          bottomLoopIdx++;
-          d = `M ${a.cx} ${a.bottom} L ${a.cx} ${yBus - r} Q ${a.cx} ${yBus} ${a.cx - r} ${yBus} L ${xEnter + r} ${yBus} Q ${xEnter} ${yBus} ${xEnter} ${yBus - r} L ${xEnter} ${b.cy + r} Q ${xEnter} ${b.cy} ${xEnter + r} ${b.cy} L ${b.left} ${b.cy}`;
+          const xInnerLeft = laneCoord(innerLeftMin, innerLeftMax, bottomBusIdx, 5);
+          const yBus = frameBottom + 14 + (bottomBusIdx % 5) * 9;
+          bottomBusIdx++;
+          d = `M ${a.cx} ${a.bottom} L ${a.cx} ${yBus - r} Q ${a.cx} ${yBus} ${a.cx - r} ${yBus} L ${xInnerLeft + r} ${yBus} Q ${xInnerLeft} ${yBus} ${xInnerLeft} ${yBus - r} L ${xInnerLeft} ${b.cy + r} Q ${xInnerLeft} ${b.cy} ${xInnerLeft + r} ${b.cy} L ${b.left} ${b.cy}`;
         } else if (e.from.startsWith("in-evt:") || e.from.startsWith("in-rcpt:")) {
-          const yBus = Math.max(12, frameTop - 16 - topLoopIdx * 13);
-          const xStart = leftGutter - 4 - topLoopIdx * 6;
-          const xDrop = midGutter - 8 + topLoopIdx * 6;
-          topLoopIdx++;
+          const yBus = Math.max(12, frameTop - 14 - (topBusIdx % 6) * 9);
+          const xStart = laneCoord(inGutterMin, inGutterMax, topBusIdx, 5);
+          const xDrop = laneCoord(midGutterMin, midGutterMax, topBusIdx, 5);
+          topBusIdx++;
           d = `M ${a.right} ${a.cy} L ${xStart - r} ${a.cy} Q ${xStart} ${a.cy} ${xStart} ${a.cy - r} L ${xStart} ${yBus + r} Q ${xStart} ${yBus} ${xStart + r} ${yBus} L ${xDrop - r} ${yBus} Q ${xDrop} ${yBus} ${xDrop} ${yBus + r} L ${xDrop} ${b.cy - r} Q ${xDrop} ${b.cy} ${xDrop + r} ${b.cy} L ${b.left} ${b.cy}`;
         } else if (
           (e.from.startsWith("evt:") || e.from.startsWith("agg:")) &&
           e.to.startsWith("out-evt:")
         ) {
-          const yBus = frameBottom + 18 + bottomLoopIdx * 14;
-          const xDown = midGutter + 6 + bottomLoopIdx * 6;
-          const xRise = rightGutter + bottomLoopIdx * 6;
-          bottomLoopIdx++;
-          d = `M ${a.right} ${a.cy} L ${xDown - r} ${a.cy} Q ${xDown} ${a.cy} ${xDown} ${a.cy + r} L ${xDown} ${yBus - r} Q ${xDown} ${yBus} ${xDown + r} ${yBus} L ${xRise - r} ${yBus} Q ${xRise} ${yBus} ${xRise} ${yBus - r} L ${xRise} ${b.cy + r} Q ${xRise} ${b.cy} ${xRise + r} ${b.cy} L ${b.left} ${b.cy}`;
+          const yBus = frameBottom + 14 + (bottomBusIdx % 6) * 9;
+          const xDown = laneCoord(midGutterMin, midGutterMax, bottomBusIdx, 5);
+          const xRise = laneCoord(outGutterMin, outGutterMax, bottomBusIdx, 5);
+          const yStart = e.from.startsWith("agg:") ? Math.min(a.bottom - 12, a.top + 22) : a.cy;
+          bottomBusIdx++;
+          d = `M ${a.right} ${yStart} L ${xDown - r} ${yStart} Q ${xDown} ${yStart} ${xDown} ${yStart + r} L ${xDown} ${yBus - r} Q ${xDown} ${yBus} ${xDown + r} ${yBus} L ${xRise - r} ${yBus} Q ${xRise} ${yBus} ${xRise} ${yBus - r} L ${xRise} ${b.cy + r} Q ${xRise} ${b.cy} ${xRise + r} ${b.cy} L ${b.left} ${b.cy}`;
         } else {
           const x1 = a.right;
-          const y1 = a.cy;
+          const y1 =
+            e.wildcard && e.from.startsWith("agg:")
+              ? Math.min(a.bottom - 12, a.top + 22)
+              : a.cy;
           const x2 = b.left;
           const y2 = b.cy;
           const dx = Math.max(20, Math.abs(x2 - x1) * 0.46);
           d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
         }
 
-        next.push({ id: e.id, d, color, width, dash, marker, dimmed, active });
+        next.push({
+          id: e.id,
+          d,
+          color,
+          baseWidth,
+          activeWidth,
+          dash,
+          marker,
+          produces: e.kind === "produces",
+        });
       }
 
       const nextW = Math.max(container.scrollWidth, container.offsetWidth) || 1200;
@@ -282,17 +339,31 @@ export function TopologyL2Canvas({
       setSvgSize((prev) =>
         prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH },
       );
-      setDrawnEdges(next);
+      setEdgeGeometries(next);
+      onLayoutChange?.({ w: nextW, h: nextH });
     };
 
     compute();
 
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => compute());
+    let rafId: number | null = null;
+    const scheduleCompute = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        compute();
+      });
+    };
+    const observer = new ResizeObserver(scheduleCompute);
     observer.observe(container);
     if (frameRef.current) observer.observe(frameRef.current);
-    return () => observer.disconnect();
-  }, [model, highlight, collapsedAggs, zoom]);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [model, collapsedAggs, collapsedProcs, onLayoutChange]);
+
+  const dense = edgeGeometries.length > 24;
 
   const knownContexts = useMemo(
     () => new Set(records.filter((r) => !r.placeholder).map((r) => r.name)),
@@ -310,13 +381,13 @@ export function TopologyL2Canvas({
       <div
         ref={containerRef}
         style={{ transform: `scale(${zoom})`, transformOrigin: "0 0" }}
-        className="relative inline-block w-max px-2 pt-24 pb-20"
+        className="relative inline-block w-max px-2 pt-12 pb-8"
         data-testid="topology-l2-canvas"
       >
       <svg
         width={svgSize.w}
         height={svgSize.h}
-        className="pointer-events-none absolute inset-0 z-20 overflow-visible"
+        className="pointer-events-none absolute inset-0 z-10 overflow-visible"
       >
         <defs>
           <marker
@@ -387,23 +458,31 @@ export function TopologyL2Canvas({
           </marker>
         </defs>
         <g>
-          {drawnEdges.map((edge) => {
-            const flowState = `${edge.active ? "topo-edge-flow-active" : ""} ${edge.dimmed ? "topo-edge-flow-paused" : ""}`;
+          {edgeGeometries.map((edge) => {
+            const active = highlight ? highlight.edgeSet.has(edge.id) : false;
+            const dimmed = Boolean(highlight && !active);
+            const width = active ? edge.activeWidth : edge.baseWidth;
+            const animateFlow = (!dense || active) && !dimmed;
+            const flowState = `${active ? "topo-edge-flow-active" : ""} ${dimmed ? "topo-edge-flow-paused" : ""}`;
+            const groupCls = dimmed
+              ? "topo-dimmed-edge"
+              : dense && !highlight && !edge.produces
+                ? "topo-edge-dense"
+                : undefined;
             return (
-              <g
-                key={edge.id}
-                className={edge.dimmed ? "topo-dimmed" : undefined}
-              >
+              <g key={edge.id} className={groupCls}>
                 {edge.dash ? (
                   <path
                     d={edge.d}
                     fill="none"
                     stroke={edge.color}
-                    strokeWidth={edge.width}
+                    strokeWidth={width}
                     strokeDasharray={edge.dash}
                     strokeLinecap="round"
                     markerEnd={edge.marker}
-                    className={`topo-edge-dash-flow ${flowState}`}
+                    className={
+                      animateFlow ? `topo-edge-dash-flow ${flowState}` : undefined
+                    }
                   />
                 ) : (
                   <>
@@ -411,18 +490,20 @@ export function TopologyL2Canvas({
                       d={edge.d}
                       fill="none"
                       stroke={edge.color}
-                      strokeWidth={edge.width}
+                      strokeWidth={width}
                       markerEnd={edge.marker}
-                      className={`topo-edge-base ${edge.active ? "topo-edge-base-active" : ""}`}
+                      className={`topo-edge-base ${active ? "topo-edge-base-active" : ""}`}
                     />
-                    <path
-                      d={edge.d}
-                      fill="none"
-                      stroke={edge.color}
-                      strokeWidth={edge.active ? edge.width + 0.6 : edge.width + 0.3}
-                      strokeLinecap="round"
-                      className={`topo-edge-flow ${flowState}`}
-                    />
+                    {animateFlow ? (
+                      <path
+                        d={edge.d}
+                        fill="none"
+                        stroke={edge.color}
+                        strokeWidth={active ? width + 0.6 : width + 0.3}
+                        strokeLinecap="round"
+                        className={`topo-edge-flow ${flowState}`}
+                      />
+                    ) : null}
                   </>
                 )}
               </g>
@@ -431,9 +512,9 @@ export function TopologyL2Canvas({
         </g>
       </svg>
 
-      <div className="relative z-10 flex items-start gap-14">
+      <div className="relative flex items-start gap-16">
         {/* LEFT OUTSIDE: INBOUND GROUPED BY PEER CONTEXT */}
-        <div className="w-56 shrink-0 space-y-2.5 pt-10">
+        <div ref={inboundColRef} className="relative z-20 w-64 shrink-0 space-y-2.5 pt-10">
           <div>
             <div className="text-xs font-semibold text-foreground">
               {words.inboundTitle}
@@ -494,12 +575,18 @@ export function TopologyL2Canvas({
                         className={`cursor-pointer rounded-md border border-border bg-card/90 px-2.5 py-1.5 transition-all hover:border-primary ${clsFor(item.id)}`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
-                          <span className="truncate font-mono text-xs font-semibold">
+                          <span
+                            title={item.primaryText}
+                            className="truncate font-mono text-xs font-semibold"
+                          >
                             {item.primaryText}
                           </span>
                           {protocolBadge(item, words)}
                         </div>
-                        <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                        <div
+                          title={item.secondaryText}
+                          className="mt-0.5 truncate font-mono text-xs text-muted-foreground"
+                        >
                           {item.secondaryText}
                         </div>
                       </div>
@@ -518,9 +605,9 @@ export function TopologyL2Canvas({
         {/* CENTER: BOUNDED CONTEXT FRAME */}
         <div
           ref={frameRef}
-          className="rounded-2xl border-2 border-border bg-card/80 p-5 shadow-sm backdrop-blur-sm"
+          className="rounded-2xl border-2 border-border bg-card/80 p-4 shadow-sm"
         >
-          <div className="mb-4 flex items-center justify-between gap-4 border-b border-border pb-4">
+          <div className="relative z-20 mb-3 flex items-center justify-between gap-4 border-b border-border pb-3">
             <div>
               <div className="flex items-center gap-2">
                 <span className="rounded-md bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground">
@@ -550,14 +637,35 @@ export function TopologyL2Canvas({
           </div>
 
           {/* 2-COLUMN COMPACT FLOW: Aggregates (Commands -> Events inside) | Processors */}
-          <div className="flex items-start gap-16">
+          <div className="flex items-start gap-20 pt-4 pl-7">
             {/* Col 1: Composite Aggregates */}
-            <div ref={aggColRef} className="shrink-0 space-y-4">
-              <div className="text-xs font-semibold text-[var(--chart-3)]">
-                {words.colAggregates}{" "}
-                <span className="font-normal text-muted-foreground">
-                  ({words.colCommands} → {words.colEvents})
+            <div ref={aggColRef} className="shrink-0 space-y-2.5">
+              <div className="relative z-20 flex items-center justify-between gap-3 text-xs font-semibold text-[var(--chart-3)]">
+                <span>
+                  {words.colAggregates}{" "}
+                  <span className="font-normal text-muted-foreground">
+                    ({words.colCommands} → {words.colEvents})
+                  </span>
                 </span>
+                {onToggleAllAggs && model.aggregates.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const allCollapsed = model.aggregates.every((a) =>
+                        collapsedAggs.has(`${model.ctx.name}.${a.agg.name}`),
+                      );
+                      onToggleAllAggs(!allCollapsed);
+                    }}
+                    className="rounded border border-border bg-card px-2 py-0.5 font-normal text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    {model.aggregates.every((a) =>
+                      collapsedAggs.has(`${model.ctx.name}.${a.agg.name}`),
+                    )
+                      ? words.expandAll
+                      : words.collapseAll}
+                  </button>
+                ) : null}
               </div>
               {model.aggregates.map((a) => {
                 const collapseKey = `${model.ctx.name}.${a.agg.name}`;
@@ -586,7 +694,7 @@ export function TopologyL2Canvas({
                     className={`topo-tint-aggregate cursor-pointer rounded-xl border-2 shadow-sm transition-all hover:border-primary ${clsFor(a.id)}`}
                   >
                     <div
-                      className={`flex items-center justify-between gap-3 px-3.5 py-2.5 ${
+                      className={`relative z-20 flex items-center justify-between gap-3 px-3.5 py-2.5 ${
                         isCollapsed ? "" : "border-b border-border"
                       }`}
                     >
@@ -639,9 +747,9 @@ export function TopologyL2Canvas({
                     </div>
 
                     {!isCollapsed ? (
-                      <div className="rounded-b-[10px] bg-card/55 p-3.5">
-                        <div className="flex items-start gap-14">
-                          <div className="w-52 shrink-0 space-y-2">
+                      <div className="rounded-b-[10px] bg-card/55 p-2.5">
+                        <div className="flex items-start gap-12">
+                          <div className="relative z-20 w-60 shrink-0 space-y-1.5">
                             <div className="flex items-center justify-between text-xs font-semibold text-[var(--chart-1)]">
                               <span>{words.colCommands}</span>
                               <span className="font-mono text-muted-foreground">
@@ -662,14 +770,17 @@ export function TopologyL2Canvas({
                                     data: c,
                                   });
                                 }}
-                                className={`cursor-pointer rounded-lg border px-2.5 py-2 transition-all hover:border-primary ${
+                                className={`cursor-pointer rounded-lg border px-2.5 py-1.5 transition-all hover:border-primary ${
                                   c.cmd.mounted
                                     ? "topo-tint-reactor border-dashed"
                                     : "topo-tint-command"
                                 } ${clsFor(c.id)}`}
                               >
                                 <div className="flex items-center justify-between gap-1.5">
-                                  <span className="truncate font-mono text-xs font-semibold">
+                                  <span
+                                    title={c.cmd.name}
+                                    className="truncate font-mono text-xs font-semibold"
+                                  >
                                     {c.cmd.name}
                                   </span>
                                   <div className="flex shrink-0 items-center gap-1">
@@ -710,7 +821,7 @@ export function TopologyL2Canvas({
                             ))}
                           </div>
 
-                          <div className="w-52 shrink-0 space-y-2">
+                          <div className="relative z-20 w-60 shrink-0 space-y-1.5">
                             <div className="flex items-center justify-between text-xs font-semibold text-[var(--chart-4)]">
                               <span>{words.colEvents}</span>
                               <span className="font-mono text-muted-foreground">
@@ -731,10 +842,13 @@ export function TopologyL2Canvas({
                                     data: ev,
                                   });
                                 }}
-                                className={`topo-tint-event cursor-pointer rounded-lg border px-2.5 py-2 transition-all hover:border-primary ${clsFor(ev.id)}`}
+                                className={`topo-tint-event cursor-pointer rounded-lg border px-2.5 py-1.5 transition-all hover:border-primary ${clsFor(ev.id)}`}
                               >
                                 <div className="flex items-center justify-between gap-1.5">
-                                  <span className="truncate font-mono text-xs font-semibold">
+                                  <span
+                                    title={ev.evt.name}
+                                    className="truncate font-mono text-xs font-semibold"
+                                  >
                                     {ev.evt.name}
                                   </span>
                                   <div className="flex shrink-0 items-center gap-1">
@@ -763,13 +877,34 @@ export function TopologyL2Canvas({
             </div>
 
             {/* Col 2: Processors (SAGA / Projection / Reactor) */}
-            <div ref={procColRef} className="w-64 shrink-0 space-y-3">
-              <div className="text-xs font-semibold text-[var(--chart-5)]">
-                {words.colProcessors}
+            <div ref={procColRef} className="relative z-20 w-72 shrink-0 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--chart-5)]">
+                <span>{words.colProcessors}</span>
+                {onToggleAllProcs && model.procs.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const allCollapsed = model.procs.every((p) =>
+                        collapsedProcs?.has(`${model.ctx.name}.${p.name}`),
+                      );
+                      onToggleAllProcs(!allCollapsed);
+                    }}
+                    className="shrink-0 rounded border border-border bg-card px-2 py-0.5 font-normal text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    {model.procs.every((p) =>
+                      collapsedProcs?.has(`${model.ctx.name}.${p.name}`),
+                    )
+                      ? words.expandAll
+                      : words.collapseAll}
+                  </button>
+                ) : null}
               </div>
               {model.procs.length > 0 ? (
                 model.procs.map((p) => {
                   const procId = `proc:${p.name}`;
+                  const procKey = `${model.ctx.name}.${p.name}`;
+                  const procCollapsed = Boolean(collapsedProcs?.has(procKey));
                   const tint =
                     p.kind === "saga"
                       ? "topo-tint-saga"
@@ -797,10 +932,17 @@ export function TopologyL2Canvas({
                           data: p,
                         });
                       }}
-                      className={`cursor-pointer rounded-xl border p-3 transition-all hover:border-primary ${tint} ${clsFor(procId)}`}
+                      className={`cursor-pointer rounded-xl border p-2.5 transition-all hover:border-primary ${tint} ${clsFor(procId)}`}
                     >
-                      <div className="mb-2 flex items-center justify-between gap-2">
-                        <span className="truncate font-mono text-xs font-bold">
+                      <div
+                        className={`flex items-center justify-between gap-1.5 ${
+                          procCollapsed ? "" : "mb-1.5"
+                        }`}
+                      >
+                        <span
+                          title={p.name}
+                          className="min-w-0 flex-1 truncate font-mono text-xs font-bold"
+                        >
                           {p.name}
                         </span>
                         <span
@@ -808,8 +950,23 @@ export function TopologyL2Canvas({
                         >
                           {p.kind}
                         </span>
+                        {onToggleCollapseProc ? (
+                          <button
+                            type="button"
+                            aria-label={procCollapsed ? words.expandProc : words.collapseProc}
+                            title={procCollapsed ? words.expandProc : words.collapseProc}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleCollapseProc(procKey);
+                            }}
+                            className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-card font-mono text-xs hover:bg-accent"
+                          >
+                            {procCollapsed ? "▸" : "▾"}
+                          </button>
+                        ) : null}
                       </div>
-                      <div className="space-y-1.5">
+                      {!procCollapsed ? (
+                      <div className="space-y-1">
                         {p.handlers.map((h) => {
                           const hdlId = `hdl:${h.name}`;
                           const outCmds = [...h.derives, ...h.calls, ...h.schedules].map(
@@ -876,6 +1033,11 @@ export function TopologyL2Canvas({
                           );
                         })}
                       </div>
+                      ) : (
+                        <div className="mt-0.5 font-mono text-xs text-muted-foreground">
+                          {p.handlers.length} {words.handlersHeading}
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -889,7 +1051,7 @@ export function TopologyL2Canvas({
         </div>
 
         {/* RIGHT OUTSIDE: OUTBOUND GROUPED BY PEER CONTEXT */}
-        <div className="w-56 shrink-0 space-y-2.5 pt-10">
+        <div ref={outboundColRef} className="relative z-20 w-64 shrink-0 space-y-2.5 pt-10">
           <div>
             <div className="text-xs font-semibold text-foreground">
               {words.outboundTitle}
@@ -952,12 +1114,18 @@ export function TopologyL2Canvas({
                         className={`cursor-pointer rounded-md border border-border bg-card/90 px-2.5 py-1.5 transition-all hover:border-primary ${clsFor(item.id)}`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
-                          <span className="truncate font-mono text-xs font-semibold">
+                          <span
+                            title={item.primaryText}
+                            className="truncate font-mono text-xs font-semibold"
+                          >
                             {item.primaryText}
                           </span>
                           {protocolBadge(item, words)}
                         </div>
-                        <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                        <div
+                          title={item.secondaryText}
+                          className="mt-0.5 truncate font-mono text-xs text-muted-foreground"
+                        >
                           {item.secondaryText}
                         </div>
                       </div>
@@ -976,4 +1144,4 @@ export function TopologyL2Canvas({
       </div>
     </div>
   );
-}
+});
