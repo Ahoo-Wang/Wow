@@ -41,7 +41,8 @@ export function marksNumberAt(
 /**
  * The marks of a number at the dotted `path`, as {@link marksNumberAt}
  * finds it (internal): `true` where any marks read it as its text, else
- * {@link pastSafeIntegers}' where any read it so, else `undefined`. An
+ * the kinds of number any read past a double ({@link pastSafeIntegers},
+ * `pastDoubles`), else `undefined`. An
  * aggregation's key or stored value of the field is read with them.
  */
 export function numberMarkAt(

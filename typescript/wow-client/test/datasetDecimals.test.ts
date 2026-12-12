@@ -206,6 +206,53 @@ describe("a dataset's decimals, read as its descriptor declares them (#9023)", (
     ]);
   });
 
+  it('reads a decimal by its alias, inside an array, and in a field that may hold an integer or a decimal', async () => {
+    const { requests } = stubFetch(request =>
+      request.method === 'GET'
+        ? json(
+            JSON.stringify({
+              ...ORDERS,
+              fields: [
+                {
+                  ...ORDERS.fields[1],
+                  path: 'total',
+                  aliases: ['grandTotal'],
+                },
+                { ...ORDERS.fields[1], path: 'rates', kind: 'array' },
+                {
+                  ...ORDERS.fields[1],
+                  path: 'either',
+                  types: [QueryValueTypes.INTEGER, QueryValueTypes.DECIMAL],
+                },
+              ],
+            }),
+          )
+        : (request.body as { kind: string }).kind === 'list'
+          ? json(
+              '{"list":[{"total":123456789012345678.9012,' +
+                '"rates":[123456789012345678.9012,0.1],' +
+                '"either":9007199254740994},' +
+                '{"either":123456789012345678.9012},{"either":0.5}],"limited":false}',
+            )
+          : json('{"count":1,"exact":true}'),
+    );
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    expect((await orders.list(matchAll)).list).toEqual([
+      {
+        total: '123456789012345678.9012',
+        rates: ['123456789012345678.9012', 0.1],
+        // A safe integer's reading: past 2^53 is its digits, though a double holds it.
+        either: '9007199254740994',
+      },
+      { either: '123456789012345678.9012' },
+      { either: 0.5 },
+    ]);
+    await orders.count({
+      filter: filter.eq('grandTotal', '123456789012345678.9012'),
+    });
+    expect(requests[2]!.text).toContain('"value":123456789012345678.9012');
+  });
+
   it('reads a cursor, a single row and a stream so', async () => {
     service(request => {
       const kind = (request.body as { kind: string }).kind;
