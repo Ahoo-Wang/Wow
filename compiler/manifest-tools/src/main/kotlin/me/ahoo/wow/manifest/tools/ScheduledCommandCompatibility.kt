@@ -61,44 +61,71 @@ internal class ScheduledCommands(baseline: Manifest, peers: List<Manifest>) {
 }
 
 /**
- * A command removed from the aggregate [scope]: always breaks clients, and when pending timers may hold its stored
- * body ([ScheduledCommands.isScheduled]) also leaves those timers unreadable, which no version allows (#8482).
+ * Whether timers may hold [command]'s body, the aggregate [scope]'s: the baseline schedules it
+ * ([ScheduledCommands.isScheduled]), or it has an entry ([StoredCommand]), which a command that left `schedules` keeps
+ * for the timers stored while it was scheduled (#8943). The one witness of #8482's checks.
+ */
+internal fun Changes.isStored(scope: String, command: CommandManifest): Boolean =
+    scheduled.isScheduled(scope, command) || "$scope.${command.name}" in storedCommands
+
+/** How a refusal names a command whose body timers store, and the timers that hold it under a name. */
+private class TimerWords(val command: String, val timers: String)
+
+/**
+ * The words of a refusal for [command], held under [name]: a command the baseline schedules has pending timers; one
+ * that left `schedules` has the timers stored while it was scheduled, which may still be pending (#8943).
+ */
+private fun Changes.timerWords(scope: String, command: CommandManifest, name: String): TimerWords =
+    if (scheduled.isScheduled(scope, command)) {
+        TimerWords("scheduled command", "pending timers holding ${storedName(scope, name)}")
+    } else {
+        TimerWords(
+            "formerly scheduled command",
+            "timers stored while it was scheduled, which may still be pending, holding ${storedName(scope, name)}",
+        )
+    }
+
+/**
+ * A command removed from the aggregate [scope]: always breaks clients, and when timers may hold its stored body
+ * ([isStored]) also leaves those timers unreadable, which no version allows (#8482, #8943).
  */
 internal fun Changes.removedCommand(path: String, scope: String, command: CommandManifest) {
     breaking(path, "command removed")
-    if (!scheduled.isScheduled(scope, command)) return
+    if (!isStored(scope, command)) return
+    val words = timerWords(scope, command, command.name)
     unreadable(
         path,
-        "scheduled command removed: pending timers holding ${storedName(scope, command.name)} can no longer decode " +
-            "their command when they fire. Keep the command, or if it was renamed keep its former name with " +
-            "@Alias(\"${command.name}\")",
+        "${words.command} removed: ${words.timers} can no longer decode their command when they fire. Keep the " +
+            "command, or if it was renamed keep its former name with @Alias(\"${command.name}\")",
     )
 }
 
 /**
- * Former names removed from a scheduled command: pending timers written under an earlier name fail to resolve the
- * command type when they fire (#8482).
+ * Former names removed from [baseline], a command whose body timers store ([isStored]): the timers written under an
+ * earlier name fail to resolve the command type when they fire (#8482).
  */
 internal fun Changes.compareScheduledCommandAliases(
     path: String,
     scope: String,
-    baseline: List<String>,
+    baseline: CommandManifest,
     current: List<String>,
     same: (String, String) -> Boolean,
 ) {
-    baseline.filter { old -> current.none { same(old, it) } }.forEach { alias ->
+    baseline.aliases.filter { old -> current.none { same(old, it) } }.forEach { alias ->
+        val words = timerWords(scope, baseline, alias)
         unreadable(
             path,
-            "scheduled command alias $alias removed: pending timers holding ${storedName(scope, alias)} can no " +
-                "longer decode their command when they fire. Keep it with @Alias(\"$alias\")",
+            "${words.command} alias $alias removed: ${words.timers} can no longer decode their command when they " +
+                "fire. Keep it with @Alias(\"$alias\")",
         )
     }
 }
 
 /**
- * A scheduled command's body schema compared as stored JSON ([SchemaDirection.STORED]): `ClusterCodec.storedCommand`
- * ignores unknown properties and has no revision or `@Upgrade`, so removing a field stays a client break alone while
- * any narrowing or new required field leaves pending timers unreadable (#8482).
+ * The body schema of a command whose body timers store ([isStored]) compared as stored JSON
+ * ([SchemaDirection.STORED]): `ClusterCodec.storedCommand` ignores unknown properties and has no revision or
+ * `@Upgrade`, so removing a field stays a client break alone while any narrowing or new required field leaves those
+ * timers unreadable (#8482, #8943).
  */
 internal fun Changes.compareScheduledCommandSchema(
     path: String,
@@ -111,9 +138,9 @@ internal fun Changes.compareScheduledCommandSchema(
         .forEach { change ->
             unreadable(
                 change.path,
-                "${change.description}: pending timers holding ${storedName(scope, baseline.name)} can no longer " +
-                    "decode their stored command body (scheduled commands have no revision or @Upgrade). Keep the " +
-                    "field optional or give it a default, or keep the former type",
+                "${change.description}: ${timerWords(scope, baseline, baseline.name).timers} can no longer decode " +
+                    "their stored command body (scheduled commands have no revision or @Upgrade). Keep the field " +
+                    "optional or give it a default, or keep the former type",
             )
         }
 }
