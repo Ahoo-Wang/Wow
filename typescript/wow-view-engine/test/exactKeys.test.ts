@@ -115,7 +115,7 @@ function datasetSource(aggregate = '{"rows":[]}') {
         body.includes('"kind":"aggregate"')
           ? aggregate
           : `{"total":3,"list":[{"id":${KEY},"quantity":12345},` +
-              `{"id":12345,"quantity":2},{"id":9007199254740992,"quantity":3}]}`,
+              `{"id":12345,"quantity":2},{"id":9007199254740995,"quantity":3}]}`,
       );
     }),
   );
@@ -208,14 +208,14 @@ describe("a dataset's integers, a safe one a number and one past 2^53 its digits
     expect(page.list.map(row => row.id)).toEqual([
       KEY,
       12345,
-      '9007199254740992',
+      '9007199254740995',
     ]);
     expect(bodies[0]).toContain('"sort":[{"field":"id","direction":"DESC"}]');
     // A safe integer grouped as any number is; one past 2^53, every digit.
     expect(page.list.map(row => text(row.id))).toEqual([
       '9007199254740993',
       '12,345',
-      '9007199254740992',
+      '9007199254740995',
     ]);
     const rows = page.list.map(
       (data, index) => ({ key: String(index), data }) as RecordRow,
@@ -243,7 +243,13 @@ describe("a dataset's integers, a safe one a number and one past 2^53 its digits
       ],
       rows,
     );
-    expect(summary.cells.map(cell => cell.value)).toEqual([KEY, 12345, 12350]);
+    // The most and the least as the rows hold them: two ids past 2^53 that
+    // no double tells apart would tie, so these two do not.
+    expect(summary.cells.map(cell => cell.value)).toEqual([
+      '9007199254740995',
+      12345,
+      12350,
+    ]);
   });
 
   it('goes back as the number it spells when a record is read by it', async () => {
