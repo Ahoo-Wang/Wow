@@ -11,9 +11,13 @@
  * limitations under the License.
  */
 
-import type { Fetcher } from '@ahoo-wang/fetcher';
+import type { Fetcher, FetchRequestInit } from '@ahoo-wang/fetcher';
 import { asc, cursorQuery, filter } from '@ahoo-wang/wow-client/dsl';
-import type { CommandOptions, WowClientOptions } from '@ahoo-wang/wow-client';
+import {
+  getWowClientOptions,
+  type CommandOptions,
+  type WowClientOptions,
+} from '@ahoo-wang/wow-client';
 import {
   isSystemInstanceId,
   ViewStoreError,
@@ -98,6 +102,11 @@ export interface WowViewStoreOptions extends WowClientOptions {
    * together.
    */
   readonly pageSize?: number;
+  /**
+   * Default HTTP timeout in milliseconds applied to view-store requests when a
+   * request does not already specify one. Must be a positive finite number.
+   */
+  readonly timeout?: number;
 }
 
 /** The views one page of `list` answers when the options say none. */
@@ -525,18 +534,57 @@ export class WowViewStore implements ViewStore {
 }
 
 /**
- * The options of the generated clients a store builds: the host's fetcher,
- * base path, default wait and space header, and none of the store's own
- * options.
+ * The options of the generated clients a store builds: the host's fetcher
+ * (wrapped with a default `timeout` when configured), base path, default wait
+ * and space header, and none of the store's own options.
  */
-export function clientOptions(options: WowClientOptions): WowClientOptions {
-  const { fetcher, basePath, defaultWaitMs, spaceHeader } = options;
+export function clientOptions(
+  options: WowClientOptions & { readonly timeout?: number },
+): WowClientOptions {
+  const { fetcher, basePath, defaultWaitMs, spaceHeader, timeout } = options;
+  if (timeout !== undefined) {
+    if (
+      typeof timeout !== 'number' ||
+      !Number.isFinite(timeout) ||
+      timeout <= 0
+    )
+      throw new RangeError(
+        `A view store's timeout is a positive finite number of milliseconds: ${timeout}.`,
+      );
+  }
+  const defaults = fetcher ? getWowClientOptions(fetcher) : undefined;
+  const resolvedBasePath = basePath ?? defaults?.basePath;
+  const resolvedDefaultWaitMs = defaultWaitMs ?? defaults?.defaultWaitMs;
+  const resolvedSpaceHeader = spaceHeader ?? defaults?.spaceHeader;
+  const resolvedFetcher =
+    fetcher && timeout !== undefined
+      ? withDefaultTimeout(fetcher, timeout)
+      : fetcher;
   return {
-    ...(fetcher === undefined ? {} : { fetcher }),
-    ...(basePath === undefined ? {} : { basePath }),
-    ...(defaultWaitMs === undefined ? {} : { defaultWaitMs }),
-    ...(spaceHeader === undefined ? {} : { spaceHeader }),
+    ...(resolvedFetcher === undefined ? {} : { fetcher: resolvedFetcher }),
+    ...(resolvedBasePath === undefined ? {} : { basePath: resolvedBasePath }),
+    ...(resolvedDefaultWaitMs === undefined
+      ? {}
+      : { defaultWaitMs: resolvedDefaultWaitMs }),
+    ...(resolvedSpaceHeader === undefined
+      ? {}
+      : { spaceHeader: resolvedSpaceHeader }),
   };
+}
+
+function withDefaultTimeout(fetcher: Fetcher, timeout: number): Fetcher {
+  const wrapped = Object.create(fetcher) as Fetcher;
+  wrapped.fetch = (
+    url: string,
+    request?: FetchRequestInit,
+    options?: Parameters<Fetcher['fetch']>[2],
+  ) =>
+    fetcher.fetch(
+      url,
+      request?.timeout === undefined ? { ...request, timeout } : request,
+      options,
+    );
+  return wrapped;
 }
 
 /** A snapshot record as the store reads it. */

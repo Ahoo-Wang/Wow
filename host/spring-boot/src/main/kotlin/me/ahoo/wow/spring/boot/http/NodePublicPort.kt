@@ -32,6 +32,7 @@ import me.ahoo.wow.http.problem.ReadTimeouts
 import me.ahoo.wow.http.problem.ServerRefusals
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.route.ServiceRoutes
+import me.ahoo.wow.http.wowFallbackRoutes
 import me.ahoo.wow.http.wowRoutes
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.manifest.Manifest
@@ -63,10 +64,15 @@ import org.springframework.boot.reactor.netty.NettyServerCustomizer
 import org.springframework.boot.web.server.autoconfigure.ServerProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.Ordered
 import org.springframework.core.env.Environment
+import org.springframework.http.codec.ServerCodecConfigurer
 import org.springframework.util.unit.DataSize
+import org.springframework.web.reactive.HandlerMapping
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
+import org.springframework.web.reactive.function.server.support.RouterFunctionMapping
+import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
 import reactor.netty.http.HttpDecoderSpec
 import java.net.InetAddress
@@ -171,6 +177,7 @@ internal class NodePublicPort {
                 manifestEndpoint = properties.http.manifest.enabled,
                 openApiEndpoint = properties.http.openapi.enabled,
                 clientFacts = properties.http.clientFacts.enabled,
+                opsEndpoints = properties.http.ops.enabled,
             )
         }
     }
@@ -275,7 +282,30 @@ internal class NodePublicPort {
             ),
             mappers.orderedStream().toList(),
             security.schemes,
+            includeFallback = false,
         )
+    }
+
+    /**
+     * The context 404 fallback routes ([wowFallbackRoutes]), registered as a [HandlerMapping] ordered after Spring
+     * WebFlux's `RequestMappingHandlerMapping` (`0`) and before static resource handling: custom `@RestController` and
+     * functional routes under a context path match first, while genuinely unmatched context paths still receive Wow's
+     * 404 `application/problem+json` response and `PublicRequests` header checks.
+     */
+    @Bean
+    @InternalWowApi
+    fun wowFallbackHandlerMapping(
+        manifest: Manifest,
+        options: WowHttpOptions,
+        codecConfigurer: ServerCodecConfigurer,
+    ): HandlerMapping {
+        val delegate = RouterFunctionMapping(wowFallbackRoutes(manifest, options)).apply {
+            setMessageReaders(codecConfigurer.readers)
+        }
+        return object : HandlerMapping, Ordered {
+            override fun getOrder(): Int = FALLBACK_HANDLER_ORDER
+            override fun getHandler(exchange: ServerWebExchange): Mono<Any> = delegate.getHandler(exchange)
+        }
     }
 
     /**
@@ -435,6 +465,9 @@ internal class NodePublicPort {
 
         /** Spring Boot's key of the address the public server binds. */
         private const val SERVER_ADDRESS = "server.address"
+
+        /** After WebFlux's `RequestMappingHandlerMapping` (`0`) and before static resource handling. */
+        private const val FALLBACK_HANDLER_ORDER = 1
 
         /**
          * What a development node's startup line adds about where its public port listens, at [address]

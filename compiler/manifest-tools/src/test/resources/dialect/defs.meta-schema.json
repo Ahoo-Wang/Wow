@@ -28,6 +28,11 @@
         "$comment": { "type": "string" },
         "title": { "type": "string" },
         "description": { "type": "string" },
+        "x-wow-enum-descriptions": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 },
+          "minProperties": 1
+        },
         "default": true,
         "examples": { "type": "array" },
         "deprecated": { "type": "boolean" },

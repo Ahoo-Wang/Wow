@@ -12,6 +12,7 @@
  */
 
 import type { ModuleSet } from '../emit/moduleBuilder';
+import type { ManifestDocument } from '../manifest/document';
 import type { ManifestModel } from '../manifest/model';
 import { emitAggregate } from './manifest/aggregate';
 import { emitCommandClient } from './manifest/commandClient';
@@ -20,6 +21,7 @@ import { emitContract } from './manifest/contract';
 import { type TypeFiles, WOW_CLIENT } from './manifest/generatedModule';
 import { emitQueryClient } from './manifest/queryClient';
 import { emitRouting } from './manifest/routing';
+import { emitContextSchemas } from './manifest/schemas';
 import { emitServiceRoutes } from './manifest/serviceRoutes';
 import { emitTextNumbers } from './manifest/textNumbers';
 import { emitType } from './manifest/typeDeclarations';
@@ -38,6 +40,10 @@ export function emitManifestGeneration(
   model: ManifestModel,
   modules: ModuleSet,
   outputDir: string,
+  options?: {
+    readonly manifest?: ManifestDocument;
+    readonly emitSchemas?: boolean;
+  },
 ): void {
   const files: TypeFiles = new Map(
     model.types.map(type => [type.name, type.file]),
@@ -45,6 +51,9 @@ export function emitManifestGeneration(
   for (const type of model.types) {
     emitType(modules.module(type.file), type, files, outputDir);
   }
+  const rawContexts = new Map(
+    (options?.manifest?.contexts ?? []).map(ctx => [ctx.name, ctx]),
+  );
   for (const context of model.contexts) {
     emitContract(context, modules, outputDir);
     for (const aggregate of context.aggregates) {
@@ -53,6 +62,12 @@ export function emitManifestGeneration(
       emitQueryClient(aggregate, modules, files, outputDir);
     }
     emitRouting(context, modules, model.requires);
+    if (options?.emitSchemas && options.manifest) {
+      const raw = rawContexts.get(context.name);
+      if (raw) {
+        emitContextSchemas(context, raw, options.manifest, modules);
+      }
+    }
     emitTextNumbers(context, modules, outputDir, WOW_CLIENT);
     emitServiceRoutes(context, modules, files, outputDir);
     emitContextClient(context, modules, outputDir);

@@ -67,8 +67,8 @@ export function pastSafeIntegers(
   return { ...members, [PAST_SAFE]: true } as TextNumbers;
 }
 
-/** Whether `marks`, of one kind, are {@link pastSafeIntegers}'. */
-function pastSafe(marks: TextNumbers | undefined): boolean {
+/** Whether `marks`, of one kind, are {@link pastSafeIntegers}' (internal). */
+export function pastSafe(marks: TextNumbers | undefined): boolean {
   return typeof marks === 'object' && PAST_SAFE in marks;
 }
 
@@ -124,6 +124,16 @@ export function textNumbersBy(
   return { [BY]: { discriminant, cases } };
 }
 
+/**
+ * The discriminant and cases of marks of one kind, where they are a
+ * {@link textNumbersBy}'s (internal).
+ */
+export function chosenBy(
+  marks: object,
+): TextNumbersByName[typeof BY] | undefined {
+  return BY in marks ? (marks as TextNumbersByName)[BY] : undefined;
+}
+
 /** Whether `marks` marks nothing, so plain `JSON.parse` reads the value. */
 export function marksNothing(marks: TextNumbers | undefined): boolean {
   if (marks === undefined) return true;
@@ -149,9 +159,10 @@ class Captured {
 
 /**
  * The marks of a value of one kind, a number or else an object or array:
- * lazy marks read, and the side of a {@link textNumbersOr} that kind takes.
+ * lazy marks read, and the side of a {@link textNumbersOr} that kind takes
+ * (internal).
  */
-function kind(
+export function kind(
   marks: TextNumbers | undefined,
   compound: boolean,
 ): TextNumbers | undefined {
@@ -522,81 +533,4 @@ function replace(
     define(copy, key, replace(object[key], child(mine, key), numbers, prefix));
   }
   return copy;
-}
-
-/**
- * Whether `marks` mark the value at the dotted `path` as an exact number
- * (internal): the path's members in turn, through an array's items (`*`),
- * a lazy mark followed, the object side of a {@link textNumbersOr}, and
- * every case of a {@link textNumbersBy}: a path names no case, so it is
- * marked where any case marks it (#7615), as the server reads an event body
- * path in every event that declares it.
- *
- * @param marks - The marks of the value the path starts at
- * @param path - The path, `state.ownerKey`
- */
-export function marksNumberAt(
-  marks: TextNumbers | undefined,
-  path: string,
-): boolean {
-  return numberMarkAt(marks, path) !== undefined;
-}
-
-/**
- * The marks of a number at the dotted `path`, as {@link marksNumberAt}
- * finds it (internal): `true` where any marks read it as its text, else
- * {@link pastSafeIntegers}' where any read it so, else `undefined`. An
- * aggregation's key or stored value of the field is read with them.
- */
-export function numberMarkAt(
-  marks: TextNumbers | undefined,
-  path: string,
-): TextNumbers | undefined {
-  let at: readonly TextNumbers[] = marks === undefined ? [] : [marks];
-  for (const name of path.split('.')) {
-    at = at.flatMap(each => membersOf(each, name));
-    if (at.length === 0) return undefined;
-  }
-  return strongest(at.map(numberMark));
-}
-
-/** The marks of a number `marks` mark: of a field of numbers, of an array of them by its items. */
-function numberMark(marks: TextNumbers): TextNumbers | undefined {
-  const items = membersOf(marks, '*');
-  if (items.length > 0) return strongest(items.map(numberMark));
-  const mine = kind(marks, false);
-  return mine === true ? true : pastSafe(mine) ? pastSafeIntegers() : undefined;
-}
-
-/** `true` when any of `marks` is, else a {@link pastSafeIntegers} one, else `undefined`. */
-function strongest(
-  marks: readonly (TextNumbers | undefined)[],
-): TextNumbers | undefined {
-  if (marks.includes(true)) return true;
-  return marks.find(pastSafe);
-}
-
-/**
- * The marks of the member `name` of a value marked `marks`, through array
- * items, and of that member in each case of a {@link textNumbersBy}.
- */
-function membersOf(
-  marks: TextNumbers | undefined,
-  name: string,
-): TextNumbers[] {
-  let at = kind(marks, true);
-  for (;;) {
-    if (at === undefined || at === true) return [];
-    if (BY in at) {
-      return Object.values(at[BY].cases).flatMap(each => membersOf(each, name));
-    }
-    const members = at as Readonly<Record<string, TextNumbers>>;
-    if (Object.prototype.hasOwnProperty.call(members, name)) {
-      return [members[name]!];
-    }
-    if (name === '*' || !Object.prototype.hasOwnProperty.call(members, '*')) {
-      return [];
-    }
-    at = kind(members['*'], true);
-  }
 }

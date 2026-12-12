@@ -165,6 +165,7 @@ interface QueryManifest {
 
 // @public
 interface RequestOptions {
+    readonly attributes?: Readonly<Record<string, unknown>> | ReadonlyMap<string, unknown>;
     readonly headers?: Readonly<Record<string, string>>;
     readonly scope?: TargetScope;
     readonly signal?: AbortSignal;

@@ -366,6 +366,8 @@ src/
     savedConditions.ts        — `conditionsDrifted`: whether the conditions in force are other than the ones the view was saved with
     scope.ts                  — What an injected scope does to admission: the merge, and what it alone is refused for
     source.ts                 — resolveSource — three QueryApi methods, and `describe`, the capability descriptor, where the source has one
+    localEval.ts              — zero-dependency filter, sort, projection, and aggregation evaluator backing `localSource`
+    sources.ts                — `scopedSource`, `snapshotSource`, and zero-dependency `localSource` combinators over `ViewSource`
     tabMemory.ts              — `TabMemory`: where each reader last read each dashboard (`ViewPreferences.lastTabs`), the tab a board opens on, and a burst of switches written as its last, never rejecting
     summaries.ts              — The instance-summary cache: noted on listing and on a confirmed write, dropped on delete, read before the store; `storedSummaries`, the stored half of a list — its failure answered beside it, a reserved id dropped
     actions.ts                — Declared actions (host-integration.md 5, D67): `actions()` and `RecordAction` — what a host says of a command — and the pure reading the UI and `/testing`'s `actionHarness` share: `actionState`, `choiceOf`, `asksFirst`, `splitFor`, `refusalsByReason`, `nextChange`, `runOne` and `ActionRefusedError`; the other runtime module `/testing` imports by value

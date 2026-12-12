@@ -1,0 +1,87 @@
+{
+  "a map or array of numbers": {
+    "attributes": "text",
+    "attributes.*": "text"
+  },
+  "a map or array of numbers past 2^53": {
+    "attributes": "past-safe",
+    "attributes.*": "past-safe"
+  },
+  "a dataset integer and its pattern": {
+    "attributes": "past-safe",
+    "member": "past-safe",
+    "attributes.*": "past-safe",
+    "member.*": "past-safe",
+    "attributes.*.*": "past-safe"
+  },
+  "a key its object names beside the map": {
+    "attributes": "text",
+    "attributes.*": "text"
+  },
+  "a map in a map": {
+    "a.b": "text",
+    "a.*.b": "text",
+    "a.b.*": "text",
+    "a.*.b.*": "text"
+  },
+  "a map or array of objects": {
+    "m.amount": "text",
+    "m.*.amount": "text"
+  },
+  "a map or array of maps or arrays": {
+    "m": "text",
+    "m.*": "text",
+    "m.*.*": "text"
+  },
+  "a list of lists of objects that hold a map": {
+    "ll": "text",
+    "ll.*": "text",
+    "ll.*.*": "text",
+    "ll.*.*.*": "text"
+  },
+  "an object beside an array’s items": {
+    "m.amount": "text",
+    "m.id": "text",
+    "m.*.amount": "text"
+  },
+  "a sealed type whose subtypes hold an object and an array": {
+    "shape.values": "text",
+    "shape.points.r": "text",
+    "shape.points.x": "text",
+    "shape.values.*": "text",
+    "shape.values.a": "text",
+    "shape.points.*.x": "text"
+  },
+  "a number or its objects": {
+    "v.a": "text",
+    "v.*.a": "text"
+  },
+  "a number or its map": {
+    "v": "text",
+    "v.*": "text"
+  },
+  "an object a member chooses": {
+    "e.m": "text",
+    "e.n": "text",
+    "e.m.*": "text"
+  },
+  "a list of objects a member chooses": {
+    "lines": "text",
+    "lines.*": "text",
+    "lines.qty": "text",
+    "lines.*.*": "text",
+    "lines.*.qty": "text"
+  },
+  "a recursive tree": {
+    "t.amount": "text",
+    "t.children.amount": "text",
+    "t.children.*.amount": "text",
+    "t.children.children.amount": "text"
+  },
+  "a state with lines and an id": {
+    "state.id": "text",
+    "state.lines.sku": "text",
+    "state.lines.*.sku": "text",
+    "state.lines.parts.serial": "text"
+  }
+}

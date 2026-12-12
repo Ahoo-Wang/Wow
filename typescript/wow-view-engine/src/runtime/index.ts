@@ -143,6 +143,15 @@ export type {
   ViewSource,
 } from './source.js';
 export {
+  localSource,
+  scopedSource,
+  snapshotSource,
+  type LocalSourceOptions,
+  type LocalViewSource,
+  type SnapshotSourceOptions,
+  type SourceScope,
+} from './sources.js';
+export {
   ReferenceLabelTimeoutError,
   isReferenceLabelTimeoutError,
   type ReferenceId,

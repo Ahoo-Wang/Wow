@@ -33,6 +33,7 @@ class SchemaDialectSitesTest {
             "\$comment",
             "title",
             "description",
+            "x-wow-enum-descriptions",
             "default",
             "examples",
             "deprecated",

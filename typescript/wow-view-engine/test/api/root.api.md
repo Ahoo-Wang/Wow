@@ -2096,6 +2096,17 @@ export type LiteralEnums<T> = T extends string ? `${T}` : T extends object ? {
 } : T;
 
 // @public
+export function localSource<T extends RecordData = RecordData>(load: readonly T[] | ((options?: SourceOptions) => Promise<readonly T[]> | readonly T[]), options?: LocalSourceOptions): LocalViewSource;
+
+// @public
+export interface LocalSourceOptions {
+    readonly cache?: boolean;
+    readonly descriptor?: QueryModelDescriptor;
+    readonly fullRecords?: boolean;
+    readonly now?: () => Date;
+}
+
+// @public
 export function localStorageSnapshot(key: string, options?: LocalStorageSnapshotOptions): MemorySnapshot;
 
 // @public
@@ -2114,6 +2125,11 @@ export interface LocalStorageSnapshotOptions {
         getItem(key: string): string | null;
         setItem(key: string, value: string): void;
     };
+}
+
+// @public
+export interface LocalViewSource extends ViewSource {
+    invalidate(): void;
 }
 
 // @public
@@ -3102,6 +3118,9 @@ export interface ScatterSpec {
 }
 
 // @public
+export function scopedSource(base: ViewSource, scope: SourceScope): ViewSource;
+
+// @public
 export type SearchModeName = SearchMode;
 
 // @public
@@ -3129,12 +3148,25 @@ export type SizedPanel = DashboardPanel extends infer P ? P extends DashboardPan
 } : never : never;
 
 // @public
+export function snapshotSource<T extends object = object>(base: ViewSource, options?: SnapshotSourceOptions<T>): ViewSource;
+
+// @public
+export interface SnapshotSourceOptions<T extends object = object> {
+    readonly extraFields?: readonly string[];
+    readonly fullRecords?: boolean;
+    readonly normalizeRecord?: (record: T) => T;
+}
+
+// @public
 export type SortDirectionName = SortDirection;
 
 // @public
 export interface SourceOptions {
     readonly signal?: AbortSignal;
 }
+
+// @public
+export type SourceScope = FilterExpression | (() => FilterExpression | undefined);
 
 // @public
 export interface StoredDatasetWording {

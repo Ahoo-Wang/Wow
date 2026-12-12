@@ -65,6 +65,7 @@ class WowHttpOptions @InternalWowApi constructor(
     val filterCodes: List<String> = emptyList(),
     val platformRoles: PlatformRoles = PlatformRoles.NONE,
     val spaceHeader: String = WowHeaders.SPACE,
+    val opsEndpoints: Boolean = false,
 ) {
     init {
         val reserved = requestFacts.filter {
@@ -108,6 +109,7 @@ class WowHttpOptions @InternalWowApi constructor(
         filterCodes: List<String> = this.filterCodes,
         platformRoles: PlatformRoles = this.platformRoles,
         spaceHeader: String = this.spaceHeader,
+        opsEndpoints: Boolean = this.opsEndpoints,
     ): WowHttpOptions = WowHttpOptions(
         requestFacts,
         errorStatuses,
@@ -118,6 +120,7 @@ class WowHttpOptions @InternalWowApi constructor(
         filterCodes,
         platformRoles,
         spaceHeader,
+        opsEndpoints,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -129,7 +132,7 @@ class WowHttpOptions @InternalWowApi constructor(
         "WowHttpOptions(requestFacts=$requestFacts, errorStatuses=$errorStatuses, " +
             "manifestEndpoint=$manifestEndpoint, openApiEndpoint=$openApiEndpoint, clientFacts=$clientFacts, " +
             "requestIdHeaders=$requestIdHeaders, filterCodes=$filterCodes, platformRoles=$platformRoles, " +
-            "spaceHeader=$spaceHeader)"
+            "spaceHeader=$spaceHeader, opsEndpoints=$opsEndpoints)"
 
     private fun valueFields(): List<Any?> =
         listOf(
@@ -142,6 +145,7 @@ class WowHttpOptions @InternalWowApi constructor(
             filterCodes,
             platformRoles,
             spaceHeader,
+            opsEndpoints,
         )
 }
 

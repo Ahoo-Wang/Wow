@@ -197,7 +197,7 @@ class SchemaDialectTest {
          */
         val UNCARRIED = listOf(
             "oneOf",
-            "\$comment", "title", "description", "default", "examples", "deprecated", "readOnly",
+            "\$comment", "title", "description", "x-wow-enum-descriptions", "default", "examples", "deprecated", "readOnly",
             "minLength", "minItems", "minProperties", "minimum", "exclusiveMinimum",
             "maxLength", "maxItems", "maxProperties", "maximum", "exclusiveMaximum",
             "multipleOf", "x-wow-text", "x-wow-index",

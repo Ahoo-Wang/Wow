@@ -173,4 +173,65 @@ class FieldDescriptorWordsTest {
             .value(QueryField("state.payload.kind").toPathTemplate())!!
         (merged.title to merged.description).assert().isEqualTo("Payload Kind" to "Channel discriminator.")
     }
+
+    @Test
+    fun `enum value descriptions should be preserved when the property declares its own description`() = runTest {
+        val statusRef = Manifest.refSchema("OrderStatus")
+        val nullableStatus = mapOf("anyOf" to listOf(mapOf("type" to "null"), statusRef))
+        val enumManifest = stateManifest(
+            properties = mapOf(
+                "status" to statusRef + mapOf("title" to "Order Status", "description" to "Current order status."),
+                "previousStatus" to nullableStatus + mapOf("description" to "Previous order status."),
+                "priority" to mapOf(
+                    "type" to "integer",
+                    "description" to "Priority level.",
+                    "enum" to listOf(1, 2),
+                    "x-wow-enum-descriptions" to mapOf("1" to "Low", "2" to "   "),
+                ),
+                "blankOnly" to mapOf(
+                    "type" to "string",
+                    "enum" to listOf("A"),
+                    "x-wow-enum-descriptions" to mapOf("A" to "   "),
+                ),
+            ),
+            extra = mapOf(
+                "OrderStatus" to mapOf(
+                    "type" to "string",
+                    "description" to "Lifecycle status of an order.",
+                    "enum" to listOf("DRAFT", "ACTIVE", "CLOSED"),
+                    "x-wow-enum-descriptions" to mapOf(
+                        "DRAFT" to "Draft order",
+                        "ACTIVE" to "Active order",
+                    ),
+                ),
+            ),
+        )
+
+        val described = schemaOf(ManifestQuerySchemaSource(enumManifest)).describe(null, null)
+            .fields.associateBy { it.path }
+
+        val status = described.getValue("state.status")
+        words(status).assert().isEqualTo("Order Status" to "Current order status.")
+        status.enum!!.map { it.value.asString() to it.description }.assert().containsExactly(
+            "DRAFT" to "Draft order",
+            "ACTIVE" to "Active order",
+            "CLOSED" to null,
+        )
+
+        val previous = described.getValue("state.previousStatus")
+        words(previous).assert().isEqualTo(null to "Previous order status.")
+        previous.enum!!.map { it.value.asString() to it.description }.assert().containsExactly(
+            "DRAFT" to "Draft order",
+            "ACTIVE" to "Active order",
+            "CLOSED" to null,
+        )
+
+        val priority = described.getValue("state.priority")
+        words(priority).assert().isEqualTo(null to "Priority level.")
+        priority.enum!!.map { it.value.asInt() to it.description }.assert().containsExactly(
+            1 to "Low",
+            2 to null,
+        )
+        described.getValue("state.blankOnly").enum!!.single().description.assert().isNull()
+    }
 }

@@ -131,11 +131,15 @@ internal class StateViewSources(
             val required = required(schema)
             val fields = properties.map { (field, property) ->
                 val type = typeOf(property, "$binary.$field")
-                val nullable = type.nullable || field !in required
+                val defaultExpr = StateViewDefaults.render(property, type, defs, KEYWORDS, ::literal)
+                val nullable = type.nullable || (field !in required && defaultExpr == null)
+                val default = defaultExpr ?: if (nullable) "null" else null
                 buildString {
                     append(kdoc(words(property), "$indent    "))
                     append("$indent    val ${identifier(field, "$binary.$field")}: ${type.name}")
-                    append(if (nullable) "? = null," else ",")
+                    if (nullable) append("?")
+                    if (default != null) append(" = $default")
+                    append(",")
                 }
             }
             return buildString {

@@ -46,6 +46,7 @@ import {
   type RoutingManifest,
 } from './manifest.js';
 import {
+  CommandFailedError,
   CommandRejectedError,
   FrameworkErrorCodes,
   WowProblemError,
@@ -137,6 +138,12 @@ export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
   readonly requestId?: string;
   /** The version the aggregate must be at (`If-Match`). */
   readonly expectedVersion?: number;
+  /**
+   * When `true`, a command result with status `failed`
+   * ({@link CommandResultStatus.FAILED}) rejects with {@link CommandFailedError}
+   * instead of resolving normally. Defaults to `false`.
+   */
+  readonly throwOnFailed?: boolean;
 }
 
 /** How a {@link CommandClient} sends, beside how it reaches the service. */
@@ -494,7 +501,11 @@ export class CommandClient {
           requestId,
         );
       }
-      return settled(result as CommandResult<R>, requestId);
+      return settled(
+        result as CommandResult<R>,
+        requestId,
+        request.throwOnFailed === true,
+      );
     });
   }
 
@@ -551,6 +562,9 @@ export class CommandClient {
           ...(request.headers === undefined
             ? {}
             : { headers: request.headers }),
+          ...(request.attributes === undefined
+            ? {}
+            : { attributes: request.attributes }),
           ...('signal' in bound.sending ? bound.sending : {}),
         },
         ...('abortController' in bound.sending ? bound.sending : {}),
@@ -633,6 +647,7 @@ export class CommandClient {
 function settled<R>(
   result: CommandResult<R>,
   requestId: string,
+  throwOnFailed: boolean,
 ): CommandResult<R> {
   if (result.status === CommandResultStatus.REJECTED) {
     if (result.error == null) {
@@ -642,6 +657,9 @@ function settled<R>(
       );
     }
     throw new CommandRejectedError(result as RefusedResult);
+  }
+  if (throwOnFailed && result.status === CommandResultStatus.FAILED) {
+    throw new CommandFailedError(result as RefusedResult);
   }
   if (!KNOWN_STATUSES.has(result.status)) {
     throw new WowProblemError({

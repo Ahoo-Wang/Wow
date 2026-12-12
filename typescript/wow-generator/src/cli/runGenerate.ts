@@ -34,6 +34,8 @@ export interface GenerateCommandOptions {
   timeout?: string;
   /** `summary` or `full`. */
   schemaDocs?: string;
+  /** Emit machine-readable JSON Schemas (`schemas.ts` per context) from a Manifest. */
+  emitSchemas?: boolean;
   /** Exit with a non-zero code when the run logged a warning. */
   strict?: boolean;
   /** Write nothing: compare what the run would write with the output directory. */
@@ -182,6 +184,7 @@ export async function runGenerate(
       headers: parseHeaders(options.header),
       timeoutMs: parseTimeout(options.timeout),
       schemaDocs: parseSchemaDocs(options.schemaDocs),
+      ...(options.emitSchemas ? { emitSchemas: true } : {}),
       logger,
     };
     const result = await new CodeGenerator(generatorOptions).generate();

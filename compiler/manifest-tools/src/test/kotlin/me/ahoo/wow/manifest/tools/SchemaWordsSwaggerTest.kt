@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonValue
 import io.swagger.v3.oas.annotations.media.Schema
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.Description
@@ -204,5 +205,63 @@ class SchemaWordsSwaggerTest {
         words(properties["both"]).assert().isEqualTo("Wow" to "Wow's.")
         words(properties["summarized"]).assert().isEqualTo("Wow" to null)
         properties.keys.assert().isEqualTo(properties(swagger).keys)
+    }
+
+    @Description("Order lifecycle status.")
+    enum class OrderStatus {
+        @Description("Draft order")
+        DRAFT,
+
+        @Schema(description = "Active order")
+        ACTIVE,
+
+        @Summary("Closed order")
+        CLOSED,
+
+        CANCELLED,
+    }
+
+    enum class NumericCode(@get:JsonValue val code: Int) {
+        @Description("Low priority")
+        LOW(1),
+
+        @Description("High priority")
+        HIGH(2),
+    }
+
+    enum class SingleKind {
+        @Description("Only kind")
+        ONLY,
+    }
+
+    class EnumHolder(
+        @get:Schema(description = "Property-level order status.")
+        val status: OrderStatus,
+        @Description("Optional previous status.")
+        val previousStatus: OrderStatus?,
+        val priority: NumericCode,
+        val single: SingleKind,
+    )
+
+    @Test
+    fun `enum constant descriptions should be emitted even when a property declares Schema description`() {
+        val manifest = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(EnumHolder::class.java))
+        val holder = defOf(manifest, EnumHolder::class.java)
+        val statusProp = properties(holder)["status"] as Map<*, *>
+        statusProp["description"].assert().isEqualTo("Property-level order status.")
+        val enumDef = defOf(manifest, OrderStatus::class.java)
+        enumDef["x-wow-enum-descriptions"].assert().isEqualTo(
+            mapOf(
+                "DRAFT" to "Draft order",
+                "ACTIVE" to "Active order",
+                "CLOSED" to "Closed order",
+            ),
+        )
+        (properties(holder)["priority"] as Map<*, *>)["x-wow-enum-descriptions"].assert().isEqualTo(
+            mapOf("1" to "Low priority", "2" to "High priority"),
+        )
+        (properties(holder)["single"] as Map<*, *>)["x-wow-enum-descriptions"].assert().isEqualTo(
+            mapOf("ONLY" to "Only kind"),
+        )
     }
 }

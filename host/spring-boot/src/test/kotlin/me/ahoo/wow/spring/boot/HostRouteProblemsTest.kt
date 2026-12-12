@@ -128,6 +128,17 @@ class HostRouteProblemsTest {
     }
 
     @Test
+    fun `a RestController route under a context path should not be shadowed by Wow's 404 fallback`() {
+        val ok = get("/bank/custom")
+        ok.status.assert().isEqualTo(200)
+        ok.body["ok"].asBoolean().assert().isTrue()
+
+        val wrongMethod = answer(host.client.delete().uri("/bank/custom"))
+        wrongMethod.assertStatusAlone(405, "Request method 'DELETE' is not supported.")
+        wrongMethod.headers.allow.map { it.name() }.assert().containsExactly("GET")
+    }
+
+    @Test
     fun `a method the route does not serve is 405 of its status alone, with Allow`() {
         val answer = answer(host.client.delete().uri("/app/taken"))
         answer.assertStatusAlone(405, "Request method 'DELETE' is not supported.")
@@ -267,6 +278,9 @@ class ProblemController(private val limits: ProblemLimits) {
 
     @GetMapping("/app/gone")
     fun gone(): String = throw ResponseStatusException(HttpStatus.NOT_FOUND)
+
+    @GetMapping("/bank/custom", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun bankCustom(): Map<String, Boolean> = mapOf("ok" to true)
 }
 
 /** The application's routes: annotated, and one functional route that reads its body. */
