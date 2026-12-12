@@ -72,7 +72,7 @@ export class DatasetClient {
    * ({@link QueryModelClient.describe}), and reads the descriptor first when
    * a read comes before any. A read whose descriptor cannot be read fails
    * with that answer, rather than read the rows rounded; where nothing
-   * serves the descriptor (a 404 or 405 with no Wow code), it reads as
+   * serves the descriptor (a 404 or 405 that names no error code), it reads as
    * earlier versions did, an integer past 2^53 rounded. `textNumbers`
    * given, the client reads with those alone, and `{}` reads every number as
    * JSON does.
@@ -121,7 +121,10 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
     try {
       result = await super.describe(version, options);
     } catch (error) {
-      if (unserved(error)) this.described = undefined;
+      // Not served before any descriptor was read: read without marks, and
+      // do not ask again. Once one was read, a failed re-read keeps its marks.
+      if (unserved(error) && this.described === null)
+        this.described = undefined;
       throw error;
     }
     if (!result.notModified) {

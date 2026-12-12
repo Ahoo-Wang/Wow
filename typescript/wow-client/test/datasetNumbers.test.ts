@@ -472,11 +472,21 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
   });
 
   it('reads as earlier versions did where nothing serves the descriptor, and asks once', async () => {
-    for (const status of [404, 405]) {
+    // What a gateway answers a route or a method it does not pass on: as
+    // text, or as JSON with no error code (Spring Cloud Gateway's, say).
+    const unrouted = [
+      () => new Response('Not Found', { status: 404 }),
+      () => new Response('Method Not Allowed', { status: 405 }),
+      () =>
+        new Response(
+          '{"timestamp":"2026-12-12T00:00:00Z","path":"/x","status":404,"error":"Not Found"}',
+          { status: 404, headers: { 'Content-Type': 'application/json' } },
+        ),
+    ];
+    for (const answer of unrouted) {
       const { requests } = service(
         () => json(`{"list":${ROWS},"limited":false}`),
-        // What a gateway answers a route or a method it does not pass on.
-        () => new Response('Not Found', { status }),
+        answer,
       );
       const orders = new DatasetClient(client()).dataset('shop', 'orders');
       // An integer past 2^53 rounds, as on `main`.
@@ -495,9 +505,41 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
     }
   });
 
+  it('keeps the marks of a descriptor it read when a later read of it is not served', async () => {
+    let served = true;
+    service(
+      () => json(`{"list":${ROWS},"limited":false}`),
+      () =>
+        served
+          ? json(JSON.stringify(ORDERS), { ETag: '"sha256:1"' })
+          : new Response('Not Found', { status: 404 }),
+    );
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    await orders.describe();
+    // A route reload answers one revalidation 404 with no code.
+    served = false;
+    await expect(orders.describe('sha256:1')).rejects.toMatchObject({
+      status: 404,
+    });
+    expect((await orders.list(matchAll)).list).toEqual(EXACT);
+  });
+
   it('fails a read whose descriptor a Wow service refuses, a server fails or no server answers', async () => {
     const answers: (() => Response)[] = [
       () => problemResponse(404, FrameworkErrorCodes.QUERY_DATASET_NOT_FOUND),
+      // A Wow problem that names its code by its type alone.
+      () =>
+        new Response(
+          JSON.stringify({
+            type: `urn:wow:error:${FrameworkErrorCodes.QUERY_DATASET_NOT_FOUND}`,
+            title: 'Not Found',
+            status: 404,
+          }),
+          {
+            status: 404,
+            headers: { 'Content-Type': 'application/problem+json' },
+          },
+        ),
       () => new Response('Forbidden', { status: 403 }),
       () => new Response('Server Error', { status: 500 }),
       () => {
