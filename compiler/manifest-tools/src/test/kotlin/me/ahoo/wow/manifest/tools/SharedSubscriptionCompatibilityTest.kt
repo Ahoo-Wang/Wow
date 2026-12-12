@@ -111,11 +111,12 @@ class SharedSubscriptionCompatibilityTest {
             "BREAKING contexts[shop].subscriptions[OrderSaga.onC]: handler moved into shared subscription " +
                 "OrderSaga.stock, which the baseline already has: OrderSaga.stock reads on from its own checkpoint, " +
                 "so the commits between OrderSaga.onC's checkpoint and OrderSaga.stock's in each partition are not " +
-                "handled by OrderSaga.onC (its parked aggregates are taken over). Deploy the move once " +
-                "OrderSaga.onC stands at or past OrderSaga.stock in every partition (GET /wow/ops/subscriptions " +
-                "shows both), or keep it a subscription of its own; under writes that cannot be proved at the " +
-                "instant of the deploy, so a new major version or -Pwow.manifest.allowBreaking records the move " +
-                "once that loss is accepted",
+                "handled by OrderSaga.onC, and a node of the release before that runs OrderSaga.stock retries and " +
+                "resolves its parked aggregates without OrderSaga.onC. Deploy the move with every node of the " +
+                "release before stopped, once OrderSaga.onC stands at or past OrderSaga.stock in every partition " +
+                "(GET /wow/ops/subscriptions shows both), or keep it a subscription of its own; while commands are " +
+                "written this cannot be known at the instant of the deploy, so record the move with a new major " +
+                "version or -Pwow.manifest.allowBreaking once that loss is accepted",
         )
         report.additive.map { it.toString() }.assert().contains(
             "ADDITIVE contexts[shop].subscriptions[OrderSaga.stock].handlers.OrderSaga.onC: member handler OrderSaga.onC added to shared subscription OrderSaga.stock",
@@ -124,7 +125,7 @@ class SharedSubscriptionCompatibilityTest {
     }
 
     @Test
-    fun `moving a member from one shared subscription into another the baseline has should be breaking`() {
+    fun `moving a member from one shared subscription into another the baseline has should stay breaking`() {
         val sharedCB = SubscriptionManifest(
             name = "OrderSaga.close",
             kind = SubscriptionKind.SAGA,

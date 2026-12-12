@@ -90,11 +90,13 @@ private fun Changes.movedIntoShared(
             path,
             "handler moved into shared subscription ${shared.name}, which the baseline already has: ${shared.name} " +
                 "reads on from its own checkpoint, so the commits between ${old.name}'s checkpoint and " +
-                "${shared.name}'s in each partition are not handled by ${old.name} (its parked aggregates are taken " +
-                "over). Deploy the move once ${old.name} stands at or past ${shared.name} in every partition " +
-                "(GET /wow/ops/subscriptions shows both), or keep it a subscription of its own; under writes that " +
-                "cannot be proved at the instant of the deploy, so a new major version or " +
-                "-Pwow.manifest.allowBreaking records the move once that loss is accepted",
+                "${shared.name}'s in each partition are not handled by ${old.name}, and a node of the release " +
+                "before that runs ${shared.name} retries and resolves its parked aggregates without ${old.name}. " +
+                "Deploy the move with every node of the release before stopped, once ${old.name} stands at or past " +
+                "${shared.name} in every partition (GET /wow/ops/subscriptions shows both), or keep it a " +
+                "subscription of its own; while commands are written this cannot be known at the instant of the " +
+                "deploy, so record the move with a new major version or -Pwow.manifest.allowBreaking once that " +
+                "loss is accepted",
         )
     } else {
         additive(path, "handler moved into shared subscription ${shared.name}")
