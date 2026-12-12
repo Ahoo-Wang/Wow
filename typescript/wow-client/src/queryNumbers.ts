@@ -13,6 +13,7 @@
 
 import type {
   AggregationElement,
+  AggregationExpression,
   AggregationMetric,
   AggregationQuery,
 } from './dsl/aggregation/index.js';
@@ -115,21 +116,25 @@ function storedField(metric: AggregationMetric): string | undefined {
  * deviation or variance is computed in doubles.
  */
 function exactlyComputedField(metric: AggregationMetric): string | undefined {
-  return metric.type === 'numeric' &&
-    metric.expression.type === 'field' &&
-    (metric.function === 'min' ||
-      metric.function === 'max' ||
-      metric.function === 'sum')
-    ? metric.expression.field
-    : undefined;
+  if (
+    metric.type !== 'numeric' ||
+    (metric.function !== 'min' &&
+      metric.function !== 'max' &&
+      metric.function !== 'sum')
+  ) {
+    return undefined;
+  }
+  // A caller without types may leave the expression out: the service answers it.
+  const expression: AggregationExpression | undefined = metric.expression;
+  return expression?.type === 'field' ? expression.field : undefined;
 }
 
 /**
  * The marks of a metric's value read against the innermost element `inner`:
  * a stored value's are its field's; a `MIN`, `MAX` or `SUM` of a field read
- * exactly is read as its digits only past 2^53 (#9021), whatever the field's
- * own marks, so a safe one stays the `number` it always was; any other is a
- * number.
+ * exactly is read as its digits only past ±(2^53 − 1) (#9021), whatever the
+ * field's own marks, so a safe one stays the `number` it always was; any
+ * other is a number.
  */
 function metricMark(
   metric: AggregationMetric,
@@ -152,7 +157,7 @@ function metricMark(
  * innermost element or, with a `ROOT` scope, the record; an `ANY`, `FIRST`
  * or `LAST` metric's value, against the innermost element. A `MIN`, `MAX`
  * or `SUM` of such a field, against the innermost element, is read as its
- * digits past 2^53 and as a number below. Its rows are the query's own
+ * digits past ±(2^53 − 1) and as a number within. Its rows are the query's own
  * shape, which no schema declares: only these keep their field's. Any other
  * computed value (a histogram's bucket, a count, an average) is a number.
  *
