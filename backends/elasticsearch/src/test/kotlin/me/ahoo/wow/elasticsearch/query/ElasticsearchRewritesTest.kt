@@ -38,7 +38,9 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
@@ -84,7 +86,7 @@ class ElasticsearchRewritesTest {
         val indices = mockk<ElasticsearchIndicesAsyncClient>()
         every { indices.refresh(any<Function<RefreshRequest.Builder, ObjectBuilder<RefreshRequest>>>()) } answers {
             refreshes.incrementAndGet()
-            CompletableFuture.completedFuture(
+            heldRefresh ?: CompletableFuture.completedFuture(
                 RefreshResponse.of {
                     it.shards { shards -> shards.total(1).successful(1 - refreshFails).failed(refreshFails) }
                 },
@@ -131,6 +133,9 @@ class ElasticsearchRewritesTest {
 
     /** How many shard copies the next refreshes fail on. */
     private var refreshFails = 0
+
+    /** A refresh that answers only when the row completes it, if set. */
+    private var heldRefresh: CompletableFuture<RefreshResponse>? = null
 
     /** The look the last query launched, if any. */
     @Volatile
@@ -211,7 +216,8 @@ class ElasticsearchRewritesTest {
 
     @Test
     fun `a rewrite whose task ended clean is owed no more, and is not read again`() {
-        answers += status()
+        // A report with no failures field is as clean as one with none.
+        answers += status(response = """{"updated":3}""")
         runBlocking { rewrites.owe(INDEX, listOf("state.name"), mapped) }
         time += 10.seconds
         look()
@@ -233,6 +239,9 @@ class ElasticsearchRewritesTest {
             status(response = """{"failures":[{"index":"i","shard":0,"status":404,"reason":{"type":"missing"}}]}"""),
             status(response = """{"failures":[{"index":"i","id":"1","status":403,"cause":{"type":"block"}}]}"""),
             status(response = """{"failures":[],"slices":[{"slice_id":0},{"slice_id":1,"canceled":"by user"}]}"""),
+            // A report Elasticsearch did not write, and a failure of no known shape: neither is a document refused.
+            status(response = null),
+            status(response = """{"failures":["unknown"]}"""),
         )
         for (end in ends) {
             answers.clear()
@@ -278,16 +287,46 @@ class ElasticsearchRewritesTest {
     @Test
     fun `a read of the task that fails keeps the debt for the next look, and runs nothing again`() {
         answers += failing(IOException("timed out"))
+        answers += failing(
+            ElasticsearchException(
+                "tasks.get",
+                ErrorResponse.of { it.status(503).error { error -> error.type("unavailable").reason("no master") } },
+            ),
+        )
         answers += status()
         runBlocking { rewrites.owe(INDEX, listOf("state.name"), mapped) }
         time += 10.seconds
         val warnings = logged(Level.WARN) { look() }
         warnings.single().assert().contains("[$INDEX]", "[state.name]", "looked at again in 10s")
         rewrites.owes(INDEX).assert().isTrue()
+        // An Elasticsearch failure that is not "gone" is kept the same way, with the back-off doubled.
         time += 10.seconds
+        logged(Level.WARN) { look() }.single().assert().contains("looked at again in 20s")
+        rewrites.owes(INDEX).assert().isTrue()
+        time += 20.seconds
         look()
 
         rewrites.owes(INDEX).assert().isFalse()
+        started.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a schema load cancelled while its refresh runs keeps the rewrite owed, started at a later look`() {
+        val held = CompletableFuture<RefreshResponse>()
+        heldRefresh = held
+        runBlocking {
+            val load = launch { rewrites.owe(INDEX, listOf("state.name"), mapped) }
+            while (refreshes.get() == 0) yield()
+            load.cancel()
+            load.join()
+        }
+        rewrites.owes(INDEX).assert().isTrue()
+        started.size.assert().isEqualTo(0)
+
+        heldRefresh = null
+        answers += status()
+        time += 10.seconds
+        look()
         started.size.assert().isEqualTo(1)
     }
 
