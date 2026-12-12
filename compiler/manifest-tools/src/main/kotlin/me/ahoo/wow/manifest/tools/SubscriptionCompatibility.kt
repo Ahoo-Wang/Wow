@@ -20,7 +20,9 @@ import me.ahoo.wow.manifest.SubscriptionManifest
 
 /**
  * Reports [old] removed, breaking: its checkpoint and executions are lost — unless [old] moved into a shared ordered
- * saga subscription in [current], which takes over its checkpoint and parked entries (additive). When a handler of the
+ * saga subscription in [current] that [baseline] does not have, whose first start takes over its checkpoint and parked
+ * entries (additive). Into one [baseline] has, the move breaks: that subscription reads on from its own checkpoint, so
+ * the commits between [old]'s checkpoint and its own are not handled by [old]'s handler (#8841). When a handler of the
  * same processor reading the same source is added in [current], it is likely [old]'s function renamed, and the report
  * says to keep the subscription with `@Name("<old function>")` on it.
  */
@@ -33,7 +35,8 @@ internal fun Changes.removedSubscription(
     if (old.handlers.isEmpty()) {
         val shared = current.firstOrNull { candidate -> candidate.handlers.any { it.name == old.name } }
         if (shared != null) {
-            movedIntoShared(path, old, shared, shared.handlers.first { it.name == old.name })
+            val existing = baseline.any { it.name == shared.name }
+            movedIntoShared(path, old, shared, shared.handlers.first { it.name == old.name }, existing)
             return
         }
     }
@@ -55,6 +58,7 @@ private fun Changes.movedIntoShared(
     old: SubscriptionManifest,
     shared: SubscriptionManifest,
     member: SubscriptionHandlerManifest,
+    existing: Boolean,
 ) {
     var incompatible = false
     if (shared.kind != old.kind) {
@@ -81,7 +85,20 @@ private fun Changes.movedIntoShared(
     if (incompatible) {
         return
     }
-    additive(path, "handler moved into shared subscription ${shared.name}")
+    if (existing) {
+        breaking(
+            path,
+            "handler moved into shared subscription ${shared.name}, which the baseline already has: ${shared.name} " +
+                "reads on from its own checkpoint, so the commits between ${old.name}'s checkpoint and " +
+                "${shared.name}'s in each partition are not handled by ${old.name} (its parked aggregates are taken " +
+                "over). Deploy the move once ${old.name} stands at or past ${shared.name} in every partition " +
+                "(GET /wow/ops/subscriptions shows both), or keep it a subscription of its own; under writes that " +
+                "cannot be proved at the instant of the deploy, so a new major version or " +
+                "-Pwow.manifest.allowBreaking records the move once that loss is accepted",
+        )
+    } else {
+        additive(path, "handler moved into shared subscription ${shared.name}")
+    }
     if (old.source.events.toSet() != member.events.toSet()) {
         additive("$path.source.events", "events changed from ${old.source.events} to ${member.events}")
     }
