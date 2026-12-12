@@ -17,6 +17,7 @@ import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch.tasks.GetTasksResponse
 import io.github.oshai.kotlinlogging.KotlinLogging
+import jakarta.json.JsonArray
 import jakarta.json.JsonNumber
 import jakarta.json.JsonObject
 import jakarta.json.JsonString
@@ -52,6 +53,8 @@ internal class ElasticsearchRewrites(
     private val client: ElasticsearchAsyncClient,
     /** Starts the rewrite of [index]'s documents for the fields named, in the background: its task's id. */
     private val rewrite: suspend (index: String, fields: List<String>) -> String,
+    /** Whether [index] maps any of the fields named now, read from the cluster. */
+    private val mapped: suspend (index: String, fields: List<String>) -> Boolean,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     /**
      * Where the looks run, apart from the queries that ask for them, so that none holds a query. Each launch is one
@@ -66,17 +69,34 @@ internal class ElasticsearchRewrites(
     fun owes(index: String): Boolean = owed.containsKey(index)
 
     /**
-     * [index] owes a rewrite of its earlier documents for [fields], just mapped: started now, after a refresh. One it
-     * owed already is replaced, its fields kept: a rewrite indexes every document again. It never fails: a rewrite
-     * that does not start stays owed, for a look after a back-off.
+     * [index] owes a rewrite of its earlier documents for [fields], which [map] maps; [map] answers whether every node
+     * acknowledged the mapping. The debt is recorded before the mapping is put, so a mapping the cluster applied whose
+     * call did not return still owes it: then the debt stays, unconfirmed, and [map]'s failure is thrown. Once mapped
+     * and acknowledged, the rewrite starts now, after a refresh; unacknowledged, at a look after a back-off. One it
+     * owed already is replaced, its fields kept: a rewrite indexes every document again. A rewrite that does not start
+     * stays owed, for a look after a back-off.
      */
-    suspend fun owe(index: String, fields: List<String>) {
+    suspend fun owe(index: String, fields: List<String>, map: suspend () -> Boolean) {
         val debt = owed.merge(index, Debt(fields, timeSource)) { owing, more ->
             Debt((owing.fields + more.fields).distinct(), timeSource)
         }!!
-        // A debt is made claimed, by this call until its start returns: no look starts it beside this one.
+        // A debt is made claimed, by this call until it returns: no look starts it beside this one.
         try {
-            start(index, debt)
+            var acknowledged: Boolean? = null
+            try {
+                acknowledged = map()
+            } finally {
+                if (acknowledged == null) debt.mapFailed()
+            }
+            if (acknowledged == true) {
+                start(index, debt)
+            } else {
+                val wait = debt.backOff(clear = true)
+                log.warn {
+                    "Elasticsearch index [$index] mapped ${debt.fields}, and not every node acknowledged it yet; the " +
+                        "rewrite of its earlier documents runs in $wait, after a refresh, at a query of the index."
+                }
+            }
         } finally {
             debt.release()
         }
@@ -109,8 +129,6 @@ internal class ElasticsearchRewrites(
             val task = debt.task ?: return start(index, debt)
             val status = read(task)
             if (status != null && !status.completed()) return
-            // A later mapping replaced the debt: its own rewrite covers every document.
-            if (owed[index] !== debt) return
             val ended = if (status == null) Ended("its task [$task] is gone", again = true) else endOf(status)
             ended(index, debt, ended)
         } catch (failure: Exception) {
@@ -167,7 +185,10 @@ internal class ElasticsearchRewrites(
     @Suppress("TooGenericExceptionCaught") // Whatever stops the rewrite's start leaves it owed.
     private suspend fun start(index: String, debt: Debt) {
         try {
-            client.indices().refresh { it.index(index) }.awaitElasticsearch()
+            if (debt.unconfirmed && !confirm(index, debt)) return
+            val refresh = client.indices().refresh { it.index(index) }.awaitElasticsearch()
+            val failed = refresh.shards()?.failed()?.toInt() ?: 0
+            check(failed == 0) { "its refresh failed on $failed shard copies" }
             debt.started(rewrite(index, debt.fields))
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
@@ -179,21 +200,35 @@ internal class ElasticsearchRewrites(
         }
     }
 
+    /**
+     * Whether the mapping of [debt]'s fields, whose call failed, is on [index]: then the rewrite is owed. When none is,
+     * nothing is: the debt is dropped, and the load that maps them again owes the rewrite again.
+     */
+    private suspend fun confirm(index: String, debt: Debt): Boolean {
+        if (mapped(index, debt.fields)) return true
+        owed.remove(index, debt)
+        log.info {
+            "Elasticsearch index [$index] does not map ${debt.fields}: their mapping failed, and no rewrite of its " +
+                "earlier documents is owed until a schema load maps them."
+        }
+        return false
+    }
+
     /** How the task [status] reports ended unclean, and whether a run again may end otherwise; null for a clean end. */
     private fun endOf(status: GetTasksResponse): Ended? {
         status.error()?.let { return Ended("failed (${it.type()}: ${it.reason()})", again = true) }
         val response = status.response()?.toJson()?.asJsonObject()
             ?: return Ended("ended with no response", again = true)
-        response.getString("canceled", null)?.takeIf { it.isNotEmpty() }?.let {
-            return Ended("was cancelled ($it)", again = true)
-        }
+        // A sliced task reports each slice's cancellation in the slice: one cancelled alone leaves the top unmarked.
+        val slices = (response["slices"] as? JsonArray).orEmpty().map { it as? JsonObject }
+        (listOf(response) + slices).firstNotNullOfOrNull { it?.getString("canceled", null)?.takeIf(String::isNotEmpty) }
+            ?.let { return Ended("was cancelled ($it)", again = true) }
         val failures = response.getJsonArray("failures")
         if (failures == null || failures.isEmpty()) return null
-        // A document refused as it is (a 4xx but a rejection, 429) is refused by every run; a rejection or a search
-        // failure may pass the next one.
+        // A document refused as it is, a bulk failure (one naming its document) with a 400, is refused by every run;
+        // anything else may pass the next one: a rejection, a block, a search failure (a scroll lost with its node).
         val refused = failures.firstOrNull { failure ->
-            val code = statusOf(failure)
-            code in CLIENT_ERRORS && code != TOO_MANY_REQUESTS
+            (failure as? JsonObject)?.get("id") is JsonString && statusOf(failure) == BAD_REQUEST
         } ?: return Ended("failed on ${failures.size} documents (${failures.first()})", again = true)
         return Ended("failed on ${failures.size} documents, the first refused ${describe(refused)}", again = false)
     }
@@ -259,8 +294,20 @@ internal class ElasticsearchRewrites(
 
         fun release() = looking.set(false)
 
+        /** Whether its mapping's call failed: the mapping may not be on the index, and is read before a rewrite. */
+        @Volatile
+        var unconfirmed: Boolean = false
+            private set
+
+        /** Its mapping's call failed: no task, and the mapping is read before a rewrite, after a back-off. */
+        fun mapFailed() {
+            unconfirmed = true
+            backOff(clear = true)
+        }
+
         /** Its rewrite started as [task]: looked at again [FOLLOW_INTERVAL] from now. */
         fun started(task: String) {
+            unconfirmed = false
             this.task = task
             lookedAt = time.markNow()
             wait = FOLLOW_INTERVAL
@@ -285,8 +332,7 @@ internal class ElasticsearchRewrites(
 
         const val MAX_DOUBLINGS = 6
         const val MAX_CAUSES = 8
-        const val TOO_MANY_REQUESTS = 429
-        val CLIENT_ERRORS = 400..499
+        const val BAD_REQUEST = 400
 
         val log = KotlinLogging.logger {}
     }

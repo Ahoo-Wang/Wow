@@ -17,6 +17,7 @@ import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.elasticsearch.core.UpdateByQueryRequest
 import co.elastic.clients.elasticsearch.core.UpdateByQueryResponse
+import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -157,6 +158,28 @@ class ElasticsearchMappingRewriteTest {
         found("A").assert().isEqualTo(1L)
         found("B").assert().isEqualTo(1L)
         verify(exactly = 2) { client.updateByQuery(any<UpdateByQueryRequest>()) }
+    }
+
+    @Test
+    fun `a mapping applied whose call failed still rewrites, and the documents are found`(): Unit = runBlocking {
+        twoDocuments()
+        val client = spyk(ElasticsearchFixture.client)
+        val indices = spyk(ElasticsearchFixture.client.indices())
+        every { client.indices() } returns indices
+        // The cluster applies the mapping; its answer is lost, as to a response timeout.
+        every { indices.putMapping(any<PutMappingRequest>()) } answers {
+            callOriginal().thenCompose { CompletableFuture.failedFuture(IOException("response timeout")) }
+        }
+        val mappings = mappings(client)
+
+        runCatching { mappings.manage(index, schema) }.exceptionOrNull().assert().isNotNull()
+        // The next load finds the field mapped: nothing to map, the rewrite still owed.
+        mappings.manage(index, schema).created.assert().isEmpty()
+        mappings.owes(index).assert().isTrue()
+        mappings.followed()
+
+        found("A").assert().isEqualTo(1L)
+        found("B").assert().isEqualTo(1L)
     }
 
     @Test

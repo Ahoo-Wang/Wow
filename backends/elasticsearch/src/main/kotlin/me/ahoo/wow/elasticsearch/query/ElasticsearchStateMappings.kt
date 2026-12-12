@@ -79,7 +79,7 @@ internal class ElasticsearchStateMappings(
     private val warned = ConcurrentHashMap.newKeySet<String>()
 
     /** The rewrites the indices owe, until their tasks end clean ([follow]). */
-    private val rewrites = ElasticsearchRewrites(client, ::rewrite, timeSource)
+    private val rewrites = ElasticsearchRewrites(client, ::rewrite, ::mapsAny, timeSource)
 
     /**
      * Maps the payload fields of [schema] that [index] lacks, when [create] (`auto`), else only reports them
@@ -97,11 +97,17 @@ internal class ElasticsearchStateMappings(
             return ElasticsearchMappingReport(missing = plan.created, invalid = plan.invalid)
         }
         val mapping = payload.mapping(properties)
-        client.indices().putMapping(
-            PutMappingRequest.of { it.index(index).withJson(StringReader(WowJson.mapper.writeValueAsString(mapping))) },
-        ).awaitElasticsearch()
-        mappingResolver.evict(index)
-        if (payload.rewrites) rewrites.owe(index, plan.created.toList())
+        val put: suspend () -> Boolean = {
+            val response = client.indices().putMapping(
+                PutMappingRequest.of {
+                    it.index(index).withJson(StringReader(WowJson.mapper.writeValueAsString(mapping)))
+                },
+            ).awaitElasticsearch()
+            mappingResolver.evict(index)
+            response.acknowledged()
+        }
+        // The rewrite is owed before the mapping is put: a mapping applied whose call failed owes it too.
+        if (payload.rewrites) rewrites.owe(index, plan.created.toList(), put) else put()
         managed[index] = schema
         return ElasticsearchMappingReport(created = plan.created, invalid = plan.invalid)
     }
@@ -154,6 +160,12 @@ internal class ElasticsearchStateMappings(
      * each query of the index calls it. Returns the look launched, or null.
      */
     fun follow(index: String): Job? = rewrites.follow(index)
+
+    /** Whether [index] maps any of [fields] now, read again from the cluster. */
+    private suspend fun mapsAny(index: String, fields: List<String>): Boolean {
+        val mapped = mappingResolver.refresh(index).fields
+        return fields.any { it in mapped }
+    }
 
     /** Whether [index] owes a rewrite of its earlier documents. */
     internal fun owes(index: String): Boolean = rewrites.owes(index)

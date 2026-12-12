@@ -56,8 +56,11 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Function
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * How a rewrite an index owes is followed (#8953): its task looked at once each interval whatever the queries, done
@@ -80,7 +83,11 @@ class ElasticsearchRewritesTest {
         val indices = mockk<ElasticsearchIndicesAsyncClient>()
         every { indices.refresh(any<Function<RefreshRequest.Builder, ObjectBuilder<RefreshRequest>>>()) } answers {
             refreshes.incrementAndGet()
-            CompletableFuture.completedFuture(mockk<RefreshResponse>())
+            CompletableFuture.completedFuture(
+                RefreshResponse.of {
+                    it.shards { shards -> shards.total(1).successful(1 - refreshFails).failed(refreshFails) }
+                },
+            )
         }
         val tasks = mockk<ElasticsearchTasksAsyncClient>()
         every { tasks.get(any<Function<GetTasksRequest.Builder, ObjectBuilder<GetTasksRequest>>>()) } answers {
@@ -111,8 +118,18 @@ class ElasticsearchRewritesTest {
             started += fields
             "node:${started.size}"
         },
+        { _, _ -> mapsNow },
         time,
     )
+
+    /** A mapping put and acknowledged by every node. */
+    private val mapped: suspend () -> Boolean = { true }
+
+    /** Whether the index maps the fields when a debt whose mapping failed reads it. */
+    private var mapsNow = true
+
+    /** How many shard copies the next refreshes fail on. */
+    private var refreshFails = 0
 
     /** The look the last query launched, if any. */
     @Volatile
@@ -180,7 +197,7 @@ class ElasticsearchRewritesTest {
     @Test
     fun `a rewrite is started after a refresh, and its task is read once each interval whatever the queries`() {
         answers += status(completed = false)
-        runBlocking { rewrites.owe(INDEX, listOf("state.name")) }
+        runBlocking { rewrites.owe(INDEX, listOf("state.name"), mapped) }
         listOf(refreshes.get(), started.size).assert().containsExactly(1, 1)
 
         repeat(5) { look() }
@@ -194,7 +211,7 @@ class ElasticsearchRewritesTest {
     @Test
     fun `a rewrite whose task ended clean is owed no more, and is not read again`() {
         answers += status()
-        runBlocking { rewrites.owe(INDEX, listOf("state.name")) }
+        runBlocking { rewrites.owe(INDEX, listOf("state.name"), mapped) }
         time += 10.seconds
         look()
 
@@ -211,13 +228,17 @@ class ElasticsearchRewritesTest {
             failing(gone),
             status(response = """{"failures":[{"index":"i","id":"1","status":429,"cause":{"type":"rejected"}}]}"""),
             status(response = null, error = ErrorCause.of { it.type("node_closed").reason("closed") }),
+            // A scroll lost with its node, a write block, a slice cancelled alone: none is a document that misfits.
+            status(response = """{"failures":[{"index":"i","shard":0,"status":404,"reason":{"type":"missing"}}]}"""),
+            status(response = """{"failures":[{"index":"i","id":"1","status":403,"cause":{"type":"block"}}]}"""),
+            status(response = """{"failures":[],"slices":[{"slice_id":0},{"slice_id":1,"canceled":"by user"}]}"""),
         )
         for (end in ends) {
             answers.clear()
             answers += end
             started.clear()
             refreshes.set(0)
-            runBlocking { rewrites.owe(INDEX, listOf("state.name")) }
+            runBlocking { rewrites.owe(INDEX, listOf("state.name"), mapped) }
             time += 10.seconds
             look()
             // Not at once: after the back-off, at the next look a query makes.
@@ -240,7 +261,7 @@ class ElasticsearchRewritesTest {
             response = """{"failures":[{"index":"i","id":"7","status":429,"cause":{"type":"rejected"}},""" +
                 """{"index":"i","id":"8","status":400,"cause":{"type":"mapper","reason":"not a date"}}]}""",
         )
-        runBlocking { rewrites.owe(INDEX, listOf("state.name")) }
+        runBlocking { rewrites.owe(INDEX, listOf("state.name"), mapped) }
         time += 10.seconds
         val errors = logged(Level.ERROR) { look() }
 
@@ -257,7 +278,7 @@ class ElasticsearchRewritesTest {
     fun `a read of the task that fails keeps the debt for the next look, and runs nothing again`() {
         answers += failing(IOException("timed out"))
         answers += status()
-        runBlocking { rewrites.owe(INDEX, listOf("state.name")) }
+        runBlocking { rewrites.owe(INDEX, listOf("state.name"), mapped) }
         time += 10.seconds
         val warnings = logged(Level.WARN) { look() }
         warnings.single().assert().contains("[$INDEX]", "[state.name]", "looked at again in 10s")
@@ -273,7 +294,7 @@ class ElasticsearchRewritesTest {
     fun `a rewrite that does not start is owed, and starts at a look after a back-off that doubles`() {
         startFails = 2
         answers += status()
-        runBlocking { rewrites.owe(INDEX, listOf("state.name")) }
+        runBlocking { rewrites.owe(INDEX, listOf("state.name"), mapped) }
         rewrites.owes(INDEX).assert().isTrue()
         time += 10.seconds
         look()
@@ -293,7 +314,7 @@ class ElasticsearchRewritesTest {
     fun `while one query's look holds the claim, another query neither looks nor waits`(): Unit = runBlocking {
         val held = CompletableFuture<GetTasksResponse>()
         answers += { held }
-        rewrites.owe(INDEX, listOf("state.name"))
+        rewrites.owe(INDEX, listOf("state.name"), mapped)
         time += 10.seconds
         val first = checkNotNull(rewrites.follow(INDEX))
         // The look is still reading the task, past the interval and the longest back-off: a second query goes straight
@@ -311,7 +332,7 @@ class ElasticsearchRewritesTest {
     fun `a look whose task's report has an unexpected shape fails nothing, and keeps the debt`() {
         answers += status(response = """{"failures":"none"}""")
         answers += status()
-        runBlocking { rewrites.owe(INDEX, listOf("state.name")) }
+        runBlocking { rewrites.owe(INDEX, listOf("state.name"), mapped) }
         time += 10.seconds
         val job = runBlocking { checkNotNull(rewrites.follow(INDEX)).also { it.join() } }
 
@@ -342,7 +363,7 @@ class ElasticsearchRewritesTest {
     @Test
     fun `a query whose look at the task fails answers as it would, and the debt stays`(): Unit = runBlocking {
         answers += failing(IOException("the tasks API is down"))
-        rewrites.owe(INDEX, listOf("state.name"))
+        rewrites.owe(INDEX, listOf("state.name"), mapped)
         time += 10.seconds
 
         count().assert().isEqualTo(2L)
@@ -363,7 +384,7 @@ class ElasticsearchRewritesTest {
     @Timeout(QUERY_TIMEOUT_SECONDS)
     fun `a query answers while its look at the task still waits on the cluster`(): Unit = runBlocking {
         answers += { CompletableFuture() }
-        rewrites.owe(INDEX, listOf("state.name"))
+        rewrites.owe(INDEX, listOf("state.name"), mapped)
         time += 10.seconds
 
         count().assert().isEqualTo(2L)
@@ -382,6 +403,112 @@ class ElasticsearchRewritesTest {
                 client.tasks()
                 client.indices()
             }
+        }
+
+    @Test
+    fun `a mapping whose call failed still owes the rewrite, run after a back-off once the index is read to map it`() {
+        runCatching { runBlocking { rewrites.owe(INDEX, listOf("state.name")) { throw IOException("timed out") } } }
+            .exceptionOrNull().assert().isInstanceOf(IOException::class.java)
+        rewrites.owes(INDEX).assert().isTrue()
+        listOf(refreshes.get(), started.size).assert().containsExactly(0, 0)
+
+        answers += status()
+        time += 10.seconds
+        look()
+        listOf(refreshes.get(), started.size).assert().containsExactly(1, 1)
+        time += 10.seconds
+        look()
+        rewrites.owes(INDEX).assert().isFalse()
+    }
+
+    @Test
+    fun `a mapping whose call failed and that is not on the index owes nothing once read`() {
+        mapsNow = false
+        runCatching { runBlocking { rewrites.owe(INDEX, listOf("state.name")) { throw IOException("refused") } } }
+        time += 10.seconds
+        look()
+
+        rewrites.owes(INDEX).assert().isFalse()
+        listOf(refreshes.get(), started.size).assert().containsExactly(0, 0)
+    }
+
+    @Test
+    fun `a mapping not acknowledged by every node is rewritten at a look after a back-off, not at once`() {
+        answers += status()
+        runBlocking { rewrites.owe(INDEX, listOf("state.name")) { false } }
+        started.size.assert().isEqualTo(0)
+        rewrites.owes(INDEX).assert().isTrue()
+
+        time += 10.seconds
+        look()
+        listOf(refreshes.get(), started.size).assert().containsExactly(1, 1)
+    }
+
+    @Test
+    fun `a refresh that failed on a shard copy starts no rewrite, which runs after a back-off`() {
+        refreshFails = 1
+        runBlocking { rewrites.owe(INDEX, listOf("state.name"), mapped) }
+        started.size.assert().isEqualTo(0)
+        rewrites.owes(INDEX).assert().isTrue()
+
+        refreshFails = 0
+        answers += status()
+        time += 10.seconds
+        look()
+        started.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a field mapped while a rewrite is owed runs one rewrite of both, not cleared by the older task's end`(): Unit =
+        runBlocking {
+            val held = CompletableFuture<GetTasksResponse>()
+            answers += { held }
+            answers += status(completed = false)
+            rewrites.owe(INDEX, listOf("state.name"), mapped)
+            time += 10.seconds
+            val older = checkNotNull(rewrites.follow(INDEX))
+            rewrites.owe(INDEX, listOf("state.age"), mapped)
+            started.last().assert().containsExactly("state.name", "state.age")
+
+            // The older task ends clean while the newer one runs: the newer debt stays.
+            held.complete(status()().get())
+            older.join()
+            rewrites.owes(INDEX).assert().isTrue()
+        }
+
+    @Test
+    fun `a look backing off between a query's read of the time and its claim is not followed at once`(): Unit =
+        runBlocking {
+            val held = CompletableFuture<GetTasksResponse>()
+            answers += { held }
+            var interleave: (() -> Unit)? = null
+            // The time as the rewrites read it, running [interleave] once, just after a read of it.
+            val clock = object : TimeSource {
+                override fun markNow(): TimeMark {
+                    val mark = time.markNow()
+                    return object : TimeMark {
+                        override fun elapsedNow(): Duration = mark.elapsedNow().also {
+                            interleave?.let { run ->
+                                interleave = null
+                                run()
+                            }
+                        }
+                    }
+                }
+            }
+            val rewrites = ElasticsearchRewrites(client, { _, _ -> "node:1" }, { _, _ -> true }, clock)
+            rewrites.owe(INDEX, listOf("state.name"), mapped)
+            time += 10.seconds
+            val first = checkNotNull(rewrites.follow(INDEX))
+            time += 10.seconds
+            // This query reads the time while the first look still reads its task; then that read fails, and the look
+            // backs off before this query claims.
+            interleave = {
+                held.completeExceptionally(IOException("timed out"))
+                runBlocking { first.join() }
+            }
+            rewrites.follow(INDEX).assert().isNull()
+            reads.get().assert().isEqualTo(1)
         }
 
     private fun Int.minutes() = (this * 60).seconds
