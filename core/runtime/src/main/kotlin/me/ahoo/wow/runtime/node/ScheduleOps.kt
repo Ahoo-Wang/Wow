@@ -28,6 +28,7 @@ import me.ahoo.wow.api.schedule.JobTicked
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.contextOf
@@ -56,10 +57,18 @@ import java.time.Instant
  * Manual runs coordinate with regular schedule ticks and [me.ahoo.wow.runtime.timer.TimerLoop] through both the node's
  * per-job-instance execution gate and atomic [me.ahoo.wow.spi.timer.TimerStore.settle] claims, renewed for as long as
  * the run lasts ([me.ahoo.wow.runtime.timer.ManualJobClaims.withClaim]), so the regular tick does not send the slot a
- * manual run is in. The claim does not keep a manual run on one node from overlapping the handling of an earlier tick
- * that a subscription of the job is still running on another. A run whose claim is found held by another (its node
- * paused, or clocks apart, for longer than two thirds of the claim) stops where it stands and answers
- * [TriggerStatus.FAILED]: the regular tick may run the slot.
+ * manual run is in. A claim that lapsed is never taken over, its slot perhaps still being sent; and under its claim a
+ * run calls no handler while the claimed slot's tick may still be on its way (a send of it failed or ended unknown),
+ * nor until every subscription bound to the job, on any node, has handled the instance's last tick ([PriorTicks]):
+ * each answers [TriggerStatus.IN_PROGRESS], nothing run. So a manual run and a tick do not run
+ * the job's handlers on one instance at once, unless a node loses its lease or its claim without stopping (a pause, or
+ * its lease store out of reach). A run whose claim is
+ * found held by another (its node paused, or clocks apart, for longer than two thirds of the claim) stops where it
+ * stands and answers [TriggerStatus.FAILED]: the regular tick may run the slot.
+ *
+ * A manual run's commands carry ids of its own, never the tick's: work that must not be done twice is made idempotent
+ * by its target's state, or windowed by the tick's slot; [fireTimer] on the instance's tick timer runs the due slot as
+ * the regular tick does, through each subscription, one tick after another, under the tick's ids.
  *
  * A run runs every handler bound to the job once, in the order they were registered, on one tick; a handler that fails
  * does not stop the others. A full run of a slot that is due (no `now`, no filter) advances the slot when it succeeded,
@@ -153,16 +162,15 @@ class ScheduleOps internal constructor(
         scope: RunScope,
         realNow: Long,
     ): InstanceOutcome {
-        val state = latestJobState(context, instanceRef)
+        val latest = latestJob(context, instanceRef)
+        val state = latest?.state as? JobState
         if (!isEnabled(job, state)) {
             return InstanceOutcome(TriggerStatus.DISABLED, reason = "Job '${job.name}' is disabled.")
         }
         return context.jobGate.tryWithLock(instanceRef) {
             val runner = timerRunnerFor(context, instanceRef)
             val claimed = runner?.manualJobs?.claim(instanceRef, ScheduleJobs.TICK_KEY)
-            if (claimed == ManualTimerClaim.InProgress) {
-                return@tryWithLock alreadyRunning(job, instanceRef)
-            }
+            ManualRunReasons.notClaimed(claimed, job, instanceRef)?.let { return@tryWithLock it }
             val claim = claimed as? ManualTimerClaim.Held
             val dueSlotRun = shouldAdvanceTimer(claim, scope, job, realNow)
             // Run in-process, the due slot of a job of several handlers would be lost to a handler that fails, or run
@@ -171,24 +179,26 @@ class ScheduleOps internal constructor(
             val runs = HandlerRuns(bindings.size)
             var advanceTimer = false
             var held = true
+            var ran = false
             val outcome = try {
                 if (refused) {
-                    InstanceOutcome(
-                        TriggerStatus.FAILED,
-                        reason = refusedReason(context, job, bindings, instanceRef),
-                        refused = true,
-                    )
+                    ManualRunReasons.refusal(context.context, job, bindings, instanceRef)
                 } else {
-                    val slot = slotOf(claim, state)
-                    val tick = syntheticTickEvent(context, job, state, instanceRef, partition, slot, scope)
-                    runner.underClaim(claim) { runHandlers(context, bindings, tick, runs, scope) }
-                    val result = runs.outcome()
-                    advanceTimer = result.status != TriggerStatus.FAILED && dueSlotRun
-                    result
+                    // Under the claim, renewed: no tick is sent after the check, however long its reads take.
+                    runner.underClaim(claim) {
+                        PriorTicks.waiting(context, bindings, job, instanceRef, latest, claim) ?: run {
+                            ran = true
+                            val slot = slotOf(claim, state)
+                            val tick = syntheticTickEvent(context, job, state, instanceRef, partition, slot, scope)
+                            runHandlers(context, bindings, tick, runs, scope)
+                            runs.outcome().also { advanceTimer = it.status != TriggerStatus.FAILED && dueSlotRun }
+                        }
+                    }
                 }
             } catch (lost: ManualClaimLostException) {
                 logger.warn { "Manual run of job '${job.name}' on $instanceRef lost the claim of ${lost.timerId}." }
-                InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), lostReason(job, instanceRef))
+                val reason = ManualRunReasons.lost(job, instanceRef)
+                InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -196,12 +206,10 @@ class ScheduleOps internal constructor(
                 val reason = classification.reasonOf(failure)
                 InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
             } finally {
-                if (claim != null && runner != null) {
-                    held = runner.manualJobs.release(claim, advanceTimer, clock.millis())
-                }
+                held = runner.release(claim, advanceTimer)
             }
-            if (held || refused) outcome else outcome.lost(lostReason(job, instanceRef))
-        } ?: alreadyRunning(job, instanceRef)
+            outcome.released(held, ran, ManualRunReasons.lost(job, instanceRef))
+        } ?: ManualRunReasons.alreadyRunning(job, instanceRef)
     }
 
     /** Runs each of [bindings] on [tick] in turn, into [runs]. */
@@ -234,27 +242,6 @@ class ScheduleOps internal constructor(
         InstanceOutcome(TriggerStatus.FAILED, reason = classification.reasonOf(failure))
     }
 
-    private fun refusedReason(
-        context: ContextNode,
-        job: ScheduleJob,
-        bindings: List<ProcessorBinding<*>>,
-        instanceRef: AggregateRef,
-    ): String =
-        "Job '${job.name}' has ${bindings.size} handlers (${bindings.joinToString { it.name }}): a run of the due " +
-            "slot of instance '${instanceRef.id}' with ${fullRunOf(job)} is refused, as it would lose the slot for " +
-            "a handler that fails or have the regular tick run it again for the others. Nothing was run for this " +
-            "instance. Fire the slot's own tick instead: fire-timer on the instance's tick timer (context " +
-            "'${context.context}', " +
-            "aggregate '${ScheduleJobs.AGGREGATE}', tenantId '${instanceRef.tenantId}', id '${instanceRef.id}', " +
-            "key '${ScheduleJobs.TICK_KEY}') runs every handler through its own subscription."
-
-    /** What a full run of a slot of [job] leaves out: what makes a run of its due slot that slot's run. */
-    private fun fullRunOf(job: ScheduleJob): String = if (job.scope == JobScope.TENANT) {
-        "no 'now' and no 'aggregateIds' (the 'tenantId' of a TENANT job selects its instance, it filters nothing)"
-    } else {
-        "no 'now', no 'tenantId' and no 'aggregateIds'"
-    }
-
     /**
      * The slot a run runs: the claimed one, or with no claim the one after the job instance's last, the first when it
      * has none.
@@ -262,19 +249,13 @@ class ScheduleOps internal constructor(
     private fun slotOf(claim: ManualTimerClaim.Held?, state: JobState?): Long =
         claim?.loaded?.slot ?: state?.slot?.plus(1)?.coerceAtLeast(1L) ?: 1L
 
-    private fun alreadyRunning(job: ScheduleJob, instanceRef: AggregateRef) = InstanceOutcome(
-        TriggerStatus.IN_PROGRESS,
-        reason = "Job '${job.name}' instance '${instanceRef.id}' is already running.",
-    )
+    /** Gives [claim] back, the slot advanced when [advance]: whether it was still held; true when the run took none. */
+    private suspend fun TimerRunner?.release(claim: ManualTimerClaim.Held?, advance: Boolean): Boolean =
+        if (this != null && claim != null) manualJobs.release(claim, advance, this@ScheduleOps.clock.millis()) else true
 
     /** Runs [block] under [claim], renewed while it runs, or as it is when the run took no claim. */
     private suspend fun <T> TimerRunner?.underClaim(claim: ManualTimerClaim.Held?, block: suspend () -> T): T =
         if (this != null && claim != null) manualJobs.withClaim(claim, block) else block()
-
-    private fun lostReason(job: ScheduleJob, instanceRef: AggregateRef): String =
-        "Job '${job.name}' instance '${instanceRef.id}' lost the claim of its tick timer while it ran, so the regular " +
-            "tick may run the same slot. The commands listed were executed; a run stopped before its end may have " +
-            "sent commands that are not listed."
 
     private suspend fun executeSyntheticTick(
         context: ContextNode,
@@ -464,13 +445,14 @@ class ScheduleOps internal constructor(
         return kept to filtered
     }
 
+    /** The job instance [ref]'s latest state, at its version, or null when it has none. */
     @Suppress("UNCHECKED_CAST")
-    private suspend fun latestJobState(context: ContextNode, ref: AggregateRef): JobState? {
+    private suspend fun latestJob(context: ContextNode, ref: AggregateRef): CachedState? {
         val model = context.models.firstOrNull { it.type == ref.type } as? AggregateModel<JobState> ?: return null
         val snapshot = context.backends.snapshotLoads?.let { store ->
             runCatching { context.kernel.tolerant(store).load(ref) }.getOrNull()
         }
-        return context.kernel.stateAt(model, ref, MAX_INSTANT, snapshot)?.state as? JobState
+        return context.kernel.stateAt(model, ref, MAX_INSTANT, snapshot)
     }
 
     private fun isEnabled(job: ScheduleJob, state: JobState?): Boolean = when {

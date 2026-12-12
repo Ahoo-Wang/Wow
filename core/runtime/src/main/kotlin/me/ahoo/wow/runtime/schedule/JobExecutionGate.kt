@@ -19,9 +19,10 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Serializes executions of each `@OnSchedule` job instance on a node between its regular tick subscription and manual
- * on-demand runs ([me.ahoo.wow.runtime.node.ScheduleOps]), so a regular tick and a manual run never execute the same
- * instance concurrently.
+ * Serializes executions of each `@OnSchedule` job instance on one node between its regular tick subscriptions and
+ * manual on-demand runs ([me.ahoo.wow.runtime.node.ScheduleOps]). It holds on this node only: a manual run on another
+ * node is kept apart from a tick still being handled here by waiting until every subscription of the job has handled
+ * the instance's last tick ([me.ahoo.wow.runtime.node.PriorTicks]).
  */
 internal class JobExecutionGate {
     private val locks = ConcurrentHashMap<AggregateRef, Mutex>()
