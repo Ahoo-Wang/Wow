@@ -74,6 +74,8 @@ class OneSubtypeTombstonesTest {
             // Recorded: the gate passes it, as a release that changed nothing else would.
             build.record()
             build.recordReport.readText().assert().doesNotContain("UNREADABLE")
+            // And the next build, unchanged, passes the gate over what that release recorded.
+            build.check()
             return
         }
         val message = assertThrows<IllegalStateException> { build.check() }.message

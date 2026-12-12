@@ -85,6 +85,21 @@ class OwnPathKeysReadingTest {
     }
 
     @Test
+    fun `a wrapper array's kept type id below the root is read at its position`() {
+        val wrapper = { id: String ->
+            mapOf(TYPE to "array", PREFIX_ITEMS to listOf(mapOf(CONST to id), mapOf(TYPE to OBJECT)))
+        }
+        val grownArray = body(union(wrapper("bank"), wrapper("card")))
+        val fields = mapOf("payment[0]" to mapOf(CONST to "card"), "payment[1].number" to STRING)
+        read(fields, grownArray, grownArray).assert().isEqualTo(
+            mapOf(
+                "payment[0]" to "payment.anyOf[[0]=\"card\"][0]",
+                "payment[1].number" to "payment.anyOf[[0]=\"card\"][1].number",
+            ),
+        )
+    }
+
+    @Test
     fun `a key moved onto one the baseline keeps already stays where it is`() {
         val old = body(one(subtype("card", "holder" to STRING)))
         val defs = mapOf("Old" to old, "New" to grown)

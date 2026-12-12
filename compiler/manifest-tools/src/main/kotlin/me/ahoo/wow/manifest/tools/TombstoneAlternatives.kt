@@ -147,9 +147,10 @@ internal object TombstoneAlternatives {
     }
 
     /**
-     * Whether a value of [alternative] holds its type id at [place] whenever it reads: always in a wrapper form; at a
-     * property, when the alternative requires it, as the generator writes every subtype but its type's `defaultImpl`,
-     * which a value with no type id is read as.
+     * Whether a value of [alternative] holds its type id at [place] whenever it reads, as the generator writes it:
+     * always in a wrapper form, the wrapper being the type id (a value read unwrapped as a `defaultImpl` is of another
+     * shape, which the comparison refuses); at a property, when the alternative requires it, as the generator writes
+     * every subtype but its type's `defaultImpl`, which a value with no type id is read as.
      */
     fun requires(alternative: Any?, defs: Map<String, Any?>, place: String): Boolean =
         place == WRAPPER_OBJECT_PLACE || place == WRAPPER_ARRAY_PLACE || place in requiredAcross(alternative, defs)

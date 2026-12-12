@@ -202,6 +202,17 @@ internal object EventTombstones {
     ): Pair<Map<String, Any?>, Map<String, Any?>> {
         val fields = priorFields.toMutableMap()
         val defs = priorDefs.toMutableMap()
+        val liveCurrent = collectLiveProperties(mapOf(REF to newSchema), currentDefs)
+        // A field re-added as a live (non-readOnly) property is now guarded by the current schema; preserve tombstones
+        // for any sub-fields of a tombstoned object that the re-added object leaves out.
+        val readded = { paths: List<String> ->
+            paths.forEach { path ->
+                val liveSchema = liveCurrent[path]?.schema ?: return@forEach
+                val priorSchema = fields.remove(path)
+                recordRemoved(path, priorSchema, liveSchema, defs, currentDefs, fields, defs)
+            }
+        }
+        readded(fields.keys.toList())
         recordRemoved(
             prefix = "",
             oldRaw = mapOf(REF to oldSchema),
@@ -211,17 +222,11 @@ internal object EventTombstones {
             fields = fields,
             tombstoneDefs = defs,
         )
-        OwnPathKeys.persisted(fields, defs, oldSchema, oldDefs, newSchema, currentDefs).forEach { (key, readAs) ->
-            if (readAs !in fields) fields[readAs] = fields.remove(key)
-        }
-        val liveCurrent = collectLiveProperties(mapOf(REF to newSchema), currentDefs)
-        // A field re-added as a live (non-readOnly) property is now guarded by the current schema; preserve tombstones
-        // for any sub-fields of a tombstoned object that the re-added object leaves out.
-        fields.keys.toList().forEach { path ->
-            val liveSchema = liveCurrent[path]?.schema ?: return@forEach
-            val priorSchema = fields.remove(path)
-            recordRemoved(path, priorSchema, liveSchema, defs, currentDefs, fields, defs)
-        }
+        // A key moved onto a field the type's one subtype holds again is cleared as such a field is.
+        val moved = OwnPathKeys.persisted(fields, defs, oldSchema, oldDefs, newSchema, currentDefs)
+            .filterValues { it !in fields }
+            .map { (key, readAs) -> readAs.also { fields[it] = fields.remove(key) } }
+        readded(moved)
         return fields.toSortedMap() to pruneDefs(fields.values, defs).toSortedMap()
     }
 

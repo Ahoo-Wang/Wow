@@ -166,14 +166,20 @@ internal object OwnPathKeys {
             place: String,
             defaultsTo: (Alternative) -> Boolean,
         ) {
-            val ownKey = EventTombstones.join(prefix, place)
+            // A wrapper object's type id is its one property's name, which no key keeps.
+            if (place.isEmpty()) return
+            val ownKey = at(prefix, place)
             val kept = keys.entries.firstOrNull { it.value == ownKey }?.key ?: return
             val alternative = TombstoneAlternatives.constOf(fields[kept], fieldDefs)
                 ?.let { TombstoneAlternatives.named(union, place, it) }
                 ?: return
-            keys[kept] = EventTombstones.join(EventTombstones.join(prefix, alternative.key), place)
+            keys[kept] = at(EventTombstones.join(prefix, alternative.key), place)
             if (defaultsTo(alternative)) readUnder(prefix, alternative)
         }
+
+        /** The key of the type id's [place] under [prefix]: a property's after a dot, a wrapper array's position not. */
+        private fun at(prefix: String, place: String): String =
+            if (place.startsWith("[")) "$prefix$place" else EventTombstones.join(prefix, place)
 
         /** Reads each key under [prefix] that names no alternative there as [alternative]'s. */
         private fun readUnder(prefix: String, alternative: Alternative) {
