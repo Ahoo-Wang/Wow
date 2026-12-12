@@ -70,6 +70,9 @@ class LateSharedMemberTakeoverTest {
     private val refusingSharedReads = AtomicBoolean(false)
     private val sharedRefused = CompletableDeferred<Unit>()
 
+    /** Runs once, before the next resolve of an entry parked under onC's name. */
+    private val beforeMemberResolve = AtomicReference<(suspend () -> Unit)?>(null)
+
     /** Completed once the runtime read a page holding an entry parked under onC's name. */
     private val memberRead = CompletableDeferred<Unit>()
 
@@ -92,6 +95,18 @@ class LateSharedMemberTakeoverTest {
                     memberRead.complete(Unit)
                 }
             }
+        }
+
+        override suspend fun resolve(
+            subscription: SubscriptionId,
+            ref: AggregateRef,
+            partition: Int,
+            parking: Long?,
+        ): ParkedAggregate? {
+            if (subscription == onCId) {
+                beforeMemberResolve.getAndSet(null)?.invoke()
+            }
+            return ledger.resolve(subscription, ref, partition, parking)
         }
     }
 
@@ -358,6 +373,26 @@ class LateSharedMemberTakeoverTest {
                 ledger.parked(onCId, refs[1]) == null && ledger.parked(sharedId, refs[1])?.fromVersion == 1
             }
             handled.assert().doesNotContain(6L)
+        }
+
+    @Test
+    fun `a park under the member name between an adoption's read and its resolve stays for a later run`(): Unit =
+        runBlocking {
+            val refs = appendOrders()
+            log.append(orderStream(refs[1], 2))
+            checkpoints.save(group, SHARED, 0, 6L)
+            // onC parked o-2 from its second version. While the start takes it, a node of the release before parks o-2
+            // under onC's name from its first version, a later failure.
+            ledger.park(parking(onCId, refs[1], fromVersion = 2))
+            beforeMemberResolve.set {
+                ledger.park(parking(onCId, refs[1], fromVersion = 1, failedAt = clock.millis() + 1))
+            }
+            runtime().start(setOf(0))
+
+            // The start's resolve named the parking it took, so the earlier one stayed, and a scan takes it.
+            eventually(BOUND) {
+                ledger.parked(onCId, refs[1]) == null && ledger.parked(sharedId, refs[1])?.fromVersion == 1
+            }
         }
 
     @Test
