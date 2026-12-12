@@ -19,7 +19,8 @@ import {
   type WowClientOptions,
   WowHeaders,
 } from './http.js';
-import { eventNumbers, recordNumbers, type TextNumbers } from './exactJson.js';
+import type { TextNumbers } from './exactJson.js';
+import { eventNumbers, recordNumbers } from './recordNumbers.js';
 import { FrameworkErrorCodes, WowProblemError } from './problem.js';
 import type {
   AccessValues,

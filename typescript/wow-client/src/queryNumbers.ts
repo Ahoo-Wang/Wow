@@ -16,7 +16,8 @@ import type {
   AggregationMetric,
   AggregationQuery,
 } from './dsl/aggregation/index.js';
-import { numberMarkAt, recordNumbers, type TextNumbers } from './exactJson.js';
+import { numberMarkAt, type TextNumbers } from './exactJson.js';
+import { recordNumbers } from './recordNumbers.js';
 import { filterNumbers } from './filterNumbers.js';
 
 /**

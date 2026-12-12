@@ -17,7 +17,8 @@ import type {
 } from './dsl/aggregation/index.js';
 import type { CursorPage, CursorQuery } from './dsl/cursorQuery.js';
 import type { Projected } from './dsl/projection.js';
-import { eventNumbers, recordNumbers, type TextNumbers } from './exactJson.js';
+import type { TextNumbers } from './exactJson.js';
+import { eventNumbers, recordNumbers } from './recordNumbers.js';
 import type {
   DescriptorResult,
   QueryModelDescriptor,

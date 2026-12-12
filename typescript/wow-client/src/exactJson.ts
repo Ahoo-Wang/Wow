@@ -11,8 +11,6 @@
  * limitations under the License.
  */
 
-import type { AggregateType } from './wire.js';
-
 /**
  * Which numbers of a JSON value a client reads and writes as their exact
  * text: an `int64`, `bigint` or `decimal` field of a Manifest, which
@@ -601,33 +599,4 @@ function membersOf(
     }
     at = kind(members['*'], true);
   }
-}
-
-/**
- * The marks of a record's `members` that mark something, by member, or
- * `undefined` when none does.
- */
-export function recordNumbers(
-  members: Readonly<Record<string, TextNumbers | undefined>>,
-): TextNumbers | undefined {
-  const marked = Object.entries(members).filter(
-    (entry): entry is [string, TextNumbers] => entry[1] !== undefined,
-  );
-  return marked.length === 0 ? undefined : Object.fromEntries(marked);
-}
-
-/**
- * The exact numbers ({@link TextNumbers}) of an aggregate type's events: each
- * event's `body` by its `name`.
- */
-export function eventNumbers(type: AggregateType): TextNumbers | undefined {
-  const events = type.textNumbers?.events;
-  return events === undefined
-    ? undefined
-    : textNumbersBy(
-        'name',
-        Object.fromEntries(
-          Object.entries(events).map(([name, body]) => [name, { body }]),
-        ),
-      );
 }
