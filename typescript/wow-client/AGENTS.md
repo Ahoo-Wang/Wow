@@ -47,6 +47,10 @@ lists. Regenerate the fixture from the repository root, never edit it:
 `test/fixtures/scope-spellings.json`, which `TypeScriptScopeSpellingsTest` of
 `:api` writes from `ScopeHeader`: each target's `Wow-Scope` and what the node
 reads it as (`--tests "*TypeScriptScopeSpellingsTest"`, same command).
+`test/datasetNumbers.test.ts` reads a dataset's exact numbers from
+`test/fixtures/dataset-descriptor.json`, a dataset's descriptor as its query
+route writes it, which `TypeScriptDatasetDescriptorTest` of `:query` writes
+(`./gradlew :query:test --tests "*TypeScriptDatasetDescriptorTest" --rerun -Dwow-test.snapshot.update=true`).
 
 ## Project Structure
 
@@ -64,7 +68,8 @@ src/
   answerBound.ts  — (internal) the bound over a command's whole answer, and the `wow.command.unknown` error of an answer lost; the command client's alone
   streams.ts      — CommandResultStream; (internal) the SSE readers of command results and query rows, and their resumption
   commands.ts     — CommandClient (send, wait and stream of a CommandRequest, Kotlin's), CommandRequest, CommandOptions, CommandClientOptions, LifecycleCommands
-  queries.ts      — QueryModelClient, SnapshotQueryClient, EventQueryClient, DatasetClient
+  queries.ts      — QueryModelClient, SnapshotQueryClient, EventQueryClient
+  datasets.ts     — DatasetClient; a dataset's query client, its rows' exact numbers taken from its descriptor (#8975)
   state.ts        — StateClient: state reads at a version or a time, and traces
   manifest.ts     — The Manifest's types and fetchManifest (GET /wow/manifest)
   dsl/            — The query DSL; imports no client module and no fetcher package
@@ -84,7 +89,7 @@ test/
   wireNames.test.ts, fixtures/wire-names.json — Each Wow enumeration declared here, held to what the JVM writes
   scopeSpellings.test.ts, fixtures/scope-spellings.json — Wow-Scope as formatScope spells it, held to what the JVM reads
   golden/dsl-wire.json, dslWire.test.ts — Every DSL builder's JSON
-  commandClient.test.ts, commandResults.test.ts, commandStream.test.ts, queries.test.ts, state.test.ts, manifest.test.ts,
+  commandClient.test.ts, commandResults.test.ts, commandStream.test.ts, queries.test.ts, datasetNumbers.test.ts (fixtures/dataset-descriptor.json), state.test.ts, manifest.test.ts,
   edges.test.ts, resumableStreams.test.ts — The clients against a stubbed fetch (fixtures/fetchStub.ts, fixtures/clients.ts)
   commandBounds.test.ts, pathSegments.test.ts — The clients against a real HTTP server on 127.0.0.1 (fixtures/httpServer.ts): a command's bound and its lost answers, ids a path cannot carry
   wait.test.ts, problem.test.ts — Wow-Wait and Wow-Scope as the headers spell them; problems as a client reads them

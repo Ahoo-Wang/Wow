@@ -223,7 +223,7 @@ export type OrderAccess = NoAccess;
 export type OrderEvent = CommittedEvent<'eshop-ordering.order.OrderAwaitingValidation', OrderAwaitingValidation> | CommittedEvent<'eshop-ordering.order.OrderCancelled', OrderCancelled> | CommittedEvent<'eshop-ordering.order.OrderPaid', OrderPaid> | CommittedEvent<'eshop-ordering.order.OrderShipped', OrderShipped> | CommittedEvent<'eshop-ordering.order.OrderStockConfirmed', OrderStockConfirmed> | CommittedEvent<'eshop-ordering.order.OrderStockItemConfirmed', OrderStockItemConfirmed> | CommittedEvent<'eshop-ordering.order.OrderSubmitted', OrderSubmitted> | SystemEvent;
 ```
 
-`parseJson` and `stringifyJson` of `@ahoo-wang/wow-client` do the same for a request of your own, and a hand-written client takes the same marks (`TextNumbers`): `ServiceRoutes` by `textNumbers: { 'context.route': { request, response } }`, `DatasetClient.dataset(context, dataset, textNumbers)` for a dataset's rows. The marks take these forms:
+`parseJson` and `stringifyJson` of `@ahoo-wang/wow-client` do the same for a request of your own, and a hand-written client takes the same marks (`TextNumbers`): `ServiceRoutes` by `textNumbers: { 'context.route': { request, response } }`, `DatasetClient.dataset(context, dataset, textNumbers)` for a dataset's rows, in place of the marks it takes from the dataset's descriptor ([Query datasets](./queries#query-datasets)). The marks take these forms:
 
 | Form | Marks | Example |
 | --- | --- | --- |

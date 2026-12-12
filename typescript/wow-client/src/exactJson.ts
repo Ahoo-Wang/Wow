@@ -11,8 +11,6 @@
  * limitations under the License.
  */
 
-import type { AggregateType } from './wire.js';
-
 /**
  * Which numbers of a JSON value a client reads and writes as their exact
  * text: an `int64`, `bigint` or `decimal` field of a Manifest, which
@@ -46,6 +44,50 @@ const OR: unique symbol = Symbol('wow.textNumbersOr');
 
 /** The key of a {@link TextNumbersByName}: a symbol, so no member name is mistaken for it. */
 const BY: unique symbol = Symbol('wow.textNumbersBy');
+
+/**
+ * The key of the marks of a number read as its text only where a double
+ * would not hold it: {@link pastSafeIntegers}. A symbol, so no member name
+ * is mistaken for it; no caller writes it.
+ */
+const PAST_SAFE: unique symbol = Symbol('wow.textNumbersPastSafe');
+
+/**
+ * The marks of a value that is either a number, read as its text only when
+ * it is an integer `Number.isSafeInteger` refuses (past ±(2^53 − 1)), or an
+ * object or array its `members` mark (internal, #8975). A dataset's client
+ * reads its integer fields so: a safe integer stays the `number` it always
+ * was, and only one a double would round is kept as its digits. These
+ * marks read a JSON text; a body is written with the `true` marks
+ * `filterNumbers` gives a filter's operands on such a field.
+ */
+export function pastSafeIntegers(
+  members: Readonly<Record<string, TextNumbers>> = {},
+): TextNumbers {
+  return { ...members, [PAST_SAFE]: true } as TextNumbers;
+}
+
+/** Whether `marks`, of one kind, are {@link pastSafeIntegers}'. */
+function pastSafe(marks: TextNumbers | undefined): boolean {
+  return typeof marks === 'object' && PAST_SAFE in marks;
+}
+
+/** An integer token a double would not hold exactly. */
+function unsafeInteger(text: string): boolean {
+  return /^-?\d+$/.test(text) && !Number.isSafeInteger(Number(text));
+}
+
+/**
+ * A number token's value under `marks`: its text where they mark it, or
+ * where they mark it {@link pastSafeIntegers} and a double would round it;
+ * else the `number` `JSON.parse` reads.
+ */
+function numberValue(marks: TextNumbers | undefined, text: string): unknown {
+  const mine = kind(marks, false);
+  return mine === true || (pastSafe(mine) && unsafeInteger(text))
+    ? text
+    : Number(text);
+}
 
 /** A number read exactly, or an object or array marked as given: {@link textNumbersOr}. */
 export interface TextNumbersOr {
@@ -87,7 +129,12 @@ export function marksNothing(marks: TextNumbers | undefined): boolean {
   if (marks === undefined) return true;
   // A lazy mark is a recursive type's, which the generator writes only for a
   // type that marks something: following it could go round forever.
-  if (marks === true || typeof marks === 'function' || OR in marks) {
+  if (
+    marks === true ||
+    typeof marks === 'function' ||
+    OR in marks ||
+    PAST_SAFE in marks
+  ) {
     return false;
   }
   return Object.values(BY in marks ? marks[BY].cases : marks).every(
@@ -166,9 +213,7 @@ function define(target: Record<string, unknown>, key: string, value: unknown) {
 
 /** Resolves the numbers of a captured value against its now known marks. */
 function resolve(value: unknown, marks: TextNumbers | undefined): unknown {
-  if (value instanceof Captured) {
-    return kind(marks, false) === true ? value.text : Number(value.text);
-  }
+  if (value instanceof Captured) return numberValue(marks, value.text);
   const mine = own(marks, value);
   if (Array.isArray(value)) {
     for (let index = 0; index < value.length; index++) {
@@ -254,7 +299,7 @@ class Parser {
       default: {
         const text = this.number();
         if (capture) return new Captured(text);
-        return kind(marks, false) === true ? text : Number(text);
+        return numberValue(marks, text);
       }
     }
   }
@@ -494,20 +539,41 @@ export function marksNumberAt(
   marks: TextNumbers | undefined,
   path: string,
 ): boolean {
+  return numberMarkAt(marks, path) !== undefined;
+}
+
+/**
+ * The marks of a number at the dotted `path`, as {@link marksNumberAt}
+ * finds it (internal): `true` where any marks read it as its text, else
+ * {@link pastSafeIntegers}' where any read it so, else `undefined`. An
+ * aggregation's key or stored value of the field is read with them.
+ */
+export function numberMarkAt(
+  marks: TextNumbers | undefined,
+  path: string,
+): TextNumbers | undefined {
   let at: readonly TextNumbers[] = marks === undefined ? [] : [marks];
   for (const name of path.split('.')) {
     at = at.flatMap(each => membersOf(each, name));
-    if (at.length === 0) return false;
+    if (at.length === 0) return undefined;
   }
-  return at.some(numberAt);
+  return strongest(at.map(numberMark));
 }
 
-/** Whether `marks` mark a number: a field of numbers, an array of them, by its items. */
-function numberAt(marks: TextNumbers): boolean {
+/** The marks of a number `marks` mark: of a field of numbers, of an array of them by its items. */
+function numberMark(marks: TextNumbers): TextNumbers | undefined {
   const items = membersOf(marks, '*');
-  return items.length === 0
-    ? kind(marks, false) === true
-    : items.some(numberAt);
+  if (items.length > 0) return strongest(items.map(numberMark));
+  const mine = kind(marks, false);
+  return mine === true ? true : pastSafe(mine) ? pastSafeIntegers() : undefined;
+}
+
+/** `true` when any of `marks` is, else a {@link pastSafeIntegers} one, else `undefined`. */
+function strongest(
+  marks: readonly (TextNumbers | undefined)[],
+): TextNumbers | undefined {
+  if (marks.includes(true)) return true;
+  return marks.find(pastSafe);
 }
 
 /**
@@ -533,33 +599,4 @@ function membersOf(
     }
     at = kind(members['*'], true);
   }
-}
-
-/**
- * The marks of a record's `members` that mark something, by member, or
- * `undefined` when none does.
- */
-export function recordNumbers(
-  members: Readonly<Record<string, TextNumbers | undefined>>,
-): TextNumbers | undefined {
-  const marked = Object.entries(members).filter(
-    (entry): entry is [string, TextNumbers] => entry[1] !== undefined,
-  );
-  return marked.length === 0 ? undefined : Object.fromEntries(marked);
-}
-
-/**
- * The exact numbers ({@link TextNumbers}) of an aggregate type's events: each
- * event's `body` by its `name`.
- */
-export function eventNumbers(type: AggregateType): TextNumbers | undefined {
-  const events = type.textNumbers?.events;
-  return events === undefined
-    ? undefined
-    : textNumbersBy(
-        'name',
-        Object.fromEntries(
-          Object.entries(events).map(([name, body]) => [name, { body }]),
-        ),
-      );
 }

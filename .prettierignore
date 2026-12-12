@@ -34,6 +34,9 @@ typescript/wow-client/test/fixtures/wire-names.json
 # The Wow-Scope spellings, written byte for byte by api's
 # TypeScriptScopeSpellingsTest and held by wow-client's scopeSpellings.test.ts.
 typescript/wow-client/test/fixtures/scope-spellings.json
+# A dataset's descriptor as its query route writes it, written byte for byte by
+# query's TypeScriptDatasetDescriptorTest and read by wow-client's datasetNumbers.test.ts.
+typescript/wow-client/test/fixtures/dataset-descriptor.json
 # Generated from the view store's Manifest baseline, held byte for byte by
 # typescript/wow-view-store/test/generated.test.ts.
 typescript/wow-view-store/src/generated/

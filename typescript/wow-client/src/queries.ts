@@ -17,7 +17,8 @@ import type {
 } from './dsl/aggregation/index.js';
 import type { CursorPage, CursorQuery } from './dsl/cursorQuery.js';
 import type { Projected } from './dsl/projection.js';
-import { eventNumbers, recordNumbers, type TextNumbers } from './exactJson.js';
+import type { TextNumbers } from './exactJson.js';
+import { eventNumbers, recordNumbers } from './recordNumbers.js';
 import type {
   DescriptorResult,
   QueryModelDescriptor,
@@ -40,7 +41,6 @@ import type {
 import {
   type Answer,
   entityTag,
-  pathSegment,
   type RequestOptions,
   send,
   type WowClientOptions,
@@ -50,7 +50,6 @@ import type {
   AccessField,
   AccessValues,
   AggregateType,
-  DatasetList,
   EventStreamField,
   EventStream,
   CommittedEvent,
@@ -93,11 +92,18 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     readonly textNumbers?: TextNumbers,
   ) {}
 
-  /** The marks of a list or page of records. */
-  private get pageNumbers(): TextNumbers | undefined {
-    return this.textNumbers === undefined
-      ? undefined
-      : { list: { '*': this.textNumbers } };
+  /**
+   * The exact numbers of each record this client reads: its
+   * {@link textNumbers}. A client that learns them elsewhere answers them
+   * here: a dataset's, from its descriptor (#8975).
+   *
+   * @param options - The read's own options, for a request it makes first
+   */
+  protected recordMarks(
+    options?: RequestOptions,
+  ): Promise<TextNumbers | undefined> {
+    void options;
+    return Promise.resolve(this.textNumbers);
   }
 
   /**
@@ -116,7 +122,14 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     query: ListQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<unknown> {
-    const answer = await this.post('list', query, this.pageNumbers, options);
+    const records = await this.recordMarks(options);
+    const answer = await this.post(
+      'list',
+      query,
+      records,
+      page(records),
+      options,
+    );
     return readQueryJson(answer, 'list', LIST_RESULT_FIELDS);
   }
 
@@ -179,6 +192,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     const resume =
       options.resume === false ? { maxAttempts: 1 } : options.resume;
     const limit = query.limit;
+    const records = await this.recordMarks(options);
     const open = (
       lastEventId: string | undefined,
       received: number,
@@ -187,7 +201,8 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       return this.post(
         'list',
         limit === undefined ? query : { ...query, limit: limit - received },
-        this.textNumbers,
+        records,
+        records,
         signal === undefined ? options : { ...options, signal },
         'text/event-stream',
         lastEventId,
@@ -214,7 +229,14 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     query: PagedQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<unknown> {
-    const answer = await this.post('paged', query, this.pageNumbers, options);
+    const records = await this.recordMarks(options);
+    const answer = await this.post(
+      'paged',
+      query,
+      records,
+      page(records),
+      options,
+    );
     return readQueryJson(answer, 'paged', PAGED_LIST_FIELDS);
   }
 
@@ -231,7 +253,14 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     query: CursorQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<unknown> {
-    const answer = await this.post('cursor', query, this.pageNumbers, options);
+    const records = await this.recordMarks(options);
+    const answer = await this.post(
+      'cursor',
+      query,
+      records,
+      page(records),
+      options,
+    );
     return readQueryJson(answer, 'cursor', CURSOR_PAGE_FIELDS);
   }
 
@@ -253,9 +282,10 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     query: SingleQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<unknown> {
+    const records = await this.recordMarks(options);
     let answer: Answer;
     try {
-      answer = await this.post('single', query, this.textNumbers, options);
+      answer = await this.post('single', query, records, records, options);
     } catch (error) {
       if (isNoMatch(error)) return undefined;
       throw error;
@@ -268,8 +298,9 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     query: CountQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<CountResult> {
-    // A count is an integer far below 2^53: no exact numbers.
-    const answer = await this.post('count', query, undefined, options);
+    // A count is an integer far below 2^53: no exact numbers in its answer.
+    const records = await this.recordMarks(options);
+    const answer = await this.post('count', query, records, undefined, options);
     return readQueryJson<CountResult>(answer, 'count', COUNT_RESULT_FIELDS);
   }
 
@@ -291,10 +322,12 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     query: AggregationQuery<FIELDS, string>,
     options?: RequestOptions,
   ): Promise<AggregationResult<ROW>> {
+    const records = await this.recordMarks(options);
     const answer = await this.post(
       'aggregate',
       query,
-      rowNumbers(query, this.textNumbers),
+      records,
+      rowNumbers(query, records),
       options,
     );
     return readQueryJson<AggregationResult<ROW>>(
@@ -340,12 +373,13 @@ export class QueryModelClient<R, FIELDS extends string = string> {
 
   /**
    * Posts a query of `kind`, its answer's exact numbers `numbers`: each
-   * filter's operands on a field the records hold as exact text are written
-   * as the numbers they spell (`bodyNumbers`).
+   * filter's operands on a field the records (marked `records`) hold as exact
+   * text are written as the numbers they spell (`bodyNumbers`).
    */
   private post(
     kind: string,
     query: object,
+    records: TextNumbers | undefined,
     numbers: TextNumbers | undefined,
     options?: RequestOptions,
     accept?: string,
@@ -356,10 +390,15 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       path: this.path,
       headers: { Accept: accept, [WowHeaders.LAST_EVENT_ID]: lastEventId },
       body: { ...query, kind },
-      numbers: { body: bodyNumbers(query, this.textNumbers), answer: numbers },
+      numbers: { body: bodyNumbers(query, records), answer: numbers },
       options,
     });
   }
+}
+
+/** The marks of a list or page of records marked `records`. */
+function page(records: TextNumbers | undefined): TextNumbers | undefined {
+  return records === undefined ? undefined : { list: { '*': records } };
 }
 
 /**
@@ -414,11 +453,11 @@ const DESCRIPTOR_FIELDS: readonly ShapeField[] = [
   ['model', 'string', isString],
 ];
 
-const DATASET_LIST_FIELDS: readonly ShapeField[] = [
-  ['datasets', 'array', Array.isArray],
-];
-
-function invalidQueryAnswer(
+/**
+ * The `wow.query.failed` (502) error of a query answer that cannot be read
+ * (internal): `reason` says why.
+ */
+export function invalidQueryAnswer(
   operation: string,
   reason: string,
   cause?: unknown,
@@ -437,7 +476,8 @@ function invalidQueryAnswer(
   );
 }
 
-async function readQueryJson<T>(
+/** `answer`'s JSON, checked to have `fields` (internal). */
+export async function readQueryJson<T>(
   answer: Answer,
   operation: string,
   fields: readonly ShapeField[],
@@ -541,54 +581,6 @@ export class EventQueryClient<
         events: events === undefined ? undefined : { '*': events },
         access: type.textNumbers?.access,
       }),
-    );
-  }
-}
-
-/**
- * The datasets of a Wow service: registered at run
- * time, so not in the Manifest. Lists those the caller sees and queries
- * each as a snapshot model is queried.
- *
- * @experimental
- */
-export class DatasetClient {
-  /** @param options - How the service is reached */
-  constructor(private readonly options: WowClientOptions = {}) {}
-
-  /** The datasets the caller sees, by name. */
-  async list(options?: RequestOptions): Promise<DatasetList> {
-    const answer = await send(this.options, {
-      method: 'GET',
-      path: '/wow/dataset',
-      numbers: {},
-      options,
-    });
-    return readQueryJson<DatasetList>(
-      answer,
-      'dataset list',
-      DATASET_LIST_FIELDS,
-    );
-  }
-
-  /**
-   * The query client of the dataset `context.dataset`. A dataset is
-   * registered at run time, so no Manifest declares its rows' exact numbers:
-   * a caller that knows them passes them.
-   *
-   * @typeParam R - The row's type.
-   * @typeParam FIELDS - The dataset's field paths.
-   * @param textNumbers - The exact numbers of each row ({@link TextNumbers})
-   */
-  dataset<R = Record<string, unknown>, FIELDS extends string = string>(
-    context: string,
-    dataset: string,
-    textNumbers?: TextNumbers,
-  ): QueryModelClient<R, FIELDS> {
-    return new QueryModelClient<R, FIELDS>(
-      `/wow/dataset/${pathSegment(context, 'The context')}/${pathSegment(dataset, 'The dataset')}/query`,
-      this.options,
-      textNumbers,
     );
   }
 }

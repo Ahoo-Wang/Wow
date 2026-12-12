@@ -316,6 +316,10 @@ describe('default and fetcher-scoped WowClientOptions', () => {
       if (req.url.endsWith('/wow/dataset')) {
         return jsonResponse({ datasets: [] });
       }
+      if (req.method === 'GET' && req.url.endsWith('/query')) {
+        // A dataset's descriptor, which its client reads first (#8975).
+        return jsonResponse({ model: 'dataset', fields: [] });
+      }
       if (req.url.endsWith('/state/trace')) {
         return jsonResponse({ commits: [] });
       }
@@ -371,6 +375,7 @@ describe('default and fetcher-scoped WowClientOptions', () => {
       '/gw/custom/query',
       '/gw/wow/dataset',
       '/gw/wow/dataset/sales/daily/query',
+      '/gw/wow/dataset/sales/daily/query',
       '/gw/eshop-catalog/product/p1/state',
       '/gw/eshop-catalog/product/state',
       '/gw/wow/manifest',
@@ -384,6 +389,7 @@ describe('default and fetcher-scoped WowClientOptions', () => {
         's-evt',
         's-qm',
         's-ds-list',
+        's-ds-query',
         's-ds-query',
         's-state',
         's-own',

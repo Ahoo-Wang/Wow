@@ -18,6 +18,7 @@ import {
   stringifyJson,
   textNumbersBy,
   type TextNumbers,
+  pastSafeIntegers,
 } from '../src/exactJson.js';
 
 /** A seeded random generator, so a failing case can be reproduced. */
@@ -340,5 +341,25 @@ describe('exact JSON (review R4-Q, Q-9)', () => {
     );
     // A generous bound: not a benchmark gate, only a guard against a pathological parser.
     expect(exact).toBeLessThan(plain * 20 + 50);
+  });
+});
+
+describe('an integer read as its text only past 2^53 (pastSafeIntegers, #8975)', () => {
+  const marks = {
+    n: pastSafeIntegers(),
+    list: pastSafeIntegers({ '*': pastSafeIntegers() }),
+  };
+
+  it('reads a safe integer as a number, and one Number.isSafeInteger refuses as its digits', () => {
+    expect(
+      parseJson(
+        '{"n":9007199254740991,"list":[9007199254740992,-9007199254740992,1.5,1e300]}',
+        marks,
+      ),
+    ).toEqual({
+      n: 9007199254740991,
+      // A number that is no integer token is read as JSON.parse reads it.
+      list: ['9007199254740992', '-9007199254740992', 1.5, 1e300],
+    });
   });
 });

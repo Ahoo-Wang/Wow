@@ -51,7 +51,7 @@ function layerBoundaries() {
     dsl: '(^|/)dsl(/|\\.js$|$)',
     // A module of the client, from inside the DSL: `../http.js`, `../../index.js`.
     client:
-      '^(\\.\\./)+(commands|developmentCaller|dsl|http|index|manifest|problem|queries|state|streams|wait|wire)\\.js$',
+      '^(\\.\\./)+(commands|datasets|developmentCaller|dsl|http|index|manifest|problem|queries|state|streams|wait|wire)\\.js$',
   };
   const packages = {
     fetcher: '^@ahoo-wang/fetcher',
