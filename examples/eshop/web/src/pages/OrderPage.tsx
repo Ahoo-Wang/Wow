@@ -182,7 +182,11 @@ export function OrderPage() {
           )}
           {user.role === "employee" && view.state.status === "PAID" && (
             <div>
-              <Button onClick={ship} disabled={shipping}>
+              <Button
+                onClick={ship}
+                // Held until the order read after a ship lands: it still says PAID meanwhile.
+                disabled={shipping || order.refreshing === true}
+              >
                 {shipping ? (
                   <Spinner data-icon="inline-start" />
                 ) : (

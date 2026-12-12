@@ -20,6 +20,7 @@ import {
   type Answer,
   ERIN,
   fakeServices,
+  holdReads,
   problemAnswer,
   renderShop,
   result,
@@ -291,6 +292,111 @@ describe("the catalog admin", () => {
     expect(await within(brandForm.parentElement!).findByRole("status")).toHaveTextContent(
       "Created Acme.",
     );
+  });
+});
+
+/**
+ * A product whose list reads can be held: `product.status` is what the next
+ * read answers. A row offers Publish or Delist by the status it shows, so
+ * the two are held until the list read after an action lands (#9108).
+ */
+function heldCatalog(status: "DRAFT" | "PUBLISHED") {
+  const product = { status };
+  const services = fakeServices([
+    [
+      "POST",
+      /^\/eshop-catalog\/(brand|category)\/snapshot\/query$/,
+      () => ({ json: { list: [], limited: false } }),
+    ],
+    [
+      "POST",
+      /^\/eshop-catalog\/product\/snapshot\/query$/,
+      () => ({
+        json: {
+          list: [
+            snapshot("mug", {
+              name: "Wow mug",
+              description: "",
+              price: 8.5,
+              status: product.status,
+              brandId: null,
+              categoryId: null,
+            }),
+          ],
+          limited: false,
+        },
+      }),
+    ],
+    [
+      "POST",
+      /^\/eshop-inventory\/stock\/snapshot\/query$/,
+      () => ({ json: { list: [], limited: false } }),
+    ],
+    ["POST", /(publish|delist)-product$/, () => ({ json: result() })],
+  ]);
+  const reads = holdReads(
+    services.transport,
+    "POST",
+    /^\/eshop-catalog\/product\/snapshot\/query$/,
+  );
+  const actions = () =>
+    services.received.filter((r) => /(publish|delist)-product$/.test(r.path)).map((r) => r.path);
+  return { product, reads, actions };
+}
+
+describe("Publish and Delist while the products are read again (#9108)", () => {
+  it("holds Publish until the row shows the product published", async () => {
+    const { product, reads, actions } = heldCatalog("DRAFT");
+    renderShop("/admin", ERIN, reads.transport);
+    const publish = await screen.findByRole("button", { name: "Publish Wow mug" });
+    reads.hold();
+    await userEvent.click(publish);
+    expect(await screen.findByRole("status")).toHaveTextContent("Published Wow mug.");
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    expect(publish).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(publish);
+    expect(actions()).toEqual(["/eshop-catalog/product/mug/publish-product"]);
+    product.status = "PUBLISHED";
+    reads.release();
+    expect(await screen.findByRole("button", { name: "Delist Wow mug" })).toHaveAttribute(
+      "aria-disabled",
+      "false",
+    );
+  });
+
+  it("holds Delist until the row shows the product delisted", async () => {
+    const { product, reads, actions } = heldCatalog("PUBLISHED");
+    renderShop("/admin", ERIN, reads.transport);
+    const delist = await screen.findByRole("button", { name: "Delist Wow mug" });
+    reads.hold();
+    await userEvent.click(delist);
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    expect(delist).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(delist);
+    expect(actions()).toEqual(["/eshop-catalog/product/mug/delist-product"]);
+    product.status = "DRAFT";
+    reads.release();
+    expect(await screen.findByRole("button", { name: "Publish Wow mug" })).toHaveAttribute(
+      "aria-disabled",
+      "false",
+    );
+  });
+
+  it("names the catalog when the read again fails, and its retry gives the row back", async () => {
+    const { product, reads, actions } = heldCatalog("DRAFT");
+    renderShop("/admin", ERIN, reads.transport);
+    const publish = await screen.findByRole("button", { name: "Publish Wow mug" });
+    reads.hold();
+    await userEvent.click(publish);
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    product.status = "PUBLISHED";
+    reads.fail();
+    const alert = await screen.findByText(/The catalog service did not answer \(502 Bad Gateway\)/);
+    await userEvent.click(within(alert.closest("[role=alert]") as HTMLElement).getByRole("button", { name: "Try again" }));
+    const delist = await screen.findByRole("button", { name: "Delist Wow mug" });
+    expect(delist).toHaveAttribute("aria-disabled", "false");
+    await userEvent.click(delist);
+    await waitFor(() => expect(actions()).toHaveLength(2));
   });
 });
 

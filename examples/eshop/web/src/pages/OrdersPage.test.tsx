@@ -19,6 +19,7 @@ import {
   type Answer,
   ERIN,
   fakeServices,
+  holdReads,
   problemAnswer,
   renderShop,
   result,
@@ -194,5 +195,107 @@ describe("the orders", () => {
     ]);
     renderShop("/orders/SO-261031-2", ALICE, transport);
     expect(await screen.findByText("wow.aggregate.not-found")).toBeInTheDocument();
+  });
+});
+
+/**
+ * A paid order whose reads can be held: `order.status` is what the next read
+ * answers. Ship stays offered while the order is read again after a ship, so
+ * it is held until that read lands (#9108).
+ */
+function heldOrdering(path: RegExp) {
+  const order = { status: "PAID" as "PAID" | "SHIPPED" };
+  const state = () => ({ ...ORDER, status: order.status });
+  const services = fakeServices([
+    [
+      "POST",
+      /^\/eshop-ordering\/order\/snapshot\/query$/,
+      () => ({
+        json: { list: [snapshot("SO-261031-1", state(), { ownerId: "alice" })], limited: false },
+      }),
+    ],
+    [
+      "GET",
+      /^\/eshop-ordering\/order\/SO-261031-1\/state$/,
+      () => ({ json: stateView("eshop-ordering", "order", "SO-261031-1", state(), "alice") }),
+    ],
+    [
+      "GET",
+      /^\/eshop-payment\/payment\/SO-261031-1\/state$/,
+      () => problemAnswer(404, "Not Found", "wow.aggregate.not-found"),
+    ],
+    ["POST", /ship-order$/, () => ({ json: result() })],
+  ]);
+  const reads = holdReads(services.transport, path.source.includes("query") ? "POST" : "GET", path);
+  const ships = () => services.received.filter((r) => r.path.endsWith("ship-order"));
+  return { order, reads, ships };
+}
+
+describe("Ship while the order is read again after a ship (#9108)", () => {
+  it("holds a row's Ship on the orders page until the list shows the order shipped", async () => {
+    const { order, reads, ships } = heldOrdering(/^\/eshop-ordering\/order\/snapshot\/query$/);
+    renderShop("/orders", ERIN, reads.transport);
+    const ship = await screen.findByRole("button", { name: "Ship SO-261031-1" });
+    reads.hold();
+    await userEvent.click(ship);
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    // The ship answered; the row still says PAID while the list is read again.
+    expect(screen.getByTestId("order-status")).toHaveTextContent("PAID");
+    expect(ship).toBeDisabled();
+    await userEvent.click(ship);
+    expect(ships()).toHaveLength(1);
+    order.status = "SHIPPED";
+    reads.release();
+    await waitFor(() => expect(screen.getByTestId("order-status")).toHaveTextContent("SHIPPED"));
+    expect(screen.queryByRole("button", { name: "Ship SO-261031-1" })).toBeNull();
+  });
+
+  it("names the ordering when the list's read again fails, and its retry lists the orders", async () => {
+    const { order, reads } = heldOrdering(/^\/eshop-ordering\/order\/snapshot\/query$/);
+    renderShop("/orders", ERIN, reads.transport);
+    const ship = await screen.findByRole("button", { name: "Ship SO-261031-1" });
+    reads.hold();
+    await userEvent.click(ship);
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    order.status = "SHIPPED";
+    reads.fail();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The ordering service did not answer (502 Bad Gateway).",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByTestId("order-status")).toHaveTextContent("SHIPPED"));
+  });
+
+  it("holds the order page's Ship until the order shows shipped", async () => {
+    const { order, reads, ships } = heldOrdering(/^\/eshop-ordering\/order\/SO-261031-1\/state$/);
+    renderShop("/orders/SO-261031-1", ERIN, reads.transport);
+    const ship = await screen.findByRole("button", { name: "Ship the order" });
+    reads.hold();
+    await userEvent.click(ship);
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    expect(screen.getByTestId("order-status")).toHaveTextContent("PAID");
+    expect(ship).toBeDisabled();
+    await userEvent.click(ship);
+    expect(ships()).toHaveLength(1);
+    order.status = "SHIPPED";
+    reads.release();
+    await waitFor(() => expect(screen.getByTestId("order-status")).toHaveTextContent("SHIPPED"));
+    expect(screen.queryByRole("button", { name: "Ship the order" })).toBeNull();
+  });
+
+  it("names the ordering when the order's read again fails, and its retry shows it", async () => {
+    const { order, reads } = heldOrdering(/^\/eshop-ordering\/order\/SO-261031-1\/state$/);
+    renderShop("/orders/SO-261031-1", ERIN, reads.transport);
+    const ship = await screen.findByRole("button", { name: "Ship the order" });
+    reads.hold();
+    await userEvent.click(ship);
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    order.status = "SHIPPED";
+    reads.fail();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The ordering service did not answer (502 Bad Gateway).",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByTestId("order-status")).toHaveTextContent("SHIPPED"));
   });
 });

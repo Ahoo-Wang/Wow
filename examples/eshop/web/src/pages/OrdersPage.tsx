@@ -78,6 +78,9 @@ export function OrdersPage() {
   const [problem, setProblem] = useState<unknown>();
   // The order being shipped: its button is busy, so a second press sends nothing.
   const [shipping, setShipping] = useState<string>();
+  // Until the list read after a ship lands, a row still offers Ship for the
+  // order it shipped: every Ship is held meanwhile.
+  const refreshing = orders.status === "loaded" && orders.refreshing === true;
 
   async function ship(id: string) {
     setProblem(undefined);
@@ -147,7 +150,7 @@ export function OrdersPage() {
                       <Button
                         size="sm"
                         onClick={() => ship(order.aggregateId)}
-                        disabled={shipping === order.aggregateId}
+                        disabled={shipping === order.aggregateId || refreshing}
                         aria-label={`Ship ${order.aggregateId}`}
                       >
                         {shipping === order.aggregateId ? (
