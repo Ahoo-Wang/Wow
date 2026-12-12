@@ -41,7 +41,7 @@ Gateways, CoSec policies and API docs keyed on the 9.x paths move too: list ever
 
 | 9.x | V10 |
 | --- | --- |
-| `new CommandClient(…).send<C>({ … headers: commandHeaders({ … }), … })` with `waitStrategy({ stage: CommandStage.SNAPSHOT })` | The generated `<Aggregate>CommandClient.<command>(body, { id, wait: WaitPlan.SNAPSHOT })`, or `CommandClient.wait({ command: '<context>.<aggregate>.<Command>', body, id, wait })` |
+| `new CommandClient(…).send<C>({ … headers: commandHeaders({ … }), … })` with `waitStrategy({ stage: CommandStage.SNAPSHOT })` | The generated `<Aggregate>CommandClient.<command>(id, body, { wait: WaitPlan.SNAPSHOT })` (a creation without an id: `<command>(body, …)`), or `CommandClient.wait({ command: '<context>.<aggregate>.<Command>', body, aggregateId, wait })` |
 | `sendAndWaitStream` | The generated `…Stream` method, or `CommandClient.stream` |
 | `QueryClientFactory`, `cartQueryClientFactory` | The generated `<Aggregate>SnapshotQueryClient`, `<Aggregate>EventQueryClient`, `<Aggregate>StateClient` |
 | `pagedState`, `listState`, `singleState` (state alone) | `paged`, `list`, `single` answer whole records; read `record.state`, or project with a literal `include` |
@@ -193,7 +193,7 @@ These were exported for the default UI's own use, and the default UI still uses 
 
 - **Error codes:** every code changed: framework codes are `wow.*` (`wow.aggregate.not-found`, `wow.command.busy`, …), a domain rejection is `<context>.<aggregate>.<code>`. Grep the application for every 9.x code string and map each.
 - **Exact numbers:** a `Long`, `BigInteger` or `BigDecimal` field is a `string` in the V10 types and read exactly; code that did arithmetic on a `number` now concatenates strings unless it was fixed. Find each such field in the regenerated types and every use.
-- **Time zones:** a relative-time filter without `zoneId` reads calendar days in UTC in V10 (9.x used the server's zone): pass `zoneId` wherever the application meant a local day.
+- **Time zones:** a relative-time filter without a time zone reads calendar days in UTC in V10 (9.x used the server's zone): pass `timeZone` (9.x `zoneId`) wherever the application meant a local day.
 - **Event names:** `bodyType` class names become `name` values; saved filters, analytics and screens keyed on the old names change.
 - **Snapshot fields:** 9.x `eventId` and `snapshotTime` are gone; `firstEventTime`, `lastEventTime`, `operator`, `firstOperator` remain, and `tags` is `access`, the aggregate's access attributes by name.
 - **React hooks:** a change of `requestOptions` (scope, space, headers) by content runs the query again; a header value rebuilt on every render reruns it on every render.
