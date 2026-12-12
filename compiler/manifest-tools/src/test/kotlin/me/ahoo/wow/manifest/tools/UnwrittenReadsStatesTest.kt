@@ -24,6 +24,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.spi.json.StateJson
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
@@ -126,8 +127,8 @@ class UnwrittenReadsStatesTest {
 
     /**
      * A dash-named Kotlin property: Wow's JSON writes it as `card`, by its getter's name cut at the dash, and reads
-     * `card-id`, so its snapshot does not read back. Refused here as a value Wow's JSON writes under no name the class
-     * reads; its own cause is the getter's name (see #9077).
+     * `card-id`, so its snapshot does not read back. Refused by the check of its own cause, the getter's name, which
+     * runs before this one ([DashNamedProperties]).
      */
     @Suppress("ConstructorParameterNaming")
     data class DashState(val `card-id`: String)
@@ -176,6 +177,19 @@ class UnwrittenReadsStatesTest {
         roundTrip(state).exceptionOrNull().assert().describedAs("$name: its snapshot reads back").isNull()
     }
 
+    @Test
+    fun `a dash-named state should fail the generation by its getter's name, before the values it reads`() {
+        val refusal = complete(DashState::class.java).exceptionOrNull()
+        refusal.assert().isInstanceOf(IllegalStateException::class.java)
+        refusal!!.message.assert().startsWith("Kotlin properties named with a dash")
+            .contains(
+                "${DashState::class.java.name}#card-id (written as 'card')",
+                "@get:JsonProperty(\"card-id\")",
+            )
+            .doesNotContain("States whose classes read a value Wow's JSON leaves out")
+        roundTrip(DashState("k")).isFailure.assert().describedAs("its snapshot does not read back").isTrue()
+    }
+
     companion object {
         private val writeOnly = WriteOnlyState("n", "s")
 
@@ -210,9 +224,6 @@ class UnwrittenReadsStatesTest {
                 JavaWriteOnlySites.OnCreator("k", "s"),
                 "pin, a constructor parameter of ${JavaWriteOnlySites.OnCreator::class.java.name}",
             ) { (it as JavaWriteOnlySites.OnCreator).pin },
-            row(DashState("k"), "card-id, a constructor parameter of ${DashState::class.java.name}") {
-                (it as DashState).`card-id`
-            },
             row(HoldsUnwrapped("n"), "secret, a constructor parameter of ${UnwrappedWriteOnly::class.java.name}") {
                 (it as HoldsUnwrapped).inner.secret
             },

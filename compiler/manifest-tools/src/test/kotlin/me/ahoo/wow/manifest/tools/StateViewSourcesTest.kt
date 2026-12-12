@@ -15,6 +15,8 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.tschuchort.compiletesting.KotlinCompilation
+import com.tschuchort.compiletesting.SourceFile
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.manifest.AggregateManifest
@@ -26,9 +28,13 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.spi.json.WowJson
+import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.cfg.EnumFeature
 import java.math.BigDecimal
+import java.net.URLClassLoader
 import java.time.Instant
 import java.time.OffsetDateTime
 
@@ -333,7 +339,46 @@ class StateViewSourcesTest {
         val contract = contract(CartState::class.java, "cart").let {
             it.copyWith(defs = it.defs + ("shop.cart" to state))
         }
-        views(contract).single().text.assert().contains("val `first-name`: kotlin.String,", "val `in`: kotlin.String,")
+        views(contract).single().text.assert()
+            .contains(
+                "    @get:com.fasterxml.jackson.annotation.JsonProperty(\"first-name\")\n    val `first-name`: kotlin.String,",
+                "\n    val `in`: kotlin.String,",
+            )
+            .doesNotContain("JsonProperty(\"in\")")
+    }
+
+    /**
+     * A view of a state with a dash-named field, compiled, read and written by the mapper the state view cache's codec
+     * builds (`StateViewCodec`): Jackson would write the field's getter as `first`, cut at the dash, which the view
+     * could not read back (#9077).
+     */
+    @OptIn(ExperimentalCompilerApi::class)
+    @Test
+    fun `a view of a dash-named field should round-trip through the state view codec's mapper`() {
+        val state = mapOf(
+            "type" to "object",
+            "properties" to mapOf("first-name" to mapOf("type" to "string"), "in" to mapOf("type" to "string")),
+            "required" to listOf("first-name", "in"),
+            CLASS_KEYWORD to CartState::class.java.name,
+        )
+        val contract = contract(CartState::class.java, "cart").let {
+            it.copyWith(defs = it.defs + ("shop.cart" to state))
+        }
+        val source = views(contract).single()
+        val result = KotlinCompilation().apply {
+            inheritClassPath = true
+            sources = listOf(SourceFile.kotlin(source.path.substringAfterLast('/'), source.text))
+            jvmTarget = "21"
+        }.compile()
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        val loader = URLClassLoader(arrayOf(result.outputDirectory.toURI().toURL()), javaClass.classLoader)
+        val view = Class.forName(source.path.removeSuffix(".kt").replace('/', '.'), true, loader)
+        val codec = WowJson.readerBuilder().enable(EnumFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE).build()
+        val stored = """{"first-name":"Ada","in":"x"}"""
+        val read = codec.readValue(stored, view)
+        val written = codec.writeValueAsString(read)
+        codec.readTree(written).assert().isEqualTo(codec.readTree(stored))
+        codec.readValue(written, view).assert().isEqualTo(read)
     }
 
     @Test

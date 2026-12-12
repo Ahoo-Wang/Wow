@@ -31,6 +31,8 @@ import me.ahoo.wow.manifest.PeerContracts
  *   generation, since a view is of one aggregate.
  * - Fields only: a field the state schema requires is non-null, any other nullable and `null` by default. Reading
  *   ignores a field the view does not know (Wow's JSON does), so a field the producer adds breaks no reader.
+ *   A field whose JSON name holds a dash names its getter, `@get:JsonProperty("first-name")`: Jackson would
+ *   name the getter of `` `first-name` `` by its name cut at the dash, `first`, which no state holds (#9077).
  * - A write-only property is no field of the view nor of a class it copies (#8858): no read answers it and no
  *   published stream carries it, so a view that required it could read no state. A property is write-only as a read
  *   removes it ([StateFields.writeOnlyNames]): marked `writeOnly` on itself, on its `$ref`'s definition, on an `allOf`
@@ -136,6 +138,8 @@ internal class StateViewSources(
                 val default = defaultExpr ?: if (nullable) "null" else null
                 buildString {
                     append(kdoc(words(property), "$indent    "))
+                    // Jackson names a dash-named property's getter by its name cut at the dash (#9077).
+                    if ('-' in field) append("$indent    @get:$JSON_PROPERTY(${literal(field)})\n")
                     append("$indent    val ${identifier(field, "$binary.$field")}: ${type.name}")
                     if (nullable) append("?")
                     if (default != null) append(" = $default")
@@ -336,6 +340,10 @@ internal class StateViewSources(
         /** The Jackson types of a free value and a free object. */
         const val JSON_NODE = "tools.jackson.databind.JsonNode"
         const val OBJECT_NODE = "tools.jackson.databind.node.ObjectNode"
+
+        /** The annotation that names a dash-named field's getter, which Jackson would name by its name cut at the dash. */
+        const val JSON_PROPERTY = "com.fasterxml.jackson.annotation.JsonProperty"
+
         val IDENTIFIER = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
         /** Kotlin's hard keywords, which a name cannot be without backticks. */
