@@ -147,8 +147,9 @@ function markable(descriptor: unknown): boolean {
   const { fields, dynamic, elements } = descriptor as Record<string, unknown>;
   const text = (value: unknown) => typeof value === 'string';
   const texts = (value: unknown) => Array.isArray(value) && value.every(text);
+  // An absent member may be left out or written `null`: neither fails it.
   const optional = (value: unknown, check: (value: unknown) => boolean) =>
-    value === undefined || check(value);
+    value === undefined || value === null || check(value);
   const each = (
     value: unknown,
     check: (entry: Record<string, unknown>) => boolean,
@@ -212,7 +213,7 @@ export function descriptorNumbers(
     (descriptor.elements ?? []).map(element => element.path),
   );
   for (const field of descriptor.fields) {
-    if (field.scope !== undefined) arrays.add(field.scope);
+    if (typeof field.scope === 'string') arrays.add(field.scope);
   }
   const root = node();
   const nodeAt = (path: string): Node => {
@@ -255,7 +256,7 @@ export function descriptorNumbers(
       mark(field.path);
       // A query may name the field by an alias, which the server reads as
       // its path: a filter's operand or a group's key on it is exact too.
-      for (const alias of 'aliases' in field ? field.aliases : []) {
+      for (const alias of ('aliases' in field ? field.aliases : null) ?? []) {
         mark(alias);
       }
     }

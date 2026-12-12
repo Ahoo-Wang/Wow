@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DatasetClient, FrameworkErrorCodes } from '../src/index.js';
 import {
@@ -363,7 +364,7 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
       { model: 'dataset', fields: [{ types: ['integer'] }] },
       {
         model: 'dataset',
-        fields: [{ path: 'member', types: ['integer'], aliases: null }],
+        fields: [{ path: 'member', types: ['integer'], aliases: 'memberId' }],
       },
       { model: 'dataset', fields: [], elements: {} },
       { model: 'dataset', fields: [null] },
@@ -570,5 +571,110 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
       ['POST', PATH, 'list'],
       ['POST', PATH, 'list'],
     ]);
+  });
+
+  describe('over the descriptor a dataset’s query route writes', () => {
+    // Written by `TypeScriptDatasetDescriptorTest` of `:query` from the
+    // gateway's HTTP description in the route's own mapper, and held to it.
+    const written = JSON.parse(
+      readFileSync(
+        new URL('./fixtures/dataset-descriptor.json', import.meta.url),
+        'utf8',
+      ),
+    ) as Record<string, unknown>;
+    const ROW =
+      '{"list":[{"id":"o-1","tenant":"t","member":9007199254740993,' +
+      '"lines":[{"sku":9007199254740993},{"sku":42}],' +
+      '"attributes":{"count":9007199254740993,"weight":9007199254740993,"small":7}},' +
+      '{"id":"o-2","tenant":"t","member":42,"lines":[],"attributes":{}}],"limited":false}';
+    const READ = [
+      {
+        id: 'o-1',
+        tenant: 't',
+        member: '9007199254740993',
+        lines: [{ sku: '9007199254740993' }, { sku: 42 }],
+        attributes: {
+          count: '9007199254740993',
+          weight: '9007199254740993',
+          small: 7,
+        },
+      },
+      { id: 'o-2', tenant: 't', member: 42, lines: [], attributes: {} },
+    ];
+
+    async function read(served: unknown) {
+      const { requests } = service(
+        request =>
+          json(
+            (request.body as { kind: string }).kind === 'aggregate'
+              ? '{"rows":[{"m":9007199254740993},{"m":42}]}'
+              : ROW,
+          ),
+        () => json(JSON.stringify(served)),
+      );
+      const rows = new DatasetClient(client()).dataset('shop', 'orders');
+      const list = (await rows.list(matchAll)).list;
+      const aggregate = await rows.aggregate({
+        filter: filter.eq('memberId', '9007199254740993'),
+        groupBy: [aggregation.terms('memberId', 'm')],
+        metrics: [aggregation.count('n')],
+      });
+      return { list, rows: aggregate.rows, body: requests[2]!.text };
+    }
+
+    it('reads each shape it holds: an aliased field, a field scoped to its element, a map key and the key it excludes', async () => {
+      expect(written.model).toBe('dataset');
+      const { list, rows, body } = await read(written);
+      expect(list).toEqual(READ);
+      expect(rows).toEqual([{ m: '9007199254740993' }, { m: 42 }]);
+      expect(body).toContain('"value":9007199254740993');
+    });
+
+    it('reads it the same with each absent member written null', async () => {
+      const nulled = {
+        ...written,
+        fields: (written.fields as Record<string, unknown>[]).map(field => ({
+          ...field,
+          scope: field.scope ?? null,
+          aliases: (field.aliases as string[]).length ? field.aliases : null,
+        })),
+        dynamic: (written.dynamic as Record<string, unknown>[]).map(entry => ({
+          ...entry,
+          semantic: null,
+        })),
+      };
+      expect((await read(nulled)).list).toEqual(READ);
+      for (const member of ['dynamic', 'elements'] as const) {
+        const without = { ...written, [member]: null };
+        expect((await read(without)).list).toHaveLength(2);
+      }
+      const unexcluded = {
+        ...written,
+        dynamic: (written.dynamic as Record<string, unknown>[]).map(entry => ({
+          ...entry,
+          excludedKeys: null,
+        })),
+      };
+      expect((await read(unexcluded)).list).toHaveLength(2);
+    });
+
+    it('reads it the same with members it does not know, wherever they are', async () => {
+      const newer = {
+        ...written,
+        future: { anything: [1] },
+        fields: (written.fields as Record<string, unknown>[]).map(field => ({
+          ...field,
+          future: 'x',
+        })),
+        dynamic: (written.dynamic as Record<string, unknown>[]).map(entry => ({
+          ...entry,
+          future: null,
+        })),
+        elements: (written.elements as Record<string, unknown>[]).map(
+          element => ({ ...element, future: true }),
+        ),
+      };
+      expect(await read(newer)).toEqual(await read(written));
+    });
   });
 });

@@ -1,0 +1,241 @@
+{
+  "model" : "dataset",
+  "version" : "sha256:28766fc8f87b9f72792d2e03923f354876e3344c54a039b59f6d3189e9af50bf",
+  "timeZone" : "Z",
+  "record" : {
+    "identity" : "id",
+    "paging" : [ "list", "paged", "cursor" ],
+    "rootOperators" : [ "id", "ids", "tenant-id", "expression" ],
+    "stream" : {
+      "resumable" : true
+    }
+  },
+  "limits" : {
+    "maxListSize" : 1000,
+    "defaultListSize" : 20,
+    "maxPageSize" : 100,
+    "maxPageWindow" : 10000,
+    "maxFilterNodes" : 128,
+    "maxFilterValues" : 1000,
+    "maxSortFields" : 32,
+    "aggregation" : {
+      "maxGroups" : 32,
+      "maxMetrics" : 64,
+      "maxElements" : 5,
+      "maxLimit" : 1000,
+      "maxExpressionDepth" : 8,
+      "maxExpressionNodes" : 256,
+      "maxResidualGroups" : 10000
+    }
+  },
+  "analysis" : {
+    "metrics" : [ "count", "numeric", "any", "distinct-count", "percentile", "derived", "first", "last" ],
+    "approximate" : [ ],
+    "expressions" : true,
+    "having" : {
+      "metrics" : [ "count", "numeric", "distinct-count", "percentile", "derived" ]
+    },
+    "sort" : {
+      "groups" : true,
+      "metrics" : true
+    },
+    "dense" : true,
+    "dateUnits" : [ "year", "quarter", "month", "week", "day", "hour", "minute", "second" ],
+    "dateParts" : [ "day-of-week", "day-of-month", "hour-of-day", "month-of-year" ],
+    "dateDiffUnits" : [ "second", "minute", "hour", "day" ],
+    "windows" : [ "total", "running", "previous", "rank" ],
+    "rootGroups" : true
+  },
+  "fields" : [ {
+    "path" : "attributes",
+    "types" : [ "object" ],
+    "kind" : "object",
+    "nullable" : true,
+    "project" : true,
+    "filter" : {
+      "operators" : [ "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : false,
+      "cursor" : false
+    },
+    "aliases" : [ ]
+  }, {
+    "path" : "attributes.count",
+    "types" : [ "integer" ],
+    "kind" : "scalar",
+    "nullable" : true,
+    "project" : true,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    },
+    "aggregate" : {
+      "groups" : [ "terms", "histogram" ],
+      "missingKey" : false,
+      "functions" : [ "sum", "avg", "min", "max", "stddev", "variance" ],
+      "distinctCount" : true,
+      "percentile" : true,
+      "any" : true,
+      "firstLast" : true,
+      "expressionInput" : true,
+      "inMetricFilter" : true
+    },
+    "aliases" : [ ]
+  }, {
+    "path" : "id",
+    "role" : "identity",
+    "types" : [ "string" ],
+    "kind" : "scalar",
+    "nullable" : true,
+    "project" : true,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    },
+    "aggregate" : {
+      "groups" : [ "terms" ],
+      "missingKey" : true,
+      "functions" : [ ],
+      "distinctCount" : true,
+      "percentile" : false,
+      "any" : true,
+      "firstLast" : true,
+      "expressionInput" : false,
+      "inMetricFilter" : true
+    },
+    "aliases" : [ ]
+  }, {
+    "path" : "lines",
+    "types" : [ "object" ],
+    "kind" : "array",
+    "nullable" : true,
+    "project" : true,
+    "filter" : {
+      "operators" : [ "is-empty", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : false,
+      "cursor" : false
+    },
+    "aliases" : [ ]
+  }, {
+    "path" : "lines.sku",
+    "types" : [ "integer" ],
+    "kind" : "scalar",
+    "nullable" : true,
+    "project" : true,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : false
+    },
+    "aggregate" : {
+      "groups" : [ "terms", "histogram" ],
+      "missingKey" : false,
+      "functions" : [ "sum", "avg", "min", "max", "stddev", "variance" ],
+      "distinctCount" : true,
+      "percentile" : true,
+      "any" : true,
+      "firstLast" : true,
+      "expressionInput" : true,
+      "inMetricFilter" : true
+    },
+    "scope" : "lines",
+    "aliases" : [ ]
+  }, {
+    "path" : "member",
+    "types" : [ "integer" ],
+    "kind" : "scalar",
+    "nullable" : true,
+    "project" : true,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    },
+    "aggregate" : {
+      "groups" : [ "terms", "histogram" ],
+      "missingKey" : false,
+      "functions" : [ "sum", "avg", "min", "max", "stddev", "variance" ],
+      "distinctCount" : true,
+      "percentile" : true,
+      "any" : true,
+      "firstLast" : true,
+      "expressionInput" : true,
+      "inMetricFilter" : true
+    },
+    "aliases" : [ "memberId" ]
+  }, {
+    "path" : "tenant",
+    "role" : "tenant-id",
+    "types" : [ "string" ],
+    "kind" : "scalar",
+    "nullable" : true,
+    "project" : true,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    },
+    "aggregate" : {
+      "groups" : [ "terms" ],
+      "missingKey" : true,
+      "functions" : [ ],
+      "distinctCount" : true,
+      "percentile" : false,
+      "any" : true,
+      "firstLast" : true,
+      "expressionInput" : false,
+      "inMetricFilter" : true
+    },
+    "aliases" : [ ]
+  } ],
+  "elements" : [ {
+    "path" : "lines",
+    "filter" : true,
+    "aggregate" : true
+  } ],
+  "dynamic" : [ {
+    "pattern" : "attributes.{key}",
+    "types" : [ "integer" ],
+    "kind" : "scalar",
+    "nullable" : true,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    },
+    "aggregate" : {
+      "groups" : [ "terms", "histogram" ],
+      "missingKey" : false,
+      "functions" : [ "sum", "avg", "min", "max", "stddev", "variance" ],
+      "distinctCount" : true,
+      "percentile" : true,
+      "any" : true,
+      "firstLast" : true,
+      "expressionInput" : true,
+      "inMetricFilter" : true
+    },
+    "excludedKeys" : [ "count" ]
+  } ],
+  "constraints" : [ {
+    "type" : "cursor-unique-sort",
+    "appended" : "id",
+    "fields" : [ "id" ]
+  } ]
+}
