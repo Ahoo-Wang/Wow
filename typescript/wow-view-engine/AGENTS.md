@@ -332,6 +332,7 @@ src/
     dashboardRuntime.ts       — `DashboardViewRuntime`: the parts in `dashboard/` assembled over one `RuntimeStore` and one clock — admission, the state and the timer wired, and the panels kept in line through `PanelSync` (`dashboard/panelSync.ts`), which lines the references, the child runtimes and what the filters hold up with the config; only the tab on screen runs (`showTab`)
     definitions.ts            — The definition registry: judged once, refused at the point of use
     capabilities.ts           — `SourceCapabilities`: the descriptor cache one engine holds, read before a view over a source first runs (`prepareFor`), checked again on a refresh and on the page coming back; each definition narrowed once per version and its findings reported once (`effective`), refused where the descriptor contradicts it; the limits per source; who runs on a source, told when its descriptor changes (`watch`)
+    exactNumbers.ts           — `ExactNumberFields`: each `number` field the source reads exactly (`ViewSource.readsNumberExactly`) flagged `exactNumbers`, `'integer'` where the descriptor declares whole numbers alone, on every definition `effective` hands out; the same definition while nothing moves (#9015)
     environment.ts            — `RuntimeEnvironment` and the `VisibilitySource` port; `ALWAYS_VISIBLE`, `defaultRuntimeEnvironment`; `onError` and the `ViewErrorEvent` it is told (D40)
     deprecated.ts             — `deprecatedUses`: a warning for each deprecated field (#3519) a config's query names
     execute.ts                — The two execution kinds a runtime drives; admission (`validateDataConfig`) with the compiled query weighed against the source's budgets
@@ -727,6 +728,7 @@ src/
         duration.tsx          — A time since another moment: the earlier time among the fields beside it, a comparison, an amount and a unit
         daterange.tsx         — A day or a span of days, with the time of day where the field carries one
         number.tsx            — A number, a range of two; Base UI `NumberField`
+        numberText.ts         — A number's text on a field the source reads exactly (#9015): `integerDigits`, what an integer field's digits box holds (a leading minus and digits of any script, `asciiDigits` by their Unicode value); `withoutGrouping`, a paste's white space and group mark left out; `integerOf`, the digits as the number a double holds or their text; `digitsOf`, a value as the box shows it; `parseNumber`, a list's or a board option's value, a JSON number's text on a field read exactly
         relative.tsx          — Which side of now a relative window lies on
         candidates.ts         — `useCandidates`: a reference field's candidates searched from its `OptionSource` — debounced, aborted on change, paged, with a retry
         remote.tsx            — A value the host looks up: chips over a searchable `Combobox` (F-04), the host's whole list, or typed ids without either

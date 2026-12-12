@@ -1609,6 +1609,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     paged(query: PagedQuery<FIELDS>, options?: RequestOptions): Promise<PagedList<R>>;
     // (undocumented)
     readonly path: string;
+    readsNumberExactly(path: string): boolean;
     protected recordMarks(options?: RequestOptions): Promise<TextNumbers | undefined>;
     single<const INCLUDE extends FIELDS>(query: Including<SingleQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<Projected<R, INCLUDE> | undefined>;
     // (undocumented)

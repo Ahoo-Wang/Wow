@@ -36,6 +36,7 @@ import {
   type NarrowedDefinition,
 } from '../capabilities/index.js';
 import type { RuntimeEnvironment } from './environment.js';
+import { ExactNumberFields } from './exactNumbers.js';
 import type { RecordSource } from './source.js';
 import { ViewCommandError } from './write.js';
 
@@ -87,6 +88,8 @@ export class SourceCapabilities {
   private stopListening: (() => void) | null = null;
   /** Who runs on each source, told when its descriptor changes. */
   private readonly watchers = new Map<string, Set<() => void>>();
+  /** The `number` fields each source reads exactly (#9015). */
+  private readonly exact = new ExactNumberFields();
 
   constructor(host: CapabilityHost) {
     this.host = host;
@@ -247,7 +250,11 @@ export class SourceCapabilities {
    */
   effective(definition: DataViewDefinition): EffectiveDefinition {
     const descriptor = this.cache.current(definition.source);
-    if (!descriptor) return { definition, limits: this.fallback };
+    if (!descriptor)
+      return {
+        definition: this.exactly(definition, undefined),
+        limits: this.fallback,
+      };
     const { definition: narrowed, findings } = this.narrow(
       definition.id,
       definition,
@@ -262,9 +269,27 @@ export class SourceCapabilities {
         }),
       );
     return {
-      definition: narrowed,
+      definition: this.exactly(narrowed, descriptor),
       limits: this.limitsOf(definition.source, descriptor),
     };
+  }
+
+  /**
+   * The definition with the `number` fields its source reads exactly
+   * flagged (`ExactNumberFields`). A source the host cannot resolve fails
+   * where it always has, when a view over it is built.
+   */
+  private exactly(
+    definition: DataViewDefinition,
+    descriptor: QueryModelDescriptor | undefined,
+  ): DataViewDefinition {
+    let source: RecordSource | null;
+    try {
+      source = this.host.resolveSource(definition.source);
+    } catch {
+      source = null;
+    }
+    return this.exact.of(definition, source, descriptor);
   }
 
   /** Lets the page go, whatever views a host left open without closing. */

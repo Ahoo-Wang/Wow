@@ -19,6 +19,7 @@ import {
   type DataViewDefinition,
   type FilterTree,
   type RecordViewRuntime,
+  type ViewSource,
 } from '@ahoo-wang/wow-view-engine';
 import { useFilterEditor } from '@ahoo-wang/wow-view-engine/react';
 import {
@@ -1171,17 +1172,20 @@ function StandaloneFilterPanel({
   messages,
   locale,
   slot,
+  source,
 }: {
   definition: DataViewDefinition;
   filter: FilterTree;
   messages?: ViewMessages;
   locale?: string;
   slot?: string;
+  /** What the view reads; the orders fixture when left out. */
+  source?: ViewSource;
 }) {
   const [view] = useState<{ engine: ViewEngine; runtime: RecordViewRuntime }>(
     () => {
       const engine = new ViewEngine({
-        resources: [{ definition, source: storySource() }],
+        resources: [{ definition, source: source ?? storySource() }],
         store: new MemoryViewStore(),
         optionSource: () => ({
           search: () => Promise.resolve({ items: [], nextCursor: null }),
@@ -1206,6 +1210,86 @@ function StandaloneFilterPanel({
     </div>
   );
 }
+
+/** An id past 2^53, which a double reads as `9007199254740992`. */
+const PAST_SAFE = '9007199254740993';
+
+/** The filters the source of `TypesAnIdPastWhatADoubleHolds` was sent. */
+const sentFilters: unknown[] = [];
+
+/**
+ * #9015: a number typed into a condition on a field the source reads
+ * exactly keeps every digit. The source says it reads 「流水号」 exactly
+ * (`readsNumberExactly`, as wow-client's client says it by its marks), and
+ * the definition says its values are whole numbers, so the condition is a
+ * box that keeps the digits: no stepping, no grouping. Typed, applied and
+ * sent, the operand is `'9007199254740993'`, which wow-client writes on the
+ * wire as the number it spells; a double would have sent another id.
+ */
+export const TypesAnIdPastWhatADoubleHolds: Story = {
+  render: () => {
+    sentFilters.length = 0;
+    const base = storySource();
+    const source: ViewSource = {
+      ...base,
+      paged: (query, options) => {
+        sentFilters.push(query.filter);
+        return base.paged(query, options);
+      },
+      readsNumberExactly: path => path === 'serial',
+    };
+    const definition: DataViewDefinition = {
+      ...ordersDefinition,
+      fields: [
+        ...ordersDefinition.fields,
+        {
+          name: 'serial',
+          label: '流水号',
+          kind: 'number',
+          exactNumbers: 'integer',
+        },
+      ],
+    };
+    const filter: FilterTree = {
+      op: 'and',
+      children: [{ field: 'serial', operator: FilterOperator.EQ, value: null }],
+    };
+    return (
+      <div style={{ width: 870 }}>
+        <StandaloneFilterPanel
+          definition={definition}
+          filter={filter}
+          source={source}
+          {...HOST_LANGUAGE}
+        />
+      </div>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const box = await canvas.findByRole('textbox', {
+      name: formatMessage(zhCN, 'label.filter.value-of', { field: '流水号' }),
+    });
+    await expect(box).toHaveAttribute(
+      'aria-roledescription',
+      zhCN['label.filter.number-field'],
+    );
+
+    await userEvent.type(box, PAST_SAFE);
+    await userEvent.tab();
+    // Every digit stays, and nothing groups them.
+    await expect(box).toHaveValue(PAST_SAFE);
+
+    await userEvent.click(
+      canvas.getByRole('button', { name: zhCN['label.filter.apply'] }),
+    );
+    await waitFor(() =>
+      expect(JSON.stringify(sentFilters.at(-1))).toContain(
+        `"value":"${PAST_SAFE}"`,
+      ),
+    );
+  },
+};
 
 /**
  * #8984 (Root Cause 1): multi-select chip editors (`RemoteValue`, `ValueChips`,

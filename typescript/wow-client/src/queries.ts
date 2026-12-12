@@ -18,6 +18,7 @@ import type {
 import type { CursorPage, CursorQuery } from './dsl/cursorQuery.js';
 import type { Projected } from './dsl/projection.js';
 import type { TextNumbers } from './exactJson.js';
+import { marksNumberAt } from './numberPaths.js';
 import { eventNumbers, recordNumbers } from './recordNumbers.js';
 import type {
   DescriptorResult,
@@ -91,6 +92,20 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     private readonly options: WowClientOptions = {},
     readonly textNumbers?: TextNumbers,
   ) {}
+
+  /**
+   * Whether this client reads the number at the dotted `path` of each
+   * record as its exact text, as far as it knows now: by its
+   * {@link textNumbers}, or a dataset's client by the last descriptor it
+   * read (#8975), `false` before it read one. A filter's operand on such a
+   * path may be a number's text, which goes on the wire as the number it
+   * spells, so a value a double cannot hold keeps its digits (#9015).
+   *
+   * @param path - A field's path as a filter names it, `state.amount`
+   */
+  readsNumberExactly(path: string): boolean {
+    return marksNumberAt(this.textNumbers, path);
+  }
 
   /**
    * The exact numbers of each record this client reads: its

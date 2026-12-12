@@ -419,7 +419,13 @@ export function filterEditor(
   // codes stored (`wiredOptions`).
   if (wired && wired.length > 0)
     return { input: 'select', multiple, options: [...wired] };
-  if (type === 'number') return { input: 'number', multiple };
+  // A board's number reaches fields over several sources, each of which
+  // reads it as its own source does (#9015): a value a double cannot hold
+  // — a pressed key, a listed option — is kept and shown as its digits,
+  // which go to the fields read exactly, and the number they read as to
+  // the others. Typed, it is the number field's, as a decimal field's is.
+  if (type === 'number')
+    return { input: 'number', multiple, exactNumbers: 'decimal' };
   return { input: 'text', multiple };
 }
 

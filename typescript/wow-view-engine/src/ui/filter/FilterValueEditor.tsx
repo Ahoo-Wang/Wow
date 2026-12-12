@@ -182,6 +182,9 @@ function FilterValueControl({
           range={editor.range === true}
           multiple={editor.multiple === true}
           control={control}
+          {...(editor.exactNumbers
+            ? { exactNumbers: editor.exactNumbers }
+            : {})}
         />
       );
 

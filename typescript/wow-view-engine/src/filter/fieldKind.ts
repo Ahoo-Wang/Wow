@@ -283,6 +283,14 @@ export interface EditorDescriptor {
   remote?: string;
   /** Whether the value carries a time of day. */
   withTime?: boolean;
+  /**
+   * For a `number` input, that the source reads the field's numbers
+   * exactly (`FieldDefinition.exactNumbers`): a value a double cannot hold
+   * keeps its digits. `'integer'` takes them as typed, in a box that keeps
+   * every digit; `'decimal'` keeps the number field and its stepping, and
+   * the digits of a value that arrives as text (#9015).
+   */
+  exactNumbers?: 'integer' | 'decimal';
 }
 
 /** Kinds available to the kernels, keyed by id. */

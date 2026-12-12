@@ -86,6 +86,17 @@ export interface ViewSource {
     version?: string,
     options?: SourceOptions,
   ): Promise<DescriptorResult>;
+  /**
+   * Whether the source reads the number at a field's path exactly: as its
+   * text where a double would round it, and a filter's operand of that
+   * text back as the number it spells (wow-client's
+   * `QueryModelClient.readsNumberExactly`, by its marks). The engine asks
+   * for each `number` field each time it narrows a definition, and a
+   * condition on one that says yes keeps a value a double cannot hold as
+   * its digits (`FieldDefinition.exactNumbers`, #9015). Left out, no field
+   * is read so but one a definition declares.
+   */
+  readsNumberExactly?(path: string): boolean;
 }
 
 /**
@@ -110,6 +121,7 @@ export interface RecordSource {
     version?: string,
     options?: SourceOptions,
   ): Promise<DescriptorResult>;
+  readsNumberExactly?(path: string): boolean;
 }
 
 /**
