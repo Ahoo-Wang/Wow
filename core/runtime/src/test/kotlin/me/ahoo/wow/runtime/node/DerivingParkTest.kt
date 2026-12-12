@@ -411,6 +411,7 @@ class DerivingParkTest {
         val read = LogPosition(1, 7)
         receipts.subscription.handle(SubscribedEntry(mockk<EventStreamRecord>(), read, emptyList(), message = r1))
         positions.assert().containsExactly(read)
+        throwUnaccepted = true
 
         // When parkDeriving returns false, the exception propagates to park on wow.receipts.<context>.
         redirect = false
