@@ -75,12 +75,7 @@ function failedResult(withError = true) {
 
 function mockFetcher(body: unknown) {
   const seenInits: Array<Record<string, unknown> | undefined> = [];
-  const fetcher = new Fetcher({
-    baseURL: 'http://localhost',
-    fetch: vi.fn(
-      async () => new Response(JSON.stringify(body), { status: 200 }),
-    ),
-  });
+  const fetcher = new Fetcher({ baseURL: 'http://localhost' });
   const spy = vi
     .spyOn(fetcher, 'fetch')
     .mockImplementation(async (_u, init) => {
