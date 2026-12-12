@@ -66,6 +66,11 @@ class RouteCallRequestsTest {
         ids.assert().containsExactly(id(sent[0]), id(sent[1]), id(sent[2], index = 1))
     }
 
+    @Test
+    fun `a command no namer names is told apart by its class`() {
+        CommandNamer.kindOf(Reserve("mug")).assert().isEqualTo("class:${Reserve::class.java.name}")
+    }
+
     /** A request that names no aggregate (its body names it, or a creation) has only its class for a target. */
     @Test
     fun `requests of one class naming no aggregate are told apart by their order alone`() {

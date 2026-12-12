@@ -36,6 +36,7 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.route.RouteRefusal
 import me.ahoo.wow.client.NamedCommand
 import me.ahoo.wow.manifest.FrameworkErrors
@@ -313,6 +314,35 @@ class DatasetReferenceActionsTest {
         price.assert().isEqualTo(20)
         taken.size.assert().isEqualTo(2)
     }
+
+    /**
+     * Two commands sent by name to one aggregate share their class, [NamedCommand]: they are told apart by their names,
+     * not by their order, so a call retried with them in the other order has each answered with its own first commit.
+     */
+    /**
+     * Two commands sent by name to one aggregate share their class, [NamedCommand]: they are told apart by their names,
+     * not by their order, so a call retried with them in the other order has each answered with its own first commit.
+     */
+    @Test
+    fun `two named commands to one row, swapped on the retry, are each answered with their own commit`(): Unit =
+        runBlocking {
+            val taken = mutableMapOf<String, Pair<String, CommandResult>>()
+            val member = answeringCommandClient { sent ->
+                val name = (sent.request.command as NamedCommand).name
+                taken.getOrPut(sent.requestId ?: UUID.randomUUID().toString()) { name to sent.committed() }.second
+            }
+            val actions = actions()
+            val body = WowJson.mapper.createObjectNode().put("code", "c-1")
+            suspend fun relay(call: RouteCall, command: String) =
+                actions.send("shop.invoices", "member", "m-1", command, body, call.caller, call.commands)
+            val first = routeCall(caller = caller, queries = mockk(), commands = member, requestId = "R")
+            val bare = relay(first, "Bare")
+            val searched = relay(first, "Searched")
+            val again = routeCall(caller = caller, queries = mockk(), commands = member, requestId = "R")
+            relay(again, "Searched").assert().isSameAs(searched)
+            relay(again, "Bare").assert().isSameAs(bare)
+            taken.values.map { it.first }.assert().containsExactlyInAnyOrder("Bare", "Searched")
+        }
 
     private companion object {
         val MANIFEST = manifest(

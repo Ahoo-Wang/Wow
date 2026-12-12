@@ -20,8 +20,10 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.spi.call.CommandNamer
 import me.ahoo.wow.spi.call.RouteCallRequest
 import me.ahoo.wow.spi.call.RouteCallRequests
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.wire.CallWires
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -85,6 +87,21 @@ class RouteCallRequestIdsTest {
             first.assert().isEqualTo(derived)
             second.assert().isNotEqualTo(derived)
         }
+
+    @Test
+    fun `a command sent by name is told apart by its name, which its class does not tell`() {
+        val body = WowJson.mapper.createObjectNode()
+        CommandNamer.kindOf(NamedCommand("crm.member.SetPrice", body)).assert().isEqualTo("named:crm.member.SetPrice")
+        CommandNamer.kindOf(DeliverItems(emptyList())).assert().isEqualTo("class:${DeliverItems::class.java.name}")
+        val requests = RouteCallRequests("shop.relay", alice, null, "r-1")
+        val price = CommandRequest.to(ref, NamedCommand("crm.member.SetPrice", body))
+        val stock = CommandRequest.to(ref, NamedCommand("crm.member.SetStock", body))
+        // Each the first of its name to the aggregate, whatever their order.
+        listOf(requests.next(stock), requests.next(price)).assert().containsExactly(
+            RouteCallRequests.requestIdOf("shop.relay", "t1", "alice", null, "r-1", stock, 0),
+            RouteCallRequests.requestIdOf("shop.relay", "t1", "alice", null, "r-1", price, 0),
+        )
+    }
 
     private companion object {
         const val SERVICE = "basket-service"

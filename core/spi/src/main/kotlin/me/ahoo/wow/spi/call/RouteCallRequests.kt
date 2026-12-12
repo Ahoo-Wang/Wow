@@ -27,8 +27,8 @@ import kotlin.coroutines.CoroutineContext
 /**
  * The request ids of the commands a call of a service route sends through its commands with no request id of their
  * own (#8973): each takes [requestIdOf] the route, the call's [caller], the [target] it acts in (`Wow-Scope`), its
- * [requestId] (`Wow-Request-Id`), the command's own target (its aggregate type and id, its command class and the
- * target scope it names) and its index among the call's commands to that target. So a route called again with the
+ * [requestId] (`Wow-Request-Id`), the command's own target (its aggregate type and id, its command class, or its name
+ * for a command sent by name ([CommandNamer]), and the target scope it names) and its index among the call's commands to that target. So a route called again with the
  * request id of a call whose answer was lost sends the same commands under the same request ids, and their aggregates
  * answer them as the repeats they are, with the first call's commits, rather than deciding them again: as a decide
  * function's calls ([DecidingCommand]). Commands to different targets are told apart whatever their order, so a
@@ -91,11 +91,14 @@ class RouteCallRequests(
             ),
         )
 
-        /** Where [request] goes: its aggregate type and id, its command class and the target scope it names. */
+        /**
+         * Where [request] goes: its aggregate type and id, its command's kind (its class, or its name for a command
+         * sent by name, [CommandNamer]) and the target scope it names.
+         */
         private fun sendKeyOf(request: CommandRequest<*>): String = DerivedIds.encoded(
             present(request.type?.toString()),
             present(request.aggregateId),
-            request.command.javaClass.name,
+            CommandNamer.kindOf(request.command),
             targetOf(request.targetScope),
         )
 
