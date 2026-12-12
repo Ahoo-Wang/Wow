@@ -281,6 +281,12 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
             kind: QueryValueKind.SCALAR,
             nullable: true,
           },
+          {
+            pattern: 'labels.{key}',
+            types: [QueryValueTypes.DECIMAL],
+            kind: QueryValueKind.SCALAR,
+            nullable: true,
+          },
         ],
       } as unknown as Partial<QueryModelDescriptor>,
     );
@@ -291,7 +297,8 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
             '"codes":[9007199254740993],' +
             '"totals":{"net":9007199254740993,"gross":9007199254740993},' +
             '"price":9007199254740993,' +
-            '"attributes":{"weight":9007199254740993}},' +
+            '"attributes":{"weight":9007199254740993},' +
+            '"labels":{"ratio":9007199254740993}},' +
             '{"price":{"cents":9007199254740993}}],"limited":false}',
         ),
       () => json(JSON.stringify(nested)),
@@ -304,6 +311,8 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
         totals: { net: '9007199254740993', gross: '9007199254740993' },
         price: '9007199254740993',
         attributes: { weight: '9007199254740993' },
+        // A decimal pattern: not this pull request's (see #9023).
+        labels: { ratio: 9007199254740992 },
       },
       { price: { cents: '9007199254740993' } },
     ]);
@@ -367,6 +376,13 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
         fields: [{ path: 'member', types: ['integer'], aliases: 'memberId' }],
       },
       { model: 'dataset', fields: [], elements: {} },
+      { model: 'dataset', fields: [], elements: [{}] },
+      { model: 'dataset', fields: [{ path: 'a', types: [], scope: 5 }] },
+      {
+        model: 'dataset',
+        fields: [],
+        dynamic: [{ pattern: 'a.{key}', types: [], excludedKeys: 'count' }],
+      },
       { model: 'dataset', fields: [null] },
     ]) {
       service(
@@ -669,6 +685,8 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
         dynamic: (written.dynamic as Record<string, unknown>[]).map(entry => ({
           ...entry,
           future: null,
+          // A member a dynamic entry does not have today, of any shape.
+          aliases: 5,
         })),
         elements: (written.elements as Record<string, unknown>[]).map(
           element => ({ ...element, future: true }),

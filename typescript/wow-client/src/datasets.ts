@@ -239,27 +239,20 @@ export function descriptorNumbers(
       );
     }
   }
-  for (const field of [
-    ...descriptor.fields,
-    ...(descriptor.dynamic ?? []).map(entry => ({
-      ...entry,
-      path: entry.pattern,
-    })),
-  ]) {
-    // A field that may also hold a string is left as JSON reads it: a digit
-    // string read from it could be either, and one written to it would
-    // change what it is compared with.
-    if (
-      field.types.some(type => EXACT_TYPES.has(type)) &&
-      !field.types.includes('string')
-    ) {
-      mark(field.path);
-      // A query may name the field by an alias, which the server reads as
-      // its path: a filter's operand or a group's key on it is exact too.
-      for (const alias of ('aliases' in field ? field.aliases : null) ?? []) {
-        mark(alias);
-      }
-    }
+  // A field that may also hold a string is left as JSON reads it: a digit
+  // string read from it could be either, and one written to it would change
+  // what it is compared with.
+  const exact = (types: readonly string[]) =>
+    types.some(type => EXACT_TYPES.has(type)) && !types.includes('string');
+  for (const field of descriptor.fields) {
+    if (!exact(field.types)) continue;
+    mark(field.path);
+    // A query may name the field by an alias, which the server reads as its
+    // path: a filter's operand or a group's key on it is exact too.
+    for (const alias of field.aliases ?? []) mark(alias);
+  }
+  for (const entry of descriptor.dynamic ?? []) {
+    if (exact(entry.types)) mark(entry.pattern);
   }
   return root.members.size === 0 ? undefined : members(root);
 }

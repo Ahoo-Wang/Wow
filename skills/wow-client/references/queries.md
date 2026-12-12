@@ -52,6 +52,8 @@ const page = await orders.paged(
 
 Generated query and state clients read the state's and events' `int64`, `bigint` and `decimal` fields as exact strings (`textNumbers`). Compare and sort them on the server, not after `Number(...)` in the browser.
 
+A dataset's client (`DatasetClient.dataset(context, dataset)`, no marks given) reads the dataset's descriptor before its first query and keeps an integer field's value a `number` while `Number.isSafeInteger` holds, its digits as a `string` past ±(2^53 − 1): type such a field `number | string`. A digit string goes back in a filter as the number it spells. A query whose descriptor cannot be read fails with that answer (`wow.query.failed` for one it cannot use); pass `{}` as the third argument to read every number as `JSON.parse` does.
+
 ## Refusals
 
 A refused query is a `WowProblemError` with `code` `wow.query.invalid` or `wow.query.malformed` and `violations`, each with a `code` from `QueryErrorCodes` (`@ahoo-wang/wow-client/dsl`: `UNSUPPORTED_CAPABILITY`, `UNKNOWN_FIELD`, …), a `path` and a `message`; the list only grows, so fall back to `detail`. `wow.query.busy` (429) means back off by `Retry-After`; `wow.query.timeout` (504) a query too heavy for the budget; `wow.query.dataset-unavailable` (409) a dataset being revised.
