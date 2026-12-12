@@ -31,6 +31,7 @@ The build writes the values it knows from the service's contract (`generateWowHe
    kafka-topics --bootstrap-server kafka:9092 --create --topic wow.ops.commands --partitions 64 --replication-factor 3 --config min.insync.replicas=2
    kafka-topics --bootstrap-server kafka:9092 --create --topic wow.ops.receipts --partitions 64
    kafka-topics --bootstrap-server kafka:9092 --create --topic wow.ops.parked.state --partitions 64
+   kafka-topics --bootstrap-server kafka:9092 --create --topic wow.ops.topology.state --partitions 64
    ```
 
    Every service whose ledger the console shows publishes its entries to `wow.ops.commands` (by itself once this service is deployed: `wow.ops.publish.enabled` is `auto` by default); an operator's action goes to that service's own command topic, `wow.<context>.commands`, which it owns. On a cluster for trying it out, set `WOW_KAFKA_DDL=auto` instead.

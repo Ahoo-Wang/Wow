@@ -46,7 +46,7 @@ ops 服务是一个运行在 MongoDB 和 Kafka（或 PostgreSQL）上、位于 C
 
 1. 构建包含控制台的镜像，或使用已发布的镜像。
 2. 准备 MongoDB 和 Kafka；改用 PostgreSQL 时，在 `values.yaml` 之后再传 `values-postgres.yaml`。
-3. 创建 ops 上下文拥有的主题：`wow.ops.commands`、`wow.ops.receipts` 和 `wow.ops.parked.state`。命令主题的分区数与 ops 上下文的日志完全相同。
+3. 创建 ops 上下文拥有的主题：`wow.ops.commands`、`wow.ops.receipts`、`wow.ops.parked.state` 和 `wow.ops.topology.state`。命令主题的分区数与 ops 上下文的日志完全相同。
 4. 把 CoSec 网关放在前面，让控制台和 ops 路由都经过它：网关校验每个运维人员的访问令牌，服务读取网关转发的身份（`CoSec-Identity`），自己不持有密钥（[保护部署](./security#put-the-gateway-in-front)）。
 
 然后，同一 Kafka 上的每个服务会在 ops 命令主题出现后的 `wow.kafka.topics.partition-refresh-interval` 之内自行开始发布台账，并补发期间停放的条目；不应出现在控制台里的服务设置 `wow.ops.publish.enabled: false`。运维人员的操作从每个所属服务自己的命令主题到达，发布台账的服务会自行为它们读取这个主题。

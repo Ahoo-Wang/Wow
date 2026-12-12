@@ -46,7 +46,7 @@ The ops service is a Wow service on MongoDB and Kafka (or PostgreSQL), behind Co
 
 1. Build the image with the console in it, or use a released image.
 2. Provide MongoDB and Kafka; for PostgreSQL instead, pass `values-postgres.yaml` after `values.yaml`.
-3. Create the topics the ops context owns: `wow.ops.commands`, `wow.ops.receipts` and `wow.ops.parked.state`. The command topic has exactly as many partitions as the ops context's log.
+3. Create the topics the ops context owns: `wow.ops.commands`, `wow.ops.receipts`, `wow.ops.parked.state` and `wow.ops.topology.state`. The command topic has exactly as many partitions as the ops context's log.
 4. Put the CoSec gateway in front, and route the console and the ops routes through it: the gateway verifies each operator's access token, and the service reads the identity it forwards (`CoSec-Identity`), with no secret of its own ([Secure a Deployment](./security#put-the-gateway-in-front)).
 
 Then each service on the same Kafka starts publishing its ledger by itself within `wow.kafka.topics.partition-refresh-interval` of the ops command topic appearing, and sends the entries it parked meanwhile; a service that should not appear in the console sets `wow.ops.publish.enabled: false`. The operators' actions arrive on each owning service's own command topic, which a service that publishes its ledger reads for them by itself.
