@@ -41,9 +41,10 @@ internal class FormerMemberEntries(
      * ledger keeps from the earlier from version, then resolves. Reads one page of the ledger per member, over all of
      * [partitions] at once, and one more for each further page; logs only when it took any.
      *
-     * Where a worker of [subscription] already runs an entry's partition ([workerOf]), the park waits for a retry of the
-     * aggregate it runs, so that retry's resolve cannot erase what the park merged, and the worker is told of the
-     * entry, so it holds the aggregate's later commits at once, as a rejection receipt's park does (#7456).
+     * Where a worker of [subscription] already runs an entry's partition ([workerOf]), an entry of an aggregate it
+     * retries now is left to a later scan, so that the retry's resolve cannot erase what a park merged, and without
+     * waiting, so that a retry whose handler does not return holds no scan; the worker is told of every entry taken, so
+     * it holds the aggregate's later commits at once, as a rejection receipt's park does (#7456).
      */
     suspend fun adopt(
         subscription: Subscription,
@@ -62,7 +63,9 @@ internal class FormerMemberEntries(
                 val page = ledger.due(memberId, partitions, ParkedAggregate.NEVER, after)
                 page.forEach { entry ->
                     val worker = workerOf(entry.partition)
-                    worker?.awaitRetry(entry.ref)
+                    if (worker?.retrying(entry.ref) != null) {
+                        return@forEach
+                    }
                     ledger.park(entry.copyWith(subscription = subscription.id, nextAttemptAt = null, revision = 0))
                     ledger.resolve(memberId, entry.ref, entry.partition)
                     worker?.let { ledger.parked(subscription.id, entry.ref)?.let(it::parkedExternally) }

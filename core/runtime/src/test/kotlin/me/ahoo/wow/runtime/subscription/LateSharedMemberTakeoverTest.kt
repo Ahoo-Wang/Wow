@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -65,6 +66,10 @@ class LateSharedMemberTakeoverTest {
     /** While set, the ledger refuses to read the entries parked under onC's name. */
     private val refusingMemberReads = AtomicBoolean(false)
 
+    /** While set, the ledger refuses to read the entries parked under the shared name, and tells [sharedRefused]. */
+    private val refusingSharedReads = AtomicBoolean(false)
+    private val sharedRefused = CompletableDeferred<Unit>()
+
     /** Completed once the runtime read a page holding an entry parked under onC's name. */
     private val memberRead = CompletableDeferred<Unit>()
 
@@ -78,6 +83,10 @@ class LateSharedMemberTakeoverTest {
             limit: Int,
         ): List<ParkedAggregate> {
             check(subscription != onCId || !refusingMemberReads.get()) { "The ledger refuses to read onC's entries." }
+            if (subscription == sharedId && refusingSharedReads.get()) {
+                sharedRefused.complete(Unit)
+                error("The ledger refuses to read the shared subscription's entries.")
+            }
             return ledger.due(subscription, partitions, now, after, limit).also {
                 if (subscription == onCId && it.isNotEmpty()) {
                     memberRead.complete(Unit)
@@ -132,6 +141,22 @@ class LateSharedMemberTakeoverTest {
     private fun dueParking(subscription: SubscriptionId, ref: AggregateRef, fromVersion: Int = 1) =
         parking(subscription, ref, fromVersion, failedAt = clock.millis() - 2.hours.inWholeMilliseconds)
 
+    /** The shared subscription: it reads from the end when nothing says where, and records what it handles. */
+    private fun shared(members: List<String> = listOf(ON_A, ON_B, ON_C)) = Subscription.saga(
+        name = SHARED,
+        filter = SubscriptionFilter(sales, setOf("order")),
+        startFrom = StartFrom.END,
+        memberNames = members,
+    ) { entry ->
+        val position = entry.position!!.sequence
+        if (position == holdAt.get()) {
+            held.complete(Unit)
+            release.await()
+        }
+        handled += position
+        HandledEntry.NOTHING
+    }
+
     private fun runtime(
         members: List<String> = listOf(ON_A, ON_B, ON_C),
         starts: Map<SubscriptionId, SubscriptionStart> = emptyMap(),
@@ -141,22 +166,7 @@ class LateSharedMemberTakeoverTest {
         log,
         checkpoints,
         watched,
-        listOf(
-            Subscription.saga(
-                name = SHARED,
-                filter = SubscriptionFilter(sales, setOf("order")),
-                startFrom = StartFrom.END,
-                memberNames = members,
-            ) { entry ->
-                val position = entry.position!!.sequence
-                if (position == holdAt.get()) {
-                    held.complete(Unit)
-                    release.await()
-                }
-                handled += position
-                HandledEntry.NOTHING
-            },
-        ),
+        listOf(shared(members)),
         SubscriptionOptions(
             checkpointInterval = 20.milliseconds,
             parked = ParkedRetryOptions(ParkedRetrySpec(initialBackoff = 1.hours), scanInterval = 5.milliseconds),
@@ -295,7 +305,7 @@ class LateSharedMemberTakeoverTest {
         }
 
     @Test
-    fun `an adoption by a scan waits for the shared subscription's running retry of the aggregate`(): Unit =
+    fun `a scan leaves an aggregate the shared subscription retries to a later scan and does not wait for it`(): Unit =
         runBlocking {
             val refs = appendOrders()
             log.append(orderStream(refs[1], 2))
@@ -306,9 +316,13 @@ class LateSharedMemberTakeoverTest {
             runtime().start(setOf(0))
             held.within()
 
-            // While that retry runs, a node of the release before parks o-2 under onC's name from its first version.
+            // While that retry runs, a node of the release before parks o-2 under onC's name from its first version,
             ledger.park(parking(onCId, refs[1]))
             memberRead.within()
+            // and o-4's retry falls due: a scan runs it while o-2's still runs, and leaves o-2's entry where it is.
+            ledger.park(dueParking(sharedId, refs[3]))
+            eventually(BOUND) { 4L in handled }
+            ledger.parked(onCId, refs[1]).assert().isNotNull()
             release.complete(Unit)
 
             // The retry's resolve did not erase the merged entry: o-2 stays parked from its first version.
@@ -349,6 +363,72 @@ class LateSharedMemberTakeoverTest {
         ledger.park(dueParking(sharedId, refs[2]))
         eventually(BOUND) { ledger.parked(sharedId, refs[2]) == null }
 
+        handled.assert().containsExactly(3L)
+    }
+
+    @Test
+    fun `a shared subscription none of whose members has a checkpoint starts where it says`(): Unit = runBlocking {
+        val refs = appendOrders()
+        val runtime = runtime()
+        runtime.start(setOf(0))
+        log.append(orderStream(refs[1], 2))
+        passed(runtime, 6L)
+
+        // It reads from the end: o-1 to o-5's first commits came before it.
+        handled.assert().containsExactly(6L)
+    }
+
+    @Test
+    fun `an adoption reads every page of the entries a member left`(): Unit = runBlocking {
+        val refs = (1..FailureLedger.DEFAULT_PAGE + 1).map { orderType.ref("t-1", "p-$it") }
+        refs.forEach { ledger.park(parking(onCId, it)) }
+
+        val adopted = FormerMemberEntries({ group }, ledger).adopt(shared(), listOf(0))
+
+        adopted.assert().isEqualTo(mapOf(ON_C to refs.size))
+        refs.filter { ledger.parked(sharedId, it) == null }.assert().isEmpty()
+        ledger.list(onCId).assert().isEmpty()
+    }
+
+    @Test
+    fun `an adoption over no partition reads nothing`(): Unit = runBlocking {
+        ledger.park(parking(onCId, orderType.ref("t-1", "o-1")))
+        refusingMemberReads.set(true)
+
+        FormerMemberEntries({ group }, watched).adopt(shared(), emptyList()).assert().isEmpty()
+        ledger.list(sharedId).assert().isEmpty()
+    }
+
+    @Test
+    fun `a scan's adoption passes a cancellation on, not as a failure to retry`(): Unit = runBlocking {
+        val stopping = object : FailureLedger by ledger {
+            override suspend fun due(
+                subscription: SubscriptionId,
+                partitions: Collection<Int>,
+                now: Long,
+                after: AggregateRef?,
+                limit: Int,
+            ): List<ParkedAggregate> = throw CancellationException("The scan is stopped.")
+        }
+
+        val thrown = runCatching { FormerMemberEntries({ group }, stopping).adoptQuietly(shared(), listOf(0)) { null } }
+
+        thrown.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+    }
+
+    @Test
+    fun `a scan whose read of the ledger fails leaves the entry to the next scan`(): Unit = runBlocking {
+        val refs = appendOrders()
+        checkpoints.save(group, SHARED, 0, 5L)
+        runtime().start(setOf(0))
+        refusingSharedReads.set(true)
+        ledger.park(dueParking(sharedId, refs[2]))
+        sharedRefused.within()
+        handled.assert().isEmpty()
+
+        // The ledger reads again: a later scan runs o-3's retry.
+        refusingSharedReads.set(false)
+        eventually(BOUND) { ledger.parked(sharedId, refs[2]) == null }
         handled.assert().containsExactly(3L)
     }
 

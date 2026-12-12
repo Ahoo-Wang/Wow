@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -487,11 +488,8 @@ internal class SubscriptionWorker(
         synchronized(this) { parking.park(entry.ref, source.ordinalOf(entry), entry) }
     }
 
-    /** Waits for an active retry of [ref] to settle here before an external park writes the ledger (#7456). */
-    internal suspend fun awaitRetry(ref: AggregateRef) {
-        val active = synchronized(this) { parking.retryingResult(ref) } ?: return
-        runCatching { active.await() }
-    }
+    /** The active retry of [ref] here, or null: an external park waits for it before it writes the ledger (#7456). */
+    internal fun retrying(ref: AggregateRef): Deferred<Boolean>? = synchronized(this) { parking.retryingResult(ref) }
 
     /**
      * Handles [ref]'s streams again from its parked version and resolves its ledger entry.

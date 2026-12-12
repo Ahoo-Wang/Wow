@@ -497,7 +497,7 @@ class SubscriptionRuntime internal constructor(
 
     /** Waits for an active retry of [ref] in [subscription]'s [partition] here, if any, before an external park writes. */
     internal suspend fun awaitRetry(subscription: String, partition: Int, ref: AggregateRef) {
-        running?.workers?.get(subscription to partition)?.awaitRetry(ref)
+        running?.workers?.get(subscription to partition)?.retrying(ref)?.let { runCatching { it.await() } }
     }
 
     /**
