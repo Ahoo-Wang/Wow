@@ -101,6 +101,10 @@ fun interface CommandRouter {
  *   ([ResultCodes.BUSY]) while it has not, as a full lane is. Either way it was not executed, so it is not reported
  *   unknown; and running it here instead, under the load that kept it from the owner, would put a second writer beside
  *   the owner.
+ * - Past its wait's deadline a command whose route named no owner runs nowhere either: its lookup of the routes (a
+ *   read, or the wait for another command's read) is a suspension before the forward or the run without the lease, and
+ *   once the lookup returns past the wait's deadline, whether it read or not, the command is withdrawn
+ *   ([ResultCodes.WAIT_TIMEOUT]), not executed, whatever the routes named.
  * - A forward that was sent waits for the reply until its deadline and the channel's [ClusterChannel.answerGrace]
  *   after it: the owner answers a command it withdraws at its wait's deadline just after that deadline, and that
  *   answer ([ResultCodes.WAIT_TIMEOUT], not executed) is the outcome. One that got no reply by then, or failed after it
@@ -151,7 +155,24 @@ class PartitionedRouter(
         ownership.runIfAccepting(partition) { withContext(ExecutionLease.HELD) { local() } }?.let { return it }
         // Run here without the lease: the kernel neither caches its states nor trusts them.
         val degraded: suspend () -> Settlement = { withContext(ExecutionLease.NOT_HELD) { local() } }
-        val peer = ownership.forwardTarget(partition) ?: lookUp(command, partition) ?: return degraded()
+        val peer = ownership.forwardTarget(partition) ?: run {
+            val found = lookUp(command, partition)
+            // Reading the routes suspends: past the wait's deadline the command is not started, whatever they named, as
+            // a forward not sent by then is not.
+            if (wait != null && wait.deadline <= clock.millis()) {
+                return notStarted(
+                    model,
+                    command,
+                    wait.deadline,
+                    wait,
+                    "Routing ${command.id} of ${command.ref} by its routes read again",
+                    "the wait ended while they were read",
+                    "The wait timed out while the routes of ${command.ref} were read for command ${command.id}; it " +
+                        "was withdrawn, not executed.",
+                )
+            }
+            found ?: return degraded()
+        }
         return forward(ownership, peer, model, command, wait) ?: degraded()
     }
 
@@ -345,12 +366,39 @@ class PartitionedRouter(
         wait: WaitContext?,
         peer: Member,
         why: String,
+    ): Settlement =
+        notStarted(
+            model,
+            command,
+            deadline,
+            wait,
+            "Forwarding ${command.id} to ${peer.node} at ${peer.address}",
+            why,
+            "The wait timed out before the owner of ${command.ref} took command ${command.id}; it was withdrawn, " +
+                "not executed.",
+        )
+
+    /**
+     * [command] did not start by its [deadline]: a forward not sent to its owner by then or refused after it, or a read
+     * of the routes that ended past its wait's deadline. It is withdrawn once its [wait] has run out, its deadline this
+     * one or passed since, as a command waiting in its lane past its wait's deadline is ([ResultCodes.WAIT_TIMEOUT]),
+     * else answered busy, as a full lane answers ([ResultCodes.BUSY]): it committed nothing, and a retry with the same
+     * request id runs it. [what] names what did not start and [why] what held it, for the log; [withdrawn] is the
+     * withdrawn command's message.
+     */
+    private fun notStarted(
+        model: AggregateModel<*>,
+        command: Command<*>,
+        deadline: Long,
+        wait: WaitContext?,
+        what: String,
+        why: String,
+        withdrawn: String,
     ): Settlement {
         // A forward whose deadline was its wait's ran out with the wait, whatever the clock reads a moment later.
         val expired = wait != null && (wait.deadline <= deadline || wait.deadline <= clock.millis())
         logger.debug {
-            "Forwarding ${command.id} to ${peer.node} at ${peer.address} did not start by its deadline ($why); it is " +
-                if (expired) "withdrawn." else "answered busy."
+            "$what did not start by its deadline ($why); it is " + if (expired) "withdrawn." else "answered busy."
         }
         val code = if (expired) ResultCodes.WAIT_TIMEOUT else ResultCodes.BUSY
         observer.observed(ObservedEvent.Refused(command.ref.type, code))
@@ -361,8 +409,7 @@ class PartitionedRouter(
             clock.millis(),
         )
         val message = if (expired) {
-            "The wait timed out before the owner of ${command.ref} took command ${command.id}; it was withdrawn, " +
-                "not executed."
+            withdrawn
         } else {
             "The owner of ${command.ref} was too busy to take command ${command.id} before its deadline; it was not " +
                 "executed. Retry it later with the same request id."

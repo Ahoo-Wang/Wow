@@ -128,7 +128,8 @@ sealed class ObservedEvent {
     /**
      * A command of [type] whose route named no owner, after this node read its lease group's routes once more before
      * running it without the lease ([outcome]); [read] is whether this command made that read, rather than take one
-     * made a moment before by another command.
+     * made a moment before by another command. Whatever the outcome, a command whose wait ended by the time the read
+     * did is withdrawn, not executed (`wow.wait.timeout`).
      */
     class RouteLookedUp @InternalWowApi constructor(
         val type: AggregateType,
