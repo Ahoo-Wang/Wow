@@ -813,11 +813,11 @@ The TypeScript command client takes Kotlin's name and model (D356). Regenerate t
 | `new CommandGateway(options, manifest)` | `new CommandClient(options, { manifest })`; without a Manifest it fetches the service's once (`GET /wow/manifest`) |
 | `resolveRejected: true`, then reading `result.status` and `result.error` | `try`/`catch`: a rejected command rejects with a `CommandRejectedError` (`code`, `error`, `violations`, `result`, `problem`); anything else with a `WowProblemError` |
 | A `WowProblemError` whose `result.status` is `rejected` | A `CommandRejectedError`, its `problem` set when the service answered one |
-| `wait: [wait.committed()]`, `wait: 'committed'` | `wait: WaitPlan.COMMITTED`, `WaitPlan.of(wait.committed())`, `parseWaitPlan('committed')`; `.within(ms)` for its timeout, `timeout` still overriding it |
+| `wait: [wait.committed()]`, `wait: 'committed'` | `wait: WaitPlan.COMMITTED`, `WaitPlan.of(Hop.committed())`, `parseWaitPlan('committed')`; `.within(ms)` for its timeout, `timeout` still overriding it |
 | A request's `routes` | The client's Manifest; a generated client carries its context's routes (`manifest.ts`) |
 | A request's `bodyNumbers` | `new CommandClient(options, { textNumbers: { '<context>.<aggregate>.<Command>': marks } })` |
 | `ResolvingRejected<O>`, the overloads that answer `CommandResult \| RefusedResult` | One signature: `Promise<CommandResult>` |
-| A generated client's `.gateway` | `.commands` on `<Context>Client`, `.client` on `<Aggregate>CommandClient` |
+| A generated client's `.gateway` | `.commands` on `<Context>Client` and on `<Aggregate>CommandClient` |
 
 ```ts
 import { CommandRejectedError } from '@ahoo-wang/wow-client';

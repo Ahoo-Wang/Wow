@@ -87,7 +87,7 @@ A V10 target declares modules; a pre-V10 target declares the starter's capabilit
 | V10 module / pre-V10 capability | Boot 3 to 4 evidence |
 |---|---|
 | `wow-mongo` / `mongo-support` | Mongo Boot module/starter, property binding, selected database, client Bean, collection/index initialization, snapshot and query path. |
-| none / `redis-support` | Pre-V10: Redis module/starter, client factory, property binding, bus/store selection, stream recovery and health. V10 has no Redis backend: a Redis event or snapshot store moves to MongoDB in 9.x first ([Build and dependencies](v9-to-v10.md#build-and-dependencies)). |
+| none / `redis-support` | Pre-V10: Redis module/starter, client factory, property binding, bus/store selection, stream recovery and health. V10 has no Redis backend: a Redis event store moves to MongoDB on 9.x first, as [the data tool](data.md) reads only a MongoDB one. |
 | `wow-elasticsearch` / `elasticsearch-support` | Boot/client generation, customizers, mapping/template access, query Schema binding and revalidation behavior. |
 | `wow-kafka` / `kafka-support` | Kafka/Spring Kafka train, client and retry customizers, receiver options, topic/consumer startup and shutdown. |
 | `wow-http`, `wow-openapi` / `webflux-support`, `openapi-support` | Reactor Netty/WebFlux modules, error handling, request binding, generated routes/OpenAPI and client regeneration. |

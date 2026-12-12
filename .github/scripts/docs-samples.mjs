@@ -231,7 +231,9 @@ export function sampleProblems(page, text, root = ROOT, declared) {
 // TypeScript package of the repository, a Skill, or one of
 // ARTIFACT_EXCEPTIONS. Any other, such as a 9.x starter, is named only as
 // 9.x: on a line that says `9.x`, or in the first column of a table whose
-// first header starts with `9.x`.
+// first header starts with `9.x`. That exemption is the line's or the cell's
+// as a whole, and a package or Skill name passes wherever it stands: the check
+// holds a 9.x artifact named as V10's, not every name on a 9.x line.
 
 /** `wow-*` names in the Skills that are no artifact, each with what it is. */
 export const ARTIFACT_EXCEPTIONS = new Map([
@@ -293,7 +295,11 @@ export function knownArtifacts(root = ROOT) {
   ]);
 }
 
-const ARTIFACT = /(?<![\w/.:@-])wow-[a-z0-9]+(?:-[a-z0-9]+)*(?![\w-])/g;
+// A bare name, or the artifact of a `me.ahoo.wow:` coordinate; not a part of
+// another name, an npm scope's (`@ahoo-wang/wow-client`) or a Gradle project
+// path (`:wow-spring`), which names the reader's own project.
+const ARTIFACT =
+  /(?<![\w/.@-])(?:(?<=me\.ahoo\.wow:)|(?<!:))wow-[a-z0-9]+(?:-[a-z0-9]+)*(?![\w-])/g;
 const cells = line => line.split(/(?<!\\)\|/).slice(1, -1);
 
 /** The problems of one Skill page: a `wow-*` name that is not in `known` and not named as 9.x. */

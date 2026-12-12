@@ -67,7 +67,7 @@ validator 只使用 Python 标准库，检查：
 
 `wow-view-definition` 与 `wow-view-host` 的 TypeScript 示例另由文档站的测试对照构建后的包编译（`documentation/test/typescript-samples.mjs`，与包 README 的示例同一机制）；`wow-client` 的示例多为片段，不编译，但同一测试检查它从 `@ahoo-wang/*` 入口导入的每个名称都由该入口导出。`ci.yml` 的 docs 作业在这三个 Skill 的 Markdown（`evals/` 除外）变更时运行。
 
-每个 Skill 的 Markdown（`evals/` 除外）还由 `.github/scripts/docs-samples.mjs` 检查（`ci.yml` 的 docs-layout 作业，每个 pull request 都运行）：代码块里的 `import me.ahoo.wow.…` 必须是已发布模块的 ABI dump 声明的名称；出现的每个 `wow-*` 名称必须是 10.x 发布的制品（根构建列出的模块、BOM 与 `wow-dependencies`）、本仓库的 TypeScript 包、某个 Skill，或脚本 `ARTIFACT_EXCEPTIONS` 里写明是什么的例外；9.x 的制品名只能作为 9.x 出现：在写明 `9.x` 的行里，或在首列表头以 `9.x` 开头的表格的首列里。行内的符号、成员、`wow.*` 配置键与路由没有机械检查（9.x 列、示例名与其他产品的名称需要判断），修改时对照目标源码确认。
+每个 Skill 的 Markdown（`evals/` 除外）还由 `.github/scripts/docs-samples.mjs` 检查（`ci.yml` 的 docs-layout 作业，每个 pull request 都运行）：代码块里的 `import me.ahoo.wow.…` 必须是已发布模块的 ABI dump 声明的名称；单独出现的 `wow-*` 名称和 `me.ahoo.wow:` 坐标里的制品名必须是 10.x 发布的制品（根构建列出的模块、BOM 与 `wow-dependencies`）、本仓库的 TypeScript 包、某个 Skill，或脚本 `ARTIFACT_EXCEPTIONS` 里写明是什么的例外；9.x 的制品名只能作为 9.x 出现：在写明 `9.x` 的行里，或在首列表头以 `9.x` 开头的表格的首列里。它不检查 npm 作用域里的名称与 Gradle 项目路径（`:wow-…`，读者自己的项目）；写明 `9.x` 的行整行豁免，包名与 Skill 名在任何位置都通过，所以它拦住的是把 9.x 制品当作 V10 的写法，而不是 9.x 行里的每个名称。行内的符号、成员、`wow.*` 配置键与路由没有机械检查（9.x 列、示例名与其他产品的名称需要判断），修改时对照目标源码确认。
 
 静态校验不会证明自然语言触发或答案正确。用 `claude plugin eval` 在本地执行用例（每次运行都是一次真实 Agent 会话，按登录账号计费，CI 不执行）：
 

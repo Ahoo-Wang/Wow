@@ -4,9 +4,11 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { trackedFiles } from './docs-layout.mjs';
 import {
@@ -265,13 +267,27 @@ test('the published artifacts are the modules with an ABI dump, the libraries wi
     'wow-dependencies',
   ])
     assert.ok(published.has(artifact), artifact);
+  // Neither a 9.x artifact nor a module a release does not publish: a platform service, a tool, an example.
   for (const gone of [
     'wow-test-dsl',
     'wow-spring-boot-starter',
     'wow-redis',
     'wow-core',
+    'wow-ops-server',
+    'wow-view-store-server',
+    'wow-architecture',
+    'wow-code-coverage-report',
   ])
     assert.ok(!published.has(gone), gone);
+});
+
+test('the command holds the repository: its pages pass', () => {
+  const out = execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL('./docs-samples.mjs', import.meta.url))],
+    { encoding: 'utf8' },
+  );
+  assert.match(out, /The documentation samples match their sources/);
 });
 
 test('the exceptions are named, each with what it is, and are known beside the packages and the Skills', () => {
@@ -304,13 +320,16 @@ test('a Skill names an artifact 10.x does not publish only as 9.x', () => {
         '|---|---|',
         '| `wow-spring-boot-starter` with `mongo-support` | `wow-spring-boot`, `wow-mongo` |',
         '| `wow-core` | `wow-runtime` |',
-        '`wow-dispatch-N` threads, the 9.x project `:wow-spring`, `@ahoo-wang/wow-react`',
+        '`wow-dispatch-N` threads, the project `:wow-spring`, `@ahoo-wang/wow-react`, `wow-spring-boot-x`',
+        '`implementation("me.ahoo.wow:wow-redis")`, `me.ahoo.wow:wow-mongo`',
       ),
       known,
     ),
     [
       'p.md:1: wow-spring-boot-starter is no artifact a 10.x release publishes; name it as 9.x, or name the V10 module',
       'p.md:7: wow-runtime is no artifact a 10.x release publishes; name it as 9.x, or name the V10 module',
+      'p.md:8: wow-spring-boot-x is no artifact a 10.x release publishes; name it as 9.x, or name the V10 module',
+      'p.md:9: wow-redis is no artifact a 10.x release publishes; name it as 9.x, or name the V10 module',
     ],
   );
   // The 9.x column is the first only: a name in the V10 column is held.
