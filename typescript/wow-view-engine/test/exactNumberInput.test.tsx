@@ -208,6 +208,30 @@ describe('an integer field read exactly', () => {
     expect(last(changes)).toBe('12345678901234567.51');
   });
 
+  it('reads Arabic-Indic digits and a trailing minus, as the number field does', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number', exactNumbers: 'integer' });
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.click(box);
+    await user.paste('١٢٣');
+    expect(last(changes)).toBe(123);
+    await user.clear(box);
+    await user.paste('12-');
+    expect(last(changes)).toBe(-12);
+  });
+
+  it('shows a number past what String writes plainly as its digits', () => {
+    editor({ input: 'number', exactNumbers: 'integer' }, 1e21);
+    expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+      '1000000000000000000000',
+    );
+    cleanup();
+    editor({ input: 'number', exactNumbers: 'integer' }, 1.5e-7);
+    expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+      '0.00000015',
+    );
+  });
+
   it('takes a minus sign and full-width digits pasted', async () => {
     const user = userEvent.setup();
     const changes = editor({ input: 'number', exactNumbers: 'integer' });
@@ -290,11 +314,31 @@ describe('a decimal field read exactly', () => {
     expect(last(german)).toBe('1234567890.123456789');
   });
 
-  it('sends an integer a double holds past 2^53 as it is, unbounded', async () => {
+  it('sends an integer a double holds past 2^53 as it is, and shows it so after leaving', async () => {
     const user = userEvent.setup();
     const changes = editor({ input: 'number', exactNumbers: 'decimal' });
     await user.type(screen.getByLabelText('amount'), '9007199254740994');
     expect(last(changes)).toBe(9007199254740994);
+    await user.tab();
+    expect(last(changes)).toBe(9007199254740994);
+    expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+      '9007199254740994',
+    );
+  });
+
+  it('keeps Home and End moving the caret, unbounded no further than Base UI', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number', exactNumbers: 'decimal' }, 12);
+    await user.click(screen.getByLabelText('amount'));
+    await user.keyboard('{Home}5');
+    expect(last(changes)).toBe(512);
+  });
+
+  it('reads a decimal typed from its point', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number', exactNumbers: 'decimal' });
+    await user.type(screen.getByLabelText('amount'), '.12345678901234567891');
+    expect(last(changes)).toBe('0.12345678901234567891');
   });
 
   it('keeps the number field for a text a double holds', () => {

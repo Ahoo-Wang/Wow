@@ -228,25 +228,32 @@ function FieldNumberInput({
  * language, so its grouping and decimal mark are its own. A paste is read
  * before the number field takes it, whole with what the box already holds.
  * The digits box takes the focus, the caret at the end, only from a number
- * field that had it. The number field is not bounded at ±(2^53 − 1), Base
- * UI's default, which would have sent another number for an integer a
- * double holds past it.
+ * field that had it. A number past ±(2^53 − 1), which Base UI clamps to
+ * that bound, goes to the digits box too, as typed; the number field keeps
+ * Base UI's bounds, whose Home and End jump to them.
  */
 function ExactDecimalInput(props: NumberBoxProps) {
   const [editing, setEditing] = useState<'idle' | 'focused' | 'typed'>('idle');
   const field = useRef<HTMLInputElement | null>(null);
   const { locale } = useSurfaceDisplay();
   const { value, onNumber } = props;
-  const exact = (text: string): `${number}` | undefined => {
+  // What the number field cannot give back as typed: a text a double cannot
+  // hold, or a number past ±(2^53 − 1), which Base UI clamps to that bound.
+  const exact = (text: string): NumberValue | undefined => {
     const read = readTyped(text, separatorsOf(locale));
-    const next = read === undefined ? undefined : numberOfDigits(read);
-    return typeof next === 'string' ? next : undefined;
+    const next = numberOfDigits(
+      read === undefined ? undefined : finished(read),
+    );
+    if (typeof next === 'string') return next;
+    return typeof next === 'number' && Math.abs(next) > Number.MAX_SAFE_INTEGER
+      ? next
+      : undefined;
   };
-  const toDigits = (text: `${number}`) => {
+  const toDigits = (next: NumberValue) => {
     setEditing(field.current === document.activeElement ? 'typed' : 'idle');
-    onNumber(text);
+    onNumber(next);
   };
-  if (editing !== 'idle' || (isExactNumberText(value) && !doubleHolds(value)))
+  if (editing !== 'idle' || pastNumberField(value))
     return (
       <DigitsInput
         {...props}
@@ -259,8 +266,6 @@ function ExactDecimalInput(props: NumberBoxProps) {
     <NumberInput
       {...props}
       inputRef={field}
-      min={-Number.MAX_VALUE}
-      max={Number.MAX_VALUE}
       onPasteCapture={event => {
         const input = field.current;
         if (!input) return;
@@ -285,6 +290,15 @@ function ExactDecimalInput(props: NumberBoxProps) {
       }}
     />
   );
+}
+
+/**
+ * Whether a value is one the number field cannot show as it is: a text a
+ * double cannot hold, or a number past ±(2^53 − 1), which it clamps.
+ */
+function pastNumberField(value: unknown): boolean {
+  if (isExactNumberText(value)) return !doubleHolds(value);
+  return isFiniteNumber(value) && Math.abs(value) > Number.MAX_SAFE_INTEGER;
 }
 
 const noChange = () => () => {};
@@ -329,18 +343,31 @@ function readTyped(
   raw: string,
   { group, decimal }: Separators,
 ): string | undefined {
-  const text = raw
-    .trim()
-    .replace(/[\uFF10-\uFF19]/g, digit =>
-      String.fromCharCode(digit.charCodeAt(0) - 0xff10 + 48),
-    )
+  const text = latinDigits(raw.trim())
     .replace(/^[\u2212\uFF0D]/, '-')
+    .replace(/^(\d[\d.,\s]*)[-\u2212]$/, '-$1')
     .replace(/^\+/, '')
     .replace(/\s/g, '')
     .split(group)
     .join('');
   const point = decimal === '.' ? text : text.split(decimal).join('.');
   return TYPING.test(point) ? point : undefined;
+}
+
+/**
+ * The first code point of each run of ten decimal digits a surface may
+ * type in besides ASCII: full-width (an IME's), Arabic-Indic and its
+ * Persian form, Devanagari, Bengali and Thai.
+ */
+const DIGIT_ZEROS = [0xff10, 0x0660, 0x06f0, 0x0966, 0x09e6, 0x0e50];
+
+/** `text` with the digits of `DIGIT_ZEROS` written as ASCII digits. */
+function latinDigits(text: string): string {
+  return text.replace(/\p{Nd}/gu, digit => {
+    const code = digit.codePointAt(0)!;
+    const zero = DIGIT_ZEROS.find(first => code >= first && code < first + 10);
+    return zero === undefined ? digit : String(code - zero);
+  });
 }
 
 /**
@@ -454,9 +481,26 @@ function digitsOf(value: unknown, decimal: string): string {
   const text = isExactNumberText(value)
     ? value
     : isFiniteNumber(value)
-      ? String(value)
+      ? plainDigits(String(value))
       : '';
   return decimal === '.' ? text : text.replace('.', decimal);
+}
+
+/**
+ * A number as `String` writes it, without an exponent: `1e+21` is
+ * `1000000000000000000000`, `1.5e-7` is `0.00000015`, so the box can edit
+ * what it shows.
+ */
+function plainDigits(text: string): string {
+  const match = /^(-?)(\d+)(?:\.(\d+))?e([+-]\d+)$/.exec(text);
+  if (!match) return text;
+  const [, sign = '', whole = '', fraction = '', power = '0'] = match;
+  const digits = `${whole}${fraction}`;
+  const point = whole.length + Number(power);
+  if (point <= 0) return `${sign}0.${'0'.repeat(-point)}${digits}`;
+  if (point >= digits.length)
+    return `${sign}${digits}${'0'.repeat(point - digits.length)}`;
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 }
 
 /**
