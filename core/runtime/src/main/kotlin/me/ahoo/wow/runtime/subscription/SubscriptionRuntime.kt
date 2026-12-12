@@ -159,8 +159,15 @@ class SubscriptionRuntime internal constructor(
     /** The checkpoints the group's subscriptions left behind under a name it no longer has. */
     private val orphanCheckpoints = GroupOrphans(group, ledger, directory)
 
+    /** Takes the entries parked under a shared subscription's former member names over, at a start and a scan. */
+    private val formerMembers = FormerMemberEntries(shown, ledger)
+
     /** Where each subscription starts in a partition, and the partition's cut-over. */
-    private val workerStarts = WorkerStarts(group, shown, source, checkpoints, ledger, options, cutover, earlierReaders)
+    private val workerStarts =
+        WorkerStarts(group, shown, source, checkpoints, options, formerMembers, cutover, earlierReaders)
+
+    /** The scan of the parked entries, every [ParkedRetryOptions.scanInterval]. */
+    private val parkedScan = ParkedScan(group, source, retries, formerMembers, directory)
 
     /** How the workers' checkpoints are saved: every tick, at once when a held lane asks, and on a stop. */
     private val flush = CheckpointFlush(group, checkpoints, options.checkpointInterval)
@@ -245,34 +252,10 @@ class SubscriptionRuntime internal constructor(
         flush.launchIn(run)
         run.scope.launchLoop("parked scan") {
             delay(options.parked.scanInterval)
-            scanQuietly(run)
+            parkedScan.scanQuietly(run)
             stalls.report(run.workers.values)
         }
         running = run
-    }
-
-    /** Runs the parked entries due in the partitions [run] reads ([ParkedRetries]); a failed scan waits for the next. */
-    @Suppress("TooGenericExceptionCaught") // A failed read of the ledger is retried on the next scan.
-    private suspend fun scanQuietly(run: Running) {
-        try {
-            // A paused partition's entries wait: their retries would fail the same way, and the ledger may be down. A
-            // partition held back reads none yet ([startPartition]).
-            val reading = run.partitions.filterValues { it.reading }.keys
-            retries.scan(run.scope, directory.values.map { it.id }.sorted(), reading) { entries ->
-                entries.zip(source.partitionsOf(entries)) { entry, partition ->
-                    run.workers[entry.subscription.name to partition]?.takeIf { it.paused == null }
-                }
-            }
-            // A parking whose ledger entry was resolved behind its worker is replayed ([SubscriptionWorker]).
-            run.workers.values.filter { it.paused == null && it.partition in reading }
-                .forEach { it.replayResolvedElsewhere() }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.warn(failure) {
-                "Failed to scan the parked entries of group ${group.display}; retrying on the next scan."
-            }
-        }
     }
 
     /**
@@ -514,7 +497,7 @@ class SubscriptionRuntime internal constructor(
 
     /** Waits for an active retry of [ref] in [subscription]'s [partition] here, if any, before an external park writes. */
     internal suspend fun awaitRetry(subscription: String, partition: Int, ref: AggregateRef) {
-        running?.workers?.get(subscription to partition)?.awaitRetry(ref)
+        running?.workers?.get(subscription to partition)?.retrying(ref)?.let { runCatching { it.await() } }
     }
 
     /**

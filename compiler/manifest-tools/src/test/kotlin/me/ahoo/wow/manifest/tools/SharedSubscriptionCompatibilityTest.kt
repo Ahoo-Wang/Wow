@@ -95,7 +95,7 @@ class SharedSubscriptionCompatibilityTest {
     }
 
     @Test
-    fun `moving another standalone handler into an existing shared subscription should be additive`() {
+    fun `moving another standalone handler into a shared subscription the baseline has should be breaking`() {
         val sharedABC = sharedAB.copyWith(
             source = sharedAB.source.copyWith(events = listOf("CartClosed", "ItemAdded", "ItemRemoved")),
             derives = listOf("shop.cart.Archive", "shop.cart.Checkout", "shop.cart.Clear"),
@@ -106,10 +106,59 @@ class SharedSubscriptionCompatibilityTest {
             ),
         )
         val report = ManifestCompatibility.compare(manifestWith(sharedAB, onC), manifestWith(sharedABC))
-        report.breaking.assert().isEmpty()
+        // OrderSaga.stock has read on from its own checkpoint: what OrderSaga.onC had not read is not handled by it.
+        report.breaking.map { it.toString() }.assert().containsExactly(
+            "BREAKING contexts[shop].subscriptions[OrderSaga.onC]: handler moved into shared subscription " +
+                "OrderSaga.stock, which the baseline already has: OrderSaga.stock reads on from its own checkpoint, " +
+                "so the commits between OrderSaga.onC's checkpoint and OrderSaga.stock's in each partition are not " +
+                "handled by OrderSaga.onC, and a node of the release before that runs OrderSaga.stock retries and " +
+                "resolves its parked aggregates without OrderSaga.onC. Deploy the move with every node of the " +
+                "release before stopped, once OrderSaga.onC stands at or past OrderSaga.stock in every partition " +
+                "(GET /wow/ops/subscriptions shows both), or keep it a subscription of its own; while commands are " +
+                "written this cannot be known at the instant of the deploy, so record the move with a new major " +
+                "version or -Pwow.manifest.allowBreaking once that loss is accepted",
+        )
         report.additive.map { it.toString() }.assert().contains(
-            "ADDITIVE contexts[shop].subscriptions[OrderSaga.onC]: handler moved into shared subscription OrderSaga.stock",
             "ADDITIVE contexts[shop].subscriptions[OrderSaga.stock].handlers.OrderSaga.onC: member handler OrderSaga.onC added to shared subscription OrderSaga.stock",
+        )
+        report.additive.map { it.toString() }.assert().noneMatch { it.contains("handler moved into shared") }
+    }
+
+    @Test
+    fun `moving a member from one shared subscription into another the baseline has should stay breaking`() {
+        val sharedCB = SubscriptionManifest(
+            name = "OrderSaga.close",
+            kind = SubscriptionKind.SAGA,
+            source = SubscriptionSource("shop", listOf("cart"), listOf("CartClosed", "ItemRemoved")),
+            function = FunctionManifest(FunctionKind.SAGA, "shop", "OrderSaga", "close"),
+            derives = listOf("shop.cart.Archive", "shop.cart.Clear"),
+            start = SubscriptionStart.END,
+            handlers = listOf(
+                SubscriptionHandlerManifest(
+                    name = "OrderSaga.onC",
+                    events = listOf("CartClosed"),
+                    derives = listOf("shop.cart.Archive"),
+                ),
+                SubscriptionHandlerManifest(
+                    name = "OrderSaga.onB",
+                    events = listOf("ItemRemoved"),
+                    derives = listOf("shop.cart.Clear"),
+                ),
+            ),
+        )
+        val sharedC = sharedCB.copyWith(
+            source = sharedCB.source.copyWith(events = listOf("CartClosed")),
+            derives = listOf("shop.cart.Archive"),
+            handlers = sharedCB.handlers.take(1),
+        )
+        val sharedA = sharedAB.copyWith(
+            source = sharedAB.source.copyWith(events = listOf("ItemAdded")),
+            derives = listOf("shop.cart.Checkout"),
+            handlers = sharedAB.handlers.take(1),
+        )
+        val report = ManifestCompatibility.compare(manifestWith(sharedAB, sharedC), manifestWith(sharedA, sharedCB))
+        report.breaking.map { it.toString() }.assert().contains(
+            "BREAKING contexts[shop].subscriptions[OrderSaga.stock].handlers.OrderSaga.onB: member handler OrderSaga.onB left shared subscription OrderSaga.stock",
         )
     }
 
