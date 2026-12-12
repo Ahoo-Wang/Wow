@@ -290,7 +290,7 @@ internal object ServiceRouteResolver {
                 val times = if (parameters.size == 2) "twice" else "${parameters.size} times"
                 val named = parameters.dropLast(1).joinToString() + " and " + parameters.last()
                 problems += "service route $where takes the query parameter $name $times, as its parameters $named; " +
-                    "@RouteQuery(name) names each apart"
+                    "give each its own name with @RouteQuery(name)"
             }
         }
 

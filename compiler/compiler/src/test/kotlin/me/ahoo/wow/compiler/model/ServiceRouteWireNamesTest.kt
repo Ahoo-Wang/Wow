@@ -79,14 +79,14 @@ class ServiceRouteWireNamesTest {
         result.messages.assert()
             .contains(
                 "service route Storefront.listings takes the query parameter limit twice, as its parameters first " +
-                    "and second; @RouteQuery(name) names each apart"
+                    "and second; give each its own name with @RouteQuery(name)"
             )
             .contains(
                 "service route Storefront.offers takes the query parameter limit twice, as its parameters limit and " +
-                    "other; @RouteQuery(name) names each apart"
+                    "other; give each its own name with @RouteQuery(name)"
             )
         val pages = "service route Storefront.pages takes the query parameter page 3 times, as its parameters a, b and " +
-            "c; @RouteQuery(name) names each apart"
+            "c; give each its own name with @RouteQuery(name)"
         result.messages.split(pages).size.assert().withFailMessage { result.messages }.isEqualTo(2)
         result.messages.assert().doesNotContain("query parameter size")
     }

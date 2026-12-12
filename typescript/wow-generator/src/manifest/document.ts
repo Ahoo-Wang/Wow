@@ -432,7 +432,7 @@ function routeProblems(
         ? `the path variable {${name}}`
         : `the ${location} parameter ${name}`;
     problems.push(
-      `${named} lists ${parameter} ${count === 2 ? 'twice' : `${count} times`}`,
+      `${named} lists ${parameter} ${count === 2 ? 'twice' : `${count} times`}: give each its own name where the route is declared, and build the Manifest again`,
     );
   }
 }

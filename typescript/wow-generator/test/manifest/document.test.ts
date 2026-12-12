@@ -207,14 +207,14 @@ describe('a Manifest of a malformed shape', () => {
       ],
     });
     expect(problemsOf(route([id, limit, limit]))).toBe(
-      'm.json is not a Manifest wow-generator can read: the route find of c lists the query parameter limit twice.',
+      'm.json is not a Manifest wow-generator can read: the route find of c lists the query parameter limit twice: give each its own name where the route is declared, and build the Manifest again.',
     );
     expect(problemsOf(route([id, id]))).toBe(
-      'm.json is not a Manifest wow-generator can read: the route find of c lists the path variable {id} twice.',
+      'm.json is not a Manifest wow-generator can read: the route find of c lists the path variable {id} twice: give each its own name where the route is declared, and build the Manifest again.',
     );
     // Both, each named once, however often it is listed.
     expect(problemsOf(route([id, limit, id, limit, limit]))).toBe(
-      'm.json is not a Manifest wow-generator can read: the route find of c lists the path variable {id} twice; the route find of c lists the query parameter limit 3 times.',
+      'm.json is not a Manifest wow-generator can read: the route find of c lists the path variable {id} twice: give each its own name where the route is declared, and build the Manifest again; the route find of c lists the query parameter limit 3 times: give each its own name where the route is declared, and build the Manifest again.',
     );
     // A path variable and a query parameter of one name are two (#5528).
     expect(problemsOf(route([id, { name: 'id', in: 'query' }]))).toBe('');

@@ -50,7 +50,8 @@ class ManifestMergerRouteParametersTest {
         }.conflicts.assert().isEqualTo(
             listOf(
                 "service route shop.lookup (a.json) lists the query parameter limit twice: give each of its " +
-                    "parameters its own @RouteQuery name and rebuild the module that owns the route",
+                    "parameters its own @RouteQuery name and rebuild the module that owns the route, or correct " +
+                    "what wrote a.json",
             ),
         )
     }
@@ -67,6 +68,40 @@ class ManifestMergerRouteParametersTest {
             listOf(
                 "service route shop.lookup (a.json) lists the path variable {id} 3 times: a route lists each path " +
                     "variable once; rebuild the module that owns the route, or correct what wrote a.json",
+            ),
+        )
+    }
+
+    @Test
+    fun `a route a server fragment adds should conflict naming that fragment alone`() {
+        // The usual layout: the domain module declares the context, the server module adds its routes to it.
+        val limit = RouteParameterManifest("limit", Location.QUERY, string, required = false)
+        val server = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    name = "shop",
+                    routes = listOf(
+                        ServiceRouteManifest(
+                            "search",
+                            RouteManifest("GET", "/shop/search"),
+                            parameters = listOf(limit, limit),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertThrows<ManifestConflictException> {
+            ManifestMerger.merge(
+                listOf(
+                    ManifestFragment("shop-domain.json", Manifests.fragment()),
+                    ManifestFragment("shop-server.json", server),
+                ),
+            )
+        }.conflicts.assert().isEqualTo(
+            listOf(
+                "service route shop.search (shop-server.json) lists the query parameter limit twice: give each of its " +
+                    "parameters its own @RouteQuery name and rebuild the module that owns the route, or correct " +
+                    "what wrote shop-server.json",
             ),
         )
     }
