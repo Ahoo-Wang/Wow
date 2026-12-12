@@ -1,6 +1,6 @@
 ---
 title: Design Records
-description: Where Wow's design records live, how the decision and review ledgers are kept, and when a change needs a record of its own.
+description: Where Wow's design records live, how the decision ledger is kept, where open work and review findings are tracked, and when a change needs a record of its own.
 ---
 
 # Design Records
@@ -18,8 +18,6 @@ Wow 10 was redesigned as a whole, and its records live together in [`documentati
 | `01`–`08` | One topic each: the programming model, the write path, the log and snapshots, subscriptions and waits, the read side and the contract, modules, migration, the wire formats |
 | `09-capability-parity.md` | Where every 9.x capability went |
 | `decisions.md` | The decision ledger |
-| `reviews.md` | The review ledger |
-| `roadmap.md`, `progress.md` | The milestones and work packages, and where the work stands |
 | `YYYY-MM-DD-<topic>-design.md` | A dated record of one decision's design, implementation or review, such as data permissions or contract shapes |
 
 `00` keeps to conclusions and reasons; detail lives in the topic records, and where they disagree the topic record wins and `00` is fixed in the same change. Each record states its date, baseline and status: draft, adopted, in progress, implemented or superseded.
@@ -28,9 +26,14 @@ Wow 10 was redesigned as a whole, and its records live together in [`documentati
 
 Every Wow 10 decision is recorded once, in `decisions.md`, under a number, `D6` say, that code comments, records and pull requests cite instead of repeating the argument. A decision is **settled** (with its date and who decided), **open** (with a recommendation), **awaiting evidence** (waiting on a spike's result) or **revoked** (naming what replaced it). Work that depends on an assumption awaiting evidence does not start before the evidence is in. When a decision is settled, the ledger is updated first, then the records it affects.
 
-## The review ledger
+## Open work and review findings
 
-`reviews.md` is the one record of what reviews found and is still open. Each finding has a number, a severity (P0 to P3), its place in the code, what happens and when, what is left to do and a status: recorded, to be decided, to be measured, to be investigated, in progress, on hold, or partly done with what remains. A finding is recorded before it is assigned, and a fix's pull request names its number. A finding that is dealt with (fixed, decided against, or moved to the roadmap's 10.x list) leaves the ledger; git keeps what it said.
+The records say why; they do not track work. Where the work stands and what is open is on GitHub:
+
+- A **milestone** holds the scope of a release: what closes before it, and what follows it. An open issue with no milestone is unscheduled.
+- An **issue** holds each review finding and each decided but unscheduled item, one item an issue, with its area and severity labels: its place in the code, what happens and when, and what is left to do. A finding is filed before it is assigned, a fix's pull request names its issue, and the issue is closed when it is dealt with.
+
+The directory therefore keeps no progress page, roadmap or review ledger.
 
 ## When a change needs a record
 

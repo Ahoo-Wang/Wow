@@ -28,7 +28,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 | Mermaid 无法表达的图源 | 维护者 | `documentation/diagrams/`（随第一个文件创建） |
 | 跨 JVM 模块或全仓的设计记录 | 维护者 | `documentation/designs/` |
 | 单个 TypeScript 包或应用的设计 | 该包的维护者 | `<package>/docs/design/` |
-| 已决定待完成事项的台账 | 维护者 | `documentation/designs/roadmap.md` §6（JVM）、`typescript/TODO.md`（wow-client、wow-react、wow-generator）、`typescript/wow-view-engine/docs/design/todo.md`（视图引擎与视图存储）、`examples/eshop/DX-GAPS.md`（eShop 发现的 V10 开发体验缺口，M7 前补齐） |
+| 已决定待完成事项的台账 | 维护者 | GitHub 的 issue 与里程碑（JVM）、`typescript/TODO.md`（wow-client、wow-react、wow-generator）、`typescript/wow-view-engine/docs/design/todo.md`（视图引擎与视图存储）、`examples/eshop/DX-GAPS.md`（eShop 发现的 V10 开发体验缺口，M7 前补齐） |
 | 发布手册 | 发布维护者 | `AGENTS.md`（版本、兼容性、CI）、`typescript/RELEASING.md`、`typescript/RELEASE_NOTES_TEMPLATE.md`；次版本的发布说明草稿放在 `typescript/release-notes/v<版本>.md`，发布后删除；`.github/release-notes/`，`package-deploy.yml` 填写的模板 |
 | 可复现性能证据 | 维护者 | `test/benchmarks/results/` |
 | Agent 能力 | 编码 Agent | `skills/`；第三方 Skill 副本放在 `.claude/skills/` |
@@ -52,7 +52,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 
 ### 设计记录
 
-设计记录解释代码为什么是现在的形状：问题、约束、兼容边界、决定以及被否决的方案。跨 JVM 模块的记录放在 `documentation/designs/`，命名为 `YYYY-MM-DD-<topic>-design.md`；单个 TypeScript 包或应用的设计留在它自己的 `docs/design/`。整体重新设计的主版本把它的记录集中在 `documentation/designs/`：索引 `README.md`、架构总览与各专题记录、里程碑路线图 `roadmap.md`，以及记录待决与已决事项的台账 `decisions.md`。该目录不再分子目录。
+设计记录解释代码为什么是现在的形状：问题、约束、兼容边界、决定以及被否决的方案。跨 JVM 模块的记录放在 `documentation/designs/`，命名为 `YYYY-MM-DD-<topic>-design.md`；单个 TypeScript 包或应用的设计留在它自己的 `docs/design/`。整体重新设计的主版本把它的记录集中在 `documentation/designs/`：索引 `README.md`、架构总览与各专题记录，以及记录待决与已决事项的台账 `decisions.md`。该目录不再分子目录。
 
 - 开头写明日期、源码基线和状态：提议、已确认、实施中、已实施或已取代。
 - 实现合并时更新状态，并把每个用户可见的合同移到对应的文档站页面。文档站可以链接设计记录说明缘由，但合同本身不依赖设计记录。
@@ -61,7 +61,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 
 ### 台账
 
-台账列出已决定但未完成的事项，每条写明原因、完成判据和落点。做完就删除该条，不打勾、不归档。评审中尚未处理的发现应写进对应台账，而不是留在评审记录里。
+台账列出已决定但未完成的事项，每条写明原因、完成判据和落点。做完就删除该条，不打勾、不归档。评审中尚未处理的发现应写进对应台账，而不是留在评审记录里。JVM 模块的台账就是 GitHub：一事一 issue，每次发布的范围是一个里程碑，做完即关闭 issue。
 
 ### 可复现实验证据
 

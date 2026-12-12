@@ -1,6 +1,6 @@
 # V10 与 9.x 的能力对照
 
-日期：2026-12-06（上一版 2026-10-22）。2026-12-06 对齐 `main`（合入 D289 `:observability`、D303 配置面定稿、D372 订阅侧定形、D390 `@Access` 数据权限，并把已全部定案的 D229 缺口 G-1～G-14 并回主表，E 类清零）。状态：持续维护。上位文档：[路线图](roadmap.md)（D183、D229）。
+日期：2026-12-06（上一版 2026-10-22）。2026-12-06 对齐 `main`（合入 D289 `:observability`、D303 配置面定稿、D372 订阅侧定形、D390 `@Access` 数据权限，并把已全部定案的 D229 缺口 G-1～G-14 并回主表，E 类清零）。状态：持续维护。上位文档：[决策台账](decisions.md)（D183、D229）。
 
 本文逐项列出 9.x 面向用户的能力在 V10 中的状态；迁移 Skill 的已知缺口表以本文为准。
 
@@ -252,5 +252,5 @@
 |---|---|---|---|
 | MongoDB 事件存储导入、追尾、校验、快照 | `wow-mongo` | A | `migration/migrate-data`（8b.1、8b.2） |
 | Redis 事件存储来源 | `wow-redis` | C | D213 |
-| ES 事件存储来源 | `wow-elasticsearch` | D | D229 G-5、D259 M-5：10.0 先在 9.x 侧迁到 MongoDB；`migrate-data` 直接读 ES 归 10.x（[路线图](roadmap.md) §6） |
+| ES 事件存储来源 | `wow-elasticsearch` | D | D229 G-5、D259 M-5：10.0 先在 9.x 侧迁到 MongoDB；`migrate-data` 直接读 ES 归 10.x（issue #8887） |
 | `PrepareKey` 导入 | Mongo/Redis prepare | A | 8b.3（D227 ③，`NineXReservations.kt`） |
