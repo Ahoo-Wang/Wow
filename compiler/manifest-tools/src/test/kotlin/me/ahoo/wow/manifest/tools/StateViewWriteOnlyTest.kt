@@ -1,0 +1,231 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.tschuchort.compiletesting.KotlinCompilation
+import com.tschuchort.compiletesting.SourceFile
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.spi.json.WowJson
+import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
+import org.junit.jupiter.api.Test
+import tools.jackson.databind.JsonNode
+import java.net.URLClassLoader
+
+/**
+ * The contract's view of a state with a write-only property ([StateViewSources]), and its query fields: no read
+ * answers such a property and no published stream carries it (`guide/manifest`), so a view cannot require it, and no
+ * query takes its path.
+ */
+@OptIn(ExperimentalCompilerApi::class)
+class StateViewWriteOnlyTest {
+    /** A state whose secret no read answers: a write-only property the class marks. */
+    data class VaultState(
+        val id: String,
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String,
+    )
+
+    /** A state whose hidden value is a Kotlin `private val` constructor property, write-only as Jackson reads it. */
+    data class HiddenState(val id: String, private val hidden: String)
+
+    /** A state whose every property is write-only. */
+    data class PinState(
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
+    )
+
+    /** A class of the domain a view copies, whose every property is write-only. */
+    data class SealedCard(
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val cvv: String,
+    )
+
+    /** A state that holds a [SealedCard]. */
+    data class CardState(val id: String, val card: SealedCard)
+
+    /** An entry whose `secret` is an ordinary property. */
+    data class LedgerEntry(val secret: String)
+
+    /** A state whose own `secret` is write-only, beside an entry whose `secret` is not. */
+    data class LedgerState(
+        val id: String,
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String,
+        val entry: LedgerEntry,
+    )
+
+    /**
+     * The context `shop` of the aggregate `probe`, whose state `shop.ProbeState` has the [properties] a test writes
+     * by hand, each required, beside [defs].
+     */
+    private fun probe(properties: Map<String, Any?>, defs: Map<String, Any?> = emptyMap()): Manifest {
+        val state = mapOf(
+            "type" to "object",
+            "properties" to mapOf("id" to mapOf("type" to "string")) + properties,
+            "required" to listOf("id") + properties.keys,
+            "x-wow-class" to "shop.ProbeState",
+        )
+        val aggregate = AggregateManifest("probe", state = StateManifest(Manifest.schemaRef("shop.ProbeState")))
+        val context = ContextManifest("shop", aggregates = listOf(aggregate))
+        return Manifest(contexts = listOf(context), defs = defs + ("shop.ProbeState" to state))
+    }
+
+    /** The context `shop` of the aggregate [name] of [state], its schema introspected as the plugin does. */
+    private fun contract(state: Class<*>, name: String): Manifest {
+        val context = ContextManifest(
+            "shop",
+            aggregates = listOf(AggregateManifest(name = name, state = StateManifest(Manifest.schemaRef(state.name)))),
+        )
+        return SchemaIntrospector(javaClass.classLoader).complete(Manifest(contexts = listOf(context)))
+    }
+
+    /** The context's views, no class of the domain on the api's class path: a view copies what it holds. */
+    private fun views(contract: Manifest): List<ContractSources.Source> =
+        StateViewSources(contract.defs, mapOf("shop" to "shop.contract")) { false }.of(contract.contexts.single())
+
+    /** The query paths of the one aggregate's state of [contract], as its `<Context>Contract` names them. */
+    private fun queryPaths(contract: Manifest): List<String> =
+        StateFields.of(contract.contexts.single().aggregates.single().state.schema, contract.defs).map { it.path }
+
+    /** Compiles [source] as an api module compiles its generated contract, and loads the class [name] of it. */
+    private fun compiled(source: ContractSources.Source, name: String): Class<*> {
+        val result = KotlinCompilation().apply {
+            inheritClassPath = true
+            this.sources = listOf(SourceFile.kotlin(source.path.substringAfterLast('/'), source.text))
+            jvmTarget = "21"
+        }.compile()
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        val loader = URLClassLoader(arrayOf(result.outputDirectory.toURI().toURL()), javaClass.classLoader)
+        return Class.forName(name, true, loader)
+    }
+
+    /** The view [source] generates, compiled, reading [state] as Wow's JSON stores it. */
+    private fun read(source: ContractSources.Source, name: String, state: Any): Any =
+        WowJson.mapper.treeToValue(WowJson.mapper.valueToTree<JsonNode>(state), compiled(source, name))
+
+    @Test
+    fun `a view should not require a write-only property, which no read answers`() {
+        views(contract(VaultState::class.java, "vault")).single().text.assert()
+            .contains("val id: kotlin.String,")
+            .doesNotContain("secret")
+    }
+
+    @Test
+    fun `a view should not require a private constructor property, which no read answers either`() {
+        views(contract(HiddenState::class.java, "hidden")).single().text.assert()
+            .contains("val id: kotlin.String,")
+            .doesNotContain("hidden:")
+    }
+
+    @Test
+    fun `the generated view should read the state as Wow's JSON stores it, without its secret`() {
+        val source = views(contract(VaultState::class.java, "vault")).single()
+        read(source, "shop.contract.VaultStateView", VaultState("v-1", "s3cr3t")).toString().assert()
+            .isEqualTo("VaultStateView(id=v-1)")
+    }
+
+    @Test
+    fun `the generated view should read the state as Wow's JSON stores it, without its private property`() {
+        val source = views(contract(HiddenState::class.java, "hidden")).single()
+        read(source, "shop.contract.HiddenStateView", HiddenState("h-1", "kept")).toString().assert()
+            .isEqualTo("HiddenStateView(id=h-1)")
+    }
+
+    @Test
+    fun `the generated view should read a state whose every property is write-only`() {
+        val source = views(contract(PinState::class.java, "pin")).single()
+        read(source, "shop.contract.PinStateView", PinState("1234")).assert().isNotNull()
+    }
+
+    @Test
+    fun `the generated view should read a state through a copied class whose every property is write-only`() {
+        val source = views(contract(CardState::class.java, "card")).single()
+        read(source, "shop.contract.CardStateView", CardState("c-1", SealedCard("123"))).toString().assert()
+            .contains("id=c-1")
+            .contains("card=shop.contract.CardStateView")
+    }
+
+    @Test
+    fun `the contract should name no query field of a write-only property, which no query takes`() {
+        queryPaths(contract(VaultState::class.java, "vault")).assert().containsExactly("state.id")
+        queryPaths(contract(HiddenState::class.java, "hidden")).assert().containsExactly("state.id")
+    }
+
+    @Test
+    fun `the contract should name no query field below a copied class of a write-only property`() {
+        queryPaths(contract(CardState::class.java, "card")).assert().containsExactlyInAnyOrder("state.id", "state.card")
+    }
+
+    @Test
+    fun `a property whose definition is write-only should be no field of the view nor a query field`() {
+        val manifest = probe(
+            mapOf("token" to mapOf("\$ref" to Manifest.schemaRef("shop.Token"))),
+            mapOf("shop.Token" to mapOf("type" to "string", "writeOnly" to true)),
+        )
+        views(manifest).single().text.assert().contains("val id: kotlin.String,").doesNotContain("token")
+        queryPaths(manifest).assert().containsExactly("state.id")
+    }
+
+    @Test
+    fun `a property an allOf member marks write-only should be no field of the view nor a query field`() {
+        val manifest = probe(
+            mapOf("pin" to mapOf("allOf" to listOf(mapOf("type" to "string"), mapOf("writeOnly" to true)))),
+        )
+        views(manifest).single().text.assert().contains("val id: kotlin.String,").doesNotContain("pin")
+        queryPaths(manifest).assert().containsExactly("state.id")
+    }
+
+    @Test
+    fun `the mark should be read where a property is, a definition it refers to kept elsewhere`() {
+        val token = Manifest.schemaRef("shop.Token")
+        val manifest = probe(
+            mapOf(
+                "secret" to mapOf("\$ref" to token, "writeOnly" to true),
+                "shown" to mapOf("\$ref" to token),
+            ),
+            mapOf("shop.Token" to mapOf("type" to "string")),
+        )
+        views(manifest).single().text.assert()
+            .contains("val shown: kotlin.String,")
+            .doesNotContain("secret")
+        queryPaths(manifest).assert().containsExactlyInAnyOrder("state.id", "state.shown")
+    }
+
+    @Test
+    fun `a write-only property of a schema no view types should not fail the generation`() {
+        val manifest = probe(mapOf("counter" to mapOf("type" to "integer", "writeOnly" to true)))
+        views(manifest).single().text.assert().contains("val id: kotlin.String,").doesNotContain("counter")
+    }
+
+    @Test
+    fun `a state of write-only properties alone should keep its view, a plain class`() {
+        val manifest = contract(PinState::class.java, "pin")
+        StateViewSources(manifest.defs, mapOf("shop" to "shop.contract")) { false }
+            .namesOf(manifest.contexts.single()).assert().containsExactly("shop.contract.PinStateView")
+        views(manifest).single().text.assert()
+            .contains("public class PinStateView()")
+            .doesNotContain("data class")
+    }
+
+    @Test
+    fun `a same-named ordinary property elsewhere should stay a field and a query field`() {
+        val manifest = contract(LedgerState::class.java, "ledger")
+        val source = views(manifest).single()
+        source.text.assert().contains("public data class LedgerEntry(\n        val secret: kotlin.String,\n    )")
+        queryPaths(manifest).assert().containsExactlyInAnyOrder("state.id", "state.entry", "state.entry.secret")
+        read(source, "shop.contract.LedgerStateView", LedgerState("l-1", "s3cr3t", LedgerEntry("shown"))).toString()
+            .assert().isEqualTo("LedgerStateView(entry=LedgerEntry(secret=shown), id=l-1)")
+    }
+}

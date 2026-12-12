@@ -17,6 +17,7 @@ import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PeerContracts
+import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
  * The views of a context's aggregate states generated from its contract, beside its
@@ -30,6 +31,11 @@ import me.ahoo.wow.manifest.PeerContracts
  *   generation, since a view is of one aggregate.
  * - Fields only: a field the state schema requires is non-null, any other nullable and `null` by default. Reading
  *   ignores a field the view does not know (Wow's JSON does), so a field the producer adds breaks no reader.
+ * - A write-only property ([SensitiveSchemas.writeOnly]: `writeOnly` on it, on its `$ref`'s definition, on an `allOf`
+ *   member or on every alternative) is no field of the view nor of a class it copies (#8858): no read answers it and
+ *   no published stream carries it, so a view that required it could read no state. A class that leaves of no field
+ *   is a plain class, a data class taking a parameter; a state of write-only properties alone keeps its view, the one
+ *   [PeerContracts.viewsOf] lists.
  * - A field's type is read from its schema ([WireTypes]): a `format` names the type a plain JSON type does not
  *   (`int64` a `Long`, `date-time` an `Instant`), `uniqueItems` a `Set`, and `x-wow-class` a class: one on the api's
  *   class path ([onClassPath]) is referenced, a domain's own object or enumeration is copied into the view as a nested
@@ -113,9 +119,12 @@ internal class StateViewSources(
         private val nested = linkedMapOf<String, String>()
         private val bodies = mutableListOf<String>()
 
-        /** The data class [name] of the object [schema], the class [binary], at [indent], with its nested copies. */
+        /**
+         * The data class [name] of the object [schema], the class [binary], at [indent], with its nested copies: a
+         * plain class when [schema] has no property a read answers.
+         */
         fun dataClass(name: String, binary: String, schema: Map<String, Any?>, indent: String): String {
-            val properties = properties(schema)
+            val properties = properties(schema).filterValues { !SensitiveSchemas.writeOnly(it, defs) }
             val required = required(schema)
             val fields = properties.map { (field, property) ->
                 val type = typeOf(property, "$binary.$field")
@@ -129,8 +138,14 @@ internal class StateViewSources(
             return buildString {
                 // The view and each class it copies: an annotation marks the class file it is on alone.
                 append("$indent${ContractSources.GENERATED}\n")
-                append("${indent}public data class $name(\n")
-                fields.forEach { appendLine(it) }
+                if (fields.isEmpty()) {
+                    // What no read answers leaves a class of no field, and a data class takes a parameter.
+                    append("${indent}public class $name(")
+                } else {
+                    append("${indent}public data class $name(\n")
+                    fields.forEach { appendLine(it) }
+                    append(indent)
+                }
                 if (indent.isEmpty()) {
                     append(")")
                     // The root holds every copy, so each is named once, `<View>.<Type>`.
@@ -146,7 +161,7 @@ internal class StateViewSources(
                         appendLine("}")
                     }
                 } else {
-                    appendLine("$indent)")
+                    appendLine(")")
                 }
             }
         }

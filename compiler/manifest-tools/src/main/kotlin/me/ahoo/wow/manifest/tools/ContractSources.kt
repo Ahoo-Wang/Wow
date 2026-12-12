@@ -20,6 +20,7 @@ import me.ahoo.wow.manifest.ErrorManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.QueryFieldNames
+import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.SubscriptionKind
 
 /**
@@ -474,7 +475,9 @@ internal object ContractSources {
  * descends into an object's properties and into the items of an array (an element's fields are named after the
  * array's path), through `$ref`s and a nullable alternative (`anyOf`/`oneOf` with one non-null schema). A schema
  * without properties is a leaf: a map, an enum, a value, a polymorphic type (`anyOf` of its subtypes), and an object
- * the contract withholds; so is a definition already on the path.
+ * the contract withholds; so is a definition already on the path. A write-only property
+ * ([SensitiveSchemas.writeOnly]) is no path, nor is anything below it (#8858): the query schema leaves it out, so a
+ * query that named it would be refused, and the state's view has no field of it.
  *
  * A path's type is the one its state's view gives the property ([StateViewSources.typeOf]): the views and their
  * contract's query fields share one mapping, so `STATE__STATUS` holds the view's `Status`. A value no type names is
@@ -526,6 +529,7 @@ internal object StateFields {
             val required = parts.flatMap { (it[REQUIRED] as? List<*>).orEmpty() }.toSet()
             parts.flatMap { (it[PROPERTIES] as? Map<*, *>).orEmpty().entries }.forEach { (name, property) ->
                 if (name !is String || !QueryFieldNames.isSegment(name)) return@forEach
+                if (SensitiveSchemas.writeOnly(property, defs)) return@forEach
                 val child = "$path.$name"
                 // Nullable as the view's property is: when its schema accepts null or does not require it.
                 val type = typeOf(property, child)?.let { if (name in required) it.text else "${it.name}?" } ?: ANY
