@@ -26,8 +26,9 @@ import me.ahoo.wow.viewstore.domain.ScopedIds
 
 /**
  * Finds the preferences and the wording a command is for: their ids are derived from what they are
- * for ([ScopedIds]), as the 9.x preferences and wording routes derived them, so a request names none and one that
- * names an id is sent to the derived one all the same: nobody takes another owner's or application's id. Without
+ * for ([ScopedIds]), as the 9.x preferences and wording routes derived them, and from the caller's space when its scope
+ * names one (#8976), so a request names none and one that names an id is sent to the derived one all the same: nobody
+ * takes another owner's, application's or space's id. Without
  * the application the command names no id, and the aggregate refuses it (`view-store.app-required`).
  */
 class PreferencesTarget : CommandTransformer {
@@ -38,9 +39,10 @@ class PreferencesTarget : CommandTransformer {
 
     override suspend fun transform(input: CommandInput): CommandTarget {
         val body = input.body as SetViewPreferences
-        val id = appOf(
-            input
-        )?.let { ScopedIds.preferences(input.tenantId, input.caller.scope.ownerId, it, body.definitionId) }
+        val scope = input.caller.scope
+        val id = appOf(input)?.let {
+            ScopedIds.preferences(input.tenantId, scope.ownerId, it, body.definitionId, scope.spaceId)
+        }
         return CommandTarget.of(input.type, body, id, input.headers)
     }
 }
@@ -57,7 +59,7 @@ class WordingTarget : CommandTransformer {
         return CommandTarget.of(
             input.type,
             body,
-            appOf(input)?.let { ScopedIds.wording(input.tenantId, it, body.dataset) },
+            appOf(input)?.let { ScopedIds.wording(input.tenantId, it, body.dataset, input.caller.scope.spaceId) },
             input.headers
         )
     }
@@ -75,7 +77,7 @@ class WordingClearTarget : CommandTransformer {
         return CommandTarget.of(
             input.type,
             body,
-            appOf(input)?.let { ScopedIds.wording(input.tenantId, it, body.dataset) },
+            appOf(input)?.let { ScopedIds.wording(input.tenantId, it, body.dataset, input.caller.scope.spaceId) },
             input.headers
         )
     }

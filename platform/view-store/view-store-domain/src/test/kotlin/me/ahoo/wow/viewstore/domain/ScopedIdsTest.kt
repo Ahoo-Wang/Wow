@@ -41,5 +41,35 @@ class ScopedIdsTest {
         ScopedIds.preferences("t0", "u-1", "rehearsal-app", "def-1").assert()
             .isEqualTo("ff3ab17b6f8527a944771272a9479c5d")
         ScopedIds.wording("t0", "rehearsal-app", "orders").assert().isEqualTo("d73a9e3ca379bdf9d35a76f34194a2ca")
+        // migrate-data keeps a 9.x stream's id as it was (StreamConverter) and records no space for these, which 9.x
+        // never spaced: a caller with no space derives that id still (#8976).
+        ScopedIds.preferences("t0", "u-1", "rehearsal-app", "def-1", spaceId = null).assert()
+            .isEqualTo("ff3ab17b6f8527a944771272a9479c5d")
+        ScopedIds.wording("t0", "rehearsal-app", "orders", spaceId = null).assert()
+            .isEqualTo("d73a9e3ca379bdf9d35a76f34194a2ca")
+    }
+
+    @Test
+    fun `an id derived without a space should be today's byte for byte, and a space should join the parts (#8976)`() {
+        // What main derived for these parts, the first 32 hex digits of the SHA-256 of
+        // "t\u0000alice\u0000app\u0000orders" and of "t\u0000app\u0000orders".
+        ScopedIds.preferences("t", "alice", "app", "orders").assert().isEqualTo("a26e0432adf7cdc6174adf82f9912fa8")
+        ScopedIds.wording("t", "app", "orders").assert().isEqualTo("271fc4988817d05a95662cb2aac52b2d")
+        val inA = ScopedIds.preferences("t", "alice", "app", "orders", "space-a")
+        inA.assert().hasSize(32).isNotEqualTo("a26e0432adf7cdc6174adf82f9912fa8")
+            .isNotEqualTo(ScopedIds.preferences("t", "alice", "app", "orders", "space-b"))
+        ScopedIds.wording("t", "app", "orders", "space-a").assert().hasSize(32)
+            .isNotEqualTo("271fc4988817d05a95662cb2aac52b2d")
+            .isNotEqualTo(ScopedIds.wording("t", "app", "orders", "space-b"))
+    }
+
+    @Test
+    fun `a part holding a control character should be no part of an id (#8976)`() {
+        listOf("orders\u0000space-a", "orders\u0001", "\u001forders", "orders\u007f", "orders\u009f").forEach {
+            ScopedIds.partProblem("definitionId", it).assert().isNotNull().contains("definitionId", "control character")
+        }
+        listOf("orders", "订单", "orders space", "orders\u00a0").forEach {
+            ScopedIds.partProblem("definitionId", it).assert().isNull()
+        }
     }
 }

@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.viewstore.server
 
+import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPolicy
+import me.ahoo.wow.api.access.AccessScope
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -51,7 +54,8 @@ import org.springframework.context.annotation.Configuration
  * application ([ViewStateAccess.APP_ID] and the others' `appId`), and changed by its owner in its space (the default
  * rule, which a policy replaces, so each says so); its commands keep to the application in the domain, whose
  * rejections (`APP_REQUIRED`, `view-store.not-found`) the view store's clients read. A dataset wording belongs to its
- * tenant: no owner is compared. A read without an application is refused ([ViewStoreApps]).
+ * tenant: no owner is compared. Preferences and a wording are kept to the caller's exact space, those of no space for
+ * a caller that names none (#8976). A read without an application is refused ([ViewStoreApps]).
  *
  * Its callers: CoSec's, the user, its roles and the app of its scope, which the edge's resolver reads from the
  * security context CoSec put on the request, which the `cosec` profile has CoSec's gateway mode read from the identity
@@ -99,23 +103,43 @@ class ViewStoreConfiguration {
         write { caller -> ownerAndSpace(caller) }
     }
 
+    /**
+     * Preferences are one per space (#8976): a caller reads and writes those of its exact space, those of no space when
+     * it names none, so it sees one stream of a definition, the one whose id it derives ([PreferencesTarget]).
+     */
     @Bean
     fun preferencesAccess(): AccessPolicy<ViewPreferencesState> = accessPolicy {
-        read { caller -> allOf(ViewPreferencesStateAccess.APP_ID eq caller.app, ownerAndSpace(caller)) }
-        write { caller -> ownerAndSpace(caller) }
+        read { caller ->
+            allOf(
+                ViewPreferencesStateAccess.APP_ID eq caller.app,
+                ownerAndSpace(caller),
+                exactSpace(ViewPreferencesStateAccess.SPACE, caller),
+            )
+        }
+        write { caller -> allOf(ownerAndSpace(caller), exactSpace(ViewPreferencesStateAccess.SPACE, caller)) }
     }
 
+    /** A wording is one per space, as preferences are ([preferencesAccess]): a caller sees one stream of a dataset. */
     @Bean
     fun wordingAccess(): AccessPolicy<DatasetWordingState> = accessPolicy {
         read { caller ->
             allOf(
                 DatasetWordingStateAccess.APP_ID eq caller.app,
-                ownerAndSpace(caller)
+                ownerAndSpace(caller),
+                exactSpace(DatasetWordingStateAccess.SPACE, caller),
             )
         }
-        write { caller -> ownerAndSpace(caller) }
+        write { caller -> allOf(ownerAndSpace(caller), exactSpace(DatasetWordingStateAccess.SPACE, caller)) }
     }
     // endregion
+
+    /**
+     * The aggregates of [caller]'s exact space, [space] being their space attribute: those of its space, or of none
+     * when it names none. The default rule compares no space for a caller that names none, so it alone would let such
+     * a caller see every space's stream of one definition or dataset.
+     */
+    private fun <S : Any> AccessScope<S>.exactSpace(space: AccessAttribute.Single<S, String>, caller: Caller) =
+        caller.scope.spaceId?.let { space eq it } ?: space.isNull()
 
     /** Looks the queries up on use: they are built with the node, which this binding is part of. */
     @Bean

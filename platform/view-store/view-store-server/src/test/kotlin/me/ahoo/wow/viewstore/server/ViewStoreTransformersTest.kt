@@ -26,13 +26,21 @@ import me.ahoo.wow.viewstore.api.wording.SetDatasetWording
 import me.ahoo.wow.viewstore.domain.ScopedIds
 import org.junit.jupiter.api.Test
 
-/** The derived ids of the preferences and the wording: from the owner, the application and what they are for. */
+/**
+ * The derived ids of the preferences and the wording: from the owner, the application, what they are for and the
+ * caller's space when it names one.
+ */
 class ViewStoreTransformersTest {
     private val alice = Caller.of(scope = Scope(ownerId = "alice"))
 
-    private fun CommandTransformer.target(body: Any, app: String?, named: String? = null): String? {
+    private fun CommandTransformer.target(
+        body: Any,
+        app: String?,
+        named: String? = null,
+        caller: Caller = alice,
+    ): String? {
         val headers = app?.let { mapOf(RequestFacts.APP_ID to it) }.orEmpty()
-        val input = CommandInput.of(this.input, body, named, headers, "request-1", alice)
+        val input = CommandInput.of(this.input, body, named, headers, "request-1", caller)
         return runBlocking { transform(input) }.aggregateId
     }
 
@@ -44,6 +52,18 @@ class ViewStoreTransformersTest {
             .isEqualTo(ScopedIds.wording(alice.tenantId, "console", "sales"))
         WordingClearTarget().target(ClearDatasetWording("sales"), " console ").assert()
             .isEqualTo(ScopedIds.wording(alice.tenantId, "console", "sales"))
+    }
+
+    @Test
+    fun `a caller in a space should be sent to the ids of its space (#8976)`() {
+        val inA = Caller.of(scope = Scope(ownerId = "alice", spaceId = "space-a"))
+        PreferencesTarget().target(SetViewPreferences("orders"), "console", caller = inA).assert()
+            .isEqualTo(ScopedIds.preferences(inA.tenantId, "alice", "console", "orders", "space-a"))
+            .isNotEqualTo(ScopedIds.preferences(inA.tenantId, "alice", "console", "orders"))
+        WordingTarget().target(SetDatasetWording("sales"), "console", caller = inA).assert()
+            .isEqualTo(ScopedIds.wording(inA.tenantId, "console", "sales", "space-a"))
+        WordingClearTarget().target(ClearDatasetWording("sales"), "console", caller = inA).assert()
+            .isEqualTo(ScopedIds.wording(inA.tenantId, "console", "sales", "space-a"))
     }
 
     @Test

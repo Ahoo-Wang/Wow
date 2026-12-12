@@ -26,7 +26,7 @@ import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
 
 /**
- * One owner's preferences for one definition (they belong to the tenant and the owner). The service
+ * One owner's preferences for one definition in one space (they belong to the tenant and the owner). The service
  * derives their id ([me.ahoo.wow.viewstore.domain.ScopedIds.preferences]), refusing a write under another one, and
  * [SetViewPreferences] creates them on the first write. They are never deleted, so they handle no lifecycle command.
  */
@@ -45,7 +45,13 @@ class ViewPreferences(private val state: ViewPreferencesState) {
         problemOf(body)?.let { reject(ViewStoreRejections.INVALID, it) }
         ScopedIds.rejectUnderived(
             command,
-            ScopedIds.preferences(command.ref.tenantId, command.scope.ownerId, appId, body.definitionId),
+            ScopedIds.preferences(
+                command.ref.tenantId,
+                command.scope.ownerId,
+                appId,
+                body.definitionId,
+                command.scope.spaceId,
+            ),
         )
         val set = ViewPreferencesSet(
             definitionId = body.definitionId,
@@ -66,6 +72,7 @@ class ViewPreferences(private val state: ViewPreferencesState) {
         if (body.definitionId.isBlank()) {
             return "The preferences' definitionId must not be blank."
         }
+        ScopedIds.partProblem("preferences' definitionId", body.definitionId)?.let { return it }
         if (state.definitionId.isNotEmpty() && state.definitionId != body.definitionId) {
             return "The preferences belong to definition [${state.definitionId}]."
         }
