@@ -123,6 +123,8 @@ export interface EditorBandToggleProps {
   modes?: ReactNode;
   /** How many nodes say something other than what ran. */
   pending: number;
+  /** True while the workbench is switching views: keeps the button inert. */
+  disabled?: boolean;
 }
 
 /**
@@ -141,6 +143,7 @@ export function EditorBandToggle({
   label,
   modes,
   pending,
+  disabled = false,
 }: EditorBandToggleProps) {
   const messages = useViewMessages();
   const pendingLabel =
@@ -162,6 +165,7 @@ export function EditorBandToggle({
   return (
     <ButtonGroup data-slot="editor-toggle">
       <CollapsibleTrigger
+        disabled={disabled}
         render={<Button variant="outline" size="sm" />}
         aria-label={name}
       >
@@ -188,7 +192,9 @@ export function EditorBandToggle({
             label={messages.label('label.workbench.editor-modes')}
             render={
               <DropdownMenuTrigger
-                render={<Button variant="outline" size="sm" />}
+                render={
+                  <Button variant="outline" size="sm" disabled={disabled} />
+                }
               />
             }
           >

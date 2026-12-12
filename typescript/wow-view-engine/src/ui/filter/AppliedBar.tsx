@@ -121,6 +121,12 @@ export function AppliedBar({
       }
       className={cn(
         'fve:flex fve:flex-wrap fve:items-center fve:gap-1 fve:rounded-md',
+        // Hold one chip row's height even with no conditions in force so
+        // switching between unfiltered and filtered views does not shift the
+        // result block underneath. Editable badges carry a 24px (`size-6`)
+        // remove button inside a 6px border+padding wrapper (30px); read-only
+        // badges carry none (16px text + 6px border+padding = 22px).
+        readOnly ? 'fve:min-h-[1.375rem]' : 'fve:min-h-[1.875rem]',
         FOCUS_CARD,
         TEXT_UI,
         className,

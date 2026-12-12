@@ -10,9 +10,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { useState } from 'react';
 import type { StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
-import { zhCN } from '@ahoo-wang/wow-view-engine/ui';
+import { MemoryViewStore, type ViewInstance } from '@ahoo-wang/wow-view-engine';
+import { DataWorkbench, zhCN } from '@ahoo-wang/wow-view-engine/ui';
+import {
+  HOST_LANGUAGE,
+  createStoryEngine,
+  recordConfig,
+  savedViews,
+} from './fixtures.js';
+import { StoryEngine } from './StoryEngine.js';
 import displayMeta, {
   BlankConditionOpensOut as DisplayBlankConditionOpensOut,
   FillTheScreen as DisplayFillTheScreen,
@@ -191,9 +200,12 @@ export const ColumnsKeepTheirWidthAndRowsFillTheFrame: Story = {
     // cell nobody is told about.
     await expect(filler.getBoundingClientRect().width).toBeGreaterThan(400);
 
-    // Every row reaches the frame — the header, a body row and both summary
-    // rows — so a hairline, a hover band and the muted footer are whole.
-    const edge = port.getBoundingClientRect().right;
+    // Every row reaches the frame's inner scrollport width — the header, a
+    // body row and both summary rows — so a hairline, a hover band and the
+    // muted footer are whole. Comparing against `left + clientWidth` accounts
+    // for the reserved vertical `scrollbar-gutter: stable` on classic-scrollbar
+    // platforms (Linux CI / Windows).
+    const edge = port.getBoundingClientRect().left + port.clientWidth;
     for (const row of table.querySelectorAll<HTMLElement>('tr'))
       await expect(Math.round(row.getBoundingClientRect().right)).toBe(
         Math.round(edge),
@@ -997,5 +1009,172 @@ export const ToolbarWrapsAsGroups: Story = {
       await expect(rightGroupEndsTheBar(canvasElement)).toBeLessThanOrEqual(1);
     }
     host.style.width = '375px';
+  },
+};
+
+function SteadySwitchWorkbench() {
+  const [instanceId, setInstanceId] = useState<string | null>(
+    savedViews[0]!.id,
+  );
+  const [gate] = useState<{ release: (() => void) | null }>({ release: null });
+
+  return (
+    <StoryEngine
+      create={() => {
+        const unfiltered: ViewInstance = {
+          ...savedViews[0]!,
+          id: 'orders-unfiltered',
+          title: '无条件订单',
+          config: recordConfig(),
+        };
+        const store = new MemoryViewStore({
+          instances: [savedViews[0]!, unfiltered],
+        });
+        const baseGet = store.get.bind(store);
+        store.get = (id: string) => {
+          const pending = baseGet(id);
+          if (id === unfiltered.id) {
+            return new Promise<ViewInstance>((resolve, reject) => {
+              gate.release = () => void pending.then(resolve, reject);
+            });
+          }
+          return pending;
+        };
+        return createStoryEngine({ store });
+      }}
+    >
+      {engine => (
+        <DataWorkbench
+          engine={engine}
+          definitionId="orders"
+          instanceId={instanceId}
+          onInstanceChange={setInstanceId}
+          defaultSidebarOpen
+          features={{ search: false }}
+          headerBelow={
+            <div
+              data-slot="story-preset-tabs"
+              style={{ display: 'flex', alignItems: 'center', height: 32 }}
+            >
+              <button
+                type="button"
+                data-slot="release-switch"
+                onClick={() => gate.release?.()}
+              >
+                完成切换
+              </button>
+            </div>
+          }
+          {...HOST_LANGUAGE}
+        />
+      )}
+    </StoryEngine>
+  );
+}
+
+/**
+ * Issue #8965: switching between a filtered view and an unfiltered view keeps
+ * `[data-slot="view-header-block"]` and `[data-slot="view-header-below"]`
+ * mounted at the exact same pixels (0px shift) and holds `[data-slot="applied-bar"]`
+ * at one editable chip row's height (0px vertical delta on the bar and the
+ * result block underneath it).
+ */
+export const ViewSwitchKeepsHeaderAndAppliedBarSteady: Story = {
+  render: () => <SteadySwitchWorkbench />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByRole('table');
+
+    const header = canvasElement.querySelector<HTMLElement>(
+      '[data-slot="view-header-block"]',
+    )!;
+    const below = canvasElement.querySelector<HTMLElement>(
+      '[data-slot="view-header-below"]',
+    )!;
+    const filteredBar = canvasElement.querySelector<HTMLElement>(
+      '[data-slot="applied-bar"]',
+    )!;
+    const filteredResult = canvasElement.querySelector<HTMLElement>(
+      '[data-slot="result-block"]',
+    )!;
+
+    const headerBefore = header.getBoundingClientRect();
+    const belowBefore = below.getBoundingClientRect();
+    const filteredBarHeight = filteredBar.getBoundingClientRect().height;
+    const filteredResultTop = filteredResult.getBoundingClientRect().top;
+
+    // Switch to the unfiltered saved view ("无条件订单") via the sidebar.
+    await userEvent.click(canvas.getByRole('button', { name: '无条件订单' }));
+
+    await waitFor(() =>
+      expect(
+        canvasElement.querySelector<HTMLElement>(
+          '[data-slot="view-header-block"]',
+        )?.dataset.switching,
+      ).toBe('true'),
+    );
+
+    // During the switch: exact same DOM nodes and 0px vertical movement.
+    const headerDuring = canvasElement.querySelector<HTMLElement>(
+      '[data-slot="view-header-block"]',
+    )!;
+    const belowDuring = canvasElement.querySelector<HTMLElement>(
+      '[data-slot="view-header-below"]',
+    )!;
+    await expect(headerDuring).toBe(header);
+    await expect(belowDuring).toBe(below);
+    await expect(
+      canvasElement.querySelector('[data-slot="view-header-skeleton"]'),
+    ).toBeNull();
+    await expect(
+      canvasElement.querySelector('[data-slot="opening-skeleton"]'),
+    ).not.toBeNull();
+    await expect(Math.round(headerDuring.getBoundingClientRect().top)).toBe(
+      Math.round(headerBefore.top),
+    );
+    await expect(Math.round(headerDuring.getBoundingClientRect().height)).toBe(
+      Math.round(headerBefore.height),
+    );
+    await expect(Math.round(belowDuring.getBoundingClientRect().top)).toBe(
+      Math.round(belowBefore.top),
+    );
+
+    // Release the deferred open and wait for the unfiltered view to settle.
+    await userEvent.click(
+      canvasElement.querySelector<HTMLElement>('[data-slot="release-switch"]')!,
+    );
+    await waitFor(() =>
+      expect(
+        canvasElement
+          .querySelector<HTMLElement>('[data-slot="view-header-block"]')
+          ?.hasAttribute('data-switching'),
+      ).toBe(false),
+    );
+    await canvas.findByRole('table');
+
+    // After switching: exact same header/below DOM nodes, 0px delta on applied-bar
+    // and result-block top between filtered (1 chip row) and unfiltered (0 filters).
+    await expect(
+      canvasElement.querySelector('[data-slot="view-header-block"]'),
+    ).toBe(header);
+    await expect(
+      canvasElement.querySelector('[data-slot="view-header-below"]'),
+    ).toBe(below);
+
+    const unfilteredBar = canvasElement.querySelector<HTMLElement>(
+      '[data-slot="applied-bar"]',
+    )!;
+    const unfilteredResult = canvasElement.querySelector<HTMLElement>(
+      '[data-slot="result-block"]',
+    )!;
+    await expect(unfilteredBar.textContent).toContain(
+      zhCN['label.applied.all'],
+    );
+    await expect(Math.round(unfilteredBar.getBoundingClientRect().height)).toBe(
+      Math.round(filteredBarHeight),
+    );
+    await expect(Math.round(unfilteredResult.getBoundingClientRect().top)).toBe(
+      Math.round(filteredResultTop),
+    );
   },
 };

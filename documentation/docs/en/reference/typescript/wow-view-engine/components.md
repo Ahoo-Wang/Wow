@@ -41,12 +41,15 @@ The workbench of one data definition: its record views and analysis views in one
 | `expandable` | Whether it offers to fill the screen; on by default |
 | `landmark` | The landmark the work column is: `main` by default; `region` where the page already has its own `<main>` |
 | `defaultSidebarOpen`, `onSidebarOpenChange` | Where the sidebar starts: view state, never saved and never asked about by the leave guard. Left out, the list starts folded, one press away; `true` starts with it open |
+| `defaultEditorOpen` | Where the editor fold starts on each opened view: left out, a new view opens out and a saved view opens folded unless its author left a condition blank; `true` or `false` overrides that default while still letting the reader toggle it |
+| `headerBelow` | Optional host content rendered directly below the title bar, staying mounted across view switches and loading transitions |
 | `colorMode`, `density`, `preset`, `tokens` | The mode, the density, a pinned preset, and the host's own `--fve-*` for this surface and its popups |
 | `onRenderFailure` | Told of a render failure one of its boundaries caught; the part shows a recoverable error state in place regardless |
 
 ```ts
 export interface DataWorkbenchProps {
   colorMode?: ColorMode;
+  defaultEditorOpen?: boolean;
   defaultSidebarOpen?: boolean;
   definitionId: string;
   density?: ViewDensity;
@@ -54,6 +57,7 @@ export interface DataWorkbenchProps {
   expandable?: boolean;
   features?: WorkbenchFeatures;
   handOver?: ViewHandOver | null;
+  headerBelow?: import('react').ReactNode;
   instanceId?: string | null;
   landmark?: WorkbenchLandmark;
   locale?: string;
@@ -112,7 +116,7 @@ The workbench of one dashboard definition: browse, edit and save boards. A board
 | `features` | `manage` (the view manager) and `export` (a record panel's "Export data…") only; a board whose data must not leave the page turns `export` off |
 | `template` | What a new board starts from; an empty one when left out |
 
-The other props (`definitionId`, `expandable`, `landmark`, the sidebar, the look, `onRenderFailure`) are those of `DataWorkbench`.
+The other props (`definitionId`, `headerBelow`, `expandable`, `landmark`, the sidebar, the look, `onRenderFailure`) are those of `DataWorkbench`.
 
 ```ts
 export interface DashboardWorkbenchProps {
@@ -125,6 +129,7 @@ export interface DashboardWorkbenchProps {
   features?: Pick<WorkbenchFeatures, 'manage' | 'export'>;
   defaultFilters?: DashboardFilters | null;
   defaultTab?: string | null;
+  headerBelow?: import('react').ReactNode;
   instanceId?: string | null;
   landmark?: WorkbenchLandmark;
   locale?: string;

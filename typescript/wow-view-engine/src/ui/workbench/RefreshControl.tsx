@@ -63,6 +63,8 @@ export interface RefreshControlProps {
    * `autoRefresh` — a reader of someone else's page gets the one press.
    */
   choose?: boolean;
+  /** True while the workbench is switching views: keeps both halves inert. */
+  disabled?: boolean;
 }
 
 /**
@@ -112,6 +114,7 @@ export function RefreshControl({
   busy = false,
   note,
   choose = true,
+  disabled = false,
 }: RefreshControlProps) {
   const messages = useViewMessages();
   const word = useKindWord();
@@ -158,7 +161,7 @@ export function RefreshControl({
         size="sm"
         data-slot="refresh-now"
         onClick={refresh.refreshNow}
-        disabled={busy || refresh.status === 'loading'}
+        disabled={busy || disabled || refresh.status === 'loading'}
         // Said as well as drawn: the cadence beside the word is a fragment,
         // and a screen reader reaching the button gets the sentence it
         // stands for rather than two words in a row — through
@@ -244,6 +247,7 @@ export function RefreshControl({
                     variant={variant}
                     size="icon-sm"
                     data-slot="refresh-interval"
+                    disabled={disabled}
                     // Not disabled while a query runs: an interval is a
                     // decision about the next hour, and the runtime already
                     // replaces an in-flight request when the applied config

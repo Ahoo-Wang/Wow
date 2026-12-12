@@ -429,6 +429,21 @@ describe('AppliedBar', () => {
     expect(screen.getByText('Warehouse is CN')).toBeDefined();
     expect(screen.queryByRole('button')).toBeNull();
   });
+
+  it('holds one chip row minimum height so unfiltered and filtered views match', () => {
+    // **Surviving class assertion**: pure minimum-height declarations with no
+    // separate state attribute; the actual 0px pixel delta is measured in
+    // Storybook (`RecordWorkbenchLayout.test.stories.tsx`).
+    const { rerender } = render(<AppliedBar filter={stub([])} asked />);
+    const editableBar = screen.getByRole('region', { name: 'Showing' });
+    expect(editableBar.className).toContain('fve:min-h-[1.875rem]');
+    expect(editableBar.className).not.toContain('fve:min-h-[1.375rem]');
+
+    rerender(<AppliedBar filter={stub([])} asked readOnly />);
+    const readOnlyBar = screen.getByRole('region', { name: 'Showing' });
+    expect(readOnlyBar.className).toContain('fve:min-h-[1.375rem]');
+    expect(readOnlyBar.className).not.toContain('fve:min-h-[1.875rem]');
+  });
 });
 
 /**

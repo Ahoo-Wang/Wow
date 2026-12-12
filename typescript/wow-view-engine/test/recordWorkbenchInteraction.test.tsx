@@ -33,13 +33,16 @@ import type {
   RecordData,
 } from '../src/index.js';
 import { emptyWayOut } from '../src/ui/record/emptyWayOut.js';
-import { DataWorkbench } from '../src/ui/index.js';
+import { DashboardWorkbench, DataWorkbench } from '../src/ui/index.js';
 import { defaultMessages } from '../src/ui/kit/messages.js';
 import type { DataWorkbenchProps } from '../src/ui/index.js';
 import {
+  analysisConfig,
+  dashboardConfig,
   deferred,
   ROWS,
   ordersDefinition,
+  overviewDefinition,
   recordConfig,
   testSource,
   resourcesOf,
@@ -907,6 +910,216 @@ describe('the record workbench layout', () => {
       ),
     );
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  /**
+   * Issue #8965: `DataWorkbench` forwards `defaultEditorOpen` to
+   * `WorkbenchShell` for both record and analysis views, across view switches,
+   * without stealing focus and while preserving manual toggle and empty-state
+   * way-out.
+   */
+  it('opens record and analysis editors on arrival and across switches when defaultEditorOpen is true', async () => {
+    const analysis: ViewInstance = {
+      id: 'orders-analysis',
+      definitionId: 'orders',
+      title: 'By status',
+      scope: 'personal',
+      revision: '1',
+      config: analysisConfig(),
+    };
+    const user = userEvent.setup();
+    workbench([mine, analysis], {
+      defaultSidebarOpen: true,
+      defaultEditorOpen: true,
+    });
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
+
+    const band = document.querySelector('[data-slot="editor-band"]')!;
+    expect(band).not.toBeNull();
+    // Opened by host default, so focus is not stolen from the page.
+    expect(band.contains(document.activeElement)).toBe(false);
+
+    // Switching to an analysis view opens its editor out on first render too.
+    await user.click(screen.getByRole('button', { name: 'By status' }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'By status' }).ariaCurrent,
+      ).toBe('true'),
+    );
+    const analysisBand = document.querySelector('[data-slot="editor-band"]')!;
+    expect(analysisBand).not.toBeNull();
+    expect(analysisBand.contains(document.activeElement)).toBe(false);
+  });
+
+  it('keeps blank-condition views folded when defaultEditorOpen is false while allowing manual toggle and empty-state way-out', async () => {
+    const blankView: ViewInstance = {
+      ...mine,
+      id: 'orders-blank',
+      title: 'Blank prompt',
+      config: recordConfig({
+        filter: {
+          op: 'and',
+          children: [
+            { field: 'warehouse', operator: FilterOperator.EQ, value: '' },
+          ],
+        },
+      }),
+    };
+    const emptySource = testSource({
+      paged: vi.fn(() => Promise.resolve({ total: 0, exact: true, list: [] })),
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => emptySource),
+      store: new MemoryViewStore({ instances: [blankView] }),
+    });
+    const user = userEvent.setup();
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-blank"
+        defaultEditorOpen={false}
+      />,
+    );
+    await screen.findByRole('button', {
+      name: defaultMessages['label.record.empty-add'],
+    });
+
+    // `defaultEditorOpen={false}` overrides `leftBlank` on arrival.
+    expect(document.querySelector('[data-slot="editor-band"]')).toBeNull();
+
+    // Manual toggle still opens and closes the editor.
+    await user.click(editorToggle());
+    expect(document.querySelector('[data-slot="editor-band"]')).not.toBeNull();
+    await user.click(editorToggle());
+    expect(document.querySelector('[data-slot="editor-band"]')).toBeNull();
+
+    // Empty-state way-out still opens the editor.
+    await user.click(
+      screen.getByRole('button', {
+        name: defaultMessages['label.record.empty-add'],
+      }),
+    );
+    expect(document.querySelector('[data-slot="editor-band"]')).not.toBeNull();
+  });
+
+  it('renders headerBelow on DataWorkbench and DashboardWorkbench', async () => {
+    const other: ViewInstance = { ...mine, id: 'orders-2', title: 'Other' };
+    const user = userEvent.setup();
+    workbench([mine, other], {
+      defaultSidebarOpen: true,
+      headerBelow: <div data-slot="data-below">Preset tabs</div>,
+    });
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
+
+    const belowBefore = document.querySelector(
+      '[data-slot="view-header-below"]',
+    );
+    expect(belowBefore?.textContent).toBe('Preset tabs');
+
+    await user.click(screen.getByRole('button', { name: 'Other' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Other' }).ariaCurrent).toBe(
+        'true',
+      ),
+    );
+    expect(document.querySelector('[data-slot="view-header-below"]')).toBe(
+      belowBefore,
+    );
+
+    cleanup();
+    const board: ViewInstance = {
+      id: 'board-1',
+      definitionId: 'overview',
+      title: 'Overview',
+      scope: 'personal',
+      revision: '1',
+      config: dashboardConfig(),
+    };
+    const boardEngine = new ViewEngine({
+      resources: [{ definition: overviewDefinition() }],
+      store: new MemoryViewStore({ instances: [board] }),
+    });
+    render(
+      <DashboardWorkbench
+        engine={boardEngine}
+        definitionId="overview"
+        instanceId="board-1"
+        headerBelow={<div data-slot="board-below">Board tabs</div>}
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="view-header-below"]')?.textContent,
+      ).toBe('Board tabs'),
+    );
+  });
+
+  it('resets the held header when definitionId changes on a mounted DataWorkbench', async () => {
+    const productsDef = ordersDefinition({
+      id: 'products',
+      title: 'Products',
+    });
+    const productView: ViewInstance = {
+      ...mine,
+      id: 'products-1',
+      definitionId: 'products',
+      title: 'All products',
+    };
+    const store = new MemoryViewStore({ instances: [mine, productView] });
+    const baseGet = store.get.bind(store);
+    const productGate = deferred<ViewInstance>();
+    store.get = (id: string) =>
+      id === 'products-1' ? productGate.promise : baseGet(id);
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition(), productsDef], () =>
+        testSource(),
+      ),
+      store,
+    });
+
+    const { rerender } = render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-1"
+        defaultSidebarOpen
+      />,
+    );
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
+    expect(
+      document.querySelector('[data-slot="view-title"]')?.textContent,
+    ).toBe('Mine');
+
+    // Switch to another definition whose view is still loading: must NOT hold
+    // orders's header while loading products.
+    rerender(
+      <DataWorkbench
+        engine={engine}
+        definitionId="products"
+        instanceId="products-1"
+        defaultSidebarOpen
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="opening-skeleton"]'),
+      ).not.toBeNull(),
+    );
+    expect(
+      document.querySelector('[data-slot="view-header-block"]'),
+    ).toBeNull();
+    expect(
+      document.querySelector('[data-slot="view-header-skeleton"]'),
+    ).not.toBeNull();
+
+    // Once products settles, its own header renders.
+    productGate.resolve(productView);
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="view-title"]')?.textContent,
+      ).toBe('All products'),
+    );
   });
 });
 
