@@ -103,10 +103,7 @@ class ViewStoreConfiguration {
         write { caller -> ownerAndSpace(caller) }
     }
 
-    /**
-     * Preferences are one per space (#8976): a caller reads and writes those of its exact space, those of no space when
-     * it names none, so it sees one stream of a definition, the one whose id it derives ([PreferencesTarget]).
-     */
+    /** Preferences are one per space: a caller sees one stream of a definition, the one whose id it derives. */
     @Bean
     fun preferencesAccess(): AccessPolicy<ViewPreferencesState> = accessPolicy {
         read { caller ->
@@ -119,7 +116,7 @@ class ViewStoreConfiguration {
         write { caller -> allOf(ownerAndSpace(caller), exactSpace(ViewPreferencesStateAccess.SPACE, caller)) }
     }
 
-    /** A wording is one per space, as preferences are ([preferencesAccess]): a caller sees one stream of a dataset. */
+    /** A wording is one per space, as preferences are: a caller sees one stream of a dataset. */
     @Bean
     fun wordingAccess(): AccessPolicy<DatasetWordingState> = accessPolicy {
         read { caller ->
@@ -131,15 +128,11 @@ class ViewStoreConfiguration {
         }
         write { caller -> allOf(ownerAndSpace(caller), exactSpace(DatasetWordingStateAccess.SPACE, caller)) }
     }
-    // endregion
 
-    /**
-     * The aggregates of [caller]'s exact space, [space] being their space attribute: those of its space, or of none
-     * when it names none. The default rule compares no space for a caller that names none, so it alone would let such
-     * a caller see every space's stream of one definition or dataset.
-     */
+    /** The aggregates of [caller]'s exact space, or of none when it names none (the default rule then compares none). */
     private fun <S : Any> AccessScope<S>.exactSpace(space: AccessAttribute.Single<S, String>, caller: Caller) =
         caller.scope.spaceId?.let { space eq it } ?: space.isNull()
+    // endregion
 
     /** Looks the queries up on use: they are built with the node, which this binding is part of. */
     @Bean

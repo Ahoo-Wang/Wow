@@ -155,7 +155,7 @@ Every snapshot and every event stream records its aggregate's attributes as `acc
 
 ## Write an access policy
 
-An access policy says, for a caller, which aggregates of one type it may read and which it may change. Declare one per aggregate as a bean of type `AccessPolicy<S>` of its state, built by `accessPolicy { … }`. The view store's: a caller reads the views, preferences and dataset wordings of its own application, in its own owner and space, and changes those of its owner and space:
+An access policy says, for a caller, which aggregates of one type it may read and which it may change. Declare one per aggregate as a bean of type `AccessPolicy<S>` of its state, built by `accessPolicy { … }`. The view store's: a caller reads the views, preferences and dataset wordings of its own application, in its own owner and space, and changes those of its owner and space. Its preferences and wordings are one per space, so they are kept to the caller's exact space, and a caller that names no space reaches those of no space alone, where the default rule would compare no space:
 
 <!-- sample: platform/view-store/view-store-server/src/main/kotlin/me/ahoo/wow/viewstore/server/ViewStoreConfiguration.kt#access -->
 
@@ -166,22 +166,35 @@ fun viewAccess(): AccessPolicy<ViewState> = accessPolicy {
     write { caller -> ownerAndSpace(caller) }
 }
 
+/** Preferences are one per space: a caller sees one stream of a definition, the one whose id it derives. */
 @Bean
 fun preferencesAccess(): AccessPolicy<ViewPreferencesState> = accessPolicy {
-    read { caller -> allOf(ViewPreferencesStateAccess.APP_ID eq caller.app, ownerAndSpace(caller)) }
-    write { caller -> ownerAndSpace(caller) }
+    read { caller ->
+        allOf(
+            ViewPreferencesStateAccess.APP_ID eq caller.app,
+            ownerAndSpace(caller),
+            exactSpace(ViewPreferencesStateAccess.SPACE, caller),
+        )
+    }
+    write { caller -> allOf(ownerAndSpace(caller), exactSpace(ViewPreferencesStateAccess.SPACE, caller)) }
 }
 
+/** A wording is one per space, as preferences are: a caller sees one stream of a dataset. */
 @Bean
 fun wordingAccess(): AccessPolicy<DatasetWordingState> = accessPolicy {
     read { caller ->
         allOf(
             DatasetWordingStateAccess.APP_ID eq caller.app,
-            ownerAndSpace(caller)
+            ownerAndSpace(caller),
+            exactSpace(DatasetWordingStateAccess.SPACE, caller),
         )
     }
-    write { caller -> ownerAndSpace(caller) }
+    write { caller -> allOf(ownerAndSpace(caller), exactSpace(DatasetWordingStateAccess.SPACE, caller)) }
 }
+
+/** The aggregates of [caller]'s exact space, or of none when it names none (the default rule then compares none). */
+private fun <S : Any> AccessScope<S>.exactSpace(space: AccessAttribute.Single<S, String>, caller: Caller) =
+    caller.scope.spaceId?.let { space eq it } ?: space.isNull()
 ```
 
 - **`read` and `write`.** A policy gives both: `read { caller -> … }` says what the caller may read, `write { caller -> … }` what it may change, and `readWrite { caller -> … }` gives one predicate for both. Nothing is granted by omission, so a policy without a `write` is refused when it is built: `write { denyAll() }` makes an aggregate no caller changes explicit.

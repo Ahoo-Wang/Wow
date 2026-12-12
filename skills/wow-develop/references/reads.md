@@ -51,22 +51,35 @@ fun viewAccess(): AccessPolicy<ViewState> = accessPolicy {
     write { caller -> ownerAndSpace(caller) }
 }
 
+/** Preferences are one per space: a caller sees one stream of a definition, the one whose id it derives. */
 @Bean
 fun preferencesAccess(): AccessPolicy<ViewPreferencesState> = accessPolicy {
-    read { caller -> allOf(ViewPreferencesStateAccess.APP_ID eq caller.app, ownerAndSpace(caller)) }
-    write { caller -> ownerAndSpace(caller) }
+    read { caller ->
+        allOf(
+            ViewPreferencesStateAccess.APP_ID eq caller.app,
+            ownerAndSpace(caller),
+            exactSpace(ViewPreferencesStateAccess.SPACE, caller),
+        )
+    }
+    write { caller -> allOf(ownerAndSpace(caller), exactSpace(ViewPreferencesStateAccess.SPACE, caller)) }
 }
 
+/** A wording is one per space, as preferences are: a caller sees one stream of a dataset. */
 @Bean
 fun wordingAccess(): AccessPolicy<DatasetWordingState> = accessPolicy {
     read { caller ->
         allOf(
             DatasetWordingStateAccess.APP_ID eq caller.app,
-            ownerAndSpace(caller)
+            ownerAndSpace(caller),
+            exactSpace(DatasetWordingStateAccess.SPACE, caller),
         )
     }
-    write { caller -> ownerAndSpace(caller) }
+    write { caller -> allOf(ownerAndSpace(caller), exactSpace(DatasetWordingStateAccess.SPACE, caller)) }
 }
+
+/** The aggregates of [caller]'s exact space, or of none when it names none (the default rule then compares none). */
+private fun <S : Any> AccessScope<S>.exactSpace(space: AccessAttribute.Single<S, String>, caller: Caller) =
+    caller.scope.spaceId?.let { space eq it } ?: space.isNull()
 ```
 
 - `read { }` and `write { }`, or `readWrite { }` for one predicate of both; a policy without `write` is refused (`write { denyAll() }` for a read-only aggregate). `ownerAndSpace(caller)` is the default rule, to restate inside a policy where it still holds; it compares as the aggregate's ownership keeps the scope, the space alone for an aggregate of its tenant. Several aggregates of one state: `accessPolicy(aggregate = …)`.
