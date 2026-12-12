@@ -296,7 +296,10 @@ class ElasticsearchRewritesTest {
         rewrites.owe(INDEX, listOf("state.name"))
         time += 10.seconds
         val first = checkNotNull(rewrites.follow(INDEX))
-        // The look is still reading the task: a second query goes straight on, with no look of its own.
+        // The look is still reading the task, past the interval and the longest back-off: a second query goes straight
+        // on, with no look of its own.
+        repeat(3) { rewrites.follow(INDEX).assert().isNull() }
+        time += 10.minutes()
         repeat(3) { rewrites.follow(INDEX).assert().isNull() }
         held.complete(status()().get())
         first.join()
