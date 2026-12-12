@@ -1004,7 +1004,7 @@ interface FieldOption {
 type FieldTemporal = EpochTemporal | DateTemporal;
 
 // @public
-type FieldTone = 'neutral' | 'success' | 'warning' | 'danger';
+type FieldTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 
 // @public
 interface FilterGroup {

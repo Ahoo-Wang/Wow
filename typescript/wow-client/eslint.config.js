@@ -51,7 +51,7 @@ function layerBoundaries() {
     dsl: '(^|/)dsl(/|\\.js$|$)',
     // A module of the client, from inside the DSL: `../http.js`, `../../index.js`.
     client:
-      '^(\\.\\./)+(commands|datasets|developmentCaller|dsl|http|index|manifest|problem|queries|state|streams|wait|wire)\\.js$',
+      '^(\\.\\./)+(commands|datasets|developmentCaller|dsl|http|index|manifest|problem|queries|readAllPages|state|streams|wait|wire)\\.js$',
   };
   const packages = {
     fetcher: '^@ahoo-wang/fetcher',
@@ -87,8 +87,28 @@ function layerBoundaries() {
       ]),
     },
     {
+      // The /errors entry is a lightweight, side-effect-free entry for error
+      // classes and problem helpers: it loads no HTTP client code and no
+      // fetcher package.
+      files: ['src/errors.ts'],
+      rules: rule([
+        deny(
+          'errors',
+          '^\\./(commands|datasets|dsl|http|index|manifest|queries|readAllPages|routes|state|streams)\\.js$',
+        ),
+        deny('errors', packages.fetcher),
+        deny('errors', packages.decorator),
+        deny('errors', packages.reflect),
+      ]),
+    },
+    {
       files: ['src/*.ts'],
-      ignores: ['src/index.ts', 'src/dsl.ts', 'src/testing.ts'],
+      ignores: [
+        'src/index.ts',
+        'src/dsl.ts',
+        'src/errors.ts',
+        'src/testing.ts',
+      ],
       rules: rule([
         deny('The client', layer.dsl, { allowTypeImports: true }),
         deny('The client', packages.decorator),

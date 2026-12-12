@@ -56,6 +56,7 @@ const require = createRequire(new URL('package.json', packageRoot));
 const SURFACE_LISTS = {
   '.': 'test/surface/root.txt',
   './dsl': 'test/surface/dsl.txt',
+  './errors': 'test/surface/errors.txt',
   './testing': 'test/surface/testing.txt',
   './routes': 'test/surface/routes.txt',
 };
@@ -129,11 +130,17 @@ assert.deepEqual(
   'dist holds CommonJS artifacts; package is ESM-only',
 );
 
-// 4. The DSL entry loads no HTTP code: none of its modules, followed through
-//    the chunks it imports, imports a fetcher package or reflect-metadata.
+// 4. The DSL and errors entries load no HTTP code: none of their modules,
+//    followed through the chunks they import, imports a fetcher package or
+//    reflect-metadata (and /errors reaches no client module).
 const HTTP_PACKAGES =
   /from\s*["'](@ahoo-wang\/fetcher[^"']*|reflect-metadata)["']|require\(["'](@ahoo-wang\/fetcher[^"']*|reflect-metadata)["']\)/;
-for (const path of [manifest.exports['./dsl'].import]) {
+const CLIENT_MODULES =
+  /\/(?:commands|datasets|http|manifest|queries|routes|state|streams)\.js$/;
+for (const path of [
+  manifest.exports['./dsl'].import,
+  manifest.exports['./errors'].import,
+]) {
   const seen = new Set();
   const pending = [new URL(path, packageRoot)];
   while (pending.length > 0) {
@@ -147,6 +154,13 @@ for (const path of [manifest.exports['./dsl'].import]) {
       null,
       `${path} reaches ${http?.[1] ?? http?.[2]} through ${url.pathname}`,
     );
+    if (path === manifest.exports['./errors'].import) {
+      assert.equal(
+        CLIENT_MODULES.test(url.pathname),
+        false,
+        `${path} reaches client module ${url.pathname}`,
+      );
+    }
     for (const [, relative] of code.matchAll(
       /(?:from\s*|require\()["'](\.\.?\/[^"']+)["']/g,
     ))
@@ -215,7 +229,7 @@ const sizes = checkSizes({
   packageName: name,
   budgetFile: fileURLToPath(new URL('scripts/size-budget.json', packageRoot)),
   measured: Object.fromEntries(
-    ['.', './dsl', './testing', './routes'].map(subpath => [
+    ['.', './dsl', './errors', './testing', './routes'].map(subpath => [
       subpath,
       gzippedSize(
         staticClosure(
@@ -227,7 +241,7 @@ const sizes = checkSizes({
 });
 
 console.log(
-  `${entries.length} ES-only entries resolve to one module under import and require and export at run time exactly the ${checked} values their surface lists name, the DSL entry loads no HTTP code, the testing entry no test runner, importing only readProblem and Hop loads no fetcher package, no CommonJS artifact or declaration map ships, and the ES entries weigh, gzipped against their ceilings, ${sizes}.`,
+  `${entries.length} ES-only entries resolve to one module under import and require and export at run time exactly the ${checked} values their surface lists name, the DSL and errors entries load no HTTP code, the testing entry no test runner, importing only readProblem and Hop loads no fetcher package, no CommonJS artifact or declaration map ships, and the ES entries weigh, gzipped against their ceilings, ${sizes}.`,
 );
 
 /**

@@ -98,6 +98,7 @@ import {
 export const ENTRIES = [
   ['@ahoo-wang/wow-client', 'CommandClient'],
   ['@ahoo-wang/wow-client/dsl', 'filter'],
+  ['@ahoo-wang/wow-client/errors', 'WowProblemError'],
   ['@ahoo-wang/wow-client/testing', 'developmentCaller'],
   ['@ahoo-wang/wow-client/routes', 'ServiceRoutes'],
   ['@ahoo-wang/wow-react', 'usePagedQuery'],
@@ -214,6 +215,7 @@ export function floorPeers(
 /** Consumers compiled under each resolution mode. */
 const CLIENT_AND_GENERATOR = `import { CommandClient } from '@ahoo-wang/wow-client';
 import { filter } from '@ahoo-wang/wow-client/dsl';
+import { WowProblemError, isWowProblemError, isCommandRejectedError } from '@ahoo-wang/wow-client/errors';
 import { developmentCaller } from '@ahoo-wang/wow-client/testing';
 import { ServiceRoutes } from '@ahoo-wang/wow-client/routes';
 import { CodeGenerator } from '@ahoo-wang/wow-generator';
@@ -221,6 +223,9 @@ import { CodeGenerator } from '@ahoo-wang/wow-generator';
 // A condition is not a number.
 // @ts-expect-error the client's types must not be any
 export const condition: number = filter.eq('status', 'PAID');
+// @ts-expect-error the error class takes a Problem, not a number
+export const problemError = new WowProblemError(42);
+export const errorGuards = [isWowProblemError, isCommandRejectedError];
 // @ts-expect-error the generator's constructor takes options
 export const generator = new CodeGenerator(42);
 // @ts-expect-error the command client takes client options, not a number

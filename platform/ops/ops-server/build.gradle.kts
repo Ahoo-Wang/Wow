@@ -10,6 +10,8 @@ plugins {
 
 application {
     mainClass.set("me.ahoo.wow.ops.server.OpsServerKt")
+    // Silence JDK 25's restricted native-access warning from Netty (System::loadLibrary in unnamed module).
+    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
 // The console (roadmap 7.1b), served by the server as static resources from the distribution's ui/ folder

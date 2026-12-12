@@ -136,13 +136,11 @@
    * `-foreground`s went with them, because a token nothing reads is a
    * contract nothing keeps.
    *
-   * **There is no `info`** (phase 5, Q45). It was declared and registered
-   * as a utility, and nothing ever read it: a note is not a status, and the
-   * info tone of a callout (`LineAlert`, `ui/kit/alerts.tsx`) writes in the
-   * page's own quiet grey, `muted-foreground`, with the `border` edge —
-   * yellow and red are kept for when something is wrong. A blue `info` comes
-   * back with the first thing that reads it, not before.
+   * `info` is the active / in-progress status tone (`FieldTone` `'info'`),
+   * sharing the same soft badge recipe and contrast budget as `success`,
+   * `warning` and `destructive`.
    */
+  --info: var(--fve-info, var(--fvp-info, oklch(0.45 0.13 245deg)));
   --success: var(--fve-success, var(--fvp-success, oklch(0.44 0.12 152deg)));
   --warning: var(--fve-warning, var(--fvp-warning, oklch(0.47 0.13 60deg)));
   --destructive-foreground: var(

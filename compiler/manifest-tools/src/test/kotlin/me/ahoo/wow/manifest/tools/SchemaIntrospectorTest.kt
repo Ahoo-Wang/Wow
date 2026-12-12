@@ -70,6 +70,11 @@ class SchemaIntrospectorTest {
         fun text(): String = "$cents"
     }
 
+    @tools.jackson.databind.annotation.JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer::class)
+    data class CustomCode(val raw: String)
+
+    data class CustomCodeState(val id: String, val code: CustomCode)
+
     enum class Color { RED, GREEN }
 
     data class AddItem(
@@ -189,8 +194,9 @@ class SchemaIntrospectorTest {
 
     @Test
     fun `a type Jackson does not write as an object should need an override`() {
-        assertThrows<IllegalStateException> { SchemaIntrospector(javaClass.classLoader).complete(fragment()) }
-            .message.assert().contains("Jackson does not write ${Money::class.java.name} as an object")
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(javaClass.classLoader).complete(stateFragment(CustomCodeState::class.java))
+        }.message.assert().contains("Jackson does not write ${CustomCode::class.java.name} as an object")
             .contains("schemaOverrides")
     }
 

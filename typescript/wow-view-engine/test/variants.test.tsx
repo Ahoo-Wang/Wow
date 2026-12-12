@@ -60,12 +60,13 @@ describe('ToneBadge', () => {
   it('tints a toned badge and leaves a neutral one its edge', () => {
     render(
       <ViewSurface>
+        <ToneBadge tone="info">Running</ToneBadge>
         <ToneBadge tone="success">Shipped</ToneBadge>
         <ToneBadge tone="danger">Cancelled</ToneBadge>
         <ToneBadge>Boxed</ToneBadge>
       </ViewSurface>,
     );
-    const [success, danger, neutral] = [
+    const [info, success, danger, neutral] = [
       ...document.querySelectorAll<HTMLElement>('[data-slot="badge"]'),
     ];
 
@@ -74,6 +75,8 @@ describe('ToneBadge', () => {
     // The tint and the edge are the stylesheet's, by `data-tone`, as much of
     // the tone as the theme's `badge-fill` and `badge-edge` say (10% and 30%
     // unset; theme-architecture.md 4.2) — the recipe writes the words alone.
+    expect(info.dataset.tone).toBe('info');
+    expect(info.className).toContain('fve:text-info');
     expect(success.dataset.tone).toBe('success');
     expect(danger.dataset.tone).toBe('danger');
     expect(success.className).toContain('fve:text-success');

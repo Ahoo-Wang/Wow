@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client — 126 names, from src/index.ts.
+# @ahoo-wang/wow-client — 135 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AccessAttributeManifest
@@ -9,6 +9,7 @@ type  AggregateManifest
 type  AggregateRef
 type  AggregateTextNumbers
 type  AggregateType
+type  AllPagesQuery
 value CommandClient
 type  CommandClientOptions
 type  CommandManifest
@@ -52,12 +53,16 @@ type  NoAccess
 type  Operator
 value OwnStateClient
 type  OwnerTransferred
+type  PagedClient
+type  PagedExecutor
+type  PagedSource
 type  Positioned
 type  Problem
 type  PublishedManifest
 value QUERYABLE_SUBSCRIPTION
 type  QueryManifest
 value QueryModelClient
+type  ReadAllPagesOptions
 type  RefusedResult
 type  RequestOptions
 type  RetryAdvice
@@ -113,11 +118,15 @@ value formatScope
 value formatWaitPlan
 value formatWaitTimeout
 value getWowClientOptions
+value isCommandRejectedError
 value isProblem
+value isWowProblemError
+value iterateAll
 value newRequestId
 value parseHop
 value parseJson
 value parseWaitPlan
+value readAllPages
 value readProblem
 value requestIdOf
 value retryOf

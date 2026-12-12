@@ -67,6 +67,7 @@ import { FOCUS_ROW } from './frames.js';
  */
 const TONE_BASE: Record<FieldTone, 'secondary' | 'destructive'> = {
   neutral: 'secondary',
+  info: 'secondary',
   success: 'secondary',
   warning: 'secondary',
   danger: 'destructive',
@@ -131,6 +132,7 @@ const toneBadgeVariants = cva('', {
       // The wash and the edge are the stylesheet's, by `data-tone`: as much
       // of the tone as `--_fve-badge-fill` and `--_fve-badge-edge` say
       // (10% and 30% unset; `styles.css`, theme-architecture.md 4.2).
+      info: `fve:text-info ${SOFT}`,
       success: `fve:text-success ${SOFT}`,
       warning: `fve:text-warning ${SOFT}`,
       danger: `fve:text-destructive ${SOFT}`,

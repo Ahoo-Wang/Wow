@@ -142,7 +142,13 @@ class ValueShapesTest {
             { VsMapValued(mapOf("a" to vsCard())) },
             unboxed = false,
         ),
-        Shape("@JsonValue returning a string", VsText::class.java, { VsText(SENSITIVE) }, unboxed = false),
+        Shape(
+            "@JsonValue returning a string",
+            VsText::class.java,
+            { VsText(SENSITIVE) },
+            unboxed = false,
+            described = true,
+        ),
         Shape(
             "@JsonValue returning a string, its schema declared",
             VsText::class.java,

@@ -73,7 +73,9 @@ export {
   CommandRejectedError,
   type FrameworkErrorCode,
   FrameworkErrorCodes,
+  isCommandRejectedError,
   isProblem,
+  isWowProblemError,
   type Problem,
   readProblem,
   requestIdOf,
@@ -90,6 +92,15 @@ export {
   QueryModelClient,
   SnapshotQueryClient,
 } from './queries.js';
+export {
+  type AllPagesQuery,
+  iterateAll,
+  type PagedClient,
+  type PagedExecutor,
+  type PagedSource,
+  readAllPages,
+  type ReadAllPagesOptions,
+} from './readAllPages.js';
 export {
   OwnStateClient,
   StateClient,

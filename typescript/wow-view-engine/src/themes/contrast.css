@@ -81,6 +81,7 @@
   --fvp-sidebar-border: oklch(0.45 0 0deg);
   --fvp-destructive: oklch(0.36 0.15 27deg);
   --fvp-destructive-foreground: oklch(1 0 0deg);
+  --fvp-info: oklch(0.34 0.1 245deg);
   --fvp-success: oklch(0.34 0.09 150deg);
   --fvp-warning: oklch(0.36 0.09 50deg);
   --fvp-border: oklch(0.56 0 0deg);
@@ -121,6 +122,7 @@
   --fvp-dark-sidebar-accent-foreground: oklch(1 0 0deg);
   --fvp-dark-sidebar-border: oklch(0.62 0 0deg);
   --fvp-dark-destructive: oklch(0.85 0.14 22deg);
+  --fvp-dark-info: oklch(0.86 0.14 240deg);
   --fvp-dark-success: oklch(0.86 0.15 150deg);
   --fvp-dark-warning: oklch(0.88 0.15 85deg);
   --fvp-dark-border: oklch(0.55 0 0deg);

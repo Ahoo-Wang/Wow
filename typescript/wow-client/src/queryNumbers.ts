@@ -13,10 +13,15 @@
 
 import type {
   AggregationElement,
+  AggregationExpression,
   AggregationMetric,
   AggregationQuery,
 } from './dsl/aggregation/index.js';
-import { numberMarkAt, type TextNumbers } from './exactJson.js';
+import {
+  numberMarkAt,
+  pastSafeIntegers,
+  type TextNumbers,
+} from './exactJson.js';
 import { recordNumbers } from './recordNumbers.js';
 import { filterNumbers } from './filterNumbers.js';
 
@@ -104,14 +109,57 @@ function storedField(metric: AggregationMetric): string | undefined {
 }
 
 /**
- * The marks of an aggregation's rows (internal, #7045, #7499): the alias of
- * each value that is a value of a field the records' marks name, read as
- * its exact text: a `terms` group's key, its field read against the
+ * The field whose stored values a metric computes in their own decimals, as
+ * every backend that stores them so does (`reference/query-language.md`): a
+ * `MIN`, `MAX` or `SUM` of a plain field. Over an expression it is a
+ * computed value, a double on every backend; an average is a ratio, and a
+ * deviation or variance is computed in doubles.
+ */
+function exactlyComputedField(metric: AggregationMetric): string | undefined {
+  if (
+    metric.type !== 'numeric' ||
+    (metric.function !== 'min' &&
+      metric.function !== 'max' &&
+      metric.function !== 'sum')
+  ) {
+    return undefined;
+  }
+  // A caller without types may leave the expression out: the service answers it.
+  const expression: AggregationExpression | undefined = metric.expression;
+  return expression?.type === 'field' ? expression.field : undefined;
+}
+
+/**
+ * The marks of a metric's value read against the innermost element `inner`:
+ * a stored value's are its field's; a `MIN`, `MAX` or `SUM` of a field read
+ * exactly is read as its digits only past ±(2^53 − 1) (#9021), whatever the
+ * field's own marks, so a safe one stays the `number` it always was; any
+ * other is a number.
+ */
+function metricMark(
+  metric: AggregationMetric,
+  records: TextNumbers | undefined,
+  inner: string,
+): TextNumbers | undefined {
+  const stored = storedField(metric);
+  if (stored !== undefined) return numberMarkAt(records, `${inner}${stored}`);
+  const computed = exactlyComputedField(metric);
+  return computed !== undefined &&
+    numberMarkAt(records, `${inner}${computed}`) !== undefined
+    ? pastSafeIntegers()
+    : undefined;
+}
+
+/**
+ * The marks of an aggregation's rows (internal, #7045, #7499, #9021): the
+ * alias of each value that is a value of a field the records' marks name,
+ * read as its exact text: a `terms` group's key, its field read against the
  * innermost element or, with a `ROOT` scope, the record; an `ANY`, `FIRST`
- * or `LAST` metric's value, against the innermost element. Its rows are
- * the query's own shape, which no schema declares: only these keep their
- * field's. A computed value (a histogram's bucket, a count, a sum) is a
- * number.
+ * or `LAST` metric's value, against the innermost element. A `MIN`, `MAX`
+ * or `SUM` of such a field, against the innermost element, is read as its
+ * digits past ±(2^53 − 1) and as a number within. Its rows are the query's own
+ * shape, which no schema declares: only these keep their field's. Any other
+ * computed value (a histogram's bucket, a count, an average) is a number.
  *
  * @param query - The aggregation, as it is sent
  * @param records - The marks of the records the query reads
@@ -136,12 +184,9 @@ export function rowNumbers(
         : [],
     ),
     // A caller without types may leave `metrics` out: the service answers it.
-    ...(query.metrics ?? []).flatMap(metric => {
-      const field = storedField(metric);
-      return field === undefined
-        ? []
-        : [[metric.alias, numberMarkAt(records, `${inner}${field}`)] as const];
-    }),
+    ...(query.metrics ?? []).map(
+      metric => [metric.alias, metricMark(metric, records, inner)] as const,
+    ),
   ];
   // Each alias read as its field is: a key of a field read past 2^53 only
   // as its text is a number below it (#8975).

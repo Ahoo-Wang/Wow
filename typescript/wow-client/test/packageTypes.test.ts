@@ -22,18 +22,34 @@ it('preserves public Wow types under NodeNext without skipping declaration check
   const source = `
     import { CommandClient, type CommandResult, Stage, WowProblemError } from '@ahoo-wang/wow-client';
     import { aggregation, type AggregationQuery, filter, type FilterExpression } from '@ahoo-wang/wow-client/dsl';
+    import {
+      CommandRejectedError,
+      isCommandRejectedError,
+      isWowProblemError,
+      type Problem,
+      WowProblemError as SubpathWowProblemError,
+    } from '@ahoo-wang/wow-client/errors';
     const stage: Stage = Stage.COMMITTED;
     // @ts-expect-error The declarations keep the typed stages.
     const typo: Stage = 'PROCESSSED';
     const expression: FilterExpression = filter.eq('state.status', 'PAID');
     const isProblem = (error: unknown): boolean => error instanceof WowProblemError;
+    const narrowError = (error: unknown): Problem | undefined =>
+      isWowProblemError(error)
+        ? error.problem
+        : isCommandRejectedError(error)
+          ? error.problem
+          : undefined;
+    const sameClass: typeof WowProblemError = SubpathWowProblemError;
+    // @ts-expect-error CommandRejectedError takes a RefusedResult, not a number.
+    const badRejection = new CommandRejectedError(42);
     const valid: AggregationQuery = { metrics: [aggregation.count('orders')] };
     // @ts-expect-error Aggregation must retain its nonempty metrics contract.
     const empty: AggregationQuery = { metrics: [] };
     // @ts-expect-error CommandResult is a real interface, not an unresolved type.
     const invalidResult: CommandResult = {};
     const send = (commands: CommandClient) => commands.wait({ command: 'shop.order.Create' });
-    void [valid, empty, invalidResult, stage, typo, expression, isProblem, send];
+    void [valid, empty, invalidResult, stage, typo, expression, isProblem, narrowError, sameClass, badRejection, send];
   `;
   const options: ts.CompilerOptions = {
     noEmit: true,

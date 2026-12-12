@@ -90,6 +90,8 @@ The field names are typed from the generated `<Aggregate>StateField`, the system
 | `stream` | The records as server-sent events, one at a time |
 | `describe` | The query model's descriptor: the fields, the operators, sorts and aggregations each admits, and the limits |
 
+An aggregation's `terms` key over a field read exactly, and an `any`, `first` or `last` metric over one, are read as the field is. A row's value of a field marked exact is text, while its `min`, `max` or `sum` is a `number` up to ±(2^53 − 1) and its digits past it; a decimal metric past 15 significant digits is still read through a double (see [#9023](https://github.com/Ahoo-Wang/Wow/issues/9023)). Any other metric (a count, an average, a percentile, a metric of an expression) is a `number`.
+
 The [Query Language](../reference/query-language) defines each operator, the request of each kind and its answer.
 
 ### Projections narrow the result

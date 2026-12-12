@@ -71,6 +71,27 @@ export interface DisplayContext {
    * reads as itself.
    */
   labels?: ReferenceLabelReader;
+  /**
+   * Synchronous remote options lookup, matching `FilterPanel` /
+   * `DataWorkbench` (`optionsFor`). When a field carries a `remote` key and
+   * no static `options`, table cells and text formatters resolve option labels
+   * (including ID arrays) through this lookup before falling back to
+   * `labels` or raw IDs.
+   */
+  optionsFor?(remote: string): FieldOption[] | undefined;
+}
+
+/**
+ * The options that apply to `field` under `context`: static `field.options`
+ * when declared, else remote options resolved via `context.optionsFor`.
+ */
+export function effectiveOptions(
+  field: Pick<DisplayField, 'options' | 'remote'>,
+  context?: Pick<DisplayContext, 'optionsFor'>,
+): readonly FieldOption[] | undefined {
+  if (field.options && field.options.length > 0) return field.options;
+  if (field.remote !== undefined) return context?.optionsFor?.(field.remote);
+  return undefined;
 }
 
 /** What a column knows about the field behind it. */
@@ -161,8 +182,9 @@ export function displayValue(
   context: DisplayContext,
 ): string | undefined {
   if (value === null || value === undefined) return undefined;
-  if (field.options && field.options.length > 0) {
-    const label = optionLabel(value, field.options, context.say);
+  const options = effectiveOptions(field, context);
+  if (options && options.length > 0) {
+    const label = optionLabel(value, options, context.say);
     if (label !== undefined) return label;
   }
   const named = referenceText(value, field, context);
@@ -466,7 +488,12 @@ function readCell(
   const held = heldReading(value, field, messages, context);
   if (held)
     return cell('text' in held ? held.text : labelsOf(held.elements, messages));
-  const badges = badgeEntries(value, field, context.say);
+  const badges = badgeEntries(
+    value,
+    field,
+    context.say,
+    effectiveOptions(field, context),
+  );
   if (badges) return cell(labelsOf(badges, messages));
   // A list of plain values, one reading each: an enum's labels, a list of
   // dates each in the surface's zone — never `["a","b"]`.
@@ -564,7 +591,12 @@ function elementEntry(
   const label =
     cellText(value, title, messages, context) ||
     messages.label('label.value.untitled');
-  const badges = badgeEntries(value, title, context.say);
+  const badges = badgeEntries(
+    value,
+    title,
+    context.say,
+    effectiveOptions(title, context),
+  );
   const tone = badges?.length === 1 ? badges[0].tone : undefined;
   return { value, label, ...(tone ? { tone } : {}) };
 }

@@ -339,6 +339,7 @@ function DataWorkbenchSurface({
               locale={locale}
               timeZone={engine.environment.timeZone}
               clock={engine.environment}
+              optionsFor={optionsFor}
               defaultSidebarOpen={defaultSidebarOpen}
               onSidebarOpenChange={onSidebarOpenChange}
               defaultEditorOpen={defaultEditorOpen}

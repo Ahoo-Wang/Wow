@@ -40,6 +40,7 @@ import {
 const LISTS: Record<Entry, string> = {
   '@ahoo-wang/wow-client': 'surface/root.txt',
   '@ahoo-wang/wow-client/dsl': 'surface/dsl.txt',
+  '@ahoo-wang/wow-client/errors': 'surface/errors.txt',
   '@ahoo-wang/wow-client/testing': 'surface/testing.txt',
   '@ahoo-wang/wow-client/routes': 'surface/routes.txt',
 };

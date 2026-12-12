@@ -50,7 +50,7 @@ const page = await orders.paged(
 
 ## Exact numbers in reads
 
-Generated query and state clients read the state's and events' `int64`, `bigint` and `decimal` fields as exact strings (`textNumbers`). Compare and sort them on the server, not after `Number(...)` in the browser.
+Generated query and state clients read the state's and events' `int64`, `bigint` and `decimal` fields as exact strings (`textNumbers`). Compare and sort them on the server, not after `Number(...)` in the browser. In an aggregation, a `terms` key and an `any`, `first` or `last` metric over such a field are read as the field is; its `min`, `max` or `sum` is a `number` up to ±(2^53 − 1) and its digits past it (type it `number | string`); any other metric is a `number`.
 
 A dataset's client (`DatasetClient.dataset(context, dataset)`, no marks given) reads the dataset's descriptor before its first query and keeps an integer field's value a `number` while `Number.isSafeInteger` holds, its digits as a `string` past ±(2^53 − 1): type such a field `number | string`. A digit string goes back in a filter as the number it spells. A query whose descriptor cannot be read fails with that answer (`wow.query.failed` for one it cannot use), except where nothing serves the descriptor (a 404 or 405 that names no error code): then integers past 2^53 read as on earlier versions, so a gateway should pass on and permit the `GET` of the query path; pass `{}` as the third argument to read every number as `JSON.parse` does.
 

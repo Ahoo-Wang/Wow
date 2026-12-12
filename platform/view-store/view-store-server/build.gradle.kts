@@ -10,6 +10,8 @@ plugins {
 
 application {
     mainClass.set("me.ahoo.wow.viewstore.server.ViewStoreServerKt")
+    // Silence JDK 25's restricted native-access warning from Netty (System::loadLibrary in unnamed module).
+    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
 // The service module (decision D363 ①): `me.ahoo.wow.service` merges the service's Manifest from its class path,

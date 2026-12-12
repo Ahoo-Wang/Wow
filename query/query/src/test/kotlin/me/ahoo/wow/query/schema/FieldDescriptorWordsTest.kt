@@ -15,6 +15,7 @@ package me.ahoo.wow.query.schema
 
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.descriptor.FieldDescriptor
 import me.ahoo.wow.query.json.QueryJson
@@ -93,5 +94,83 @@ class FieldDescriptorWordsTest {
         titled.assert().isNotEqualTo(untitled)
         versionOf(described + ("title" to "Its code")).assert().isNotEqualTo(titled)
         versionOf(described + ("title" to "Code")).assert().isEqualTo(titled)
+    }
+
+    @Test
+    fun `a polymorphic anyOf union field should keep consistent title and description across branches`() = runTest {
+        fun stringField(title: String? = null, description: String? = null, const: String? = null) = buildMap {
+            put("type", "string")
+            if (const != null) put("const", const)
+            if (title != null) put("title", title)
+            if (description != null) put("description", description)
+        }
+        val polymorphic = stateManifest(
+            properties = mapOf(
+                "payload" to mapOf(
+                    "anyOf" to listOf(
+                        mapOf(
+                            "type" to "object",
+                            "properties" to mapOf(
+                                "kind" to stringField("Payload Kind", "Channel discriminator.", "EMAIL"),
+                                "target" to stringField("Recipient", "Delivery destination."),
+                                "contact" to stringField("Email Address", "Contact value."),
+                                "note" to stringField("Note", "Email note."),
+                            ),
+                        ),
+                        mapOf(
+                            "type" to "object",
+                            "properties" to mapOf(
+                                "kind" to stringField("Payload Kind", "Channel discriminator.", "SMS"),
+                                "target" to stringField("   "),
+                                "contact" to stringField("Phone Number", "Contact value."),
+                                "note" to stringField("Note", "SMS note."),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val described = schemaOf(ManifestQuerySchemaSource(polymorphic)).describe(null, null)
+            .fields.associateBy { it.path }
+
+        // All branches agree on both title and description.
+        words(described.getValue("state.payload.kind")).assert().isEqualTo("Payload Kind" to "Channel discriminator.")
+        // One branch declares title/description while the other has blank/null.
+        words(described.getValue("state.payload.target")).assert().isEqualTo("Recipient" to "Delivery destination.")
+        // Branches disagree on title, but agree on description.
+        words(described.getValue("state.payload.contact")).assert().isEqualTo(null to "Contact value.")
+        // Branches agree on title, but disagree on description.
+        words(described.getValue("state.payload.note")).assert().isEqualTo("Note" to null)
+    }
+
+    @Test
+    fun `mergeQueryValues should ignore title and description on incomplete ancestor matches`() = runTest {
+        val mixed = stateManifest(
+            properties = mapOf(
+                "payload" to mapOf(
+                    "anyOf" to listOf(
+                        mapOf(
+                            "type" to "object",
+                            "properties" to mapOf(
+                                "kind" to mapOf(
+                                    "type" to "string",
+                                    "title" to "Payload Kind",
+                                    "description" to "Channel discriminator.",
+                                ),
+                            ),
+                        ),
+                        mapOf(
+                            "title" to "Raw Payload",
+                            "description" to "Untyped fallback.",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val merged = schemaOf(ManifestQuerySchemaSource(mixed)).definition
+            .value(QueryField("state.payload.kind").toPathTemplate())!!
+        (merged.title to merged.description).assert().isEqualTo("Payload Kind" to "Channel discriminator.")
     }
 }

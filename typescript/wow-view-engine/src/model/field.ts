@@ -198,10 +198,11 @@ export function fieldAliasSegment(field: string): string {
  * tone maps to a token the surface already carries, so a host that restyles
  * `--fve-success` restyles every badge wearing it.
  */
-export type FieldTone = 'neutral' | 'success' | 'warning' | 'danger';
+export type FieldTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 
 export const FIELD_TONES: readonly FieldTone[] = [
   'neutral',
+  'info',
   'success',
   'warning',
   'danger',

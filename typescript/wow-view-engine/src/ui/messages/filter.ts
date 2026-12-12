@@ -92,6 +92,18 @@ export const filterMessages = {
   'label.field.none': 'No field matches',
   'label.field.search': 'Search fields',
   'label.field.deprecated': 'Deprecated',
+  // Standard Wow snapshot metadata fields, used as built-in fallback labels
+  // by `defineView` when neither the host nor the descriptor names them.
+  'label.field.aggregateId': 'Aggregate ID',
+  'label.field.tenantId': 'Tenant ID',
+  'label.field.ownerId': 'Owner ID',
+  'label.field.spaceId': 'Space ID',
+  'label.field.version': 'Version',
+  'label.field.deleted': 'Deleted',
+  'label.field.firstEventTime': 'Created at',
+  'label.field.lastEventTime': 'Updated at',
+  'label.field.firstOperator.id': 'Created by',
+  'label.field.operator.id': 'Updated by',
   'label.filter.operator-of': '{field} operator',
   'label.filter.value-of': '{field} value',
   'label.filter.remove-of': 'Remove {field}',
