@@ -44,6 +44,12 @@ export interface GeneratorOptions {
   readonly timeoutMs?: number;
   /** How much of each OpenAPI schema the model doc comments carry (ignored for a Manifest). Defaults to `summary`. */
   readonly schemaDocs?: SchemaDocs;
+  /**
+   * Emit machine-readable JSON Schemas (`schemas.ts` per bounded context) from
+   * a Wow Manifest, including reachable `$defs` and aggregate state/command/event
+   * schema references. Defaults to `false` (ignored for an OpenAPI document).
+   */
+  readonly emitSchemas?: boolean;
 }
 
 /**

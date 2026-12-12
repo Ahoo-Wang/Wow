@@ -90,6 +90,10 @@ export function setupCLI(target: Command = program): Command {
       'What OpenAPI model doc comments carry: "summary" (title, description, constraints) or "full" (also the JSON schema); ignored for a Manifest',
       'summary',
     )
+    .option(
+      '--emit-schemas',
+      'Emit machine-readable JSON Schemas (schemas.ts per context) from a Wow Manifest',
+    )
     .option('--strict', 'Exit with code 4 when the run logs a warning')
     .option(
       '--check',
