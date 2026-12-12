@@ -48,11 +48,13 @@ import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.spi.SystemCommandGroups
+import me.ahoo.wow.spi.call.DecidingCommand
 import me.ahoo.wow.spi.call.RouteCallRequest
 import me.ahoo.wow.spi.call.requestIdOf
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import tools.jackson.core.JacksonException
 import java.io.IOException
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -72,7 +74,9 @@ import kotlin.time.Duration.Companion.seconds
  *   trusts as a saga's; the peer answers once the command is committed, so [send], [wait] and [stream] answer that
  *   one result, whatever the request's wait plan;
  * - in user mode, on the public routes with the forwarded credential: the wait plan as `Wow-Wait` ([send] waits for
- *   ACCEPTED), the target scope as `Wow-Scope`, and [stream] reads the results as server-sent events, one per hop.
+ *   ACCEPTED), the target scope as `Wow-Scope`, and [stream] reads the results as server-sent events, one per hop; a
+ *   command a decide function sends with no request id of its own is refused before it is sent, since the id derived
+ *   for it is one the public port refuses (#9009).
  *
  * In either mode the plan's timeout goes as `Wow-Wait-Timeout`, and the request waits for its answer that long and
  * [RESPONSE_GRACE] more, whatever the transport's timeout (`wow.peer.timeout`), which bounds what has no wait: the
@@ -219,6 +223,8 @@ internal class HttpCommandClient(
     private class Sent(val http: PeerRequest, val what: String)
 
     private suspend fun peerRequestOf(request: CommandRequest<*>, plan: WaitPlan?): Sent {
+        val context = currentCoroutineContext()
+        requireDecidingIdSendable(request, context)
         val command = request.command
         val type = aggregateTypeOf(request)
         val targetTenant = targetTenantOf(request, caller.tenantId)
@@ -234,8 +240,8 @@ internal class HttpCommandClient(
         // The request's id, else one derived from the command being decided when sent from a decide function, or from
         // the call of a service route sending it (#8973), which a caller's request marks as the framework's (#7692),
         // else a new one. User mode has no root to mark it, and the peer's public port refuses an unmarked derived id:
-        // a route call's is not taken there, so its command takes a new id and a retry of the call is decided again.
-        val context = currentCoroutineContext()
+        // a route call's is not taken there, so its command takes a new id and a retry of the call is decided again; a
+        // decide function's is refused above (#9009).
         val requestId = if (transport.mode is ClientMode.User) {
             context.minusKey(RouteCallRequest).requestIdOf(request)
         } else {
@@ -255,8 +261,7 @@ internal class HttpCommandClient(
             // longer, whatever the transport's timeout. wow.peer.timeout bounds what has no wait.
             timeout = plan?.timeout?.let { it + RESPONSE_GRACE },
         )
-        val what = if (command is NamedCommand) command.name else command.javaClass.simpleName
-        return Sent(http, "The command $what to $type${id?.let { "/$it" }.orEmpty()}")
+        return Sent(http, "The command ${nameOf(command)} to $type${id?.let { "/$it" }.orEmpty()}")
     }
 
     /**
@@ -360,6 +365,25 @@ internal class HttpCommandClient(
         }
     }
 
+    /**
+     * Refuses, in user mode, a [request] a decide function sends with no request id of its own, before anything is
+     * sent and before it takes an index of the decision's calls (#9009). Its id would be the one derived from the
+     * command being decided ([DecidingCommand.nextRequestId]), in the framework's namespace, which user mode has no
+     * root to mark as the framework's and the peer's public port refuses unmarked (400 `wow.command.malformed`). A new
+     * id instead would not hold across the decision's attempts: a decision decided again, after a version conflict or
+     * for a caller's retry, would send the peer the same command again, and the peer would run it twice.
+     */
+    private fun requireDecidingIdSendable(request: CommandRequest<*>, context: CoroutineContext) {
+        if (transport.mode !is ClientMode.User || request.requestId != null) return
+        val deciding = DecidingCommand.decidingIn(context) ?: return
+        throw Misuse.Argument(
+            "${deciding.ref}, deciding request ${deciding.requestId}, sends the command ${nameOf(request.command)} " +
+                "with no request id: a user-mode client cannot send the request id derived from the command being " +
+                "decided, which the peer's public port refuses. Either give it a business request id, the same in " +
+                "every attempt of the decision, or call the peer as this service, mode: service in wow.peers.",
+        )
+    }
+
     /** [route], the route of the command [name], or why its contract lists none. */
     private fun routeOf(name: String, byId: Boolean, route: RouteManifest?): RouteManifest =
         route ?: throw Misuse.Argument(
@@ -393,6 +417,9 @@ internal class HttpCommandClient(
         /** The `reason` of an `end` event's [data], null when it names none or does not read. */
         fun reasonOf(data: String): String? =
             runCatching { ClientJson.mapper.readTree(data)["reason"]?.asString() }.getOrNull()
+
+        /** What a problem or a refusal names [command] by: a [NamedCommand]'s name, else its class's simple name. */
+        fun nameOf(command: Any): String = if (command is NamedCommand) command.name else command.javaClass.simpleName
 
         /** How long [send] waits for the peer to accept a command whose request names no timeout. */
         val ACCEPT_TIMEOUT = 10.seconds
