@@ -49,12 +49,30 @@ function resolveScope(scope: SourceScope): FilterExpression | undefined {
 }
 
 /**
+ * The optional members of the port that `base` has, bound to it: a source
+ * that wraps another answers each as its base does and leaves out what its
+ * base leaves out, so wrapping takes nothing the base says of itself — its
+ * descriptor, the paths it reads a number at exactly (#9118). A wrapper's
+ * queries still reach the base, so what the base reads exactly holds for
+ * them as it is.
+ */
+function forwarded(
+  base: ViewSource,
+): Pick<ViewSource, 'describe' | 'readsNumberExactly'> {
+  const describe = base.describe?.bind(base);
+  const readsNumberExactly = base.readsNumberExactly?.bind(base);
+  return {
+    ...(describe ? { describe } : {}),
+    ...(readsNumberExactly ? { readsNumberExactly } : {}),
+  };
+}
+
+/**
  * Wraps a {@link ViewSource} so every `paged`, `cursor`, and `aggregate` call
  * is constrained by an immutable mandatory filter that never enters the view's
  * editable filter bar or saved config.
  */
 export function scopedSource(base: ViewSource, scope: SourceScope): ViewSource {
-  const describe = base.describe?.bind(base);
   return {
     paged: async (query, options) => {
       const merged = mergeScope(resolveScope(scope), query.filter);
@@ -77,7 +95,7 @@ export function scopedSource(base: ViewSource, scope: SourceScope): ViewSource {
         options,
       );
     },
-    ...(describe ? { describe } : {}),
+    ...forwarded(base),
   };
 }
 
@@ -124,7 +142,6 @@ export function snapshotSource<T extends object = object>(
   options: SnapshotSourceOptions<T> = {},
 ): ViewSource {
   const { fullRecords = false, extraFields, normalizeRecord } = options;
-  const describe = base.describe?.bind(base);
   const normalizeList = (list: readonly object[]): object[] =>
     normalizeRecord
       ? list.map(item => normalizeRecord(item as T))
@@ -152,7 +169,7 @@ export function snapshotSource<T extends object = object>(
         : result;
     },
     aggregate: (query, callOptions) => base.aggregate(query, callOptions),
-    ...(describe ? { describe } : {}),
+    ...forwarded(base),
   };
 }
 
