@@ -212,9 +212,10 @@ type NumberBoxProps = Omit<Parameters<typeof NumberInput>[0], 'onNumber'> & {
  * reads exactly as whole numbers — an id, a counter, where a value past
  * 2^53 is the real case and grouping is noise — takes an integer's digits
  * (`DigitsInput`). Any other field, one read exactly as decimals included,
- * is the number field, as ever; a value it cannot show as it is, a text a
- * double cannot hold, is shown as it is, read-only, until it is cleared
- * (`HeldNumber`).
+ * is the number field, as ever. On a field read exactly a value its box
+ * cannot show as it is — a text a double cannot hold — is shown as it is,
+ * read-only, until it is cleared (`HeldNumber`); on one that is not, the
+ * number field shows the number the text is sent as.
  */
 function FieldNumberInput({
   exactNumbers,
@@ -223,7 +224,9 @@ function FieldNumberInput({
   const integer = exactNumbers === 'integer';
   const held = integer
     ? integerDigits(digitsOf(props.value)) === undefined
-    : isExactNumberText(props.value) && !doubleHolds(props.value);
+    : exactNumbers === 'decimal' &&
+      isExactNumberText(props.value) &&
+      !doubleHolds(props.value);
   // A held value cleared: the box that takes its place takes the focus.
   const box = useRef<HTMLInputElement | null>(null);
   const refocus = useRef(false);

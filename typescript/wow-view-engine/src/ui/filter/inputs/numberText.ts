@@ -53,12 +53,21 @@ export function groupMarkOf(locale: string | undefined): string {
 }
 
 /**
- * Pasted text as the digits box keeps it: white space and the surface
- * language's group mark left out, nothing else touched.
+ * Pasted text as the digits box keeps it: white space left out, and the
+ * surface language's group mark too where it groups — one to three digits,
+ * then groups of two or three, the last of three (`1,234,567`,
+ * `12,34,567`). A mark that groups nothing (`1,5`, `12.50`) stays, so the
+ * paste is refused rather than read as another number.
  */
 export function withoutGrouping(text: string, group: string): string {
   const spaced = text.replace(/\s/gu, '');
-  return group === '' ? spaced : spaced.split(group).join('');
+  if (group === '') return spaced;
+  const mark = group.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const grouped = new RegExp(
+    `^[-\\u2212\\uFF0D]?\\p{Nd}{1,3}(?:${mark}\\p{Nd}{2,3})*${mark}\\p{Nd}{3}$`,
+    'u',
+  );
+  return grouped.test(spaced) ? spaced.split(group).join('') : spaced;
 }
 
 /**

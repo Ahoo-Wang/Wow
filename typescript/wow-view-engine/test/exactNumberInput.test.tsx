@@ -139,15 +139,44 @@ describe('an integer field read exactly', () => {
       expect(box.value).toBe(PAST_SAFE);
     }
 
-    cleanup();
-    const german = editor(
-      { input: 'number', exactNumbers: 'integer' },
-      null,
-      'de-DE',
-    );
-    await user.click(screen.getByLabelText('amount'));
-    await user.paste('9.007.199.254.740.993');
-    expect(last(german)).toBe(PAST_SAFE);
+    for (const [locale, pasted, read] of [
+      ['de-DE', '9.007.199.254.740.993', PAST_SAFE],
+      ['de-DE', '1.234.567', 1234567],
+      ['en', '1,234,567', 1234567],
+      ['en-IN', '12,34,567', 1234567],
+      ['ar-EG', '١٬٢٣٤٬٥٦٧', 1234567],
+    ] as const) {
+      cleanup();
+      const changes = editor(
+        { input: 'number', exactNumbers: 'integer' },
+        null,
+        locale,
+      );
+      await user.click(screen.getByLabelText('amount'));
+      await user.paste(pasted);
+      expect(last(changes)).toBe(read);
+    }
+  });
+
+  it('refuses a paste whose group marks group nothing, never reading it as another number', async () => {
+    const user = userEvent.setup();
+    for (const [locale, pasted] of [
+      ['en', '1,5'],
+      ['en', '1,23'],
+      ['de-DE', '12.50'],
+    ] as const) {
+      cleanup();
+      const changes = editor(
+        { input: 'number', exactNumbers: 'integer' },
+        null,
+        locale,
+      );
+      const box = screen.getByLabelText('amount') as HTMLInputElement;
+      await user.click(box);
+      await user.paste(pasted);
+      expect(box.value).toBe('');
+      expect(changes).toEqual([]);
+    }
   });
 
   it('refuses a paste whole when anything but digits is left, and keeps its text', async () => {
@@ -414,6 +443,13 @@ describe('a field the source does not read exactly', () => {
     expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
       '42',
     );
+  });
+
+  it('shows a text a double cannot hold as the number it is sent as, not held', () => {
+    editor({ input: 'number' }, PAST_SAFE);
+    const field = screen.getByLabelText('amount') as HTMLInputElement;
+    expect(field.readOnly).toBe(false);
+    expect(field.value).toBe('9,007,199,254,740,992');
   });
 
   it('is the number field, stepping, as ever', async () => {

@@ -160,13 +160,20 @@ describe('the digits box of an integer field', () => {
       expect(integerDigits(text)).toBeUndefined();
   });
 
-  it('leaves out white space and the language group mark of a paste, and nothing else', () => {
+  it('leaves out white space and the language group mark of a paste where it groups, and nothing else', () => {
     expect(groupMarkOf('en')).toBe(',');
     expect(groupMarkOf('de-DE')).toBe('.');
-    expect(withoutGrouping(' 9,007 199\u202F254 ', ',')).toBe('9007199254');
+    expect(withoutGrouping(' 9 007\u202F199 254 ', ',')).toBe('9007199254');
     expect(withoutGrouping('9.007.199', '.')).toBe('9007199');
+    expect(withoutGrouping('-1,234,567', ',')).toBe('-1234567');
+    expect(withoutGrouping('12,34,567', ',')).toBe('1234567');
+    expect(withoutGrouping('١٬٢٣٤', '٬')).toBe('١٢٣٤');
     expect(withoutGrouping('1.5', ',')).toBe('1.5');
     expect(withoutGrouping('1.5', '')).toBe('1.5');
+    // A mark that groups nothing stays, and the paste is refused.
+    for (const text of ['1,5', '1,23', ',5', '5,', '1234,567', '1,2345'])
+      expect(withoutGrouping(text, ',')).toBe(text);
+    expect(withoutGrouping('12.50', '.')).toBe('12.50');
   });
 
   it('reads the digits as the number a double holds, else their text', () => {
