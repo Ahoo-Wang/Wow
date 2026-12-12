@@ -177,6 +177,7 @@ internal class NodePublicPort {
                 manifestEndpoint = properties.http.manifest.enabled,
                 openApiEndpoint = properties.http.openapi.enabled,
                 clientFacts = properties.http.clientFacts.enabled,
+                opsEndpoints = properties.http.ops.enabled,
             )
         }
     }

@@ -278,6 +278,7 @@ internal fun openApiOf(
             requestIdHeaders = options.requestIdHeaders - WowHeaders.REQUEST_ID,
             filterCodes = options.filterCodes,
             spaceHeader = options.spaceHeader,
+            ops = options.opsEndpoints,
         ).withSecuritySchemes(securitySchemes),
     )
 }

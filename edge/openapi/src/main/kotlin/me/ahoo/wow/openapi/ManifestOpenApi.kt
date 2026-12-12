@@ -86,7 +86,7 @@ object ManifestOpenApi {
             "servers" to options.servers.map { Json.obj("url" to it) }.takeIf { it.isNotEmpty() },
             "security" to options.securitySchemes.keys.takeIf { it.isNotEmpty() }
                 ?.let { schemes -> listOf(schemes.associateWith { emptyList<String>() }) },
-            "tags" to tags(manifest),
+            "tags" to tags(manifest, options),
             "paths" to paths,
             "components" to Json.obj(
                 Json.SCHEMAS to framework + schemas.schemas,
@@ -103,7 +103,10 @@ object ManifestOpenApi {
      * One tag per aggregate, `<context>.<aggregate>`, the context's jobs, `<context>.<job aggregate>`, and its service
      * routes, `<context>`, the tag their operations carry; then the framework's, [FRAMEWORK_TAG].
      */
-    private fun tags(manifest: Manifest): List<Map<String, Any?>> = manifest.contexts.flatMap { context ->
+    private fun tags(
+        manifest: Manifest,
+        options: OpenApiOptions
+    ): List<Map<String, Any?>> = manifest.contexts.flatMap { context ->
         context.aggregates.map { aggregate ->
             Json.obj(
                 "name" to "${context.name}.${aggregate.name}",
@@ -117,11 +120,17 @@ object ManifestOpenApi {
             Json.obj("name" to context.name, "description" to "The context's service routes.")
                 .takeIf { context.routes.isNotEmpty() },
         )
-    } + Json.obj("name" to FRAMEWORK_TAG, "description" to "The framework's own endpoints.")
+    } + listOfNotNull(
+        Json.obj("name" to FRAMEWORK_TAG, "description" to "The framework's own endpoints."),
+        Json.obj("name" to OPS_TAG, "description" to "The operator's routes.").takeIf { options.ops },
+    )
 
     /** The components of the security schemes. */
     private const val SECURITY_SCHEMES = "securitySchemes"
 
     /** The tag of the framework's own endpoints. */
     const val FRAMEWORK_TAG: String = "wow"
+
+    /** The tag of the operator's routes (`/wow/ops`). */
+    const val OPS_TAG: String = "ops"
 }

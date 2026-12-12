@@ -78,9 +78,12 @@ internal class ErrorResponses(
         body: Boolean = false,
         unexpected: Boolean = false,
         like: Pair<String, List<String>>? = null,
+        notFound: Boolean = false,
     ): Map<String, Any?> {
-        val listed = statuses(codes, context, domain, ifMatch, body, unexpected)
-        val alike = like?.let { (name, theirs) -> name to statuses(theirs, context, domain, ifMatch, body, unexpected) }
+        val listed = statuses(codes, context, domain, ifMatch, body, unexpected, notFound)
+        val alike = like?.let { (name, theirs) ->
+            name to statuses(theirs, context, domain, ifMatch, body, unexpected, notFound)
+        }
         val scope = if (domain) checkNotNull(context) else WowSchemas.PREFIX.removeSuffix(".")
         return listed.entries.associateTo(LinkedHashMap()) { (status, entries) ->
             val name = alike?.takeIf { (_, theirs) -> theirs[status] == entries }?.first ?: kind
@@ -96,10 +99,14 @@ internal class ErrorResponses(
         ifMatch: Boolean,
         body: Boolean,
         unexpected: Boolean,
+        notFound: Boolean = false,
     ): Map<Int, List<Entry>> {
         val entries = mutableListOf<Pair<Int, Entry>>()
         (codes + PUBLIC + filterCodes).distinct().map(framework::getValue)
             .forEach { entries += status(it) to Entry(it.code, it.description) }
+        if (notFound) {
+            entries += NOT_FOUND_STATUS to Entry(null, NOT_FOUND)
+        }
         if (ifMatch && FrameworkCodes.AGGREGATE_VERSION_MISMATCH !in overrides) {
             entries += FrameworkErrors.PRECONDITION_FAILED_STATUS to Entry(
                 FrameworkCodes.AGGREGATE_VERSION_MISMATCH,
@@ -337,6 +344,30 @@ internal class ErrorResponses(
 
         /** The codes of the framework's own endpoints: the public port's alone ([PUBLIC]). */
         val FRAMEWORK: List<String> = PUBLIC
+
+        /** Operational routes that read a JSON body (schedule triggers, parked list/entry). */
+        val OPS_BODY: List<String> = listOf(
+            FrameworkCodes.AUTH_UNAUTHENTICATED,
+            FrameworkCodes.AUTH_FORBIDDEN,
+            FrameworkCodes.COMMAND_MALFORMED,
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+        )
+
+        /** Operational routes that mutate a parked entry (retry, skip, mark-recoverable, apply-retry-spec). */
+        val OPS_PARKED_ACTION: List<String> = OPS_BODY + FrameworkCodes.LEDGER_STALE
+
+        /** Operational read of the node's subscriptions. */
+        val OPS_SUBSCRIPTIONS: List<String> = listOf(
+            FrameworkCodes.AUTH_UNAUTHENTICATED,
+            FrameworkCodes.AUTH_FORBIDDEN,
+            FrameworkCodes.STORAGE_UNAVAILABLE,
+        )
+
+        /** Operational drop of unplanned query indexes. */
+        val OPS_QUERY_INDEXES: List<String> = OPS_BODY + FrameworkCodes.QUERY_INDEXES_UNSETTLED
+
+        private const val NOT_FOUND_STATUS = 404
+        private const val NOT_FOUND = "Not Found: the operational target does not exist or is not visible to the caller."
 
         /** A service route's: its caller refused, a parameter that does not read, and a failure. */
         val ROUTE: List<String> = listOf(

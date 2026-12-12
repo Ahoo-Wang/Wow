@@ -55,6 +55,7 @@ class OpenApiOptions @InternalWowApi constructor(
     val requestIdHeaders: List<String> = emptyList(),
     val filterCodes: List<String> = emptyList(),
     val spaceHeader: String = WowHttpContract.SPACE_HEADER,
+    val ops: Boolean = false,
 ) {
     init {
         require(spaceHeader.isNotBlank() && spaceHeader.none(Char::isWhitespace)) {
@@ -84,6 +85,7 @@ class OpenApiOptions @InternalWowApi constructor(
         requestIdHeaders,
         filterCodes,
         spaceHeader,
+        ops,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -95,7 +97,7 @@ class OpenApiOptions @InternalWowApi constructor(
         "OpenApiOptions(title=$title, servers=$servers, datasets=$datasets, " +
             "manifestEndpoint=$manifestEndpoint, openApiEndpoint=$openApiEndpoint, errorStatuses=$errorStatuses, " +
             "securitySchemes=$securitySchemes, requestFacts=$requestFacts, requestIdHeaders=$requestIdHeaders, " +
-            "filterCodes=$filterCodes, spaceHeader=$spaceHeader)"
+            "filterCodes=$filterCodes, spaceHeader=$spaceHeader, ops=$ops)"
 
     private fun valueFields(): List<Any?> = listOf(
         title,
@@ -109,6 +111,7 @@ class OpenApiOptions @InternalWowApi constructor(
         requestIdHeaders,
         filterCodes,
         spaceHeader,
+        ops,
     )
 
     companion object {
@@ -131,6 +134,7 @@ class OpenApiOptions @InternalWowApi constructor(
             requestIdHeaders: List<String> = emptyList(),
             filterCodes: List<String> = emptyList(),
             spaceHeader: String = WowHttpContract.SPACE_HEADER,
+            ops: Boolean = false,
         ): OpenApiOptions = OpenApiOptions(
             title = title,
             servers = servers,
@@ -143,6 +147,7 @@ class OpenApiOptions @InternalWowApi constructor(
             requestIdHeaders = requestIdHeaders,
             filterCodes = filterCodes,
             spaceHeader = spaceHeader,
+            ops = ops,
         )
 
         private val RESERVED_HEADERS: Set<String> = setOf(
