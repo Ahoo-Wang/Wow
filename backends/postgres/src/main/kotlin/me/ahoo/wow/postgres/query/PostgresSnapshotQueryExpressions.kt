@@ -153,12 +153,15 @@ internal object PostgresSnapshotQueryExpressions : PostgresQueryExpressions(
  * table the snapshot queries read; the events model reads the log tables, [PostgresEventQueryExpressions]);
  * [notNullFields] the fields that hold no `NULL` in the rows the model reads: a column declared `NOT NULL`, or one a
  * table's CHECK holds within the layout's scope (a log table's stream columns, which a void leaves `NULL`), as the
- * catalog test ties them to the tables.
+ * catalog test ties them to the tables. [collatedFields] are the text columns the table declares in the database's
+ * collation rather than `COLLATE "C"`: their value is read `COLLATE "C"`, so they sort, compare and group by code point
+ * as every other text does (#9024). None leads an index the module plans.
  */
 internal open class PostgresQueryExpressions(
     columns: Map<String, String>,
     columnTypes: Map<String, PostgresQueryType>,
     val notNullFields: Set<String> = emptySet(),
+    private val collatedFields: Set<String> = emptySet(),
 ) {
     /** Whether the field at the absolute physical [path] is a column that holds no `NULL` in the rows read. */
     fun notNull(path: QueryField<*>): Boolean = path.path in notNullFields
@@ -183,7 +186,7 @@ internal open class PostgresQueryExpressions(
         val column = column(head)
         if (head !in jsonbColumns) {
             requireExecution(rest.isEmpty()) { "Field [$path] is below the scalar column [$column]." }
-            return column
+            return if (head in collatedFields) "($column COLLATE \"C\")" else column
         }
         return if (rest.isEmpty()) column else value(column, rest, type)
     }

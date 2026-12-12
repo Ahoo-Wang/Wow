@@ -222,6 +222,7 @@ public abstract class me/ahoo/wow/query/tck/EventAnalyticsCases : me/ahoo/wow/qu
 	public final fun an expanded aggregation groups events by a field of their commit ()V
 	public final fun an expanded aggregation measures a body path only on the events that declare it ()V
 	public final fun an expanded aggregation sums an event field per event, aliases included ()V
+	public final fun streams grouped and ordered by a metric of a text column come in the order a list gives it ()V
 	public final fun streams grouped and ordered by a metric of text come in the order a list gives the text, by code point ()V
 }
 

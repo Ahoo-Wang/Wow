@@ -288,8 +288,8 @@ abstract class SnapshotValueComparisonCases internal constructor() : SnapshotDat
 
     @Test
     fun `groups ordered by a metric of text come in the order a list gives the text, by code point`(): Unit = blocking {
-        // Values a linguistic collation orders otherwise (case, an accent, a digit string, a fullwidth letter, a
-        // character beyond the BMP), a missing value and a null (#9024).
+        // Values a linguistic collation orders otherwise (case, an accent, a fullwidth letter, a character beyond the
+        // BMP), digit strings, a missing value and a null (#9024).
         val values = listOf(
             "t1" to "\"B\"",
             "t2" to "\"a\"",

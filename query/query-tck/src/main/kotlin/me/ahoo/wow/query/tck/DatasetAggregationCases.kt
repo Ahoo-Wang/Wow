@@ -97,8 +97,8 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
 
     @Test
     fun `groups ordered by a metric of text come in the order a list gives the text, by code point`() = blocking {
-        // One row a value, a day apart: values a linguistic collation orders otherwise (case, an accent, a digit
-        // string, a fullwidth letter, a character beyond the BMP), and a null (#9024).
+        // One row a value, a day apart: values a linguistic collation orders otherwise (case, an accent, a fullwidth
+        // letter, a character beyond the BMP), digit strings, and a null (#9024).
         val labels = listOf(
             "t1" to "B",
             "t2" to "a",

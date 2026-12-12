@@ -62,7 +62,8 @@ class PostgresSnapshotQueryBackendTest : QueryBackendSpec() {
         SnapshotMatrixCases.MANY_LONG_LIST_REFUSED,
         // Its text holds no NUL, so a group keyed by one cannot be answered.
         SnapshotMatrixCases.NUL_TEXT_REFUSED,
-        // A value of another kind than the field's type is missing to every operator, ANY, FIRST and LAST included.
+        // A value of another kind than the field's type is missing to every typed read (comparisons, sorts, groups),
+        // ANY, FIRST and LAST included; the presence filters read the stored value.
         OTHER_KIND_MISSING,
     )
 

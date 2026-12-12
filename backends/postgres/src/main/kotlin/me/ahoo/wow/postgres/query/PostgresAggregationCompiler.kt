@@ -265,7 +265,7 @@ internal class PostgresAggregationCompiler(
     /**
      * Whether [field], whose `jsonb` node is [node], holds a value as a list reads it: one of its type, a value of
      * another kind being missing (its typed value, read once, is `NULL`); for a `jsonb` field, any value but a JSON
-     * `null`.
+     * `null`, a guard: no `jsonb` field is granted the capabilities ANY, FIRST and LAST need.
      */
     private fun held(compiler: PostgresFilterCompiler, field: ResolvedField, node: String): String {
         val (value, type) = compiler.typed(field)

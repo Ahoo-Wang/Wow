@@ -30,9 +30,11 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.tck.EventQueryBackendSpec.Companion.T0
 import me.ahoo.wow.query.tck.EventQueryBackendSpec.Companion.TENANT
 import me.ahoo.wow.spi.json.query.EventStreamFields
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 
 /**
@@ -68,43 +70,66 @@ abstract class EventAnalyticsCases internal constructor() : EventQueryFixtures()
             )
             // A null first, then the text by code point.
             val codePoint = listOf("ea", "e6", "e7", "e1", "e2", "e3", "e5", "e4", "e8", "e9")
-            fixture.byRegion(Sort.Direction.ASC).assert().containsExactlyElementsOf(codePoint)
-            fixture.byRegion(Sort.Direction.DESC).assert()
+            fixture.listedBy(REGION, Sort.Direction.ASC).assert().containsExactlyElementsOf(codePoint)
+            fixture.listedBy(REGION, Sort.Direction.DESC).assert()
                 .containsExactlyElementsOf(codePoint.drop(1).reversed() + codePoint.take(1))
-            val commitTime = QueryField(EventStreamFields.COMMIT_TIME)
-            Sort.Direction.entries.forEach { direction ->
-                val listed = fixture.byRegion(direction)
-                // Each group is one stream: by its id (the store's top N), or its day (the core's, after a dense fill).
+            fixture.assertGroupsFollowList(REGION, values.map { it.first })
+        }
+
+    @Test
+    fun `streams grouped and ordered by a metric of a text column come in the order a list gives it`() = blocking {
+        // The command ids `<id>-command-1` of streams a day apart, which a linguistic collation orders otherwise
+        // (`a` before `A` before `b`): a column of the stream, where the region above is an access attribute.
+        val ids = listOf("A", "B", "Z", "a", "b", "z")
+        val fixture = given(
+            ids.mapIndexed { index, id -> stream(id, 1, T0 + index * DAY, listOf(event("OrderCreated", "{}"))) },
+        )
+        val command = QueryField(EventStreamFields.COMMAND_ID)
+        Assumptions.assumeTrue(
+            fixture.schema.field(command)?.binding(QueryCapability.SORT) != null &&
+                fixture.schema.field(command)?.binding(QueryCapability.AGGREGATE_TERMS) != null,
+            "The store sorts and groups by no command id.",
+        )
+        fixture.listedBy(command, Sort.Direction.ASC).assert().containsExactlyElementsOf(ids)
+        fixture.assertGroupsFollowList(command, ids)
+    }
+
+    /** The ids of the streams sorted by [field] in [direction], ties by id. */
+    private suspend fun Fixture.listedBy(field: QueryField<*>, direction: Sort.Direction): List<String> = list(
+        ListQuery(
+            MatchAllFilter,
+            sort = listOf(Sort(field, direction), Sort(QueryField(EventStreamFields.AGGREGATE_ID), Sort.Direction.ASC)),
+        ),
+    ).map { it.path("aggregateId").stringValue() }
+
+    /**
+     * The groups of the streams [ids], one a stream a day apart from [T0], ordered by an ANY, FIRST or LAST of [field]
+     * come in the order the list gives them: by the stream's id (the store's own top N) and by a dense day histogram
+     * (the core's), ascending and descending, all of them and the top 3.
+     */
+    private suspend fun Fixture.assertGroupsFollowList(field: QueryField<*>, ids: List<String>) {
+        val commitTime = QueryField(EventStreamFields.COMMIT_TIME)
+        Sort.Direction.entries.forEach { direction ->
+            val listed = listedBy(field, direction)
+            listOf(
+                AggregationGroup.Terms(QueryField(EventStreamFields.AGGREGATE_ID), "group"),
+                AggregationGroup.DateHistogram(commitTime, "group", AggregationDateUnit.DAY, dense = true),
+            ).forEach { group ->
                 listOf(
-                    AggregationGroup.Terms(QueryField(EventStreamFields.AGGREGATE_ID), "group"),
-                    AggregationGroup.DateHistogram(commitTime, "group", AggregationDateUnit.DAY, dense = true),
-                ).forEach { group ->
-                    listOf(
-                        AggregationMetric.Any(REGION, "value"),
-                        AggregationMetric.First(REGION, "value", orderBy = commitTime),
-                        AggregationMetric.Last(REGION, "value", orderBy = commitTime),
-                    ).forEach { metric ->
-                        listOf(values.size, 3).forEach { limit ->
-                            val label = "${metric.javaClass.simpleName} by ${group.javaClass.simpleName} $direction"
-                            fixture.groupsBy(group, metric, direction, limit, values.map { it.first }).assert()
-                                .describedAs("$label, top $limit")
-                                .isEqualTo(listed.take(limit))
-                        }
+                    AggregationMetric.Any(field, "value"),
+                    AggregationMetric.First(field, "value", orderBy = commitTime),
+                    AggregationMetric.Last(field, "value", orderBy = commitTime),
+                ).forEach { metric ->
+                    listOf(ids.size, 3).forEach { limit ->
+                        val label = "${metric.javaClass.simpleName} by ${group.javaClass.simpleName} $direction"
+                        groupsBy(group, metric, direction, limit, ids).assert()
+                            .describedAs("$label, top $limit")
+                            .isEqualTo(listed.take(limit))
                     }
                 }
             }
         }
-
-    /** The ids of the streams sorted by `access.region` in [direction], ties by id. */
-    private suspend fun Fixture.byRegion(direction: Sort.Direction): List<String> = list(
-        ListQuery(
-            MatchAllFilter,
-            sort = listOf(
-                Sort(REGION, direction),
-                Sort(QueryField(EventStreamFields.AGGREGATE_ID), Sort.Direction.ASC),
-            ),
-        ),
-    ).map { it.path("aggregateId").stringValue() }
+    }
 
     /**
      * The ids of the groups of one stream each by [group] (an id, or a day from [T0] that indexes [ids]), sorted by

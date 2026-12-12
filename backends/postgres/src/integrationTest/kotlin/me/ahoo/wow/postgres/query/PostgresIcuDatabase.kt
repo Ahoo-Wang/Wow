@@ -21,8 +21,9 @@ import me.ahoo.wow.tck.containers.WowContainers
 /**
  * A database of ICU's `en-US` collation beside the fixture's, created once for the test JVM and read by the snapshot
  * and the events contracts on it ([PostgresIcuLocaleQueryBackendTest], [PostgresIcuLocaleEventQueryBackendTest]).
- * Its pool holds no idle connection past ten seconds, so it leaves the container's 100 connections to the other test
- * classes between its own, and closes with the test JVM.
+ * Its pool keeps no connection open while idle (`minimumIdle` 0): Hikari's housekeeper retires an idle one within
+ * about half a minute of its ten-second idle timeout, so the pool leaves the container's 100 connections to the other
+ * test classes between its own, and closes with the test JVM.
  */
 internal object PostgresIcuDatabase {
     private const val DATABASE = "wow_icu_locale"
