@@ -28,6 +28,11 @@ import type {
 export interface DescribedField {
   /** The path the source knows the field by, where it was named by an alias. */
   canonical?: string;
+  /**
+   * The value types it holds: a field's own, or every type the patterns it
+   * falls under hold, since its values are of one of them.
+   */
+  types: readonly string[];
   /** Every operator the path admits on its own. */
   operators: ReadonlySet<string>;
   sort: FieldSortDescriptor;
@@ -88,6 +93,7 @@ export function describedField(
   if (field)
     return {
       ...(field.path === path ? {} : { canonical: field.path }),
+      types: field.types,
       operators: new Set(field.filter.operators),
       sort: field.sort,
       project: field.project,
@@ -113,6 +119,7 @@ export function describedField(
   const aggregate = commonAggregate(matched);
   const semantic = commonSemantic(matched);
   return {
+    types: [...new Set(matched.flatMap(entry => entry.types))],
     operators: new Set(matched.flatMap(entry => entry.filter.operators)),
     sort: commonSort(matched),
     ...(aggregate ? { aggregate } : {}),

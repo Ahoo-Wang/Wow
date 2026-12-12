@@ -44,7 +44,6 @@ import {
 import { isPlainObject, issue } from '../../filter/index.js';
 import {
   describedField,
-  dynamicFieldsOf,
   type DescribedField,
 } from '../../capabilities/match.js';
 import type { FieldSpec, OptionSpec } from './spec.js';
@@ -116,7 +115,7 @@ function buildField(
     return null;
   }
   const raw = fieldDescriptor(descriptor, described.canonical ?? path, scope);
-  const kind = spec.kind ?? kindOf(raw, described, spec);
+  const kind = spec.kind ?? kindOf(described, spec);
   if (kind === null) {
     findings.push(found('definition.field.kind-unknown', { field: path }));
     return null;
@@ -242,43 +241,20 @@ function searchField(
 }
 
 /** What building a field reads of the descriptor's entry for its path. */
-type RawField = Pick<
-  FieldDescriptor,
-  'types' | 'kind' | 'title' | 'description'
->;
+type RawField = Pick<FieldDescriptor, 'title' | 'description'>;
 
 /**
- * The descriptor's own entry for a path, for what `describedField` leaves
- * out; a map's key under a dynamic pattern (`state.tags.{key}`) has the
- * pattern's types, so its kind is read off them as a field's is.
+ * The descriptor's own entry for a path, for the words `describedField`
+ * leaves out; a map's key under a dynamic pattern has none.
  */
 function fieldDescriptor(
   descriptor: QueryModelDescriptor,
   path: string,
   scope: string | undefined,
 ): RawField | undefined {
-  return (
-    descriptor.fields.find(
-      entry => entry.path === path && entry.scope === scope,
-    ) ?? dynamicField(descriptor, path)
+  return descriptor.fields.find(
+    entry => entry.path === path && entry.scope === scope,
   );
-}
-
-/**
- * The patterns a key falls under, as one entry: their types together, so
- * two patterns that disagree name no single kind.
- */
-function dynamicField(
-  descriptor: QueryModelDescriptor,
-  path: string,
-): RawField | undefined {
-  const matched = dynamicFieldsOf(descriptor, path);
-  const first = matched[0];
-  if (!first) return undefined;
-  return {
-    types: [...new Set(matched.flatMap(entry => entry.types))],
-    kind: first.kind,
-  };
 }
 
 /**
@@ -300,17 +276,17 @@ function temporalOf(described: DescribedField): FieldTemporal | undefined {
 
 /** The kind the descriptor says a path is; `null` where it says none. */
 function kindOf(
-  raw: RawField | undefined,
   described: DescribedField,
   spec: FieldSpec,
 ): FieldKindId | null {
   if (spec.elements) return 'elementMatch';
   // A yes-or-no keeps its kind under `options`: there they name its two
   // answers (「新客」「老客」), they do not make it a category.
+  const types = described.types;
   if (
     !described.enum &&
-    raw?.types?.length === 1 &&
-    raw.types[0] === QueryValueTypes.BOOLEAN
+    types.length === 1 &&
+    types[0] === QueryValueTypes.BOOLEAN
   )
     return 'boolean';
   if (described.enum || spec.options) return 'enum';
@@ -321,7 +297,6 @@ function kindOf(
     temporal === QuerySemanticTypes.TEMPORAL_FORMATTED
   )
     return 'datetime';
-  const types: readonly string[] = raw?.types ?? [];
   if (types.length !== 1) return null;
   switch (types[0]) {
     case QueryValueTypes.BOOLEAN:
