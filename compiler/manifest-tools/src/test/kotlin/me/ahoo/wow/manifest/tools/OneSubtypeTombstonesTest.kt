@@ -162,7 +162,7 @@ class OneSubtypeTombstonesTest {
         private val ONE_LEVEL = listOf(
             row("1 one, one less, one back", listOf(ONE, ONE_LESS, ONE_BACK), NUMBER, NUMBER),
             row("2 one, one less, two with card back", listOf(ONE, ONE_LESS, CARD_BACK), NUMBER, CARD_AT),
-            // A false refusal, named: no stored bank held `number`, but its key does not say which subtype lost it.
+            // A false refusal, named: no stored bank held `number`, but its key does not say which subtype lost it (#8980).
             row("3 one, one less, two with bank back", listOf(ONE, ONE_LESS, BANK_BACK), NUMBER, BANK_AT),
             row("4 two, card less, card back", listOf(PAIR, PAIR_LESS, CARD_BACK), CARD_NUMBER, CARD_AT),
             row("5 two, card less, bank back", listOf(PAIR, PAIR_LESS, BANK_BACK), CARD_NUMBER, null),
@@ -193,7 +193,7 @@ class OneSubtypeTombstonesTest {
          */
         private val ENUM = listOf(
             // Fails open, worse than `main`, which refused the growth: the walk does not enter a union whose type id it
-            // cannot tell. Reading the type id from the part the generator writes for it closes it (see #8960).
+            // cannot tell. Reading the type id from the part the generator writes for it closes it (#8981).
             row(
                 "2 enum, the type id not told",
                 listOf(ENUM_ONE, ENUM_LESS, GrowSchemeBothTwoHolder::class.java),
@@ -214,7 +214,7 @@ class OneSubtypeTombstonesTest {
                 "payment.anyOf[2].number",
             ),
             // The false refusal of row 3, worse than `main` here: `main` lets a nullable one-subtype type grow and keyed
-            // the field by `card`'s type id. Re-keying a one-subtype type's own-path keys as it grows removes it (see #8960).
+            // the field by `card`'s type id. Re-keying a one-subtype type's own-path keys as it grows removes it (#8980).
             row(
                 "3 nullable",
                 listOf(NULLABLE_ONE, NULLABLE_LESS, GrowNullableFieldBankTwoHolder::class.java),
