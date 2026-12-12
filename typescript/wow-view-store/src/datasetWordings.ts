@@ -46,6 +46,11 @@ export interface WowDatasetWordingsOptions extends WowClientOptions {
    * so no request names a scope.
    */
   readonly fetcher: Fetcher;
+  /**
+   * Default HTTP timeout in milliseconds applied to wording requests when a
+   * request does not already specify one. Must be a positive finite number.
+   */
+  readonly timeout?: number;
 }
 
 /**

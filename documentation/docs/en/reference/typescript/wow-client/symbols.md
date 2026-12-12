@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 135 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 137 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -26,6 +26,7 @@ Every name `@ahoo-wang/wow-client` exports — 135 — with its kind and the fir
 | `AllPagesQuery` | type | A paged query without `pagination` or `total`, which `iterateAll` and `readAllPages` manage automatically. | — |
 | `CommandClient` | class | Sends commands to the command routes of a Wow service as its Manifest lists them (`POST /{context}/{aggregate}/{id}/{command}`, the route without `{id}` for a request that names none, `DELETE /{context}/{aggregate}/{id}` for `DeleteAggregate`): the Manifest the client is given, else the service's, fetched once (`GET /wow/manifest`). | — |
 | `CommandClientOptions` | interface | How a `CommandClient` sends, beside how it reaches the service. | — |
+| `CommandFailedError` | class | The command failed technically (`CommandResultStatus.FAILED`), thrown when `CommandRequest.throwOnFailed` is `true`. | — |
 | `CommandManifest` | interface | A command of an aggregate or a context, and the routes that send it. | — |
 | `CommandOptions` | type | The options of a generated client's command method: a `CommandRequest` without what the method fixes, its command, body and type. | — |
 | `CommandRef` | interface | The aggregate a command names: an `AggregateRef` whose `id` is null while admission has not chosen it, as for a creation that leaves its id to the server and was refused before one was chosen. | — |
@@ -132,6 +133,7 @@ Every name `@ahoo-wang/wow-client` exports — 135 — with its kind and the fir
 | `formatWaitPlan` | function | A wait plan as the `Wow-Wait` header spells it: its hops, in order, separated by `>`; the inverse of `parseWaitPlan`. | — |
 | `formatWaitTimeout` | function | A wait timeout as the `Wow-Wait-Timeout` header spells it: milliseconds as `<n>s` when whole seconds, else `<n>ms`. | — |
 | `getWowClientOptions` | function | Returns the default `WowClientOptions` attached to `fetcher`, or to `@ahoo-wang/fetcher`'s default fetcher when `fetcher` is omitted. | — |
+| `isCommandFailedError` | function | Whether `error` is a `CommandFailedError`. | — |
 | `isCommandRejectedError` | function | Whether `error` is a `CommandRejectedError`. | — |
 | `isProblem` | function | Whether `value` reads as a problem: an object with a numeric `status`. | — |
 | `isWowProblemError` | function | Whether `error` is a `WowProblemError`. | — |

@@ -325,6 +325,21 @@ export interface CommandClientOptions {
 }
 
 // @public
+export class CommandFailedError extends Error {
+    constructor(result: RefusedResult, options?: {
+        cause?: unknown;
+    });
+    readonly cause?: unknown;
+    get code(): string;
+    readonly error?: ErrorInfo;
+    // (undocumented)
+    readonly name = "CommandFailedError";
+    get requestId(): string;
+    readonly result: RefusedResult;
+    readonly violations: readonly Violation[];
+}
+
+// @public
 export interface CommandManifest {
     readonly aliases: readonly string[];
     readonly creation: 'none' | 'required' | 'allowed' | (string & {});
@@ -385,6 +400,7 @@ export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
     readonly requestId?: string;
     readonly scope?: never;
     readonly targetScope?: TargetScope;
+    readonly throwOnFailed?: boolean;
     readonly timeout?: number;
     readonly type?: AggregateType;
     readonly wait?: WaitPlan;
@@ -1220,6 +1236,9 @@ export type Including<Q, INCLUDE extends string> = Q & {
 };
 
 // @public
+export function isCommandFailedError(error: unknown): error is CommandFailedError;
+
+// @public
 export function isCommandRejectedError(error: unknown): error is CommandRejectedError;
 
 // @public
@@ -1719,6 +1738,7 @@ export function requestIdOf(error: unknown): string | undefined;
 
 // @public
 export interface RequestOptions {
+    readonly attributes?: Readonly<Record<string, unknown>> | ReadonlyMap<string, unknown>;
     readonly headers?: Readonly<Record<string, string>>;
     readonly scope?: TargetScope;
     readonly signal?: AbortSignal;

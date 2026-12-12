@@ -35,6 +35,21 @@ interface AggregateType {
 const BY: unique symbol;
 
 // @public
+export class CommandFailedError extends Error {
+    constructor(result: RefusedResult, options?: {
+        cause?: unknown;
+    });
+    readonly cause?: unknown;
+    get code(): string;
+    readonly error?: ErrorInfo;
+    // (undocumented)
+    readonly name = "CommandFailedError";
+    get requestId(): string;
+    readonly result: RefusedResult;
+    readonly violations: readonly Violation[];
+}
+
+// @public
 interface CommandRef {
     // (undocumented)
     readonly id: string | null;
@@ -206,6 +221,9 @@ const Hop: {
     readonly queryable: (context?: string) => Hop;
     readonly handled: (subscription: string, context?: string) => Hop;
 };
+
+// @public
+export function isCommandFailedError(error: unknown): error is CommandFailedError;
 
 // @public
 export function isCommandRejectedError(error: unknown): error is CommandRejectedError;

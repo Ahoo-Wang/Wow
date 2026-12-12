@@ -25,9 +25,11 @@
  * work across both entries.
  */
 export {
+  CommandFailedError,
   CommandRejectedError,
   type FrameworkErrorCode,
   FrameworkErrorCodes,
+  isCommandFailedError,
   isCommandRejectedError,
   isProblem,
   isWowProblemError,
