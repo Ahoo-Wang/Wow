@@ -13,8 +13,11 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonUnwrapped
+import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -69,6 +72,9 @@ class DashNamedPropertiesTest {
 
     data class OnGetter(@get:JsonProperty("card-id") val `card-id`: String)
 
+    /** Its getter named otherwise than its field and parameter, which keep `card-id`. */
+    data class OnGetterOther(@get:JsonProperty("cardId") val `card-id`: String)
+
     data class OnGetterValue(@get:JsonProperty("card-id") val `card-id`: Code)
 
     data class ComputedNamed(val id: String) {
@@ -94,6 +100,35 @@ class DashNamedPropertiesTest {
 
     data class IgnoredGetterPlain(val id: String, @get:JsonIgnore val cardId: String = "none")
 
+    /** A state that unwraps a dash-named class: its properties are written as the state's. */
+    data class Wallet(val id: String, @JsonUnwrapped val card: CtorVal)
+
+    /** An enumeration, written by its name. */
+    enum class Level(val `display-name`: String) { LOW("low") }
+
+    data class Leveled(val id: String, val level: Level)
+
+    /** A value class, written as the value it holds. */
+    @JvmInline
+    value class CardNo(val `card-no`: String)
+
+    /** Held boxed, as a list's element, where Wow's JSON visits the value class itself. */
+    data class Numbered(val id: String, val nos: List<CardNo>)
+
+    /** A class written as its `@JsonValue`. */
+    data class Tag(val `tag-text`: String) {
+        @JsonValue
+        fun text(): String = `tag-text`
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(text: String) = Tag(text)
+        }
+    }
+
+    data class Tagged(val id: String, val tag: Tag)
+
     /** A state that holds a dash-named class: the refusal names the held class. */
     data class Holder(val id: String, val card: CtorVal)
 
@@ -102,6 +137,7 @@ class DashNamedPropertiesTest {
         command: Class<*>? = null,
         event: Class<*>? = null,
         response: Class<*>? = null,
+        request: Class<*>? = null,
     ) = Manifest(
         contexts = listOf(
             ContextManifest(
@@ -114,13 +150,14 @@ class DashNamedPropertiesTest {
                         events = listOfNotNull(event).map { EventManifest("Issued", schema = schemaRef(it.name)) },
                     ),
                 ),
-                routes = listOfNotNull(response).map {
+                routes = listOfNotNull(
                     ServiceRouteManifest(
                         name = "show",
-                        route = RouteManifest("GET", "/show"),
-                        response = mapOf("\$ref" to schemaRef(it.name)),
-                    )
-                },
+                        route = RouteManifest("POST", "/show"),
+                        request = request?.let { mapOf("\$ref" to schemaRef(it.name)) },
+                        response = response?.let { mapOf("\$ref" to schemaRef(it.name)) },
+                    ).takeIf { request != null || response != null },
+                ),
             ),
         ),
     )
@@ -130,15 +167,18 @@ class DashNamedPropertiesTest {
         command: Class<*>? = null,
         event: Class<*>? = null,
         response: Class<*>? = null,
+        request: Class<*>? = null,
     ): Manifest = SchemaIntrospector(javaClass.classLoader, emptyMap(), WrittenModels())
-        .complete(fragment(state, command, event, response))
+        .complete(fragment(state, command, event, response, request))
 
     private fun refusal(
         state: Class<*> = Plain::class.java,
         command: Class<*>? = null,
         event: Class<*>? = null,
         response: Class<*>? = null,
-    ): String = assertThrows<IllegalStateException> { complete(state, command, event, response) }.message.orEmpty()
+        request: Class<*>? = null,
+    ): String =
+        assertThrows<IllegalStateException> { complete(state, command, event, response, request) }.message.orEmpty()
 
     /**
      * Whether Wow's JSON writes [value] under [names] alone and reads that JSON back as an equal value, which writes the
@@ -188,6 +228,8 @@ class DashNamedPropertiesTest {
             "route response" to refusal(response = CtorVal::class.java),
             "state" to refusal(state = CtorVal::class.java),
             "held by a state" to refusal(state = Holder::class.java),
+            "unwrapped by a state" to refusal(state = Wallet::class.java),
+            "a route's request and response" to refusal(request = CtorVal::class.java, response = CtorVal::class.java),
         )
         refusals.forEach { (kind, message) ->
             message.assert().describedAs(kind).startsWith("Kotlin properties named with a dash").contains(property)
@@ -195,6 +237,22 @@ class DashNamedPropertiesTest {
         roundTrips(Holder("h", CtorVal("k")), setOf("id", "card")).assert()
             .describedAs("its held value does not").isFalse()
         roundTrips(CtorVal("k"), setOf("card-id")).assert().isFalse()
+        roundTrips(Wallet("w", CtorVal("k")), setOf("id", "card-id")).assert().describedAs("unwrapped").isFalse()
+    }
+
+    @Test
+    fun `a value class held boxed is written as its value, and left to the check that asks for its schema, as on main`() {
+        roundTrips(Numbered("i", listOf(CardNo("k"))), setOf("id", "nos")).assert().isTrue()
+        refusal(state = Numbered::class.java).assert()
+            .doesNotContain("Kotlin properties named with a dash")
+            .startsWith("Jackson does not write ${CardNo::class.java.name} as an object")
+    }
+
+    @Test
+    fun `a class only a route reads, as its request, is read by its own names and is not refused`() {
+        StateJson.mapper.readValue("""{"card-id":"k"}""", CtorVal::class.java).assert().isEqualTo(CtorVal("k"))
+        complete(request = CtorVal::class.java).defs.values.filterIsInstance<Map<*, *>>()
+            .any { it["x-wow-class"] == CtorVal::class.java.name }.assert().isTrue()
     }
 
     @Test
@@ -239,6 +297,7 @@ class DashNamedPropertiesTest {
             Arguments.of("@JsonProperty on the parameter", OnParam("k"), setOf("card-id"), "card"),
             Arguments.of("@field:JsonProperty", OnField("k"), setOf("card-id"), "card"),
             Arguments.of("@get:JsonProperty naming nothing", OnGetterUnnamed("k"), setOf("card-id"), "card"),
+            Arguments.of("@get:JsonProperty naming it otherwise", OnGetterOther("k"), setOf("card-id"), "cardId"),
         )
 
         @JvmStatic
@@ -253,6 +312,12 @@ class DashNamedPropertiesTest {
             Arguments.of("a renamed property with @JsonProperty", Renamed("k"), setOf("card-id")),
             Arguments.of("a @JvmField property", JvmFieldDash("k"), setOf("card-id")),
             Arguments.of("a value class's mangled accessor, no dash", Mangled(Code("k")), setOf("dept")),
+            Arguments.of(
+                "an enumeration's property, written by its name",
+                Leveled("i", Level.LOW),
+                setOf("id", "level"),
+            ),
+            Arguments.of("a property behind a @JsonValue", Tagged("i", Tag("t")), setOf("id", "tag")),
         )
     }
 }

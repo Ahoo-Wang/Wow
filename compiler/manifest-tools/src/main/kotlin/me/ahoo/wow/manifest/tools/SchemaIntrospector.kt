@@ -346,8 +346,10 @@ internal class SchemaIntrospector(
         val payloads = states + events + commands + responses
         WrittenModelRefusals.requireEarly(all = all, declared = declaredOverrides, models = models)
         // A dash-named Kotlin property is written under its getter's name cut at the dash: its own cause, ahead of
-        // the reads it leaves unwritten (#9077).
-        DashNamedProperties.refuse(all)
+        // the reads it leaves unwritten (#9077). A class only a route reads, as its request, is read by its own names.
+        val requests = fragment.contexts.flatMap { it.routes }.mapNotNull { it.request }.flatMap(Manifest::refsOf)
+            .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }.toSet()
+        DashNamedProperties.refuse(all.filterNot { it in requests && it !in payloads })
         val held = all.distinct().flatMap(StoredQueryTypes::of)
         check(held.isEmpty()) { StoredQueryTypes.problem(held) }
         val rewritten = NestedUnwrapping.problems(payloads)
