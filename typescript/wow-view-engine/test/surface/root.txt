@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine — 433 names, from src/index.ts.
+# @ahoo-wang/wow-view-engine — 440 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ActionConfirm
@@ -200,7 +200,9 @@ type  IssuePath
 type  IssueSeverity
 type  JsonValue
 type  LiteralEnums
+type  LocalSourceOptions
 type  LocalStorageSnapshotOptions
+type  LocalViewSource
 value MAX_VIEW_CONFIG_BYTES
 value MAX_VIEW_TITLE_LENGTH
 type  MapData
@@ -314,8 +316,10 @@ type  SearchModeName
 type  SeriesExtremes
 type  ShapeContext
 type  SizedPanel
+type  SnapshotSourceOptions
 type  SortDirectionName
 type  SourceOptions
+type  SourceScope
 type  StoreOperation
 type  StoredDatasetWording
 type  StringComparisonName
@@ -420,10 +424,13 @@ value isViewCommandError
 value isViewStoreError
 value isViewWriteError
 value issue
+value localSource
 value localStorageSnapshot
 value projectAnalysis
 value projectRecord
+value scopedSource
 value serializeCsv
+value snapshotSource
 value systemInstanceId
 value text
 value textKeyOf

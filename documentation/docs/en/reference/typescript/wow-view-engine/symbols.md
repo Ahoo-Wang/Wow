@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine exports, generated from its 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine` exports — 433 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine` exports — 440 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -214,7 +214,9 @@ Every name `@ahoo-wang/wow-view-engine` exports — 433 — with its kind and th
 | `IssueSeverity` | type | `error` blocks apply and save; `warning` is reported without blocking — something is wrong, or the answer could be misread; `note` is something true about the answer a reader should know, and nothing is wrong: the groups a view's own limit left out, when every row shown is whole. | [Issue Codes](./issues#api-Issue) |
 | `JsonValue` | type | Any value a saved configuration may hold: configs are plain JSON. | — |
 | `LiteralEnums` | type | Replaces enum members with their string values and leaves everything else untouched, so a Wow protocol type can be reused in a configuration without dragging its enums into stored data. | — |
+| `LocalSourceOptions` | interface | Options for `localSource`. | — |
 | `LocalStorageSnapshotOptions` | interface | Where a `localStorageSnapshot` reads and writes. | — |
+| `LocalViewSource` | interface | A production in-memory / hybrid `ViewSource` with cache invalidation. | — |
 | `MAX_VIEW_CONFIG_BYTES` | const | The largest config a saved view may store, in UTF-8 bytes of its JSON: the server's `ViewConfigs.MAX_CONFIG_BYTES`, mirrored as the title's limit is — below the 256 KB request body a WebFlux server buffers by default, so the server's refusal is the one a larger config meets. | — |
 | `MAX_VIEW_TITLE_LENGTH` | const | The longest title a saved view may have, counted in UTF-16 code units after trimming. | — |
 | `MapData` | interface | What a map chart draws: a value per region. | — |
@@ -328,8 +330,10 @@ Every name `@ahoo-wang/wow-view-engine` exports — 433 — with its kind and th
 | `SeriesExtremes` | type | Each series' highest and lowest measured value, as point indexes. | — |
 | `ShapeContext` | interface | What shaping reads besides the config and the rows. | — |
 | `SizedPanel` | type | A dashboard panel whose layout gives only its size, for `inRows`. | — |
+| `SnapshotSourceOptions` | interface | Options for `snapshotSource`. | — |
 | `SortDirectionName` | type | Sort direction as stored in a config: Wow's `SortDirection` values. | — |
 | `SourceOptions` | interface | What every read of a source takes: the signal that cancels it. | — |
+| `SourceScope` | type | A mandatory filter injected into every query of a `scopedSource`, either static or evaluated per call. | — |
 | `StoreOperation` | type | A `ViewStore` method, as the engine called it. | — |
 | `StoredDatasetWording` | interface | A dataset's wording as stored, and the revision a write expects. | — |
 | `StringComparisonName` | type | Wow's `StringComparison`, as the literal a definition writes. | — |
@@ -434,10 +438,13 @@ Every name `@ahoo-wang/wow-view-engine` exports — 433 — with its kind and th
 | `isViewStoreError` | function | Structural, so an error raised by a second copy of this package, or by a store that builds the shape itself, is still recognised: an `Error` named `ViewStoreError` with one of the port's codes. | [Persistence Port](./store#api-ViewStoreError) |
 | `isViewWriteError` | function | By name, as every guard of the engine's errors (`isViewStoreError`). | — |
 | `issue` | function | Makes an `Issue` with this code, path and params. | — |
+| `localSource` | function | Creates a zero-dependency production `ViewSource` backed by an in-memory array or an async loader (deduplicating concurrent in-flight reads and supporting optional caching with `LocalViewSource.invalidate`). | — |
 | `localStorageSnapshot` | function | A `MemoryViewStore` snapshot kept in `localStorage` under `key`: the whole store as one JSON document, `{ instances, preferences }`. | [Persistence Port](./store#api-localStorageSnapshot) |
 | `projectAnalysis` | function | Turns aggregation rows into table columns plus whatever the chart family needs. | — |
 | `projectRecord` | function | Turns a page of rows into what a table or a card list renders. | — |
+| `scopedSource` | function | Wraps a `ViewSource` so every `paged`, `cursor`, and `aggregate` call is constrained by an immutable mandatory filter that never enters the view's editable filter bar or saved config. | — |
 | `serializeCsv` | function | The rows as a CSV, RFC 4180 with a BOM in front. | — |
+| `snapshotSource` | function | Wraps a snapshot `ViewSource` with optional projection control (`fullRecords`, `extraFields`) and a per-record `normalizeRecord` hook. | — |
 | `systemInstanceId` | function | Instance id of a code-declared system view. | — |
 | `text` | function | The key `key`, to stand where a label goes. | [Definitions and Field Kinds](./definitions#api-text) |
 | `textKeyOf` | function | The key a label stands for, or `null` for a label that is words already. | — |
