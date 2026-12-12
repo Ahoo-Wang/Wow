@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.runtime.cluster
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -20,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.spi.subscription.Lease
@@ -27,6 +30,7 @@ import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -267,6 +271,68 @@ class PartitionRunsTest {
         counted.acquireCalls.get().assert().isEqualTo(1)
         gates.getValue(0).open.assert().isTrue()
         acquisitions.open.assert().isFalse()
+    }
+
+    @Test
+    fun `a reconcile wave logs one INFO summary for 64 partitions and individual acquisitions at DEBUG`(): Unit =
+        runBlocking {
+            val ownershipLogger = LoggerFactory.getLogger(PartitionOwnership::class.java) as Logger
+            val previousLevel = ownershipLogger.level
+            ownershipLogger.level = Level.DEBUG
+            try {
+                LoggedEvents.of<PartitionOwnership>().use { logged ->
+                    ReconcileRound(runs, gates).move((0 until 64).toSet(), reads = null)
+                    val infoMessages = logged.events.filter { it.level == Level.INFO }.map { it.formattedMessage }
+                    val debugMessages = logged.events.filter { it.level == Level.DEBUG }.map { it.formattedMessage }
+                    infoMessages.assert().containsExactly(
+                        "$NODE acquired 64 partitions (0..63) of ${GROUP.display}.",
+                    )
+                    debugMessages.assert().hasSize(64)
+                    debugMessages.any { it == "$NODE acquired partition 0 of ${GROUP.display}." }.assert().isTrue()
+                    debugMessages.any { it == "$NODE acquired partition 63 of ${GROUP.display}." }.assert().isTrue()
+                }
+            } finally {
+                ownershipLogger.level = previousLevel
+            }
+        }
+
+    @Test
+    fun `a reconcile wave summarizes non-contiguous and single acquisitions, and logs nothing when none acquired`(): Unit =
+        runBlocking {
+            val round = ReconcileRound(runs, gates)
+            LoggedEvents.of<PartitionOwnership>().use { logged ->
+                round.move(setOf(0, 1, 2, 5, 8, 9), reads = null)
+                round.move(setOf(0, 1, 2, 5, 8, 9, 12), reads = null)
+                round.move(setOf(0, 1, 2, 5, 8, 9, 12), reads = null)
+                val infoMessages = logged.events.filter { it.level == Level.INFO }.map { it.formattedMessage }
+                infoMessages.assert().containsExactly(
+                    "$NODE acquired 6 partitions (0..2, 5, 8..9) of ${GROUP.display}.",
+                    "$NODE acquired 1 partition (12) of ${GROUP.display}.",
+                )
+            }
+        }
+
+    @Test
+    fun `re-acquiring lost partitions in a reconcile wave is included in the INFO summary`(): Unit = runBlocking {
+        gates[3] = PartitionGate(time.markNow(), options.leaseTtl).also {
+            it.started()
+            it.lost = true
+        }
+        LoggedEvents.of<PartitionOwnership>().use { logged ->
+            ReconcileRound(runs, gates).move(setOf(3, 4), reads = null)
+            val infoMessages = logged.events.filter { it.level == Level.INFO }.map { it.formattedMessage }
+            infoMessages.assert().containsExactly(
+                "$NODE acquired 2 partitions (3..4) of ${GROUP.display}.",
+            )
+        }
+    }
+
+    @Test
+    fun `formatPartitionRanges formats empty, single, contiguous, and disjoint sets`() {
+        formatPartitionRanges(emptyList()).assert().isEqualTo("")
+        formatPartitionRanges(listOf(7)).assert().isEqualTo("7")
+        formatPartitionRanges(listOf(3, 1, 2)).assert().isEqualTo("1..3")
+        formatPartitionRanges(listOf(9, 2, 0, 5, 1, 8)).assert().isEqualTo("0..2, 5, 8..9")
     }
 
     private fun acquisitionGate(): AcquisitionGate = AcquisitionGate(

@@ -77,8 +77,10 @@ internal class PartitionRuns(
     /**
      * Not cancellable: a lease acquired is either tracked by a gate or released. The partition's subscriptions read once
      * [reads] completes, when given. Runs within the group's bound on lease calls ([leaseCalls]).
+     *
+     * @return `true` if this call acquired the lease and opened the partition's gate; `false` otherwise.
      */
-    suspend fun acquire(partition: Int, reads: Job?) = leaseCalls.bounded {
+    suspend fun acquire(partition: Int, reads: Job?): Boolean = leaseCalls.bounded {
         try {
             start(partition, reads)
         } finally {
@@ -86,9 +88,9 @@ internal class PartitionRuns(
         }
     }
 
-    private suspend fun start(partition: Int, reads: Job?) = withContext(NonCancellable) {
+    private suspend fun start(partition: Int, reads: Job?): Boolean = withContext(NonCancellable) {
         val asked = timeSource.markNow()
-        acquireLease(partition) ?: return@withContext
+        acquireLease(partition) ?: return@withContext false
         // Tracked from now on, so the renewals keep the lease while the partition starts; it takes no command yet.
         val gate = PartitionGate(asked, unrenewedLimit)
         gate.current = !gate.overdue
@@ -112,7 +114,7 @@ internal class PartitionRuns(
             throw cancelled
         } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
             failedStart(partition, gate, failure)
-            return@withContext
+            return@withContext false
         }
         gate.started()
         // A fence may have fallen while the partition started, its walk closing a gate this start then opened: asked
@@ -123,9 +125,19 @@ internal class PartitionRuns(
             // the next reconcile stops the rest, as any partition whose lease was lost.
             stopTimers(partition)
             logger.warn { "$node lost the lease of partition $partition of ${group.display} while starting it." }
+            false
         } else {
-            logger.info { "$node acquired partition $partition of ${group.display}." }
+            logger.debug { "$node acquired partition $partition of ${group.display}." }
+            true
         }
+    }
+
+    /** Logs a single INFO summary line for all partitions acquired during a reconcile wave. */
+    internal fun logAcquired(partitions: Collection<Int>) {
+        if (partitions.isEmpty()) return
+        val count = partitions.size
+        val noun = if (count == 1) "partition" else "partitions"
+        logger.info { "$node acquired $count $noun (${formatPartitionRanges(partitions)}) of ${group.display}." }
     }
 
     /** Asks [leases] for [partition] once, through [acquisitions] when present. */
@@ -195,12 +207,17 @@ internal class PartitionRuns(
      * first acquisition that failed is thrown once every partition stopped. A failed drop of a partition's cached
      * states is logged and its stop goes on, as a hand-off's does: [acquire] drops them again before it reads.
      */
-    suspend fun dropLost(lost: Map<Int, PartitionGate>, retaken: Set<Int>, reads: Job?) = supervisorScope {
+    suspend fun dropLost(
+        lost: Map<Int, PartitionGate>,
+        retaken: Set<Int>,
+        reads: Job?,
+        onAcquired: (Int) -> Unit = {},
+    ) = supervisorScope {
         lost.map { (partition, gate) ->
             async {
                 drop(partition, gate)
-                if (partition in retaken) {
-                    acquire(partition, reads)
+                if (partition in retaken && acquire(partition, reads)) {
+                    onAcquired(partition)
                 }
             }
         }.awaitEach()
@@ -301,6 +318,30 @@ internal suspend fun List<Deferred<*>>.awaitEach() {
     val failures = map { deferred -> runCatching { deferred.await() }.exceptionOrNull() }
     failures.firstOrNull { it != null }?.let { throw it }
 }
+
+/** Formats [partitions] as compact sorted ranges, e.g. `"0..2, 5, 8..9"` or `"0..63"`. */
+internal fun formatPartitionRanges(partitions: Collection<Int>): String {
+    val sorted = partitions.toSortedSet()
+    if (sorted.isEmpty()) return ""
+    val ranges = mutableListOf<String>()
+    val iterator = sorted.iterator()
+    var start = iterator.next()
+    var end = start
+    while (iterator.hasNext()) {
+        val current = iterator.next()
+        if (current == end + 1) {
+            end = current
+        } else {
+            ranges += formatRange(start, end)
+            start = current
+            end = current
+        }
+    }
+    ranges += formatRange(start, end)
+    return ranges.joinToString(", ")
+}
+
+private fun formatRange(start: Int, end: Int): String = if (start == end) "$start" else "$start..$end"
 
 // The lines moved from the ownership keep its logger's name.
 private val logger = KotlinLogging.logger(PartitionOwnership::class.java.name)

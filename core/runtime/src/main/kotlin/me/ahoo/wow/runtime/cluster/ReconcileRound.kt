@@ -18,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * What one reconcile of a [PartitionOwnership] does to the partitions it holds once it knows its target: the lost
@@ -28,15 +29,26 @@ import kotlinx.coroutines.supervisorScope
 internal class ReconcileRound(private val runs: PartitionRuns, private val gates: Map<Int, PartitionGate>) {
     /** Moves the partitions held towards [goal]; those it acquires read once [reads] completes, when given. */
     suspend fun move(goal: Set<Int>, reads: Job?) = supervisorScope {
+        val acquired = ConcurrentLinkedQueue<Int>()
         val lost = gates.filterValues { it.lost }
-        val dropping = async { runs.dropLost(lost, goal, reads) }
+        val dropping = async { runs.dropLost(lost, goal, reads) { acquired += it } }
         val moving = async {
             runs.handOff(gates.keys.filter { it !in goal && it !in lost })
             val missing = goal.filter { !gates.containsKey(it) && it !in lost }
             coroutineScope {
-                missing.forEach { partition -> launch { runs.acquire(partition, reads) } }
+                missing.forEach { partition ->
+                    launch {
+                        if (runs.acquire(partition, reads)) {
+                            acquired += partition
+                        }
+                    }
+                }
             }
         }
-        listOf(dropping, moving).awaitEach()
+        try {
+            listOf(dropping, moving).awaitEach()
+        } finally {
+            runs.logAcquired(acquired)
+        }
     }
 }
