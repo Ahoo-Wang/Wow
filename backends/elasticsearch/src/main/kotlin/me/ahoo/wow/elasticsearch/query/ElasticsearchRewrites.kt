@@ -221,6 +221,8 @@ internal class ElasticsearchRewrites(
         val slices = (response["slices"] as? JsonArray).orEmpty().map { it as? JsonObject }
         (listOf(response) + slices).firstNotNullOfOrNull { it?.getString("canceled", null)?.takeIf(String::isNotEmpty) }
             ?.let { return Ended("was cancelled ($it)", again = true) }
+        // A search timeout ends the task early, with no failure: the documents after it were not reached.
+        if (response.getBoolean("timed_out", false)) return Ended("timed out", again = true)
         val failures = response.getJsonArray("failures")
         if (failures == null || failures.isEmpty()) return null
         // A document refused as it is, a bulk failure (one naming its document) with a 400, is refused by every run;

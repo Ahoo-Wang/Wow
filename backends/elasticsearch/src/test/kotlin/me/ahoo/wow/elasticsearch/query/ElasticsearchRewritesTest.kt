@@ -237,6 +237,9 @@ class ElasticsearchRewritesTest {
             status(response = null, error = ErrorCause.of { it.type("node_closed").reason("closed") }),
             // A scroll lost with its node, a write block, a slice cancelled alone: none is a document that misfits.
             status(response = """{"failures":[{"index":"i","shard":0,"status":404,"reason":{"type":"missing"}}]}"""),
+            status(response = """{"failures":[{"index":"i","shard":0,"status":400,"reason":{"type":"query"}}]}"""),
+            // A search timeout ends the task early, with no failure.
+            status(response = """{"updated":1,"timed_out":true,"failures":[]}"""),
             status(response = """{"failures":[{"index":"i","id":"1","status":403,"cause":{"type":"block"}}]}"""),
             status(response = """{"failures":[],"slices":[{"slice_id":0},{"slice_id":1,"canceled":"by user"}]}"""),
             // A report Elasticsearch did not write, and a failure of no known shape: neither is a document refused.
@@ -308,6 +311,39 @@ class ElasticsearchRewritesTest {
 
         rewrites.owes(INDEX).assert().isFalse()
         started.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `while a schema load starts the rewrite it owes, a query's look neither starts it again nor waits`() {
+        val held = CompletableFuture<RefreshResponse>()
+        heldRefresh = held
+        runBlocking {
+            val load = launch { rewrites.owe(INDEX, listOf("state.name"), mapped) }
+            while (refreshes.get() == 0) yield()
+            time += 10.minutes()
+            rewrites.follow(INDEX).assert().isNull()
+            held.complete(RefreshResponse.of { it.shards { shards -> shards.total(1).successful(1).failed(0) } })
+            load.join()
+        }
+        listOf(refreshes.get(), started.size).assert().containsExactly(1, 1)
+    }
+
+    @Test
+    fun `a task given up after a field was mapped again does not clear the newer rewrite`(): Unit = runBlocking {
+        val held = CompletableFuture<GetTasksResponse>()
+        answers += { held }
+        answers += status(completed = false)
+        rewrites.owe(INDEX, listOf("state.name"), mapped)
+        time += 10.seconds
+        val older = checkNotNull(rewrites.follow(INDEX))
+        rewrites.owe(INDEX, listOf("state.age"), mapped)
+
+        held.complete(
+            status(response = """{"failures":[{"index":"i","id":"8","status":400,"cause":{"type":"mapper"}}]}""")()
+                .get(),
+        )
+        older.join()
+        rewrites.owes(INDEX).assert().isTrue()
     }
 
     @Test
