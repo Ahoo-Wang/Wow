@@ -99,6 +99,9 @@ class LateSharedMemberTakeoverTest {
     private val holdAt = AtomicReference<Long?>(null)
     private val held = CompletableDeferred<Unit>()
     private val release = CompletableDeferred<Unit>()
+
+    /** The position whose handling fails, once released; none when null. */
+    private val failAt = AtomicReference<Long?>(null)
     private val group = CheckpointGroup(LeaseGroup(sales, "late-member"))
     private val handled = CopyOnWriteArrayList<Long>()
     private val runtimes = ArrayList<SubscriptionRuntime>()
@@ -153,6 +156,7 @@ class LateSharedMemberTakeoverTest {
             held.complete(Unit)
             release.await()
         }
+        check(position != failAt.get()) { "The handler fails at $position." }
         handled += position
         HandledEntry.NOTHING
     }
@@ -325,10 +329,35 @@ class LateSharedMemberTakeoverTest {
             ledger.parked(onCId, refs[1]).assert().isNotNull()
             release.complete(Unit)
 
-            // The retry's resolve did not erase the merged entry: o-2 stays parked from its first version.
+            // The retry resolved o-2's entry; a later scan takes onC's: o-2 stays parked from its first version.
             eventually(BOUND) {
                 ledger.parked(onCId, refs[1]) == null && ledger.parked(sharedId, refs[1])?.fromVersion == 1
             }
+        }
+
+    @Test
+    fun `an entry a scan left while the shared subscription retried its aggregate is taken after a failed retry`(): Unit =
+        runBlocking {
+            val refs = appendOrders()
+            log.append(orderStream(refs[1], 2))
+            checkpoints.save(group, SHARED, 0, 6L)
+            // The shared subscription parked o-2 from its second version (position 6); its retry is due.
+            ledger.park(dueParking(sharedId, refs[1], fromVersion = 2))
+            holdAt.set(6L)
+            failAt.set(6L)
+            runtime().start(setOf(0))
+            held.within()
+
+            // While that retry runs, a node of the release before parks o-2 under onC's name from its first version,
+            ledger.park(parking(onCId, refs[1]))
+            memberRead.within()
+            release.complete(Unit)
+
+            // The retry failed, o-2 stays parked; a later scan takes onC's entry: o-2 is parked from its first version.
+            eventually(BOUND) {
+                ledger.parked(onCId, refs[1]) == null && ledger.parked(sharedId, refs[1])?.fromVersion == 1
+            }
+            handled.assert().doesNotContain(6L)
         }
 
     @Test
