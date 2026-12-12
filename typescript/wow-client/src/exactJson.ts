@@ -642,12 +642,11 @@ function strongest(
  * @param object - The value is an object: a case of a `textNumbersBy`
  */
 function membersOf(
-  marks: TextNumbers | undefined,
+  marks: TextNumbers,
   name: string,
   seen: Set<TextNumbers> = new Set(),
   object = false,
 ): TextNumbers[] {
-  if (marks === undefined) return [];
   const at = kind(marks, true);
   if (at === undefined || at === true || readBefore(seen, marks, at)) {
     return [];

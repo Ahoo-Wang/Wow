@@ -142,6 +142,50 @@ describe('the exact numbers of a schema', () => {
     ).toEqual({
       members: { sku: { members: {} }, qty: { members: {} }, '*': true },
     });
+    // Two parts that each declare properties beside a map: all of them.
+    expect(
+      derived.marks(
+        {
+          allOf: [
+            {
+              type: 'object',
+              properties: { color: string },
+              additionalProperties: long,
+            },
+            {
+              type: 'object',
+              properties: { count: int },
+              additionalProperties: long,
+            },
+          ],
+        },
+        'Attributes',
+      ),
+    ).toEqual({
+      members: { color: { members: {} }, count: { members: {} }, '*': true },
+    });
+    // Alternatives of one object: the properties either declares.
+    expect(
+      derived.marks(
+        {
+          oneOf: [
+            {
+              type: 'object',
+              properties: { color: string },
+              additionalProperties: long,
+            },
+            {
+              type: 'object',
+              properties: { count: int },
+              additionalProperties: long,
+            },
+          ],
+        },
+        'Attributes',
+      ),
+    ).toEqual({
+      members: { color: { members: {} }, count: { members: {} }, '*': true },
+    });
     // A map of plain values marks nothing, its properties nothing either.
     expect(
       derived.marks(
