@@ -204,8 +204,18 @@ class OneSubtypeTombstonesTest {
             ),
             // The false refusal of row 3, worse than `main` here: `main` lets a nullable one-subtype type grow and keyed
             // the field by `card`'s type id. Re-keying a one-subtype type's own-path keys as it grows removes it (see #8960).
-            row("3 nullable", listOf(NULLABLE_ONE, NULLABLE_LESS, GrowNullableFieldBankTwoHolder::class.java), NUMBER, CARD_AT),
-            row("7 nullable", listOf(NULLABLE_ONE, NULLABLE_LESS, GrowNullablePlainBackHolder::class.java), NUMBER, NUMBER),
+            row(
+                "3 nullable",
+                listOf(NULLABLE_ONE, NULLABLE_LESS, GrowNullableFieldBankTwoHolder::class.java),
+                NUMBER,
+                CARD_AT
+            ),
+            row(
+                "7 nullable",
+                listOf(NULLABLE_ONE, NULLABLE_LESS, GrowNullablePlainBackHolder::class.java),
+                NUMBER,
+                NUMBER
+            ),
             row("one, one less, nullable one back", listOf(ONE, ONE_LESS, NULLABLE_BACK), NUMBER, CARD_AT),
             row(
                 "one, one less, nullable one back, enum",
@@ -220,56 +230,89 @@ class OneSubtypeTombstonesTest {
             Row("1 nested", listOf(OUTER_ONE, OUTER_LESS, GrowOuterBackHolder::class.java), INNER_KEYS, INNER_AT),
             Row("2 nested", listOf(OUTER_ONE, OUTER_LESS, OUTER_I_BACK), INNER_KEYS, INNER_I_AT),
             Row("4 nested", listOf(OUTER_PAIR, OUTER_PAIR_LESS, OUTER_I_BACK), INNER_I_KEYS, INNER_I_AT),
-            Row("5 nested", listOf(OUTER_PAIR, OUTER_PAIR_LESS, GrowOuterPairJBackHolder::class.java), INNER_I_KEYS, null),
+            Row(
+                "5 nested",
+                listOf(OUTER_PAIR, OUTER_PAIR_LESS, GrowOuterPairJBackHolder::class.java),
+                INNER_I_KEYS,
+                null
+            ),
             Row("7 nested", listOf(OUTER_ONE, OUTER_LESS, OUTER_PLAIN), INNER_KEYS, INNER_AT),
             Row("8 nested", listOf(OUTER_PAIR, OUTER_PAIR_LESS, OUTER_PLAIN), INNER_I_KEYS, INNER_AT),
         )
 
-        private val ARRAY_KEY = "payment.anyOf[[0]=\"card\"][1].number"
-        private val OBJECT_KEY = "payment.anyOf[\"card\"].card.number"
-        private val MAP_KEY = "payment{}.anyOf[kind=\"card\"].number"
+        private const val ARRAY_KEY = "payment.anyOf[[0]=\"card\"][1].number"
+        private const val OBJECT_KEY = "payment.anyOf[\"card\"].card.number"
+        private const val MAP_KEY = "payment{}.anyOf[kind=\"card\"].number"
 
         /** Rows 1 (wrapper array), 2, 4 and 11 in the wrapper forms of type id, and 2 and 11 in a map's values and at the body's root. */
         private val FORMS = listOf(
             row(
                 "1 wrapper array",
-                listOf(GrowArrayFieldOneHolder::class.java, GrowArrayFieldLessHolder::class.java, GrowArrayFieldBackHolder::class.java),
+                listOf(
+                    GrowArrayFieldOneHolder::class.java,
+                    GrowArrayFieldLessHolder::class.java,
+                    GrowArrayFieldBackHolder::class.java
+                ),
                 "payment[1].number",
                 "payment[1].number",
             ),
             row(
                 "2 wrapper array",
-                listOf(GrowArrayFieldOneHolder::class.java, GrowArrayFieldLessHolder::class.java, GrowArrayFieldTwoHolder::class.java),
+                listOf(
+                    GrowArrayFieldOneHolder::class.java,
+                    GrowArrayFieldLessHolder::class.java,
+                    GrowArrayFieldTwoHolder::class.java
+                ),
                 "payment[1].number",
                 "payment.anyOf[1][1].number",
             ),
             row(
                 "4 wrapper array",
-                listOf(GrowArrayFieldPairOneHolder::class.java, GrowArrayFieldPairLessHolder::class.java, GrowArrayFieldTwoHolder::class.java),
+                listOf(
+                    GrowArrayFieldPairOneHolder::class.java,
+                    GrowArrayFieldPairLessHolder::class.java,
+                    GrowArrayFieldTwoHolder::class.java
+                ),
                 ARRAY_KEY,
                 "payment.anyOf[1][1].number",
             ),
             row(
                 "11 wrapper array",
-                listOf(GrowArrayFieldOneHolder::class.java, GrowArrayFieldPairLessHolder::class.java, GrowArrayFieldTwoHolder::class.java),
+                listOf(
+                    GrowArrayFieldOneHolder::class.java,
+                    GrowArrayFieldPairLessHolder::class.java,
+                    GrowArrayFieldTwoHolder::class.java
+                ),
                 ARRAY_KEY,
                 "payment.anyOf[1][1].number",
             ),
             row(
                 "2 wrapper object",
-                listOf(GrowObjectFieldOneHolder::class.java, GrowObjectFieldLessHolder::class.java, GrowObjectFieldTwoHolder::class.java),
+                listOf(
+                    GrowObjectFieldOneHolder::class.java,
+                    GrowObjectFieldLessHolder::class.java,
+                    GrowObjectFieldTwoHolder::class.java
+                ),
                 "payment.card.number",
                 "payment.anyOf[1].card.number",
             ),
             row(
                 "4 wrapper object",
-                listOf(GrowObjectFieldPairOneHolder::class.java, GrowObjectFieldPairLessHolder::class.java, GrowObjectFieldTwoHolder::class.java),
+                listOf(
+                    GrowObjectFieldPairOneHolder::class.java,
+                    GrowObjectFieldPairLessHolder::class.java,
+                    GrowObjectFieldTwoHolder::class.java
+                ),
                 OBJECT_KEY,
                 "payment.anyOf[1].card.number",
             ),
             row(
                 "11 wrapper object",
-                listOf(GrowObjectFieldOneHolder::class.java, GrowObjectFieldPairLessHolder::class.java, GrowObjectFieldTwoHolder::class.java),
+                listOf(
+                    GrowObjectFieldOneHolder::class.java,
+                    GrowObjectFieldPairLessHolder::class.java,
+                    GrowObjectFieldTwoHolder::class.java
+                ),
                 OBJECT_KEY,
                 "payment.anyOf[1].card.number",
             ),
@@ -286,7 +329,13 @@ class OneSubtypeTombstonesTest {
                 "payment{}.anyOf[1].number",
             ),
             Row("2 root", listOf(ONE, ONE_LESS, CARD_BACK), listOf("number"), "anyOf[1].number", root = true),
-            Row("11 root", listOf(ONE, PAIR_LESS, CARD_BACK), listOf("anyOf[kind=\"card\"].number"), "anyOf[1].number", root = true),
+            Row(
+                "11 root",
+                listOf(ONE, PAIR_LESS, CARD_BACK),
+                listOf("anyOf[kind=\"card\"].number"),
+                "anyOf[1].number",
+                root = true
+            ),
             // A nullable one-subtype type made plain as it loses `number`, kept at the type's own key; and its type id.
             Row(
                 "nullable one made plain, plain back",

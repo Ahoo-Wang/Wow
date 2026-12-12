@@ -39,6 +39,7 @@ object OneSubtypeFixtures {
         /** A release whose stored body holds [holder]'s `payment`, at [version]; is that `payment` when [root]. */
         fun manifest(holder: Class<*>, version: String, root: Boolean = false): Manifest {
             val (payment, defs) = payment(holder)
+
             @Suppress("UNCHECKED_CAST")
             val body = if (root) {
                 payment as Map<String, Any?>
