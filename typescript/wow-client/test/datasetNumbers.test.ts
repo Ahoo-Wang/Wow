@@ -185,13 +185,14 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
     ]);
   });
 
-  it('says which fields it reads exactly: none before a descriptor, its integers after (#9015)', async () => {
+  it('says which fields it reads exactly: none before a descriptor, its integers and decimals after (#9015)', async () => {
     service(() => json(`{"list":${ROWS},"total":3,"exact":true}`));
     const orders = new DatasetClient(client()).dataset('shop', 'orders');
     expect(orders.readsNumberExactly('member')).toBe(false);
     await orders.describe();
     expect(orders.readsNumberExactly('member')).toBe(true);
-    expect(orders.readsNumberExactly('price')).toBe(false);
+    // A decimal is read exactly where a double does not hold it (#9023).
+    expect(orders.readsNumberExactly('price')).toBe(true);
     expect(orders.readsNumberExactly('id')).toBe(false);
     const given = new DatasetClient(client()).dataset('shop', 'orders', {
       price: true,
@@ -330,8 +331,8 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
         totals: { net: '9007199254740993', gross: '9007199254740993' },
         price: '9007199254740993',
         attributes: { weight: '9007199254740993' },
-        // A decimal pattern: not this pull request's (see #9023).
-        labels: { ratio: 9007199254740992 },
+        // A decimal pattern, past a double (#9023).
+        labels: { ratio: '9007199254740993' },
       },
       { price: { cents: '9007199254740993' } },
     ]);
@@ -448,8 +449,8 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
     expect((await rows.list(matchAll)).list).toEqual([
       {
         attributes: {
-          // A decimal: not this pull request's (see #9023).
-          ratio: 9007199254740992,
+          // A decimal, past a double (#9023).
+          ratio: '9007199254740993',
           count: '9007199254740993',
           weight: '9007199254740993',
         },

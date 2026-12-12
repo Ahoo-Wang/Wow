@@ -17,7 +17,7 @@ import type {
   AggregationMetric,
   AggregationQuery,
 } from './dsl/aggregation/index.js';
-import { pastSafeIntegers, type TextNumbers } from './exactJson.js';
+import { pastSafe, pastSafeIntegers, type TextNumbers } from './exactJson.js';
 import { numberMarkAt } from './numberPaths.js';
 import { recordNumbers } from './recordNumbers.js';
 import { filterNumbers } from './filterNumbers.js';
@@ -135,7 +135,10 @@ function exactlyComputedField(metric: AggregationMetric): string | undefined {
  * a stored value's are its field's; a `MIN`, `MAX` or `SUM` of a field read
  * exactly is read as its digits only past ±(2^53 − 1) (#9021), whatever the
  * field's own marks, so a safe one stays the `number` it always was; any
- * other is a number.
+ * other is a number. A dataset's decimal field, read as its text only where
+ * a double does not hold it (`pastDoubles`), computes a number as
+ * before (#9023): only its integer reading, or a caller's own mark, makes
+ * such a metric's digits exact.
  */
 function metricMark(
   metric: AggregationMetric,
@@ -145,10 +148,9 @@ function metricMark(
   const stored = storedField(metric);
   if (stored !== undefined) return numberMarkAt(records, `${inner}${stored}`);
   const computed = exactlyComputedField(metric);
-  return computed !== undefined &&
-    numberMarkAt(records, `${inner}${computed}`) !== undefined
-    ? pastSafeIntegers()
-    : undefined;
+  if (computed === undefined) return undefined;
+  const field = numberMarkAt(records, `${inner}${computed}`);
+  return field === true || pastSafe(field) ? pastSafeIntegers() : undefined;
 }
 
 /**

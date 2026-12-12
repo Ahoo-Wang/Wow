@@ -35,12 +35,16 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetBuilder
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.schema.QuerySchemaException
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
 import java.time.Duration
 
 /** What only the ClickHouse backend does: deduplication, the declaration check, settings, timeouts and cancellation. */
@@ -250,6 +254,59 @@ class ClickHouseDatasetStorageTest {
         walk(Sort(QueryField("big"), Sort.Direction.DESC)).assert().containsExactly("a", "c", "b")
     }
 
+    /**
+     * What a dataset's TypeScript client reads a `decimal` field by (#9023): a value is kept as its text only where a
+     * double does not hold it. ClickHouse writes a float as its shortest text, so every float the dataset route writes
+     * is one a double holds, and stays a number though the descriptor declares floats and decimals alike.
+     */
+    @Test
+    fun `every float the dataset route writes should be the shortest text of its double`(): Unit = runBlocking {
+        ClickHouseContainers.execute("DROP TABLE IF EXISTS $database.floats")
+        ClickHouseContainers.execute(
+            "CREATE TABLE $database.floats (id String, tenant_id String, f64 Float64, f32 Float32) " +
+                "ENGINE = MergeTree ORDER BY id",
+        )
+        val values = listOf(
+            "toFloat64(0.1)" to "toFloat32(0.1)",
+            "toFloat64(1) / 3" to "toFloat32(1) / toFloat32(3)",
+            "toFloat64(1e-7)" to "toFloat32(16777217)",
+            "toFloat64(1e21)" to "toFloat32(1e-7)",
+            "toFloat64(1e16)" to "toFloat32(3.4028235e38)",
+            // The largest double and the smallest subnormal, and the float's.
+            "toFloat64(1.7976931348623157e308)" to "reinterpretAsFloat32(toUInt32(1))",
+            "reinterpretAsFloat64(toUInt64(1))" to "toFloat32(123456.789)",
+            "toFloat64(0.1) + toFloat64(0.2)" to "toFloat32(0.1) * toFloat32(3)",
+            "toFloat64(-2.5e-5)" to "toFloat32(-7.25)",
+        )
+        values.forEachIndexed { index, (f64, f32) ->
+            ClickHouseContainers.execute("INSERT INTO $database.floats SELECT 'r$index', 't1', $f64, $f32")
+        }
+        val target = DatasetTarget(
+            dataset("floats", "NONE") {
+                field("f64") { types(QueryValueType.DECIMAL) }
+                field("f32") { types(QueryValueType.DECIMAL) }
+            },
+            factory,
+        )
+        val rows = target.backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), target.schema())).toList()
+        val tokens = rows.flatMap { row ->
+            val text = QueryJson.mapper.writeValueAsString(row)
+            listOf("f64", "f32").map { field -> numberToken(field).find(text)!!.groupValues[1] }
+        }
+        tokens.size.assert().isEqualTo(values.size * 2)
+        tokens.forEach { token ->
+            BigDecimal(token).compareTo(shortest(token.toDouble())).assert().describedAs(token).isZero()
+        }
+    }
+
+    /** The shortest decimal that reads back as [value]: the exact value rounded to the fewest digits that hold it. */
+    private fun shortest(value: Double): BigDecimal {
+        val exact = BigDecimal(value)
+        return (1..17).asSequence()
+            .map { digits -> exact.round(MathContext(digits, RoundingMode.HALF_EVEN)) }
+            .first { it.toDouble() == value }
+    }
+
     @Test
     fun `a dataset its table refused compiles at a later read, once the table is read again`(): Unit = runBlocking {
         ClickHouseContainers.execute("DROP TABLE IF EXISTS $database.growing")
@@ -293,6 +350,11 @@ class ClickHouseDatasetStorageTest {
                 "AND query NOT LIKE '%system.processes%'",
         ),
     ).single().get("running").longValue()
+
+    private companion object {
+        /** A JSON number written as a row's [field], as the route writes it. */
+        fun numberToken(field: String) = Regex("\"$field\":(-?[0-9.eE+-]+)")
+    }
 
     private fun versions(deduplicate: String) = dataset("versions", deduplicate) {
         field("version") { types(QueryValueType.INTEGER) }

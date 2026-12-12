@@ -14,8 +14,9 @@
 import {
   chosenBy,
   kind,
+  pastDouble,
+  pastNumbers,
   pastSafe,
-  pastSafeIntegers,
   type TextNumbers,
 } from './exactJson.js';
 
@@ -76,15 +77,18 @@ function numberMark(
     }
   }
   const mine = kind(marks, false);
-  return mine === true ? true : pastSafe(mine) ? pastSafeIntegers() : undefined;
+  return mine === true ? true : pastNumbers(pastSafe(mine), pastDouble(mine));
 }
 
-/** `true` when any of `marks` is, else a {@link pastSafeIntegers} one, else `undefined`. */
+/**
+ * `true` when any of `marks` is, else the kinds of number any of them reads
+ * past a double (`pastNumbers`), else `undefined`.
+ */
 function strongest(
   marks: readonly (TextNumbers | undefined)[],
 ): TextNumbers | undefined {
   if (marks.includes(true)) return true;
-  return marks.find(pastSafe);
+  return pastNumbers(marks.some(pastSafe), marks.some(pastDouble));
 }
 
 /**

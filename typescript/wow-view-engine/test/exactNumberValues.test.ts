@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compareNumbers, doubleHolds } from '../src/model/values.js';
 import { readNumber } from '../src/filter/values.js';
@@ -28,25 +30,24 @@ import {
  * holds, and the order of two numbers compared as the decimals they are.
  */
 
+/**
+ * One table with wow-client's own copy (#9023): the client cannot import
+ * the view engine, and both must answer the same.
+ */
+const HELD = (
+  JSON.parse(
+    readFileSync(
+      join(
+        import.meta.dirname,
+        '../../wow-client/test/fixtures/double-holds.json',
+      ),
+      'utf8',
+    ),
+  ) as { rows: [string, boolean][] }
+).rows;
+
 describe('doubleHolds', () => {
-  it.each([
-    ['42', true],
-    ['-42', true],
-    ['12.50', true],
-    ['0.1', true],
-    ['0', true],
-    ['-0', true],
-    ['0.000', true],
-    ['9007199254740992', true],
-    ['9007199254740993', false],
-    ['12345678901234567.125', false],
-    ['0.10000000000000000001', false],
-    // A double holds this one as a power of ten, written with an exponent.
-    ['100000000000000000000000', true],
-    [`1${'0'.repeat(299)}1`, false],
-    // Past a double's range altogether.
-    ['9'.repeat(310), false],
-  ] as const)('%s → %s', (text, held) => {
+  it.each(HELD)('%s → %s', (text, held) => {
     expect(doubleHolds(text as `${number}`)).toBe(held);
   });
 });

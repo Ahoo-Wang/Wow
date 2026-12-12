@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+import { doubleHolds, plainNumber } from './decimalText.js';
+
 /**
  * Which numbers of a JSON value a client reads and writes as their exact
  * text: an `int64`, `bigint` or `decimal` field of a Manifest, which
@@ -53,6 +55,13 @@ const BY: unique symbol = Symbol('wow.textNumbersBy');
 const PAST_SAFE: unique symbol = Symbol('wow.textNumbersPastSafe');
 
 /**
+ * The key of the marks of a number read as its text only where a double
+ * does not hold it: {@link pastDoubles}. A symbol, so no member name is
+ * mistaken for it; no caller writes it.
+ */
+const PAST_DOUBLE: unique symbol = Symbol('wow.textNumbersPastDouble');
+
+/**
  * The marks of a value that is either a number, read as its text only when
  * it is an integer `Number.isSafeInteger` refuses (past ±(2^53 − 1)), or an
  * object or array its `members` mark (internal, #8975). A dataset's client
@@ -72,20 +81,60 @@ export function pastSafe(marks: TextNumbers | undefined): boolean {
   return typeof marks === 'object' && PAST_SAFE in marks;
 }
 
+/**
+ * The marks of a value that is either a number, read as its text only when
+ * a double does not hold it (`Number(text)` writes back as another value),
+ * or an object or array its `members` mark (internal, #9023). A dataset's
+ * client reads its decimal fields so: a float, which ClickHouse writes as
+ * its shortest text, and a decimal of few digits stay the `number` they
+ * always were, and only a value a double would change is kept, in plain
+ * digits with its scale. They combine with {@link pastSafeIntegers} for a
+ * field that may hold either.
+ */
+export function pastDoubles(
+  members: Readonly<Record<string, TextNumbers>> = {},
+): TextNumbers {
+  return { ...members, [PAST_DOUBLE]: true } as TextNumbers;
+}
+
+/** Whether `marks`, of one kind, are {@link pastDoubles}' (internal). */
+export function pastDouble(marks: TextNumbers | undefined): boolean {
+  return typeof marks === 'object' && PAST_DOUBLE in marks;
+}
+
+/**
+ * The marks of a number alone, of the kinds named: {@link pastSafeIntegers}'
+ * and {@link pastDoubles}', either or both; `undefined` for neither
+ * (internal).
+ */
+export function pastNumbers(
+  integers: boolean,
+  doubles: boolean,
+): TextNumbers | undefined {
+  if (!integers && !doubles) return undefined;
+  const marks = doubles ? pastDoubles() : {};
+  return integers
+    ? pastSafeIntegers(marks as Record<string, TextNumbers>)
+    : marks;
+}
+
 /** An integer token a double would not hold exactly. */
 function unsafeInteger(text: string): boolean {
   return /^-?\d+$/.test(text) && !Number.isSafeInteger(Number(text));
 }
 
 /**
- * A number token's value under `marks`: its text where they mark it, or
- * where they mark it {@link pastSafeIntegers} and a double would round it;
- * else the `number` `JSON.parse` reads.
+ * A number token's value under `marks`: its text where they mark it; its
+ * text in plain digits where they mark it {@link pastSafeIntegers} and it is
+ * an integer `Number.isSafeInteger` refuses, or {@link pastDoubles} and a
+ * double does not hold it; else the `number` `JSON.parse` reads.
  */
 function numberValue(marks: TextNumbers | undefined, text: string): unknown {
   const mine = kind(marks, false);
-  return mine === true || (pastSafe(mine) && unsafeInteger(text))
-    ? text
+  if (mine === true) return text;
+  return (pastSafe(mine) && unsafeInteger(text)) ||
+    (pastDouble(mine) && !doubleHolds(text))
+    ? plainNumber(text)
     : Number(text);
 }
 
@@ -143,7 +192,8 @@ export function marksNothing(marks: TextNumbers | undefined): boolean {
     marks === true ||
     typeof marks === 'function' ||
     OR in marks ||
-    PAST_SAFE in marks
+    PAST_SAFE in marks ||
+    PAST_DOUBLE in marks
   ) {
     return false;
   }

@@ -15,7 +15,11 @@ import type {
   DescriptorResult,
   QueryModelDescriptor,
 } from './dsl/descriptor.js';
-import { pastSafeIntegers, type TextNumbers } from './exactJson.js';
+import {
+  pastDoubles,
+  pastSafeIntegers,
+  type TextNumbers,
+} from './exactJson.js';
 import { marksNumberAt } from './numberPaths.js';
 import { WowProblemError } from './problem.js';
 import {
@@ -65,7 +69,11 @@ export class DatasetClient {
    * an integer field its descriptor declares as its digits, a `string`, when
    * `Number.isSafeInteger` refuses it (past ±(2^53 − 1)), and as the `number`
    * it is otherwise (#8975): one column may hold both, and none is rounded.
-   * Such a string goes back in a filter as the number it spells. A field
+   * A value of a decimal field (a `Decimal`, and a float, which a source
+   * writes as its shortest text) is its exact text, in plain digits with its
+   * scale, where a double does not hold it, and the `number` it is otherwise
+   * (#9023). Such a string goes back in a filter as the number it spells; a
+   * `MIN`, `MAX` or `SUM` of a decimal field is a `number`. A field
    * declared to hold a string as well is read as JSON reads it, as on
    * earlier versions: a digit string read from it could be either, and one
    * written to it would change what it is compared with. The client
@@ -74,7 +82,8 @@ export class DatasetClient {
    * a read comes before any. A read whose descriptor cannot be read fails
    * with that answer, rather than read the rows rounded; where nothing
    * serves the descriptor (a 404 or 405 that names no error code), it reads as
-   * earlier versions did, an integer past 2^53 rounded. `textNumbers`
+   * earlier versions did, an integer past 2^53 and a decimal past a double
+   * rounded. `textNumbers`
    * given, the client reads with those alone, and `{}` reads every number as
    * JSON does.
    *
@@ -219,31 +228,33 @@ function markable(descriptor: unknown): boolean {
   );
 }
 
-/** The value types whose values a double may round: a whole number past 2^53. */
-const EXACT_TYPES: ReadonlySet<string> = new Set(['integer']);
-
 /**
- * A number read as its text where a double would round it, or an array of
- * them: a descriptor's types are its items', and an array of arrays of
- * numbers is not one a dataset serves.
+ * The marks of a member path, built up path by path: whether its own value
+ * may be an integer a double would round (past 2^53, {@link pastSafeIntegers})
+ * or a decimal a double does not hold ({@link pastDoubles}).
  */
-const EXACT: TextNumbers = pastSafeIntegers({ '*': pastSafeIntegers() });
-
-/** The marks of a member path, built up path by path. */
 interface Node {
-  exact: boolean;
+  integers: boolean;
+  doubles: boolean;
   readonly members: Map<string, Node>;
 }
 
-const node = (): Node => ({ exact: false, members: new Map() });
+const node = (): Node => ({
+  integers: false,
+  doubles: false,
+  members: new Map(),
+});
 
 /**
  * The exact numbers of a dataset's records, as its descriptor declares
  * them (internal): each field, and each dynamic key's pattern, whose value
- * types hold an integer, at its logical path and at each of its aliases,
- * read as its text past ±(2^53 − 1) ({@link pastSafeIntegers}). An array of
- * elements is crossed by `'*'`, as a map's `{key}` is; an array of numbers
- * is read through its items. `undefined` when no field holds an integer.
+ * types hold an integer or a decimal, at its logical path and at each of
+ * its aliases. An integer is read as its text past ±(2^53 − 1)
+ * ({@link pastSafeIntegers}, #8975); a decimal where a double does not hold
+ * it ({@link pastDoubles}, #9023), which a float a source writes as its
+ * shortest text never is. An array of elements is crossed by `'*'`, as a
+ * map's `{key}` is; an array of numbers is read through its items.
+ * `undefined` when no field holds either.
  */
 export function descriptorNumbers(
   descriptor: QueryModelDescriptor,
@@ -265,11 +276,13 @@ export function descriptorNumbers(
     }
     return at;
   };
-  const mark = (path: string) => {
-    nodeAt(path).exact = true;
+  const mark = (path: string, types: readonly string[]) => {
+    const at = nodeAt(path);
+    at.integers ||= types.includes('integer');
+    at.doubles ||= types.includes('decimal');
   };
   // A map key a pattern excludes is a field of its own, whose marks are its
-  // own: none unless it is declared an integer, never the pattern's.
+  // own: none unless it is declared a number, never the pattern's.
   for (const entry of descriptor.dynamic ?? []) {
     const at = entry.pattern.lastIndexOf('{key}');
     for (const key of entry.excludedKeys ?? []) {
@@ -282,16 +295,17 @@ export function descriptorNumbers(
   // string read from it could be either, and one written to it would change
   // what it is compared with.
   const exact = (types: readonly string[]) =>
-    types.some(type => EXACT_TYPES.has(type)) && !types.includes('string');
+    (types.includes('integer') || types.includes('decimal')) &&
+    !types.includes('string');
   for (const field of descriptor.fields) {
     if (!exact(field.types)) continue;
-    mark(field.path);
+    mark(field.path, field.types);
     // A query may name the field by an alias, which the server reads as its
     // path: a filter's operand or a group's key on it is exact too.
-    for (const alias of field.aliases ?? []) mark(alias);
+    for (const alias of field.aliases ?? []) mark(alias, field.types);
   }
   for (const entry of descriptor.dynamic ?? []) {
-    if (exact(entry.types)) mark(entry.pattern);
+    if (exact(entry.types)) mark(entry.pattern, entry.types);
   }
   return root.members.size === 0 ? undefined : members(root);
 }
@@ -305,10 +319,24 @@ function step(at: Node, name: string): Node {
   return next;
 }
 
-/** A node's marks: its members', and a number of its own read as its text. */
+/**
+ * A node's marks: its members', and a number of its own read as its text
+ * where a double would change it. A leaf's are its items' too: a
+ * descriptor's types are an array's items', and an array of arrays of
+ * numbers is not one a dataset serves.
+ */
 function marks(at: Node): TextNumbers {
-  if (at.members.size === 0) return at.exact ? EXACT : {};
-  return at.exact ? pastSafeIntegers(members(at)) : members(at);
+  if (at.members.size === 0)
+    return at.integers || at.doubles ? own(at, { '*': own(at, {}) }) : {};
+  return own(at, members(at));
+}
+
+/** `members`, with the kinds of number `at` reads as its text. */
+function own(at: Node, members: Record<string, TextNumbers>): TextNumbers {
+  const doubles = at.doubles ? pastDoubles(members) : members;
+  return at.integers
+    ? pastSafeIntegers(doubles as Record<string, TextNumbers>)
+    : doubles;
 }
 
 function members(at: Node): Record<string, TextNumbers> {
