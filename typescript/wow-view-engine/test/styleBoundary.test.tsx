@@ -466,7 +466,7 @@ describe('the tokens the theme declares', () => {
     return new RegExp(`[a-z]-${name}(?:/\\d+)?(?![\\w-])`).test(SOURCES);
   }
 
-  it('declares no token nothing reads — `info` is gone (Q45)', () => {
+  it('declares no token nothing reads — including `info` for FieldTone', () => {
     for (const mode of ['light', 'dark'] as const) {
       const unread = [...block(mode).keys()].filter(
         // The chart slots are read by index (`charts/palette.ts`), and held
@@ -479,9 +479,9 @@ describe('the tokens the theme declares', () => {
           !isRead(token),
       );
       expect(unread, `${mode} tokens nothing reads`).toEqual([]);
-      expect(block(mode).has('--info')).toBe(false);
+      expect(block(mode).has('--info')).toBe(true);
     }
-    expect(DECLARATIONS.some(([prop]) => prop === '--color-info')).toBe(false);
+    expect(DECLARATIONS.some(([prop]) => prop === '--color-info')).toBe(true);
   });
 
   // Where nothing sets them, the groups D43 added are the stylesheet's own

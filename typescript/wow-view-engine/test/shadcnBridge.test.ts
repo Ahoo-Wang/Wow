@@ -64,6 +64,7 @@ const NOT_BRIDGED = [
   'ring',
   'destructive',
   'destructive-foreground',
+  'info',
   'success',
   'warning',
 ];
