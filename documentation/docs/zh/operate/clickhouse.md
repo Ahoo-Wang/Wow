@@ -307,17 +307,20 @@ Sink 既不检查也不更改列的编解码器，所以早先版本建的表保
 - **旧表**继续以原名应答，停在升级那一刻，在删掉之前一直占着磁盘。`storage.table` 指向旧表的数据集、或旧表的分析目录源，在改指新名字之前读的都是这些停住的行，旧表删掉后则会失败。滚动升级期间，候选版的节点继续写旧表，升级后的节点写新表，两组表互不收对方的行。
 - **旧一代的检查点**像任何一次调高代数之后一样，被列为遗留，并在每个节点首次启动时告警：跳过它停放的条目。
 - **显式设置的代数**（`wow.clickhouse.sink.generation`，或存储的 `sink.generation`）保持不变。如果它仍是写旧表的那一代，Sink 会把那一代的检查点续写进新的空表，新表就只有升级之后的提交：把它加一。
+- **Sink 订阅的设置**随订阅名而变：`wow.subscriptions.[<context>.wow.clickhouse-sink.<aggregate>]` 变为 `wow.subscriptions.[<context>.wow.clickhouse-sink@2.<aggregate>]`。留在旧名字下的键指向节点不再运行的订阅，会让节点拒绝启动。
+- **在 `ddl: validate` 或 `none` 下，以及集群上**，Sink 什么也不建：升级前按[DDL](#the-columns-and-the-ddl)用新名字建好新表和视图，否则 Sink 拒绝写入（`none` 下由 ClickHouse 拒绝插入），并一直重试到它们存在。集群上，新表填满后连同 `Distributed` 表一起删掉旧的 `_local` 表。
 
-`auto` 或 `validate` 下的 Sink 在第一次检查之前，会对它在本聚合旧名字下找到、注释写明 Sink 格式的表和视图告警一次，并给出两条出路：`The ClickHouse tables of <context>.<aggregate> in <db> are left under the names a release candidate's Sink gave them: …`。新表重新填满后再删掉旧表。
+`auto` 或 `validate` 下的 Sink 在第一次检查之前，会对它在本聚合旧名字下找到、注释写明 Sink 格式的表和视图告警一次，并给出两条出路：`The ClickHouse tables of <context>.<aggregate> in <db> are left under the names a release candidate's Sink gave them: …`。新表重新填满后再删掉旧表。在那之前，旧表上的数据集与新名字的表一样受它所存值的保护，读到的是升级那一刻的行。
 
 要不重放而保住这些行，就给表改名。这只适用于 Sink 在单节点上建的表，不适用于集群上手写的表：那里 `Distributed` 表在引擎里写着它的本地表名，复制表保留建表时在 Keeper 中的路径，改名不会把它移到新名字下。集群请重建。
 
 1. 停掉所有节点。
 2. 删掉每个聚合的视图，它们不存行，却写着所读、所填的表名：`DROP VIEW <db>.<ctx>_<agg>_state_mv`，然后是 `<ctx>_<agg>_events_mv` 和 `<ctx>_<agg>_state_flat`。
-3. 给它的表改名：`RENAME TABLE <db>.<ctx>_<agg>_state_events TO <db>.<ctx>__<agg>__state_events, <db>.<ctx>_<agg>_state TO <db>.<ctx>__<agg>__state, <db>.<ctx>_<agg>_events TO <db>.<ctx>__<agg>__events`，不保留历史时只有 `_state`。如果升级后的节点已经建了新表，先删掉它们。
-4. 把 `wow.clickhouse.sink.generation` 设为写旧表的那一代（除非调高过，就是 1），然后启动节点。
+3. 如果升级后的节点已经建了新表和视图，先删新视图（`__state_mv`、`__events_mv`、`__state_flat`），再删新表：它们存的，日志里都有。
+4. 给它的表改名：`RENAME TABLE <db>.<ctx>_<agg>_state_events TO <db>.<ctx>__<agg>__state_events, <db>.<ctx>_<agg>_state TO <db>.<ctx>__<agg>__state, <db>.<ctx>_<agg>_events TO <db>.<ctx>__<agg>__events`，不保留历史时只有 `_state`。
+5. 把 `wow.clickhouse.sink.generation` 设为写旧表的那一代（除非调高过，就是 1），然后启动节点。
 
-Sink 随后把那一代的检查点续写进改名后的表，并在 `ddl: auto` 下在它们之上重新建视图（`validate` 下请按[DDL](#the-columns-and-the-ddl)自己建）。之前写入的每一行都能以新名字读到，下一个提交只落一次。代数就留在设定的值：以后再调高，就像任何一次调高一样重建。
+Sink 随后把那一代的检查点续写进改名后的表，并在 `ddl: auto` 下在它们之上重新建视图（`validate` 下请按[DDL](#the-columns-and-the-ddl)自己建）。之前写入的每一行都能以新名字读到，下一个提交只落一次。代数就留在设定的值。以后[重建](#rebuild-the-warehouse)时要把它调到高于每一个运行过的代数：如果本版本的节点以默认的 2 运行过，就调到 3，因为那一代的检查点还在，否则会被续写进清空的表。
 
 ### 状态 schema 变化时 {#when-the-state-schema-changes}
 
@@ -528,7 +531,7 @@ ClickHouse 无法连接或不能写入时（连接被拒绝或超时、存活副
 Sink 是一个有自己检查点的订阅，所以数仓从来不是任何东西唯一的副本：Sink 的新一代从日志开头把它重新填满。
 
 1. 删掉要重新填充的聚合类型的 Sink 表与视图（[表](#the-tables)），或者 Sink 的整个数据库。
-2. 把 `wow.clickhouse.sink.generation` 加一，默认 2。
+2. 把 `wow.clickhouse.sink.generation` 调到高于每一个运行过的代数：加一，默认 2。
 3. 滚动重启节点。
 
 Sink 随后作为新的订阅 `wow.clickhouse-sink@<n>.<aggregate>` 运行，它写的每个流一个，各自从日志开头写起；在 `ddl: auto` 下，它在第一次插入之前重新建表。代数只能调高：调低会续用那一代的检查点，已删除的不会再写。节点滚动期间新旧两代都在写，表会像吸收重放一样吸收它：它们的 `ReplacingMergeTree` 引擎以提交的 `ref@version` 为键，每个提交只留一份。不删表就调高代数，新一代会把每个提交再写一遍，表会把第二份合并掉：带 `FINAL` 的读取（扁平视图就是这样读的）立刻只数到每个提交和事件一次，不带 `FINAL` 读表则可能在 ClickHouse 合并分片之前数到两次。旧一代的检查点留着，它停放的条目也留着：每个节点首次启动时以旧名字告警它们，`GET /wow/ops/subscriptions` 把它们列为 `orphans`（[改名与回卷](./ops-console#rename-and-rewind)）。这些停放条目属于已清空的目标：在 ops 控制台里跳过它们。调低代数，较高的那一代也会这样显示为遗留，这正是代数只能调高的原因。

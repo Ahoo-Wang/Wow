@@ -214,6 +214,22 @@ class ClickHouseDatasetSourcesTest {
     }
 
     @Test
+    fun `a table under a release candidate's name should be held as the table of the name it has now`() {
+        listOf("state_flat", "state", "state_events", "events", "state_mv", "events_mv").forEach { suffix ->
+            val now = checkNotNull(sources.sourceOf(over("crm__member__$suffix")))
+            val former = checkNotNull(sources.sourceOf(over("crm_member_$suffix")))
+            former.description.assert()
+                .isEqualTo("crm_db.crm_member_$suffix, the ClickHouse Sink's table of crm.member")
+            former.columns.assert().isEqualTo(now.columns)
+            former.aggregate.assert().isEqualTo(now.aggregate)
+            former.id.assert().isEqualTo(now.id)
+            former.tenant.assert().isEqualTo(now.tenant)
+            former.declaresAccess.assert().isEqualTo(now.declaresAccess)
+        }
+        columnsOf("crm_member_state_flat").assert().isEqualTo(mapOf("phone" to PHONE))
+    }
+
+    @Test
     fun `an engine over the Sink's tables should refuse a dataset file one of them contradicts`() {
         val tenantless = QueryDataset.of(AggregateType("crm", "rows")) {
             tenantless()

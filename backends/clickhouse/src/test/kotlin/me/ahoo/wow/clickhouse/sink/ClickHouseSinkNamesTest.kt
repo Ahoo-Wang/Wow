@@ -151,13 +151,17 @@ class ClickHouseSinkNamesTest {
                 .contains("2 by default")
                 .contains("then drop them")
                 .contains(
-                    "stop every node, drop the views shop_order_state_flat, shop_order_state_mv, shop_order_events_mv"
+                    "stop every node, drop the views `default`.`shop_order_state_flat`, " +
+                        "`default`.`shop_order_state_mv`, `default`.`shop_order_events_mv`, drop the new views and " +
+                        "then the new tables if a node created them",
                 )
                 .contains(
-                    "RENAME TABLE default.shop_order_state_events TO default.shop__order__state_events, " +
-                        "default.shop_order_state TO default.shop__order__state, " +
-                        "default.shop_order_events TO default.shop__order__events,",
+                    "RENAME TABLE `default`.`shop_order_state_events` TO `default`.`shop__order__state_events`, " +
+                        "`default`.`shop_order_state` TO `default`.`shop__order__state`, " +
+                        "`default`.`shop_order_events` TO `default`.`shop__order__events`,",
                 )
+                .contains("Under ddl validate or none, the Sink creates nothing: create the new tables and views")
+                .contains("raises the generation above every one that ran, 3 if this version ran with its default")
                 .contains("set the generation to the one that wrote them (1 unless it was raised)")
         }
 
@@ -175,6 +179,22 @@ class ClickHouseSinkNamesTest {
         }
         warningsOf { sinkOf(left, Ddl.NONE).write(listOf(recordOf())) }.assert().isEmpty()
         left.inserts.assert().hasSize(1)
+    }
+
+    @Test
+    fun `tables left under the former names should be warned of under validate too, before its refusal`() = runTest {
+        val statements = RecordingStatements().apply {
+            tables["default.shop_order_state"] = emptyList()
+            comments["default.shop_order_state"] = ClickHouseSinkSchema.FORMAT_COMMENT
+        }
+        val sink = ClickHouseSinks(statements, SinkFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.VALIDATE))
+            .sinkOf("shop", "order")
+        val warnings = warningsOf {
+            runCatching { sink.write(listOf(recordOf())) }.exceptionOrNull()?.message.assert()
+                .contains("shop__order__state does not exist")
+        }
+        warnings.single().assert().contains("shop_order_state").contains("create the new tables and views first")
+        statements.inserts.assert().isEmpty()
     }
 
     @Test

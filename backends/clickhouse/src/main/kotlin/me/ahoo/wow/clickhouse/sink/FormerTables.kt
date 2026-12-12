@@ -45,16 +45,21 @@ internal object FormerTables {
         if (leftTables.isEmpty()) {
             return "$names: drop them."
         }
-        val drops = leftViews.joinToString(", ") { it.key }
-        val renames = leftTables.joinToString(", ") { (former, name) -> "$database.$former TO $database.$name" }
-        return "$names, which datasets and analytics sources naming them read, frozen, until they are pointed at the " +
-            "new names. Either leave them until the new tables are filled again from the beginning of the log, which " +
-            "a Sink generation above the one that wrote them does ($GENERATION_KEYS, " +
+        val drops = leftViews.joinToString(", ") { schema.qualified(it.key) }
+        val renames = leftTables.joinToString(", ") { (former, name) ->
+            "${schema.qualified(former)} TO ${schema.qualified(name)}"
+        }
+        return "$names. Datasets and analytics sources naming them read their rows, frozen, until they are pointed " +
+            "at the new names. Under ddl validate or none, the Sink creates nothing: create the new tables and views " +
+            "first. Either leave the old ones until the new tables are filled again from the beginning of the log, " +
+            "which a Sink generation above the one that wrote them does ($GENERATION_KEYS, " +
             "${ClickHouseSinkProvider.DEFAULT_GENERATION} by default: if it is set to theirs, raise it by one), then " +
             "drop them; or, for tables a Sink created on one node, not a cluster's, stop every node, " +
             (if (drops.isEmpty()) "" else "drop the views $drops, ") +
-            "drop the new tables if a node created them, RENAME TABLE $renames, set the generation to the one that wrote them (1 unless it was raised) and " +
-            "start: the Sink creates the views again and resumes into the renamed tables."
+            "drop the new views and then the new tables if a node created them, RENAME TABLE $renames, set the " +
+            "generation to the one that wrote them (1 unless it was raised) and start: the Sink creates the views " +
+            "again and resumes into the renamed tables. A later rebuild then raises the generation above every one " +
+            "that ran, ${ClickHouseSinkProvider.DEFAULT_GENERATION + 1} if this version ran with its default."
     }
 
     private const val GENERATION_KEYS = "wow.clickhouse.sink.generation, or its store's sink.generation"

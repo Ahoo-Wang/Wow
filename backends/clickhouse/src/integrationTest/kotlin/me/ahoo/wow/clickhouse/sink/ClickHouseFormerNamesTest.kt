@@ -44,31 +44,51 @@ class ClickHouseFormerNamesTest {
     @Test
     fun `tables renamed by hand, their views dropped, should be read under the new names and written once more`() =
         runTest {
-            val schema = sinks().schemaOf(ORDER)
-            val former = ClickHouseSinkSchema.formerNamesOf(ORDER).entries.associate { (old, new) -> new to old }
-            formerTables(schema, former)
-            ClientStatements(client).insert(schema.qualified(former.getValue(schema.stateEvents)), "rc") { output ->
-                ClickHouseRows.writeBody(listOf(recordOf(version = 1)), output, history = true)
-            }
-            count(former.getValue(schema.state)).assert().isEqualTo(1)
-
-            // The page's steps, every node stopped.
-            listOf(schema.stateView, schema.eventsView, schema.stateFlat)
-                .forEach { execute("DROP VIEW $database.`${former.getValue(it)}`") }
-            val renames = listOf(schema.stateEvents, schema.state, schema.events)
-                .joinToString(", ") { "$database.`${former.getValue(it)}` TO $database.`$it`" }
-            execute("RENAME TABLE $renames")
-
-            sinks().sinkOf("shop", "order").write(listOf(recordOf(version = 2)))
-
-            versions(schema.stateEvents, final = true).assert().containsExactly(1, 2)
-            versions(schema.stateEvents, final = false).assert().containsExactly(1, 2)
-            versions(schema.state, final = true).assert().containsExactly(2)
-            versions(schema.stateFlat, final = false).assert().containsExactly(2)
-            count(schema.events).assert().isEqualTo(count(schema.stateEvents) * EVENTS_PER_COMMIT)
-            former.values.forEach { exists(it).assert().describedAs(it).isFalse() }
-            sinks(Ddl.VALIDATE).sinkOf("shop", "order").prepare()
+            renamedAfter(upgradedNodeRan = false)
         }
+
+    @Test
+    fun `tables renamed by hand after an upgraded node made the new ones should be read and written once more`() =
+        runTest {
+            renamedAfter(upgradedNodeRan = true)
+        }
+
+    /**
+     * A release candidate's tables holding commit 1; when [upgradedNodeRan], a node of this version that wrote commit 1
+     * again into the new tables it made; then the page's steps, and the next commit written by this version.
+     */
+    private suspend fun renamedAfter(upgradedNodeRan: Boolean) {
+        val schema = sinks().schemaOf(ORDER)
+        val former = ClickHouseSinkSchema.formerNamesOf(ORDER).entries.associate { (old, new) -> new to old }
+        formerTables(schema, former)
+        ClientStatements(client).insert(schema.qualified(former.getValue(schema.stateEvents)), "rc") { output ->
+            ClickHouseRows.writeBody(listOf(recordOf(version = 1)), output, history = true)
+        }
+        count(former.getValue(schema.state)).assert().isEqualTo(1)
+        if (upgradedNodeRan) {
+            sinks().sinkOf("shop", "order").write(listOf(recordOf(version = 1)))
+            count(schema.stateEvents).assert().isEqualTo(1)
+        }
+
+        // The page's steps, every node stopped: the old views, then the new views and tables a node made.
+        val views = listOf(schema.stateView, schema.eventsView, schema.stateFlat)
+        views.forEach { execute("DROP VIEW $database.`${former.getValue(it)}`") }
+        val tables = listOf(schema.stateEvents, schema.state, schema.events)
+        if (upgradedNodeRan) {
+            (views + tables).forEach { execute("DROP TABLE $database.`$it`") }
+        }
+        execute("RENAME TABLE " + tables.joinToString(", ") { "$database.`${former.getValue(it)}` TO $database.`$it`" })
+
+        sinks().sinkOf("shop", "order").write(listOf(recordOf(version = 2)))
+
+        versions(schema.stateEvents, final = true).assert().containsExactly(1, 2)
+        versions(schema.stateEvents, final = false).assert().containsExactly(1, 2)
+        versions(schema.state, final = true).assert().containsExactly(2)
+        versions(schema.stateFlat, final = false).assert().containsExactly(2)
+        count(schema.events).assert().isEqualTo(count(schema.stateEvents) * EVENTS_PER_COMMIT)
+        former.values.forEach { exists(it).assert().describedAs(it).isFalse() }
+        sinks(Ddl.VALIDATE).sinkOf("shop", "order").prepare()
+    }
 
     /** The tables and views a release candidate's Sink made for the order: this version's, under its names. */
     private fun formerTables(schema: ClickHouseSinkSchema, former: Map<String, String>) {
