@@ -33,6 +33,7 @@ import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.LessThanFilter
+import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.backend.aggregate
@@ -135,7 +136,14 @@ internal class PostgresDifferentialAggregationTest : PostgresDifferentialFixture
                     ),
                     AggregationMetric.Any(NAME, "anyName"),
                     AggregationMetric.First(NAME, "firstName", orderBy = CREATED),
-                    AggregationMetric.Last(AMOUNT, "lastAmount", orderBy = QueryField("version")),
+                    // Of the records holding a number: PostgreSQL reads the cancelled one's "n/a" as missing, the
+                    // reference as itself (the TCK's OTHER_KIND_MISSING row holds both answers).
+                    AggregationMetric.Last(
+                        AMOUNT,
+                        "lastAmount",
+                        orderBy = QueryField("version"),
+                        filter = NotEqualFilter(STATUS, "CANCELLED"),
+                    ),
                 ),
             ),
             "metric filters" to AggregationQuery(

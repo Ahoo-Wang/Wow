@@ -15,6 +15,7 @@ package me.ahoo.wow.query.tck
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AggregateIdsFilter
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationGroup
@@ -219,6 +220,156 @@ abstract class SnapshotValueComparisonCases internal constructor() : SnapshotDat
         }
     }
 
+    /**
+     * One record a value of `state.probeText` ([values], ids and JSON values, `null` for none), on consecutive days,
+     * each named by its id.
+     */
+    private suspend fun probes(values: List<Pair<String, String?>>): Fixture = given(
+        values.mapIndexed { index, (id, value) ->
+            val text = value?.let { ""","probeText":$it""" }.orEmpty()
+            snapshot(id, """{"name":"$id","createdAt":${T0 + index * DAY}$text}""")
+        },
+    )
+
+    /** The ids of [values]' records sorted by `state.probeText` in [direction], ties by id. */
+    private fun Fixture.listed(
+        values: List<Pair<String, String?>>,
+        direction: Sort.Direction,
+    ): List<String> = blocking {
+        val ids = AggregateIdsFilter(values.map { it.first })
+        ids(ids, listOf(Sort(PROBE_TEXT, direction), Sort(QueryField("aggregateId"), Sort.Direction.ASC)))
+    }
+
+    /**
+     * The groups of [values]' records, one a record, ordered by an ANY, FIRST or LAST of `state.probeText` come in the
+     * order the list gives them: grouped by name (the store's own top N where it takes one) and by a dense day
+     * histogram (the core's), ascending and descending, all of them and the top 3.
+     */
+    private fun Fixture.assertGroupsFollowList(values: List<Pair<String, String?>>) {
+        val createdAt = QueryField("state.createdAt")
+        val edges = schema.storage.aggregation.firstLast != SupportMode.NONE
+        val metrics = listOfNotNull(
+            AggregationMetric.Any(PROBE_TEXT, "value"),
+            AggregationMetric.First(PROBE_TEXT, "value", createdAt).takeIf { edges },
+            AggregationMetric.Last(PROBE_TEXT, "value", createdAt).takeIf { edges },
+        )
+        val groups = listOfNotNull(
+            AggregationGroup.Terms(QueryField("state.name"), "group"),
+            AggregationGroup.DateHistogram(createdAt, "group", AggregationDateUnit.DAY, dense = true)
+                .takeIf { schema.field(createdAt)?.binding(QueryCapability.AGGREGATE_TEMPORAL) != null },
+        )
+        val ids = AggregateIdsFilter(values.map { it.first })
+        Sort.Direction.entries.forEach { direction ->
+            val listed = listed(values, direction)
+            groups.forEach { group ->
+                metrics.forEach { metric ->
+                    listOf(values.size, 3).forEach { limit ->
+                        val query = AggregationQuery(
+                            filter = ids,
+                            groupBy = listOf(group),
+                            metrics = listOf(metric),
+                            sort = listOf(
+                                Sort(QueryField("value"), direction),
+                                Sort(QueryField("group"), Sort.Direction.ASC),
+                            ),
+                            limit = limit,
+                        )
+                        val keys = blocking { aggregate(query) }.map { row ->
+                            val key = row.path("group")
+                            if (key.isString) key.stringValue() else values[((key.longValue() - T0) / DAY).toInt()].first
+                        }
+                        val label = "${metric.javaClass.simpleName} by ${group.javaClass.simpleName} $direction"
+                        keys.assert().describedAs("$label, top $limit").isEqualTo(listed.take(limit))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `groups ordered by a metric of text come in the order a list gives the text, by code point`(): Unit = blocking {
+        // Values a linguistic collation orders otherwise (case, an accent, a fullwidth letter, a character beyond the
+        // BMP), digit strings, a missing value and a null (#9024).
+        val values = listOf(
+            "t1" to "\"B\"",
+            "t2" to "\"a\"",
+            "t3" to "\"b\"",
+            "t4" to "\"\u00E9\"",
+            "t5" to "\"f\"",
+            "t6" to "\"10\"",
+            "t7" to "\"9\"",
+            "t8" to "\"$FULLWIDTH_A\"",
+            "t9" to "\"$EMOJI\"",
+            "ta" to null,
+            "tb" to "null",
+        )
+        val fixture = probes(values)
+        // A missing value and a null first (by id), then by code point: "10" < "9" < "B" < "a" < "b" < "f" < "\u00E9"
+        // < "\uFF21" < U+1F600.
+        val codePoint = listOf("ta", "tb", "t6", "t7", "t1", "t2", "t3", "t5", "t4", "t8", "t9")
+        fixture.listed(values, Sort.Direction.ASC).assert().containsExactlyElementsOf(codePoint)
+        fixture.listed(values, Sort.Direction.DESC).assert()
+            .containsExactlyElementsOf(codePoint.drop(2).reversed() + codePoint.take(2))
+        fixture.assertGroupsFollowList(values)
+    }
+
+    @Test
+    fun `groups ordered by a metric of a value of another kind come in the order a list gives it`(): Unit = blocking {
+        // A text field holding strings, a number, a boolean, a missing value and a null: each backend's list
+        // places the number and the boolean as it reads them, and its groups follow.
+        val values = listOf(
+            "w1" to "\"b\"",
+            "w2" to "42",
+            "w3" to "true",
+            "w4" to null,
+            "w5" to "\"A\"",
+            "w6" to "null",
+        )
+        probes(values).assertGroupsFollowList(values)
+    }
+
+    @Test
+    fun `ANY, FIRST and LAST of a field holding a value of another kind read it as the backend's list does`(): Unit =
+        blocking {
+            // A text field: g1 holds a number, a string and a boolean on three days; g2 a number alone.
+            val fixture = given(
+                listOf("r1" to "g1" to "42", "r2" to "g1" to "\"b\"", "r3" to "g1" to "true", "r4" to "g2" to "42")
+                    .mapIndexed { index, (record, value) ->
+                        val (id, group) = record
+                        snapshot(id, """{"name":"$group","createdAt":${T0 + index * DAY},"probeText":$value}""")
+                    },
+            )
+            val createdAt = QueryField("state.createdAt")
+            val edges = fixture.schema.storage.aggregation.firstLast != SupportMode.NONE
+            val metrics = listOfNotNull(
+                AggregationMetric.Any(PROBE_TEXT, "any"),
+                AggregationMetric.First(PROBE_TEXT, "first", createdAt).takeIf { edges },
+                AggregationMetric.Last(PROBE_TEXT, "last", createdAt).takeIf { edges },
+            )
+            val rows = fixture.aggregate(
+                AggregationQuery(
+                    filter = AggregateIdsFilter(listOf("r1", "r2", "r3", "r4")),
+                    groupBy = listOf(AggregationGroup.Terms(QueryField("state.name"), "group")),
+                    metrics = metrics,
+                ),
+            ).associateBy { it.path("group").stringValue() }
+            val wanted = if (OTHER_KIND_MISSING in semanticDivergences) {
+                // A value of another kind is missing, as the list and the filters read it: each metric is the any,
+                // first or last among the values of the field's own type, the string in g1, and none in g2.
+                mapOf("any" to ("b" to null), "first" to ("b" to null), "last" to ("b" to null))
+            } else {
+                // The value itself, as the list orders it by kind (or the store's text of it, on a keyword store).
+                mapOf("any" to ("42" to "42"), "first" to ("42" to "42"), "last" to ("true" to "42"))
+            }
+            metrics.forEach { metric ->
+                val (g1, g2) = wanted.getValue(metric.alias)
+                listOf("g1" to g1, "g2" to g2).forEach { (group, value) ->
+                    rows.getValue(group).get(metric.alias)?.takeUnless { it.isNull }?.asString()
+                        .assert().describedAs("${metric.alias} of $group").isEqualTo(value)
+                }
+            }
+        }
+
     // A number in mixed JSON widths.
 
     private suspend fun widths(): Fixture = given(
@@ -390,6 +541,13 @@ abstract class SnapshotValueComparisonCases internal constructor() : SnapshotDat
          */
         const val DATE_MILLISECOND = "date.millisecond"
 
+        /**
+         * The case id of a field holding a value of another kind than its declared type, such as a number in a text
+         * field, for [semanticDivergences]: a backend whose list, filters and groups read it as missing lists it, and
+         * its ANY, FIRST and LAST skip it too; the others answer the value itself.
+         */
+        const val OTHER_KIND_MISSING = "value.other-kind-missing"
+
         private const val INSTANT = "2026-01-01T00:00:00Z"
         private const val LATER = "2026-01-01T00:00:00.001Z"
         private const val FIRST = "2026-01-01T00:00:00.000200Z"
@@ -400,6 +558,7 @@ abstract class SnapshotValueComparisonCases internal constructor() : SnapshotDat
         private val PLACED_AT = QueryField("state.placedAt")
         private val STATUS = QueryField("state.status")
         private val CREATED_AT = QueryField("state.createdAt")
+        private val PROBE_TEXT = QueryField("state.probeText")
         private val COUNT = AggregationMetric.Count("n")
 
         private const val FULLWIDTH_A = "\uFF21"

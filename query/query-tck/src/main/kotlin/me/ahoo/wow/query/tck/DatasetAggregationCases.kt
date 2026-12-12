@@ -96,6 +96,105 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
     }
 
     @Test
+    fun `groups ordered by a metric of text come in the order a list gives the text, by code point`() = blocking {
+        // One row a value, a day apart: values a linguistic collation orders otherwise (case, an accent, a fullwidth
+        // letter, a character beyond the BMP), digit strings, and a null (#9024).
+        val labels = listOf(
+            "t1" to "B",
+            "t2" to "a",
+            "t3" to "b",
+            "t4" to "\u00E9",
+            "t5" to "f",
+            "t6" to "10",
+            "t7" to "9",
+            "t8" to "\uFF21",
+            "t9" to "\uD83D\uDE00",
+            "ta" to null,
+        )
+        val texts = labelled(labels)
+        // A null first, then by code point: "10" < "9" < "B" < "a" < "b" < "f" < "\u00E9" < "\uFF21" < U+1F600.
+        val codePoint = listOf("ta", "t6", "t7", "t1", "t2", "t3", "t5", "t4", "t8", "t9")
+        texts.labelled(Sort.Direction.ASC).assert().containsExactlyElementsOf(codePoint)
+        texts.labelled(Sort.Direction.DESC).assert()
+            .containsExactlyElementsOf(codePoint.drop(1).reversed() + codePoint.take(1))
+        Sort.Direction.entries.forEach { direction ->
+            val listed = texts.labelled(direction)
+            listOf(
+                AggregationGroup.Terms(QueryField(ID), "group"),
+                AggregationGroup.DateHistogram(
+                    CREATED_AT,
+                    "group",
+                    AggregationDateUnit.DAY,
+                    timeZone = "UTC",
+                    dense = true,
+                ),
+            ).forEach { group ->
+                listOf(
+                    AggregationMetric.Any(LABEL, "value"),
+                    AggregationMetric.First(LABEL, "value", orderBy = CREATED_AT),
+                    AggregationMetric.Last(LABEL, "value", orderBy = CREATED_AT),
+                ).forEach { metric ->
+                    listOf(labels.size, 3).forEach { limit ->
+                        val label = "${metric.javaClass.simpleName} by ${group.javaClass.simpleName} $direction"
+                        texts.groupsBy(group, metric, direction, limit, labels.map { it.first }).assert()
+                            .describedAs("$label, top $limit")
+                            .isEqualTo(listed.take(limit))
+                    }
+                }
+            }
+        }
+    }
+
+    /** A table of a row a label of [labels] (ids and labels, `null` for none), a day apart from [LABELLED_FROM]. */
+    private suspend fun labelled(labels: List<Pair<String, String?>>): Target = target(
+        DatasetTable(
+            name = "texts",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                DatasetColumn(LABEL.path, DatasetColumn.Type.STRING, nullable = true),
+                DatasetColumn(CREATED_AT.path, DatasetColumn.Type.DATE),
+            ),
+            rows = labels.mapIndexed { index, (id, label) ->
+                mapOf(
+                    ID to id,
+                    TENANT_COLUMN.path to "t1",
+                    LABEL.path to label,
+                    CREATED_AT.path to LABELLED_FROM.plusMillis(index * DAY_MILLIS),
+                )
+            },
+        ),
+    )
+
+    /** The ids of the rows sorted by `label` in [direction], ties by id. */
+    private suspend fun Target.labelled(direction: Sort.Direction): List<String> =
+        list(ListQuery(MatchAllFilter, sort = listOf(Sort(LABEL, direction), Sort(QueryField(ID), Sort.Direction.ASC))))
+            .map { it.path(ID).stringValue() }
+
+    /**
+     * The ids of the groups of one row each by [group] (an id, or a day from [LABELLED_FROM] that indexes [ids]),
+     * sorted by [metric] in [direction], ties by the group, the first [limit].
+     */
+    private suspend fun Target.groupsBy(
+        group: AggregationGroup,
+        metric: AggregationMetric,
+        direction: Sort.Direction,
+        limit: Int,
+        ids: List<String>,
+    ): List<String> = aggregate(
+        AggregationQuery(
+            filter = MatchAllFilter,
+            groupBy = listOf(group),
+            metrics = listOf(metric),
+            sort = listOf(Sort(QueryField("value"), direction), Sort(QueryField("group"), Sort.Direction.ASC)),
+            limit = limit,
+        ),
+    ).map { row ->
+        val key = row.path("group")
+        if (key.isString) key.stringValue() else ids[((key.longValue() - LABELLED_FROM.toEpochMilli()) / DAY_MILLIS).toInt()]
+    }
+
+    @Test
     fun `first and last pick among the records that hold a value`() = blocking {
         val rows = orders.aggregate(
             AggregationQuery(
@@ -462,6 +561,10 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
         )
 
     private companion object {
+        val LABEL = QueryField("label")
+        val LABELLED_FROM: Instant = Instant.parse("2025-01-01T00:00:00Z")
+        const val DAY_MILLIS = 86_400_000L
+
         /**
          * Two orders of [DatasetQueryBackendSpec.ORDERS], their amounts 0.1 and 0.2; made on first use, as
          * [DatasetQueryBackendSpec] is initialized after this class it extends.

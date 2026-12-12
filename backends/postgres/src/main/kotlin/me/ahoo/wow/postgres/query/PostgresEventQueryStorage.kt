@@ -129,6 +129,16 @@ internal object PostgresEventQueryExpressions : PostgresQueryExpressions(
         EventStreamFields.COMMAND_TYPE,
         EventStreamFields.EVENTS,
     ),
+    // The log declares these text columns without `COLLATE "C"` (`PostgresEventLogTables`), and no planned index leads
+    // with one: the access attributes' indexes read `access`.
+    collatedFields = setOf(
+        EventStreamFields.COMMAND_ID,
+        EventStreamFields.COMMAND_TYPE,
+        EventStreamFields.OWNER_ID,
+        EventStreamFields.SPACE_ID,
+        PostgresEventQueryLayout.OPERATOR_ID,
+        PostgresEventQueryLayout.OPERATOR_TENANT_ID,
+    ),
 )
 
 /** How a log table is read as the `events` model's records. */
