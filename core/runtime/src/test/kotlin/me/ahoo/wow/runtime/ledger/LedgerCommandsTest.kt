@@ -75,9 +75,10 @@ class LedgerCommandsTest {
         override suspend fun resolve(
             subscription: SubscriptionId,
             ref: AggregateRef,
-            partition: Int
+            partition: Int,
+            parking: Long?,
         ): ParkedAggregate? =
-            inner.resolve(subscription, ref, partition).also { if (scanOnResolve.get()) publisher.scan() }
+            inner.resolve(subscription, ref, partition, parking).also { if (scanOnResolve.get()) publisher.scan() }
     }
 
     private val failing = AtomicBoolean(true)

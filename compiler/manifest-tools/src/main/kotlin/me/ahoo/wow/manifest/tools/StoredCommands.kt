@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.Manifest
 import java.io.File
 
@@ -22,9 +23,10 @@ import java.io.File
  * last had, the `$defs` those schemas reach snapshotted in [defs], as an event's [EventTombstone] keeps them (#8486). A
  * timer reads the body it stored when it fires, with no revision and no `@Upgrade` (`ClusterCodec.storedCommand`), so a
  * field removed in one release and added back at another shape in a later one leaves every timer stored before the
- * removal holding a value of the former shape (#8837). Nothing clears an entry while its command exists: a field leaves
- * [fields] only once it is back at a shape its earlier value reads as, and an entry with no field left still says that
- * timers stored the command's body.
+ * removal holding a value of the former shape (#8837). A command that leaves `schedules` gets an entry, with no field
+ * if it lost none, since the timers stored while it was scheduled still fire (#8943). Nothing clears an entry while its
+ * command exists: a field leaves [fields] only once it is back at a shape its earlier value reads as, and an entry with
+ * no field left still says that timers stored the command's body, which keeps #8482's checks on it (`Changes.isStored`).
  */
 internal data class StoredCommand(
     val fields: Map<String, Any?> = emptyMap(),
@@ -57,10 +59,11 @@ internal object StoredCommands {
      * of [existing] is (by its name, or a former one its `@Alias` keeps) and that either has an entry there or is one
      * [existing]'s aggregates or subscriptions schedule ([ScheduledCommands], [peers] resolving a reference to another
      * context): the entry's fields less those back at a shape their earlier value reads as, plus each field the body
-     * removed, under the command's current name. A command scheduled with no field removed gets none. A command of
-     * [current] no longer scheduled keeps its entry, since the timers its earlier releases stored still fire. One
-     * removed loses it: while [existing] schedules it, its removal is refused (`removedCommand`, #8482) unless the
-     * history is given up; one no longer scheduled, and a command unscheduled before it lost a field, are #8943's.
+     * removed, under the command's current name. A command still scheduled with no field removed gets none: its
+     * `schedules` says what an entry would. One that [current] no longer schedules gets an entry, with no field if it
+     * lost none (#8943), and keeps it, scheduled again or not, since the timers its earlier releases stored still fire.
+     * One removed loses it, which only a history given up records: its removal is refused otherwise
+     * (`removedCommand`, `Changes.isStored`).
      */
     fun next(
         existing: Baseline?,
@@ -69,7 +72,8 @@ internal object StoredCommands {
         generatorRevision: Int = SchemaIntrospector.REVISION,
     ): Map<String, StoredCommand> {
         if (existing == null || existing.generatorRevision != generatorRevision) return emptyMap()
-        val scheduled = ScheduledCommands(existing.manifest, peers)
+        val wasScheduled = ScheduledCommands(existing.manifest, peers)
+        val isScheduled = ScheduledCommands(current, peers)
         val result = sortedMapOf<String, StoredCommand>()
         current.contexts.forEach { currentContext ->
             val oldContext = existing.manifest.contexts.firstOrNull { it.name == currentContext.name }
@@ -83,22 +87,47 @@ internal object StoredCommands {
                             currentCommand.aliases.any { sameStoredName(scope, old.name, it) }
                         }
                         ?: return@forEach
-                    val prior = existing.storedCommands["$scope.${oldCommand.name}"]
-                    if (prior == null && !scheduled.isScheduled(scope, oldCommand)) return@forEach
-                    val (fields, defs) = EventTombstones.nextRemoved(
-                        oldCommand.schema,
-                        currentCommand.schema,
-                        existing.manifest.defs,
-                        current.defs,
-                        prior?.fields.orEmpty(),
-                        prior?.defs.orEmpty(),
-                    )
-                    if (prior != null || fields.isNotEmpty()) {
-                        result["$scope.${currentCommand.name}"] = StoredCommand(fields, defs)
-                    }
+                    nextOf(
+                        existing,
+                        current,
+                        scope,
+                        oldCommand,
+                        currentCommand,
+                        wasScheduled.isScheduled(scope, oldCommand),
+                        isScheduled.isScheduled(scope, currentCommand),
+                    )?.let { result["$scope.${currentCommand.name}"] = it }
                 }
             }
         }
         return result
+    }
+
+    /**
+     * The entry of [currentCommand], which was [oldCommand] in [existing]: none for a command with no entry there that
+     * [existing] did not schedule ([wasScheduled]), or that lost no field and is still scheduled ([isScheduled]).
+     */
+    @Suppress("LongParameterList") // The two sides of one command, and whether each is scheduled.
+    private fun nextOf(
+        existing: Baseline,
+        current: Manifest,
+        scope: String,
+        oldCommand: CommandManifest,
+        currentCommand: CommandManifest,
+        wasScheduled: Boolean,
+        isScheduled: Boolean,
+    ): StoredCommand? {
+        val prior = existing.storedCommands["$scope.${oldCommand.name}"]
+        if (prior == null && !wasScheduled) return null
+        val (fields, defs) = EventTombstones.nextRemoved(
+            oldCommand.schema,
+            currentCommand.schema,
+            existing.manifest.defs,
+            current.defs,
+            prior?.fields.orEmpty(),
+            prior?.defs.orEmpty(),
+        )
+        // A command that leaves `schedules` keeps an entry for the timers stored while it was scheduled (#8943).
+        val left = wasScheduled && !isScheduled
+        return StoredCommand(fields, defs).takeIf { prior != null || fields.isNotEmpty() || left }
     }
 }

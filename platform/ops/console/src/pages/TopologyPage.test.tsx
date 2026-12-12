@@ -513,4 +513,147 @@ describe("TopologyPage", () => {
     );
     expect(screen.queryByText("Local preview")).not.toBeInTheDocument();
   });
+
+  it("uses compact searchable context switcher, L1 card preview truncation, Fit, and drag-to-pan for large topologies", async () => {
+    const manyRecords: TopologyRecord[] = Array.from({ length: 8 }, (_, idx) => ({
+      service: `svc-${idx}`,
+      version: "1.0.0",
+      syncedAt: "100",
+      name: `ctx-${idx}`,
+      description: null,
+      published: [],
+      aggregates: Array.from({ length: idx === 0 ? 7 : 1 }, (_, aIdx) => ({
+        name: `agg_${aIdx}`,
+        description: null,
+        commands: [],
+        events: [{ name: `Evt_${aIdx}`, revision: 1, description: null }],
+        queries: [],
+        schedules: [],
+        ownership: "owner",
+      })),
+      subscriptions: Array.from({ length: idx === 0 ? 9 : 2 }, (_, pIdx) => ({
+        name: `Proc${pIdx}.onEvt`,
+        kind: "saga" as const,
+        processor: `Proc${pIdx}`,
+        fn: "onEvt",
+        source: { context: `ctx-${idx}`, aggregates: ["agg_0"], events: ["Evt_0"] },
+        derives: [`ctx-${(idx + 1) % 8}.agg_0.Run`, `ctx-${(idx + 2) % 8}.agg_0.Run`],
+        calls: [],
+        schedules: [],
+        rejected: null,
+        committed: null,
+        job: null,
+      })),
+    }));
+
+    renderTopology(manyRecords);
+    const l1 = await screen.findByTestId("topology-l1-canvas");
+    // Inspector caps L1 cross-context links list at 30 with a "Show all (N)" toggle.
+    const showAllBtn = screen.getByRole("button", { name: /^Show all \(/ });
+    await userEvent.click(showAllBtn);
+    await userEvent.click(screen.getByRole("button", { name: "Show less" }));
+
+    // Dense L1 (>6 contexts) uses compact preview caps and expands all aggregates/processors on clicking "+N more".
+    const moreAggsBtn = screen.getByRole("button", { name: "+5 more" });
+    await userEvent.click(moreAggsBtn);
+    expect(screen.getByText("agg_6")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /Show less/ }));
+    expect(screen.queryByText("agg_6")).not.toBeInTheDocument();
+
+    const moreProcsBtn = screen.getByRole("button", { name: "+6 more" });
+    await userEvent.click(moreProcsBtn);
+    expect(screen.getByText("Proc8")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /Show less/ }));
+    expect(screen.queryByText("Proc8")).not.toBeInTheDocument();
+
+    // Dense mode (>14 edges) hides edge pills at rest and reveals them on hover.
+    const baseEdge = l1.querySelector("svg g.cursor-pointer")!;
+    await userEvent.hover(baseEdge);
+    await userEvent.unhover(baseEdge);
+
+    // Fit button and drag-to-pan on canvas background.
+    await userEvent.click(screen.getByRole("button", { name: /Fit/ }));
+    const scroller = l1.closest("section")!;
+    scroller.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
+    window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 60, clientY: 60 }));
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    scroller.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    // Switch to L2 -> ctx-0 (7 aggregates, 9 processors) starts compactly collapsed and supports Expand all / Collapse all.
+    await userEvent.click(screen.getByRole("button", { name: "L2 · Context Inside" }));
+    const l2Canvas = await screen.findByTestId("topology-l2-canvas");
+    const collapseAllButtons = screen.getAllByRole("button", { name: "Collapse all" });
+    await userEvent.click(collapseAllButtons[0]);
+    const expandAllButtons = screen.getAllByRole("button", { name: "Expand all" });
+    await userEvent.click(expandAllButtons[0]);
+    const proc0Toggle = l2Canvas.querySelector<HTMLButtonElement>('[data-l2-node="proc:Proc0"] button')!;
+    await userEvent.click(proc0Toggle);
+    await userEvent.click(proc0Toggle);
+    // Overflow context switcher shows inline pills + "+N" overflow dropdown; selecting ctx-5 moves it inline as active.
+    const switcher = screen.getByRole("button", { name: "Switch context" });
+    await userEvent.click(switcher);
+    const filterInput = screen.getByLabelText("Filter contexts...");
+    await userEvent.type(filterInput, "ctx-5");
+    await userEvent.click(screen.getByRole("button", { name: /ctx-5/ }));
+    expect(screen.getByRole("button", { name: "ctx-5" })).toBeVisible();
+
+    // Re-open switcher, test no-matches and Escape dismiss.
+    await userEvent.click(screen.getByRole("button", { name: "Switch context" }));
+    await userEvent.type(screen.getByLabelText("Filter contexts..."), "does-not-exist");
+    expect(screen.getByText("No matches")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByLabelText("Filter contexts...")).not.toBeInTheDocument();
+
+    // Ctrl+wheel zooms in and out, normal wheel without Ctrl does not change zoom.
+    const l2Scroller = screen.getByTestId("topology-l2-canvas").closest("section")!;
+    await userEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("100%")).toBeVisible();
+    l2Scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 }));
+    expect(screen.getByText("100%")).toBeVisible();
+    l2Scroller.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -100 }),
+    );
+    expect(await screen.findByText("110%")).toBeVisible();
+    l2Scroller.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, cancelable: true, metaKey: true, deltaY: 100 }),
+    );
+    expect(await screen.findByText("100%")).toBeVisible();
+
+    // Fullscreen toggle: Search, Layers, and Import Manifest stay interactive in fullscreen,
+    // Escape closes an open dropdown before exiting fullscreen, and Exit fullscreen restores layout.
+    await userEvent.click(screen.getByRole("button", { name: "Fullscreen" }));
+    expect(screen.getByRole("button", { name: "Exit fullscreen" })).toBeVisible();
+
+    const fsSearch = screen.getByLabelText(
+      "Search contexts, aggregates, commands, events, sagas...",
+    );
+    await userEvent.click(fsSearch);
+    await userEvent.type(fsSearch, "ctx-5");
+    expect(await screen.findByText(/context · /)).toBeVisible();
+    // First Escape closes the search dropdown while remaining in fullscreen.
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Exit fullscreen" })).toBeVisible();
+
+    // Layers filter toggle works in fullscreen without exiting.
+    await userEvent.click(screen.getByRole("button", { name: "Layers" }));
+    expect(screen.getByLabelText("SAGA")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Layers" }));
+    expect(screen.getByRole("button", { name: "Exit fullscreen" })).toBeVisible();
+
+    // Import Manifest button triggers the hidden file input without exiting fullscreen.
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    const clickSpy = vi.spyOn(fileInput!, "click").mockImplementation(() => {});
+    await userEvent.click(screen.getByRole("button", { name: "Import Manifest" }));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Exit fullscreen" })).toBeVisible();
+    clickSpy.mockRestore();
+
+    // Second Escape (with no dropdown open) exits fullscreen.
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Fullscreen" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Fullscreen" }));
+    await userEvent.click(screen.getByRole("button", { name: "Exit fullscreen" }));
+    expect(screen.getByRole("button", { name: "Fullscreen" })).toBeVisible();
+  });
 });

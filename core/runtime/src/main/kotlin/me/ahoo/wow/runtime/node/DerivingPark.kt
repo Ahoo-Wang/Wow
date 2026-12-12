@@ -24,8 +24,10 @@ import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.notifyQuietly
+import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -39,6 +41,15 @@ import java.time.Clock
  * same command so the target decides it anew once its prerequisite has committed. Because the deriving subscription's
  * retry resolves its ledger entry once sending to the target's topic succeeds, another rejection of the same execution
  * re-parks it with its accumulated retry count so exponential backoff and [ParkedRetrySpec.maxRetries] still hold.
+ *
+ * A rejection that finds the aggregate already parked, at its execution's version or an earlier one, parks it anew in
+ * that entry's place, at a failure time later than the one it holds ([FailureLedger.repark] naming that parking): its
+ * retry state kept, an operator's request made for the earlier parking cleared. A retry of the aggregate running on
+ * another node, whose resolve or repark names the parking it ran from by its failure time, then leaves it parked
+ * (#8834); on this node the park waits for that retry to end first. A copy of a rejection it answered, read again at
+ * the same position of the receipts topic, changes nothing; the positions it answered are remembered here, the last
+ * [REMEMBERED] of them, so a copy read after a restart, or after its position was forgotten, parks the aggregate anew
+ * as a new rejection would. An entry that can only be skipped is left as it is: no retry of it runs.
  *
  * Returns false when the deriving subscription cannot be parked here (its handler is gone, its filter no longer covers
  * the source aggregate, or its source is not one of [context]'s logs), leaving the receipt to park under
@@ -55,13 +66,24 @@ internal class DerivingPark(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Int>?): Boolean = size > REMEMBERED
     }
 
+    /** The receipts' positions answered, per execution: a rejection read again at one of them is a copy. */
+    private val answered = object : LinkedHashMap<Pair<Key, LogPosition>, Unit>(REMEMBERED, LOAD_FACTOR, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Key, LogPosition>, Unit>?): Boolean =
+            size > REMEMBERED
+    }
+
     private data class Key(val subscription: SubscriptionId, val ref: AggregateRef, val version: Int)
 
     /**
-     * Parks [rejected]'s source aggregate under its deriving saga subscription for [failure]; returns true when parked
-     * (or already parked at an equal or earlier version), false when no live log saga subscription of [context] takes it.
+     * Parks [rejected]'s source aggregate under its deriving saga subscription for [failure], the receipt read at
+     * [position] of the receipts topic; returns true when parked (or already parked at an equal or earlier version,
+     * then parked anew unless the receipt is a copy), false when no live log saga subscription of [context] takes it.
      */
-    suspend fun park(rejected: CommandReceipt.Rejected<*>, failure: HandlingRejectedException): Boolean {
+    suspend fun park(
+        rejected: CommandReceipt.Rejected<*>,
+        failure: HandlingRejectedException,
+        position: LogPosition? = null,
+    ): Boolean {
         val execution = rejected.executionId
         if (execution.context != context.context) {
             return false
@@ -97,7 +119,9 @@ internal class DerivingPark(
             "Subscription $subscription parks $source from version ${execution.version} after a rejection from " +
                 "${rejected.ref}."
         }
-        if (!runtime.ledger.park(entry)) {
+        val placed = placed(runtime.ledger, entry, isCopy(key, position))
+        remember(key, position)
+        if (!placed) {
             return true
         }
         val stored = runtime.ledger.parked(subscription, source) ?: entry
@@ -115,6 +139,52 @@ internal class DerivingPark(
             }
         }
         return true
+    }
+
+    /**
+     * Whether the rejection of [key]'s execution read at [position] is a copy of one answered here. A rejection of no
+     * known position is never taken for a copy.
+     */
+    private fun isCopy(key: Key, position: LogPosition?): Boolean =
+        position != null && synchronized(answered) { answered.containsKey(key to position) }
+
+    /** Remembers the rejection of [key]'s execution read at [position] as answered, once the ledger holds its park. */
+    private fun remember(key: Key, position: LogPosition?) {
+        position ?: return
+        synchronized(answered) { answered[key to position] = Unit }
+    }
+
+    /**
+     * Parks [entry]'s aggregate in [ledger]: true when the ledger took [entry] (the aggregate was not parked, or is now
+     * parked from [entry]'s earlier version). When the ledger kept the entry that parks it from [entry]'s version or an
+     * earlier one, a receipt that is no [copy] parks it anew in its place: the same version and position, at a failure
+     * time later than its own, written while the entry is still that parking ([FailureLedger.repark] naming it), so a
+     * retry's resolve or repark naming the parking it ran from leaves it standing (#8834). Its reason is [entry]'s at
+     * [entry]'s version, its own at an earlier one; its retry state stays, and an operator's request made for the
+     * parking it replaces is cleared, as for any parking of another failure time. It is read again when another
+     * writer changed it first. An entry that can only be skipped is left as it is.
+     */
+    private suspend fun placed(ledger: FailureLedger, entry: ParkedAggregate, copy: Boolean): Boolean {
+        while (true) {
+            if (ledger.park(entry)) {
+                return true
+            }
+            val stored = ledger.parked(entry.subscription, entry.ref) ?: continue
+            if (copy || stored.skipOnly) {
+                return false
+            }
+            if (stored.fromVersion > entry.fromVersion) {
+                // Reparked later since the park: the park now writes the earlier version.
+                continue
+            }
+            val anew = stored.copyWith(
+                reason = if (stored.fromVersion == entry.fromVersion) entry.reason else stored.reason,
+                failedAt = maxOf(entry.failedAt, stored.failedAt + 1),
+            )
+            if (ledger.repark(anew, stored.partition, stored.failedAt)) {
+                return false
+            }
+        }
     }
 
     private suspend fun notify(

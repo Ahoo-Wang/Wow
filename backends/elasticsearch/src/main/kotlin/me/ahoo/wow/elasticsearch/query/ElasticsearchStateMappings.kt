@@ -19,6 +19,7 @@ import co.elastic.clients.elasticsearch._types.SlicesCalculation
 import co.elastic.clients.elasticsearch._types.mapping.Property
 import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.Job
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
@@ -36,6 +37,7 @@ import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 import java.io.StringReader
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.TimeSource
 
 /**
  * The mapping of the fields of a payload whose index does not map it dynamically (a snapshot's `state`, an event's
@@ -55,6 +57,10 @@ import java.util.concurrent.ConcurrentHashMap
  * the `text` field to a string the index maps as a `keyword` once its schema marks it; once it added some, it indexes
  * the documents written before them again ([rewrite]), so they are found by the new fields too. A field the index maps
  * already is otherwise left as it is: a `text` field whose marker was removed stays, and is no longer searched.
+ *
+ * The rewrite reads the index as last refreshed, so the index is refreshed first, and until its task has ended clean
+ * the index owes it: [follow], which each query of the index calls, runs it again when it did not end so
+ * ([ElasticsearchRewrites], #8953).
  */
 internal class ElasticsearchStateMappings(
     private val client: ElasticsearchAsyncClient,
@@ -63,12 +69,17 @@ internal class ElasticsearchStateMappings(
     private val payload: ElasticsearchPayload,
     /** How many documents a second [rewrite] indexes again, `-1` for no limit. */
     private val rewriteRate: Int = DEFAULT_REWRITE_RATE,
+    /** Times the looks at a rewrite's task ([ElasticsearchRewrites]); a test passes one it moves. */
+    timeSource: TimeSource = TimeSource.Monotonic,
 ) {
     /** The logical schemas each index was found to map already, so a load maps nothing twice. */
     private val managed = ConcurrentHashMap<String, LogicalQuerySchema>()
 
     /** The indices [warnUnmappedAccess] warned of, each once. */
     private val warned = ConcurrentHashMap.newKeySet<String>()
+
+    /** The rewrites the indices owe, until their tasks end clean ([follow]). */
+    private val rewrites = ElasticsearchRewrites(client, ::rewrite, ::mapsAny, timeSource)
 
     /**
      * Maps the payload fields of [schema] that [index] lacks, when [create] (`auto`), else only reports them
@@ -86,11 +97,17 @@ internal class ElasticsearchStateMappings(
             return ElasticsearchMappingReport(missing = plan.created, invalid = plan.invalid)
         }
         val mapping = payload.mapping(properties)
-        client.indices().putMapping(
-            PutMappingRequest.of { it.index(index).withJson(StringReader(WowJson.mapper.writeValueAsString(mapping))) },
-        ).awaitElasticsearch()
-        mappingResolver.evict(index)
-        if (payload.rewrites) rewrite(index, plan.created)
+        val put: suspend () -> Boolean = {
+            val response = client.indices().putMapping(
+                PutMappingRequest.of {
+                    it.index(index).withJson(StringReader(WowJson.mapper.writeValueAsString(mapping)))
+                },
+            ).awaitElasticsearch()
+            mappingResolver.evict(index)
+            response.acknowledged()
+        }
+        // The rewrite is owed before the mapping is put: a mapping applied whose call failed owes it too.
+        if (payload.rewrites) rewrites.owe(index, plan.created.toList(), put) else put()
         managed[index] = schema
         return ElasticsearchMappingReport(created = plan.created, invalid = plan.invalid)
     }
@@ -137,6 +154,21 @@ internal class ElasticsearchStateMappings(
         }
         return task
     }
+
+    /**
+     * Has the rewrite [index] owes looked at, apart from the caller, if any is due ([ElasticsearchRewrites.follow]):
+     * each query of the index calls it. Returns the look launched, or null.
+     */
+    fun follow(index: String): Job? = rewrites.follow(index)
+
+    /** Whether [index] maps any of [fields] now, read again from the cluster. */
+    private suspend fun mapsAny(index: String, fields: List<String>): Boolean {
+        val mapped = mappingResolver.refresh(index).fields
+        return fields.any { it in mapped }
+    }
+
+    /** Whether [index] owes a rewrite of its earlier documents. */
+    internal fun owes(index: String): Boolean = rewrites.owes(index)
 
     /** One walk of a payload's schema against an index's existing mapping. */
     private class Plan(

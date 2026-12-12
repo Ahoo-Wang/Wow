@@ -130,4 +130,24 @@ describe('the port says which sides hide columns', () => {
       expect(sides()).toEqual({ start: true, end: false }),
     );
   });
+
+  it('clears the end fade when the table right edge reaches the port right edge under scrollbar-gutter', () => {
+    // Simulates Chromium with `scrollbar-gutter: stable` where `clientWidth` is
+    // 15px narrower than `offsetWidth` while `scrollLeft` clamps at
+    // `scrollWidth - offsetWidth` (leaving `scrollWidth - clientWidth - scrollLeft = 15`).
+    portOf(1000, 385);
+    scrolledTo(600);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: HTMLElement) {
+        if (this.tagName === 'TABLE')
+          return { width: 1000, right: 408 } as DOMRect;
+        if (this.dataset.slot === 'record-table')
+          return { width: 400, right: 408 } as DOMRect;
+        return { width: 0, right: 0 } as DOMRect;
+      },
+    );
+    render(<RecordTable table={recordTableController()} />);
+
+    expect(sides()).toEqual({ start: true, end: false });
+  });
 });

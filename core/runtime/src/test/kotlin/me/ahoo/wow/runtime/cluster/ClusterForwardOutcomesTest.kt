@@ -19,6 +19,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
@@ -36,6 +37,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -411,17 +413,19 @@ class ClusterForwardOutcomesTest : ClusterTestCase() {
             val first = async(Dispatchers.Default) { one.deposit(id) }
             eventually { two.decided.size == 1 }
             val (events, observer) = observing()
-            val router = PartitionedRouter(listOf(one.ownership), graced(1.seconds), cluster.options, observer)
+            // The owner's answer reaches the router only past the forward's deadline, so only the grace admits it. The
+            // grace is a bound no correct run reaches, and nothing asserts it: the order is held by the channel's gate,
+            // not by the time it took (#8489).
+            val channel = answeredPastDeadline(30.seconds)
+            val router = PartitionedRouter(listOf(one.ownership), channel, cluster.options, observer)
             val command = one.command(id)
 
-            val started = System.nanoTime()
             val settlement = router.routeOn(one, command, one.waitOf(300.milliseconds))
-            val elapsed = (System.nanoTime() - started) / 1_000_000
 
             settlement.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
             settlement.committed.error!!.code.assert().isEqualTo(ResultCodes.WAIT_TIMEOUT)
-            // The owner answered at the deadline, well within the grace.
-            elapsed.assert().isBetween(250L, 1_000L)
+            // The owner's own answer: it withdrew the command still queued at its wait's deadline, and said so.
+            settlement.committed.error!!.message.assert().contains("ran; it was withdrawn, not executed")
             events.filterIsInstance<ObservedEvent.ForwardFailed>().assert().isEmpty()
             gate.complete(Unit)
             first.await().status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
@@ -430,33 +434,43 @@ class ClusterForwardOutcomesTest : ClusterTestCase() {
         }
 
     @Test
-    fun `an owner that does not answer by the grace after the deadline leaves the outcome unknown`(): Unit =
+    fun `an owner that does not answer by the grace after the deadline leaves the outcome unknown`() {
+        cluster.close()
+        cluster = TestCluster(options = fastOptions(forwardTimeout = 300.milliseconds))
+        val (one, two) = runBlocking { cluster.start("node-1", "node-2").also { cluster.awaitStable() } }
+        val id = (0 until 64).map { "acc-$it" }.first { ownerOf(it) == "node-2" }
+        val gate = CompletableDeferred<Unit>().also { two.hold = it }
+        val (events, observer) = observing()
+        val command = one.command(id)
+
+        lateinit var settlement: Settlement
+        var answeredAt = -1L
+        runTest {
+            // The router's time is the test's (#8489): its deadline and its grace pass on virtual time, from a base
+            // ahead of the wall clock, so the owner, on the wall clock, never takes the forward as past its deadline.
+            val base = System.currentTimeMillis() + 1.hours.inWholeMilliseconds
+            val clock = clockOf { base + testScheduler.currentTime }
+            val router =
+                PartitionedRouter(listOf(one.ownership), graced(300.milliseconds), cluster.options, observer, clock)
+            settlement = router.routeOn(one, command, null)
+            answeredAt = testScheduler.currentTime
+        }
+
+        settlement.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        settlement.committed.error!!.code.assert().isEqualTo(ResultCodes.UNKNOWN)
+        // The caller waited the forward's timeout and the grace after it, and no longer.
+        answeredAt.assert().isEqualTo(600L)
+        events.filterIsInstance<ObservedEvent.ForwardFailed>().map { it.outcome }.assert()
+            .containsExactly(ObservedEvent.ForwardFailed.Outcome.UNKNOWN)
         runBlocking {
-            cluster.close()
-            cluster = TestCluster(options = fastOptions(forwardTimeout = 300.milliseconds))
-            val (one, two) = cluster.start("node-1", "node-2")
-            cluster.awaitStable()
-            val id = (0 until 64).map { "acc-$it" }.first { ownerOf(it) == "node-2" }
-            val gate = CompletableDeferred<Unit>().also { two.hold = it }
-            val (events, observer) = observing()
-            val router = PartitionedRouter(listOf(one.ownership), graced(300.milliseconds), cluster.options, observer)
-            val command = one.command(id)
-
-            val started = System.nanoTime()
-            val settlement = router.routeOn(one, command, null)
-            val elapsed = (System.nanoTime() - started) / 1_000_000
-
-            settlement.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
-            settlement.committed.error!!.code.assert().isEqualTo(ResultCodes.UNKNOWN)
-            // The caller waited the grace past the forward's deadline, and no longer.
-            elapsed.assert().isBetween(550L, 1_500L)
-            events.filterIsInstance<ObservedEvent.ForwardFailed>().map { it.outcome }.assert()
-                .containsExactly(ObservedEvent.ForwardFailed.Outcome.UNKNOWN)
+            // The forward reached the owner, which decides it once its gate opens.
+            eventually { two.decided.contains(command.id) }
             two.decided.assert().containsExactly(command.id)
             one.decided.assert().isEmpty()
             gate.complete(Unit)
             eventually { cluster.events.contains("append $id") }
         }
+    }
 
     @Test
     fun `past its deadline a forward the owner did not take runs nowhere`(): Unit = runBlocking {
@@ -502,6 +516,22 @@ class ClusterForwardOutcomesTest : ClusterTestCase() {
         override val answerGrace = grace
     }
 
+    /**
+     * [graced] with [grace], whose streams hand the owner's reply to the router only once the wall clock, the router's,
+     * is past the forward's deadline by a margin: the reply then reaches the router only through the grace.
+     */
+    private fun answeredPastDeadline(grace: Duration): ClusterChannel = object : ClusterChannel by cluster.channel {
+        override val answerGrace = grace
+
+        override suspend fun reserve(address: String): ClusterStream = ClusterStream { request ->
+            val reply = cluster.channel.forward(address, request)
+            while (System.currentTimeMillis() <= request.deadline + PAST_DEADLINE_MILLIS) {
+                delay(10)
+            }
+            reply
+        }
+    }
+
     /** The events an observer saw, and the observer. */
     private fun observing(): Pair<List<ObservedEvent>, Observer> {
         val events = CopyOnWriteArrayList<ObservedEvent>()
@@ -524,4 +554,9 @@ class ClusterForwardOutcomesTest : ClusterTestCase() {
             listOf(Hop.committed(CONTEXT)),
             now + within.inWholeMilliseconds
         )
+
+    private companion object {
+        /** How far past a forward's deadline [answeredPastDeadline] hands the owner's reply on. */
+        const val PAST_DEADLINE_MILLIS = 200L
+    }
 }

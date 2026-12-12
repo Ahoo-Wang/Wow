@@ -901,6 +901,7 @@ src/
       Sidebar.tsx             — The sidebar in its two forms: `SidebarColumn` (the visualization panel or the view list beside the view; the panel a drawer from the bottom on a narrow surface) and `FoldedSidebar` (the way back, the definition's name and the switcher in the title bar)
       StatusLine.tsx          — The status line under the title bar: the errors, then the warnings — the view's, its result's, the definition's and failed preferences (D12 Ⅰ′)
       SearchBox.tsx           — The search box at the applied band's end: typing edits the draft, Enter applies (not while an input method composes), ✕ clears and asks again
+      stableHeader.ts         — `useStableHeader` and `HeaderSwitchingContext`: keeps the title bar mounted with inert controls while switching between views (#8965)
       TitleBar.tsx            — The title bar's ruled-off block: `ViewHeader` with the host's actions behind a boundary and the view-level controls — the editor's toggle, the refresh, filling the screen
       Unopenable.tsx          — The work area, or an embed, when the chosen view cannot be opened; a lock where the reader has no access
       useEditorFold.ts        — The editor's fold, per opening; `filled`

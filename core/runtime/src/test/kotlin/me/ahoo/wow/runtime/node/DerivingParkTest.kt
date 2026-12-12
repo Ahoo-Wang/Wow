@@ -13,10 +13,13 @@
 
 package me.ahoo.wow.runtime.node
 
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.subscribe.CommandReceipt
@@ -52,6 +55,7 @@ import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
+import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
@@ -59,8 +63,12 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.runtime.timer.TestClock
+import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -96,7 +104,7 @@ class DerivingParkTest {
         executionId = ExecutionId(context, subscription, source, version),
     )
 
-    private suspend fun startedSalesNode(backends: InMemoryBackends): ServiceNode {
+    private suspend fun startedSalesNode(backends: BackendFactory): ServiceNode {
         val projection = ProcessorBinding.project("OrderView", "onOrder", OrderState::class.java) { _, _ -> }
         val saga = ProcessorBinding.saga(
             "OrderSaga",
@@ -172,7 +180,7 @@ class DerivingParkTest {
 
             // 1) Valid deriving saga -> parks at version 1, emits PARKED once.
             val first = rejected()
-            parker.park(first, UnhandledReceiptRejectionException(SALES, first)).assert().isTrue()
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
             ledger.parked(subId, first.executionId.ref)!!.let { parked ->
                 parked.fromVersion.assert().isEqualTo(1)
                 parked.retries.assert().isEqualTo(0)
@@ -181,8 +189,11 @@ class DerivingParkTest {
             }
             notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.PARKED)
 
-            // 2) Duplicate receipt while still parked at version 1 -> returns true, no bump, no duplicate notice.
-            parker.park(first, UnhandledReceiptRejectionException(SALES, first)).assert().isTrue()
+            // 2) Duplicate receipt, read again at its position, while still parked at version 1 -> returns true, no
+            // bump, no write, no duplicate notice.
+            val before = ledger.parked(subId, first.executionId.ref)
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
+            ledger.parked(subId, first.executionId.ref).assert().isEqualTo(before)
             notices.assert().hasSize(1)
 
             // 3) Entry resolved by retry, then rejected again -> re-parks with retries = 1 (exhausted for maxRetries = 1).
@@ -210,8 +221,151 @@ class DerivingParkTest {
         }
 
     @Test
+    fun `DerivingPark should park a standing entry anew at a later failure time, unless a copy or skip-only`(): Unit =
+        runBlocking {
+            val backends = InMemoryBackends(partitions = 4)
+            val node = startedSalesNode(backends)
+            // A fixed clock: the rejections come in the failure time of the standing entry.
+            val clock = TestClock()
+            val notices = CopyOnWriteArrayList<ParkedNotice>()
+            val parker = DerivingPark(
+                node.context(SALES),
+                ParkedRetryOptions(ParkedRetrySpec(maxRetries = 3, initialBackoff = 1.seconds, claimTtl = 1.seconds)),
+                RuntimeFailures.DEFAULT,
+                clock,
+                ParkedNotifier { notices += it },
+            )
+            val ledger = backends.backends(SALES).ledger
+            val subId = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
+            val first = rejected()
+            val ref = first.executionId.ref
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
+            val parked = ledger.parked(subId, ref)!!
+            ledger.amend(subId, ref, ParkedAmendment.Request(LedgerRequest.RETRY, parked.failedAt))
+
+            // The command derived again, rejected again, read at another position: the parking is made anew, later.
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 2)).assert().isTrue()
+            val anew = ledger.parked(subId, ref)!!
+            anew.failedAt.assert().isEqualTo(parked.failedAt + 1)
+            anew.fromVersion.assert().isEqualTo(1)
+            anew.retries.assert().isEqualTo(0)
+            // The operator's request was made for the parking it replaces.
+            anew.request.assert().isNull()
+
+            // A later version's rejection finds it parked from an earlier one: parked anew from there, at a later time.
+            val later = rejected(version = 2, commandId = "c-2")
+            parker.park(later, UnhandledReceiptRejectionException(SALES, later), LogPosition(0, 3)).assert().isTrue()
+            ledger.parked(subId, ref)!!.let {
+                it.fromVersion.assert().isEqualTo(1)
+                it.failedAt.assert().isEqualTo(parked.failedAt + 2)
+                // Still parked for version 1's rejection: its reason stays.
+                it.reason.assert().isEqualTo(anew.reason)
+            }
+
+            // A copy, read again where it was answered, changes nothing; nor does any rejection of a skip-only entry.
+            val before = ledger.parked(subId, ref)!!
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 2)).assert().isTrue()
+            ledger.parked(subId, ref).assert().isEqualTo(before)
+            ledger.repark(before.copyWith(skipOnly = true)).assert().isTrue()
+            val skipOnly = ledger.parked(subId, ref)!!
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 4)).assert().isTrue()
+            ledger.parked(subId, ref).assert().isEqualTo(skipOnly)
+            notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.PARKED)
+        }
+
+    /** The sales ledger, with one hook run before the next read and one before the next repark of an entry. */
+    private class RacingLedger(val inner: FailureLedger) : FailureLedger by inner {
+        var beforeRead: (suspend () -> Unit)? = null
+        var beforeRepark: (suspend () -> Unit)? = null
+
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+            beforeRead?.also { beforeRead = null }?.invoke()
+            return inner.parked(subscription, ref)
+        }
+
+        override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
+            beforeRepark?.also { beforeRepark = null }?.invoke()
+            return inner.repark(entry, from, parking)
+        }
+    }
+
+    @Test
+    fun `DerivingPark should read the ledger again when another writer changes the entry before it parks anew`(): Unit =
+        runBlocking {
+            val memory = InMemoryBackends(partitions = 4)
+            val ledger = RacingLedger(memory.backends(SALES).ledger)
+            val node = startedSalesNode { context -> memory.backends(context).copyWith(ledger = ledger) }
+            val clock = TestClock()
+            val parker = DerivingPark(
+                node.context(SALES),
+                ParkedRetryOptions(ParkedRetrySpec(maxRetries = 3, initialBackoff = 1.seconds, claimTtl = 1.seconds)),
+                RuntimeFailures.DEFAULT,
+                clock,
+                ParkedNotifier.NONE,
+            )
+            val subId = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
+            val first = rejected()
+            val ref = first.executionId.ref
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
+
+            // Resolved after the park found it parked: parked by this rejection, as a new entry.
+            ledger.beforeRead = { ledger.inner.resolveAnywhere(subId, ref) }
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 2)).assert().isTrue()
+            ledger.inner.parked(subId, ref)!!.revision.assert().isEqualTo(0)
+
+            // Reparked from a later version after the park found it parked: parked from this rejection's version.
+            ledger.beforeRead = {
+                val stored = ledger.inner.parked(subId, ref)!!
+                ledger.inner.repark(stored.copyWith(fromVersion = 3), parking = stored.failedAt)
+            }
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 3)).assert().isTrue()
+            ledger.inner.parked(subId, ref)!!.fromVersion.assert().isEqualTo(1)
+
+            // Parked anew by another writer just before this park's own: parked anew after that one.
+            val before = ledger.inner.parked(subId, ref)!!
+            ledger.beforeRepark = {
+                ledger.inner.repark(before.copyWith(failedAt = before.failedAt + 5), parking = before.failedAt)
+            }
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 4)).assert().isTrue()
+            ledger.inner.parked(subId, ref)!!.failedAt.assert().isEqualTo(before.failedAt + 6)
+        }
+
+    @Test
+    fun `DerivingPark should take a copy for a new rejection once its position is no longer remembered`(): Unit =
+        runBlocking {
+            val backends = InMemoryBackends(partitions = 4)
+            val node = startedSalesNode(backends)
+            val parker = DerivingPark(
+                node.context(SALES),
+                ParkedRetryOptions(ParkedRetrySpec(maxRetries = 3, initialBackoff = 1.seconds, claimTtl = 1.seconds)),
+                RuntimeFailures.DEFAULT,
+                TestClock(),
+                ParkedNotifier.NONE,
+            )
+            val ledger = backends.backends(SALES).ledger
+            val subId = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
+            val first = rejected()
+            val ref = first.executionId.ref
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
+            // 4,096 later rejections answered: the first one's position is forgotten.
+            (2L..REMEMBERED + 1).forEach {
+                parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, it))
+            }
+            val before = ledger.parked(subId, ref)!!
+
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
+
+            ledger.parked(subId, ref)!!.failedAt.assert().isEqualTo(before.failedAt + 1)
+            // A position still remembered is a copy.
+            val after = ledger.parked(subId, ref)
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, REMEMBERED + 1L))
+            ledger.parked(subId, ref).assert().isEqualTo(after)
+        }
+
+    @Test
     fun `Receipts should redirect unhandled and unaccepted rejections without remembering commandId`(): Unit = runBlocking {
         val redirected = CopyOnWriteArrayList<String>()
+        val positions = CopyOnWriteArrayList<LogPosition?>()
         var redirect = true
         var throwUnaccepted = false
         val receipts = Receipts(
@@ -226,8 +380,9 @@ class DerivingParkTest {
                 }
                 null
             }),
-            parkDeriving = { r, _ ->
+            parkDeriving = { r, _, position ->
                 if (redirect) {
+                    positions += position
                     redirected += r.commandId
                     true
                 } else {
@@ -249,6 +404,14 @@ class DerivingParkTest {
         receipts.handle(r2)
         receipts.handle(r2)
         redirected.assert().containsExactly("c-unhandled", "c-unhandled", "c-unaccepted", "c-unaccepted")
+
+        // Read from the receipts topic, a rejection reaches the park with where it was read: a copy is told by it.
+        throwUnaccepted = false
+        positions.clear()
+        val read = LogPosition(1, 7)
+        receipts.subscription.handle(SubscribedEntry(mockk<EventStreamRecord>(), read, emptyList(), message = r1))
+        positions.assert().containsExactly(read)
+        throwUnaccepted = true
 
         // When parkDeriving returns false, the exception propagates to park on wow.receipts.<context>.
         redirect = false
@@ -317,3 +480,9 @@ class DerivingParkTest {
         handledVersions.assert().containsExactly(1)
     }
 }
+
+/** Where a test reads its rejection in the receipts topic: read again there, it is a copy. */
+private val AT = LogPosition(0, 1)
+
+/** How many positions a park remembers answering (`DerivingPark.REMEMBERED`). */
+private const val REMEMBERED = 4_096L

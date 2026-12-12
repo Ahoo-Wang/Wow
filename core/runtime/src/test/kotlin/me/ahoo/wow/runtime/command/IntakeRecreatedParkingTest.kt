@@ -84,8 +84,13 @@ class IntakeRecreatedParkingTest {
         override suspend fun park(entry: ParkedAggregate): Boolean =
             inner.park(entry).also { if (entry.ref == ref) calls += "park" }
 
-        override suspend fun resolve(subscription: SubscriptionId, ref: AggregateRef, partition: Int): ParkedAggregate? =
-            inner.resolve(subscription, ref, partition).also {
+        override suspend fun resolve(
+            subscription: SubscriptionId,
+            ref: AggregateRef,
+            partition: Int,
+            parking: Long?,
+        ): ParkedAggregate? =
+            inner.resolve(subscription, ref, partition, parking).also {
                 calls += "resolve"
                 afterResolve?.let { hold ->
                     afterResolve = null

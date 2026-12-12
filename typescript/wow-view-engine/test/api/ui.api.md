@@ -1273,6 +1273,7 @@ export interface DashboardWorkbenchProps {
     engine?: ViewEngine;
     expandable?: boolean;
     features?: Pick<WorkbenchFeatures, 'manage' | 'export'>;
+    headerBelow?: ReactNode;
     instanceId?: string | null;
     landmark?: WorkbenchLandmark;
     locale?: string;
@@ -1405,6 +1406,7 @@ export function DataWorkbench(props: DataWorkbenchProps): JSX.Element;
 // @public (undocumented)
 export interface DataWorkbenchProps {
     colorMode?: ColorMode;
+    defaultEditorOpen?: boolean;
     defaultSidebarOpen?: boolean;
     // (undocumented)
     definitionId: string;
@@ -1413,6 +1415,7 @@ export interface DataWorkbenchProps {
     expandable?: boolean;
     features?: WorkbenchFeatures;
     handOver?: ViewHandOver | null;
+    headerBelow?: ReactNode;
     instanceId?: string | null;
     landmark?: WorkbenchLandmark;
     locale?: string;

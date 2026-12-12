@@ -33,6 +33,7 @@ import { useViewMessages } from '../kit/MessagesProvider.js';
 import { DropdownMenuContent } from '../kit/popups.js';
 import { useViewRouter } from './ViewEngineProvider.js';
 import { AddToDashboardDialog } from './AddToDashboardDialog.js';
+import { useHeaderSwitching } from './stableHeader.js';
 
 /**
  * 「更多视图操作」 beside the save button: what else is done to the open
@@ -65,8 +66,13 @@ export function MoreViewActions({
   const messages = useViewMessages();
   const word = useKindWord();
   const router = useViewRouter();
+  const switching = useHeaderSwitching();
   const [said, say] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
+  if (switching) {
+    if (placing) setPlacing(false);
+    if (said !== null) say(null);
+  }
   const { can, state } = commands;
   const moveTo: ViewAudience | null =
     can.changeAudience === true &&
@@ -175,7 +181,7 @@ export function MoreViewActions({
       </DropdownMenu>
       {placeable && (
         <AddToDashboardDialog
-          open={placing}
+          open={placing && !switching}
           onOpenChange={setPlacing}
           commands={{ dashboards, addToDashboard, state }}
           title={title}

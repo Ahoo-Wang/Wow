@@ -215,6 +215,54 @@ abstract class FailureLedgerParkingSpec {
             parked().failedAt.assert().isEqualTo(FAILED_AT + 20)
         }
 
+    @Test
+    fun `a retry's resolve or repark naming its parking should act only while the entry is that parking`(): Unit =
+        runBlocking {
+            ledger.park(entry(1, FAILED_AT))
+            // A rejection read on another node while the retry ran parked the aggregate anew, at a later failure time.
+            ledger.repark(entry(1, FAILED_AT + 1, reason = "rejected again"), parking = FAILED_AT).assert().isTrue()
+            val anew = parked()
+
+            ledger.resolve(subscription, ref, 0, parking = FAILED_AT).assert().isNull()
+            ledger.repark(entry(2, FAILED_AT + 2, reason = "failed again"), parking = FAILED_AT).assert().isFalse()
+            parked().assert().isEqualTo(anew)
+
+            // An operator's amendment keeps the failure time: the parking it names is still the one there.
+            ledger.amend(subscription, ref, ParkedAmendment.MarkRecoverable(Recoverable.UNRECOVERABLE, null))
+            ledger.repark(entry(1, FAILED_AT + 1), parking = FAILED_AT + 1).assert().isTrue()
+            ledger.resolve(subscription, ref, 0, parking = FAILED_AT + 1)!!.failedAt.assert().isEqualTo(FAILED_AT + 1)
+            ledger.parked(subscription, ref).assert().isNull()
+
+            // Null names no parking: whichever is there.
+            ledger.park(entry(1, FAILED_AT + 5))
+            ledger.repark(entry(2, FAILED_AT + 6), parking = null).assert().isTrue()
+            ledger.resolve(subscription, ref, 0, parking = null)!!.failedAt.assert().isEqualTo(FAILED_AT + 6)
+        }
+
+    @Test
+    fun `a retry's resolve racing a park anew of its parking should never remove the new one`(): Unit = runBlocking {
+        repeat(RACES) { race ->
+            val first = FAILED_AT + race * 100
+            ledger.park(entry(1, first))
+            val (resolved, anew) = coroutineScope {
+                val resolve = async(Dispatchers.Default) { ledger.resolve(subscription, ref, 0, parking = first) }
+                val repark = async(Dispatchers.Default) {
+                    ledger.repark(entry(1, first + 1, reason = "rejected again"), parking = first)
+                }
+                resolve.await() to repark.await()
+            }
+            // One of the two wins: the resolve removed the parking it named, or the new one stands.
+            if (resolved != null) {
+                anew.assert().isFalse()
+                ledger.parked(subscription, ref).assert().isNull()
+            } else {
+                anew.assert().isTrue()
+                parked().failedAt.assert().isEqualTo(first + 1)
+                ledger.resolveAnywhere(subscription, ref)
+            }
+        }
+    }
+
     private companion object {
         const val INCARNATION = "5b6f1e0c-7a2e-4c1a-9d8e-2f4b6c8a0e1d"
         const val CONTEXT = "ledger-parking"

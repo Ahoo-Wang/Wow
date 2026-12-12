@@ -261,7 +261,8 @@ class SubscriptionParkingTest {
                 override suspend fun resolve(
                     subscription: SubscriptionId,
                     ref: AggregateRef,
-                    partition: Int
+                    partition: Int,
+                    parking: Long?,
                 ): ParkedAggregate? {
                     resolving.complete(Unit)
                     awaitCancellation()
@@ -287,13 +288,14 @@ class SubscriptionParkingTest {
                 override suspend fun resolve(
                     subscription: SubscriptionId,
                     ref: AggregateRef,
-                    partition: Int
+                    partition: Int,
+                    parking: Long?,
                 ): ParkedAggregate? {
                     if (gate.compareAndSet(true, false)) {
                         resolving.complete(Unit)
                         release.await()
                     }
-                    return ledger.resolve(subscription, ref, partition)
+                    return ledger.resolve(subscription, ref, partition, parking)
                 }
             }
             val runtime = runtime(gated)
@@ -476,10 +478,11 @@ class SubscriptionParkingTest {
             override suspend fun resolve(
                 subscription: SubscriptionId,
                 ref: AggregateRef,
-                partition: Int
+                partition: Int,
+                parking: Long?,
             ): ParkedAggregate? {
                 check(!broken.get()) { "the ledger is unavailable" }
-                return ledger.resolve(subscription, ref, partition)
+                return ledger.resolve(subscription, ref, partition, parking)
             }
         }
         val runtime = runtime(flaky)

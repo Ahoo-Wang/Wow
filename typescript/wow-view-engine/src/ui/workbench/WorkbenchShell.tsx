@@ -30,9 +30,10 @@ import {
 import type { NewViewCommand } from './NewView.js';
 import { NoViews } from './NoViews.js';
 import { OpenViewColumn } from './OpenViewColumn.js';
-import { OpeningSkeleton } from './OpeningSkeleton.js';
 import { FoldedSidebar, SidebarColumn } from './Sidebar.js';
+import { useStableHeader } from './stableHeader.js';
 import { Unopenable } from './Unopenable.js';
+import { filled } from './useEditorFold.js';
 import { useNarrowSurface } from './useSidebarFold.js';
 import { useWorkbenchFolds } from './useWorkbenchFolds.js';
 import type { ViewDensity, ViewPreset } from '../kit/presets.js';
@@ -47,6 +48,8 @@ export type WorkbenchLandmark = 'main' | 'region';
 /** Props of `WorkbenchShell`. */
 export interface WorkbenchShellProps {
   workbench: WorkbenchController;
+  /** The definition id this shell is drawing, so switching definitions resets held header chrome. */
+  definitionId?: string;
   /** The definition's title, which names the sidebar and the header. */
   title?: string;
   /** The mode, as `ViewSurface` takes it: follows the host when left out. */
@@ -76,6 +79,12 @@ export interface WorkbenchShellProps {
   clock?: ViewSurfaceProps['clock'];
   /** The host's own global actions, at the end of the right-hand group. */
   actions?: ReactNode;
+  /**
+   * Optional host content rendered directly below the title bar, staying
+   * mounted across view switches and loading transitions (for example,
+   * preset view tabs or summary strips).
+   */
+  headerBelow?: ReactNode;
   /**
    * How this view is renewed, as the last of the view-level controls. Left
    * out, the shell draws the refresh control from `workbench.refresh`, busy
@@ -323,6 +332,7 @@ export interface WorkbenchShellProps {
  */
 export function WorkbenchShell({
   workbench,
+  definitionId,
   title,
   colorMode,
   preset,
@@ -384,6 +394,24 @@ export function WorkbenchShell({
     list.status !== 'loading' &&
     workbench.openId === null;
 
+  // Keep the title bar mounted while switching from one opened view to the
+  // next so neither the header nor the folded sidebar unmounts in between.
+  const stable = useStableHeader({
+    workbench,
+    definitionId,
+    open,
+    none,
+    editorLabel:
+      view.editorLabel !== undefined && view.editor != null
+        ? view.editorLabel
+        : undefined,
+    hasEditorModes: filled(view.editorModes),
+  });
+  const { held, switching } = stable;
+  const shownKind = open ? runtime.kind : (held?.kind ?? kind);
+  const shownId = open ? currentId : (held?.currentId ?? currentId);
+  const shownTitle = open ? state.title : (held?.state.title ?? '');
+
   // Whether the list is beside the view, and whether the view fills the
   // screen: two folds that are one concern, because the second decides the
   // first. The buttons each press takes off the screen are the hook's too —
@@ -414,9 +442,9 @@ export function WorkbenchShell({
       expandRef={expandRef}
       onExpand={() => toggleSidebar(true)}
       list={list}
-      kind={kind}
-      currentId={currentId}
-      currentTitle={state?.title ?? ''}
+      kind={shownKind}
+      currentId={shownId}
+      currentTitle={shownTitle}
       onOpen={workbench.choose}
       create={create}
       onManage={onManage}
@@ -426,12 +454,12 @@ export function WorkbenchShell({
   return (
     // What the chrome calls the thing open: a dashboard workbench says
     // 仪表盘 in its new, save, delete and manager words (Q34).
-    <SurfaceKind.Provider value={kind}>
+    <SurfaceKind.Provider value={shownKind}>
       <ViewSurface
         ref={surfaceRef}
         // The kind on screen, said on the root: a board is laid out in
         // cards, so it stands on the theme's `canvas` (`styles.css`).
-        data-kind={kind}
+        data-kind={shownKind}
         colorMode={colorMode}
         preset={preset}
         density={density}
@@ -456,7 +484,7 @@ export function WorkbenchShell({
           open={sidebarOpen}
           list={list}
           title={title}
-          currentId={currentId}
+          currentId={shownId}
           onOpen={workbench.choose}
           create={create}
           onManage={onManage}
@@ -469,66 +497,54 @@ export function WorkbenchShell({
           data-slot="workbench-main"
           // Only while the title is on screen: an id that addresses nothing is
           // a broken label rather than a missing one.
-          aria-labelledby={open ? titleId : undefined}
+          aria-labelledby={open || switching ? titleId : undefined}
           // A region is one only while it has a name, so without a view's
           // title it takes the definition's; a `main` is one either way.
-          aria-label={Column === 'section' && !open ? title : undefined}
+          aria-label={
+            Column === 'section' && !open && !switching ? title : undefined
+          }
           className={cn(
             'fve:flex fve:min-w-0 fve:flex-1 fve:flex-col fve:p-4',
             SPACE.BLOCKS,
             className,
           )}
         >
-          {/* Without an open view there is no title bar to carry the way back,
-            and a workbench that could not be un-collapsed would be a trap.
-
-            It is the same bar, so it is the same container: `@container/header`
-            is what `ViewHeader` declares and what the definition's name is
-            measured against (`@md/header`). Without it here, that name had no
-            container to ask and stayed hidden at every width — on the one
-            screen where nothing else says which definition this is. */}
-          {!open && collapsed && (
-            <div className="fve:@container/header fve:flex fve:min-h-10">
-              {collapsed}
-            </div>
-          )}
-
-          {unopenable && (
-            <Unopenable
-              issue={unopenable}
-              // A store that could not be reached or could not answer may
-              // well answer the next time; nothing else changes by asking.
-              onRetry={retryableOpen(opened.error) ? opened.retry : undefined}
-              // The way back is the view the user would have got without
-              // asking for this one — and only where that is somewhere else,
-              // because an action that re-opens the view that just failed is
-              // a button whose whole effect is to redraw this screen.
-              onDefault={
-                list.defaultInstanceId !== null &&
-                list.defaultInstanceId !== workbench.openId
-                  ? () => workbench.choose(list.defaultInstanceId)
-                  : undefined
-              }
-            />
-          )}
-
-          {/* The shape of the page that is coming, not a bar saying something
-            is (P-13). Its title bar is left out where the collapsed row
-            above already stands in that place. */}
-          {opened.status === 'loading' && (
-            <OpeningSkeleton framed={resultFramed} header={!collapsed} />
-          )}
-
-          {none && <NoViews failed={list.error !== null} create={create} />}
-
           <OpenViewColumn
             {...view}
             open={open}
+            stable={stable}
             workbench={workbench}
-            kind={kind}
+            kind={shownKind}
             titleId={titleId}
             namesView={sidebarOpen}
             leading={collapsed || undefined}
+            fallbackBody={
+              <>
+                {unopenable && (
+                  <Unopenable
+                    issue={unopenable}
+                    // A store that could not be reached or could not answer may
+                    // well answer the next time; nothing else changes by asking.
+                    onRetry={
+                      retryableOpen(opened.error) ? opened.retry : undefined
+                    }
+                    // The way back is the view the user would have got without
+                    // asking for this one — and only where that is somewhere else,
+                    // because an action that re-opens the view that just failed is
+                    // a button whose whole effect is to redraw this screen.
+                    onDefault={
+                      list.defaultInstanceId !== null &&
+                      list.defaultInstanceId !== workbench.openId
+                        ? () => workbench.choose(list.defaultInstanceId)
+                        : undefined
+                    }
+                  />
+                )}
+                {none && (
+                  <NoViews failed={list.error !== null} create={create} />
+                )}
+              </>
+            }
             fill={fill}
             expandViewRef={expandViewRef}
             expandable={expandable}

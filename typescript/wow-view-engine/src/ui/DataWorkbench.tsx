@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type {
   AnalysisViewConfig,
   FieldOption,
@@ -143,6 +143,19 @@ export interface DataWorkbenchProps {
   /** Told whenever the sidebar opens or closes, for a host that mirrors it. */
   onSidebarOpenChange?(open: boolean): void;
   /**
+   * The editor fold a view opens on. Left out, a new view opens with its
+   * editor out and a saved view opens folded unless its author left a
+   * condition blank (`leftBlank`); `true` or `false` overrides that default
+   * on every view opened here while still letting the reader toggle it.
+   */
+  defaultEditorOpen?: boolean;
+  /**
+   * Optional host content rendered directly below the title bar, staying
+   * mounted across view switches and loading transitions (for example,
+   * preset view tabs or summary strips).
+   */
+  headerBelow?: ReactNode;
+  /**
    * Whether this workbench offers to fill the screen. On by default, and the
    * fold itself belongs to the shell — a host only says whether the control
    * exists, because a page that is already one full-screen view of one thing
@@ -254,6 +267,8 @@ function DataWorkbenchSurface({
   optionsFor,
   defaultSidebarOpen,
   onSidebarOpenChange,
+  defaultEditorOpen,
+  headerBelow,
   expandable,
   landmark,
   features,
@@ -314,6 +329,7 @@ function DataWorkbenchSurface({
           {analysisParts => (
             <WorkbenchShell
               workbench={workbench}
+              definitionId={definitionId}
               title={engine.definitions.get(definitionId)?.title}
               colorMode={colorMode}
               preset={preset}
@@ -325,6 +341,8 @@ function DataWorkbenchSurface({
               clock={engine.environment}
               defaultSidebarOpen={defaultSidebarOpen}
               onSidebarOpenChange={onSidebarOpenChange}
+              defaultEditorOpen={defaultEditorOpen}
+              headerBelow={headerBelow}
               expandable={expandable}
               landmark={landmark}
               manage={featuresOf(features).manage}

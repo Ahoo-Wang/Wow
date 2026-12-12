@@ -13,11 +13,16 @@
 
 import type { ReactNode, RefObject } from 'react';
 import type { ViewKind } from '../../model/index.js';
-import type { WorkbenchController } from '../../react/index.js';
+import type {
+  RefreshController,
+  SaveCommands,
+  WorkbenchController,
+} from '../../react/index.js';
 import { EditorBandToggle } from './EditorBand.js';
 import { RefreshControl } from './RefreshControl.js';
 import { RenderBoundary } from '../kit/RenderBoundary.js';
 import { ViewExpandToggle, type ViewExpansion } from '../kit/ViewExpansion.js';
+import { HeaderSwitchingContext } from './stableHeader.js';
 import { ViewHeader, type ViewHeaderState } from './ViewHeader.js';
 import type { WorkbenchShellProps } from './WorkbenchShell.js';
 
@@ -34,6 +39,12 @@ interface TitleBarProps extends Pick<
   workbench: WorkbenchController;
   state: ViewHeaderState;
   kind: ViewKind;
+  /** Overrides `workbench.commands` while holding place during a switch. */
+  commands?: SaveCommands;
+  /** Overrides `workbench.refresh` while holding place during a switch. */
+  refresh?: RefreshController;
+  /** True while switching to the next view: marks the block and keeps controls inert. */
+  switching?: boolean;
   titleId: string;
   titleRef: RefObject<HTMLHeadingElement | null>;
   /** What resets the actions' boundary: the open view. */
@@ -65,6 +76,9 @@ export function TitleBar({
   workbench,
   state,
   kind,
+  commands = workbench.commands,
+  refresh = workbench.refresh,
+  switching = false,
   titleId,
   titleRef,
   actions,
@@ -85,70 +99,79 @@ export function TitleBar({
   commitElsewhere,
 }: TitleBarProps) {
   return (
-    <div
-      data-slot="view-header-block"
-      // No rule under it (2026-11-12 review): the title and the conditions
-      // under it are the view's head, set apart by the column's gap, and
-      // the one rule above the first row is the result's own, where the
-      // conditions end and the rows begin (`resultFrameChrome`).
-      className="fve:-mx-4 fve:px-4"
-    >
-      <ViewHeader
-        state={state}
-        kind={kind}
-        commands={workbench.commands}
-        titleId={titleId}
-        titleRef={titleRef}
-        actions={
-          actions != null && (
-            <RenderBoundary
-              name="actions"
-              compact
-              resetKeys={resetKeys}
-              onFailure={onRenderFailure}
-            >
-              {actions}
-            </RenderBoundary>
-          )
-        }
-        // Something in `leading` already shows the kind and the name,
-        // so the bar does not show them a second time.
-        namesView={namesView}
-        leading={leading}
-        build={build}
-        commitElsewhere={commitElsewhere}
-        trailing={
-          // All three are answers to *how am I looking at this*,
-          // which is what this group is, and they read outwards: the
-          // editor governs what the view asks, filling the screen
-          // governs the room the answer gets, and the refresh
-          // governs how often it is renewed.
-          <>
-            {editorLabel !== undefined && (
-              <EditorBandToggle
-                label={editorLabel}
-                modes={editorModes}
-                pending={editorPending}
-              />
-            )}
-            {freshness ?? (
-              <RefreshControl
-                refresh={workbench.refresh}
-                variant="outline"
-                busy={busy}
-              />
-            )}
-            {expandable && (
-              <ViewExpandToggle expansion={fill} ref={expandViewRef} />
-            )}
-          </>
-        }
-        onSaved={workbench.onSaved}
-        onCreated={onCreated}
-        onRenamed={workbench.onRenamed}
-        onDeleted={workbench.onDeleted}
-        onRecovered={workbench.onRecovered}
-      />
-    </div>
+    <HeaderSwitchingContext.Provider value={switching}>
+      <div
+        data-slot="view-header-block"
+        data-switching={switching || undefined}
+      >
+        <ViewHeader
+          state={state}
+          kind={kind}
+          commands={commands}
+          titleId={titleId}
+          titleRef={titleRef}
+          actions={
+            !switching &&
+            actions != null && (
+              <RenderBoundary
+                name="actions"
+                compact
+                resetKeys={resetKeys}
+                onFailure={onRenderFailure}
+              >
+                {actions}
+              </RenderBoundary>
+            )
+          }
+          // Something in `leading` already shows the kind and the name,
+          // so the bar does not show them a second time.
+          namesView={namesView}
+          leading={leading}
+          build={switching ? undefined : build}
+          commitElsewhere={switching ? false : commitElsewhere}
+          trailing={
+            // All three are answers to *how am I looking at this*,
+            // which is what this group is, and they read outwards: the
+            // editor governs what the view asks, filling the screen
+            // governs the room the answer gets, and the refresh
+            // governs how often it is renewed.
+            <>
+              {editorLabel !== undefined && (
+                <EditorBandToggle
+                  label={editorLabel}
+                  modes={editorModes}
+                  pending={switching ? 0 : editorPending}
+                  disabled={switching}
+                />
+              )}
+              {switching
+                ? freshness !== null && (
+                    <RefreshControl
+                      refresh={refresh}
+                      variant="outline"
+                      busy
+                      disabled
+                    />
+                  )
+                : (freshness ?? (
+                    <RefreshControl
+                      refresh={refresh}
+                      variant="outline"
+                      busy={busy}
+                    />
+                  ))}
+              {expandable && (
+                <ViewExpandToggle expansion={fill} ref={expandViewRef} />
+              )}
+            </>
+          }
+          onSaved={workbench.onSaved}
+          onCreated={onCreated}
+          onRenamed={workbench.onRenamed}
+          onDeleted={workbench.onDeleted}
+          onRecovered={workbench.onRecovered}
+        />
+      </div>
+    </HeaderSwitchingContext.Provider>
   );
 }

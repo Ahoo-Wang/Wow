@@ -41,8 +41,10 @@ import { focusIn } from '../kit/focus.js';
 import { QueryStrip } from '../kit/StatusStrip.js';
 import { ConditionBlock } from './ConditionBlock.js';
 import { EditorFold } from './EditorBand.js';
+import { HeaderSkeleton, OpeningSkeleton } from './OpeningSkeleton.js';
 import { OriginBar } from './OriginBar.js';
 import { resultBlockShown, ShellResult } from './ResultBlock.js';
+import type { StableHeader } from './stableHeader.js';
 import { StatusLine } from './StatusLine.js';
 import { TitleBar } from './TitleBar.js';
 import { filled, leftBlank, useEditorFold } from './useEditorFold.js';
@@ -51,9 +53,13 @@ import type { WorkbenchShellProps } from './WorkbenchShell.js';
 
 type Folds = ReturnType<typeof useWorkbenchFolds>;
 
+/** Inert placeholder for the editor-mode chevron while switching views. */
+const INERT_MODES = <></>;
+
 /** What the shell hands the open view: its own props, and what it worked out. */
 export interface OpenViewColumnProps extends Omit<
   WorkbenchShellProps,
+  | 'definitionId'
   | 'title'
   | 'colorMode'
   | 'preset'
@@ -75,6 +81,8 @@ export interface OpenViewColumnProps extends Omit<
 > {
   /** A view opened and is this page's to draw; nothing is drawn otherwise. */
   open: boolean;
+  /** Header state held across a view switch so the title bar stays mounted. */
+  stable: StableHeader;
   /** The kind on screen, which names the status line's words. */
   kind: ViewKind | undefined;
   /** The title's id, which the work column is labelled by. */
@@ -83,6 +91,8 @@ export interface OpenViewColumnProps extends Omit<
   namesView: boolean;
   /** What leads the title bar while the sidebar is away. */
   leading: ReactNode;
+  /** What renders below the header when no view is open (`Unopenable`, `NoViews`). */
+  fallbackBody?: ReactNode;
   fill: Folds['fill'];
   /** `WorkbenchShellProps.expandable`, its default already taken. */
   expandable: boolean;
@@ -93,15 +103,18 @@ export interface OpenViewColumnProps extends Omit<
 
 export function OpenViewColumn({
   open,
+  stable,
   kind,
   titleId,
   namesView,
   leading,
+  fallbackBody,
   fill,
   expandViewRef,
   workbench,
   expandable,
   resultFramed,
+  headerBelow,
   actions,
   freshness,
   build,
@@ -129,7 +142,7 @@ export function OpenViewColumn({
   resultWithoutQuery = false,
 }: OpenViewColumnProps) {
   const editorId = useId();
-  const { filter, runtime, state } = workbench;
+  const { filter, opened, runtime, state, unopenable } = workbench;
   // Whether there is a result, which is half of whether the result block has
   // any reason to exist.
   const describesResult = hasResult ?? viewHasResult(state);
@@ -199,27 +212,40 @@ export function OpenViewColumn({
           />
         );
 
-  if (!open || runtime === null || state === null) return null;
+  const live = open && runtime !== null && state !== null;
+  const { held, switching } = stable;
+  const hasHeaderBelow = filled(headerBelow);
+  const initialOpening =
+    !live && !switching && !unopenable && opened.status === 'loading';
+
   return (
     <>
       {/* The handle is in the title bar and the band is under the
         status line, so the two ends of the fold cannot be nested one
         inside the other — they are wrapped instead. The root draws
-        nothing (`contents`), and where a workbench does not fold its
-        editor it simply holds neither trigger nor panel. */}
-      <EditorFold open={editorIsOpen.open} onOpenChange={openEditor}>
-        <TitleBar
+        nothing (`contents`), and keeping it mounted across transitions
+        preserves the DOM identity of both `[data-slot="view-header-block"]`
+        and `[data-slot="view-header-below"]`. */}
+      <EditorFold
+        open={live ? editorIsOpen.open : false}
+        onOpenChange={openEditor}
+      >
+        <ColumnHeader
+          live={live}
+          switching={switching}
+          initialOpening={initialOpening}
+          hasHeaderBelow={hasHeaderBelow}
+          held={held}
           workbench={workbench}
-          state={state}
-          kind={runtime.kind}
           titleId={titleId}
-          titleRef={viewTitle}
+          viewTitle={viewTitle}
           actions={actions}
           resetKeys={resetKeys}
           onRenderFailure={onRenderFailure}
           namesView={namesView}
           leading={leading}
-          editorLabel={folded ? editorLabel : undefined}
+          folded={folded}
+          editorLabel={editorLabel}
           editorModes={editorModes}
           editorPending={editorPending}
           freshness={freshness}
@@ -232,105 +258,274 @@ export function OpenViewColumn({
           commitElsewhere={commitElsewhere}
         />
 
-        {/* Where this view came from, when it was opened out of another
-        (D20) or handed over from a dashboard (D26 Q33): the way
-        back, naming the origin, under the title bar and before
-        anything the view says about itself. The workbench holds
-        it; no kind's parts know it exists. */}
-        {workbench.held?.origin ? (
-          <OriginBar
-            title={workbench.held.origin.title}
-            from="view"
-            onBack={workbench.back}
-          />
-        ) : (
-          workbench.dashboardOrigin && (
-            <OriginBar
-              title={workbench.dashboardOrigin.title}
-              from="dashboard"
-              onBack={workbench.toDashboard}
-            />
-          )
+        {hasHeaderBelow && (
+          <div data-slot="view-header-below">{headerBelow}</div>
         )}
 
-        <StatusLine
-          workbench={workbench}
-          state={state}
-          kind={kind}
-          warnings={warnings}
-          besideResult={besideResult}
-          nameIssue={nameIssue}
-          conditionsHidden={editor == null || (folded && !editorIsOpen.open)}
-          {...(editor != null &&
-            folded && {
-              onShowConditions: () => editorIsOpen.set(true),
-            })}
-          errorAction={
-            typeof errorAction === 'function'
-              ? errorAction(editor != null && (!folded || editorIsOpen.open))
-              : errorAction
-          }
-        />
-
-        {/* The conditions, on a surface of their own. The block exists
-        only where there is something in it: an empty card is the
-        promise of an editor that is not there. */}
-        {editor != null && (
-          <ConditionBlock
+        {live && (
+          <OpenViewBands
+            workbench={workbench}
+            state={state}
+            kind={kind}
+            warnings={warnings}
+            besideResult={besideResult}
+            nameIssue={nameIssue}
             editor={editor}
             folded={folded}
-            id={editorId}
+            editorOpen={editorIsOpen.open}
+            onShowConditions={() => editorIsOpen.set(true)}
+            errorAction={errorAction}
+            editorId={editorId}
             resetKeys={resetKeys}
             onRenderFailure={onRenderFailure}
           />
         )}
       </EditorFold>
 
-      {/* The applied-conditions band (D12 Ⅲ): what the rows on screen
-        were fetched under, a line of its own between the editor and
-        the result — neither inside the tray, which is the draft, nor
-        inside the result block, which is the rows. It draws nothing
-        until a question has been asked. */}
-      {/* The search sits at the band's end: it is one of the
-        conditions, and the band has the width the title bar does
-        not — there, beside the title, the filter, the refresh and
-        the expand, it pushed the row onto two lines. */}
-      {search ? (
-        <div
-          data-slot="applied-row"
-          className="fve:flex fve:flex-wrap fve:items-center fve:gap-2"
-        >
-          <AppliedBar
-            filter={filter}
-            asked={asked && applied}
-            className="fve:min-w-0 fve:grow"
+      {!live && !switching && fallbackBody}
+
+      {/* The shape of the page that is coming, not a bar saying something
+        is (P-13). On initial load without `headerBelow` it draws its own
+        title-bar skeleton unless the collapsed row already stands there;
+        during a view switch the live title bar stays mounted above it. */}
+      {initialOpening && (
+        <OpeningSkeleton
+          framed={resultFramed}
+          header={!leading && !hasHeaderBelow}
+        />
+      )}
+      {switching && <OpeningSkeleton framed={resultFramed} header={false} />}
+
+      {/* The applied-conditions band (D12 Ⅲ) and search box at its end. */}
+      {live &&
+        (search ? (
+          <div
+            data-slot="applied-row"
+            className="fve:flex fve:flex-wrap fve:items-center fve:gap-2"
+          >
+            <AppliedBar
+              filter={filter}
+              asked={asked && applied}
+              className="fve:min-w-0 fve:grow"
+            />
+            <div className="fve:ml-auto">{search}</div>
+          </div>
+        ) : (
+          <AppliedBar filter={filter} asked={asked && applied} />
+        ))}
+
+      {/* The result itself (D12 Ⅳ–Ⅶ), framed only when there is content. */}
+      {live &&
+        resultBlockShown({
+          framed: resultFramed,
+          hasResult: describesResult || resultWithoutQuery,
+          pending,
+          strips: filled(strip),
+          result: filled(result),
+        }) && (
+          <ShellResult
+            framed={resultFramed}
+            slots={resultSlots}
+            toolbar={toolbar}
+            strip={strip}
+            result={result}
+            resetKeys={resetKeys}
+            onRenderFailure={onRenderFailure}
           />
-          <div className="fve:ml-auto">{search}</div>
-        </div>
+        )}
+    </>
+  );
+}
+
+/**
+ * The top row of the work column: the live or switching `TitleBar`, the
+ * collapsed-sidebar fallback row, or the standalone header skeleton when
+ * `headerBelow` sits between the header and the body skeleton.
+ */
+function ColumnHeader({
+  live,
+  switching,
+  initialOpening,
+  hasHeaderBelow,
+  held,
+  workbench,
+  titleId,
+  viewTitle,
+  actions,
+  resetKeys,
+  onRenderFailure,
+  namesView,
+  leading,
+  folded,
+  editorLabel,
+  editorModes,
+  editorPending,
+  freshness,
+  busy,
+  expandable,
+  fill,
+  expandViewRef,
+  onCreated,
+  build,
+  commitElsewhere,
+}: Pick<
+  OpenViewColumnProps,
+  | 'workbench'
+  | 'titleId'
+  | 'actions'
+  | 'onRenderFailure'
+  | 'namesView'
+  | 'leading'
+  | 'editorLabel'
+  | 'editorModes'
+  | 'freshness'
+  | 'expandable'
+  | 'fill'
+  | 'expandViewRef'
+  | 'build'
+  | 'commitElsewhere'
+> & {
+  live: boolean;
+  switching: boolean;
+  initialOpening: boolean;
+  hasHeaderBelow: boolean;
+  held: StableHeader['held'];
+  viewTitle: React.RefObject<HTMLHeadingElement | null>;
+  resetKeys: readonly unknown[];
+  folded: boolean;
+  editorPending: number;
+  busy: boolean;
+  onCreated(): void;
+}) {
+  const { runtime, state } = workbench;
+  const headerState = live ? state : held?.state;
+  const headerKind = live ? runtime?.kind : held?.kind;
+  if ((live || switching) && headerState && headerKind) {
+    return (
+      <TitleBar
+        workbench={workbench}
+        state={headerState}
+        kind={headerKind}
+        commands={switching && held ? held.commands : workbench.commands}
+        refresh={switching && held ? held.refresh : workbench.refresh}
+        switching={switching}
+        titleId={titleId}
+        titleRef={viewTitle}
+        actions={actions}
+        resetKeys={resetKeys}
+        onRenderFailure={onRenderFailure}
+        namesView={namesView}
+        leading={leading}
+        editorLabel={
+          switching ? held?.editorLabel : folded ? editorLabel : undefined
+        }
+        editorModes={
+          switching
+            ? held?.hasEditorModes
+              ? INERT_MODES
+              : undefined
+            : editorModes
+        }
+        editorPending={editorPending}
+        freshness={freshness}
+        busy={busy}
+        expandable={expandable}
+        fill={fill}
+        expandViewRef={expandViewRef}
+        onCreated={onCreated}
+        build={build}
+        commitElsewhere={commitElsewhere}
+      />
+    );
+  }
+  if (leading) {
+    return (
+      /* Without an open view there is no title bar to carry the way back,
+        and a workbench that could not be un-collapsed would be a trap.
+        It is the same bar, so it declares `@container/header` and keeps
+        `ViewHeader`'s alignment (`items-center gap-2`). */
+      <div className="fve:@container/header fve:flex fve:min-h-10 fve:items-center fve:gap-2">
+        {leading}
+      </div>
+    );
+  }
+  if (initialOpening && hasHeaderBelow) return <HeaderSkeleton />;
+  return null;
+}
+
+/** The origin bar, status line and condition tray rendered under the title bar. */
+function OpenViewBands({
+  workbench,
+  state,
+  kind,
+  warnings,
+  besideResult,
+  nameIssue,
+  editor,
+  folded,
+  editorOpen,
+  onShowConditions,
+  errorAction,
+  editorId,
+  resetKeys,
+  onRenderFailure,
+}: Pick<
+  OpenViewColumnProps,
+  | 'workbench'
+  | 'kind'
+  | 'warnings'
+  | 'besideResult'
+  | 'nameIssue'
+  | 'editor'
+  | 'errorAction'
+  | 'onRenderFailure'
+> & {
+  state: NonNullable<OpenViewColumnProps['workbench']['state']>;
+  folded: boolean;
+  editorOpen: boolean;
+  onShowConditions(): void;
+  editorId: string;
+  resetKeys: readonly unknown[];
+}) {
+  return (
+    <>
+      {workbench.held?.origin ? (
+        <OriginBar
+          title={workbench.held.origin.title}
+          from="view"
+          onBack={workbench.back}
+        />
       ) : (
-        <AppliedBar filter={filter} asked={asked && applied} />
+        workbench.dashboardOrigin && (
+          <OriginBar
+            title={workbench.dashboardOrigin.title}
+            from="dashboard"
+            onBack={workbench.toDashboard}
+          />
+        )
       )}
 
-      {/* The result itself (D12 Ⅳ–Ⅶ).
+      <StatusLine
+        workbench={workbench}
+        state={state}
+        kind={kind}
+        warnings={warnings}
+        besideResult={besideResult}
+        nameIssue={nameIssue}
+        conditionsHidden={editor == null || (folded && !editorOpen)}
+        {...(editor != null && folded && { onShowConditions })}
+        errorAction={
+          typeof errorAction === 'function'
+            ? errorAction(editor != null && (!folded || editorOpen))
+            : errorAction
+        }
+      />
 
-        Only where there is a result to frame, one on its way, or
-        something to say about the last one (`resultBlockShown`): a
-        block around none of those is the empty block this package's
-        own layout rule forbids, and for a config that will not run
-        it was a frame around a toolbar. */}
-      {resultBlockShown({
-        framed: resultFramed,
-        hasResult: describesResult || resultWithoutQuery,
-        pending,
-        strips: filled(strip),
-        result: filled(result),
-      }) && (
-        <ShellResult
-          framed={resultFramed}
-          slots={resultSlots}
-          toolbar={toolbar}
-          strip={strip}
-          result={result}
+      {editor != null && (
+        <ConditionBlock
+          editor={editor}
+          folded={folded}
+          id={editorId}
           resetKeys={resetKeys}
           onRenderFailure={onRenderFailure}
         />

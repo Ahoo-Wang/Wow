@@ -76,6 +76,9 @@ internal object SchemaShapes {
     /** The prefix of Wow's own keywords (`x-wow-alias`, `x-wow-sensitive`, …). */
     private const val WOW_KEYWORD_PREFIX = "x-wow-"
 
+    /** Whether [keyword] says what a value is and holds no rule of which values are: an annotation or Wow's own. */
+    fun annotates(keyword: String): Boolean = keyword in ANNOTATIONS || keyword.startsWith(WOW_KEYWORD_PREFIX)
+
     /** The schema that accepts nothing, `false`. */
     val FALSE: Map<String, Any?> = mapOf("not" to emptyMap<String, Any?>())
 
@@ -200,7 +203,7 @@ internal object SchemaShapes {
     ): Map<String, Any?> {
         val held = siblings.filter { (keyword, value) ->
             keyword in definition && definition[keyword] != value && keyword != PROPERTIES && keyword != REQUIRED &&
-                keyword !in ANNOTATIONS && !keyword.startsWith(WOW_KEYWORD_PREFIX)
+                !annotates(keyword)
         }
         val bounds = held.mapNotNull { (keyword, value) ->
             tighter(keyword, definition[keyword], value)?.let { keyword to it }

@@ -43,7 +43,7 @@ export function useOverflowing(
     const node = port.current;
     if (!node) return;
     const measure = () => {
-      const next = measureOverflow(node, scrolls);
+      const next = measureOverflow(node, table.current, scrolls);
       setOverflow(previous => (sameOverflow(previous, next) ? previous : next));
     };
     measure();
@@ -90,15 +90,34 @@ interface Overflow {
 const FITS: Overflow = { overflowing: false, start: false, end: false };
 
 /** One reading of the port. */
-function measureOverflow(node: HTMLElement, scrolls: boolean): Overflow {
+function measureOverflow(
+  node: HTMLElement,
+  table: HTMLElement | null,
+  scrolls: boolean,
+): Overflow {
   const room = node.scrollWidth - node.clientWidth;
   const overflowing = room > 1;
   if (!overflowing || !scrolls) return { ...FITS, overflowing };
   return {
     overflowing,
     start: node.scrollLeft > 1,
-    end: node.scrollLeft < room - 1,
+    end: node.scrollLeft < room - 1 && morePastEnd(node, table),
   };
+}
+
+/**
+ * Whether any part of the table still extends past the scrollport's rendered
+ * right edge. With `scrollbar-gutter: stable`, Chromium reduces `clientWidth`
+ * by the reserved gutter while still clamping `scrollLeft` to
+ * `scrollWidth - offsetWidth` when no classic vertical scrollbar is active, so
+ * `scrollWidth - clientWidth - scrollLeft` stays 15px even at the far right.
+ */
+function morePastEnd(node: HTMLElement, table: HTMLElement | null): boolean {
+  if (!table) return true;
+  const tableRect = table.getBoundingClientRect();
+  const portRect = node.getBoundingClientRect();
+  if (tableRect.width === 0 || portRect.width === 0) return true;
+  return tableRect.right > portRect.right + 1;
 }
 
 function sameOverflow(a: Overflow, b: Overflow): boolean {
