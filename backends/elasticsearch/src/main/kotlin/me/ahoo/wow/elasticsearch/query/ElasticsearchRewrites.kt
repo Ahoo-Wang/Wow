@@ -25,7 +25,6 @@ import jakarta.json.JsonValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -114,13 +113,8 @@ internal class ElasticsearchRewrites(
     fun follow(index: String): Job? {
         val debt = owed[index] ?: return null
         if (!debt.claim()) return null
-        return scope.launch(start = CoroutineStart.ATOMIC) {
-            try {
-                look(index, debt)
-            } finally {
-                debt.release()
-            }
-        }
+        // The claim is released once the look ends, however it ends.
+        return scope.launch { look(index, debt) }.apply { invokeOnCompletion { debt.release() } }
     }
 
     @Suppress("TooGenericExceptionCaught") // Whatever fails a look leaves the rewrite owed, for a later look.
@@ -131,8 +125,9 @@ internal class ElasticsearchRewrites(
             if (status != null && !status.completed()) return
             val ended = if (status == null) Ended("its task [$task] is gone", again = true) else endOf(status)
             ended(index, debt, ended)
+        } catch (failure: CancellationException) {
+            throw failure
         } catch (failure: Exception) {
-            if (failure is CancellationException) throw failure
             val wait = debt.backOff(clear = false)
             log.warn(failure) {
                 "Elasticsearch index [$index]: the look at the rewrite of its earlier documents for ${debt.fields} " +
@@ -146,8 +141,10 @@ internal class ElasticsearchRewrites(
     @Suppress("TooGenericExceptionCaught") // A task the cluster does not know is answered; the look takes the rest.
     private suspend fun read(task: String): GetTasksResponse? = try {
         client.tasks().get { it.taskId(task) }.awaitElasticsearch()
+    } catch (failure: CancellationException) {
+        throw failure
     } catch (failure: Exception) {
-        if (failure is CancellationException || !gone(failure)) throw failure
+        if (!gone(failure)) throw failure
         null
     }
 
@@ -190,8 +187,9 @@ internal class ElasticsearchRewrites(
             val failed = refresh.shards()?.failed()?.toInt() ?: 0
             check(failed == 0) { "its refresh failed on $failed shard copies" }
             debt.started(rewrite(index, debt.fields))
+        } catch (failure: CancellationException) {
+            throw failure
         } catch (failure: Exception) {
-            if (failure is CancellationException) throw failure
             val wait = debt.backOff(clear = true)
             log.warn(failure) {
                 "Elasticsearch index [$index] did not start the rewrite of its earlier documents for ${debt.fields} " +
