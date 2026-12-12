@@ -77,5 +77,8 @@ class PostgresHavingOperandTest {
             parameters(condition(BigDecimal(text))).assert()
                 .containsExactly(SqlParameter.Numeric(BigDecimal.valueOf(0.0)))
         }
+        // Past numeric's 16,383 fractional digits, its double 1: a value no JSON body carries, but the API builds.
+        parameters(condition(BigDecimal("1." + "0".repeat(19_999) + "1"))).assert()
+            .containsExactly(SqlParameter.Numeric(BigDecimal.valueOf(1.0)))
     }
 }
