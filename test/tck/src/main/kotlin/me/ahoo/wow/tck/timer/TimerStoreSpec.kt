@@ -293,8 +293,8 @@ abstract class TimerStoreSpec {
             val next = timer(key = "next", version = 5)
             listOf(held, next).forEach { store.put(it) }
             store.cancelAll(owner, 4).assert().isEqualTo(1)
-            store.find(owner, "held")?.status.assert().isEqualTo(TimerStatus.CANCELLED)
-            store.find(owner, "next")?.status.assert().isEqualTo(TimerStatus.PENDING)
+            store.find(owner, "held")!!.status.assert().isEqualTo(TimerStatus.CANCELLED)
+            store.find(owner, "next")!!.status.assert().isEqualTo(TimerStatus.PENDING)
         }
 
     @Test
