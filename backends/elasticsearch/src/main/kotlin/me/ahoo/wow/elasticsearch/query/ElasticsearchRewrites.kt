@@ -17,11 +17,22 @@ import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch.tasks.GetTasksResponse
 import io.github.oshai.kotlinlogging.KotlinLogging
+import jakarta.json.JsonNumber
 import jakarta.json.JsonObject
+import jakarta.json.JsonString
+import jakarta.json.JsonValue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -33,15 +44,21 @@ import kotlin.time.TimeSource
  * ([ElasticsearchStateMappings.manage]), until their tasks end clean (#8953). A rewrite reads the index as last
  * refreshed, so each run refreshes it first: a document written just before the mapping is indexed again too. Its
  * task runs in the background ([rewrite] starts it and answers its id); [follow], which each query of the index calls,
- * looks at it at most once each [FOLLOW_INTERVAL] and runs it again, after a back-off, when it did not end clean and
- * a run again may end otherwise. Nothing looks at a debt while no query comes: the queries are what need it. A debt
- * lives as long as this node: one owed when the node stops is lost (#8958).
+ * looks at it at most once each [FOLLOW_INTERVAL], apart from the query, and runs it again, after a back-off, when it
+ * did not end clean and a run again may end otherwise. Nothing looks at a debt while no query comes: the queries are
+ * what need it. A debt lives as long as this node: one owed when the node stops is lost (#8958).
  */
 internal class ElasticsearchRewrites(
     private val client: ElasticsearchAsyncClient,
     /** Starts the rewrite of [index]'s documents for the fields named, in the background: its task's id. */
     private val rewrite: suspend (index: String, fields: List<String>) -> String,
     private val timeSource: TimeSource = TimeSource.Monotonic,
+    /**
+     * Where the looks run, apart from the queries that ask for them, so that none holds a query. Each launch is one
+     * look, bounded by the client's own timeouts; none is a loop.
+     */
+    private val scope: CoroutineScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineName("wow-elasticsearch-rewrites")),
 ) {
     private val owed = ConcurrentHashMap<String, Debt>()
 
@@ -50,67 +67,96 @@ internal class ElasticsearchRewrites(
 
     /**
      * [index] owes a rewrite of its earlier documents for [fields], just mapped: started now, after a refresh. One it
-     * owed already is replaced, its fields kept: a rewrite indexes every document again.
+     * owed already is replaced, its fields kept: a rewrite indexes every document again. It never fails: a rewrite
+     * that does not start stays owed, for a look after a back-off.
      */
     suspend fun owe(index: String, fields: List<String>) {
         val debt = owed.merge(index, Debt(fields, timeSource)) { owing, more ->
             Debt((owing.fields + more.fields).distinct(), timeSource)
         }!!
-        start(index, debt)
+        // A debt is made claimed, by this call until its start returns: no look starts it beside this one.
+        try {
+            start(index, debt)
+        } finally {
+            debt.release()
+        }
     }
 
     /**
-     * Looks at the rewrite [index] owes, if any, when it is due: done once its task ended clean; run again, after a
-     * refresh and a back-off, when its task was cancelled, is gone, or failed in a way a run again may not (a search or
-     * a rejected write), and when it did not start; given up, with a warning, when a document does not fit the
-     * mapping, which every run would meet again. It never fails: a query of the index calls it, and a read of the task
-     * that fails is tried again at the next look.
+     * Has the rewrite [index] owes looked at, if any, when it is due and no other look holds it; returns the look it
+     * launched, or null. An index that owes nothing costs one map read. The look runs apart from the caller, a query of
+     * the index, and never fails it, delays it or changes its answer: the rewrite is done once its task ended clean;
+     * run again, after a refresh and a back-off, when its task was cancelled, is gone, or failed in a way a run again
+     * may not (a search or a rejected write), and when it did not start; given up, logged as an error, when a document
+     * does not fit the mapping, which every run would meet again. A look that fails is logged, and the rewrite stays
+     * owed for a look after a back-off.
      */
-    @Suppress("TooGenericExceptionCaught") // Any failure to read the task leaves the debt for the next look.
-    suspend fun follow(index: String) {
-        val debt = owed[index] ?: return
-        if (!debt.due()) return
+    fun follow(index: String): Job? {
+        val debt = owed[index] ?: return null
+        if (!debt.claim()) return null
+        return scope.launch(start = CoroutineStart.ATOMIC) {
+            try {
+                look(index, debt)
+            } finally {
+                debt.release()
+            }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Whatever fails a look leaves the rewrite owed, for a later look.
+    private suspend fun look(index: String, debt: Debt) {
         try {
-            val task = debt.task
-            if (task == null) {
-                start(index, debt)
-                return
-            }
-            val status = try {
-                client.tasks().get { it.taskId(task) }.awaitElasticsearch()
-            } catch (failure: Exception) {
-                if (failure is CancellationException) throw failure
-                if (!gone(failure)) {
-                    log.debug(failure) { "Reading the rewrite task [$task] of Elasticsearch index [$index] failed." }
-                    return
-                }
-                null
-            }
+            val task = debt.task ?: return start(index, debt)
+            val status = read(task)
             if (status != null && !status.completed()) return
+            // A later mapping replaced the debt: its own rewrite covers every document.
+            if (owed[index] !== debt) return
             val ended = if (status == null) Ended("its task [$task] is gone", again = true) else endOf(status)
-            when {
-                ended == null -> {
-                    owed.remove(index, debt)
-                    log.info { "Elasticsearch index [$index] indexed its earlier documents again for ${debt.fields}." }
-                }
-                !ended.again -> {
-                    owed.remove(index, debt)
-                    log.warn {
-                        "Elasticsearch index [$index]: the rewrite of its earlier documents for ${debt.fields} " +
-                            "${ended.why}; it is not run again: a document does not fit the mapping of these fields, " +
-                            "and every run would meet it."
-                    }
-                }
-                else -> {
-                    val wait = debt.failed()
-                    log.warn {
-                        "Elasticsearch index [$index]: the rewrite of its earlier documents for ${debt.fields} " +
-                            "${ended.why}; it runs again in $wait, at the next query of the index."
-                    }
+            ended(index, debt, ended)
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            val wait = debt.backOff(clear = false)
+            log.warn(failure) {
+                "Elasticsearch index [$index]: the look at the rewrite of its earlier documents for ${debt.fields} " +
+                    "failed ($failure); the rewrite stays owed, and is looked at again in $wait, at a query of the " +
+                    "index."
+            }
+        }
+    }
+
+    /** The task [task] as the cluster reports it; null when the cluster does not know it: its result is gone. */
+    @Suppress("TooGenericExceptionCaught") // A task the cluster does not know is answered; the look takes the rest.
+    private suspend fun read(task: String): GetTasksResponse? = try {
+        client.tasks().get { it.taskId(task) }.awaitElasticsearch()
+    } catch (failure: Exception) {
+        if (failure is CancellationException || !gone(failure)) throw failure
+        null
+    }
+
+    private fun ended(index: String, debt: Debt, ended: Ended?) {
+        when {
+            ended == null -> {
+                owed.remove(index, debt)
+                log.info { "Elasticsearch index [$index] indexed its earlier documents again for ${debt.fields}." }
+            }
+            !ended.again -> {
+                owed.remove(index, debt)
+                log.error {
+                    "Elasticsearch index [$index]: the rewrite of its earlier documents for ${debt.fields} " +
+                        "${ended.why}. It is not run again: a document whose value does not fit the mapping of these " +
+                        "fields fails every run. The documents it did not reach are not found by these fields until " +
+                        "each is written again, or the index is rebuilt: a snapshot index by rebuilding its " +
+                        "aggregate's snapshots, an events index by raising its store's sink generation (Operate, " +
+                        "Elasticsearch, Rebuild)."
                 }
             }
-        } finally {
-            debt.looked()
+            else -> {
+                val wait = debt.backOff(clear = true)
+                log.warn {
+                    "Elasticsearch index [$index]: the rewrite of its earlier documents for ${debt.fields} " +
+                        "${ended.why}; it runs again in $wait, after a refresh, at a query of the index."
+                }
+            }
         }
     }
 
@@ -125,10 +171,10 @@ internal class ElasticsearchRewrites(
             debt.started(rewrite(index, debt.fields))
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
-            val wait = debt.failed()
+            val wait = debt.backOff(clear = true)
             log.warn(failure) {
                 "Elasticsearch index [$index] did not start the rewrite of its earlier documents for ${debt.fields} " +
-                    "($failure); it runs again in $wait, at the next query of the index."
+                    "($failure); it runs again in $wait, after a refresh, at a query of the index."
             }
         }
     }
@@ -145,12 +191,25 @@ internal class ElasticsearchRewrites(
         if (failures == null || failures.isEmpty()) return null
         // A document refused as it is (a 4xx but a rejection, 429) is refused by every run; a rejection or a search
         // failure may pass the next one.
-        val refused = failures.any { failure ->
-            val code = (failure as? JsonObject)?.getInt("status", 0) ?: 0
+        val refused = failures.firstOrNull { failure ->
+            val code = statusOf(failure)
             code in CLIENT_ERRORS && code != TOO_MANY_REQUESTS
-        }
-        return Ended("failed on ${failures.size} documents (${failures.first()})", again = !refused)
+        } ?: return Ended("failed on ${failures.size} documents (${failures.first()})", again = true)
+        return Ended("failed on ${failures.size} documents, the first refused ${describe(refused)}", again = false)
     }
+
+    /** One bulk failure of a rewrite's response: its document's id, its status and its cause. */
+    private fun describe(failure: JsonValue): String {
+        val fields = failure as? JsonObject ?: return failure.toString()
+        val id = (fields["id"] as? JsonString)?.string
+        val cause = fields["cause"] as? JsonObject
+        val type = (cause?.get("type") as? JsonString)?.string
+        val reason = (cause?.get("reason") as? JsonString)?.string
+        return "document [$id] (status ${statusOf(failure)}, $type: $reason)"
+    }
+
+    private fun statusOf(failure: JsonValue): Int =
+        ((failure as? JsonObject)?.get("status") as? JsonNumber)?.intValue() ?: 0
 
     /** Whether [failure] says the task is not known to the cluster: its result is gone, or it never was. */
     private fun gone(failure: Throwable): Boolean =
@@ -162,45 +221,54 @@ internal class ElasticsearchRewrites(
     private class Ended(val why: String, val again: Boolean)
 
     /**
-     * A rewrite an index owes: of [fields], its task once started. A look is [due] [FOLLOW_INTERVAL] after the last
-     * while its task runs, and a back-off after a failed attempt, doubling up to [MAX_RETRY_WAIT].
+     * A rewrite an index owes: of [fields], its task once started. A look is [claim]ed by one caller at a time, with a
+     * compare-and-set, and is due [FOLLOW_INTERVAL] after the last while its task runs, and a back-off after a failed
+     * attempt, doubling up to [MAX_RETRY_WAIT]. Only the holder of the claim changes it.
      */
     private class Debt(val fields: List<String>, private val time: TimeSource) {
+        /** Held by the one caller looking at it: its [owe] until its start returns, then a [follow]'s look. */
+        private val looking = AtomicBoolean(true)
+
         @Volatile
         var task: String? = null
             private set
 
+        @Volatile
         private var lookedAt: TimeMark = time.markNow()
-        private var wait: Duration = FOLLOW_INTERVAL
-        private var failures = 0
-        private var looking = false
 
-        /** Whether this caller looks now: none is looking, and the last look is [wait] old. */
-        @Synchronized
-        fun due(): Boolean {
-            if (looking || lookedAt.elapsedNow() < wait) return false
-            looking = true
+        @Volatile
+        private var wait: Duration = FOLLOW_INTERVAL
+
+        /** The attempts that failed; the claim orders its holders. */
+        private var failures = 0
+
+        /**
+         * Whether this caller looks now: the last look is [wait] old and no other caller holds the claim. It never
+         * waits: a caller that loses the claim goes on.
+         */
+        fun claim(): Boolean {
+            if (lookedAt.elapsedNow() < wait || !looking.compareAndSet(false, true)) return false
+            // A look that ended between the two reads marked its own time: this one is not due after all.
+            if (lookedAt.elapsedNow() < wait) {
+                looking.set(false)
+                return false
+            }
             lookedAt = time.markNow()
             return true
         }
 
-        @Synchronized
-        fun looked() {
-            looking = false
-        }
+        fun release() = looking.set(false)
 
         /** Its rewrite started as [task]: looked at again [FOLLOW_INTERVAL] from now. */
-        @Synchronized
         fun started(task: String) {
             this.task = task
             lookedAt = time.markNow()
             wait = FOLLOW_INTERVAL
         }
 
-        /** An attempt failed: no task, and the next look after the back-off it answers. */
-        @Synchronized
-        fun failed(): Duration {
-            task = null
+        /** An attempt failed: no task when [clear], and the next look after the back-off it answers. */
+        fun backOff(clear: Boolean): Duration {
+            if (clear) task = null
             failures++
             lookedAt = time.markNow()
             wait = (FOLLOW_INTERVAL * (1 shl (failures - 1).coerceAtMost(MAX_DOUBLINGS))).coerceAtMost(MAX_RETRY_WAIT)

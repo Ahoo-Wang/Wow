@@ -13,10 +13,18 @@
 
 package me.ahoo.wow.elasticsearch.query
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ErrorCause
 import co.elastic.clients.elasticsearch._types.ErrorResponse
+import co.elastic.clients.elasticsearch.core.SearchRequest
+import co.elastic.clients.elasticsearch.core.SearchResponse
+import co.elastic.clients.elasticsearch.core.search.Hit
+import co.elastic.clients.elasticsearch.core.search.TotalHitsRelation
 import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
 import co.elastic.clients.elasticsearch.indices.RefreshRequest
 import co.elastic.clients.elasticsearch.indices.RefreshResponse
@@ -27,12 +35,23 @@ import co.elastic.clients.json.JsonData
 import co.elastic.clients.util.ObjectBuilder
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.async
+import io.mockk.verify
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.list
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.slf4j.LoggerFactory
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
 import java.io.IOException
+import java.lang.management.ManagementFactory
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -68,9 +87,17 @@ class ElasticsearchRewritesTest {
             reads.incrementAndGet()
             (if (answers.size > 1) answers.removeFirst() else answers.first()).invoke()
         }
+        val hit = Hit.of<ObjectNode> { it.index(INDEX).id("a").source(JsonNodeFactory.instance.objectNode()) }
+        val found = SearchResponse.of<ObjectNode> { response ->
+            response.took(0).timedOut(false)
+                .shards { it.total(1).successful(1).failed(0) }
+                .hits { it.hits(listOf(hit)).total { total -> total.value(2).relation(TotalHitsRelation.Eq) } }
+        }
         mockk {
             every { indices() } returns indices
             every { tasks() } returns tasks
+            every { search(any<SearchRequest>(), ObjectNode::class.java) } returns
+                CompletableFuture.completedFuture(found)
         }
     }
 
@@ -86,6 +113,29 @@ class ElasticsearchRewritesTest {
         },
         time,
     )
+
+    /** The look the last query launched, if any. */
+    @Volatile
+    private var launched: Job? = null
+
+    /** A query backend of the index whose queries have its rewrite looked at, as the bindings make it. */
+    private val backend = ElasticsearchQueryBackend(
+        AggregateType("ctx", "thing"),
+        client,
+        INDEX,
+        object : ElasticsearchQueryDocuments {
+            override val tieBreakers = emptyList<String>()
+            override val storeFields = emptyList<String>()
+            override fun record(source: ObjectNode): ObjectNode = source
+        },
+        before = { rewrites.follow(INDEX)?.let { launched = it } },
+    )
+
+    private suspend fun count() =
+        backend.count(QueryAdmission.Trusted.count(CountQuery(limit = LIMIT), nativeSchema()))
+
+    private suspend fun list() =
+        backend.list(QueryAdmission.Trusted.list(ListQuery(limit = 1), nativeSchema())).toList()
 
     private fun status(
         completed: Boolean = true,
@@ -111,7 +161,21 @@ class ElasticsearchRewritesTest {
         },
     )
 
-    private fun look() = runBlocking { rewrites.follow(INDEX) }
+    /** One query's look, waited for: none when it is not due. */
+    private fun look() = runBlocking { rewrites.follow(INDEX)?.join() }
+
+    /** The events the rewrites logged at [level] while [block] ran. */
+    private fun logged(level: Level, block: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(ElasticsearchRewrites::class.java.packageName) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == level }.map { it.formattedMessage }
+    }
 
     @Test
     fun `a rewrite is started after a refresh, and its task is read once each interval whatever the queries`() {
@@ -171,13 +235,19 @@ class ElasticsearchRewritesTest {
     }
 
     @Test
-    fun `a task a document did not fit the mapping of is given up, not run again`() {
-        answers += status(response = """{"failures":[{"index":"i","id":"1","status":400,"cause":{"type":"mapper"}}]}""")
+    fun `a task a document did not fit the mapping of is given up, not run again, with one error naming it`() {
+        answers += status(
+            response = """{"failures":[{"index":"i","id":"7","status":429,"cause":{"type":"rejected"}},""" +
+                """{"index":"i","id":"8","status":400,"cause":{"type":"mapper","reason":"not a date"}}]}""",
+        )
         runBlocking { rewrites.owe(INDEX, listOf("state.name")) }
         time += 10.seconds
-        look()
+        val errors = logged(Level.ERROR) { look() }
 
         rewrites.owes(INDEX).assert().isFalse()
+        errors.single().assert()
+            .contains("[$INDEX]", "[state.name]", "document [8] (status 400, mapper: not a date)")
+            .contains("not run again", "written again", "rebuilt", "sink generation")
         time += 10.minutes()
         look()
         started.size.assert().isEqualTo(1)
@@ -189,7 +259,8 @@ class ElasticsearchRewritesTest {
         answers += status()
         runBlocking { rewrites.owe(INDEX, listOf("state.name")) }
         time += 10.seconds
-        look()
+        val warnings = logged(Level.WARN) { look() }
+        warnings.single().assert().contains("[$INDEX]", "[state.name]", "looked at again in 10s")
         rewrites.owes(INDEX).assert().isTrue()
         time += 10.seconds
         look()
@@ -219,29 +290,106 @@ class ElasticsearchRewritesTest {
     }
 
     @Test
-    fun `while one query looks at the task, another does not`(): Unit = runBlocking {
+    fun `while one query's look holds the claim, another query neither looks nor waits`(): Unit = runBlocking {
         val held = CompletableFuture<GetTasksResponse>()
         answers += { held }
         rewrites.owe(INDEX, listOf("state.name"))
         time += 10.seconds
-        val first = async { rewrites.follow(INDEX) }
-        yield()
-        rewrites.follow(INDEX)
-        reads.get().assert().isEqualTo(1)
+        val first = checkNotNull(rewrites.follow(INDEX))
+        // The look is still reading the task: a second query goes straight on, with no look of its own.
+        repeat(3) { rewrites.follow(INDEX).assert().isNull() }
         held.complete(status()().get())
-        first.await()
+        first.join()
+        reads.get().assert().isEqualTo(1)
         rewrites.owes(INDEX).assert().isFalse()
     }
 
     @Test
-    fun `an index that owes nothing is not read`() {
+    fun `a look whose task's report has an unexpected shape fails nothing, and keeps the debt`() {
+        answers += status(response = """{"failures":"none"}""")
+        answers += status()
+        runBlocking { rewrites.owe(INDEX, listOf("state.name")) }
+        time += 10.seconds
+        val job = runBlocking { checkNotNull(rewrites.follow(INDEX)).also { it.join() } }
+
+        job.isCancelled.assert().isFalse()
+        rewrites.owes(INDEX).assert().isTrue()
+        time += 10.seconds
         look()
-        reads.get().assert().isEqualTo(0)
+        rewrites.owes(INDEX).assert().isFalse()
+        started.size.assert().isEqualTo(1)
     }
+
+    @Test
+    fun `an index that owes nothing costs one map read, with no look, no client call and no allocation`() {
+        rewrites.follow(INDEX).assert().isNull()
+        verify(exactly = 0) {
+            client.tasks()
+            client.indices()
+        }
+        val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        repeat(WARM_UP) { rewrites.follow(INDEX) }
+        val before = threads.currentThreadAllocatedBytes
+        repeat(CALLS) { rewrites.follow(INDEX) }
+        val allocated = threads.currentThreadAllocatedBytes - before
+        // One object a call would be at least 16 bytes each: CALLS times that.
+        allocated.assert().isLessThan(CALLS.toLong())
+    }
+
+    @Test
+    fun `a query whose look at the task fails answers as it would, and the debt stays`(): Unit = runBlocking {
+        answers += failing(IOException("the tasks API is down"))
+        rewrites.owe(INDEX, listOf("state.name"))
+        time += 10.seconds
+
+        count().assert().isEqualTo(2L)
+        checkNotNull(launched).join()
+        reads.get().assert().isEqualTo(1)
+        rewrites.owes(INDEX).assert().isTrue()
+
+        // A list, whose hook runs as its flow is collected, the same.
+        launched = null
+        time += 10.seconds
+        list().size.assert().isEqualTo(1)
+        checkNotNull(launched).join()
+        reads.get().assert().isEqualTo(2)
+        rewrites.owes(INDEX).assert().isTrue()
+    }
+
+    @Test
+    @Timeout(QUERY_TIMEOUT_SECONDS)
+    fun `a query answers while its look at the task still waits on the cluster`(): Unit = runBlocking {
+        answers += { CompletableFuture() }
+        rewrites.owe(INDEX, listOf("state.name"))
+        time += 10.seconds
+
+        count().assert().isEqualTo(2L)
+        list().size.assert().isEqualTo(1)
+        val look = checkNotNull(launched)
+        look.isActive.assert().isTrue()
+        look.cancel()
+    }
+
+    @Test
+    fun `a query of an index that owes nothing launches no look and calls nothing but its search`(): Unit =
+        runBlocking {
+            count().assert().isEqualTo(2L)
+            launched.assert().isNull()
+            verify(exactly = 0) {
+                client.tasks()
+                client.indices()
+            }
+        }
 
     private fun Int.minutes() = (this * 60).seconds
 
     private companion object {
         const val INDEX = "wow_snapshot__ctx__thing"
+        const val WARM_UP = 10_000
+        const val LIMIT = 100
+
+        /** A query held by its look would wait for a read that never answers: the row fails at this bound. */
+        const val QUERY_TIMEOUT_SECONDS = 30L
+        const val CALLS = 100_000
     }
 }

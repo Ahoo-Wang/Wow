@@ -97,7 +97,7 @@ class ElasticsearchMappingRewriteTest {
         repeat(MAX_LOOKS) {
             if (!owes(index)) return
             time += 10.seconds
-            follow(index)
+            follow(index)?.join()
             delay(LOOK_PAUSE)
         }
         owes(index).assert().describedAs("the rewrite of [$index] ended").isFalse()
@@ -168,7 +168,7 @@ class ElasticsearchMappingRewriteTest {
         mappings.followed()
         repeat(3) {
             time += 10.seconds
-            mappings.follow(index)
+            mappings.follow(index)?.join()
         }
 
         // A node that finds the field mapped: nothing to map, nothing owed.

@@ -19,6 +19,7 @@ import co.elastic.clients.elasticsearch._types.SlicesCalculation
 import co.elastic.clients.elasticsearch._types.mapping.Property
 import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.Job
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
@@ -148,8 +149,11 @@ internal class ElasticsearchStateMappings(
         return task
     }
 
-    /** Looks at the rewrite [index] owes, if any ([ElasticsearchRewrites.follow]): each query of the index calls it. */
-    suspend fun follow(index: String) = rewrites.follow(index)
+    /**
+     * Has the rewrite [index] owes looked at, apart from the caller, if any is due ([ElasticsearchRewrites.follow]):
+     * each query of the index calls it. Returns the look launched, or null.
+     */
+    fun follow(index: String): Job? = rewrites.follow(index)
 
     /** Whether [index] owes a rewrite of its earlier documents. */
     internal fun owes(index: String): Boolean = rewrites.owes(index)

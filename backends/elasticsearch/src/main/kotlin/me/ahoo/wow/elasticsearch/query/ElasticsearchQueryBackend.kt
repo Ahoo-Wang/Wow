@@ -87,8 +87,11 @@ internal class ElasticsearchQueryBackend(
     private val documents: ElasticsearchQueryDocuments,
     private val batchSize: Int = DEFAULT_SEARCH_BATCH_SIZE,
     keepAlive: Duration = DEFAULT_PIT_KEEP_ALIVE,
-    /** Run before each query: the index's mappings look at a rewrite it owes ([ElasticsearchStateMappings.follow]). */
-    private val before: suspend () -> Unit = {},
+    /**
+     * Called before each query, and not awaited: the index's mappings have a rewrite it owes looked at, apart from the
+     * query ([ElasticsearchStateMappings.follow]). It neither suspends nor fails.
+     */
+    private val before: () -> Unit = {},
     /**
      * Asked when a read finds the index missing, before it is answered as empty: it throws the refusal of an index
      * that was removed, and returns for one that does not exist yet.
