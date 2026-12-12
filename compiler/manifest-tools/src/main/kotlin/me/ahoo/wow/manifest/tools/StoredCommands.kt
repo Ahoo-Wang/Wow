@@ -58,8 +58,9 @@ internal object StoredCommands {
      * [existing]'s aggregates or subscriptions schedule ([ScheduledCommands], [peers] resolving a reference to another
      * context): the entry's fields less those back at a shape their earlier value reads as, plus each field the body
      * removed, under the command's current name. A command scheduled with no field removed gets none. A command of
-     * [current] no longer scheduled keeps its entry, since the timers its earlier releases stored still fire; one
-     * removed loses it, which only a history given up records (`removedCommand`).
+     * [current] no longer scheduled keeps its entry, since the timers its earlier releases stored still fire. One
+     * removed loses it: while [existing] schedules it, its removal is refused (`removedCommand`, #8482) unless the
+     * history is given up; one no longer scheduled, and a command unscheduled before it lost a field, are #8943's.
      */
     fun next(
         existing: Baseline?,

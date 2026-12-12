@@ -119,9 +119,11 @@ class StoredCommandsTest {
         }
         assertThrows<IllegalStateException> {
             ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner)
-        }.message.assert().contains(listOf(UNREADABLE) + refused)
+        }.message.assert().contains(UNREADABLE, refused.first())
+        // The report keeps every change: the field back is unreadable, and not also an optional field added.
+        build.report.readText().assert().contains(refused).doesNotContain("ADDITIVE")
         // Neither -PallowBreaking records it: it is the service's own stored history, not its contract.
-        assertThrows<IllegalStateException> { build.record() }.message.assert().contains(refused)
+        assertThrows<IllegalStateException> { build.record() }.message.assert().contains(refused.first())
     }
 
     @Test
@@ -160,6 +162,7 @@ class StoredCommandsTest {
         build.baseline.readText().assert().doesNotContain(STORED)
     }
 
+    /** Not this change's rule but #8482's, which keeps an entry from being dropped while its command is scheduled. */
     @Test
     fun `a scheduled command with an entry removed is refused as its timers no longer decode`(
         @TempDir directory: File,
@@ -193,6 +196,9 @@ class StoredCommandsTest {
         Baseline.read(file).storedCommands.assert().isEqualTo(
             mapOf(KEY to StoredCommand(mapOf(NOTE to STRING), mapOf("d" to emptyMap<String, Any?>()))),
         )
+        // A field's schema may be a boolean, as any JSON Schema.
+        file.writeText("""$head,"$STORED":{"$KEY":{"fields":{"note":true}}}}""")
+        Baseline.read(file).storedCommands.assert().isEqualTo(mapOf(KEY to StoredCommand(mapOf(NOTE to true))))
         mapOf(
             "[]" to "at $STORED: expected a JSON object, got array",
             """{"$KEY":1}""" to "at $STORED.$KEY: expected a JSON object, got number",
@@ -244,8 +250,14 @@ class StoredCommandsTest {
         private const val REF = "\$ref"
         private const val UNREADABLE = "leave the service's own stored history unreadable, which no version allows"
         private val AGG = Scheduler.AGGREGATE
-        private val VERSIONS = listOf("10.1.0", "11.0.0", "11.1.0", "11.2.0")
+
+        // Each release a new major: what a field back at another shape breaks of the contract a major allows.
+        private val VERSIONS = listOf("10.1.0", "11.0.0", "12.0.0", "13.0.0", "14.0.0")
+
         private fun nullable(type: String) = mapOf("type" to listOf(type, "null"))
+
+        private fun nullableObject(vararg properties: Pair<String, Any?>, required: List<String>) =
+            schema(*properties, required = required) + ("type" to listOf("object", "null"))
         private val NULLABLE_STRING = nullable("string")
         private val NOTE_OBJECT = mapOf(
             "type" to listOf("object", "null"),
@@ -265,7 +277,7 @@ class StoredCommandsTest {
             Arguments.of(name, releases.toList(), refused)
 
         @JvmStatic
-        fun table(): List<Arguments> = refused() + controls()
+        fun table(): List<Arguments> = refused() + refusedAcrossReleases() + controls()
 
         /** The sequences `main` records as an optional field added, which leave stored timers unreadable. */
         private fun refused(): List<Arguments> = listOf(
@@ -298,6 +310,27 @@ class StoredCommandsTest {
                 Release(Scheduler.NONE),
                 Release(Scheduler.NONE, NOTE to NOTE_OBJECT),
             ),
+        )
+
+        /** The same, with the entry carried through releases between the removal and the field's return. */
+        private fun refusedAcrossReleases(): List<Arguments> = listOf(
+            row(
+                "removed, kept through a later rename by @Alias, then back at another type",
+                listOf(narrowed("PutItem", NOTE, "[null, string]", "[null, object]")),
+                Release(AGG, NOTE to NULLABLE_STRING),
+                Release(AGG),
+                Release(AGG, name = "PutItem"),
+                Release(AGG, NOTE to NOTE_OBJECT, name = "PutItem"),
+            ),
+            row(
+                "removed, back at its type, removed again, then back at another type",
+                listOf(NOTE_NARROWED),
+                Release(AGG, NOTE to NULLABLE_STRING),
+                Release(AGG),
+                Release(AGG, NOTE to NULLABLE_STRING),
+                Release(AGG),
+                Release(AGG, NOTE to NOTE_OBJECT),
+            ),
             row(
                 "scheduled by a saga: removed, then back at another type",
                 listOf(NOTE_NARROWED),
@@ -311,6 +344,27 @@ class StoredCommandsTest {
                 Release(AGG, "line" to schema("price" to nullable("number"), "sku" to STRING)),
                 Release(AGG, "line" to schema("sku" to STRING)),
                 Release(AGG, "line" to schema("price" to NULLABLE_STRING, "sku" to STRING)),
+            ),
+            row(
+                "an object removed, then back with a required field its stored value lacks",
+                listOf(
+                    "$CART.commands[AddItem].schema.line.price: required field added: field 'line' was previously " +
+                        "removed from AddItem, so timers stored before its removal",
+                ),
+                Release(AGG, "line" to schema("sku" to STRING)),
+                Release(AGG),
+                Release(AGG, "line" to nullableObject("sku" to STRING, "price" to STRING, required = listOf("price"))),
+            ),
+            row(
+                "an object removed, then back, not nullable, with a required field: a client break besides",
+                listOf(
+                    "$CART.commands[AddItem].schema.line.price: required field added: field 'line' was previously " +
+                        "removed from AddItem",
+                    "$CART.commands[AddItem].schema.line: field added with a default that is not null",
+                ),
+                Release(AGG, "line" to schema("sku" to STRING)),
+                Release(AGG),
+                Release(AGG, "line" to schema("sku" to STRING, "price" to STRING, required = listOf("price"))),
             ),
         )
 
