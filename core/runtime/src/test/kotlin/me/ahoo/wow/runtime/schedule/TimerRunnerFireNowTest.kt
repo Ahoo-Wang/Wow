@@ -44,6 +44,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 class TimerRunnerFireNowTest {
     private val orderType = AggregateType("shop", "order")
@@ -354,19 +355,29 @@ class TimerRunnerFireNowTest {
     fun `fireNow should reclaim expired FIRING timers, a manual claim leave them, and both refuse non-claimable statuses`(): Unit =
         runBlocking {
             val store = InMemoryTimerStore()
+            // The loop reads the store once, at its first round, and again only a poll interval later on its time
+            // source, which never moves here: once that read has answered, the loop holds none of the rows put below.
+            // A lapsed FIRING row it read would be its to send, and `fireNow` would find it reserved (#9073).
+            val polled = CompletableDeferred<Unit>()
+            val polledStore = object : TimerStore by store {
+                override suspend fun due(partitions: Set<Int>, until: Long, perPartition: Int): List<Timer> =
+                    store.due(partitions, until, perPartition).also { polled.complete(Unit) }
+            }
             val loop = TimerLoop(
                 options = TimerOptions(pollInterval = 60.seconds, claimTtl = 5.seconds),
                 clock = Clock.fixed(baseNow, ZoneOffset.UTC),
+                timeSource = TestTimeSource(),
             )
             try {
                 val runner = TimerRunner(
                     "shop",
-                    store,
+                    polledStore,
                     InMemoryFailureLedger(),
                     TimerFirer { error("simulated fire error") },
                     loop,
                 )
                 runner.startPartition(0)
+                polled.await()
 
                 val expiredSlotDue = baseNow.toEpochMilli() + 30_000
                 val expiredFire = putSettled(
