@@ -1,0 +1,73 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.postgres.query
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
+import me.ahoo.wow.query.backend.QueryBackend
+import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.tck.QueryBackendSpec
+import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.OUT_OF_RANGE_REFUSED
+import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_UNIT
+import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_START
+import me.ahoo.wow.query.tck.SnapshotMatrixCases
+import me.ahoo.wow.query.tck.SnapshotValueComparisonCases.Companion.OTHER_KIND_MISSING
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import org.junit.jupiter.api.Test
+
+/**
+ * The query backend contract against a PostgreSQL database whose default collation is ICU's `en-US`, a linguistic
+ * order (`a` before `B`, `é` before `f`): an order that followed the database's collation, not the code points every
+ * backend orders text by, would differ here (#9024). The fixture's database, of the Alpine image's libc locale, orders
+ * text by code point too.
+ */
+class PostgresIcuLocaleQueryBackendTest : QueryBackendSpec() {
+    // PostgreSQL on another collation: the PostgreSQL column of the matrix.
+    override val matrixColumn: String = "postgres"
+
+    override suspend fun store(snapshots: List<SnapshotRecord>) {
+        val store = PostgresSnapshotStore(PostgresIcuDatabase.dataSource, type.context).also { it.createSchema() }
+        snapshots.forEach { store.save(it) }
+    }
+
+    // As on the default locale's database (PostgresSnapshotQueryBackendTest): date_trunc reads a local time
+    // Africa/Monrovia's 1972 change skipped at the offset after it.
+    // Its statements bind as many values, and its text holds no NUL either.
+    override val semanticDivergences: Set<String> = setOf(
+        GAP_START,
+        GAP_MID_UNIT,
+        OUT_OF_RANGE_REFUSED,
+        SnapshotMatrixCases.MANY_LONG_LIST_REFUSED,
+        SnapshotMatrixCases.NUL_TEXT_REFUSED,
+        OTHER_KIND_MISSING,
+    )
+
+    override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
+        PostgresSnapshotQueryStorage(PostgresIcuDatabase.dataSource, type.context).binding(type)!!
+
+    @Test
+    fun `the database should collate by ICU's en-US`() {
+        PostgresIcuDatabase.dataSource.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery(
+                    "SELECT datlocprovider, datlocale FROM pg_database WHERE datname = current_database()",
+                ).use { rows ->
+                    rows.next().assert().isTrue()
+                    (rows.getString(1) to rows.getString(2)).assert().isEqualTo("i" to "en-US")
+                }
+            }
+        }
+    }
+}

@@ -115,6 +115,7 @@ class BackendNumbersReferenceTest {
             "PostgreSQL" to listOf(
                 "backends/postgres/src/integrationTest/kotlin/me/ahoo/wow/postgres/query/PostgresSnapshotQueryBackendTest.kt",
                 "backends/postgres/src/integrationTest/kotlin/me/ahoo/wow/postgres/query/PostgresCLocaleQueryBackendTest.kt",
+                "backends/postgres/src/integrationTest/kotlin/me/ahoo/wow/postgres/query/PostgresIcuLocaleQueryBackendTest.kt",
             ),
             "MongoDB" to listOf(
                 "backends/mongo/src/integrationTest/kotlin/me/ahoo/wow/mongo/query/MongoSnapshotQueryBackendTest.kt",

@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.tck
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationElement
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
@@ -22,11 +23,16 @@ import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.tck.EventQueryBackendSpec.Companion.T0
 import me.ahoo.wow.query.tck.EventQueryBackendSpec.Companion.TENANT
+import me.ahoo.wow.spi.json.query.EventStreamFields
 import org.junit.jupiter.api.Test
 
 /**
@@ -35,7 +41,92 @@ import org.junit.jupiter.api.Test
  */
 @WowSpi
 abstract class EventAnalyticsCases internal constructor() : EventQueryFixtures() {
+
     // Per-event analytics expand the events
+
+    @Test
+    fun `streams grouped and ordered by a metric of text come in the order a list gives the text, by code point`() =
+        blocking {
+            // One stream a value, a day apart: values a linguistic collation orders otherwise, and a null (#9024).
+            val values = listOf(
+                "e1" to "B",
+                "e2" to "a",
+                "e3" to "b",
+                "e4" to "\u00E9",
+                "e5" to "f",
+                "e6" to "10",
+                "e7" to "9",
+                "e8" to "\uFF21",
+                "e9" to "\uD83D\uDE00",
+                "ea" to null,
+            )
+            val fixture = given(
+                values.mapIndexed { index, (id, region) ->
+                    val events = listOf(event("OrderCreated", "{}"))
+                    stream(id, 1, T0 + index * DAY, events, access = access("region" to region))
+                },
+            )
+            // A null first, then the text by code point.
+            val codePoint = listOf("ea", "e6", "e7", "e1", "e2", "e3", "e5", "e4", "e8", "e9")
+            fixture.byRegion(Sort.Direction.ASC).assert().containsExactlyElementsOf(codePoint)
+            fixture.byRegion(Sort.Direction.DESC).assert()
+                .containsExactlyElementsOf(codePoint.drop(1).reversed() + codePoint.take(1))
+            val commitTime = QueryField(EventStreamFields.COMMIT_TIME)
+            Sort.Direction.entries.forEach { direction ->
+                val listed = fixture.byRegion(direction)
+                // Each group is one stream: by its id (the store's top N), or its day (the core's, after a dense fill).
+                listOf(
+                    AggregationGroup.Terms(QueryField(EventStreamFields.AGGREGATE_ID), "group"),
+                    AggregationGroup.DateHistogram(commitTime, "group", AggregationDateUnit.DAY, dense = true),
+                ).forEach { group ->
+                    listOf(
+                        AggregationMetric.Any(REGION, "value"),
+                        AggregationMetric.First(REGION, "value", orderBy = commitTime),
+                        AggregationMetric.Last(REGION, "value", orderBy = commitTime),
+                    ).forEach { metric ->
+                        listOf(values.size, 3).forEach { limit ->
+                            val label = "${metric.javaClass.simpleName} by ${group.javaClass.simpleName} $direction"
+                            fixture.groupsBy(group, metric, direction, limit, values.map { it.first }).assert()
+                                .describedAs("$label, top $limit")
+                                .isEqualTo(listed.take(limit))
+                        }
+                    }
+                }
+            }
+        }
+
+    /** The ids of the streams sorted by `access.region` in [direction], ties by id. */
+    private suspend fun Fixture.byRegion(direction: Sort.Direction): List<String> = list(
+        ListQuery(
+            MatchAllFilter,
+            sort = listOf(
+                Sort(REGION, direction),
+                Sort(QueryField(EventStreamFields.AGGREGATE_ID), Sort.Direction.ASC),
+            ),
+        ),
+    ).map { it.path("aggregateId").stringValue() }
+
+    /**
+     * The ids of the groups of one stream each by [group] (an id, or a day from [T0] that indexes [ids]), sorted by
+     * [metric] in [direction], ties by the group, the first [limit].
+     */
+    private suspend fun Fixture.groupsBy(
+        group: AggregationGroup,
+        metric: AggregationMetric,
+        direction: Sort.Direction,
+        limit: Int,
+        ids: List<String>,
+    ): List<String> = aggregate(
+        AggregationQuery(
+            groupBy = listOf(group),
+            metrics = listOf(metric),
+            sort = listOf(Sort(QueryField("value"), direction), Sort(QueryField("group"), Sort.Direction.ASC)),
+            limit = limit,
+        ),
+    ).map { row ->
+        val key = row.path("group")
+        if (key.isString) key.stringValue() else ids[((key.longValue() - T0) / DAY).toInt()]
+    }
 
     @Test
     fun `an aggregation counts commits at the root`() = blocking {
@@ -158,5 +249,10 @@ abstract class EventAnalyticsCases internal constructor() : EventQueryFixtures()
                 ),
             )
         }
+    }
+
+    private companion object {
+        const val DAY = 86_400_000L
+        val REGION = QueryField("access.region")
     }
 }

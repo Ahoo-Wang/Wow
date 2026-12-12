@@ -76,6 +76,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetAggregationCases : me/ahoo/wo
 	public final fun date histograms key buckets by the local start of the unit ()V
 	public final fun first and last pick among the records that hold a value ()V
 	public final fun groups count, sum, average, bound, distinct-count and pick the first and last records ()V
+	public final fun groups ordered by a metric of text come in the order a list gives the text, by code point ()V
 	public final fun groups without a sort refuse more than their limit, and come back whole within it ()V
 	public final fun having filters groups before the metric sort and limit ()V
 	public final fun previous reads the earlier period over the shifted range ()V
@@ -221,6 +222,7 @@ public abstract class me/ahoo/wow/query/tck/EventAnalyticsCases : me/ahoo/wow/qu
 	public final fun an expanded aggregation groups events by a field of their commit ()V
 	public final fun an expanded aggregation measures a body path only on the events that declare it ()V
 	public final fun an expanded aggregation sums an event field per event, aliases included ()V
+	public final fun streams grouped and ordered by a metric of text come in the order a list gives the text, by code point ()V
 }
 
 public abstract class me/ahoo/wow/query/tck/EventMatrixCases : me/ahoo/wow/query/tck/EventAnalyticsCases {
@@ -552,6 +554,8 @@ public abstract class me/ahoo/wow/query/tck/SnapshotValueComparisonCases : me/ah
 	public static final field DATE_EQUALITY Ljava/lang/String;
 	public static final field DATE_MILLISECOND Ljava/lang/String;
 	public static final field DATE_RANGE Ljava/lang/String;
+	public static final field OTHER_KIND_MISSING Ljava/lang/String;
+	public final fun ANY, FIRST and LAST of a field holding a value of another kind read it as the backend's list does ()V
 	public final fun PREVIOUS pairs a group with the earlier one whose number is the same in another width ()V
 	public final fun TOTAL, RUNNING and RANK within a number partition its widths together ()V
 	public final fun a RUNNING total over date groups accumulates by instant ()V
@@ -567,6 +571,8 @@ public abstract class me/ahoo/wow/query/tck/SnapshotValueComparisonCases : me/ah
 	public final fun a top-N by a FIRST or LAST date picks the earlier instant ()V
 	public final fun a top-N by a FIRST or LAST number orders it by value across widths ()V
 	public final fun a top-N by a FIRST or LAST text picks it by code point ()V
+	public final fun groups ordered by a metric of a value of another kind come in the order a list gives it ()V
+	public final fun groups ordered by a metric of text come in the order a list gives the text, by code point ()V
 }
 
 public final class me/ahoo/wow/query/tck/SnapshotValueComparisonCases$Companion {
