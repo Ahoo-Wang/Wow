@@ -65,20 +65,20 @@ class BaselineDifferencesTest {
         @TempDir directory: File,
     ) {
         val service = Service(directory)
-        service.record(withErrors("wow.command.refused" to "The command was refused."))
-        service.build(withErrors("wow.command.refused" to "The aggregate refused the command."))
+        fun withCartFull(description: String) =
+            BASELINE.context { it.copyWith(errors = listOf(ErrorManifest("shop.cart.full", 409, description))) }
+        service.record(withCartFull("The cart is full."))
+        service.build(withCartFull("The cart holds no more items."))
 
         service.failure().assert().contains(
             "(0 additive change(s), 0 breaking one(s)",
             "review the diff and commit it. The record would rewrite 1 path(s) of baseline.json:\n" +
-                "  - errors[wow.command.refused].description: \"The command was refused.\" -> " +
-                "\"The aggregate refused the command.\"\n",
-            framework,
-        )
+                "  - $CONTEXT.errors[shop.cart.full].description: \"The cart is full.\" -> " +
+                "\"The cart holds no more items.\"\n",
+        ).doesNotContain("Only members the framework writes differ")
         service.report.readText().assert().contains(
             "Baseline differences: 1 path(s) of baseline.json that updateWowManifestBaseline of $owner would rewrite\n" +
-                "  - errors[wow.command.refused].description: ",
-            framework,
+                "  - $CONTEXT.errors[shop.cart.full].description: ",
         )
     }
 

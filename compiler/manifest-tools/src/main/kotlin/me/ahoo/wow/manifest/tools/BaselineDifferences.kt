@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.manifest.tools
 
-import me.ahoo.wow.api.result.FrameworkCodes
-
 /** One path of a baseline that its record would rewrite, and what is there and what would be ([text]). */
 internal data class BaselineDifference(val path: String, val text: String) {
     override fun toString(): String = "$path: $text"
@@ -62,15 +60,6 @@ internal object BaselineDifferences {
         { entry -> entry["model"] as? String },
     )
 
-    /** The roots of what the framework writes into every service's Manifest: its error codes, its system commands. */
-    private val FRAMEWORK_ROOTS = listOf(
-        "$FRAMEWORK_ERRORS[${FrameworkCodes.PREFIX}",
-        "\$defs[${FrameworkCodes.PREFIX}",
-    )
-
-    /** The top-level error codes, the framework's table: its order is the framework's too. */
-    private const val FRAMEWORK_ERRORS = "errors"
-
     private object Absent
 
     /** The paths at which [recorded] differs from [built], in the order of the trees. */
@@ -87,9 +76,7 @@ internal object BaselineDifferences {
      * system command uses changes such a `$defs` entry too, which the sentence says.
      */
     fun frameworkOnly(differences: List<BaselineDifference>): Boolean =
-        differences.isNotEmpty() && differences.all { difference ->
-            difference.path == FRAMEWORK_ERRORS || FRAMEWORK_ROOTS.any { difference.path.startsWith(it) }
-        }
+        differences.isNotEmpty() && differences.all { FrameworkText.owns(it.path) }
 
     /**
      * The gate's sentences of [differences] of [baseline]: the first [MESSAGE_BOUND] paths, then how many more the

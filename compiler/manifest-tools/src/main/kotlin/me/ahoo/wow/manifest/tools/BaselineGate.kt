@@ -68,11 +68,9 @@ internal object BaselineGate {
             storedCommands = StoredCommands.next(recorded, builtManifest.manifest, peers),
         )
         val allowed = Baseline.allowsBreaking(recorded.line, version)
-        // What the record would rewrite, named whether or not a classified change explains it (#9029).
-        val differences = if (recorded == built) null else BaselineDifferences.of(recorded, built)
+        val (differences, text) = drift(recorded, built)
         report.writeText(
-            result.render() + lineOf(recorded.line, version, allowed) +
-                differences?.let { BaselineDifferences.report(it, baseline.name, update) }.orEmpty(),
+            result.render() + lineOf(recorded.line, version, allowed) + driftText(differences, text, baseline.name, update),
         )
         val within = result.breaking.takeUnless { allowed }.orEmpty()
         // The unreadable changes last, so that what the update records them with is the failure's last word.
@@ -92,6 +90,32 @@ internal object BaselineGate {
         }
         return result.additive.size
     }
+
+    /**
+     * What [recorded] differs from [built] in: the differences that fail the gate, null for none, and the framework's own
+     * text ([FrameworkText]) when that is all they differ in, which passes. A baseline unequal to the build at no path
+     * the record writes still fails, as it did.
+     */
+    private fun drift(recorded: Baseline, built: Baseline): Pair<List<BaselineDifference>?, List<BaselineDifference>> {
+        if (recorded == built) return null to emptyList()
+        val recordedTree = recorded.tree()
+        val builtTree = built.tree()
+        val differences = BaselineDifferences.of(recordedTree, builtTree)
+        val judged = BaselineDifferences.of(FrameworkText.strip(recordedTree), FrameworkText.strip(builtTree))
+        return if (differences.isNotEmpty() && judged.isEmpty()) null to differences else differences to emptyList()
+    }
+
+    /**
+     * The report's lines of what the record would rewrite, named whether or not a classified change explains it
+     * ([differences]), or of the framework's own [text] when that is all, which the baseline need not equal (#9029).
+     */
+    private fun driftText(
+        differences: List<BaselineDifference>?,
+        text: List<BaselineDifference>,
+        baseline: String,
+        update: String,
+    ): String = differences?.let { BaselineDifferences.report(it, baseline, update) }.orEmpty() +
+        text.takeIf { it.isNotEmpty() }?.let { FrameworkText.report(it, baseline, update) }.orEmpty()
 
     /** The lead of the failure of a baseline that does not record what the build would: what the comparison found. */
     private fun stale(
