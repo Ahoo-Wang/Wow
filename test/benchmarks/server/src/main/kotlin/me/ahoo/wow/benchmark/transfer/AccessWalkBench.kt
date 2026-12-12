@@ -555,7 +555,10 @@ sealed interface WalkStore : AutoCloseable {
 
 /**
  * The samples of the store's waits ([WalkStore.waits]) and of the node's connection pool over the measured window: how
- * often each wait was seen, and the pool's most connections in use and most callers waiting for one.
+ * often each wait was seen, and the pool's most connections in use and most callers waiting for one. They are taken
+ * inside the window because they are figures of the window itself, and each is cheap: `pg_stat_activity` or
+ * `currentOp` (the sessions' or operations' memory, no table), the pool's counters in this JVM, and the walk's
+ * registry row read by its key.
  */
 class Waits(private val store: WalkStore, private val pool: (() -> Map<String, Int>)?) {
     private val seen = HashMap<String, Int>()

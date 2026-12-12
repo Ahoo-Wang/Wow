@@ -19,7 +19,7 @@ import java.sql.SQLException
 /**
  * A snapshot table's pages as they are, a diagnostic of the HOT share (an update stays on its page only while the
  * page has room for the new version): its pages, live rows a page, a row's mean width, free bytes a page and dead rows,
- * read with pgstattuple; empty when the extension is not there. [suffix] names when it was read (`Before`, `After`).
+ * read with pgstattuple; empty when the extension is not there. [suffix] names when it was read ([EDGE_BEFORE], [EDGE_AFTER]).
  */
 fun layoutOf(connection: Connection, table: String, suffix: String): Map<String, Double> = try {
     connection.createStatement().use { it.execute("CREATE EXTENSION IF NOT EXISTS pgstattuple") }
@@ -50,7 +50,7 @@ fun layoutOf(connection: Connection, table: String, suffix: String): Map<String,
 }
 
 /** The layout's names before and after a window, both sides', as the calibration reports them apart. */
-val LAYOUT_METRICS = listOf("Before", "After").flatMap { suffix ->
+val LAYOUT_METRICS = listOf(EDGE_BEFORE, EDGE_AFTER).flatMap { suffix ->
     listOf(PAGES, ROWS_PER_PAGE, ROW_WIDTH, FREE_PER_PAGE, DEAD_ROWS).map { it + suffix }
 }
 

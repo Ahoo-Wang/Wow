@@ -164,7 +164,7 @@ data class RawSettings(
  * unmeasured, so every page it measures has been written since the checkpoint, as the clone's warm-up does; then four
  * deposits each, measured, at L1's concurrency (so Wow's appends and snapshot flushes take the shape the clone's
  * batches copy). Around those, with a moment for their snapshots to land, the store's [counters] are read: each one's
- * growth per deposit.
+ * growth per deposit; outside those, the [edge] reads (WowRunReads); over the deposits alone, the [watch].
  */
 private fun seed(
     backend: String,
@@ -175,6 +175,7 @@ private fun seed(
     own: (Long, Long) -> Map<String, Double> = { _, _ -> emptyMap() },
     records: (Map<String, Double>, Map<String, Double>) -> Map<String, Double> = { _, _ -> emptyMap() },
     watch: () -> () -> Map<String, Double> = { { emptyMap() } },
+    edge: (String) -> Map<String, Double> = { emptyMap() },
 ): Map<String, Double> {
     val context = SpringApplicationBuilder(
         TransferServer::class.java,
@@ -191,8 +192,6 @@ private fun seed(
                 .map { "--${it.key}=${it.value}" }
                 .toTypedArray(),
         )
-    var before: Map<String, Double> = emptyMap()
-    var after: Map<String, Double> = emptyMap()
     val ops = templates * DEPOSITS
     checkpoint()
     val run = ComponentRun(
@@ -203,27 +202,19 @@ private fun seed(
         concurrency = SEED_CONCURRENCY,
     )
     val commands = context.getBean(RawCommands::class.java)
-    var from = 0L
-    var to = 0L
-    var watched: () -> Map<String, Double> = { emptyMap() }
-    var diagnostics: Map<String, Double> = emptyMap()
-    var window: WowWindow? = null
+    val reads = WowRunReads(
+        // The snapshots are written behind their commits: let them land before the reads at either end.
+        settle = { Thread.sleep(SETTLE_MILLIS) },
+        counters = { counters() + commands.snapshot() },
+        edge = edge,
+        watch = {
+            val watched = watch()
+            val window = windowOf(context, commands)
+            ({ watched() + window?.stop().orEmpty() + wowTimes(context) })
+        },
+    )
     val component = try {
-        run.run(context.getBean(CommandClient::class.java), context.getBean(StoreCounter::class.java)) { starting ->
-            // The horizon is watched over the measured deposits alone, not the settling after them.
-            if (!starting) diagnostics = watched() + window?.stop().orEmpty() + wowTimes(context)
-            // The warm-up's snapshots are written behind its commits: let them land before the measured deposits.
-            Thread.sleep(SETTLE_MILLIS)
-            if (starting) {
-                before = counters() + commands.snapshot()
-                from = System.currentTimeMillis()
-                watched = watch()
-                window = windowOf(context, commands)
-            } else {
-                to = System.currentTimeMillis()
-                after = counters() + commands.snapshot()
-            }
-        }
+        run.run(context.getBean(CommandClient::class.java), context.getBean(StoreCounter::class.java), reads::onMeasure)
     } finally {
         context.close()
     }
@@ -232,9 +223,9 @@ private fun seed(
         .mapNotNull { (key, value) -> (value as? Number)?.let { "statements: $key" to it.toDouble() } }
     val rate = (component["throughput"] as? Number)?.let { mapOf(WOW_RATE to it.toDouble()) }.orEmpty()
     val failed = (component["failed"] as Map<*, *>?).orEmpty().values.sumOf { (it as Number).toDouble() }
-    val growth = growthOf(before, after) + own(from, to) + records(before, after)
+    val growth = growthOf(reads.before, reads.after) + own(reads.from, reads.to) + records(reads.before, reads.after)
     return growth.mapValues { (_, delta) -> delta / ops } + statements + rate + (WOW_FAILED to failed / ops) +
-        diagnostics
+        reads.diagnostics
 }
 
 /** Wow's run's window, read on its node's `bench-pipeline` line and its saves; null without the line. */
@@ -312,7 +303,8 @@ private fun postgres(settings: RawSettings, options: Map<String, String>): RawRe
         { raw.counters() + raw.tables() + storeCpuOf(cpu) },
         raw::checkpoint,
         records = raw::records,
-        watch = raw::watchWow,
+        watch = raw::watch,
+        edge = raw::layoutWow,
     )
     raw.loadTemplates(settings.templates)
     val cases = raw.cases(settings.logBatch, settings.snapshotBatch, settings.batches)
@@ -363,7 +355,17 @@ private fun postgresStep(
     return try {
         val counters = { raw.counters() + shape?.counters().orEmpty() }
         val ratios = { growth: Map<String, Double> -> raw.ratios(growth) + WowShape.ratios(growth) }
-        runStep(case.case, connections, pace, cpu, counters, ratios, raw.recordsOf(case.case), raw::watch) { index ->
+        runStep(
+            case.case,
+            connections,
+            pace,
+            cpu,
+            counters,
+            ratios,
+            raw.recordsOf(case.case),
+            watch = raw::watch,
+            edge = raw::layout,
+        ) { index ->
             val owned = Aggregates(versions, index, connections)
             if (shape != null) {
                 caller(shape, owned)
