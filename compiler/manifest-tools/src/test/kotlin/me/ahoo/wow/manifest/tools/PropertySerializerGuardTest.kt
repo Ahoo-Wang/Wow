@@ -100,7 +100,7 @@ class PropertySerializerGuardTest {
     class PlatformState(
         val pair: Pair<String, Long>,
         @field:JsonRawValue(false) val text: String,
-        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String,
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String = "",
     )
 
     private val introspector = SchemaIntrospector(javaClass.classLoader)

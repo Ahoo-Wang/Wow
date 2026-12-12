@@ -90,7 +90,7 @@ class ExplicitNameNonCreatorParam(
     constructor(
         @JsonProperty("sku") sku: String,
         @JsonProperty("pin") pin: String,
-        @JsonProperty("extra") extra: String?,
+        @JsonProperty("extra") extra: String? = null,
     ) : this(sku, if (extra.isNullOrEmpty()) pin else "$pin:$extra")
 
     @get:JsonProperty("pin")

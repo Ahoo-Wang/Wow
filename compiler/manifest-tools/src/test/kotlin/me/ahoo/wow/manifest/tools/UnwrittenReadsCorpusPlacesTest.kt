@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.KNOCK
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
 import org.junit.jupiter.api.Test
@@ -35,7 +34,7 @@ class UnwrittenReadsCorpusPlacesTest {
         private const val IAE = "THROWS IllegalArgumentException"
         private const val INVALID_DEF = "THROWS InvalidDefinitionException"
 
-        private val LABEL_CHANGED: List<Row> = Writer.entries.flatMap {
+        private val LABEL_CHANGED: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 // Roots of `UcHoldsIgnoredPin` and `UcHoldsRenamedPin`: named by the override Jackson reads.
                 Row(
@@ -72,7 +71,7 @@ class UnwrittenReadsCorpusPlacesTest {
             )
         }
 
-        private val MAIN_THREW_HEAD_REFUSED: List<Row> = Writer.entries.flatMap {
+        private val MAIN_THREW_HEAD_REFUSED: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 // Roots/impls of `UcHoldsGrowPair` and `UcHoldsStrayListed`.
                 Row(
@@ -115,7 +114,7 @@ class UnwrittenReadsCorpusPlacesTest {
             )
         }
 
-        private val MAIN_THREW_HEAD_PASSED: List<Row> = Writer.entries.flatMap {
+        private val MAIN_THREW_HEAD_PASSED: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 // Conflicting getters and unwrapped conflicting getters (refused earlier in a build).
                 Row(UcFlatConflict::class.java, it, listOf(DATABIND), emptyList()),
@@ -143,7 +142,7 @@ class UnwrittenReadsCorpusPlacesTest {
             )
         }
 
-        private val STEP_4: List<Row> = Writer.entries.flatMap {
+        private val STEP_4: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 Row(
                     UcGrowPair::class.java,

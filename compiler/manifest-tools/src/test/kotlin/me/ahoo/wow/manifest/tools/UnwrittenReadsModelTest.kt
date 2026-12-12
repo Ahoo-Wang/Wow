@@ -309,7 +309,7 @@ class UnwrittenReadsModelTest {
             Row(UrHoldsStrayListed::class.java, COMMAND_BODY, listOf("THROWS IllegalArgumentException"), listOf("purse<UrNote>.knock.pin, $KNOCK")),
             Row(UrHoldsStrayListed::class.java, WOW_JSON, listOf("THROWS IllegalArgumentException"), listOf("purse<UrNote>.knock.pin, $KNOCK")),
         ) + (GROWING + listOf(UrAbstractDeep::class.java, UrHoldsSerializedDeep::class.java)).flatMap { type ->
-            Writer.entries.map { Row(type, it, listOf("THROWS StackOverflowError"), now = emptyList()) }
+            CORPUS_WRITERS.map { Row(type, it, listOf("THROWS StackOverflowError"), now = emptyList()) }
         }
 
         /**
@@ -359,9 +359,9 @@ class UnwrittenReadsModelTest {
             Row(UrBehindWriteOnly::class.java, COMMAND_BODY, emptyList(), listOf("knock.pin, $KNOCK")),
             Row(WoUnwrappedWriteOnly::class.java, COMMAND_BODY, emptyList(), listOf("knock.pin, $KNOCK")),
             Row(WoUnwrappedWriteOnly::class.java, WOW_JSON, emptyList(), listOf("knock, a constructor parameter of WoUnwrappedWriteOnly")),
-        ) + Writer.entries.map {
+        ) + CORPUS_WRITERS.map {
             Row(UrUnwrapped::class.java, it, emptyList(), listOf("pin, $KNOCK"))
-        } + Writer.entries.flatMap {
+        } + CORPUS_WRITERS.flatMap {
             listOf(
                 Row(UrIterable::class.java, it, listOf("knocks.pin, $KNOCK"), listOf("knocks[].pin, $KNOCK")),
                 Row(UrIterableBoxes::class.java, it, listOf("knocks.value.pin, $KNOCK"), listOf("knocks[].value.pin, $KNOCK")),
@@ -373,7 +373,7 @@ class UnwrittenReadsModelTest {
                 Row(type, COMMAND_BODY, emptyList(), listOf("$path.holder, $CARD", "$path.number, $CARD")),
                 Row(type, WOW_JSON, emptyList(), listOf("$path.number, $CARD")),
             )
-        } + Writer.entries.flatMap {
+        } + CORPUS_WRITERS.flatMap {
             listOf(
                 Row(UrHoldsNarrowed::class.java, it, emptyList(), listOf("held.extra, a constructor parameter of UrNarrowedSub")),
                 Row(UrBag::class.java, it, emptyList(), listOf("the entries the @JsonAnySetter of UrBag\$Builder reads")),
@@ -388,7 +388,7 @@ class UnwrittenReadsModelTest {
             Row(UrStaticBuilt::class.java, COMMAND_BODY, emptyList(), listOf("held.note, $BUILT_CARD", "held.extra, $BUILT_CARD")),
             Row(UrStaticBuilt::class.java, WOW_JSON, emptyList(), listOf("held.extra, $BUILT_CARD")),
             Row(UrPaid::class.java, WOW_JSON, emptyList(), listOf("card<UrVisa>.cvv, a constructor parameter of UrVisa")),
-        ) + Writer.entries.flatMap {
+        ) + CORPUS_WRITERS.flatMap {
             listOf(
                 Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
                 Row(UrHoldsValued::class.java, it, listOf("valued.knock.pin, $KNOCK"), emptyList()),
@@ -408,7 +408,7 @@ class UnwrittenReadsModelTest {
         private val STEP_4_REFUSED: List<Pair<Row, String>> = listOf(
             Row(UrAbstractTargetImpl::class.java, WOW_JSON, emptyList()) to READER_REFUSED,
             Row(UrAsUnrelatedImpl::class.java, WOW_JSON, emptyList()) to READER_REFUSED,
-        ) + Writer.entries.flatMap {
+        ) + CORPUS_WRITERS.flatMap {
             listOf(
                 Row(GtThroughCreator::class.java, it, emptyList()) to GROWS,
                 Row(GtBuilt::class.java, it, emptyList()) to GROWS,
@@ -425,10 +425,10 @@ class UnwrittenReadsModelTest {
         /** [nothing]'s rows on both writers, [answered], and each answered fixture's other writer, which found nothing. */
         internal fun table(nothing: List<Class<*>>, answered: List<Row>): List<Row> {
             val unanswered = answered.map { it.type }.distinct().flatMap { type ->
-                Writer.entries.filter { writer -> answered.none { it.type == type && it.writer == writer } }
+                CORPUS_WRITERS.filter { writer -> answered.none { it.type == type && it.writer == writer } }
                     .map { Row(type, it, emptyList()) }
             }
-            return nothing.flatMap { type -> Writer.entries.map { Row(type, it, emptyList()) } } + answered + unanswered
+            return nothing.flatMap { type -> CORPUS_WRITERS.map { Row(type, it, emptyList()) } } + answered + unanswered
         }
 
         /** [row]'s fixture's answer on its writer, without the package. */
@@ -469,7 +469,7 @@ class UnwrittenReadsModelTest {
             WoMidAndSku::class.java,
             WoTwiceMid::class.java,
         ).flatMap { type ->
-            Writer.entries.map { writer ->
+            CORPUS_WRITERS.map { writer ->
                 "${type.simpleName} $writer: " + onSmallStack(type, UrOpenMid::class.java, WmDeep::class.java, WoDeep::class.java) {
                     UnwrittenReads.problems("x", type, writer, WrittenModels())
                 }

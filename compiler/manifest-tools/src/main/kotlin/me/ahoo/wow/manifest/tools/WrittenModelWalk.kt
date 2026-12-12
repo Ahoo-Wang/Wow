@@ -513,6 +513,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             ownSerializer = own?.takeIf { unwrapping == null && it.javaClass != plain?.javaClass }
                 ?.javaClass?.name,
             sensitive = isSensitive(member, written.type),
+            defaulted = settable != null && isDefaulted(settable),
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),
             shapes = writtenShapesOf(written, definition, internalName, suppressed, read),
         )
@@ -606,7 +607,8 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         val shapes = buildSet {
             add(Shape.ACCESS)
             if (internalName != settable.name) add(Shape.RENAME)
-            if (settable.managedReferenceName != null) add(Shape.MANAGED_REFERENCE)
+            // By the member's mark, as for a written property: a back reference has no managed reference's name.
+            if (member != null && isManagedReference(member)) add(Shape.MANAGED_REFERENCE)
         }
         return Node.Property(
             name = settable.name,
@@ -639,6 +641,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
                 ?.let { Node.Unwrapping(it.prefix, it.suffix) },
             ownSerializer = null,
             sensitive = isSensitive(member, settable.type),
+            defaulted = isDefaulted(settable),
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),
             shapes = shapes,
         )

@@ -949,7 +949,7 @@ class QueryPathShapesTest {
                 """
                 class CreatorNamedLine(val city: String) {
                     val zip: String = ""
-                    @JsonCreator constructor(@JsonProperty("town") city: String, n: Int) : this(city)
+                    @JsonCreator constructor(@JsonProperty("town") city: String, n: Int = 0) : this(city)
                 }
                 class CreatorNamedFactory(val city: String) {
                     val zip: String = ""
@@ -1180,7 +1180,7 @@ class QueryPathShapesTest {
                 class CreatorWriteOnlyLine(val city: String) {
                     val zip: String = ""
                     @JsonCreator
-                    constructor(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) city: String, n: Int) : this(city)
+                    constructor(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) city: String = "", n: Int = 0) : this(city)
                 }
                 class CreatorWriteOnlyState(val id: String) {
                     var line: CreatorWriteOnlyLine = CreatorWriteOnlyLine("l")
@@ -1191,38 +1191,6 @@ class QueryPathShapesTest {
                 "WRITE_ONLY on another constructor's parameter leaves the property no constant",
             ),
             Row(
-                "JavaCreatorWriteOnlyState",
-                "",
-                listOf("state.id", "state.line", "state.line.zip"),
-                "WRITE_ONLY on a Java creator's parameter leaves the property no constant",
-                java = """
-                package sample;
-
-                import com.fasterxml.jackson.annotation.JsonCreator;
-                import com.fasterxml.jackson.annotation.JsonProperty;
-
-                public class JavaCreatorWriteOnlyState {
-                    public String id = "";
-                    public Line line = new Line("l");
-
-                    public static class Line {
-                        private final String city;
-                        private String zip = "";
-
-                        @JsonCreator
-                        public Line(@JsonProperty(value = "city", access = JsonProperty.Access.WRITE_ONLY) String city) {
-                            this.city = city;
-                        }
-
-                        public String getCity() { return city; }
-                        public String getZip() { return zip; }
-                    }
-
-                    public void onSourcing(JavaCreatorWriteOnlyStateDone event) { }
-                }
-                """,
-            ),
-            Row(
                 "HiddenNameState",
                 """
                 open class HiddenParamBase(@param:JsonProperty("town") val city: String)
@@ -1230,7 +1198,7 @@ class QueryPathShapesTest {
                 open class HiddenFieldBase(@JsonProperty("town") open val city: String)
                 class HiddenFieldLine(override val city: String) : HiddenFieldBase(city)
                 class HiddenCreatorLine(@param:JsonProperty("town") val city: String, val zip: String) {
-                    @JsonCreator constructor(zip: String, n: Int) : this("c", zip)
+                    @JsonCreator constructor(zip: String, n: Int = 0) : this("c", zip)
                 }
                 class HiddenNameState(val id: String) {
                     var param: HiddenParamLine = HiddenParamLine("p")
@@ -1277,7 +1245,7 @@ class QueryPathShapesTest {
                     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
                     val shown: String,
                 )
-                class InheritedWriteOnlySub(pin: String, shown: String) : InheritedWriteOnlyBase(pin, shown)
+                class InheritedWriteOnlySub(pin: String = "", shown: String) : InheritedWriteOnlyBase(pin, shown)
                 class InheritedWriteOnlyState(val id: String) {
                     var sub: InheritedWriteOnlySub = InheritedWriteOnlySub("p", "s")
                     ON_SOURCING

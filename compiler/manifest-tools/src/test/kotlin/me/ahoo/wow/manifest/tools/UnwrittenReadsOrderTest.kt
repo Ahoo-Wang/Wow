@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.CARD
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.PACKAGE
 import me.ahoo.wow.spi.json.StateJson
@@ -32,7 +31,7 @@ class UnwrittenReadsOrderTest {
             WowJson.mapper.clearCaches()
             val models = WrittenModels()
             return types.flatMap { type ->
-                Writer.entries.flatMap { writer ->
+                CORPUS_WRITERS.flatMap { writer ->
                     UnwrittenReads.problems("x", type, writer, models)
                         .map { "${type.simpleName} $writer ${it.what.replace(PACKAGE, "")}" }
                 }

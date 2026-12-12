@@ -60,10 +60,10 @@ class SetterPin(val sku: String) {
 }
 
 /** Write-only on the constructor's parameter (`@param:`). */
-class ParamPin(val sku: String, @param:JsonProperty(access = WRITE_ONLY) val pin: String)
+class ParamPin(val sku: String, @param:JsonProperty(access = WRITE_ONLY) val pin: String = "")
 
 /** Write-only on a constructor's property with no target, which Kotlin puts on the parameter. */
-class UntargetedParamPin(val sku: String, @JsonProperty(access = WRITE_ONLY) val pin: String)
+class UntargetedParamPin(val sku: String, @JsonProperty(access = WRITE_ONLY) val pin: String = "")
 
 /** Write-only on a property of the class body with no target. */
 class UntargetedBodyPin(val sku: String) {
@@ -104,7 +104,7 @@ interface PinVault {
 }
 
 /** A PIN overriding an interface's write-only getter. */
-class InterfaceGetterPin(val sku: String, override val pin: String) : PinVault
+class InterfaceGetterPin(val sku: String, override val pin: String = "") : PinVault
 
 /** An abstract class whose PIN's getter is write-only. */
 abstract class PinSafe {
@@ -113,7 +113,7 @@ abstract class PinSafe {
 }
 
 /** A PIN overriding an abstract superclass's write-only getter. */
-class SuperclassGetterPin(val sku: String, override val pin: String) : PinSafe()
+class SuperclassGetterPin(val sku: String, override val pin: String = "") : PinSafe()
 
 /** A superclass whose PIN's field is write-only. */
 open class PinShelf {
@@ -133,7 +133,7 @@ class RedeclaredFieldPin(val sku: String) : PinShelf() {
 abstract class PinLocated(val pin: String)
 
 /** A PIN inherited, marked write-only on the state's own constructor's parameter, Jackson's creator of it. */
-class OwnCreatorPin(val sku: String, @param:JsonProperty(access = WRITE_ONLY) pin: String) : PinLocated(pin)
+class OwnCreatorPin(val sku: String, @param:JsonProperty(access = WRITE_ONLY) pin: String = "") : PinLocated(pin)
 
 /** A superclass declaring the PIN on its constructor, marked write-only there. */
 abstract class PinPlaced(@param:JsonProperty(access = WRITE_ONLY) val pin: String)
@@ -196,12 +196,12 @@ class SplitIgnoredPin(val sku: String) {
 }
 
 /** A private constructor property: Jackson reads it by its creator and has no getter to write it by. */
-class PrivatePin(val sku: String, private val pin: String) {
+class PrivatePin(val sku: String, private val pin: String = "") {
     override fun toString(): String = "$sku:${pin.length}"
 }
 
 /** Write-only on the constructor's parameter, beside a field Jackson ignores. */
-class IgnoredPin(val sku: String, @param:JsonProperty(access = WRITE_ONLY) val pin: String) {
+class IgnoredPin(val sku: String, @param:JsonProperty(access = WRITE_ONLY) val pin: String = "") {
     @field:JsonIgnore
     val trace: String = ""
 }

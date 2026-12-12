@@ -36,7 +36,7 @@ import org.junit.jupiter.api.assertThrows
     JsonSubTypes.Type(Credential.Badge::class, name = "badge"),
 )
 sealed interface Credential {
-    data class Pin(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val code: String) : Credential
+    data class Pin(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val code: String = "") : Credential
 
     data class Badge(val code: String) : Credential
 }
@@ -58,14 +58,14 @@ data class Labelled(val tags: Tagged)
 /** A recursive type holding a write-only property. */
 data class Folder(
     val name: String,
-    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val key: String?,
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val key: String? = null,
     val children: List<Folder>,
 )
 
 data class Drive(val root: Folder)
 
 /** An ordinary class with a write-only property: its schema says so, and the build takes it. */
-data class Account(val owner: String, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val password: String)
+data class Account(val owner: String, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val password: String = "")
 
 /** A class whose cards' schema the module declares, which may use any shape. */
 data class Purse(val cards: Map<String, String>)
@@ -110,7 +110,7 @@ data class Turnstile(val credential: WrappedCredential)
     JsonSubTypes.Type(Auth.Mfa::class, name = "mfa"),
 )
 sealed interface Auth {
-    data class Password(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String) : Auth
+    data class Password(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String = "") : Auth
 
     data class Mfa(val primary: Password, val code: String) : Auth
 }
@@ -124,7 +124,7 @@ data class Login(val auth: Auth)
     JsonSubTypes.Type(Lock.Open::class, name = "open"),
 )
 sealed interface Lock {
-    data class Keyed(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val key: String) : Lock
+    data class Keyed(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val key: String = "") : Lock
 
     data object Open : Lock
 }

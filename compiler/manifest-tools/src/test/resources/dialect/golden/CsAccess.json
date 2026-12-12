@@ -10,7 +10,7 @@
         "writeOnly" : true
       }
     },
-    "required" : [ "r", "w" ],
+    "required" : [ "r" ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.CsAccess"
   }
 }

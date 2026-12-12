@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.manifest.tools
 
-import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.COMMAND_BODY
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.WOW_JSON
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.KNOCK
@@ -322,7 +321,7 @@ internal object UnwrittenReadsModelMainRows {
         Row(UrAppendedPin::class.java, COMMAND_BODY, listOf("pin, a constructor parameter of UrAppendedPin")),
         // An `Optional` only read whose content its property reads whole (`contentUsing`): not growing, refused as on main.
         Row(GtReadRefWhole::class.java, WOW_JSON, listOf("next, a setter of GtReadRefWhole")),
-    ) + Writer.entries.flatMap {
+    ) + CORPUS_WRITERS.flatMap {
         listOf(
             // Below a value its position writes less of than its class (`CLASS_WRITES`, `STEP_4`): walked as the
             // class writes it.
@@ -354,7 +353,7 @@ internal object UnwrittenReadsModelMainRows {
     val ROOTS: List<Row> = listOf(
         Row(UrNamedParent::class.java, WOW_JSON, listOf("pin, a constructor parameter of UrNamedParent"), emptyList()),
         Row(UrPinBase::class.java, WOW_JSON, listOf("pin, a setter of UrPinBase"), listOf("pin, a setter of UrPinSub")),
-    ) + Writer.entries.flatMap {
+    ) + CORPUS_WRITERS.flatMap {
         listOf(
             Row(UrOuter::class.java, it, listOf("<Mid><Leaf>.knock.pin, $KNOCK"), listOf("<Leaf>.knock.pin, $KNOCK")),
             Row(UrFirstBase::class.java, it, listOf("<UrFirstSub>.knock.pin, $KNOCK"), listOf("knock.pin, $KNOCK")),
