@@ -25,6 +25,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.addItem
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.subscription
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -174,8 +175,9 @@ class OnceScheduledCommandsTest {
         private const val FORMER = "timers stored while it was scheduled, which may still be pending, holding"
 
         /**
-         * The service: the cart schedules `AddItem` when [scheduled], whose name is [name] with [aliases], whose body
-         * holds `productId` and [properties] ([required] among them), and which is gone when [gone].
+         * The service: the cart schedules `AddItem` when [scheduled] (its saga does, [bySaga]), whose name is [name]
+         * with [aliases], whose body holds `productId` and [properties] ([required] among them), and which is gone
+         * when [gone].
          */
         private fun release(
             scheduled: Boolean,
@@ -184,14 +186,16 @@ class OnceScheduledCommandsTest {
             aliases: List<String> = emptyList(),
             required: List<String> = emptyList(),
             gone: Boolean = false,
+            bySaga: Boolean = false,
         ): Manifest = BASELINE
             .addItem { it.copyWith(name = name, aliases = aliases) }
             .cart { cart ->
                 cart.copyWith(
                     commands = cart.commands.filter { !gone || it.system },
-                    schedules = listOf("shop.cart.$name").takeIf { scheduled },
+                    schedules = listOf("shop.cart.$name").takeIf { scheduled && !bySaga },
                 )
             }
+            .subscription { it.copyWith(schedules = listOf("shop.cart.$name").takeIf { scheduled && bySaga }) }
             .def(
                 "shop.AddItem",
                 schema("productId" to STRING, *properties, required = listOf("productId") + required) +
@@ -202,7 +206,7 @@ class OnceScheduledCommandsTest {
             Arguments.of(name, releases.toList(), refused)
 
         @JvmStatic
-        fun table(): List<Arguments> = refused() + controls()
+        fun table(): List<Arguments> = refused() + refusedHowever() + controls()
 
         /** The sequences `main` records at a new major, as a client's break alone. */
         @Suppress("LongMethod") // One row a sequence.
@@ -277,6 +281,41 @@ class OnceScheduledCommandsTest {
             ),
         )
 
+        /** The same through a saga, a rename as it leaves, and the words of a command still scheduled with an entry. */
+        private fun refusedHowever(): List<Arguments> = listOf(
+            row(
+                "scheduled by a saga, which stops scheduling it, then removed",
+                "$CART.commands[AddItem]: formerly scheduled command removed: $FORMER $KEY can no longer decode",
+                release(scheduled = true, bySaga = true),
+                release(scheduled = false, bySaga = true),
+                release(scheduled = false, bySaga = true, gone = true),
+            ),
+            row(
+                "renamed by @Alias in the release that leaves schedules, then narrowed",
+                "$CART.commands[PlaceItem].schema.note: type narrowed from [null, string] to [null, object]: $FORMER",
+                release(scheduled = true, NOTE to NULLABLE_STRING),
+                release(scheduled = false, NOTE to NULLABLE_STRING, name = "PlaceItem", aliases = listOf("AddItem")),
+                release(scheduled = false, NOTE to NOTE_OBJECT, name = "PlaceItem", aliases = listOf("AddItem")),
+            ),
+            row(
+                "still scheduled with an entry, then removed: refused in the words of a scheduled command",
+                "$CART.commands[AddItem]: scheduled command removed: pending timers holding $KEY can no longer decode",
+                release(scheduled = true, NOTE to NULLABLE_STRING),
+                release(scheduled = true),
+                release(scheduled = true, gone = true),
+            ),
+            row(
+                "renamed twice after it left schedules, the name between dropped: refused, as timers may hold it",
+                "$CART.commands[PlaceItem]: formerly scheduled command removed: $FORMER shop.cart.PlaceItem can no " +
+                    "longer decode their command when they fire. Keep the command, or if it was renamed keep its " +
+                    "former name with @Alias(\"PlaceItem\")",
+                release(scheduled = true),
+                release(scheduled = false),
+                release(scheduled = false, name = "PlaceItem", aliases = listOf("AddItem")),
+                release(scheduled = false, name = "StoreItem", aliases = listOf("AddItem")),
+            ),
+        )
+
         /** What stays as `main` answers it. */
         private fun controls(): List<Arguments> = listOf(
             row(
@@ -292,6 +331,14 @@ class OnceScheduledCommandsTest {
                 release(scheduled = false, NOTE to NULLABLE_STRING),
                 release(scheduled = false, NOTE to NULLABLE_STRING),
                 release(scheduled = false, NOTE to NOTE_OBJECT),
+            ),
+            row(
+                "control: renamed twice after it left schedules, every former name kept, as the refusal says",
+                null,
+                release(scheduled = true),
+                release(scheduled = false),
+                release(scheduled = false, name = "PlaceItem", aliases = listOf("AddItem")),
+                release(scheduled = false, name = "StoreItem", aliases = listOf("AddItem", "PlaceItem")),
             ),
             row(
                 "control: a field added optional after it left schedules",
