@@ -48,6 +48,12 @@ function basket(
       }),
     ],
     ["POST", /checkout-basket$/, checkoutAnswer],
+    // The catalog's names of the items: none, so each is shown by its id.
+    [
+      "POST",
+      /^\/eshop-catalog\/product\/snapshot\/query$/,
+      () => ({ json: { list: [], limited: false } }),
+    ],
     ["POST", /(change-basket-item-quantity|remove-basket-item)$/, () => ({ json: result() })],
   ]);
 }
@@ -342,6 +348,47 @@ describe("the basket", () => {
     expect(checkoutSignal?.aborted).toBe(false);
     unmount();
     expect(checkoutSignal?.aborted).toBe(true);
+  });
+});
+
+describe("the basket when the catalog's names read does not answer (#9107)", () => {
+  it("names the catalog, shows each item by its id meanwhile, and its retry names them", async () => {
+    let namesDown = true;
+    const { transport } = fakeServices([
+      [
+        "GET",
+        /^\/eshop-basket\/basket\/state$/,
+        () => ({
+          json: stateView("eshop-basket", "basket", "alice", { checkouts: 0, items: ITEMS }, "alice"),
+        }),
+      ],
+      [
+        "POST",
+        /^\/eshop-catalog\/product\/snapshot\/query$/,
+        () =>
+          namesDown
+            ? { status: 502, json: { title: "Bad Gateway", status: 502 } }
+            : {
+                json: {
+                  list: [
+                    snapshot("mug", { name: "Wow mug" }),
+                    snapshot("cap", { name: "Wow cap" }),
+                  ],
+                  limited: false,
+                },
+              },
+      ],
+    ]);
+    renderShop("/basket", ALICE, transport);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The catalog service did not answer (502 Bad Gateway).",
+    );
+    const rows = screen.getAllByTestId("basket-item");
+    expect(within(rows[0]).getByText("mug")).toBeInTheDocument();
+    namesDown = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Wow mug")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

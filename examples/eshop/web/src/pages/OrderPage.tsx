@@ -67,7 +67,9 @@ export function OrderPage() {
     `payment:${user.id}:${id}`,
   );
   const items = order.status === "loaded" ? order.value.state.items : [];
-  const names = useProductNames(items.map((item) => item.productId));
+  const { names, read: namesRead, retry: retryNames } = useProductNames(
+    items.map((item) => item.productId),
+  );
   const [problem, setProblem] = useState<unknown>();
   const [shipping, setShipping] = useState(false);
 
@@ -107,6 +109,10 @@ export function OrderPage() {
     <div className="flex flex-col gap-4">
       {back}
       {problem !== undefined && <ProblemAlert error={problem} service="ordering" />}
+      {/* The items are the order's; their names, the catalog's: shown by id while it does not answer. */}
+      {namesRead.status === "failed" && (
+        <ProblemAlert error={namesRead.error} service="catalog" onRetry={retryNames} />
+      )}
       <Card>
         <CardHeader>
           <CardTitle>Order {id}</CardTitle>
