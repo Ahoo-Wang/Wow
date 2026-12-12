@@ -137,6 +137,7 @@ fun wowRoutes(
     routes: ServiceRoutes = ServiceRoutes.NONE,
     mappers: List<ProblemMapper> = emptyList(),
     securitySchemes: Map<String, OpenApiSecurityScheme> = emptyMap(),
+    includeFallback: Boolean = true,
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val problems = FailureProblems.of(manifest, statuses, mappers)
@@ -197,13 +198,36 @@ fun wowRoutes(
                 }
             }
         }
-        manifest.contexts.map { it.name }.distinct().forEach { context ->
-            parameters.noRoute("/$context/**")
-            path("/$context/**").invoke { request ->
-                Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}.").respond()
-            }
+        if (includeFallback) {
+            contextFallback(manifest, parameters)
         }
     }.filter(PublicRequests.of(statuses, options, parameters))
+}
+
+/**
+ * The 404 fallback routes for every context in [manifest], filtered by [PublicRequests] with [RouteParameters.noRoute].
+ * Mount at a lower priority than Spring WebFlux's `RequestMappingHandlerMapping` when calling [wowRoutes] with
+ * `includeFallback = false`, so application `@RestController` routes under a context path match first while genuinely
+ * unmatched paths still receive 404 `application/problem+json`.
+ */
+@InternalWowApi
+fun wowFallbackRoutes(
+    manifest: Manifest,
+    options: WowHttpOptions = WowHttpOptions(),
+): RouterFunction<ServerResponse> {
+    val statuses = ErrorStatuses(manifest, options.errorStatuses)
+    val parameters = RouteParameters()
+    return coRouter { contextFallback(manifest, parameters) }
+        .filter(PublicRequests.of(statuses, options, parameters))
+}
+
+private fun CoRouterFunctionDsl.contextFallback(manifest: Manifest, parameters: RouteParameters) {
+    manifest.contexts.map { it.name }.distinct().forEach { context ->
+        parameters.noRoute("/$context/**")
+        path("/$context/**").invoke { request ->
+            Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}.").respond()
+        }
+    }
 }
 
 /**
