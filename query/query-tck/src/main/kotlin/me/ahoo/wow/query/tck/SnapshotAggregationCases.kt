@@ -332,7 +332,7 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
                 filter = MatchAllFilter,
                 groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
                 metrics = listOf(AggregationMetric.Count("count")),
-                having = HavingExpression.Condition("count", ComparisonOperator.GTE, 2.0),
+                having = HavingExpression.Condition.of("count", ComparisonOperator.GTE, 2.0),
             ),
         )
         rows.map { it.path("status").stringValue() }.assert().containsExactly("NEW", "PAID")
@@ -347,7 +347,7 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
             filter = MatchAllFilter,
             groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
             metrics = listOf(AggregationMetric.Count("count")),
-            having = HavingExpression.Condition("count", ComparisonOperator.GTE, 10.0),
+            having = HavingExpression.Condition.of("count", ComparisonOperator.GTE, 10.0),
         )
         // Groups exist, but HAVING removes all of them: no row, and no empty summary in their place.
         fixture.aggregate(byStatus).assert().isEmpty()

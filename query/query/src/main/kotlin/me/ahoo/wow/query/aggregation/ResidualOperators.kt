@@ -21,6 +21,7 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.query.backend.exactHavingOperand
 import me.ahoo.wow.query.backend.orderOf
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
@@ -42,8 +43,8 @@ import java.util.PriorityQueue
  * [HavingExpression.IsNull] captures exactly those rows.
  *
  * A metric is compared as its store computed it (#7590): a double in doubles, an integer or a decimal exactly, against
- * the operand's shortest decimal text, so a sum of 2^53 + 1 is past 2^53 and an exact average of 1/3 is not the double
- * 0.3333333333333333.
+ * the number the operand's text spells (#9037), so a sum of 2^53 + 1 is past 2^53, equals `9007199254740993`, and an
+ * exact average of 1/3 is not the double 0.3333333333333333.
  */
 internal fun ObjectNode.matchesHaving(having: HavingExpression): Boolean = when (having) {
     is HavingExpression.And -> having.operands.all { matchesHaving(it) }
@@ -69,14 +70,16 @@ private fun ObjectNode.isNullMetric(metric: String): Boolean {
 private fun ObjectNode.metric(metric: String): JsonNode? = get(metric)?.takeUnless(JsonNode::isNull)
 
 /**
- * The order of this metric and [operand], a finite double (admission refuses any other): in doubles for a double,
- * else exactly against the operand's shortest decimal text. Null where they have none: a NaN metric.
+ * The order of this metric and [operand], within a double's range (admission refuses any other): in doubles for a
+ * double, against the operand's double; else exactly, against the number its text spells ([exactHavingOperand]).
+ * Null where they have none: a NaN metric.
  */
-private fun JsonNode.orderTo(operand: Double): Int? =
+private fun JsonNode.orderTo(operand: BigDecimal): Int? =
     if (isFloatingPointNumber && !isBigDecimal) {
-        asDouble().let { value -> if (value.isNaN()) null else if (value == operand) 0 else value.compareTo(operand) }
+        val double = operand.toDouble()
+        asDouble().let { value -> if (value.isNaN()) null else if (value == double) 0 else value.compareTo(double) }
     } else {
-        decimalValue().compareTo(BigDecimal.valueOf(operand))
+        decimalValue().compareTo(operand.exactHavingOperand())
     }
 
 /** Whether [order] satisfies [operator]; with no order (a NaN), only NE holds, as in doubles. */

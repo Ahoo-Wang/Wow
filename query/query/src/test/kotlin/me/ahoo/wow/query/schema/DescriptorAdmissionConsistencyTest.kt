@@ -306,7 +306,7 @@ class DescriptorAdmissionConsistencyTest {
                     AggregationDateUnit.DAY,
                     dense = true,
                 )
-                val having = HavingExpression.Condition("count", ComparisonOperator.GT, 1.0)
+                val having = HavingExpression.Condition.of("count", ComparisonOperator.GT, 1.0)
                 val metricSort = listOf(Sort(QueryField("count"), Sort.Direction.DESC))
                 fun admits(query: AggregationQuery): () -> Any = { aggregate(query, schema, budget) }
                 val metrics = listOf(

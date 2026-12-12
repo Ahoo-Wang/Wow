@@ -1,0 +1,105 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.query.tck
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
+import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
+
+/**
+ * The cases of the snapshot contract ([QueryBackendSpec], which extends this class and is the one a backend's test
+ * extends) on a HAVING operand (#9037): the number its text spells, so a sum of 2^53 + 1 equals `9007199254740993`
+ * and a sum of 2^53 does not, where a double operand is 2^53 and meets both. A metric computed in doubles meets the
+ * operand's double; a backend that computes a plain field's sum in doubles lists [EXACT_PLAIN_AGGREGATE] and is held
+ * to the doubles' answer. They read [SnapshotQueryFixtures]' fixtures and hooks; see there for the chain of families
+ * this class is part of.
+ */
+@WowSpi
+abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValueComparisonCases() {
+    @Test
+    fun `a HAVING operand past a double meets an exact sum as the number its text spells`(): Unit = blocking {
+        val fixture = given(
+            listOf(
+                snapshot("past", """{"status":"PAST","quantity":9007199254740993}"""),
+                snapshot("even", """{"status":"EVEN","quantity":9007199254740992}"""),
+            ),
+        )
+        val operand = BigDecimal("9007199254740993")
+        val kept = listOf(
+            "eq" to HavingExpression.Condition.of(TOTAL, ComparisonOperator.EQ, operand),
+            "gt" to HavingExpression.Condition.of(TOTAL, ComparisonOperator.GT, operand),
+            "gte" to HavingExpression.Condition.of(TOTAL, ComparisonOperator.GTE, operand),
+            "lt" to HavingExpression.Condition.of(TOTAL, ComparisonOperator.LT, operand),
+            "between" to HavingExpression.Between.of(TOTAL, operand, operand),
+            "in" to HavingExpression.In.of(TOTAL, listOf(operand)),
+        ).flatMap { (label, having) ->
+            fixture.aggregate(
+                sum(AggregationExpression.Field(QUANTITY), having)
+            ).map { "$label ${it.status()}" }.sorted()
+        }
+        val expected = if (EXACT_PLAIN_AGGREGATE in semanticDivergences) {
+            // In doubles both sums and the operand are 2^53.
+            listOf("eq EVEN", "eq PAST", "gte EVEN", "gte PAST", "between EVEN", "between PAST", "in EVEN", "in PAST")
+        } else {
+            listOf("eq PAST", "gte PAST", "lt EVEN", "between PAST", "in PAST")
+        }
+        kept.assert().isEqualTo(expected)
+    }
+
+    @Test
+    fun `a HAVING operand meets a sum computed in doubles as its double`(): Unit = blocking {
+        val fixture = given(
+            listOf(
+                snapshot("tenth", """{"status":"BOTH","amount":0.1}"""),
+                snapshot("fifth", """{"status":"BOTH","amount":0.2}"""),
+            ),
+        )
+        // An expression's sum is a double on every backend: 0.1 + 0.2 is 0.30000000000000004, which the operand's
+        // text, longer than the double's, rounds to.
+        val doubled = AggregationExpression.Binary(
+            AggregationExpressionOperator.MULTIPLY,
+            AggregationExpression.Field(AMOUNT),
+            AggregationExpression.Constant(1.0),
+        )
+        val having = HavingExpression.Condition.of(TOTAL, ComparisonOperator.EQ, BigDecimal("0.300000000000000044"))
+        fixture.aggregate(sum(doubled, having)).map { it.status() }.assert().containsExactly("BOTH")
+    }
+
+    private fun sum(expression: AggregationExpression, having: HavingExpression) = AggregationQuery(
+        groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+        metrics = listOf(AggregationMetric.Numeric(AggregationFunction.SUM, expression, TOTAL)),
+        having = having,
+    )
+
+    private fun ObjectNode.status(): String = path("status").asString()
+
+    private companion object {
+        const val TOTAL = "total"
+        val STATUS = QueryField("state.status")
+        val QUANTITY = QueryField("state.quantity")
+        val AMOUNT = QueryField("state.amount")
+    }
+}

@@ -100,10 +100,10 @@ class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
             ).map { it.path("day").longValue() }
 
             val cases = listOf(
-                "lt-zero" to HavingExpression.Condition("total", ComparisonOperator.LT, 0.0) to emptyList(),
-                "ne-zero" to HavingExpression.Condition("total", ComparisonOperator.NE, 0.0) to listOf(T0 + DAY),
-                "between" to HavingExpression.Between("total", -10.0, 10.0) to listOf(T0 + DAY),
-                "in" to HavingExpression.In("total", listOf(2.0)) to listOf(T0 + DAY),
+                "lt-zero" to HavingExpression.Condition.of("total", ComparisonOperator.LT, 0.0) to emptyList(),
+                "ne-zero" to HavingExpression.Condition.of("total", ComparisonOperator.NE, 0.0) to listOf(T0 + DAY),
+                "between" to HavingExpression.Between.of("total", -10.0, 10.0) to listOf(T0 + DAY),
+                "in" to HavingExpression.In.of("total", listOf(2.0)) to listOf(T0 + DAY),
                 "is-null" to HavingExpression.IsNull("total") to listOf(T0),
                 "is-not-null" to HavingExpression.IsNull("total", negated = true) to listOf(T0 + DAY),
             )

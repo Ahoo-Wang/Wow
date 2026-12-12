@@ -350,31 +350,31 @@ class AggregationQueryTest {
             metrics = listOf(AggregationMetric.Count("paid")),
             having = having,
         )
-        val gt = HavingExpression.Condition("paid", ComparisonOperator.GT, 1.0)
+        val gt = HavingExpression.Condition.of("paid", ComparisonOperator.GT, 1.0)
 
         query(HavingExpression.And(listOf(gt, HavingExpression.IsNull("paid"))))
-        query(HavingExpression.Condition("paid", ComparisonOperator.GTE, 0.0))
+        query(HavingExpression.Condition.of("paid", ComparisonOperator.GTE, 0.0))
 
         assertThrows<IllegalArgumentException> { query(gt, groupBy = emptyList()) }
             .message.assert().contains("groupBy")
         assertThrows<IllegalArgumentException> {
-            query(HavingExpression.Condition("unknown", ComparisonOperator.GT, 1.0))
+            query(HavingExpression.Condition.of("unknown", ComparisonOperator.GT, 1.0))
         }.message.assert().contains("declared metric alias")
         assertThrows<IllegalArgumentException> {
-            query(HavingExpression.Condition("status", ComparisonOperator.GT, 1.0))
+            query(HavingExpression.Condition.of("status", ComparisonOperator.GT, 1.0))
         }.message.assert().contains("declared metric alias")
         assertThrows<IllegalArgumentException> {
             AggregationQuery(
                 groupBy = listOf(AggregationGroup.Terms(QueryField("status"), "status")),
                 metrics = listOf(AggregationMetric.Any(QueryField("state"), "sample"), AggregationMetric.Count("paid")),
-                having = HavingExpression.Condition("sample", ComparisonOperator.GT, 1.0),
+                having = HavingExpression.Condition.of("sample", ComparisonOperator.GT, 1.0),
             )
         }.message.assert().contains("ANY")
         assertThrows<IllegalArgumentException> {
-            query(HavingExpression.Condition("paid", ComparisonOperator.GT, Double.POSITIVE_INFINITY))
+            query(HavingExpression.Condition.of("paid", ComparisonOperator.GT, Double.POSITIVE_INFINITY))
         }
-        assertThrows<IllegalArgumentException> { query(HavingExpression.Between("paid", 5.0, 1.0)) }
-        assertThrows<IllegalArgumentException> { query(HavingExpression.In("paid", emptyList())) }
+        assertThrows<IllegalArgumentException> { query(HavingExpression.Between.of("paid", 5.0, 1.0)) }
+        assertThrows<IllegalArgumentException> { query(HavingExpression.In.of("paid", emptyList<Double>())) }
         assertThrows<IllegalArgumentException> { query(HavingExpression.And(emptyList())) }
     }
 
@@ -393,7 +393,7 @@ class AggregationQueryTest {
                     ),
                 ),
             ),
-            having = HavingExpression.Condition("half", ComparisonOperator.GTE, 0.5),
+            having = HavingExpression.Condition.of("half", ComparisonOperator.GTE, 0.5),
         )
 
         (query.having as HavingExpression.Condition).metric.assert().isEqualTo("half")

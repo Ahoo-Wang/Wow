@@ -162,9 +162,9 @@ class FilterComplexityTest {
 
     @Test
     fun `having analysis should count values children and nodes`() {
-        val condition = HavingExpression.Condition("count", ComparisonOperator.GT, 1.0)
-        val between = HavingExpression.Between("count", 1.0, 2.0)
-        val inValues = HavingExpression.In("count", listOf(1.0, 2.0, 3.0))
+        val condition = HavingExpression.Condition.of("count", ComparisonOperator.GT, 1.0)
+        val between = HavingExpression.Between.of("count", 1.0, 2.0)
+        val inValues = HavingExpression.In.of("count", listOf(1.0, 2.0, 3.0))
         val isNull = HavingExpression.IsNull("count")
         val or = HavingExpression.Or(listOf(inValues, isNull))
         val and = HavingExpression.And(listOf(condition, between, or))

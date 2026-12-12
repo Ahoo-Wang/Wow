@@ -15,6 +15,7 @@ package me.ahoo.wow.api.query
 
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import java.math.BigDecimal
 
 @ExperimentalWowApi
 class AggregationQuery @InternalWowApi constructor(
@@ -302,6 +303,12 @@ private fun AggregationMetric.Derived.requireValidDerivedExpression(
     }
 }
 
+/**
+ * Whether a double holds this operand's magnitude: a number past a double's range, which a store that computes in
+ * doubles cannot order, is refused as a NaN or an infinity was.
+ */
+private fun BigDecimal.finite(): Boolean = toDouble().isFinite()
+
 private data class PendingHavingExpression(
     val expression: HavingExpression,
     val depth: Int,
@@ -325,15 +332,15 @@ private fun requireValidHaving(having: HavingExpression?, groupBy: List<Aggregat
         when (current) {
             is HavingExpression.Condition -> {
                 requireValidHavingMetric(current.metric, metricAliases, anyAliases, edgeAliases)
-                require(current.value.isFinite()) { "having condition [${current.metric}] value must be finite." }
+                require(current.value.finite()) { conditionNotFinite(current.metric) }
             }
 
             is HavingExpression.Between -> {
                 requireValidHavingMetric(current.metric, metricAliases, anyAliases, edgeAliases)
-                require(current.lower.isFinite() && current.upper.isFinite()) {
-                    "having between [${current.metric}] bounds must be finite."
-                }
-                require(current.lower <= current.upper) {
+                require(current.lower.finite() && current.upper.finite()) { betweenNotFinite(current.metric) }
+                // Ordered in doubles: exactly, a range of 2^53 + 1 to 2^53 (one double) would be refused; it matches
+                // nothing instead.
+                require(current.lower.toDouble() <= current.upper.toDouble()) {
                     "having between [${current.metric}] lower bound must not exceed upper bound."
                 }
             }
@@ -341,9 +348,7 @@ private fun requireValidHaving(having: HavingExpression?, groupBy: List<Aggregat
             is HavingExpression.In -> {
                 requireValidHavingMetric(current.metric, metricAliases, anyAliases, edgeAliases)
                 require(current.values.isNotEmpty()) { "having in [${current.metric}] values must not be empty." }
-                require(current.values.all(Double::isFinite)) {
-                    "having in [${current.metric}] values must be finite."
-                }
+                require(current.values.all { it.finite() }) { inNotFinite(current.metric) }
             }
 
             is HavingExpression.IsNull -> requireValidHavingMetric(

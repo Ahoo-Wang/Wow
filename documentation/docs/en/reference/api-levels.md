@@ -384,6 +384,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.tck.SnapshotAggregationCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotDateBucketCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotFilterCases` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.SnapshotHavingOperandCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotKeysetCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotMatrixCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotQueryFixtures` | class | `wow-query-tck` |

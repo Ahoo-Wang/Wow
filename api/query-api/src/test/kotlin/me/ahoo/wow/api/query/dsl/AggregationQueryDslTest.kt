@@ -308,12 +308,12 @@ class AggregationQueryDslTest {
         (having.operands[0] as HavingExpression.Condition).let {
             it.metric.assert().isEqualTo("attainment")
             it.operator.assert().isEqualTo(ComparisonOperator.GTE)
-            it.value.assert().isEqualTo(0.8)
+            it.value.toDouble().assert().isEqualTo(0.8)
         }
         (having.operands[1] as HavingExpression.Condition).let {
             it.metric.assert().isEqualTo("paid")
             it.operator.assert().isEqualTo(ComparisonOperator.GT)
-            it.value.assert().isEqualTo(10.0)
+            it.value.toDouble().assert().isEqualTo(10.0)
         }
     }
 
@@ -342,7 +342,7 @@ class AggregationQueryDslTest {
             ComparisonOperator.LT,
             ComparisonOperator.LTE,
         )
-        leaves.map(HavingExpression.Condition::value).assert().containsExactly(1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
+        leaves.map { it.value.toDouble() }.assert().containsExactly(1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
 
         val leavesQuery = aggregation {
             terms("state.status", "status")
@@ -356,11 +356,11 @@ class AggregationQueryDslTest {
         val left = or.operands[0] as HavingExpression.Or
         val between = left.operands[0] as HavingExpression.Between
         between.metric.assert().isEqualTo("c")
-        between.lower.assert().isEqualTo(1.0)
-        between.upper.assert().isEqualTo(2.0)
+        between.lower.toDouble().assert().isEqualTo(1.0)
+        between.upper.toDouble().assert().isEqualTo(2.0)
         val isIn = left.operands[1] as HavingExpression.In
         isIn.metric.assert().isEqualTo("c")
-        isIn.values.assert().containsExactly(3.0, 4.0)
+        isIn.values.map { it.toDouble() }.assert().containsExactly(3.0, 4.0)
         val right = or.operands[1] as HavingExpression.Or
         (right.operands[0] as HavingExpression.IsNull).let {
             it.metric.assert().isEqualTo("c")

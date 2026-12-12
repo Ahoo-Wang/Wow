@@ -47,6 +47,7 @@ import me.ahoo.wow.mongo.query.pipeline.MongoAggregationCompiler
 import me.ahoo.wow.query.admission.QueryAdmission
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
+import java.math.BigDecimal
 
 class MongoAggregationCompilerTest {
     private val schema = MongoQueryTestSchemas.SCHEMA
@@ -331,9 +332,9 @@ class MongoAggregationCompilerTest {
                 ),
                 having = HavingExpression.And(
                     listOf(
-                        HavingExpression.Condition("total", ComparisonOperator.LT, 0.0),
-                        HavingExpression.Between("total", -1.0, 1.0),
-                        HavingExpression.In("total", listOf(0.0, 1.0)),
+                        HavingExpression.Condition.of("total", ComparisonOperator.LT, 0.0),
+                        HavingExpression.Between.of("total", -1.0, 1.0),
+                        HavingExpression.In.of("total", listOf(0.0, 1.0)),
                         HavingExpression.IsNull("total"),
                         HavingExpression.IsNull("total", negated = true),
                     ),
@@ -345,6 +346,32 @@ class MongoAggregationCompilerTest {
             .contains("""{"${'$'}ne": ["${'$'}total", {"${'$'}numberDecimal": "NaN"}]}""")
             .contains("""{"total": {"${'$'}in": [null, {"${'$'}numberDecimal": "NaN"}]}}""")
             .contains("""{"total": {"${'$'}nin": [null, {"${'$'}numberDecimal": "NaN"}]}}""")
+    }
+
+    @Test
+    fun `HAVING meets an exact metric with the number the operand's text spells, and a double metric with its double`() {
+        fun having(having: HavingExpression): String = json(
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+                metrics = listOf(
+                    AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(AMOUNT), "total"),
+                ),
+                having = having,
+            ),
+        )
+        fun condition(value: BigDecimal) = having(HavingExpression.Condition.of("total", ComparisonOperator.EQ, value))
+        // Past a double: the exact branch holds its digits, the double branch its double (#9037).
+        condition(BigDecimal("9007199254740993")).assert()
+            .contains("""{"${'$'}eq": ["${'$'}total", {"${'$'}numberDecimal": "9007199254740993"}]}""")
+            .contains("""{"${'$'}eq": ["${'$'}total", 9.007199254740992E+15]}""")
+        having(HavingExpression.In.of("total", listOf(BigDecimal("9007199254740993")))).assert()
+            .contains("""[{"${'$'}numberDecimal": "9007199254740993"}]""")
+        // An operand a double holds compiles as the double operand did.
+        condition(BigDecimal("0.100")).assert()
+            .isEqualTo(having(HavingExpression.Condition.of("total", ComparisonOperator.EQ, 0.1)))
+        // Past 34 digits no Decimal128 holds it: its double, as before.
+        condition(BigDecimal("1234567890123456789012345678901234567")).assert()
+            .contains("""{"${'$'}numberDecimal": "1.2345678901234568E+36"}""")
     }
 
     private companion object {
@@ -395,9 +422,9 @@ class MongoAggregationCompilerTest {
             ),
             having = HavingExpression.And(
                 listOf(
-                    HavingExpression.Condition("count", ComparisonOperator.GT, 1.0),
-                    HavingExpression.Between("total", 1.0, 2.0),
-                    HavingExpression.In("count", listOf(1.0)),
+                    HavingExpression.Condition.of("count", ComparisonOperator.GT, 1.0),
+                    HavingExpression.Between.of("total", 1.0, 2.0),
+                    HavingExpression.In.of("count", listOf(1.0)),
                     HavingExpression.IsNull("share", negated = true),
                     HavingExpression.IsNull("rank"),
                 ),

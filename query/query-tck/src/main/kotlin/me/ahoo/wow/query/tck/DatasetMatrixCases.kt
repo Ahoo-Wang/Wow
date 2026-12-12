@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.tck
 
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
@@ -196,7 +197,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                                         "total",
                                     ),
                                 ),
-                                having = HavingExpression.Condition("total", operator, TEN_POW_16),
+                                having = HavingExpression.Condition.of("total", operator, TEN_POW_16),
                             ),
                         )
                         "${operator.name.lowercase()} 10^16 ${rows.size}"
@@ -204,6 +205,38 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                 }
             }
         }
+    }
+
+    @Test
+    fun `a HAVING operand past a double meets an exact sum as the number its text spells`(): Unit = blocking {
+        val past = target(table("having_operand_past", DatasetColumn.Type.INTEGER, 9007199254740993L))
+        val even = target(table("having_operand_even", DatasetColumn.Type.INTEGER, 9007199254740992L))
+        val operand = BigDecimal("9007199254740993")
+        // The groups each HAVING keeps (#9037): a double operand is 2^53 and meets the even sum, not the past one.
+        listOf(
+            "past eq" to (past to HavingExpression.Condition.of("total", ComparisonOperator.EQ, operand)),
+            "past gt" to (past to HavingExpression.Condition.of("total", ComparisonOperator.GT, operand)),
+            "past between" to (past to HavingExpression.Between.of("total", operand, operand)),
+            "past in" to (past to HavingExpression.In.of("total", listOf(operand))),
+            "even eq" to (even to HavingExpression.Condition.of("total", ComparisonOperator.EQ, operand)),
+            "even lt" to (even to HavingExpression.Condition.of("total", ComparisonOperator.LT, operand)),
+        ).map { (label, query) ->
+            val (target, having) = query
+            val rows = target.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(QueryField(TENANT), "tenant")),
+                    metrics = listOf(
+                        AggregationMetric.Numeric(
+                            AggregationFunction.SUM,
+                            AggregationExpression.Field(QueryField(VALUE)),
+                            "total",
+                        ),
+                    ),
+                    having = having,
+                ),
+            )
+            "$label ${rows.size}"
+        }.assert().containsExactly("past eq 1", "past gt 0", "past between 1", "past in 1", "even eq 0", "even lt 1")
     }
 
     /**
@@ -226,14 +259,14 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
             AggregationQuery(
                 groupBy = tenant,
                 metrics = listOf(total, third),
-                having = HavingExpression.Condition("third", ComparisonOperator.EQ, 271.0 / 3),
+                having = HavingExpression.Condition.of("third", ComparisonOperator.EQ, 271.0 / 3),
             ),
         )
         val pastTiny = tiny.aggregate(
             AggregationQuery(
                 groupBy = tenant,
                 metrics = listOf(total),
-                having = HavingExpression.Condition("total", ComparisonOperator.GT, TEN_POW_MINUS_75),
+                having = HavingExpression.Condition.of("total", ComparisonOperator.GT, TEN_POW_MINUS_75),
             ),
         )
         return listOf("third eq 271/3 ${derived.size}", "total gt 10^-75 ${pastTiny.size}")
@@ -245,12 +278,12 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
      * and up, as 10^77 and 10^80 are) a double (#7590).
      */
     private suspend fun Target.countRows(): List<String> = listOf(
-        "gt 2.5" to HavingExpression.Condition("n", ComparisonOperator.GT, 2.5),
-        "gte 3.5" to HavingExpression.Condition("n", ComparisonOperator.GTE, 3.5),
-        "eq 2.5" to HavingExpression.Condition("n", ComparisonOperator.EQ, 2.5),
-        "ne 2.5" to HavingExpression.Condition("n", ComparisonOperator.NE, 2.5),
-        "lt 10^77" to HavingExpression.Condition("n", ComparisonOperator.LT, TEN_POW_77),
-        "lt 10^80" to HavingExpression.Condition("n", ComparisonOperator.LT, TEN_POW_80),
+        "gt 2.5" to HavingExpression.Condition.of("n", ComparisonOperator.GT, 2.5),
+        "gte 3.5" to HavingExpression.Condition.of("n", ComparisonOperator.GTE, 3.5),
+        "eq 2.5" to HavingExpression.Condition.of("n", ComparisonOperator.EQ, 2.5),
+        "ne 2.5" to HavingExpression.Condition.of("n", ComparisonOperator.NE, 2.5),
+        "lt 10^77" to HavingExpression.Condition.of("n", ComparisonOperator.LT, TEN_POW_77),
+        "lt 10^80" to HavingExpression.Condition.of("n", ComparisonOperator.LT, TEN_POW_80),
     ).map { (label, having) ->
         val rows = aggregate(
             AggregationQuery(
@@ -264,9 +297,9 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
 
     /** An integer column's sum of 3, exact at scale 0, against fractional operands on either side (#7590). */
     private suspend fun Target.integerSumRows(): List<String> = listOf(
-        "lte 2.5" to HavingExpression.Condition("total", ComparisonOperator.LTE, 2.5),
-        "lt 3.5" to HavingExpression.Condition("total", ComparisonOperator.LT, 3.5),
-        "gt 2.5" to HavingExpression.Condition("total", ComparisonOperator.GT, 2.5),
+        "lte 2.5" to HavingExpression.Condition.of("total", ComparisonOperator.LTE, 2.5),
+        "lt 3.5" to HavingExpression.Condition.of("total", ComparisonOperator.LT, 3.5),
+        "gt 2.5" to HavingExpression.Condition.of("total", ComparisonOperator.GT, 2.5),
     ).map { (label, having) ->
         val rows = aggregate(
             AggregationQuery(

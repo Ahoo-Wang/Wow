@@ -78,7 +78,7 @@ import org.junit.jupiter.api.Test
  * its issue is fixed. The column is the backend's [matrixColumn].
  */
 @WowSpi
-abstract class SnapshotMatrixCases internal constructor() : SnapshotValueComparisonCases() {
+abstract class SnapshotMatrixCases internal constructor() : SnapshotHavingOperandCases() {
     private fun cell(
         row: QueryMatrixRow,
         expected: QueryAnswer = SnapshotMatrixKnown.expected(row.key),
@@ -350,22 +350,22 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                 metrics = listOf(
                     AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(QUANTITY), "total"),
                 ),
-                having = HavingExpression.Condition("total", ComparisonOperator.GT, TWO_POW_53),
+                having = HavingExpression.Condition.of("total", ComparisonOperator.GT, TWO_POW_53),
             )
             val third = AggregationQuery(
                 groupBy = status,
                 metrics = listOf(numeric(AggregationFunction.AVG, "mean")),
-                having = HavingExpression.Condition("mean", ComparisonOperator.EQ, ONE_THIRD),
+                having = HavingExpression.Condition.of("mean", ComparisonOperator.EQ, ONE_THIRD),
             )
             val fourThirdsEq = AggregationQuery(
                 groupBy = status,
                 metrics = listOf(numeric(AggregationFunction.AVG, "mean")),
-                having = HavingExpression.Condition("mean", ComparisonOperator.EQ, FOUR_THIRDS),
+                having = HavingExpression.Condition.of("mean", ComparisonOperator.EQ, FOUR_THIRDS),
             )
             val fourThirdsGt = AggregationQuery(
                 groupBy = status,
                 metrics = listOf(numeric(AggregationFunction.AVG, "mean")),
-                having = HavingExpression.Condition("mean", ComparisonOperator.GT, FOUR_THIRDS),
+                having = HavingExpression.Condition.of("mean", ComparisonOperator.GT, FOUR_THIRDS),
             )
             // The groups each HAVING keeps: the comparison is the question, not how a metric is printed.
             fixture.aggregate(pastDouble).map { "past " + it.path("status").asString() }.sorted() +
@@ -442,7 +442,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                 ),
             ),
         ),
-        having = HavingExpression.Condition("d", ComparisonOperator.GTE, 1.0),
+        having = HavingExpression.Condition.of("d", ComparisonOperator.GTE, 1.0),
     )
 
     /**
@@ -465,7 +465,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                 ),
             ),
         ),
-        having = HavingExpression.Condition("total", ComparisonOperator.EQ, 0.30000000000000004),
+        having = HavingExpression.Condition.of("total", ComparisonOperator.EQ, 0.30000000000000004),
     )
 
     @Test
@@ -482,7 +482,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                     AggregationQuery(
                         groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
                         metrics = listOf(numeric(AggregationFunction.SUM, "total")),
-                        having = HavingExpression.Condition("total", operator, 0.1),
+                        having = HavingExpression.Condition.of("total", operator, 0.1),
                     ),
                 ).map { "${operator.name.lowercase()} 0.1 " + it.path("status").asString() }
             }
@@ -771,22 +771,22 @@ private fun spreadAndPercentileQueries(status: List<AggregationGroup>): List<Pai
         "percentile-gt" to AggregationQuery(
             groupBy = status,
             metrics = listOf(AggregationMetric.Percentile(quantity, 50.0, "p")),
-            having = HavingExpression.Condition("p", ComparisonOperator.GT, SnapshotMatrixCases.TWO_POW_53),
+            having = HavingExpression.Condition.of("p", ComparisonOperator.GT, SnapshotMatrixCases.TWO_POW_53),
         ),
         "percentile-eq" to AggregationQuery(
             groupBy = status,
             metrics = listOf(AggregationMetric.Percentile(quantity, 50.0, "p")),
-            having = HavingExpression.Condition("p", ComparisonOperator.EQ, SnapshotMatrixCases.TWO_POW_53),
+            having = HavingExpression.Condition.of("p", ComparisonOperator.EQ, SnapshotMatrixCases.TWO_POW_53),
         ),
         "variance-gt" to AggregationQuery(
             groupBy = status,
             metrics = listOf(AggregationMetric.Numeric(AggregationFunction.VARIANCE, quantity, "v")),
-            having = HavingExpression.Condition("v", ComparisonOperator.GT, 0.0),
+            having = HavingExpression.Condition.of("v", ComparisonOperator.GT, 0.0),
         ),
         "stddev-gt" to AggregationQuery(
             groupBy = status,
             metrics = listOf(AggregationMetric.Numeric(AggregationFunction.STDDEV, quantity, "sd")),
-            having = HavingExpression.Condition("sd", ComparisonOperator.GT, 0.0),
+            having = HavingExpression.Condition.of("sd", ComparisonOperator.GT, 0.0),
         ),
     )
 }

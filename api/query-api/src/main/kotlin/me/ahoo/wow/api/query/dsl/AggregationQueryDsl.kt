@@ -33,6 +33,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RunningFunction
 import me.ahoo.wow.api.query.Sort
+import java.math.BigDecimal
 import java.time.ZoneId
 
 /**
@@ -419,28 +420,47 @@ class DerivedExpressionDsl internal constructor() {
 }
 
 /**
- * The expression context of [AggregationQueryDsl.having]: its [String.eq] takes a [Double] and yields a
+ * The expression context of [AggregationQueryDsl.having]: its [String.eq] takes a number and yields a
  * [HavingExpression] rather than the [FilterExpression] of [FilterDsl], so the two scopes do not share a receiver
- * type. Each name is a metric alias.
+ * type. Each name is a metric alias. A [BigDecimal] operand is compared as its text spells it, a [Double] as its
+ * shortest decimal text ([HavingExpression.Condition]).
  */
 @QueryDslMarker
 @ExperimentalWowApi
 class HavingDsl internal constructor() {
     infix fun String.eq(value: Double): HavingExpression = condition(ComparisonOperator.EQ, value)
 
+    infix fun String.eq(value: BigDecimal): HavingExpression = condition(ComparisonOperator.EQ, value)
+
     infix fun String.ne(value: Double): HavingExpression = condition(ComparisonOperator.NE, value)
+
+    infix fun String.ne(value: BigDecimal): HavingExpression = condition(ComparisonOperator.NE, value)
 
     infix fun String.gt(value: Double): HavingExpression = condition(ComparisonOperator.GT, value)
 
+    infix fun String.gt(value: BigDecimal): HavingExpression = condition(ComparisonOperator.GT, value)
+
     infix fun String.gte(value: Double): HavingExpression = condition(ComparisonOperator.GTE, value)
+
+    infix fun String.gte(value: BigDecimal): HavingExpression = condition(ComparisonOperator.GTE, value)
 
     infix fun String.lt(value: Double): HavingExpression = condition(ComparisonOperator.LT, value)
 
+    infix fun String.lt(value: BigDecimal): HavingExpression = condition(ComparisonOperator.LT, value)
+
     infix fun String.lte(value: Double): HavingExpression = condition(ComparisonOperator.LTE, value)
 
-    fun String.between(lower: Double, upper: Double): HavingExpression = HavingExpression.Between(this, lower, upper)
+    infix fun String.lte(value: BigDecimal): HavingExpression = condition(ComparisonOperator.LTE, value)
 
-    fun String.isIn(values: List<Double>): HavingExpression = HavingExpression.In(this, values)
+    fun String.between(lower: Double, upper: Double): HavingExpression = HavingExpression.Between.of(this, lower, upper)
+
+    fun String.between(lower: BigDecimal, upper: BigDecimal): HavingExpression =
+        HavingExpression.Between.of(this, lower, upper)
+
+    fun String.isIn(values: List<Double>): HavingExpression = HavingExpression.In.of(this, values)
+
+    @JvmName("isInDecimals")
+    fun String.isIn(values: List<BigDecimal>): HavingExpression = HavingExpression.In.of(this, values)
 
     fun String.isNull(): HavingExpression = HavingExpression.IsNull(this)
 
@@ -452,5 +472,8 @@ class HavingDsl internal constructor() {
     infix fun HavingExpression.or(other: HavingExpression): HavingExpression = HavingExpression.Or(listOf(this, other))
 
     private fun String.condition(operator: ComparisonOperator, value: Double) =
+        HavingExpression.Condition.of(this, operator, value)
+
+    private fun String.condition(operator: ComparisonOperator, value: BigDecimal) =
         HavingExpression.Condition(this, operator, value)
 }

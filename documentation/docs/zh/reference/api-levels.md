@@ -384,6 +384,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.tck.SnapshotAggregationCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotDateBucketCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotFilterCases` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.SnapshotHavingOperandCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotKeysetCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotMatrixCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotQueryFixtures` | class | `wow-query-tck` |

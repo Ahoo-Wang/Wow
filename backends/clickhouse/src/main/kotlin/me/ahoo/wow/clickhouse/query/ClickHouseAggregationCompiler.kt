@@ -27,6 +27,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.backend.exactHavingOperand
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryViolation
 import java.math.BigDecimal
@@ -396,18 +397,20 @@ internal class ClickHouseAggregationCompiler(
     }
 
     /**
-     * The metric [alias] [operator] [operand]. A floating metric meets the operand's double. An exact metric holds
-     * [ExactKind] (signed integer, `UInt256`, or a `Decimal` scale), so the operand is first rounded to its scale
-     * toward the operator's side: `> 1.5` of a count is `> 1`, and `>= 1.5` is `>= 2`; an operand no value of the
-     * metric equals is equal to none. Rounded, the operand has the metric's own type and scale: ClickHouse never scales
-     * the metric up to compare, which past 76 digits overflows and answers wrong, and a `UInt256` metric compares in
-     * `UInt256` rather than `Int256` so values at or above 2^255 stay exact (#8015).
+     * The metric [alias] [operator] [text], the operand. A floating metric meets the operand's double. An exact metric
+     * meets the number its text spells ([exactHavingOperand], #9037); it holds [ExactKind] (signed integer, `UInt256`,
+     * or a `Decimal` scale), so the operand is first rounded to its scale toward the operator's side: `> 1.5` of a
+     * count is `> 1`, and `>= 1.5` is `>= 2`; an operand no value of the metric equals is equal to none. Rounded, the
+     * operand has the metric's own type and scale: ClickHouse never scales the metric up to compare, which past 76
+     * digits overflows and answers wrong, and a `UInt256` metric compares in `UInt256` rather than `Int256` so values at
+     * or above 2^255 stay exact (#8015).
      */
-    private fun compared(alias: String, operator: ComparisonOperator, operand: Double): String {
+    private fun compared(alias: String, operator: ComparisonOperator, text: BigDecimal): String {
         val metric = quoteIdentifier(alias)
         val sign = ClickHouseFilterCompiler.comparison(operator)
+        val operand = text.toDouble()
         val kind = exactKind(alias) ?: return "$metric $sign ${operand.sqlLiteral()}"
-        val exact = BigDecimal.valueOf(operand)
+        val exact = text.exactHavingOperand()
         val scale = if (kind is ExactKind.Decimal) kind.scale else 0
         val floor = exact.setScale(scale, RoundingMode.FLOOR)
         val ceiling = exact.setScale(scale, RoundingMode.CEILING)

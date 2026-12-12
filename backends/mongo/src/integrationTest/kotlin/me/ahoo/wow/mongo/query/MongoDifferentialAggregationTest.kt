@@ -213,11 +213,11 @@ internal class MongoDifferentialAggregationTest : MongoDifferentialFixtures() {
                     listOf(
                         HavingExpression.And(
                             listOf(
-                                HavingExpression.Between("total", 10.0, 35.0),
-                                HavingExpression.Condition("count", ComparisonOperator.LTE, 1.0),
+                                HavingExpression.Between.of("total", 10.0, 35.0),
+                                HavingExpression.Condition.of("count", ComparisonOperator.LTE, 1.0),
                             ),
                         ),
-                        HavingExpression.In("count", listOf(2.0, 3.0)),
+                        HavingExpression.In.of("count", listOf(2.0, 3.0)),
                         HavingExpression.IsNull("total"),
                     ),
                 ),

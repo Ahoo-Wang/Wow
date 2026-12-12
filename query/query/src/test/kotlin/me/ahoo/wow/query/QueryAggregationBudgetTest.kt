@@ -145,11 +145,11 @@ class QueryAggregationBudgetTest {
     fun `having values count toward filter value limits`() {
         expectAllowed(
             QueryType.AGGREGATION,
-            havingQuery("c", HavingExpression.In("c", listOf(1.0, 2.0))),
+            havingQuery("c", HavingExpression.In.of("c", listOf(1.0, 2.0))),
             budget(maxFilterValues = 2),
         )
         assertThrows<QueryRequestException> {
-            budget(maxFilterValues = 2).check(havingQuery("c", HavingExpression.In("c", listOf(1.0, 2.0, 3.0))))
+            budget(maxFilterValues = 2).check(havingQuery("c", HavingExpression.In.of("c", listOf(1.0, 2.0, 3.0))))
         }.run {
             code.assert().isEqualTo(QueryErrorCodes.FILTER_TOO_LARGE)
             violations.single().path.assert().isEqualTo("having")
@@ -176,7 +176,7 @@ class QueryAggregationBudgetTest {
                         listOf(
                             gt("c", 1.0),
                             HavingExpression.And(
-                                listOf(lt("c", 2.0), HavingExpression.Condition("c", ComparisonOperator.NE, 3.0)),
+                                listOf(lt("c", 2.0), HavingExpression.Condition.of("c", ComparisonOperator.NE, 3.0)),
                             ),
                         ),
                     ),
@@ -335,9 +335,9 @@ class QueryAggregationBudgetTest {
         )
     }
 
-    private fun gt(metric: String, value: Double) = HavingExpression.Condition(metric, ComparisonOperator.GT, value)
+    private fun gt(metric: String, value: Double) = HavingExpression.Condition.of(metric, ComparisonOperator.GT, value)
 
-    private fun lt(metric: String, value: Double) = HavingExpression.Condition(metric, ComparisonOperator.LT, value)
+    private fun lt(metric: String, value: Double) = HavingExpression.Condition.of(metric, ComparisonOperator.LT, value)
 
     private fun havingQuery(metric: String, having: HavingExpression) = AggregationQuery(
         groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),

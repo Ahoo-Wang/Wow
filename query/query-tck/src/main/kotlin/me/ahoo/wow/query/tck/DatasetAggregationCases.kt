@@ -246,7 +246,7 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
                 filter = EqualFilter(TENANT_COLUMN, "t1"),
                 groupBy = listOf(AggregationGroup.Terms(CITY, "city")),
                 metrics = listOf(numeric(AggregationFunction.SUM, AMOUNT, "gmv")),
-                having = HavingExpression.Condition("gmv", ComparisonOperator.GT, 10.0),
+                having = HavingExpression.Condition.of("gmv", ComparisonOperator.GT, 10.0),
                 sort = listOf(Sort(QueryField("gmv"), Sort.Direction.ASC)),
                 limit = 1,
             ),
@@ -313,7 +313,7 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
                     DerivedExpression.Running("orders", Sort(QueryField("gmv"), Sort.Direction.DESC)),
                 ),
             ),
-            having = HavingExpression.Condition("rank", ComparisonOperator.LTE, 2.0),
+            having = HavingExpression.Condition.of("rank", ComparisonOperator.LTE, 2.0),
             sort = listOf(Sort(QueryField("gmv"), Sort.Direction.DESC)),
         )
         listOf(false, true).forEach { residual ->

@@ -89,13 +89,13 @@ class FilterOperandTextsTest {
             "comparison=GT)"
         exprFilter.toString().assert().isEqualTo(expectedExpr).doesNotContain("98765", "77777")
 
-        val havingCond = HavingExpression.Condition("total", ComparisonOperator.GTE, 33333.5)
+        val havingCond = HavingExpression.Condition.of("total", ComparisonOperator.GTE, 33333.5)
         havingCond.toString().assert().isEqualTo("Condition(metric=total, operator=GTE)").doesNotContain("33333")
 
-        val havingBetween = HavingExpression.Between("total", 11111.0, 22222.0)
+        val havingBetween = HavingExpression.Between.of("total", 11111.0, 22222.0)
         havingBetween.toString().assert().isEqualTo("Between(metric=total)").doesNotContain("11111", "22222")
 
-        val havingIn = HavingExpression.In("total", listOf(44444.0, 66666.0))
+        val havingIn = HavingExpression.In.of("total", listOf(44444.0, 66666.0))
         havingIn.toString().assert().isEqualTo("In(metric=total, size=2)").doesNotContain("44444", "66666")
 
         val query = AggregationQuery(

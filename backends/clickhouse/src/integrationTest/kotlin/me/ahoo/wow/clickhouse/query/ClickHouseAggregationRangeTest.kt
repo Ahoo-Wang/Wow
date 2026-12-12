@@ -114,16 +114,16 @@ class ClickHouseAggregationRangeTest {
         val residualWindow = AggregationMetric.Derived("all", DerivedExpression.Total("n"))
         val widened = 0.1f.toDouble()
         listOf(
-            "native-0.1" to Pair(listOf(peak), HavingExpression.Condition("peak", ComparisonOperator.EQ, 0.1)) to 0,
-            "native-widened" to Pair(listOf(peak), HavingExpression.Condition("peak", ComparisonOperator.EQ, widened)) to 1,
+            "native-0.1" to Pair(listOf(peak), HavingExpression.Condition.of("peak", ComparisonOperator.EQ, 0.1)) to 0,
+            "native-widened" to Pair(listOf(peak), HavingExpression.Condition.of("peak", ComparisonOperator.EQ, widened)) to 1,
             // Adding a Total window forces HAVING onto the residual path over JSONEachRow-decoded rows.
             "residual-0.1" to Pair(
                 listOf(peak, count, residualWindow),
-                HavingExpression.Condition("peak", ComparisonOperator.EQ, 0.1),
+                HavingExpression.Condition.of("peak", ComparisonOperator.EQ, 0.1),
             ) to 0,
             "residual-widened" to Pair(
                 listOf(peak, count, residualWindow),
-                HavingExpression.Condition("peak", ComparisonOperator.EQ, widened),
+                HavingExpression.Condition.of("peak", ComparisonOperator.EQ, widened),
             ) to 1,
         ).forEach { (case, expectedSize) ->
             val (label, spec) = case
@@ -151,14 +151,14 @@ class ClickHouseAggregationRangeTest {
         val boundary = 1.0E77
         val overflow = 1.0E78
         listOf(
-            "max > 10^77" to HavingExpression.Condition("most", ComparisonOperator.GT, boundary) to 1,
-            "max == 10^77" to HavingExpression.Condition("most", ComparisonOperator.EQ, boundary) to 0,
-            "min == 10^77" to HavingExpression.Condition("least", ComparisonOperator.EQ, boundary) to 1,
-            "min > 10^77" to HavingExpression.Condition("least", ComparisonOperator.GT, boundary) to 0,
-            "max > -0.5" to HavingExpression.Condition("most", ComparisonOperator.GT, -0.5) to 1,
-            "max <= -0.5" to HavingExpression.Condition("most", ComparisonOperator.LTE, -0.5) to 0,
-            "max < 10^78" to HavingExpression.Condition("most", ComparisonOperator.LT, overflow) to 1,
-            "max >= 10^78" to HavingExpression.Condition("most", ComparisonOperator.GTE, overflow) to 0,
+            "max > 10^77" to HavingExpression.Condition.of("most", ComparisonOperator.GT, boundary) to 1,
+            "max == 10^77" to HavingExpression.Condition.of("most", ComparisonOperator.EQ, boundary) to 0,
+            "min == 10^77" to HavingExpression.Condition.of("least", ComparisonOperator.EQ, boundary) to 1,
+            "min > 10^77" to HavingExpression.Condition.of("least", ComparisonOperator.GT, boundary) to 0,
+            "max > -0.5" to HavingExpression.Condition.of("most", ComparisonOperator.GT, -0.5) to 1,
+            "max <= -0.5" to HavingExpression.Condition.of("most", ComparisonOperator.LTE, -0.5) to 0,
+            "max < 10^78" to HavingExpression.Condition.of("most", ComparisonOperator.LT, overflow) to 1,
+            "max >= 10^78" to HavingExpression.Condition.of("most", ComparisonOperator.GTE, overflow) to 0,
         ).forEach { (case, expectedSize) ->
             val (label, having) = case
             val nativeQuery = AggregationQuery(
@@ -181,7 +181,7 @@ class ClickHouseAggregationRangeTest {
         val sumQuery = AggregationQuery(
             groupBy = tenant,
             metrics = listOf(sumMetric),
-            having = HavingExpression.Condition("total", ComparisonOperator.GT, boundary),
+            having = HavingExpression.Condition.of("total", ComparisonOperator.GT, boundary),
         )
         single.backend.aggregate(QueryAdmission.Trusted.aggregate(sumQuery, single.schema())).toList()
             .assert().hasSize(1)

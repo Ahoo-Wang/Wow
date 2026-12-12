@@ -18,19 +18,39 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.TestFactory
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.lang.reflect.ParameterizedType
+import java.lang.reflect.Type
+import java.lang.reflect.WildcardType
 
 /**
  * The query protocol's types are plain values (finding R5.A-1): each is rebuilt equal, with the same hash and text,
  * by its public factory and by Wow's own copy, from its own properties.
  */
 class QueryValuesTest {
+    /** Whether a parameter of [type] takes [value], a collection's items included. */
+    private fun accepts(type: Type, value: Any?): Boolean = when {
+        value == null -> !(type is Class<*> && type.isPrimitive)
+        type is Class<*> -> type.kotlin.javaObjectType.isInstance(value)
+        type is WildcardType -> accepts(type.upperBounds.single(), value)
+        type is ParameterizedType -> accepts(type.rawType, value) &&
+            (value !is Collection<*> || value.all { accepts(type.actualTypeArguments.single(), it) })
+        else -> true
+    }
+
     @TestFactory
     fun `every query value should be rebuilt equal by its factory and its copy`(): List<DynamicTest> =
         SAMPLES.mapIndexed { index, build ->
             DynamicTest.dynamicTest("sample $index") {
                 val sample = build()
+                // The widest factory that takes the value's own properties: a HAVING operand's also has a double form,
+                // and HAVING IN's decimal one is `ofDecimals` to Java, beside the doubles' `of`.
                 val factory = sample.javaClass.methods
-                    .filter { Modifier.isStatic(it.modifiers) && it.name == "of" }
+                    .filter { Modifier.isStatic(it.modifiers) && (it.name == "of" || it.name == "ofDecimals") }
+                    .filter { of ->
+                        of.parameters.zip(of.genericParameterTypes).all { (parameter, type) ->
+                            accepts(type, property(sample, parameter.name))
+                        }
+                    }
                     .maxBy { it.parameterCount }
                 val values = factory.parameters.map { property(sample, it.name) }.toTypedArray()
                 val rebuilt = factory.invoke(null, *values)
@@ -171,9 +191,9 @@ class QueryValuesTest {
             { DerivedExpression.Running(metric = "a", order = Sort(QueryField("a"), Sort.Direction.ASC)) },
             { DerivedExpression.Previous(metric = "a", along = "a") },
             { DerivedExpression.Rank(metric = "a") },
-            { HavingExpression.Condition(metric = "a", operator = ComparisonOperator.entries.first(), value = 1.0) },
-            { HavingExpression.Between(metric = "a", lower = 1.0, upper = 1.0) },
-            { HavingExpression.In(metric = "a", values = listOf(50.0)) },
+            { HavingExpression.Condition.of(metric = "a", operator = ComparisonOperator.entries.first(), value = 1.0) },
+            { HavingExpression.Between.of(metric = "a", lower = 1.0, upper = 1.0) },
+            { HavingExpression.In.of(metric = "a", values = listOf(50.0)) },
             { HavingExpression.IsNull(metric = "a") },
             { HavingExpression.And(operands = listOf(HavingExpression.IsNull("m"), HavingExpression.IsNull("n"))) },
             { HavingExpression.Or(operands = listOf(HavingExpression.IsNull("m"), HavingExpression.IsNull("n"))) },

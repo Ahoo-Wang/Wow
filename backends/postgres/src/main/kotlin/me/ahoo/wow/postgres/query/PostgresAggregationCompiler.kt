@@ -27,6 +27,7 @@ import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.backend.exactHavingOperand
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.resolve.ResolvedField
 import java.math.BigDecimal
@@ -332,14 +333,18 @@ internal class PostgresAggregationCompiler(
             is HavingExpression.Between -> "(h.${column(columns, having.metric)} >= ${number(parameters, having.lower)} " +
                 "AND h.${column(columns, having.metric)} <= ${number(parameters, having.upper)})"
             is HavingExpression.In -> "h.${column(columns, having.metric)} = ANY(" +
-                parameters.bind(SqlParameter.Array("numeric", having.values.map(BigDecimal::valueOf))) + ")"
+                parameters.bind(SqlParameter.Array("numeric", having.values.map(BigDecimal::exactHavingOperand))) + ")"
         }
 
     private fun column(columns: Map<String, String>, alias: String): String =
         columns.getValue(alias)
 
-    private fun number(parameters: SqlParameters, value: Double): String =
-        parameters.bind(SqlParameter.Numeric(BigDecimal.valueOf(value)))
+    /**
+     * A HAVING operand, bound as the number its text spells ([exactHavingOperand]): an exact metric meets it exactly,
+     * and PostgreSQL casts it to a double for a `float8` one, as it cast the double operand's text before (#9037).
+     */
+    private fun number(parameters: SqlParameters, value: BigDecimal): String =
+        parameters.bind(SqlParameter.Numeric(value.exactHavingOperand()))
 
     companion object {
         private const val PERCENT = 100.0
