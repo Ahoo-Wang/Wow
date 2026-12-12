@@ -389,6 +389,59 @@ describe('the column settings popover', () => {
   });
 
   /**
+   * Clicking the column title toggles visibility like clicking its checkbox,
+   * without double-toggling when the checkbox itself is clicked, without
+   * toggling the locked primary row, and without firing from the row's drag
+   * handle or action buttons.
+   */
+  it('toggles column visibility when clicking the column title', async () => {
+    const user = userEvent.setup();
+    const table = open({ columnFields: ['id', 'amount', 'gone'] });
+
+    await user.click(screen.getByRole('button', { name: /Columns/ }));
+
+    const titleOf = (field: string): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        `[data-slot="column-setting"][data-field="${field}"] [data-slot="item-title"]`,
+      )!;
+
+    // Clicking the title of a hidden column shows it once.
+    await user.click(titleOf('warehouse'));
+    expect(table.setColumns).toHaveBeenCalledTimes(1);
+    expect(table.setColumns).toHaveBeenLastCalledWith([
+      'id',
+      'amount',
+      'gone',
+      'warehouse',
+    ]);
+
+    // Clicking the title of a shown column hides it once.
+    await user.click(titleOf('amount'));
+    expect(table.setColumns).toHaveBeenCalledTimes(2);
+    expect(table.setColumns).toHaveBeenLastCalledWith(['id', 'gone']);
+
+    // Clicking the title of a broken column removes it (the enabled repair).
+    await user.click(titleOf('gone'));
+    expect(table.setColumns).toHaveBeenCalledTimes(3);
+    expect(table.setColumns).toHaveBeenLastCalledWith(['id', 'amount']);
+
+    // Clicking the title of the locked row key does nothing.
+    await user.click(titleOf('id'));
+    expect(table.setColumns).toHaveBeenCalledTimes(3);
+
+    // Clicking the checkbox itself still toggles only once (no double-toggle)
+    // and keeps its full accessible name.
+    await user.click(screen.getByRole('checkbox', { name: 'Show Warehouse' }));
+    expect(table.setColumns).toHaveBeenCalledTimes(4);
+
+    // Drag handle and action buttons stay separate from the visibility toggle.
+    await user.click(screen.getByRole('button', { name: 'Reorder Amount' }));
+    await user.click(screen.getByRole('button', { name: 'Pin Amount' }));
+    expect(table.setColumns).toHaveBeenCalledTimes(4);
+    expect(table.setPinned).toHaveBeenCalledWith('amount', true);
+  });
+
+  /**
    * The row key is the one column a reader cannot do without, so its
    * checkbox is refused and says why — on its own row, where the reader is
    * looking, rather than in a paragraph at the top of the panel that names

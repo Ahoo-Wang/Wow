@@ -22,12 +22,8 @@ import { IconButton } from '../kit/IconButton.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import { Checkbox } from '../components/checkbox.js';
 import { FieldDescription, FieldError } from '../components/field.js';
-import {
-  ItemActions,
-  ItemContent,
-  ItemMedia,
-  ItemTitle,
-} from '../components/item.js';
+import { ItemActions, ItemContent, ItemMedia } from '../components/item.js';
+import { Label } from '../components/label.js';
 import { RowItem } from '../kit/RowItem.js';
 import {
   Select,
@@ -132,6 +128,69 @@ interface ColumnRowProps {
   handleRef?(element: HTMLElement | null): void;
 }
 
+function ColumnSummarySelect({
+  row,
+  functions,
+  disabled,
+  describedBy,
+  onSummary,
+}: {
+  row: ColumnSettingRow;
+  functions: readonly SummaryFunction[];
+  disabled: boolean;
+  describedBy?: string;
+  onSummary(fn: SummaryFunction | null): void;
+}) {
+  const messages = useViewMessages();
+  return (
+    <Select
+      disabled={disabled}
+      items={[
+        {
+          value: NO_SUMMARY,
+          label: messages.label('label.summary.fn.none'),
+        },
+        ...functions.map(fn => ({
+          value: fn,
+          label: messages.label(summaryFunctionKey(fn, row.cell)),
+        })),
+      ]}
+      value={row.summary ?? NO_SUMMARY}
+      onValueChange={(value: string | null) =>
+        // Matched against the list the control was built from rather
+        // than cast: anything else is not an answer it offered.
+        onSummary(functions.find(fn => fn === value) ?? null)
+      }
+    >
+      <SelectTrigger
+        size="sm"
+        className="fve:w-28"
+        aria-label={messages.label('label.columns.summary', {
+          field: row.label,
+        })}
+        aria-describedby={describedBy}
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          <SelectItem value={NO_SUMMARY}>
+            {messages.label('label.summary.fn.none')}
+          </SelectItem>
+          {functions.map(fn => (
+            <SelectItem key={fn} value={fn}>
+              {/* Named as this column's own values are named: the
+                  earliest of a date column, the smallest of a
+                  number one. */}
+              {messages.label(summaryFunctionKey(fn, row.cell))}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+}
+
 /**
  * One column in the settings: drag handle, visibility, name, summary, pin.
  *
@@ -163,6 +222,7 @@ export function ColumnRow({
   handleRef,
 }: ColumnRowProps) {
   const messages = useViewMessages();
+  const checkboxId = useId();
   const noteId = useId();
   const widthErrorId = useId();
   const [widthInvalid, setWidthInvalid] = useState(false);
@@ -235,6 +295,7 @@ export function ColumnRow({
         />
 
         <Checkbox
+          id={checkboxId}
           checked={row.visible}
           // The key stays: it is what says which record a row is (D13), so
           // the projection never draws a table without it and the settings
@@ -250,56 +311,27 @@ export function ColumnRow({
       </ItemMedia>
 
       <ItemContent className="fve:min-w-0">
-        <ItemTitle className="fve:max-w-full">{label}</ItemTitle>
+        <Label
+          htmlFor={checkboxId}
+          data-slot="item-title"
+          className={cn(
+            'fve:line-clamp-1 fve:w-fit fve:max-w-full fve:leading-snug',
+            row.primary ? 'fve:cursor-not-allowed' : 'fve:cursor-pointer',
+          )}
+        >
+          {label}
+        </Label>
       </ItemContent>
 
       <ItemActions>
         {functions.length > 0 && (
-          <Select
+          <ColumnSummarySelect
+            row={row}
+            functions={functions}
             disabled={!row.visible || row.broken}
-            items={[
-              {
-                value: NO_SUMMARY,
-                label: messages.label('label.summary.fn.none'),
-              },
-              ...functions.map(fn => ({
-                value: fn,
-                label: messages.label(summaryFunctionKey(fn, row.cell)),
-              })),
-            ]}
-            value={row.summary ?? NO_SUMMARY}
-            onValueChange={(value: string | null) =>
-              // Matched against the list the control was built from rather
-              // than cast: anything else is not an answer it offered.
-              onSummary(functions.find(fn => fn === value) ?? null)
-            }
-          >
-            <SelectTrigger
-              size="sm"
-              className="fve:w-28"
-              aria-label={messages.label('label.columns.summary', {
-                field: label,
-              })}
-              aria-describedby={refused ? noteId : undefined}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value={NO_SUMMARY}>
-                  {messages.label('label.summary.fn.none')}
-                </SelectItem>
-                {functions.map(fn => (
-                  <SelectItem key={fn} value={fn}>
-                    {/* Named as this column's own values are named: the
-                        earliest of a date column, the smallest of a
-                        number one. */}
-                    {messages.label(summaryFunctionKey(fn, row.cell))}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+            describedBy={refused ? noteId : undefined}
+            onSummary={onSummary}
+          />
         )}
 
         {/* The width, typed: the one way to it that needs no drag (WCAG
@@ -367,8 +399,8 @@ export function ColumnRow({
         // `id` stays: `aria-describedby` is what ties it to whichever of the
         // four controls the reason belongs to, and a description that names
         // its controls cannot be a `FieldLabel` — one label cannot be shared
-        // by four controls, which is why the name above is an `ItemTitle`
-        // rather than a label and each control carries its own `aria-label`.
+        // by four controls, which is why each control carries its own
+        // `aria-label` while the title label above toggles only the checkbox.
         <FieldDescription
           id={noteId}
           data-slot="column-note"
