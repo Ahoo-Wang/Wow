@@ -357,6 +357,9 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
     for (const unreadable of [
       { model: 'dataset' },
       { model: 'dataset', fields: [{ path: 'member' }] },
+      { model: 'dataset', fields: [], dynamic: [{ pattern: 'a.{key}' }] },
+      { model: 'dataset', fields: [], dynamic: [{ types: ['integer'] }] },
+      { model: 'dataset', fields: [], dynamic: {} },
     ]) {
       service(
         () => json(`{"list":${ROWS},"limited":false}`),
@@ -409,6 +412,35 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
         },
       },
     ]);
+  });
+
+  it('leaves a field that may also hold a string as JSON reads it', async () => {
+    const { requests } = service(
+      request =>
+        json(
+          (request.body as { kind: string }).kind === 'count'
+            ? '{"count":0,"exact":true}'
+            : '{"list":[{"code":9007199254740993}],"limited":false}',
+        ),
+      () =>
+        json(
+          JSON.stringify(
+            descriptor([
+              {
+                path: 'code',
+                types: [QueryValueTypes.INTEGER, QueryValueTypes.STRING],
+                kind: 'union',
+              },
+            ]),
+          ),
+        ),
+    );
+    const rows = new DatasetClient(client()).dataset('shop', 'orders');
+    expect((await rows.list(matchAll)).list).toEqual([
+      { code: 9007199254740992 },
+    ]);
+    await rows.count({ filter: filter.eq('code', '123') });
+    expect(requests[2]!.text).toContain('"value":"123"');
   });
 
   it('takes the marks of each new descriptor the client reads', async () => {

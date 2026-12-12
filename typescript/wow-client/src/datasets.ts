@@ -113,10 +113,22 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
     if (!result.notModified) {
       // Its fields say which numbers are exact: a descriptor without them
       // cannot be read, as one without a model cannot.
-      const fields: unknown = result.descriptor.fields;
+      const { fields, dynamic } = result.descriptor as {
+        fields?: unknown;
+        dynamic?: unknown;
+      };
+      const typed = (entry: unknown) =>
+        Array.isArray((entry as { types?: unknown } | null)?.types);
       if (
         !Array.isArray(fields) ||
-        !fields.every(field => Array.isArray(field?.types))
+        !fields.every(typed) ||
+        (dynamic !== undefined &&
+          (!Array.isArray(dynamic) ||
+            !dynamic.every(
+              entry =>
+                typed(entry) &&
+                typeof (entry as { pattern?: unknown }).pattern === 'string',
+            )))
       ) {
         throw invalidQueryAnswer(
           'describe',
@@ -204,7 +216,13 @@ export function descriptorNumbers(
       path: entry.pattern,
     })),
   ]) {
-    if (field.types.some(type => EXACT_TYPES.has(type))) {
+    // A field that may also hold a string is left as JSON reads it: a digit
+    // string read from it could be either, and one written to it would
+    // change what it is compared with.
+    if (
+      field.types.some(type => EXACT_TYPES.has(type)) &&
+      !field.types.includes('string')
+    ) {
       mark(field.path);
       // A query may name the field by an alias, which the server reads as
       // its path: a filter's operand or a group's key on it is exact too.
