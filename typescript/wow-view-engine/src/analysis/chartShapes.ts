@@ -24,7 +24,7 @@ import type {
   ShapeContext,
 } from './chart.js';
 import {
-  measure,
+  metricReader,
   measuredRows,
   orNull,
   seriesKey,
@@ -134,13 +134,14 @@ export function shapeHeatmap(
   let xs: unknown[] = [];
   let ys: unknown[] = [];
   const cells = new Map<string, number | null>();
+  const read = metricReader(config);
 
   for (const row of rows) {
     const x = row[spec.x];
     const y = row[spec.y];
     if (!xs.includes(x)) xs.push(x);
     if (!ys.includes(y)) ys.push(y);
-    cells.set(cellKey(y, x), orNull(measure(row, spec.value)));
+    cells.set(cellKey(y, x), orNull(read(row, spec.value)));
   }
   // Columns run left to right and rows top to bottom, so either one over
   // time reads forward; the cells follow, being looked up by key.

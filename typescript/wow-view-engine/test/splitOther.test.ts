@@ -192,6 +192,17 @@ describe('shapeChart: a split past the palette', () => {
     expect(data.crowded).toBeUndefined();
   });
 
+  it('folds 「其他」 out of a whole and parts sent as their exact text, as out of numbers (#9149)', () => {
+    const text = (rows: RecordData[]) =>
+      rows.map(row => ({ ...row, amount: String(row.amount) }));
+    const data = shapeChart(split(), text(rows(9)), undefined, {
+      splitWhole: text(whole),
+    }) as CartesianData;
+    expect(data.points.map(point => point.values[OTHER_SERIES_KEY])).toEqual([
+      58, 3,
+    ]);
+  });
+
   it('draws no 「其他」 where the parts make up the whole, float residue and all', () => {
     // Seven parts that add up to the whole, and two more that are nothing:
     // summed in another order, the whole less the seven left 9.3e-12, and

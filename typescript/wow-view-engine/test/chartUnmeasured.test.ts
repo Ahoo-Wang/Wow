@@ -16,9 +16,10 @@
  * over no record is null in the kernel's answer (kernels.md Q14: 「没有记录
  * 的平均数不是一个数」), and the projection writes null itself for a metric
  * out of the question's dates and for a sum of several currencies. Every
- * family reads a row's number through `measure`, which has no 0 to give for
- * it: a family leaves the row out and counts it, keeps its place with no
- * number, or holds the null its own data type names.
+ * family reads a row's number through `measure` or the config's reader
+ * (`metricReader`, `rowReader`), which have no 0 to give for it: a family
+ * leaves the row out and counts it, keeps its place with no number, or holds
+ * the null its own data type names.
  *
  * The table runs every family of `FAMILY_RULES` — a family added to the
  * model is a compile error here until it has a row — with a null in each

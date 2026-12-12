@@ -15,7 +15,7 @@ import { readInstant } from '../filter/index.js';
 import type { AnalysisViewConfig, RecordData } from '../model/index.js';
 import { AggregationGroupTypes, SortDirections } from '../model/index.js';
 import { measuredNumber } from '../model/values.js';
-import { isAdditiveMetric } from './additive.js';
+import { isAdditiveMetric, measuresText } from './additive.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -84,7 +84,24 @@ export type Measured = number | typeof UNMEASURED;
  * metric the row does not carry. None of them is 0.
  */
 export function measure(row: RecordData, alias: string): Measured {
-  return measuredNumber(row[alias]) ?? UNMEASURED;
+  const value = row[alias];
+  return typeof value === 'number' ? value : UNMEASURED;
+}
+
+/**
+ * `measure` for the metrics of `config`: a number, or a number's exact
+ * text by its double where the metric's value is a number
+ * (`measuresText`, `measuredNumber`). An alias that names no metric of
+ * `config` reads as `measure` does.
+ */
+export function metricReader(
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+): RowReader {
+  const text = new Set(
+    config.metrics.filter(measuresText).map(metric => metric.alias),
+  );
+  return (row, alias) =>
+    measuredNumber(row[alias], text.has(alias)) ?? UNMEASURED;
 }
 
 /** How a family reads a metric off a row: `measure`, or `rowReader`'s. */
@@ -187,7 +204,8 @@ export function rowReader(
   config: Pick<AnalysisViewConfig, 'groups' | 'metrics'>,
 ): RowReader {
   const empty = answeredEmpty(config);
-  return (row, alias) => (empty(row, alias) ? 0 : measure(row, alias));
+  const read = metricReader(config);
+  return (row, alias) => (empty(row, alias) ? 0 : read(row, alias));
 }
 
 /**

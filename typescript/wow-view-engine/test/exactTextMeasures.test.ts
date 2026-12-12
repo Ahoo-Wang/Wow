@@ -38,9 +38,13 @@ import {
   type RecordData,
 } from '../src/index.js';
 import { shapeChart } from '../src/analysis/chart.js';
-import { measure, UNMEASURED } from '../src/analysis/chartRows.js';
+import {
+  measure,
+  metricReader,
+  UNMEASURED,
+} from '../src/analysis/chartRows.js';
 import { currenciesAcross } from '../src/analysis/currency.js';
-import { serverLineValues } from '../src/analysis/serverLines.js';
+import { serverLineValues, yearAgoAlias } from '../src/analysis/serverLines.js';
 import { shareRefusals } from '../src/analysis/shareCurrency.js';
 import { measuredNumber } from '../src/model/values.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
@@ -59,6 +63,11 @@ const NOT_NUMBERS: readonly unknown[] = [
   ' 1',
   '0x10',
   '1,000',
+  '007',
+  '+1',
+  '.5',
+  '1.',
+  '1'.repeat(301),
   null,
   undefined,
   true,
@@ -150,40 +159,102 @@ const dayRow = (
   a__currency: currency,
 });
 
+/** Exact texts, each with the double it is measured by. */
+const TEXTS: readonly (readonly [string, number])[] = [
+  [LONG, LONG_DOUBLE],
+  [`-${LONG}`, -LONG_DOUBLE],
+  [MONEY, 123456789012345680],
+  ['0.10', 0.1],
+  ['-0', -0],
+  ['12', 12],
+  ['1'.repeat(300), Number('1'.repeat(300))],
+];
+
 describe('measuredNumber', () => {
-  it.each(NUMBERS)('measures the number %s as itself', value => {
-    expect(Object.is(measuredNumber(value), value)).toBe(true);
+  it.each(NUMBERS)('measures the number %s as itself, either way', value => {
+    expect(Object.is(measuredNumber(value, true), value)).toBe(true);
+    expect(Object.is(measuredNumber(value, false), value)).toBe(true);
   });
 
-  it.each([
-    [LONG, LONG_DOUBLE],
-    [`-${LONG}`, -LONG_DOUBLE],
-    [MONEY, 123456789012345680],
-    ['0.10', 0.1],
-    ['-0', -0],
-    ['12', 12],
-  ])('measures the exact text %s by its double', (text, expected) => {
-    expect(Object.is(measuredNumber(text), expected)).toBe(true);
-  });
+  it.each(TEXTS)(
+    'measures the exact text %s by its double where it is a number',
+    (text, expected) => {
+      expect(Object.is(measuredNumber(text, true), expected)).toBe(true);
+      expect(measuredNumber(text, false)).toBeUndefined();
+    },
+  );
 
   it.each(NOT_NUMBERS)('measures nothing in %s', value => {
-    expect(measuredNumber(value)).toBeUndefined();
+    expect(measuredNumber(value, true)).toBeUndefined();
+    expect(measuredNumber(value, false)).toBeUndefined();
   });
 });
 
-describe('a chart measures a metric sent as its exact text (chartRows.measure)', () => {
-  it('draws an integer past 2^53 and a decimal at their doubles', () => {
-    expect(measure({ m: LONG }, 'm')).toBe(LONG_DOUBLE);
-    expect(measure({ m: MONEY }, 'm')).toBe(Number(MONEY));
+/** A string field's value any record holds: a store code, an id. */
+const CODE: AnalysisMetric = {
+  type: AggregationMetricType.ANY,
+  alias: 'code',
+  field: 'id',
+};
+
+describe('a chart measures a metric by its function (metricReader)', () => {
+  const read = metricReader({ metrics: [A, CODE] });
+
+  it('draws a sum sent as its exact text at its double', () => {
+    for (const [text, expected] of TEXTS)
+      expect(Object.is(read({ a: text }, 'a'), expected)).toBe(true);
+  });
+
+  it("draws no ANY sent as digits: a string field's value, as on main", () => {
+    expect(read({ code: '12345' }, 'code')).toBe(UNMEASURED);
+    expect(read({ code: LONG }, 'code')).toBe(UNMEASURED);
+    // An alias that names no metric reads as `measure` does.
+    expect(read({ other: '12' }, 'other')).toBe(UNMEASURED);
   });
 
   it.each(NOT_NUMBERS)('leaves %s unmeasured', value => {
-    expect(measure({ m: value }, 'm')).toBe(UNMEASURED);
+    expect(read({ a: value }, 'a')).toBe(UNMEASURED);
   });
 
-  it.each(NUMBERS)('measures the number %s as before', value => {
+  it.each(NUMBERS)('measures the number %s as main does', value => {
+    for (const alias of ['a', 'code', 'other'])
+      expect(Object.is(read({ [alias]: value }, alias), value)).toBe(true);
     expect(Object.is(measure({ m: value }, 'm'), value)).toBe(true);
   });
+
+  it('takes no text in `measure`, which knows no metric', () => {
+    expect(measure({ m: LONG }, 'm')).toBe(UNMEASURED);
+  });
+
+  it.each([
+    [AggregationMetricType.COUNT, { type: AggregationMetricType.COUNT }],
+    [
+      AggregationMetricType.DISTINCT_COUNT,
+      { type: AggregationMetricType.DISTINCT_COUNT, field: 'id' },
+    ],
+    [
+      AggregationMetricType.DERIVED,
+      {
+        type: AggregationMetricType.DERIVED,
+        expression: { type: 'metric-ref', metric: 'a' },
+      },
+    ],
+  ])('measures a %s sent as text', (_type, metric) => {
+    const reader = metricReader({
+      metrics: [A, { ...metric, alias: 'm' } as AnalysisMetric],
+    });
+    expect(reader({ m: LONG }, 'm')).toBe(LONG_DOUBLE);
+  });
+
+  it.each([AggregationMetricType.FIRST, AggregationMetricType.LAST])(
+    'leaves a %s sent as text unmeasured',
+    type => {
+      const reader = metricReader({
+        metrics: [{ type, alias: 'm', field: 'id' } as AnalysisMetric],
+      });
+      expect(reader({ m: '12345' }, 'm')).toBe(UNMEASURED);
+    },
+  );
 });
 
 describe('a currency is read off a row whose amount is its exact text', () => {
@@ -304,6 +375,103 @@ describe('a metric card adds exact-text buckets (metricCard summed)', () => {
   });
 });
 
+describe("a metric card shows the row's exact text and measures its double", () => {
+  const B: AnalysisMetric = { ...A, alias: 'b' };
+  const card = (
+    metric: NonNullable<AnalysisViewConfig['chart']['metric']>,
+    rows: RecordData[],
+    options: { groups?: AnalysisGroup[]; totals?: RecordData } = {},
+  ) =>
+    shapeChart(
+      analysisConfig({
+        groups: options.groups ?? [],
+        metrics: [A, B, CODE],
+        layout: 'chart',
+        chart: { type: 'metric', metric },
+      }),
+      rows,
+      options.totals,
+      { timeZone: 'UTC', now: CONTEXT.now },
+    ) as MetricCardData;
+
+  it('shows the headline of a card with no trend as its text', () => {
+    expect(card({ metric: 'a' }, [{ a: MONEY }]).value).toBe(MONEY);
+    expect(card({ metric: 'a' }, [{ a: 12.5 }]).value).toBe(12.5);
+  });
+
+  it('compares the text by its double, the delta too', () => {
+    const shown = card(
+      { metric: 'a', compare: { metric: 'b', mode: 'delta' } },
+      [{ a: LONG, b: '2' }],
+    );
+    expect(shown.value).toBe(LONG);
+    expect(shown.compare).toMatchObject({
+      value: 2,
+      delta: LONG_DOUBLE - 2,
+    });
+  });
+
+  it('shows the totals row of a whole as its text', () => {
+    const shown = card(
+      { metric: 'a', trend: { x: 'day', headline: 'whole' } },
+      [{ day: Date.parse(D1), a: '1' }],
+      { groups: [DAY], totals: { a: MONEY } },
+    );
+    expect(shown.value).toBe(MONEY);
+  });
+
+  it("shows a trend card's last period as its text, its change by the doubles", () => {
+    const shown = card(
+      { metric: 'a', trend: { x: 'day' } },
+      [
+        { day: Date.parse(D1), a: '2' },
+        { day: Date.parse(D2), a: LONG },
+      ],
+      { groups: [DAY] },
+    );
+    expect(shown.value).toBe(LONG);
+    expect(shown.trend?.map(point => point.value)).toEqual([2, LONG_DOUBLE]);
+    expect(shown.period?.previous).toMatchObject({ value: 2 });
+    expect(shown.period?.change).toMatchObject({ delta: LONG_DOUBLE - 2 });
+  });
+
+  it("compares a trend card's last period with another sum sent as text", () => {
+    const shown = card(
+      {
+        metric: 'a',
+        trend: { x: 'day' },
+        compare: { metric: 'b', mode: 'delta' },
+      },
+      [
+        { day: Date.parse(D1), a: '1', b: '1' },
+        { day: Date.parse(D2), a: LONG, b: '2' },
+      ],
+      { groups: [DAY] },
+    );
+    expect(shown.value).toBe(LONG);
+    expect(shown.compare).toMatchObject({ value: 2, delta: LONG_DOUBLE - 2 });
+  });
+
+  it('measures the year-ago value of a sum sent as text', () => {
+    const shown = card(
+      { metric: 'a', trend: { x: 'day', against: 'previous-year' } },
+      [{ day: Date.parse(D2), a: LONG, [yearAgoAlias('a')]: '2' }],
+      { groups: [DAY] },
+    );
+    expect(shown.value).toBe(LONG);
+    expect(shown.period?.change).toMatchObject({ delta: LONG_DOUBLE - 2 });
+  });
+
+  it("shows an ANY's digits as they came and measures nothing of them, as main does", () => {
+    const shown = card(
+      { metric: 'code', compare: { metric: 'a', mode: 'delta' } },
+      [{ code: '12345', a: 1 }],
+    );
+    expect(shown.value).toBe('12345');
+    expect(shown.compare?.delta).toBeNull();
+  });
+});
+
 describe('a source-computed line reads an exact-text value (serverLineValues)', () => {
   it('takes it by its double, and nothing else that is no number', () => {
     const values = serverLineValues(
@@ -315,12 +483,29 @@ describe('a source-computed line reads an exact-text value (serverLineValues)', 
       ],
       'x',
       'line',
+      true,
     );
     expect([...values!]).toEqual([
       [1, LONG_DOUBLE],
       [2, null],
       [3, 7],
       [4, null],
+    ]);
+  });
+
+  it("takes no text of a line whose metric's value may be a string field's", () => {
+    const values = serverLineValues(
+      [
+        { x: 1, line: LONG },
+        { x: 3, line: 7 },
+      ],
+      'x',
+      'line',
+      false,
+    );
+    expect([...values!]).toEqual([
+      [1, null],
+      [3, 7],
     ]);
   });
 });

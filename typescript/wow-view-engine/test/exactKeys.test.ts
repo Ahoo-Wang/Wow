@@ -20,7 +20,11 @@ import {
 } from '@ahoo-wang/wow-client/dsl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { drillConditions } from '../src/analysis/index.js';
-import { measure } from '../src/analysis/chartRows.js';
+import {
+  measure,
+  metricReader,
+  UNMEASURED,
+} from '../src/analysis/chartRows.js';
 import { compileSummaries } from '../src/record/compile.js';
 import { pageSummaries, projectSummaries } from '../src/record/summaries.js';
 import {
@@ -262,7 +266,7 @@ describe("a dataset's integers, a safe one a number and one past 2^53 its digits
     expect(bodies[bodies.length - 1]).toContain(`"field":"id","value":${KEY}`);
   });
 
-  it('charts a stored value of an integer, past 2^53 too, and a board filter takes its group key', async () => {
+  it('charts a stored value of a safe integer, and a board filter takes its group key', async () => {
     const { source } = datasetSource(
       '{"rows":[{"q":42,"last":5},{"q":9007199254740993,"last":9007199254740993}]}',
     );
@@ -275,9 +279,9 @@ describe("a dataset's integers, a safe one a number and one past 2^53 its digits
     const [small, large] = result.rows;
     // Measured, as on `main`: a safe integer stays a number.
     expect(measure(small!, 'last')).toBe(5);
-    // Past 2^53 its digits, which a chart draws at their double (#9149).
+    // Past 2^53 its digits, which no chart draws rather than draw another value.
     expect(large).toEqual({ q: KEY, last: KEY });
-    expect(measure(large!, 'last')).toBe(Number(KEY));
+    expect(measure(large!, 'last')).toBe(UNMEASURED);
     // A press on the group sends its key to a number filter, as on `main`.
     const numbers = builtinFieldKindRegistry.get('number')!;
     expect(
@@ -296,7 +300,8 @@ describe("a dataset's integers, a safe one a number and one past 2^53 its digits
  * A `MIN`, `MAX` or `SUM` of an integer column is computed exactly by the
  * server and read past 2^53 as its digits (#9021): a total summary shows
  * them, as a page summary shows an id past 2^53, and a chart draws such a
- * metric at its double, as it does a `LAST` (#9149).
+ * metric at its double (#9149); a `LAST` is a field's own value, which it
+ * leaves unmeasured.
  */
 describe('a metric of an integer column past 2^53', () => {
   const integers: DataViewDefinition = {
@@ -344,22 +349,22 @@ describe('a metric of an integer column past 2^53', () => {
     const { source } = datasetSource(
       `{"rows":[{"q":1,"max":42},{"q":2,"max":${KEY}}]}`,
     );
+    const max = {
+      type: 'numeric',
+      function: AggregationFunction.MAX,
+      expression: { type: 'field', field: 'id' },
+      alias: 'max',
+    } as const;
     const result = await recordSource(source).aggregate({
       groupBy: [
         { type: AggregationGroupType.TERMS, field: 'quantity', alias: 'q' },
       ],
-      metrics: [
-        {
-          type: 'numeric',
-          function: AggregationFunction.MAX,
-          expression: { type: 'field', field: 'id' },
-          alias: 'max',
-        },
-      ],
+      metrics: [max],
     } as never);
     const [small, large] = result.rows;
-    expect(measure(small!, 'max')).toBe(42);
+    const read = metricReader({ metrics: [max as never] });
+    expect(read(small!, 'max')).toBe(42);
     expect(large!.max).toBe(KEY);
-    expect(measure(large!, 'max')).toBe(Number(KEY));
+    expect(read(large!, 'max')).toBe(Number(KEY));
   });
 });

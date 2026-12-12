@@ -40,15 +40,22 @@ export function isExactNumberText(value: unknown): value is `${number}` {
 }
 
 /**
- * The number a reader measures a value by (#9149): a `number` as it is, a
- * number's exact text (`isExactNumberText`) by its double, anything else
- * nothing. A chart draws `'9007199254740993'` where it draws
- * `9007199254740992`, since a mark cannot tell them apart; what shows the
- * value as text keeps the text.
+ * The number a reader measures a value by (#9149): a `number` as it is; a
+ * number's exact text (`isExactNumberText`) by its double where `text`
+ * says the value is a number, as an analysis metric's is by its function
+ * (`measuresText`); anything else nothing. A point drawn from
+ * `'9007199254740993'` is drawn at `9007199254740992`, and its tooltip,
+ * reading table, data label and gauge value say that number, so a mark and
+ * its words agree; a table cell, a card's headline and an export keep the
+ * text. Where `text` is false, a digit string is no number: it may be a
+ * string field's value, an id or a code.
  */
-export function measuredNumber(value: unknown): number | undefined {
+export function measuredNumber(
+  value: unknown,
+  text: boolean,
+): number | undefined {
   if (typeof value === 'number') return value;
-  return isExactNumberText(value) ? Number(value) : undefined;
+  return text && isExactNumberText(value) ? Number(value) : undefined;
 }
 
 /**

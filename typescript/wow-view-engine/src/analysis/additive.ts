@@ -22,6 +22,22 @@ import {
 } from '../model/index.js';
 
 /**
+ * Whether a metric's value is a number by its function, so its exact text
+ * is measured as the number it is (#9149): a numeric function's, a
+ * count's, a derived metric's. An `ANY`, `FIRST` or `LAST` is a field's
+ * own value, and a string field's digits are no number, which the value
+ * alone cannot tell from a number field's.
+ */
+export function measuresText(metric: AnalysisMetric | undefined): boolean {
+  return (
+    metric?.type === AggregationMetricTypes.NUMERIC ||
+    metric?.type === AggregationMetricTypes.COUNT ||
+    metric?.type === AggregationMetricTypes.DISTINCT_COUNT ||
+    metric?.type === AggregationMetricTypes.DERIVED
+  );
+}
+
+/**
  * Metrics the projection may add up across rows: a pie's "other" slice and a
  * metric card's trend headline are both sums of queried buckets, which only
  * means something for a metric that adds. AVG, MIN, MAX, DISTINCT_COUNT and a

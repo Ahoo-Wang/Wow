@@ -28,7 +28,7 @@ import type { ChartContext } from './chartRefs.js';
 import { shapeBoxplot } from './boxplot.js';
 import { shapeCandlestick } from './candlestick.js';
 import { shapeCartesian } from './cartesian.js';
-import { rowReader } from './chartRows.js';
+import { metricReader, rowReader } from './chartRows.js';
 import {
   shapeHeatmap,
   shapePie,
@@ -400,8 +400,9 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       candlestick: candlestickSlots(chart.candlestick, shape),
     }),
-    shape: (chart, { rows }) =>
-      chart.candlestick && shapeCandlestick(chart.candlestick, rows),
+    shape: (chart, { config, rows }) =>
+      chart.candlestick &&
+      shapeCandlestick(chart.candlestick, rows, metricReader(config)),
     validate: candlestickIssues,
     boundTo: UNBOUND,
   },
@@ -515,7 +516,8 @@ export const FAMILY_RULES = Object.freeze({
       map: { region: '', ...chart.map, value: lead },
     }),
     fit: (chart, shape) => ({ ...chart, map: mapSlots(chart.map, shape) }),
-    shape: (chart, { rows }) => chart.map && shapeMap(chart.map, rows),
+    shape: (chart, { config, rows }) =>
+      chart.map && shapeMap(chart.map, rows, metricReader(config)),
     validate: mapIssues,
     boundTo: chart => chart.map?.region,
   },

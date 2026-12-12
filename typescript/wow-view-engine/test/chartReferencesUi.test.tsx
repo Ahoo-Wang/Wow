@@ -632,32 +632,6 @@ describe('the display page', () => {
     );
   });
 
-  it('spans a new target band over values the source sent as their exact text (#9149)', async () => {
-    const total: AnalysisMetric = {
-      type: AggregationMetricType.NUMERIC,
-      alias: 'total',
-      function: AggregationFunction.SUM,
-      expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
-    };
-    const { draft } = await open(
-      { type: 'line', cartesian: { x: 'day', series: [{ metric: 'total' }] } },
-      { metrics: [total] },
-      [
-        { day: day(1), total: '-12.50' },
-        { day: day(2), total: '9007199254740993' },
-        { day: day(3), total: 'n/a' },
-      ],
-    );
-    fireEvent.click(
-      within(panel()).getByRole('button', { name: 'Add target band' }),
-    );
-    await waitFor(() =>
-      expect(draft().chart.cartesian?.referenceBands).toEqual([
-        { axis: 'left', from: -12.5, to: 9007199254740992 },
-      ]),
-    );
-  });
-
   it('switches a reference line to the median of the metric', async () => {
     const { draft } = await open({
       type: 'line',

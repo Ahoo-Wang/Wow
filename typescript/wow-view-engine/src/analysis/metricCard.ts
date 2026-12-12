@@ -27,6 +27,7 @@ import {
   absenceReader,
   answeredEmpty,
   measure,
+  metricReader,
   orNull,
   rowReader,
   type RowReader,
@@ -43,7 +44,7 @@ import {
   type DateGroup,
 } from './timeAxis.js';
 import { bucketReach, metricReach } from './metricWindow.js';
-import { isAdditiveMetric, readsOffSums } from './additive.js';
+import { isAdditiveMetric, measuresText, readsOffSums } from './additive.js';
 import { previousCompanion, yearAgoAlias } from './serverLines.js';
 import {
   amountCurrency,
@@ -52,7 +53,7 @@ import {
   derivedOperands,
 } from './currency.js';
 import { companionReading, joinCurrencies } from '../model/currency.js';
-import { measuredNumber } from '../model/values.js';
+import { isExactNumberText, measuredNumber } from '../model/values.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -64,7 +65,9 @@ export interface MetricCardData {
    * The headline. A number, except for a moment (`momentMetrics`) a source
    * answered as text — the latest of a day kept as `2026-09-18` — which is
    * written out as its column reads it rather than dropped for not being
-   * one; nothing is measured, compared or aimed at over a moment.
+   * one; nothing is measured, compared or aimed at over a moment. A number
+   * the source sent as its exact text is that text, as its column shows it
+   * (#9149); what it is compared and aimed at with is its double.
    */
   value: number | string | null;
   /**
@@ -221,7 +224,7 @@ export function metricCard(
       : undefined;
   const last =
     lastBefore && trend?.against === 'previous-year'
-      ? yearAgo(spec.metric, lastBefore)
+      ? yearAgo(spec.metric, lastBefore, config)
       : lastBefore;
   const wholeUnknown =
     trend !== undefined &&
@@ -240,6 +243,9 @@ export function metricCard(
             : summed(config, rows, bucketReach(config, context))))
         : (last?.row ?? {});
 
+  // A bucket as a mark reads it: a number's exact text by its double where
+  // the metric's value is a number (#9149).
+  const measured = metricReader(config);
   // The ungrouped answer — the one row without a trend, the totals row
   // over one — reads an additive metric it answered null over no records
   // as its known 0 (`answeredEmpty`).
@@ -247,7 +253,7 @@ export function metricCard(
     ? rowReader(config)
     : totals !== undefined && headline === totals
       ? wholeReader(config)
-      : measure;
+      : measured;
   const value = orNull(read(headline, spec.metric));
   const compare = spec.compare
     ? orNull(read(headline, spec.compare.metric))
@@ -261,7 +267,12 @@ export function metricCard(
   const written = headline[spec.metric];
   return {
     type: 'metric',
-    value: value ?? (typeof written === 'string' ? written : null),
+    // A number's exact text is shown as it came; a text that is no number
+    // (a moment) is shown too, measured or not.
+    value:
+      value !== null && isExactNumberText(written)
+        ? written
+        : (value ?? (typeof written === 'string' ? written : null)),
     ...(spec.compare
       ? {
           compare: unmatched
@@ -284,7 +295,7 @@ export function metricCard(
     ...(trend
       ? {
           trend: buckets.map(bucket => {
-            const value = orNull(measure(bucket, spec.metric));
+            const value = orNull(measured(bucket, spec.metric));
             return FILLED.get(bucket)?.has(spec.metric) === true &&
               value !== null
               ? { x: bucket[trend.x], value, filled: true as const }
@@ -477,8 +488,9 @@ function lastPeriod(
   const adjacent =
     before && before.whole.to === at.whole.from ? before : undefined;
   const matched = adjacent && sameCut(adjacent, at) ? adjacent : undefined;
-  const value = orNull(measure(at.row, metric));
-  const was = matched ? orNull(measure(matched.row, metric)) : null;
+  const read = metricReader(config);
+  const value = orNull(read(at.row, metric));
+  const was = matched ? orNull(read(matched.row, metric)) : null;
   // A dollar month after a yen month: each is an amount, their difference
   // is none.
   const across =
@@ -518,6 +530,7 @@ function lastPeriod(
 function yearAgo(
   metric: string,
   last: { row: RecordData; period: MetricPeriod },
+  config: Pick<AnalysisViewConfig, 'metrics'>,
 ): { row: RecordData; period: MetricPeriod } {
   const { row } = last;
   // The period before is not what this period is measured against.
@@ -526,7 +539,10 @@ function yearAgo(
   delete period.change;
   delete period.unmatched;
   const alias = yearAgoAlias(metric);
-  const value = orNull(measure(row, metric));
+  // The year-ago value is the metric's own, under another alias.
+  const text = measuresText(config.metrics.find(one => one.alias === metric));
+  const read = (key: string) => measuredNumber(row[key], text) ?? null;
+  const value = read(metric);
   const counted = previousCompanion(alias);
   const money = companionAliases(metric).count in row;
   const was =
@@ -534,7 +550,7 @@ function yearAgo(
       ? undefined
       : money
         ? null
-        : orNull(measure(row, alias));
+        : read(alias);
   return {
     row,
     period: {
@@ -646,7 +662,9 @@ function summed(
         bucket => !outAt(bucket).includes(metric.alias),
       );
       const measured = inReach.filter(
-        bucket => measuredNumber(bucket[metric.alias]) !== undefined,
+        bucket =>
+          measuredNumber(bucket[metric.alias], measuresText(metric)) !==
+          undefined,
       );
       if (currenciesAcross(metric.alias, config, measured)) {
         row[metric.alias] = null;

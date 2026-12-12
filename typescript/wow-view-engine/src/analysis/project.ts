@@ -27,13 +27,15 @@ import {
   DEFAULT_RUNTIME_LIMITS,
 } from '../model/index.js';
 import { inCurrency, joinCurrencies } from '../model/currency.js';
-import { measuredNumber } from '../model/values.js';
 import type { FieldKindRegistry } from '../filter/index.js';
 import { analysisScope } from './capability.js';
 import { companionsReading } from './currency.js';
 import {
+  metricReader,
   readWith,
   rowReader,
+  type RowReader,
+  UNMEASURED,
   wholeReader,
   withProjectedNulls,
   withoutAliases,
@@ -305,9 +307,12 @@ export function projectAnalysis(
   };
   const reach = metricReach(config, asked);
   const inBucket = bucketReach(config, asked);
+  // A metric as a mark reads it: a number's exact text by its double where
+  // the metric's value is a number (#9149).
+  const measured = metricReader(config);
   const settle = (rows: readonly RecordData[]) =>
     withoutOutOfReach(rows, reach, inBucket).map(row =>
-      settleRow(row, currencies),
+      settleRow(row, currencies, measured),
     );
   const kept = cutShort(definition, config, settle(result), limits);
   const cut = { ...kept, rows: undatedLast(config, kept.rows) };
@@ -340,7 +345,7 @@ export function projectAnalysis(
     if (!currency?.writes) return format;
     const reading = joinCurrencies(
       [...cut.rows, ...(overall ? [overall] : [])]
-        .filter(row => measuredNumber(row[alias]) !== undefined)
+        .filter(row => measured(row, alias) !== UNMEASURED)
         .map(row => companionsReading(row, currency.companions)),
     );
     return reading?.type === 'one' ? inCurrency(format, reading.code) : format;
@@ -532,11 +537,12 @@ function cutShort(
 function settleRow(
   row: RecordData,
   currencies: ReadonlyMap<string, ColumnCurrency>,
+  read: RowReader,
 ): RecordData {
   const mixed = [...currencies]
     .filter(
       ([alias, currency]) =>
-        measuredNumber(row[alias]) !== undefined &&
+        read(row, alias) !== UNMEASURED &&
         companionsReading(row, currency.companions)?.type === 'mixed',
     )
     .map(([alias]) => alias);

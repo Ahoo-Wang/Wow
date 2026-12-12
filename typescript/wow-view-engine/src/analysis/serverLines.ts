@@ -463,17 +463,20 @@ function expressionOf(
 /**
  * A server-computed line's value at each x, read off the rows — or
  * `undefined` when the rows do not carry it (the source computed none, or
- * the query was compiled without it).
+ * the query was compiled without it). A number's exact text is read by its
+ * double where `text`: the line's metric is a number by its function
+ * (`measuresText`, #9149).
  */
 export function serverLineValues(
   rows: readonly RecordData[],
   x: string,
   alias: string,
+  text: boolean,
 ): Map<unknown, number | null> | undefined {
   if (rows.length === 0 || !rows.every(row => alias in row)) return undefined;
   return new Map(
     rows.map(row => {
-      const value = measuredNumber(row[alias]);
+      const value = measuredNumber(row[alias], text);
       return [
         row[x],
         value !== undefined && Number.isFinite(value) ? value : null,

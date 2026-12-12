@@ -22,7 +22,7 @@ import {
   absenceReader,
   answeredEmpty,
   groupKeyText,
-  measure,
+  metricReader,
   orNull,
   owns,
   OTHER_SERIES_KEY,
@@ -187,6 +187,7 @@ export function shapeCartesian(
   // unless the projection wrote that null (`answeredEmpty`). What does not
   // add stays no number. Asked to leave gaps, nothing is filled.
   const answered = spec.missing === 'gap' ? () => false : answeredEmpty(config);
+  const read = metricReader(config);
   const emptyAt = new Map<unknown, Set<string>>();
   const seriesKeys = new Map<
     string,
@@ -208,7 +209,7 @@ export function shapeCartesian(
         metric: series.metric,
         ...(spec.splitBy === undefined ? {} : { value: split }),
       });
-      values[key] = orNull(measure(row, series.metric));
+      values[key] = orNull(read(row, series.metric));
       const along = readOff.get(key) ?? new Map<string, RecordData>();
       readOff.set(key, along.set(seriesKey(x), row));
       if (answered(row, series.metric))

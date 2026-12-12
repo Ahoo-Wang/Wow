@@ -24,6 +24,7 @@ import {
   type DerivedAggregationMetric,
   WindowFunction,
   AggregationGroupType,
+  AggregationMetricType,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
 import {
@@ -164,6 +165,24 @@ describe('the previous period and the same period last year', () => {
     );
     expect(data.gaps).toBeUndefined();
     expect(data.derived?.[0]?.values).toEqual([10, null]);
+  });
+
+  it("are read off a number's exact text where the metric is a number, and not off an ANY's (#9149)", () => {
+    const config = timeline([{ kind: 'previous-year', metric: 'orders' }]);
+    const rows: RecordData[] = [
+      { month: 0, orders: '12', orders__previousYear: '9007199254740993' },
+      { month: MONTH, orders: 15, orders__previousYear: 10 },
+    ];
+    expect(shaped(config, rows).derived?.[0]?.values).toEqual([
+      9007199254740992, 10,
+    ]);
+    const any: AnalysisViewConfig = {
+      ...config,
+      metrics: [
+        { type: AggregationMetricType.ANY, alias: 'orders', field: 'id' },
+      ],
+    };
+    expect(shaped(any, rows).derived?.[0]?.values).toEqual([null, 10]);
   });
 
   it('are greyed as unsupported where the source computed none', () => {

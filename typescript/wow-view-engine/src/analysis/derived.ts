@@ -22,7 +22,7 @@ import { AggregationDateUnits, SortDirections } from '../model/index.js';
 import type { CartesianData } from './cartesian.js';
 import { isPercentStacked } from './chartOptions.js';
 import { timeGroup } from './timeAxis.js';
-import { isAdditiveMetric } from './additive.js';
+import { isAdditiveMetric, measuresText } from './additive.js';
 import {
   hiddenMetricRoom,
   isPrevious,
@@ -376,16 +376,17 @@ function servedLine(
   x: string,
   derived: Pick<DerivedSeries, 'kind' | 'metric'>,
   window: number | undefined,
+  text: boolean,
 ): Map<unknown, number | null> | undefined {
   const alias = serverLineAlias(derived, window);
-  const server = serverLineValues(rows, x, alias);
+  const server = serverLineValues(rows, x, alias, text);
   if (
     !server ||
     !isPrevious(derived.kind) ||
     !carriesCompanion(rows, derived.metric)
   )
     return server;
-  const counts = serverLineValues(rows, x, previousCompanion(alias));
+  const counts = serverLineValues(rows, x, previousCompanion(alias), false);
   if (!counts) return undefined;
   return new Map(
     [...server].map(([at, value]) => [
@@ -504,7 +505,15 @@ export function deriveLines(
     const server =
       derived.kind === 'trend' || x === undefined
         ? undefined
-        : servedLine(rows, x, derived, window);
+        : servedLine(
+            rows,
+            x,
+            derived,
+            window,
+            measuresText(
+              config.metrics.find(metric => metric.alias === derived.metric),
+            ),
+          );
     // What the projection declares of a metric it declares of the lines
     // the source drew from it: the hole the kernel's own running line and
     // moving average would refuse (#7967).

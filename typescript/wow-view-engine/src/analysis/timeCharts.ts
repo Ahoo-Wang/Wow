@@ -21,7 +21,7 @@ import {
 import { readInstant } from '../filter/index.js';
 import {
   absenceReader,
-  measure,
+  metricReader,
   OTHER_SERIES_KEY,
   rowReader,
   seriesKey,
@@ -170,9 +170,10 @@ export function shapeThemeRiver(
   const outAt = bucketReach(config, { now, timeZone });
   const totals = new Map<string, { value: unknown; total: number }>();
   const cells = new Map<string, Measured>();
+  const read = metricReader(config);
   for (const row of rows) {
     const key = seriesKey(row[spec.splitBy]);
-    const value = measure(row, spec.value);
+    const value = read(row, spec.value);
     const entry = totals.get(key) ?? { value: row[spec.splitBy], total: 0 };
     // What ranks a stream is what it measured: a point with no number
     // weighs nothing, as it is drawn.
