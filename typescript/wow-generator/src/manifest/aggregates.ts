@@ -220,6 +220,16 @@ export function aggregateInputs(aggregate: ManifestAggregate): string[] {
     .filter((key): key is string => key !== undefined);
 }
 
+/** The keys a read of `aggregate` answers: its state's and its events' bodies. */
+export function aggregateReads(aggregate: ManifestAggregate): string[] {
+  return [
+    aggregate.state.schema,
+    ...(aggregate.events ?? []).map(event => event.schema),
+  ]
+    .map(schemaKey)
+    .filter((key): key is string => key !== undefined);
+}
+
 export function aggregateRoots(aggregate: ManifestAggregate): string[] {
   return [
     aggregate.state.schema,
@@ -285,11 +295,7 @@ function referencesOfRef(
   position: Position = 'output',
 ): string[] {
   const names = [...types.namedReferences({ $ref: ref })]
-    .map(target =>
-      position === 'input'
-        ? (types.inputNames.get(target) ?? types.names.get(target))
-        : types.names.get(target),
-    )
+    .map(target => types.nameAt(target, position))
     .filter((name): name is string => name !== undefined);
   return [...new Set(names)].sort(compareNames);
 }
@@ -432,8 +438,13 @@ export function aggregateModel(
     ownership: aggregate.ownership ?? 'owner',
     idSource,
     snapshot: aggregate.snapshot?.enabled ?? true,
-    stateType: typeOfRef(types, aggregate.state.schema, `${where} state`),
-    stateReferences: referencesOfRef(types, aggregate.state.schema),
+    stateType: typeOfRef(
+      types,
+      aggregate.state.schema,
+      `${where} state`,
+      'read',
+    ),
+    stateReferences: referencesOfRef(types, aggregate.state.schema, 'read'),
     stateFields:
       stateSchema === undefined
         ? []
@@ -449,8 +460,8 @@ export function aggregateModel(
         wireName,
         formerWireNames,
         revision: event.revision ?? 1,
-        type: typeOfRef(types, event.schema, `${where}.${event.name}`),
-        references: referencesOfRef(types, event.schema),
+        type: typeOfRef(types, event.schema, `${where}.${event.name}`, 'read'),
+        references: referencesOfRef(types, event.schema, 'read'),
       };
     }),
     lifecycle,

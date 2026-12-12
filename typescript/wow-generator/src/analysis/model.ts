@@ -109,6 +109,8 @@ export type BodyContent =
       readonly kind: 'json';
       readonly schema: Schema | Reference;
       readonly optionalFields: readonly string[];
+      /** The write-only properties it requires, which its model declares optional (#9007). */
+      readonly requiredFields?: readonly string[];
     }
   | { readonly kind: 'formData' | 'urlEncoded' | 'text' | 'binary' };
 

@@ -24,6 +24,7 @@ import {
 } from './document';
 import {
   aggregateInputs,
+  aggregateReads,
   aggregateModel,
   aggregateRoots,
   routingCommands,
@@ -105,14 +106,37 @@ export function analyzeManifest(document: ManifestDocument): {
     .filter(key => declared.has(key))
     .sort(compareNames);
   types.nameInputs(inputs, reserved);
+  // A type a read answers leaves out its write-only properties, at any
+  // depth (#9007). One no caller sends is declared so under its name; one a
+  // caller sends too keeps its name for what is sent, and what a read
+  // answers of it is declared again as `<Name>Read`.
+  const sent = new Set(
+    types.closure(contexts.flatMap(context => inputRoots(types, context))),
+  );
+  const read = new Set(
+    types.closure(contexts.flatMap(context => readRoots(types, context))),
+  );
+  const reads = types
+    .readsOf([...read].filter(key => sent.has(key) && declared.has(key)))
+    .sort(compareNames);
+  types.nameReads(reads, reserved);
 
   const bodies = closedBodies(contexts);
   const typeModels: TypeModel[] = [
     ...keys.map(key =>
-      typeModel(types, key, `${reach.get(key)}/types.ts`, 'output', bodies),
+      typeModel(
+        types,
+        key,
+        `${reach.get(key)}/types.ts`,
+        sent.has(key) ? 'output' : 'read',
+        bodies,
+      ),
     ),
     ...inputs.map(key =>
       typeModel(types, key, `${reach.get(key)}/types.ts`, 'input'),
+    ),
+    ...reads.map(key =>
+      typeModel(types, key, `${reach.get(key)}/types.ts`, 'read', bodies, true),
     ),
   ].sort(
     (left, right) =>
@@ -176,22 +200,43 @@ function inputRoots(types: SchemaTypes, context: ManifestContext): string[] {
   ];
 }
 
+/**
+ * The keys a read of `context` answers: its aggregates' states and events'
+ * bodies, its routes' answers.
+ */
+function readRoots(types: SchemaTypes, context: ManifestContext): string[] {
+  return [
+    ...(context.aggregates ?? []).flatMap(aggregate =>
+      aggregateReads(aggregate),
+    ),
+    ...(context.routes ?? []).flatMap(route => [
+      ...types.references(route.response),
+    ]),
+  ];
+}
+
+/**
+ * The type `key` declares at `position`: its name, or its input's or its
+ * read's when `again` (`<Name>Input`, `<Name>Read`).
+ */
 function typeModel(
   types: SchemaTypes,
   key: string,
   file: string,
   position: Position = 'output',
   bodies: ReadonlySet<string> = new Set(),
+  again = false,
 ): TypeModel {
   const schema = types.schemaOf(key)!;
   const output = types.names.get(key)!;
-  const name = position === 'input' ? types.inputNames.get(key)! : output;
+  const name =
+    position === 'input'
+      ? types.inputNames.get(key)!
+      : again
+        ? types.readNames.get(key)!
+        : output;
   const references = [...types.namedReferences(schema)]
-    .map(ref =>
-      position === 'input'
-        ? (types.inputNames.get(ref) ?? types.names.get(ref))
-        : types.names.get(ref),
-    )
+    .map(ref => types.nameAt(ref, position))
     .filter((ref): ref is string => ref !== undefined && ref !== name);
   const base = {
     key,
@@ -199,6 +244,7 @@ function typeModel(
     file,
     ...wordsOf(schema),
     ...(position === 'input' ? { inputOf: output } : {}),
+    ...(again && position === 'read' ? { readOf: output } : {}),
     references: [...new Set(references)].sort(compareNames),
   };
   // A command's body of no properties, and none besides them, takes no
@@ -212,9 +258,20 @@ function typeModel(
   if (types.isInterface(schema)) {
     // A typed index signature would have to admit every property's type.
     const extra = types.additional(schema, key, position);
+    const properties = types.properties(schema, key, position);
+    // A type whose every property no read answers is read empty; one that
+    // declares none is the interface it has always been.
+    if (
+      position === 'read' &&
+      properties.length === 0 &&
+      extra === undefined &&
+      Object.keys(schema.properties ?? {}).length > 0
+    ) {
+      return { ...base, type: types.type(schema, key, position) };
+    }
     return {
       ...base,
-      properties: types.properties(schema, key, position),
+      properties,
       ...(extra === undefined ? {} : { type: 'unknown' }),
     };
   }

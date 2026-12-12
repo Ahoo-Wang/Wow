@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { OpenAPI, Operation } from '@ahoo-wang/fetcher-openapi';
+import type { OpenAPI, Operation, Schema } from '@ahoo-wang/fetcher-openapi';
 import { describe, expect, it } from 'vitest';
 import type { GeneratorConfiguration } from '../../src/api/configuration';
 import { emitDocument, openAPIDocument } from '../support/emission';
@@ -131,6 +131,39 @@ describe('API clients', () => {
           .getText();
       expect(body(true)).toBe("@body() body: PartialBy<Item, 'id'>");
       expect(body()).toBe("@body() body?: PartialBy<Item, 'id'>");
+    });
+
+    it("requires a body's required write-only properties with TypeScript's own types (#9007)", () => {
+      const body = (properties: Record<string, Schema>, required: string[]) =>
+        generate({
+          paths: {
+            '/items': {
+              post: operation({
+                requestBody: {
+                  required: true,
+                  content: {
+                    'application/json': {
+                      schema: { $ref: '#/components/schemas/Item' },
+                    },
+                  },
+                },
+              }),
+            },
+          },
+          components: {
+            schemas: { Item: { type: 'object', properties, required } },
+          },
+        })
+          .method('itemsApiClient.ts', 'ItemsApiClient', 'getItem')
+          .getParameters()[0]
+          .getText();
+      const secret: Schema = { type: 'string', writeOnly: true };
+      expect(body({ secret, pin: secret }, ['secret', 'pin'])).toBe(
+        "@body() body: Item & globalThis.Required<globalThis.Pick<Item, 'secret' | 'pin'>>",
+      );
+      expect(body({ secret, name: { type: 'string' } }, ['name'])).toBe(
+        "@body() body: PartialBy<Item, 'secret'>",
+      );
     });
 
     it('types multipart bodies as FormData', () => {
