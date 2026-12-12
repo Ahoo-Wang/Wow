@@ -14,11 +14,34 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.tools.SchemaCompatibility.Comparison
+import me.ahoo.wow.manifest.tools.SchemaShapes.ALL_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.ONE_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.covers
 import me.ahoo.wow.manifest.tools.SchemaShapes.discriminators
 import me.ahoo.wow.manifest.tools.SchemaShapes.effectiveTypes
 import me.ahoo.wow.manifest.tools.SchemaShapes.requireList
+
+/**
+ * The one member of [schema] when it is an `allOf` of exactly one member with nothing beside it but annotations
+ * ([SchemaShapes.annotates]), as the generator writes a polymorphic type that has one subtype (#8960); null for any
+ * other schema. Such a schema accepts what its member accepts, and what a union of that one member accepts.
+ */
+internal fun soleMember(schema: Map<String, Any?>): Any? {
+    val members = schema[ALL_OF] as? List<*> ?: return null
+    return members.singleOrNull()?.takeIf { schema.keys.all { it == ALL_OF || SchemaShapes.annotates(it) } }
+}
+
+/**
+ * [schema] as it compares with [other]: a union of its [soleMember] when [other] is a union (`anyOf` or `oneOf`) and
+ * [schema] is not, so that a polymorphic type that had one subtype and has several, or the other way round, compares
+ * subtype by subtype (#8960); else [schema] as it is.
+ */
+internal fun asUnionAgainst(schema: Map<String, Any?>, other: Map<String, Any?>): Map<String, Any?> {
+    // A union beside the `allOf` is a keyword of its own: no sole member.
+    val keyword = SchemaCompatibility.ALTERNATIVES.firstOrNull { it in other } ?: return schema
+    val member = soleMember(schema) ?: return schema
+    return schema - ALL_OF + (keyword to listOf(member))
+}
 
 /**
  * `anyOf` / `oneOf`: each baseline alternative needs a current one that accepts it without a breaking change;

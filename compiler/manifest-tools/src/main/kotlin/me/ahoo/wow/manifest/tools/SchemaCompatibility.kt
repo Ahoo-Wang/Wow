@@ -235,8 +235,10 @@ internal class SchemaCompatibility(
         fun compare(path: String, baseline: Any?, current: Any?, queryPath: String?) {
             val pair = if (refers(baseline) && refers(current)) baseline to current else null
             if (pair != null && !comparing.add(pair)) return
-            val old = resolve(baseline, baselineDefs, source = baselineSource, path = path)
-            val new = resolve(current, currentDefs, source = currentSource, path = path)
+            val resolvedOld = resolve(baseline, baselineDefs, source = baselineSource, path = path)
+            val resolvedNew = resolve(current, currentDefs, source = currentSource, path = path)
+            val old = asUnionAgainst(resolvedOld, resolvedNew)
+            val new = asUnionAgainst(resolvedNew, resolvedOld)
             if (old === FALSE || new === FALSE) {
                 compareFalse(path, old, new)
             } else {
