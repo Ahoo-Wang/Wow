@@ -260,7 +260,11 @@ internal object TombstoneAlternatives {
             )
         }
         val wrapped = properties.keys.singleOrNull()?.takeIf { it in required(resolved) }?.let { name ->
-            Tag(WRAPPER_OBJECT_PLACE, json(name), mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to emptyMap<String, Any?>())))
+            Tag(
+                WRAPPER_OBJECT_PLACE,
+                json(name),
+                mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to emptyMap<String, Any?>())),
+            )
         }
         return byProperty + listOfNotNull(byPosition, wrapped)
     }

@@ -107,34 +107,65 @@ internal object OwnPathKeys {
          * Reads the keys at [prefix] that name no alternative there as the alternative of [union] [old] tells, if it
          * tells one; [before] is [old]'s alternatives as the walk pairs them with [union]'s.
          */
-        private fun readAt(prefix: String, old: Map<String, Any?>, before: List<Alternative>, union: List<Alternative>) {
+        private fun readAt(
+            prefix: String,
+            old: Map<String, Any?>,
+            before: List<Alternative>,
+            union: List<Alternative>,
+        ) {
             val place = requireNotNull(union.first().place)
             val defaults = union.filterNot { TombstoneAlternatives.requires(it.schema, newDefs, place) }
             // A value that carries no type id is read as [alternative] too, or not at all.
             val defaultsTo = { alternative: Alternative -> defaults.all { it.key == alternative.key } }
-            if (TombstoneAlternatives.lone(old, oldDefs)) {
-                // A type that had one subtype: every value written then carries its type id.
-                val one = before.singleOrNull()?.takeIf { it.place == place } ?: return
-                val alternative = union.firstOrNull { it.key == one.key } ?: return
-                if (TombstoneAlternatives.requires(one.schema, oldDefs, place) || defaultsTo(alternative)) {
-                    readUnder(prefix, alternative)
-                }
-                return
-            }
             val polymorphic = SchemaCompatibility.ALTERNATIVES.any { it in old }
-            if (polymorphic && persisted) return
             val property = objectProperties(old, oldDefs)[place].takeUnless { polymorphic }
-            if (property != null) {
-                // A class with no type id whose property at the union's place holds one alternative's type id.
-                val alternative = TombstoneAlternatives.constOf(property, oldDefs)
-                    ?.let { TombstoneAlternatives.named(union, place, it) }
-                    ?: return
-                if (place in TombstoneAlternatives.requiredAcross(old, oldDefs) || defaultsTo(alternative)) {
-                    readUnder(prefix, alternative)
-                }
-                return
+            when {
+                TombstoneAlternatives.lone(old, oldDefs) -> readLone(prefix, before, union, place, defaultsTo)
+                polymorphic && persisted -> Unit
+                property != null -> readHolder(prefix, old, property, union, place, defaultsTo)
+                else -> readKept(prefix, union, place, defaultsTo)
             }
-            // The key kept at the union's place itself, its `const` one alternative's type id.
+        }
+
+        /** A type that had one subtype, [before]'s one: every value written then carries its type id. */
+        private fun readLone(
+            prefix: String,
+            before: List<Alternative>,
+            union: List<Alternative>,
+            place: String,
+            defaultsTo: (Alternative) -> Boolean,
+        ) {
+            val one = before.singleOrNull()?.takeIf { it.place == place } ?: return
+            val alternative = union.firstOrNull { it.key == one.key } ?: return
+            if (TombstoneAlternatives.requires(one.schema, oldDefs, place) || defaultsTo(alternative)) {
+                readUnder(prefix, alternative)
+            }
+        }
+
+        /** A class with no type id whose [property] at the union's [place] holds one alternative's type id. */
+        private fun readHolder(
+            prefix: String,
+            old: Map<String, Any?>,
+            property: Any?,
+            union: List<Alternative>,
+            place: String,
+            defaultsTo: (Alternative) -> Boolean,
+        ) {
+            val alternative = TombstoneAlternatives.constOf(property, oldDefs)
+                ?.let { TombstoneAlternatives.named(union, place, it) }
+                ?: return
+            if (place in TombstoneAlternatives.requiredAcross(old, oldDefs) || defaultsTo(alternative)) {
+                readUnder(prefix, alternative)
+            }
+        }
+
+        /** The key kept at the union's [place] itself, its `const` one alternative's type id. */
+        private fun readKept(
+            prefix: String,
+            union: List<Alternative>,
+            place: String,
+            defaultsTo: (Alternative) -> Boolean,
+        ) {
             val ownKey = EventTombstones.join(prefix, place)
             val kept = keys.entries.firstOrNull { it.value == ownKey }?.key ?: return
             val alternative = TombstoneAlternatives.constOf(fields[kept], fieldDefs)
@@ -179,7 +210,9 @@ internal object OwnPathKeys {
             if (ITEMS in old && ITEMS in new) walk("$prefix[]", old[ITEMS], new[ITEMS])
             val oldAdditional = old[ADDITIONAL_PROPERTIES]
             val newAdditional = new[ADDITIONAL_PROPERTIES]
-            if (oldAdditional is Map<*, *> && newAdditional is Map<*, *>) walk("$prefix{}", oldAdditional, newAdditional)
+            if (oldAdditional is Map<*, *> && newAdditional is Map<*, *>) {
+                walk("$prefix{}", oldAdditional, newAdditional)
+            }
             val oldPrefix = requireList(old, PREFIX_ITEMS)
             val newPrefix = requireList(new, PREFIX_ITEMS)
             if (oldPrefix != null && newPrefix != null) {
