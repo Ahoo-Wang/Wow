@@ -526,11 +526,15 @@ function replace(
 
 /**
  * Whether `marks` mark the value at the dotted `path` as an exact number
- * (internal): the path's members in turn, through an array's items (`*`),
- * a lazy mark followed, the object side of a {@link textNumbersOr}, and
- * every case of a {@link textNumbersBy}: a path names no case, so it is
- * marked where any case marks it (#7615), as the server reads an event body
- * path in every event that declares it.
+ * (internal): the path's members in turn, as the parser reads them (#9030).
+ * A member the marks name is read by its own marks. Any other is read by
+ * `'*'`, which the marks do not say is a map's or an array's: as a map's
+ * value under that key, and as the member of each item of an array, which
+ * a path crosses without naming it. Either may hold, so both are read. A
+ * lazy mark is followed, the object side of a {@link textNumbersOr} is
+ * taken, and every case of a {@link textNumbersBy} is read: a path names no
+ * case, so it is marked where any case marks it (#7615), as the server reads
+ * an event body path in every event that declares it.
  *
  * @param marks - The marks of the value the path starts at
  * @param path - The path, `state.ownerKey`
@@ -554,18 +558,33 @@ export function numberMarkAt(
 ): TextNumbers | undefined {
   let at: readonly TextNumbers[] = marks === undefined ? [] : [marks];
   for (const name of path.split('.')) {
-    at = at.flatMap(each => membersOf(each, name));
+    at = [...new Set(at.flatMap(each => membersOf(each, name)))];
     if (at.length === 0) return undefined;
   }
-  return strongest(at.map(numberMark));
+  return strongest(at.map(each => numberMark(each)));
 }
 
-/** The marks of a number `marks` mark: of a field of numbers, of an array of them by its items. */
-function numberMark(marks: TextNumbers): TextNumbers | undefined {
-  const items = membersOf(marks, '*');
-  if (items.length > 0) return strongest(items.map(numberMark));
+/**
+ * The marks of a number `marks` mark: of the number itself, or of an
+ * array's items, where they are an array of numbers. A recursive mark is
+ * read once (`seen`).
+ */
+function numberMark(
+  marks: TextNumbers,
+  seen: Set<TextNumbers> = new Set(),
+): TextNumbers | undefined {
   const mine = kind(marks, false);
-  return mine === true ? true : pastSafe(mine) ? pastSafeIntegers() : undefined;
+  const number =
+    mine === true ? true : pastSafe(mine) ? pastSafeIntegers() : undefined;
+  const compound = kind(marks, true);
+  if (compound === undefined || compound === true || seen.has(compound)) {
+    return number;
+  }
+  seen.add(compound);
+  return strongest([
+    number,
+    ...membersOf(compound, '*').map(each => numberMark(each, seen)),
+  ]);
 }
 
 /** `true` when any of `marks` is, else a {@link pastSafeIntegers} one, else `undefined`. */
@@ -577,26 +596,29 @@ function strongest(
 }
 
 /**
- * The marks of the member `name` of a value marked `marks`, through array
- * items, and of that member in each case of a {@link textNumbersBy}.
+ * The marks of the member `name` of a value marked `marks`, as the parser
+ * reads it ({@link child}): the member the marks name, alone, for it is an
+ * object's; else `'*'`, a map's value under the key `name`, and also, since
+ * `'*'` may be an array's items, the member `name` of each item. Each case
+ * of a {@link textNumbersBy} is read. A recursive mark is read once
+ * (`seen`), so a path ends.
  */
 function membersOf(
   marks: TextNumbers | undefined,
   name: string,
+  seen: Set<TextNumbers> = new Set(),
 ): TextNumbers[] {
-  let at = kind(marks, true);
-  for (;;) {
-    if (at === undefined || at === true) return [];
-    if (BY in at) {
-      return Object.values(at[BY].cases).flatMap(each => membersOf(each, name));
-    }
-    const members = at as Readonly<Record<string, TextNumbers>>;
-    if (Object.prototype.hasOwnProperty.call(members, name)) {
-      return [members[name]!];
-    }
-    if (name === '*' || !Object.prototype.hasOwnProperty.call(members, '*')) {
-      return [];
-    }
-    at = kind(members['*'], true);
+  const at = kind(marks, true);
+  if (at === undefined || at === true || seen.has(at)) return [];
+  seen.add(at);
+  if (BY in at) {
+    return Object.values(at[BY].cases).flatMap(each =>
+      membersOf(each, name, seen),
+    );
   }
+  const member = child(at, name);
+  if (member === undefined) return [];
+  return Object.prototype.hasOwnProperty.call(at, name)
+    ? [member]
+    : [member, ...membersOf(member, name, seen)];
 }

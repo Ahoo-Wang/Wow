@@ -90,7 +90,7 @@ console.log(page.total, page.list.map(record => record.state.status));
 | `stream` | 以服务端推送事件逐条返回记录 |
 | `describe` | 查询模型的描述符：字段、每个字段接受的操作符、排序和聚合，以及上限 |
 
-聚合查询中以精确读取的字段分组的 `terms` 键，以及对这类字段取 `any`、`first` 或 `last` 的指标值，与该字段的读法相同。标记为精确的字段，其行中的值是文本，而它的 `min`、`max` 或 `sum` 在 ±(2^53 − 1) 以内是 `number`，超出时为其数字文本；超过 15 位有效数字的小数指标仍经由 double 读取（见 [#9023](https://github.com/Ahoo-Wang/Wow/issues/9023)）。其他指标（计数、平均值、百分位数、表达式上的指标）是 `number`。
+聚合查询中以精确读取的字段分组的 `terms` 键，以及对这类字段取 `any`、`first` 或 `last` 的指标值，与该字段的读法相同。标记为精确的字段，其行中的值是文本，而它的 `min`、`max` 或 `sum` 在 ±(2^53 − 1) 以内是 `number`，超出时为其数字文本；超过 15 位有效数字的小数指标仍经由 double 读取（见 [#9023](https://github.com/Ahoo-Wang/Wow/issues/9023)）。其他指标（计数、平均值、百分位数、表达式上的指标）是 `number`。Map 某个键下的值按该 Map 的值的读法读取：对于以 `attributes` 持有的 `Map<String, Long>`，`state.attributes.weight` 上的过滤会把操作数作为它所写的数字发送，其上的 `terms` 键以及 `any`、`first` 或 `last` 指标是文本，与行中的值相同。
 
 每个操作符、每种请求及其回答的定义，见[查询语言](../reference/query-language)。
 

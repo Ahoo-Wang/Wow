@@ -155,12 +155,187 @@ describe('the marks of a path through a map key (#9030)', () => {
       );
   });
 
+  it('reads a long path through a recursive mark in a bounded number of steps', () => {
+    // A map of arrays of itself reaches its own marks by two readings at
+    // every key: each is read once, or the readings double at each key.
+    const NESTED: TextNumbers = textNumbersOr({ '*': { '*': () => NESTED } });
+    expect(numberMarkAt({ v: NESTED }, `v${'.k'.repeat(64)}`)).toBe(true);
+  });
+
   it('keeps an array of objects as it was', () => {
     const marks: TextNumbers = { lines: { '*': { amount: true } } };
     expect(numberMarkAt(marks, 'lines.amount')).toBe(true);
     expect(numberMarkAt(marks, 'lines')).toBeUndefined();
     expect(numberMarkAt(marks, 'lines.sku')).toBeUndefined();
   });
+});
+
+/** The symbol a {@link textNumbersOr} or {@link textNumbersBy} keys its marks by. */
+function keyOf(marks: object, description: string): symbol | undefined {
+  return Object.getOwnPropertySymbols(marks).find(
+    each => each.description === description,
+  );
+}
+
+type Members = Readonly<Record<string, TextNumbers>>;
+
+/** The marks of an object or array: a lazy mark followed, the object side of a `textNumbersOr`. */
+function compound(marks: TextNumbers | undefined): Members | undefined {
+  while (typeof marks === 'function') marks = marks();
+  if (marks === undefined || marks === true) return undefined;
+  const or = keyOf(marks, 'wow.textNumbersOr');
+  return or === undefined
+    ? (marks as Members)
+    : compound((marks as unknown as Record<symbol, TextNumbers>)[or]);
+}
+
+const own = (members: Members | undefined, name: string) =>
+  members !== undefined && Object.prototype.hasOwnProperty.call(members, name);
+
+/**
+ * Every JSON document of one value, `N` for its number, that holds a value
+ * at `path`, shaped as `marks` allow: an object at each member, and an
+ * array of the items before it wherever the marks do not name that member
+ * (a member they name is an object's); a number, an array of numbers or an
+ * array of those at its end; the case a discriminant chooses for each case
+ * of a `textNumbersBy`. The marks choose only the shapes: the parser reads them.
+ */
+function documents(
+  marks: TextNumbers | undefined,
+  path: readonly string[],
+  array = false,
+): string[] {
+  if (path.length === 0) return ['N', '[N]', '[[N]]'];
+  const members = compound(marks);
+  const [name, ...rest] = path as [string, ...string[]];
+  const object = (each: TextNumbers | undefined, beside: string) => {
+    const at = compound(each);
+    const next = own(at, name)
+      ? at![name]
+      : own(at, '*')
+        ? at!['*']
+        : undefined;
+    return documents(next, rest).map(
+      document => `{${beside}${JSON.stringify(name)}:${document}}`,
+    );
+  };
+  const by = members && keyOf(members, 'wow.textNumbersBy');
+  if (by !== undefined) {
+    const { discriminant, cases } = (
+      members as unknown as Record<
+        symbol,
+        { discriminant: string; cases: Members }
+      >
+    )[by]!;
+    return Object.entries(cases).flatMap(([name, each]) =>
+      object(each, `${JSON.stringify(discriminant)}:${JSON.stringify(name)},`),
+    );
+  }
+  const shapes = object(members, '');
+  if (!array && !own(members, name)) {
+    const items = own(members, '*') ? members!['*'] : undefined;
+    shapes.push(...documents(items, path, true).map(each => `[${each}]`));
+  }
+  return shapes;
+}
+
+/** The values a document holds at `path`: an array's items crossed, at its end too. */
+function valuesAt(value: unknown, path: readonly string[]): unknown[] {
+  if (Array.isArray(value)) return value.flatMap(each => valuesAt(each, path));
+  if (path.length === 0) return [value];
+  if (typeof value !== 'object' || value === null) return [];
+  const [name, ...rest] = path as [string, ...string[]];
+  return Object.prototype.hasOwnProperty.call(value, name)
+    ? valuesAt((value as Record<string, unknown>)[name], rest)
+    : [];
+}
+
+/** How `marks` read a number at `path`, by the lookup. */
+function looked(marks: TextNumbers, path: string): string {
+  const mark = numberMarkAt(marks, path);
+  return mark === undefined ? 'number' : mark === true ? 'text' : 'past-safe';
+}
+
+/**
+ * How the parser reads a number at `path` in some document `marks` allow:
+ * as text where a safe one is, as text past 2^53 where only such a one is.
+ */
+function parsed(marks: TextNumbers, path: string): string {
+  const read = (number: string) =>
+    documents(marks, path.split('.')).some(document =>
+      valuesAt(
+        parseJson(document.replace(/N/g, number), marks),
+        path.split('.'),
+      ).some(value => typeof value === 'string'),
+    );
+  return read('42') ? 'text' : read(KEY) ? 'past-safe' : 'number';
+}
+
+/** The member names of `marks`, a few levels down, and `k`, a key they name nowhere. */
+function names(marks: TextNumbers | undefined, depth = 3): Set<string> {
+  const found = new Set(['k']);
+  const members = compound(marks);
+  if (members === undefined || depth === 0) return found;
+  const by = keyOf(members, 'wow.textNumbersBy');
+  const each = by
+    ? Object.values(
+        (members as unknown as Record<symbol, { cases: Members }>)[by]!.cases,
+      )
+    : [members];
+  for (const object of each)
+    for (const [name, child] of Object.entries(compound(object) ?? {})) {
+      found.add(name);
+      for (const deeper of names(child, depth - 1)) found.add(deeper);
+    }
+  return found;
+}
+
+describe('the lookup and the parser agree (#9030)', () => {
+  const shapes: readonly (readonly [string, TextNumbers])[] = [
+    ['a map of exact numbers', { attributes: { '*': true } }],
+    ['a map of numbers past 2^53', { attributes: { '*': pastSafeIntegers() } }],
+    [
+      'a key its object names beside the map',
+      { attributes: { '*': true, color: {} } },
+    ],
+    ['a map in a map', { a: { '*': { b: { '*': true } } } }],
+    ['a map or array of objects', { m: { '*': { amount: true } } }],
+    ['a map or array of maps or arrays', { m: { '*': { '*': true } } }],
+    [
+      'an array of maps beside a number',
+      { lines: { '*': { attrs: { '*': true }, amount: true } } },
+    ],
+    ['a number or its map', { v: textNumbersOr({ '*': true }) }],
+    ['a number or its objects', { v: textNumbersOr({ '*': { a: true } }) }],
+    [
+      'an object a member chooses',
+      { e: textNumbersBy('kind', { a: { m: { '*': true } }, b: { n: true } }) },
+    ],
+    ['a recursive tree', { t: TREE }],
+    ['a recursive value', { v: VALUE }],
+    [
+      'a dataset integer and its items',
+      { member: pastSafeIntegers({ '*': pastSafeIntegers() }) },
+    ],
+  ];
+
+  it.each(shapes)(
+    'marks a path exactly when the parser reads its number as text: %s',
+    (_, marks) => {
+      const vocabulary = [...names(marks)];
+      // Every path of one to four of the names.
+      let paths = vocabulary;
+      const all = [...paths];
+      for (let length = 2; length <= 4; length++) {
+        paths = paths.flatMap(path =>
+          vocabulary.map(name => `${path}.${name}`),
+        );
+        all.push(...paths);
+      }
+      for (const path of all)
+        expect(looked(marks, path), path).toBe(parsed(marks, path));
+    },
+  );
 });
 
 /** A type whose `attributes` are a map of int64, as the generator marks a `Record<string, int64>`. */
@@ -283,17 +458,20 @@ describe("a dataset's map key its pattern declares an integer (#9030)", () => {
     };
   }
 
-  it('writes a filter operand on a key as the number it spells, and one on an excluded key as a string', async () => {
+  it('writes a filter operand on a key as the number it spells, and one on an excluded key or a key no pattern covers as a string', async () => {
     const { requests, orders } = rows('{"list":[],"limited":false}');
     await orders.list({
       filter: filter.and([
         filter.eq('attributes.weight', KEY),
         filter.eq('attributes.color', KEY),
+        // No pattern covers a key of another map.
+        filter.eq('labels.weight', KEY),
       ]),
     });
     const body = requests.find(request => request.method === 'POST')!.text!;
     expect(body).toContain(`"field":"attributes.weight","value":${KEY}`);
     expect(body).toContain(`"field":"attributes.color","value":"${KEY}"`);
+    expect(body).toContain(`"field":"labels.weight","value":"${KEY}"`);
   });
 
   it('reads a terms key past 2^53 as its digits, and a safe one as a number', async () => {
