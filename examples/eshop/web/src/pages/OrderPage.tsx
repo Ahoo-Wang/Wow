@@ -72,6 +72,8 @@ export function OrderPage() {
   const [shipping, setShipping] = useState(false);
 
   async function ship() {
+    // Held until the order read after a ship lands: it still says PAID meanwhile.
+    if (order.status === "loaded" && order.refreshing) return;
     setProblem(undefined);
     setShipping(true);
     try {
@@ -184,8 +186,8 @@ export function OrderPage() {
             <div>
               <Button
                 onClick={ship}
-                // Held until the order read after a ship lands: it still says PAID meanwhile.
-                disabled={shipping || order.refreshing === true}
+                disabled={shipping}
+                aria-disabled={order.refreshing === true}
               >
                 {shipping ? (
                   <Spinner data-icon="inline-start" />

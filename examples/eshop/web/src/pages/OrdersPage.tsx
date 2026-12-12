@@ -76,21 +76,27 @@ export function OrdersPage() {
     `orders:${user.id}`,
   );
   const [problem, setProblem] = useState<unknown>();
-  // The order being shipped: its button is busy, so a second press sends nothing.
-  const [shipping, setShipping] = useState<string>();
+  // The orders being shipped: each one's button is busy until its own ship
+  // answers, so a second press sends nothing.
+  const [shipping, setShipping] = useState<ReadonlySet<string>>(new Set());
   // Until the list read after a ship lands, a row still offers Ship for the
-  // order it shipped: every Ship is held meanwhile.
+  // order it shipped: every Ship does nothing meanwhile, and keeps its focus.
   const refreshing = orders.status === "loaded" && orders.refreshing === true;
 
   async function ship(id: string) {
+    if (refreshing) return;
     setProblem(undefined);
-    setShipping(id);
+    setShipping((current) => new Set(current).add(id));
     try {
       await clients.ordering.order.commands.shipOrder(id);
     } catch (error) {
       setProblem(error);
     } finally {
-      setShipping(undefined);
+      setShipping((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
     }
     reload();
   }
@@ -150,10 +156,11 @@ export function OrdersPage() {
                       <Button
                         size="sm"
                         onClick={() => ship(order.aggregateId)}
-                        disabled={shipping === order.aggregateId || refreshing}
+                        disabled={shipping.has(order.aggregateId)}
+                        aria-disabled={refreshing}
                         aria-label={`Ship ${order.aggregateId}`}
                       >
-                        {shipping === order.aggregateId ? (
+                        {shipping.has(order.aggregateId) ? (
                           <Spinner data-icon="inline-start" />
                         ) : (
                           <TruckIcon data-icon="inline-start" />

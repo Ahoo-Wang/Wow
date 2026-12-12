@@ -407,6 +407,7 @@ describe("the basket while it is read again after a change (#9108)", () => {
     reads.hold();
     await userEvent.click(less);
     await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    expect(less).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(less);
     expect(commands().map((r) => r.body)).toEqual([{ productId: "mug", quantity: 2 }]);
     basket.items = [{ productId: "mug", unitPrice: 8.5, quantity: 2 }];
@@ -425,6 +426,10 @@ describe("the basket while it is read again after a change (#9108)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Remove mug" }));
     await waitFor(() => expect(reads.held).toBeGreaterThan(0));
     // The removed item's row is still shown; none of its controls acts.
+    expect(screen.getByRole("button", { name: "One mug more" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     await userEvent.click(screen.getByRole("button", { name: "One mug more" }));
     await userEvent.click(screen.getByRole("button", { name: "Remove mug" }));
     expect(commands().map((r) => r.path)).toEqual(["/eshop-basket/basket/remove-basket-item"]);

@@ -241,7 +241,7 @@ describe("Ship while the order is read again after a ship (#9108)", () => {
     await waitFor(() => expect(reads.held).toBeGreaterThan(0));
     // The ship answered; the row still says PAID while the list is read again.
     expect(screen.getByTestId("order-status")).toHaveTextContent("PAID");
-    expect(ship).toBeDisabled();
+    expect(ship).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(ship);
     expect(ships()).toHaveLength(1);
     order.status = "SHIPPED";
@@ -274,7 +274,7 @@ describe("Ship while the order is read again after a ship (#9108)", () => {
     await userEvent.click(ship);
     await waitFor(() => expect(reads.held).toBeGreaterThan(0));
     expect(screen.getByTestId("order-status")).toHaveTextContent("PAID");
-    expect(ship).toBeDisabled();
+    expect(ship).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(ship);
     expect(ships()).toHaveLength(1);
     order.status = "SHIPPED";
@@ -297,5 +297,45 @@ describe("Ship while the order is read again after a ship (#9108)", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.getByTestId("order-status")).toHaveTextContent("SHIPPED"));
+  });
+});
+
+describe("Ship of two orders at once", () => {
+  it("keeps each Ship busy until its own ship answers", async () => {
+    const answers = new Map<string, () => void>();
+    const paid = (id: string) => snapshot(id, ORDER, { ownerId: "alice" });
+    const { transport, received } = fakeServices([
+      [
+        "POST",
+        /^\/eshop-ordering\/order\/snapshot\/query$/,
+        () => ({ json: { list: [paid("SO-1"), paid("SO-2")], limited: false } }),
+      ],
+    ]);
+    const slow: typeof fetch = async (input, init) => {
+      const path = String(input);
+      const id = /order\/(SO-\d)\/ship-order$/.exec(path)?.[1];
+      if (id) {
+        received.push({ method: "POST", path, headers: {}, body: {} });
+        await new Promise<void>((resolve) => answers.set(id, resolve));
+        return new Response(JSON.stringify(result()), {
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return transport(input, init);
+    };
+    renderShop("/orders", ERIN, slow);
+    const first = await screen.findByRole("button", { name: "Ship SO-1" });
+    const second = screen.getByRole("button", { name: "Ship SO-2" });
+    await userEvent.click(first);
+    await userEvent.click(second);
+    await waitFor(() => expect(answers.size).toBe(2));
+    answers.get("SO-1")?.();
+    await waitFor(() => expect(first).toBeEnabled());
+    // SO-1's answer, and the list read after it, leave SO-2's ship in flight and its button busy.
+    expect(second).toBeDisabled();
+    await userEvent.click(second);
+    expect(received.filter((r) => r.path.endsWith("SO-2/ship-order"))).toHaveLength(1);
+    answers.get("SO-2")?.();
+    await waitFor(() => expect(second).toBeEnabled());
   });
 });

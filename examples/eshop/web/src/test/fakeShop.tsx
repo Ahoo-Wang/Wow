@@ -105,7 +105,8 @@ export function fakeServices(routes: Route[]) {
  * `path`: a page's re-read that has not landed yet. `release()` hands the
  * held ones on to `transport`, and `fail()` answers each as a gateway does
  * for a service that did not answer (502, no Wow code); either one stops
- * holding. `held` is how many wait.
+ * holding. `held` is how many wait; a read its page aborts stops waiting.
+ * A held read reaches `transport`, and its `received`, only when released.
  */
 export function holdReads(transport: typeof fetch, method: string, path: RegExp) {
   let holding = false;
@@ -113,7 +114,19 @@ export function holdReads(transport: typeof fetch, method: string, path: RegExp)
   const held: typeof fetch = async (input, init = {}) => {
     const url = new URL(String(input instanceof Request ? input.url : input), "http://shop");
     if (holding && (init.method ?? "GET") === method && path.test(url.pathname)) {
-      const answer = await new Promise<Response | undefined>((resolve) => waiting.push(resolve));
+      const signal = init.signal ?? undefined;
+      const answer = await new Promise<Response | undefined>((resolve, reject) => {
+        const wait = (value: Response | undefined) => {
+          signal?.removeEventListener("abort", abort);
+          resolve(value);
+        };
+        const abort = () => {
+          waiting.splice(waiting.indexOf(wait), 1);
+          reject(signal?.reason);
+        };
+        signal?.addEventListener("abort", abort, { once: true });
+        waiting.push(wait);
+      });
       if (answer) return answer;
     }
     return transport(input, init);

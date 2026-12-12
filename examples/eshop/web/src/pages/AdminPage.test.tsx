@@ -332,7 +332,8 @@ function heldCatalog(status: "DRAFT" | "PUBLISHED") {
       /^\/eshop-inventory\/stock\/snapshot\/query$/,
       () => ({ json: { list: [], limited: false } }),
     ],
-    ["POST", /(publish|delist)-product$/, () => ({ json: result() })],
+    ["POST", /(publish|delist|discontinue)-product$/, () => ({ json: result() })],
+    ["POST", /receive-stock$/, () => ({ json: result() })],
   ]);
   const reads = holdReads(
     services.transport,
@@ -340,7 +341,9 @@ function heldCatalog(status: "DRAFT" | "PUBLISHED") {
     /^\/eshop-catalog\/product\/snapshot\/query$/,
   );
   const actions = () =>
-    services.received.filter((r) => /(publish|delist)-product$/.test(r.path)).map((r) => r.path);
+    services.received
+      .filter((r) => /(publish|delist|discontinue)-product$|receive-stock$/.test(r.path))
+      .map((r) => r.path);
   return { product, reads, actions };
 }
 
@@ -380,6 +383,22 @@ describe("Publish and Delist while the products are read again (#9108)", () => {
       "aria-disabled",
       "false",
     );
+  });
+
+  it("receives nothing for a product discontinued until the list shows it gone", async () => {
+    const { reads, actions } = heldCatalog("DRAFT");
+    renderShop("/admin", ERIN, reads.transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit Wow mug" }));
+    await userEvent.type(screen.getByLabelText("Discontinue for good, because"), "Gone");
+    reads.hold();
+    await userEvent.click(screen.getByRole("button", { name: "Discontinue Wow mug" }));
+    await waitFor(() => expect(reads.held).toBeGreaterThan(0));
+    // Its row is still shown: none of its actions does anything.
+    const receive = screen.getByRole("button", { name: "Receive stock of Wow mug" });
+    expect(receive).toHaveAttribute("aria-disabled", "true");
+    await userEvent.type(screen.getByLabelText("Quantity of mug received"), "5");
+    await userEvent.click(receive);
+    expect(actions()).toEqual(["/eshop-catalog/product/mug/discontinue-product"]);
   });
 
   it("names the catalog when the read again fails, and its retry gives the row back", async () => {
