@@ -73,6 +73,15 @@ dependencies {
     integrationTestImplementation("me.ahoo.wow:wow-tck-containers")
 }
 
+// The console relay's suite (AnalyticsCatalogViewStoreRelayTest) runs against the view store service of this build, in
+// a JVM of its own, as the view store contract job runs it.
+val viewStoreLib = rootDir.resolve("platform/view-store/view-store-server/build/install/view-store-server/lib")
+tasks.named<Test>("integrationTest") {
+    dependsOn(":view-store-server:installDist")
+    inputs.dir(viewStoreLib).withPropertyName("viewStoreLib").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("test.view-store.lib", viewStoreLib.absolutePath)
+}
+
 // `./gradlew :analytics-catalog-server:run` is a local run: the `dev` profile joins whatever profiles `--args`
 // activates (#7057), so the callers are named in the Wow-* identity headers, which the host reads in development alone
 // (review A3-4), and the internal port binds the loopback interface; a deployment uses CoSec instead.
