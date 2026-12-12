@@ -194,10 +194,13 @@ export class TextNumbers {
     if (typeof schema.$ref === 'string') {
       const key = schemaKey(schema.$ref);
       // What is written beside a reference holds of its value too.
-      return all([
-        key === undefined ? undefined : this.shapeOf(key),
-        this.shape({ ...schema, $ref: undefined }, where),
-      ]);
+      return this.declaring(
+        all([
+          key === undefined ? undefined : this.shapeOf(key),
+          this.shape({ ...schema, $ref: undefined }, where),
+        ]),
+        schema,
+      );
     }
     const parts: (Shape | undefined)[] = [];
     const types = typesOf(schema);
@@ -233,13 +236,22 @@ export class TextNumbers {
     if (Array.isArray(schema.allOf)) {
       parts.push(...schema.allOf.map(part => this.shape(part, where)));
     }
-    const shape = all(parts);
+    return this.declaring(all(parts), schema);
+  }
+
+  /**
+   * `shape` with the properties `schema` declares beside a map's values
+   * (`'*'`): no key of the map, wherever the object declares them (its
+   * class, an `allOf` part, beside a reference), so their own marks hold,
+   * those of a string or a plain number too (#9030).
+   */
+  private declaring(
+    shape: Shape | undefined,
+    schema: Readonly<Record<string, unknown>>,
+  ): Shape | undefined {
     if (shape?.members === undefined || !Object.hasOwn(shape.members, '*')) {
       return shape;
     }
-    // A property beside the map's values is no key of the map, wherever
-    // the object declares it (its class, an `allOf` part): its own marks
-    // hold, those of a string or a plain number too.
     const declared = new Set([
       ...(shape.declared ?? []),
       ...Object.keys(this.properties(schema, new Set())),
@@ -440,7 +452,7 @@ export class TextNumbers {
         path === '' ? name : `${path}.${name}`,
       )!;
     }
-    const declared = declaredOf(left, right);
+    const declared = declaredOfEither(left, right);
     return {
       ...(number === undefined ? {} : { number }),
       ...(Object.keys(members).length === 0 ? {} : { members }),
@@ -560,13 +572,40 @@ function all(parts: readonly (Shape | undefined)[]): Shape | undefined {
               cases: Object.fromEntries(
                 Object.entries(by.cases).map(([value, case_]) => [
                   value,
-                  all([case_, { members }])!,
+                  all([
+                    case_,
+                    {
+                      members,
+                      ...(declared === undefined ? {} : { declared }),
+                    },
+                  ])!,
                 ]),
               ),
             },
           }),
     };
   }, undefined);
+}
+
+/**
+ * The declared properties of a value either of two shapes describes: those
+ * either declares, but for a name the other's map may hold as a key, which
+ * its `'*'` reads as `main` did. `undefined` when none is left.
+ */
+function declaredOfEither(
+  left: Shape,
+  right: Shape,
+): readonly string[] | undefined {
+  const names = new Set([...(left.declared ?? []), ...(right.declared ?? [])]);
+  for (const side of [left, right]) {
+    if (side.members === undefined || !Object.hasOwn(side.members, '*')) {
+      continue;
+    }
+    for (const name of names) {
+      if (!side.declared?.includes(name)) names.delete(name);
+    }
+  }
+  return names.size === 0 ? undefined : [...names];
 }
 
 /** The declared properties of two shapes of one value, `undefined` when neither declares any. */

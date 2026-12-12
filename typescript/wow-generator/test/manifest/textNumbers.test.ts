@@ -164,19 +164,62 @@ describe('the exact numbers of a schema', () => {
     ).toEqual({
       members: { color: { members: {} }, count: { members: {} }, '*': true },
     });
-    // Alternatives of one object: the properties either declares.
+    // Alternatives: a name one declares that the other's map may hold as a
+    // key is read by the map's marks, as before; one both declare is not.
     expect(
       derived.marks(
         {
           oneOf: [
             {
               type: 'object',
-              properties: { color: string },
+              properties: { color: string, label: string },
               additionalProperties: long,
             },
             {
               type: 'object',
-              properties: { count: int },
+              properties: { count: int, label: string },
+              additionalProperties: long,
+            },
+          ],
+        },
+        'Attributes',
+      ),
+    ).toEqual({ members: { label: { members: {} }, '*': true } });
+    expect(
+      derived.marks(
+        {
+          anyOf: [
+            {
+              type: 'object',
+              properties: { color: string },
+              additionalProperties: long,
+            },
+            object({ id: long }),
+          ],
+        },
+        'Attributes',
+      ),
+    ).toEqual({ members: { color: { members: {} }, id: true, '*': true } });
+    // Beside a reference, and beside the cases a member tells apart.
+    expect(
+      numbers({ Base: object({ label: string }) }).marks(
+        { $ref: '#/$defs/Base', additionalProperties: long },
+        'Attributes',
+      ),
+    ).toEqual({ members: { label: { members: {} }, '*': true } });
+    expect(
+      derived.marks(
+        {
+          allOf: [
+            {
+              oneOf: [
+                object({ kind: { enum: ['a'] }, n: long }),
+                object({ kind: { enum: ['b'] }, n: int }),
+              ],
+            },
+            {
+              type: 'object',
+              properties: { label: string },
               additionalProperties: long,
             },
           ],
@@ -184,7 +227,11 @@ describe('the exact numbers of a schema', () => {
         'Attributes',
       ),
     ).toEqual({
-      members: { color: { members: {} }, count: { members: {} }, '*': true },
+      by: 'kind',
+      cases: {
+        a: { members: { n: true, label: { members: {} }, '*': true } },
+        b: { members: { label: { members: {} }, '*': true } },
+      },
     });
     // A map of plain values marks nothing, its properties nothing either.
     expect(

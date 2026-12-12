@@ -527,17 +527,16 @@ function replace(
 /**
  * Whether `marks` mark the value at the dotted `path` as an exact number
  * (internal): the path's members in turn, as the parser reads them (#9030).
- * Marks that name a member are an object's (an array's items are never
- * named), as are the cases of a {@link textNumbersBy}: a member they name
- * is read by its own marks, any other by their `'*'`, a map's value under
- * that key. Marks of `'*'` alone do not say whether it is a map's or an
- * array's: a member is read as a map's value under that key, and as the
- * member of each item of an array, which a path crosses without naming it.
- * Either may hold, so both are read. A lazy mark is followed, the object side of a
- * {@link textNumbersOr} is taken, and every case of a {@link textNumbersBy}
- * is read: a path names no case, so it is marked where any case marks it
- * (#7615), as the server reads an event body path in every event that
- * declares it.
+ * A member the marks name is an object's (an array's items are never
+ * named), read by its own marks. Any other is read by `'*'`, which the
+ * marks do not say is a map's or an array's (a generated union of an object
+ * and an array names members beside its items): as a map's value under
+ * that key, and as the member of each item of an array, which a path
+ * crosses without naming it. Either may hold, so both are read. A lazy mark
+ * is followed, the object side of a {@link textNumbersOr} is taken, and
+ * every case of a {@link textNumbersBy}, an object's, is read: a path names
+ * no case, so it is marked where any case marks it (#7615), as the server
+ * reads an event body path in every event that declares it.
  *
  * @param marks - The marks of the value the path starts at
  * @param path - The path, `state.ownerKey`
@@ -569,8 +568,8 @@ export function numberMarkAt(
 
 /**
  * The marks of a number `marks` mark: of the number itself, or of an
- * array's items, where they are an array of numbers. Marks of an object
- * ({@link objects}) are no array's. A recursive mark is read once (`seen`).
+ * array's items (an own `'*'`), where they are an array of numbers. A
+ * recursive mark is read once (`seen`).
  */
 function numberMark(
   marks: TextNumbers,
@@ -583,28 +582,17 @@ function numberMark(
   if (
     compound === undefined ||
     compound === true ||
-    objects(compound) ||
     readBefore(seen, marks, compound)
   ) {
     return number;
   }
   return strongest([
     number,
-    // Marks of no object hold `'*'` alone: an array's items, if any.
+    // An array's items, where the value may be an array.
     ...(Object.prototype.hasOwnProperty.call(compound, '*')
       ? [numberMark((compound as Record<string, TextNumbers>)['*']!, seen)]
       : []),
   ]);
-}
-
-/**
- * Whether the marks of an object or array are an object's: they name a
- * member besides `'*'`, or a member's value chooses them (a
- * {@link textNumbersBy}). An array's items are never named, so such marks'
- * `'*'` is a map's, never an array's items.
- */
-function objects(marks: object): boolean {
-  return BY in marks || Object.keys(marks).some(name => name !== '*');
 }
 
 /**
@@ -633,8 +621,8 @@ function strongest(
 /**
  * The marks of the member `name` of a value marked `marks`, as the parser
  * reads it ({@link child}): the member the marks name; else `'*'`, a map's
- * value under the key `name`, and also, where `'*'` may be an array's items
- * (marks of no object, {@link objects}), the member `name` of each item.
+ * value under the key `name`, and also, since `'*'` may be an array's items,
+ * the member `name` of each item.
  * Each case of a {@link textNumbersBy}, an object's, is read, but for its
  * discriminant, a string wherever a case applies. A recursive mark is read
  * once (`seen`), so a path ends.
@@ -659,7 +647,8 @@ function membersOf(
   }
   const member = child(at, name);
   if (member === undefined) return [];
-  return object || objects(at)
+  // A member the marks name is an object's.
+  return object || Object.prototype.hasOwnProperty.call(at, name)
     ? [member]
     : [member, ...membersOf(member, name, seen)];
 }
