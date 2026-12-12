@@ -73,7 +73,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * A manual run of an `@OnSchedule` job ([me.ahoo.wow.runtime.node.ScheduleOps.runJob]) does what
  * `guide/scheduling.md` promises: it keeps the regular tick off the slot through the claim of the job instance's tick
- * timer for as long as it runs, on whichever node it runs, or answers failed once it finds the claim lost (#8948).
+ * timer for as long as it runs, on whichever node it runs, or answers failed once it finds the claim lost (#8948). It
+ * runs every handler bound to the job, and refuses a full run of the due slot of a job of several (#8970).
  */
 class ManualRunJobTest {
     private val channel = LoopbackClusterChannel()
@@ -95,6 +96,12 @@ class ManualRunJobTest {
         /** What a handler run does on entering, before it derives its command: move the clock, say. */
         val onEnter = ConcurrentHashMap<Int, () -> Unit>()
 
+        /** The handlers, by name, in the order they ran. */
+        val order = CopyOnWriteArrayList<String>()
+
+        /** The handlers whose next run fails, each once. */
+        val failNext: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
         fun count(name: String, partition: Int? = null): Int = counts[key(name, partition)]?.get() ?: 0
 
         fun entered(name: String, partition: Int? = null): CompletableDeferred<Unit> =
@@ -103,7 +110,9 @@ class ManualRunJobTest {
         fun handler(name: String, job: ScheduleJob, item: (Int?) -> String) =
             ProcessorBinding.schedule("Jobs", name, job, derives = listOf(ReceiveStock::class.java)) { tick, _ ->
                 counts.computeIfAbsent(key(name, tick.partition)) { AtomicInteger() }.incrementAndGet()
+                order += name
                 entered(name, tick.partition).complete(Unit)
+                check(!failNext.remove(name)) { "The handler $name fails." }
                 onEnter[tick.partition ?: 0]?.invoke()
                 gates[tick.partition ?: 0]?.await()
                 listOf(ReceiveStock(1).toCommandRequest(stockType.ref(tick.tenantId, item(tick.partition))))
@@ -384,26 +393,18 @@ class ManualRunJobTest {
             val result = manual.await()
             result.status.assert().isEqualTo(TriggerStatus.FAILED)
             result.reason!!.assert().contains("lost the claim of its tick timer")
-            // The run's own failure, as the node's classification gives it.
-            val own = "java.lang.IllegalStateException: caused by java.lang.IllegalStateException"
-            result.reason!!.assert().endsWith("The run had failed: $own")
+            // The handler's own failure, as the node's classification gives it where the handler threw it.
+            result.reason!!.assert().endsWith("The run had failed: java.lang.IllegalStateException")
         }
     }
 
     @Test
     fun `fire-timer on a job's tick timer runs its due slot as the regular tick does, each handler once`(): Unit =
         runBlocking {
-            // See #8970: the run of a due slot through the slot's own tick, every handler bound to the job on its own
-            // subscription, which run-job does not do.
+            // The run of a due slot that run-job refuses for a job of several handlers (#8970): through the slot's own
+            // tick, every handler bound to the job on its own subscription.
             val runs = Runs()
-            val handlers = listOf(
-                runs.handler("first", PAIR, { "first-item" }),
-                runs.handler("second", PAIR, { "second-item" }),
-            )
-            val clock = Clock.fixed(Instant.ofEpochMilli(SLOT_DUE + 5_000), java.time.ZoneOffset.UTC)
-            val n = node("pair-node", TimedBackends(), handlers, clock, 5.seconds)
-            n.start()
-            n.tickDue(PAIR_REF, SLOT_DUE)
+            val n = pairNode(runs.pair())
             val fired = n.schedules.fireTimer(FireTimerRequest(PAIR_REF, ScheduleJobs.TICK_KEY))
             fired.status.assert().isEqualTo(TriggerStatus.EXECUTED)
             n.tick(PAIR_REF).slot.assert().isEqualTo(2L)
@@ -412,6 +413,155 @@ class ManualRunJobTest {
             runs.count("first").assert().isEqualTo(1)
             runs.count("second").assert().isEqualTo(1)
         }
+
+    /** One node on [clock], running [handlers], the tick of slot 1 of [PAIR] due at [slotDueAt]. */
+    private suspend fun pairNode(
+        handlers: List<ProcessorBinding<*>>,
+        clock: Clock = Clock.fixed(Instant.ofEpochMilli(SLOT_DUE + 5_000), java.time.ZoneOffset.UTC),
+        slotDueAt: Long = SLOT_DUE,
+    ): ServiceNode {
+        val n = node("pair-node", TimedBackends(), handlers, clock, 5.seconds)
+        n.start()
+        n.tickDue(PAIR_REF, slotDueAt)
+        return n
+    }
+
+    private fun Runs.pair() = listOf(
+        handler("first", PAIR, { "first-item" }),
+        handler("second", PAIR, { "second-item" }),
+    )
+
+    /** The tick of slot 1 of [PAIR] waits as [tickDue] left it: not moved, not claimed. */
+    private suspend fun ServiceNode.pairUnmoved(slotDueAt: Long = SLOT_DUE) {
+        val tick = tick(PAIR_REF)
+        tick.status.assert().isEqualTo(TimerStatus.PENDING)
+        tick.slot.assert().isEqualTo(1L)
+        tick.slotDueAt.assert().isEqualTo(slotDueAt)
+        tick.dueAt.assert().isEqualTo(slotDueAt + 60_000)
+    }
+
+    @Test
+    fun `a run of a job of two handlers with now runs both once, in the order they were registered, the slot unmoved`(): Unit =
+        runBlocking {
+            val runs = Runs()
+            val n = pairNode(runs.pair())
+            val result = n.schedules.runJob(RunJobRequest(SHOP, PAIR.name, now = AS_OF))
+            result.status.assert().isEqualTo(TriggerStatus.EXECUTED)
+            result.now.assert().isEqualTo(AS_OF)
+            result.commands.map { it.ref.id }.assert().containsExactly("first-item", "second-item")
+            runs.order.assert().containsExactly("first", "second")
+            n.pairUnmoved()
+            listOf(n).rounds(5)
+            runs.order.assert().containsExactly("first", "second")
+            n.received("first-item").assert().isEqualTo(1)
+            n.received("second-item").assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `a run with now whose second handler fails answers failed naming it, and leaves the slot to the regular tick`(): Unit =
+        runBlocking {
+            val runs = Runs()
+            runs.failNext += "second"
+            val clock = TestClock(SLOT_DUE + 5_000)
+            val n = pairNode(runs.pair(), clock)
+            val result = n.schedules.runJob(RunJobRequest(SHOP, PAIR.name, now = AS_OF))
+            result.status.assert().isEqualTo(TriggerStatus.FAILED)
+            result.reason!!.assert().startsWith("Handler 'Jobs.second' failed: ")
+            result.reason!!.assert().doesNotContain("Jobs.first")
+            result.commands.map { it.ref.id }.assert().containsExactly("first-item")
+            runs.order.assert().containsExactly("first", "second")
+            n.pairUnmoved()
+            // The slot falls due for the loop: its tick runs each handler once, through its own subscription.
+            clock.advance(60.seconds)
+            eventually { n.tick(PAIR_REF).slot == 2L }
+            eventually { n.received("first-item") == 2 && n.received("second-item") == 1 }
+            listOf(n).rounds(5)
+            runs.count("first").assert().isEqualTo(2)
+            runs.count("second").assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `a run with now whose first handler fails still runs the second`(): Unit = runBlocking {
+        val runs = Runs()
+        runs.failNext += "first"
+        val n = pairNode(runs.pair())
+        val result = n.schedules.runJob(RunJobRequest(SHOP, PAIR.name, now = AS_OF))
+        result.status.assert().isEqualTo(TriggerStatus.FAILED)
+        result.reason!!.assert().startsWith("Handler 'Jobs.first' failed: ")
+        result.commands.map { it.ref.id }.assert().containsExactly("second-item")
+        runs.order.assert().containsExactly("first", "second")
+        n.pairUnmoved()
+    }
+
+    @Test
+    fun `a filtered run of the due slot of a job of two handlers runs both once, the slot unmoved`(): Unit = runBlocking {
+        val runs = Runs()
+        val n = pairNode(runs.pair())
+        val result = n.schedules.runJob(RunJobRequest(SHOP, PAIR.name, aggregateIds = setOf("second-item")))
+        result.status.assert().isEqualTo(TriggerStatus.EXECUTED)
+        result.commands.map { it.ref.id }.assert().containsExactly("second-item")
+        result.filteredOut.assert().isEqualTo(1)
+        runs.order.assert().containsExactly("first", "second")
+        n.pairUnmoved()
+        n.received("first-item").assert().isNull()
+        n.received("second-item").assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a full run of a slot not due of a job of two handlers runs both once, the slot unmoved`(): Unit = runBlocking {
+        val runs = Runs()
+        val later = SLOT_DUE + 3_600_000
+        val n = pairNode(runs.pair(), slotDueAt = later)
+        val result = n.schedules.runJob(RunJobRequest(SHOP, PAIR.name))
+        result.status.assert().isEqualTo(TriggerStatus.EXECUTED)
+        result.commands.map { it.ref.id }.assert().containsExactly("first-item", "second-item")
+        runs.order.assert().containsExactly("first", "second")
+        n.pairUnmoved(later)
+    }
+
+    @Test
+    fun `a full run of the due slot of a job of two handlers is refused, naming the tick timer to fire instead`(): Unit =
+        runBlocking {
+            val runs = Runs()
+            val n = pairNode(runs.pair())
+            val result = n.schedules.runJob(RunJobRequest(SHOP, PAIR.name))
+            result.status.assert().isEqualTo(TriggerStatus.FAILED)
+            result.commands.assert().isEmpty()
+            result.reason!!.assert().contains("is refused")
+            result.reason!!.assert().contains("Nothing was run.")
+            result.reason!!.assert().contains(
+                "fire-timer on the instance's tick timer (context '$SHOP', aggregate '${ScheduleJobs.AGGREGATE}', " +
+                    "tenantId '${PAIR_REF.tenantId}', id '${PAIR_REF.id}', key '${ScheduleJobs.TICK_KEY}')"
+            )
+            runs.order.assert().isEmpty()
+            // No claim left behind: the slot waits as it was, for the loop or a fire-timer.
+            n.pairUnmoved()
+            listOf(n).rounds(5)
+            runs.order.assert().isEmpty()
+            // What the refusal names runs the slot: each handler once, the slot advanced.
+            val fired = n.schedules.fireTimer(FireTimerRequest(PAIR_REF, ScheduleJobs.TICK_KEY))
+            fired.status.assert().isEqualTo(TriggerStatus.EXECUTED)
+            n.tick(PAIR_REF).slot.assert().isEqualTo(2L)
+            eventually { n.received("first-item") == 1 && n.received("second-item") == 1 }
+            listOf(n).rounds(5)
+            runs.count("first").assert().isEqualTo(1)
+            runs.count("second").assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `a full run of the due slot of a job of one handler runs it and advances the slot`(): Unit = runBlocking {
+        val runs = Runs()
+        val n = pairNode(listOf(runs.handler("first", PAIR, { "first-item" })))
+        val result = n.schedules.runJob(RunJobRequest(SHOP, PAIR.name))
+        result.status.assert().isEqualTo(TriggerStatus.EXECUTED)
+        result.commands.map { it.ref.id }.assert().containsExactly("first-item")
+        val tick = n.tick(PAIR_REF)
+        tick.status.assert().isEqualTo(TimerStatus.PENDING)
+        tick.slot.assert().isEqualTo(2L)
+        listOf(n).rounds(5)
+        runs.count("first").assert().isEqualTo(1)
+        n.received("first-item").assert().isEqualTo(1)
+    }
 
     private companion object {
         const val PARTITIONS = 8
@@ -430,5 +580,6 @@ class ManualRunJobTest {
         val TAKEN_UNTIL: Long = SLOT_DUE + 600_000
         val PAIR = ScheduleJob("pair", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SYSTEM)
         val PAIR_REF = ScheduleJobModel.refOf(SHOP, PAIR.name)
+        val AS_OF: Instant = Instant.parse("2020-01-01T06:00:00Z")
     }
 }

@@ -136,7 +136,7 @@ wow:
 
 用于历史补跑、人工立即推进或对已部署服务执行接口验证时，开启 `wow.http.ops.enabled: true` 后，`/wow/ops/schedules` 下会与 `/wow/ops/parked`、`/wow/ops/subscriptions` 一同提供两个通用运维端点：
 
-- **`POST /wow/ops/schedules/run-job`**：通过任务自身的 `@OnSchedule` 处理函数立即运行一次，并同步返回生效的 `now` 以及每条派生命令的结算结果（`committed`、`unchanged`、`duplicate`、`rejected`、`failed` 或 `sent`），或未执行的原因（`no-work`、`disabled`、`in-progress`、`failed`）：
+- **`POST /wow/ops/schedules/run-job`**：通过绑定到该 `@OnSchedule` 任务的每个处理函数立即运行一次，并同步返回生效的 `now` 以及每条派生命令的结算结果（`committed`、`unchanged`、`duplicate`、`rejected`、`failed` 或 `sent`），或未执行的原因（`no-work`、`disabled`、`in-progress`、`failed`）：
 
   ```json
   {
@@ -151,6 +151,8 @@ wow:
   - `tenantId`（可选）将执行限定到指定租户（`TENANT` 任务默认使用调用方租户，`SYSTEM`/`SHARDED` 任务默认使用默认租户）；`aggregateIds`（可选）只发出目标聚合 ID 匹配的派生命令，并在 `filteredOut` 中回报被过滤掉的数量；`partition`（可选，仅 `SHARDED` 任务）限定单个日志分区。
   - `now`（可选 ISO-8601 时间戳）**仅对本次调用生效**：设置 `tick.due` 并透传到本次派生的每条命令的 `scope.now`（包括跨集群节点转发的命令），不会修改节点全局时钟。
   - 手动运行通过节点级任务实例互斥门与共享定时器存储上的原子认领与常规周期触发协同。无论在哪个节点上运行，运行期间都会认领任务实例的 tick 定时器，并每隔 `wow.timers.claim-ttl` 的三分之一续期一次，因此在此期间常规 tick 不会发送该时段。认领并不能阻止一个节点上的手动运行与另一个节点上该任务的订阅仍在处理的上一次 tick 重叠。
+  - 带 `now` 或过滤条件的运行，以及对尚未到期时段的运行，会按注册顺序将绑定到该任务的每个处理函数各运行一次，其中一个失败不会阻止其他处理函数（回答 `failed`，任务有多个处理函数时指明失败的那个），且不移动时段，留给常规 tick 运行。
+  - 对已到期时段、不带 `now` 也不带过滤条件的运行：只有一个处理函数的任务在运行成功后推进到下一时段；有多个处理函数的任务则拒绝该运行（回答 `failed`，不运行任何处理函数，时段保持原样），其 `reason` 指明应改为调用 `fire-timer` 的任务实例 tick 定时器（`aggregate` 为 `schedule`，`tenantId` 与 `id` 取任务实例的值，`key` 为 `tick`），由它将该时段自身的 tick 发送给每个处理函数的订阅。
   - 运行可能在已发出命令之后回答 `failed`。运行发现自己的认领被其他节点持有时（运行它的节点暂停或时钟偏差超过认领时长的三分之二），会就地停止并回答 `failed`：列出的命令均已执行，但在结束前被停止的运行可能已发出未列出的其他命令，随后常规 tick 可能运行该时段。
 
 - **`POST /wow/ops/schedules/fire-timer`**：立即原子认领、触发并结算聚合的待执行定时器，并同步回报结果（`executed`、`not-found` 及 `timerStatus` 如 `cancelled` / `fired`、`in-progress`、`parked` 或 `failed`）：

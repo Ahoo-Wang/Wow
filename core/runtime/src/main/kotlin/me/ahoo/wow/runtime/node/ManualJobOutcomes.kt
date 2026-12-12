@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.node
 
+import me.ahoo.wow.kernel.ProcessorBinding
 import java.time.Instant
 
 /** What one job instance's manual run came to ([ScheduleOps.runJob]): a status, its commands, why. */
@@ -33,6 +34,44 @@ internal class InstanceOutcome(
         this.reason?.takeIf { status == TriggerStatus.FAILED && it != reason }?.let { "$reason The run had failed: $it" }
             ?: reason,
     )
+}
+
+/**
+ * The outcomes of the handlers of one job instance's manual run, in the order they ran ([add]), out of [handlers]
+ * bound to the job.
+ */
+internal class HandlerRuns(private val handlers: Int) {
+    private val runs = ArrayList<Pair<ProcessorBinding<*>, InstanceOutcome>>(handlers)
+
+    fun add(binding: ProcessorBinding<*>, outcome: InstanceOutcome) {
+        runs += binding to outcome
+    }
+
+    /** The commands of the handlers that ran, in the order they ran. */
+    fun commands(): List<TriggeredCommand> = runs.flatMap { it.second.commands }
+
+    fun filteredOut(): Int = runs.sumOf { it.second.filteredOut }
+
+    /**
+     * The instance's outcome: failed when a handler failed, naming each that did when the job has several, executed
+     * when a handler executed a command, no work otherwise.
+     */
+    fun outcome(): InstanceOutcome {
+        val failed = runs.filter { it.second.status == TriggerStatus.FAILED }
+        val status = when {
+            failed.isNotEmpty() -> TriggerStatus.FAILED
+            runs.any { it.second.status == TriggerStatus.EXECUTED } -> TriggerStatus.EXECUTED
+            else -> TriggerStatus.NO_WORK
+        }
+        val reason = when {
+            failed.isEmpty() -> null
+            handlers == 1 -> failed.single().second.reason
+            else -> failed.joinToString(" ") { (binding, outcome) ->
+                "Handler '${binding.name}' failed: ${outcome.reason ?: "no reason given."}"
+            }
+        }
+        return InstanceOutcome(status, commands(), filteredOut(), reason)
+    }
 }
 
 /**
