@@ -8,8 +8,11 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   AFTER_N_BUILDS,
+  codecovClients,
   flagSessions,
   flagsComplete,
+  RETRY_DELAYS_MS,
+  retrying,
 } from './codecov-report.mjs';
 import {
   codecovBuilds,
@@ -299,5 +302,80 @@ test('uploads not yet merged into Codecov totals do not count toward completion'
       false,
       `carriedforward state=${state}`,
     );
+  }
+});
+
+// A fake fetch answering each request with the next of `answers`: a status
+// (with Codecov's totals body when 200) or an Error it throws, as fetch does
+// for a network failure or its timeout.
+function fakeFetch(answers) {
+  const urls = [];
+  const fetch = async url => {
+    urls.push(url);
+    const answer = answers.shift();
+    if (answer instanceof Error) throw answer;
+    return {
+      ok: answer >= 200 && answer < 300,
+      status: answer,
+      json: async () => ({ totals: { coverage: 81.65, sessions: 10 } }),
+      text: async () => '',
+    };
+  };
+  return { fetch, urls };
+}
+
+function retryingTotals(answers) {
+  const { fetch, urls } = fakeFetch(answers);
+  const slept = [];
+  const { totalsOf } = codecovClients({ repository: 'Ahoo-Wang/Wow', fetch });
+  const read = retrying(totalsOf, {
+    sleep: async ms => {
+      slept.push(ms);
+    },
+  });
+  return { read, urls, slept };
+}
+
+test('a Codecov read that answers 5xx or 429 is tried again, at most three times, 2 s then 4 s apart', async () => {
+  assert.deepEqual(RETRY_DELAYS_MS, [2_000, 4_000]);
+  const once = retryingTotals([503, 200]);
+  assert.equal(await once.read('a'.repeat(40), 'integration'), 81.65);
+  assert.deepEqual(once.slept, [2_000]);
+  assert.equal(once.urls.length, 2);
+  assert.match(once.urls[0], /\/totals\/\?sha=a{40}&flag=integration$/);
+
+  const busy = retryingTotals([429, new TypeError('fetch failed'), 200]);
+  assert.equal(await busy.read('a'.repeat(40), 'integration'), 81.65);
+  assert.deepEqual(busy.slept, [2_000, 4_000]);
+});
+
+test('a Codecov read still failing after the third try throws its last error, with its status', async () => {
+  const down = retryingTotals([503, 502, 503]);
+  await assert.rejects(down.read('a'.repeat(40), 'integration'), error => {
+    assert.equal(error.status, 503);
+    assert.match(error.message, /flag=integration: 503$/);
+    return true;
+  });
+  assert.deepEqual(down.slept, [2_000, 4_000]);
+  assert.equal(down.urls.length, 3);
+
+  const timeout = Object.assign(new Error('timed out'), {
+    name: 'TimeoutError',
+  });
+  const unreachable = retryingTotals([timeout, timeout, timeout]);
+  await assert.rejects(unreachable.read('a'.repeat(40)), {
+    name: 'TimeoutError',
+  });
+  assert.equal(unreachable.urls.length, 3);
+});
+
+test('a Codecov read answered with another 4xx fails at once', async () => {
+  for (const status of [400, 401, 403, 404]) {
+    const refused = retryingTotals([status, 200]);
+    await assert.rejects(refused.read('a'.repeat(40), 'integration'), {
+      status,
+    });
+    assert.deepEqual(refused.slept, []);
+    assert.equal(refused.urls.length, 1);
   }
 });

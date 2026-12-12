@@ -49,6 +49,6 @@ Wow 的每个改动都附带测试，放在能覆盖改动内容的最窄层次�
 - **JVM：** 分七个分片的 `:check`（`host`、`apps`、`runtime`、`gradle-plugin`、`compiler`、`manifest-tools` 与 `rest`，最后一个带发布检查），以及分五个分片的 `:integrationTest`。
 - **TypeScript：** 静态检查、单元测试矩阵、包检查、Storybook 交互测试、eShop Web 应用和各个控制台。
 - **文档：** 站点、它的布局和仓库卫生。
-- **覆盖率：** 覆盖率作业要求改动的主代码行至少 89% 被覆盖（`.github/scripts/patch-coverage.mjs`，即 Codecov 的 90% 目标减去 1% 阈值），按这次运行自己的报告判定；Codecov 的状态只作参考。`main` 上的夜间运行在总体下降超过 0.5 个百分点或某个标志下降超过 1 个百分点时失败（`coverage-trend.mjs`）。
+- **覆盖率：** 覆盖率作业要求改动的主代码行至少 89% 被覆盖（`.github/scripts/patch-coverage.mjs`，即 Codecov 的 90% 目标减去 1% 阈值），按这次运行自己的报告判定；Codecov 的状态只作参考。`main` 上的夜间运行在总体下降超过 0.5 个百分点或某个标志下降超过 1 个百分点时失败（`coverage-trend.mjs`）。Codecov 尝试三次后仍未应答（5xx、429 或无应答）的总量会被指明并略过，其余总量照常判断；若因此没有任何总量可比较，运行失败。
 
 `ci-gate` 是合并信号，分支保护要求它和 PR Safety：所有运行了的作业都通过，并且在有覆盖率的运行上覆盖率作业的 patch 判定没有失败，它才通过。在 CI 中，失败的测试最多再运行两次，以显示它是否不稳定，但只有重试才通过的测试仍然会让构建失败：不稳定的测试要修复，而不是容忍。

@@ -11,6 +11,7 @@ import {
   compareTotals,
   FLAG_DROP,
   OVERALL_DROP,
+  readTotals,
   table,
   waitForReport,
   WEEK_MS,
@@ -209,6 +210,107 @@ test('waitForReport waits until every flag has merged uploads and /totals/ sessi
       totalsOf: async () => null,
     }),
     false,
+  );
+});
+
+const status = code =>
+  Object.assign(new Error(`totals: ${code}`), { status: code });
+
+test('a total Codecov does not answer is left out and named; the others are read', async () => {
+  const asked = [];
+  const totals = await readTotals({
+    sha: 'b'.repeat(40),
+    flags: ['integration', 'typescript-wow-view-store'],
+    totalsOf: async (sha, flag) => {
+      asked.push(flag ?? 'overall');
+      if (flag === 'typescript-wow-view-store') throw status(503);
+      if (flag === 'integration') throw new TypeError('fetch failed');
+      return 90;
+    },
+  });
+  assert.deepEqual(asked.sort(), [
+    'integration',
+    'overall',
+    'typescript-wow-view-store',
+  ]);
+  assert.deepEqual(totals, {
+    overall: 90,
+    flags: { integration: null, 'typescript-wow-view-store': null },
+    unavailable: ['integration', 'typescript-wow-view-store'],
+  });
+});
+
+test('a total refused with another 4xx fails the read', async () => {
+  await assert.rejects(
+    readTotals({
+      sha: 'b'.repeat(40),
+      flags: ['integration'],
+      totalsOf: async (sha, flag) => {
+        if (flag) throw status(404);
+        return 90;
+      },
+    }),
+    { status: 404 },
+  );
+});
+
+test('an unanswered total is named, and a drop on a flag that was read still fails', () => {
+  const result = compareTotals({
+    now: {
+      overall: 90,
+      flags: { ...THEN.flags, integration: 81, 'typescript-wow-client': null },
+      unavailable: ['typescript-wow-client'],
+    },
+    then: { ...THEN, unavailable: [] },
+  });
+  assert.equal(result.state, 'failed');
+  assert.deepEqual(result.unavailable, ['typescript-wow-client (now)']);
+  assert.match(result.message, /integration 82\.37% → 81\.00%/);
+  assert.match(
+    result.message,
+    /Codecov did not answer for: typescript-wow-client \(now\)$/,
+  );
+  assert.match(
+    table(result, 'b'.repeat(40), 'a'.repeat(40)),
+    /\| typescript-wow-client \| 99\.64% \| – \| – \|/,
+  );
+});
+
+test('an unanswered total beside flags within the limits passes, named', () => {
+  const result = compareTotals({
+    now: { ...THEN, unavailable: [] },
+    then: {
+      ...THEN,
+      flags: { ...THEN.flags, integration: null },
+      unavailable: ['integration'],
+    },
+  });
+  assert.equal(result.state, 'passed');
+  assert.equal(
+    result.message,
+    'no drop over the week beyond the limits; Codecov did not answer for: integration (a week ago)',
+  );
+});
+
+test('when Codecov answered no total either side could be compared with, nothing passes', () => {
+  const none = { overall: null, flags: { integration: null } };
+  const result = compareTotals({
+    now: { overall: 90, flags: { integration: 82 }, unavailable: [] },
+    then: { ...none, unavailable: ['overall', 'integration'] },
+  });
+  assert.equal(result.state, 'failed');
+  assert.equal(
+    result.message,
+    'nothing was compared over the week; Codecov did not answer for: overall (a week ago), integration (a week ago)',
+  );
+  // Totals the older report lacks, with every read answered, compare nothing
+  // and pass as before: there is nothing to compare, not a failed read.
+  assert.equal(
+    compareTotals({
+      now: { overall: 90, flags: { integration: 82 } },
+      then: none,
+    }).state,
+    'passed',
   );
 });
 

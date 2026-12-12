@@ -17,6 +17,10 @@
 // 2 of `integration`'s 4), and an upload still `pending`, `processing`, or
 // `complete` is not yet merged into `/totals/` (#8261), so a report is read
 // only once it is complete.
+//
+// Codecov's API answers a 5xx now and then (a 503 on one flag's totals failed
+// the 2026-12-12 nightly, #8776), and the same URL answers a moment later:
+// `retrying` tries such a read again, at most three times in all.
 
 /**
  * The flags whose statuses wait for a number of sessions: codecov.yml's
@@ -112,12 +116,52 @@ export async function reportComplete({
   });
 }
 
+/** The waits between the three tries of a Codecov read (`retrying`). */
+export const RETRY_DELAYS_MS = [2_000, 4_000];
+
+/**
+ * Whether a failed read may answer if tried again: a 5xx, a 429, or no answer
+ * at all (a network error, the read's timeout). Any other 4xx will answer the
+ * same, so it is not tried again.
+ */
+export function retryable(error) {
+  const status = error?.status;
+  return status == null || status === 429 || status >= 500;
+}
+
+/**
+ * `read` tried again after each `delays` wait while it fails retryably, so at
+ * most `delays.length + 1` times; then its last error is thrown. `sleep(ms)`
+ * waits (injected, so tests do not sleep).
+ */
+export function retrying(
+  read,
+  { delays = RETRY_DELAYS_MS, sleep, log = () => {} },
+) {
+  return async (...args) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await read(...args);
+      } catch (error) {
+        if (attempt >= delays.length || !retryable(error)) throw error;
+        log(`${error.message}; trying again in ${delays[attempt] / 1000} s`);
+        await sleep(delays[attempt]);
+      }
+    }
+  };
+}
+
 /**
  * The GitHub and Codecov readers: `api(url)` reads GitHub's REST API,
  * `uploadsOf(sha)` a commit's uploads and `totalsOf(sha, flag)` its coverage
- * (overall without a flag), both from Codecov's public API.
+ * (overall without a flag), both from Codecov's public API. A Codecov read
+ * that is not answered with a 2xx throws an error carrying the `status`.
  */
-export function codecovClients({ repository, token }) {
+export function codecovClients({
+  repository,
+  token,
+  fetch = globalThis.fetch,
+}) {
   const api = async url => {
     const response = await fetch(url, {
       headers: {
@@ -134,7 +178,10 @@ export function codecovClients({ repository, token }) {
   const codecov = `https://api.codecov.io/api/v2/github/${owner}/repos/${repo}`;
   const read = async url => {
     const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
-    if (!response.ok) throw new Error(`${url}: ${response.status}`);
+    if (!response.ok)
+      throw Object.assign(new Error(`${url}: ${response.status}`), {
+        status: response.status,
+      });
     return response.json();
   };
   const uploadsOf = async sha => {

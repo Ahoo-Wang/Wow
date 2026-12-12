@@ -9,6 +9,8 @@ import {
   AFTER_N_BUILDS,
   codecovClients,
   reportComplete,
+  retryable,
+  retrying,
 } from './codecov-report.mjs';
 
 // Coverage must not drift down over time: the nightly's full ci.yml run on
@@ -28,6 +30,13 @@ import {
 // (codecov-report.mjs), at most 20 minutes after its uploads. With no
 // week-old nightly, or a flag the older report lacks, there is nothing to
 // compare and the job says so.
+//
+// Each total is read up to three times while Codecov answers a 5xx or 429 or
+// does not answer (codecov-report.mjs's `retrying`). A total still unanswered
+// is left out like a total the report lacks, and named in the summary and a
+// warning; the flags that were read are judged as ever. When no total could be
+// compared and one was unanswered, nothing was judged, so the job fails, as it
+// does when Codecov does not hold the report in time.
 
 export const OVERALL_DROP = 0.5;
 export const FLAG_DROP = 1;
@@ -35,7 +44,8 @@ export const WEEK_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * The comparison of `now` with `then` (each `{ overall, flags: { flag: % } }`,
- * a missing total null).
+ * a missing total null, and `unavailable`: the names of the totals Codecov did
+ * not answer for).
  */
 export function compareTotals({
   now,
@@ -60,12 +70,54 @@ export function compareTotals({
   row('overall', now.overall, then.overall, overallDrop);
   for (const flag of Object.keys(now.flags))
     row(flag, now.flags[flag], then.flags[flag], flagDrop);
+  const unavailable = [
+    ...(now.unavailable ?? []).map(name => `${name} (now)`),
+    ...(then.unavailable ?? []).map(name => `${name} (a week ago)`),
+  ];
+  const nothingCompared =
+    unavailable.length > 0 && rows.every(({ change }) => change == null);
+  const verdict = drops.length
+    ? `coverage dropped over the week: ${drops.join('; ')}`
+    : nothingCompared
+      ? 'nothing was compared over the week'
+      : 'no drop over the week beyond the limits';
   return {
-    state: drops.length ? 'failed' : 'passed',
+    state: drops.length || nothingCompared ? 'failed' : 'passed',
     rows,
-    message: drops.length
-      ? `coverage dropped over the week: ${drops.join('; ')}`
-      : 'no drop over the week beyond the limits',
+    unavailable,
+    message: unavailable.length
+      ? `${verdict}; Codecov did not answer for: ${unavailable.join(', ')}`
+      : verdict,
+  };
+}
+
+/**
+ * A commit's totals, overall and per flag, read together: a total `totalsOf`
+ * fails retryably for is null and named in `unavailable`; any other failure is
+ * thrown.
+ */
+export async function readTotals({
+  sha,
+  totalsOf,
+  flags = Object.keys(AFTER_N_BUILDS),
+}) {
+  const names = ['overall', ...flags];
+  const failed = new Set();
+  const values = await Promise.all(
+    names.map(async (name, index) => {
+      try {
+        return await totalsOf(sha, index === 0 ? undefined : name);
+      } catch (error) {
+        if (!retryable(error)) throw error;
+        failed.add(name);
+        return null;
+      }
+    }),
+  );
+  return {
+    overall: values[0],
+    flags: Object.fromEntries(flags.map((flag, i) => [flag, values[i + 1]])),
+    unavailable: names.filter(name => failed.has(name)),
   };
 }
 
@@ -160,24 +212,21 @@ if (
     );
     process.exit(1);
   }
-  const totals = async sha => ({
-    overall: await totalsOf(sha),
-    flags: Object.fromEntries(
-      await Promise.all(
-        Object.keys(AFTER_N_BUILDS).map(async flag => [
-          flag,
-          await totalsOf(sha, flag),
-        ]),
-      ),
-    ),
+  const totalOf = retrying(totalsOf, {
+    sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+    log: message => console.log(message),
   });
   const result = compareTotals({
-    now: await totals(HEAD_SHA),
-    then: await totals(base.head_sha),
+    now: await readTotals({ sha: HEAD_SHA, totalsOf: totalOf }),
+    then: await readTotals({ sha: base.head_sha, totalsOf: totalOf }),
   });
   const text = table(result, HEAD_SHA, base.head_sha);
   console.log(text);
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, text);
+  if (result.unavailable.length)
+    console.log(
+      `::warning::Codecov did not answer for: ${result.unavailable.join(', ')}`,
+    );
   if (result.state !== 'passed') {
     console.error(`::error::${result.message}`);
     process.exit(1);
