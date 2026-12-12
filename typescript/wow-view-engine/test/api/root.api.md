@@ -1652,7 +1652,7 @@ export interface FieldSpec {
 export type FieldTemporal = EpochTemporal | DateTemporal;
 
 // @public
-export type FieldTone = 'neutral' | 'success' | 'warning' | 'danger';
+export type FieldTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 
 // @public
 export interface FilterCompileContext {
@@ -3186,6 +3186,9 @@ export interface SystemView {
     // (undocumented)
     title: string;
 }
+
+// @public
+export const TEMPORAL_FIELD_KIND_IDS: readonly FieldKindId[];
 
 // @public
 export function text(key: string): Text_2;

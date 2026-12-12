@@ -442,6 +442,19 @@
    * the element). The dark wash is the same 10%, which is why the registry's
    * `dark:bg-destructive/20` is set aside there.
    */
+  .fve\:group\/badge[data-tone='info'] {
+    border-color: color-mix(
+      in oklab,
+      var(--info) var(--_fve-badge-edge),
+      transparent
+    );
+    background-color: color-mix(
+      in oklab,
+      var(--info) var(--_fve-badge-fill),
+      transparent
+    );
+  }
+
   .fve\:group\/badge[data-tone='success'] {
     border-color: color-mix(
       in oklab,

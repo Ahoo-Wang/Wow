@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine exports, generated from its 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine` exports — 432 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine` exports — 433 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -337,6 +337,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 432 — with its kind and th
 | `SummaryFunction` | type | Row-level aggregations a record view may show under a column: four of Wow's `AggregationFunction`s and its `COUNT` metric. | — |
 | `SummaryRow` | interface | A row of summaries under a record view: over the page, or over the whole result. | — |
 | `SystemView` | interface | A baseline view shipped with the definition. | [Definitions and Field Kinds](./definitions#api-SystemView) |
+| `TEMPORAL_FIELD_KIND_IDS` | const | The kinds whose conditions write a time, and so may declare `temporal`. | — |
 | `Text` | type | A key standing where a label goes; a string, so it goes anywhere one does. | [Definitions and Field Kinds](./definitions#api-text) |
 | `TextResolver` | type | How a host says a key in the language in force; `undefined` for none. | — |
 | `ThemeRiverData` | interface | What a theme river draws: each stream's values over time. | — |

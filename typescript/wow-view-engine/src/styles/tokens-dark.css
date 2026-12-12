@@ -126,6 +126,7 @@
       --fve-dark-destructive-foreground,
       var(--fvp-dark-destructive-foreground, var(--background))
     );
+    --info: var(--fve-dark-info, var(--fvp-dark-info, oklch(0.79 0.14 240deg)));
     --success: var(
       --fve-dark-success,
       var(--fvp-dark-success, oklch(0.8 0.14 152deg))

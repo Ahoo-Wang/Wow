@@ -106,6 +106,9 @@ export const TOKEN_DOCS: Readonly<Record<TokenName, TokenDoc>> = {
   },
   'sidebar-border': { role: { en: "The column's edge", zh: '导航列的边' } },
   destructive: { role: { en: 'Danger and delete', zh: '危险与删除' } },
+  info: {
+    role: { en: 'Informational or active status', zh: '信息或进行中状态' },
+  },
   success: { role: { en: 'Positive outcome', zh: '成功' } },
   warning: {
     role: { en: 'Needs attention, not blocking', zh: '需要注意、不阻塞' },

@@ -91,8 +91,8 @@ describe('the public surface of each entry', () => {
     // (D486 ⑥, rule 3). Six values only the package and its stories read
     // left the root then: `CHART_TYPES`, `DEFAULT_MISSING_KEY`,
     // `fitChartSlots`, `isAnalysisRuntime`, `isDateTimeFilterValue`,
-    // `resolveDateTimeRange`.
-    expect(values).toHaveLength(54);
+    // `resolveDateTimeRange`, `TEMPORAL_FIELD_KIND_IDS`.
+    expect(values).toHaveLength(55);
   });
 
   /**

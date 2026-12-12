@@ -77,6 +77,8 @@ export interface WorkbenchShellProps {
   timeZone?: string;
   /** The clock "now" is read from — the engine's `environment`. */
   clock?: ViewSurfaceProps['clock'];
+  /** Synchronous remote options lookup passed down to `ViewSurface` cells. */
+  optionsFor?: ViewSurfaceProps['optionsFor'];
   /** The host's own global actions, at the end of the right-hand group. */
   actions?: ReactNode;
   /**
@@ -342,6 +344,7 @@ export function WorkbenchShell({
   locale,
   timeZone,
   clock,
+  optionsFor,
   defaultSidebarOpen,
   onSidebarOpenChange,
   expandable = true,
@@ -470,6 +473,7 @@ export function WorkbenchShell({
         clock={clock}
         // The engine's one cache of reference names, whichever view is open.
         labels={runtime?.labels}
+        optionsFor={optionsFor}
         // The container's height, always: the result takes what the parts
         // above it leave and the footer sits at the bottom, whatever the rows
         // (`styles.css`, "A workbench fills its container"). A container of

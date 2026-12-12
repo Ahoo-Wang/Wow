@@ -78,6 +78,7 @@ export const TOKENS = [
   { name: 'sidebar-border', ...SHADCN },
   // A category's tone paints its slice in these (`charts/palette.ts`).
   { name: 'destructive', ...OWN, chart: true },
+  { name: 'info', ...OWN, chart: true },
   { name: 'success', ...OWN, chart: true },
   { name: 'warning', ...OWN, chart: true },
   { name: 'border', ...SHADCN },

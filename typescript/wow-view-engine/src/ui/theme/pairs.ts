@@ -123,6 +123,7 @@ const EDGES: InkSpec[] = [
  */
 const BADGES: InkSpec[] = [
   'destructive',
+  'info',
   'success',
   'warning',
   'rise',
@@ -149,7 +150,7 @@ const TAB_WORDS: InkSpec[] = [
 const QUIET = texts('quiet-foreground');
 
 /** A status as the words of a callout. */
-const STATUS = texts('destructive', 'success', 'warning');
+const STATUS = texts('destructive', 'info', 'success', 'warning');
 
 /**
  * A chart's quiet text — its ticks, its axis titles, the names beside its

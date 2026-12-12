@@ -386,6 +386,7 @@ function DashboardWorkbenchBody({
       locale={locale}
       timeZone={engine.environment.timeZone}
       clock={engine.environment}
+      optionsFor={optionsFor}
       defaultSidebarOpen={defaultSidebarOpen}
       onSidebarOpenChange={onSidebarOpenChange}
       headerBelow={headerBelow}

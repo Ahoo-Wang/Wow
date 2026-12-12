@@ -398,6 +398,7 @@ function LaneTitle({ name, tone }: { name: string; tone: FieldTone | null }) {
 /** A stage's dot, in the colour its badge wears elsewhere (`ToneBadge`). */
 const DOT: Record<FieldTone, string> = {
   neutral: 'fve:text-muted-foreground',
+  info: 'fve:text-info',
   success: 'fve:text-success',
   warning: 'fve:text-warning',
   danger: 'fve:text-destructive',
