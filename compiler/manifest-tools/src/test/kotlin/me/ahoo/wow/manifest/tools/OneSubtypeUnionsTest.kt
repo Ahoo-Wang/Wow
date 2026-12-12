@@ -15,15 +15,10 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.CLASS_KEYWORD
-import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.ServiceInfo
-import me.ahoo.wow.manifest.copyWith
-import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
-import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
-import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
-import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
-import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Build
+import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Member
+import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.UNREADABLE
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -38,13 +33,10 @@ import java.io.File
 /**
  * A polymorphic type reads the same to the gate whether it has one subtype or several (#8960): the generator writes
  * one subtype as an `allOf` of it and several as their `anyOf`, and Wow's JSON writes a value of a subtype with the
- * same type id either way, so a second subtype added is not a change that leaves stored history unreadable; and a
- * field a subtype lost keeps one key in the baseline as the type grows. The types are in `OneSubtypeTypes.kt`.
+ * same type id either way, so a second subtype added is not a change that leaves stored history unreadable. The fields
+ * such a type lost are `OneSubtypeTombstonesTest`'s; the types are in `OneSubtypeTypes.kt`.
  */
 class OneSubtypeUnionsTest {
-    /** The stored body that holds `payment`: an event's, or a command's that the cart schedules. */
-    enum class Member { EVENT, COMMAND }
-
     /** One form of type id: the holder of a value of its type with one subtype, and with two. */
     class Form(val name: String, val one: Class<*>, val two: Class<*>, val value: Any, val added: Int = 0) {
         /**
@@ -102,8 +94,8 @@ class OneSubtypeUnionsTest {
     @MethodSource("refused")
     fun `the gate should still refuse what a one-subtype type stored and no longer reads`(
         @Suppress("UNUSED_PARAMETER") row: String,
-        from: Any,
-        to: Any,
+        from: Class<*>,
+        to: Class<*>,
         refusal: String,
         unsaid: List<String>,
         @TempDir directory: File,
@@ -115,109 +107,6 @@ class OneSubtypeUnionsTest {
         val message = assertThrows<IllegalStateException> { build.record() }.message
         message.assert().contains(UNREADABLE, refusal)
         unsaid.forEach { message.assert().doesNotContain(it) }
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("kept")
-    fun `a field a one-subtype type lost keeps its key once the type has a second subtype`(
-        member: Member,
-        holders: List<Class<*>>,
-        at: String,
-        @TempDir directory: File,
-    ) {
-        val build = Build(directory)
-        build.write(member.manifest(holders[0], "10.1.0"))
-        build.record()
-        build.write(member.manifest(holders[1], "11.0.0"))
-        build.record()
-        build.fields(member).assert().containsExactly(CARD_NUMBER)
-        build.write(member.manifest(holders[2], "12.0.0"))
-        assertThrows<IllegalStateException> { build.check() }.message.assert()
-            .contains(UNREADABLE, "${member.path}.schema.$at", "field '$CARD_NUMBER'")
-        build.report.readText().assert().doesNotContain("ADDITIVE ${member.path}.schema.$at")
-    }
-
-    @Test
-    fun `a field a one-subtype type lost is refused back at another shape while the type keeps one subtype`(
-        @TempDir directory: File,
-    ) {
-        val build = Build(directory)
-        build.write(Member.COMMAND.manifest(GrowFieldOneHolder::class.java, "10.1.0"))
-        build.record()
-        build.write(Member.COMMAND.manifest(GrowFieldLessHolder::class.java, "11.0.0"))
-        build.record()
-        build.write(Member.COMMAND.manifest(GrowFieldBackHolder::class.java, "12.0.0"))
-        assertThrows<IllegalStateException> { build.check() }.message.assert()
-            .contains(UNREADABLE, "${Member.COMMAND.path}.schema.payment.number", "field '$CARD_NUMBER'")
-        // A baseline that recorded the field at the type's own path, as one did before #8960, still holds it.
-        build.baseline.writeText(build.baseline.readText().replace(CARD_NUMBER.replace("\"", "\\\""), "payment.number"))
-        assertThrows<IllegalStateException> { build.check() }.message.assert()
-            .contains(UNREADABLE, "${Member.COMMAND.path}.schema.payment.number", "field 'payment.number'")
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("stays")
-    fun `a field a polymorphic type lost keeps its name taken where it was stored, whatever the type becomes`(
-        @Suppress("UNUSED_PARAMETER") row: String,
-        member: Member,
-        holders: List<Class<*>>,
-        rekey: Boolean,
-        at: String,
-        field: String,
-        @TempDir directory: File,
-    ) {
-        val build = Build(directory)
-        build.write(member.manifest(holders[0], "10.1.0"))
-        build.record()
-        build.write(member.manifest(holders[1], "11.0.0"))
-        build.record()
-        if (rekey) {
-            // Recorded at the type's own path, as a baseline did before #8960.
-            build.baseline.writeText(build.baseline.readText().replace(CARD_NUMBER.replace("\"", "\\\""), field))
-        }
-        build.fields(member).assert().containsExactly(field)
-        build.write(member.manifest(holders[2], "12.0.0"))
-        assertThrows<IllegalStateException> { build.check() }.message.assert()
-            .contains(UNREADABLE, "${member.path}.schema.$at", "field '$field'")
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("deeper")
-    fun `a field a polymorphic type lost keeps its name taken at every depth and form`(
-        @Suppress("UNUSED_PARAMETER") row: String,
-        member: Member,
-        holders: List<Class<*>>,
-        at: String,
-        fields: List<String>,
-        @TempDir directory: File,
-    ) {
-        val build = Build(directory)
-        build.write(member.manifest(holders[0], "10.1.0"))
-        build.record()
-        build.write(member.manifest(holders[1], "11.0.0"))
-        build.record()
-        build.fields(member).assert().containsExactlyInAnyOrderElementsOf(fields)
-        build.write(member.manifest(holders[2], "12.0.0"))
-        assertThrows<IllegalStateException> { build.check() }.message.assert()
-            .contains(UNREADABLE, "${member.path}.schema.$at", "field '${fields.first()}'")
-    }
-
-    @ParameterizedTest(name = "{0} {1}")
-    @MethodSource("otherSubtype")
-    fun `the same name in another subtype is another field`(
-        member: Member,
-        holders: List<Class<*>>,
-        @TempDir directory: File,
-    ) {
-        val build = Build(directory)
-        build.write(member.manifest(holders[0], "10.1.0"))
-        build.record()
-        build.write(member.manifest(holders[1], "11.0.0"))
-        build.record()
-        build.fields(member).assert().containsExactly(CARD_NUMBER)
-        build.write(member.manifest(holders[2], "12.0.0"))
-        build.record()
-        build.recordReport.readText().assert().doesNotContain("UNREADABLE")
     }
 
     @ParameterizedTest(name = "{0}")
@@ -268,35 +157,6 @@ class OneSubtypeUnionsTest {
     }
 
     @Test
-    fun `a one-subtype type that is no longer polymorphic keeps the fields it lost under its own path`(
-        @TempDir directory: File,
-    ) {
-        val build = Build(directory)
-        build.write(Member.COMMAND.manifest(GrowFieldOneHolder::class.java, "10.1.0"))
-        build.record()
-        build.write(Member.COMMAND.manifest(GrowPlainHolderOfHolder::class.java, "11.0.0"))
-        build.record()
-        build.fields(Member.COMMAND).assert().contains("payment.number")
-    }
-
-    @Test
-    fun `a lone subtype whose type id cannot be told is not read as a union`() {
-        val const = { value: Any -> mapOf("const" to value) }
-        val card = mapOf("type" to "object", "properties" to mapOf("kind" to const("card"), "number" to STRING))
-        TombstoneAlternatives.sole(mapOf("allOf" to listOf(card)), emptyMap()).map { it.key }.assert()
-            .containsExactly("anyOf[kind=\"card\"]")
-        val versioned = card + ("properties" to mapOf("kind" to const("card"), "version" to const(1)))
-        TombstoneAlternatives.sole(mapOf("allOf" to listOf(versioned)), emptyMap()).assert().isEmpty()
-        // A type id in a part of its own wins over a `const` of the class's; a part that refers to itself ends.
-        val loop = mapOf("\$ref" to "#/\$defs/shop.Loop")
-        val own = mapOf("properties" to mapOf("number" to STRING, "version" to const(1)))
-        val parted = mapOf("allOf" to listOf(loop, true, own, mapOf("properties" to mapOf("kind" to const("card")))))
-        val defs = mapOf("shop.Loop" to mapOf("allOf" to listOf(loop)))
-        TombstoneAlternatives.sole(mapOf("allOf" to listOf(parted)), defs).map { it.key }.assert()
-            .containsExactly("anyOf[kind=\"card\"]")
-    }
-
-    @Test
     fun `an allOf of one member beside a rule of its own is not read as a union`() {
         val card = mapOf("type" to "object", "properties" to mapOf("number" to STRING))
         val union = mapOf("anyOf" to listOf(card, mapOf("type" to "object")))
@@ -308,57 +168,9 @@ class OneSubtypeUnionsTest {
         asUnionAgainst(annotated, card).assert().isSameAs(annotated)
     }
 
-    /** The files of one build. */
-    private class Build(directory: File) {
-        val baseline = File(directory, "manifest/baseline.json")
-        val current = File(directory, "build/manifest.json")
-        val report = File(directory, "build/report/compatibility.txt")
-        val recordReport = File(directory, "build/report/baseline.txt")
-
-        fun write(manifest: Manifest) = ManifestJson.write(manifest, current)
-
-        fun record() = ManifestTools.recordBaseline(current, baseline, allowBreaking = true, recordReport, OWNER)
-
-        fun check() = ManifestTools.checkCompatibility(baseline, current, report, OWNER)
-
-        fun fields(member: Member): Set<String> = Baseline.read(baseline).let { baseline ->
-            when (member) {
-                Member.EVENT -> baseline.eventTombstones["shop.cart.ItemAdded"]?.fields
-                Member.COMMAND -> baseline.storedCommands["shop.cart.AddItem"]?.fields
-            }.orEmpty().keys
-        }
-    }
-
     companion object {
-        private const val OWNER = "project ':shop-server'"
         private const val HOLDER = "Holder"
-        private const val UNREADABLE = "leave the service's own stored history unreadable, which no version allows"
         private const val CARD_NUMBER = "payment.anyOf[kind=\"card\"].number"
-
-        private val Member.path
-            get() = "${CompatibilityFixtures.CART}." + if (this == Member.EVENT) "events[ItemAdded]" else "commands[AddItem]"
-
-        /** `payment` as the generator writes the holder's, the definitions it refers to beside it. */
-        private fun payment(holder: Class<*>): Pair<Any?, Map<String, Any?>> {
-            val loader = OneSubtypeUnionsTest::class.java.classLoader
-            val defs = SchemaIntrospector(loader).complete(stateFragment(holder)).defs
-            val state = defs.values.map { it as Map<*, *> }.single { it[CLASS_KEYWORD] == holder.name }
-            return (state["properties"] as Map<*, *>)["payment"] to defs.filterValues { it !== state }
-        }
-
-        /** A release whose stored body holds [holder]'s `payment`, at [version]. */
-        private fun Member.manifest(holder: Any, version: String): Manifest {
-            val (payment, defs) = payment(holder as Class<*>)
-            val body = schema("productId" to STRING, "payment" to payment, required = listOf("productId"))
-            val manifest = when (this) {
-                Member.EVENT -> BASELINE.def("shop.ItemAdded", body)
-                Member.COMMAND -> BASELINE.cart { it.copyWith(schedules = listOf("shop.cart.AddItem")) }
-                    .def("shop.AddItem", body + (CLASS_KEYWORD to "shop.AddItem"))
-            }
-            @Suppress("UNCHECKED_CAST")
-            return defs.entries.fold(manifest) { result, (key, schema) -> result.def(key, schema as Map<String, Any?>) }
-                .copyWith(service = ServiceInfo("shop-service", version))
-        }
 
         private val FORMS = listOf(
             Form(
@@ -431,117 +243,6 @@ class OneSubtypeUnionsTest {
 
         @JvmStatic
         fun grown(): List<Arguments> = FORMS.flatMap { form -> Member.entries.map { Arguments.of(form, it) } }
-
-        private val PLAIN_HOLDERS = listOf(
-            GrowFieldOneHolder::class.java,
-            GrowFieldLessHolder::class.java,
-            GrowFieldTwoHolder::class.java,
-        )
-        private val NULLABLE_HOLDERS = listOf(
-            GrowNullableFieldOneHolder::class.java,
-            GrowNullableFieldLessHolder::class.java,
-            GrowNullableFieldTwoHolder::class.java,
-        )
-
-        // The generator orders the subtypes by name, `bank` before `card`, after a nullable value's `null`.
-        @JvmStatic
-        fun kept(): List<Arguments> = Member.entries.flatMap { member ->
-            listOf(
-                Arguments.of(member, PLAIN_HOLDERS, "payment.anyOf[1].number"),
-                Arguments.of(member, NULLABLE_HOLDERS, "payment.anyOf[2].number"),
-            )
-        }
-
-        @JvmStatic
-        fun stays(): List<Arguments> = Member.entries.flatMap { member ->
-            listOf(
-                Arguments.of(
-                    "$member: a one-subtype type no longer polymorphic, the field back at another shape",
-                    member,
-                    listOf(
-                        GrowFieldOneHolder::class.java,
-                        GrowFieldLessHolder::class.java,
-                        GrowPlainBackHolder::class.java,
-                    ),
-                    false,
-                    "payment.number",
-                    CARD_NUMBER,
-                ),
-                Arguments.of(
-                    "$member: a key at the one-subtype type's own path, the type grown",
-                    member,
-                    PLAIN_HOLDERS,
-                    true,
-                    "payment.anyOf[1].number",
-                    "payment.number",
-                ),
-                Arguments.of(
-                    "$member: a lone subtype beside a one-value enum, keyed by its type id, the type grown",
-                    member,
-                    listOf(
-                        GrowSchemeOneHolder::class.java,
-                        GrowSchemeLessHolder::class.java,
-                        GrowSchemeTwoHolder::class.java,
-                    ),
-                    false,
-                    "payment.anyOf[1].number",
-                    CARD_NUMBER,
-                ),
-            )
-        }
-
-        private const val INNER_X = "payment.anyOf[kind=\"card\"].inner.anyOf[kind=\"i\"].x"
-        private const val INNERS_X = "payment.anyOf[kind=\"card\"].inners[].anyOf[kind=\"i\"].x"
-
-        @JvmStatic
-        fun deeper(): List<Arguments> = Member.entries.flatMap { member ->
-            listOf(
-                Arguments.of(
-                    "$member: a lone subtype beside a one-value enum, nullable, the field back at another shape",
-                    member,
-                    listOf(
-                        GrowSchemeOneHolder::class.java,
-                        GrowSchemeLessHolder::class.java,
-                        GrowNullableSchemeBackHolder::class.java,
-                    ),
-                    "payment.anyOf[1].number",
-                    listOf(CARD_NUMBER),
-                ),
-                Arguments.of(
-                    "$member: a one-subtype type in an alternative, no longer polymorphic, the field back",
-                    member,
-                    listOf(
-                        GrowOuterOneHolder::class.java,
-                        GrowOuterLessHolder::class.java,
-                        GrowOuterPlainHolder::class.java
-                    ),
-                    "payment.anyOf[1].inner.x",
-                    listOf(INNER_X, INNERS_X),
-                ),
-            )
-        }
-
-        @JvmStatic
-        fun otherSubtype(): List<Arguments> = Member.entries.flatMap { member ->
-            listOf(
-                Arguments.of(
-                    member,
-                    listOf(
-                        GrowFieldOneHolder::class.java,
-                        GrowFieldLessHolder::class.java,
-                        GrowFieldBankTwoHolder::class.java
-                    ),
-                ),
-                Arguments.of(
-                    member,
-                    listOf(
-                        GrowSchemeOneHolder::class.java,
-                        GrowSchemeLessHolder::class.java,
-                        GrowSchemeBankTwoHolder::class.java
-                    ),
-                ),
-            )
-        }
 
         @JvmStatic
         fun nullable(): List<Arguments> = listOf(

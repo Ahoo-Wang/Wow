@@ -42,10 +42,12 @@ import tools.jackson.module.kotlin.jacksonObjectMapper
  *
  * The value is written as JSON, so a type id is read back whole whatever it holds (`.`, `[`, `]`, `=` or `"`), and two
  * alternatives of one union, which hold their type id at the same place, never share a key. A `null` alternative (a
- * nullable value) holds no type id and no field. An alternative with no type id at that place is not entered, and
- * neither is a union whose place cannot be told: none, or several, held by every alternative that holds one with a value
- * of its own in each (each subtype holding a one-value enum of its own, which the generator writes as a `const` too).
- * What such an alternative lost is not kept.
+ * nullable value) holds no type id and no field, and a union of one alternative beside it names none: a polymorphic
+ * type that has one subtype, which the generator writes as an `allOf` of it, nullable or not, keeps its fields at their
+ * path in the body (#8960). An alternative with no type id at that place is not entered, and neither is a union whose
+ * place cannot be told: none, or several, held by every alternative that holds one with a value of its own in each
+ * (each subtype holding a one-value enum of its own, which the generator writes as a `const` too). What such an
+ * alternative lost is not kept.
  */
 internal object TombstoneAlternatives {
     private const val ARRAY = "array"
@@ -53,50 +55,99 @@ internal object TombstoneAlternatives {
     private val mapper = jacksonObjectMapper()
 
     /**
-     * An alternative entered: [key], the segment that names it in a removed field's path (`anyOf[kind="card"]`); [at],
-     * the one the comparison reports it at (`anyOf[0]`, none for a type's [sole] subtype); its [schema]; and
-     * [discriminator], the alternative with only its type id, against which its fields are recorded when it is removed
-     * whole.
+     * An alternative entered: [key], the segment that names it in a removed field's path (`anyOf[kind="card"]`, none
+     * for a union's one alternative beside `null`, [LONE]); [at], the one the comparison reports it at (`anyOf[0]`);
+     * its [schema]; [discriminator], the alternative with only its type id, against which its fields are recorded when
+     * it is removed whole; and [place], where its union holds its type id (none for a lone one, which is never removed
+     * alone: [paired] pairs it).
      */
-    class Alternative(val key: String, val at: String, val schema: Any?, val discriminator: Map<String, Any?>)
+    class Alternative(
+        val key: String,
+        val at: String,
+        val schema: Any?,
+        val discriminator: Map<String, Any?>,
+        val place: String? = null,
+    )
 
     /** Where an alternative holds its type id ([place]), the type id as its [key] reads it, and [discriminator]. */
     private class Tag(val place: String, val key: String, val discriminator: Map<String, Any?>)
 
+    /** The key of a union's one alternative beside `null`, which names none: the union's own. */
+    private const val LONE = ""
+
     /**
-     * The alternatives of [resolved] the walk enters, in order; empty for a schema that is not such a union. A
-     * polymorphic type that has one subtype ([sole]) is the union of that one, and so is an alternative that is one.
+     * The alternatives of [resolved] the walk enters, in order; empty for a schema that is not such a union. A union of
+     * one alternative beside `null` (a nullable polymorphic type that has one subtype) gives it alone, at the union's
+     * own key ([LONE]), so that its fields are kept at their path in the body as without `null` (#8960); given a
+     * [place], it is named by its type id there instead.
      */
-    fun of(resolved: Map<String, Any?>, defs: Map<String, Any?>): List<Alternative> {
-        val keyword = listOf(ANY_OF, ONE_OF).firstOrNull { it in resolved } ?: return sole(resolved, defs)
-        val alternatives = requireList(resolved, keyword).orEmpty().map { soleMember(resolve(it, defs)) ?: it }
+    fun of(resolved: Map<String, Any?>, defs: Map<String, Any?>, place: String? = null): List<Alternative> {
+        val keyword = listOf(ANY_OF, ONE_OF).firstOrNull { it in resolved } ?: return emptyList()
+        val alternatives = requireList(resolved, keyword).orEmpty()
+        val lone = alternatives.indices.filterNot { isNull(alternatives[it], defs) }.singleOrNull()
+        if (lone != null && place == null) {
+            return listOf(Alternative(LONE, "$keyword[$lone]", alternatives[lone], emptyMap()))
+        }
         val tags = alternatives.map { tagsOf(it, defs) }
+        val at = place ?: placeOf(tags) ?: return emptyList()
+        return alternatives.indices.mapNotNull { index ->
+            tags[index].firstOrNull { it.place == at }?.let {
+                Alternative("$keyword[${it.key}]", "$keyword[$index]", alternatives[index], it.discriminator, at)
+            }
+        }
+    }
+
+    /**
+     * The alternatives of [old] and of [new] the walk of removed fields pairs by key: [of] each, but where one side is a
+     * union of one alternative (a polymorphic type that has one subtype, read against a union as the comparison reads
+     * it: [asUnionAgainst]) and the other one of several, the one alternative is named by its type id at the place the
+     * several tell it at, so that a field removed in the release a type gains or loses subtypes is kept in the union's
+     * form (#8960).
+     */
+    fun paired(
+        old: Map<String, Any?>,
+        oldDefs: Map<String, Any?>,
+        new: Map<String, Any?>,
+        newDefs: Map<String, Any?>,
+    ): Pair<List<Alternative>, List<Alternative>> {
+        val before = of(old, oldDefs)
+        val after = of(new, newDefs)
+        return when {
+            isLone(before) && after.isNotEmpty() -> of(old, oldDefs, after.first().place) to after
+            isLone(after) && before.isNotEmpty() -> before to of(new, newDefs, before.first().place)
+            else -> before to after
+        }
+    }
+
+    /**
+     * What stands at [resolved]'s own key against [other], a schema that is no union, as the walk of removed fields
+     * reads a type that has one subtype, nullable or not (#8960): the one member of an `allOf` of one ([soleMember]),
+     * or the one alternative of a union of one beside `null`; null for any other, or against a union.
+     */
+    fun atOwnKey(resolved: Map<String, Any?>, defs: Map<String, Any?>, other: Map<String, Any?>): Any? {
+        if (listOf(ANY_OF, ONE_OF).any { it in other }) return null
+        return soleMember(resolved) ?: of(resolved, defs).singleOrNull()?.takeIf { it.key == LONE }?.schema
+    }
+
+    private fun isLone(alternatives: List<Alternative>): Boolean = alternatives.singleOrNull()?.key == LONE
+
+    private fun isNull(alternative: Any?, defs: Map<String, Any?>): Boolean =
+        SchemaShapes.types(resolve(alternative, defs)) == setOf(SchemaShapes.NULL)
+
+    /**
+     * The one place every alternative that holds a type id holds one at, with a value of its own in each; null when
+     * there is none, or several.
+     */
+    private fun placeOf(tags: List<List<Tag>>): String? {
         val tagged = tags.filter { it.isNotEmpty() }
-        val place = tagged.map { tag -> tag.map { it.place }.toSet() }
+        return tagged.map { tag -> tag.map { it.place }.toSet() }
             .reduceOrNull { left, right -> left.intersect(right) }
             .orEmpty()
             .filter { place ->
                 val keys = tagged.map { tag -> tag.first { it.place == place }.key }
                 keys.size == keys.toSet().size
             }
-            .singleOrNull() ?: return emptyList()
-        return alternatives.indices.mapNotNull { index ->
-            tags[index].firstOrNull { it.place == place }?.let {
-                Alternative("$keyword[${it.key}]", "$keyword[$index]", alternatives[index], it.discriminator)
-            }
-        }
-    }
-
-    /**
-     * A polymorphic type that has one subtype, which the generator writes as an `allOf` of that one ([soleMember]),
-     * read as the union of that one subtype, so that a field it lost keeps one key whether the type has one subtype or
-     * several (#8960): `anyOf` and its type id. Its fields are reported at the type's own path, where the comparison of
-     * two such types reports them. Empty for any other schema, or when the subtype holds no type id or several.
-     */
-    fun sole(resolved: Map<String, Any?>, defs: Map<String, Any?>): List<Alternative> {
-        val member = soleMember(resolved) ?: return emptyList()
-        val tag = tagsOf(member, defs).singleOrNull() ?: return emptyList()
-        return listOf(Alternative("$ANY_OF[${tag.key}]", "", member, tag.discriminator))
+            .singleOrNull()
     }
 
     /**
@@ -108,8 +159,8 @@ internal object TombstoneAlternatives {
         /**
          * Whether [other] may name the same stored field: the same [stored] path, and wherever both name an
          * alternative, the same one. A field of one alternative is never another's, at any depth; a key that names
-         * none where the other names one, because its type was not polymorphic then or is not now, or was recorded at
-         * a one-subtype type's own path, leaves the place open.
+         * none where the other names one, because its type was not polymorphic then or is not now, or had one subtype,
+         * leaves the place open.
          */
         fun agrees(other: Placed): Boolean = stored == other.stored &&
             alternatives.all { (at, id) -> other.alternatives[at]?.let { it == id } ?: true }
@@ -156,8 +207,7 @@ internal object TombstoneAlternatives {
     private fun tagsOf(alternative: Any?, defs: Map<String, Any?>): List<Tag> {
         val resolved = resolve(alternative, defs)
         val properties = objectProperties(resolved, defs)
-        val ids = typeIdParts(resolved, defs)
-        val byProperty = properties.filterKeys { ids.isEmpty() || it in ids }.mapNotNull { (name, property) ->
+        val byProperty = properties.mapNotNull { (name, property) ->
             constOf(property, defs)?.let { value ->
                 Tag(name, "$name=${json(value)}", mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to property)))
             }
@@ -174,25 +224,6 @@ internal object TombstoneAlternatives {
             Tag("", json(name), mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to emptyMap<String, Any?>())))
         }
         return byProperty + listOfNotNull(byPosition, wrapped)
-    }
-
-    /**
-     * The names of the properties [resolved] holds its type id in as the generator writes it with `include = PROPERTY`
-     * or `EXISTING_PROPERTY`: an `allOf` part of its own, at any depth, that holds that one property, with a `const`,
-     * beside the class's schema. A `const` the class's own schema holds, a one-value enum's, is not one. Empty when no part is
-     * such, as in a hand-written alternative, whose every `const` property is then a candidate.
-     */
-    private fun typeIdParts(
-        resolved: Map<String, Any?>,
-        defs: Map<String, Any?>,
-        seen: Set<String> = emptySet(),
-    ): Set<String> = requireList(resolved, ALL_OF).orEmpty().flatMapTo(mutableSetOf()) { part ->
-        val ref = (part as? Map<*, *>)?.get(REF) as? String
-        if (ref != null && ref in seen) return@flatMapTo emptySet()
-        val member = resolve(part, defs)
-        val own = SchemaShapes.properties(member).entries.singleOrNull()
-            ?.takeIf { (_, property) -> constOf(property, defs) != null }?.key
-        listOfNotNull(own) + typeIdParts(member, defs, seen + listOfNotNull(ref))
     }
 
     /**
