@@ -21,10 +21,12 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { drillConditions } from '../src/analysis/index.js';
 import { measure, UNMEASURED } from '../src/analysis/chartRows.js';
-import { pageSummaries } from '../src/record/summaries.js';
+import { compileSummaries } from '../src/record/compile.js';
+import { pageSummaries, projectSummaries } from '../src/record/summaries.js';
 import {
   builtinFieldKindRegistry,
   compileFilter,
+  type DataViewDefinition,
   DEFAULT_RUNTIME_LIMITS,
   type FilterNode,
   type RecordRow,
@@ -287,5 +289,77 @@ describe("a dataset's integers, a safe one a number and one past 2^53 its digits
         path: [],
       }),
     ).toEqual([]);
+  });
+});
+
+/**
+ * A `MIN`, `MAX` or `SUM` of an integer column is computed exactly by the
+ * server and read past 2^53 as its digits (#9021): a total summary shows
+ * them, as a page summary shows an id past 2^53, and a chart leaves such a
+ * metric unmeasured rather than draw another value, as it does a `LAST`.
+ */
+describe('a metric of an integer column past 2^53', () => {
+  const integers: DataViewDefinition = {
+    id: 'orders',
+    title: 'Orders',
+    kind: 'data',
+    source: 'orders',
+    fields: [
+      { name: 'id', label: 'Id', kind: 'number' },
+      { name: 'quantity', label: 'Quantity', kind: 'number' },
+    ],
+    record: { rowKey: 'id', paging: 'paged', layouts: ['table'] },
+  };
+  const summaries = recordConfig({
+    summaries: [
+      { field: 'id', function: AggregationFunction.MAX },
+      { field: 'id', function: AggregationFunction.MIN },
+      { field: 'quantity', function: AggregationFunction.SUM },
+    ],
+  });
+
+  it('shows its digits in a total summary, and a safe one as the number it is', async () => {
+    const { source } = datasetSource(
+      `{"rows":[{"id_max":${KEY},"id_min":12345,"quantity_sum":9007199254740995}]}`,
+    );
+    const query = compileSummaries(
+      integers,
+      summaries,
+      builtinFieldKindRegistry,
+      { now: new Date(0), timeZone: 'UTC' },
+    )!;
+    const answer = await recordSource(source).aggregate(query);
+    const row = projectSummaries(integers, summaries, {
+      scope: 'total',
+      result: answer.rows,
+    });
+    expect(row.cells.map(cell => cell.value)).toEqual([
+      KEY,
+      12345,
+      '9007199254740995',
+    ]);
+  });
+
+  it('charts a safe MAX, and leaves one past 2^53 unmeasured', async () => {
+    const { source } = datasetSource(
+      `{"rows":[{"q":1,"max":42},{"q":2,"max":${KEY}}]}`,
+    );
+    const result = await recordSource(source).aggregate({
+      groupBy: [
+        { type: AggregationGroupType.TERMS, field: 'quantity', alias: 'q' },
+      ],
+      metrics: [
+        {
+          type: 'numeric',
+          function: AggregationFunction.MAX,
+          expression: { type: 'field', field: 'id' },
+          alias: 'max',
+        },
+      ],
+    } as never);
+    const [small, large] = result.rows;
+    expect(measure(small!, 'max')).toBe(42);
+    expect(large!.max).toBe(KEY);
+    expect(measure(large!, 'max')).toBe(UNMEASURED);
   });
 });

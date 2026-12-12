@@ -313,8 +313,11 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    * the root's filter, of each element's and of each metric's is written as
    * the number it spells; a `terms` group's key, and the value of an `any`,
    * `first` or `last` metric, a value of its field, are read as their text,
-   * so two groups never read as one key. A computed value (a histogram's
-   * bucket, a count, a sum, a maximum, a percentile) is read as a `number`.
+   * so two groups never read as one key. A `min`, `max` or `sum` of such a
+   * field, exact wherever the store holds the field's decimals, is a
+   * `number` up to ±(2^53 − 1) and its digits past it. Any other computed
+   * value (a histogram's bucket, a count, an average, a percentile, a metric
+   * of an expression) is read as a `number`.
    *
    * @experimental
    */

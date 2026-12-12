@@ -246,8 +246,10 @@ describe("an aggregation's exact numbers", () => {
           aggregation.any('state.customerId', 'any'),
           aggregation.first('state.customerId', 'first'),
           aggregation.last('state.customerId', 'last'),
-          // Computed: a maximum is a number, as the page says.
+          // A plain field's maximum is its digits past 2^53 (#9021).
           aggregation.max(aggregation.field('state.customerId'), 'max'),
+          // Computed: an average is a number, as the page says.
+          aggregation.avg(aggregation.field('state.customerId'), 'avg'),
         ],
       }),
     );
@@ -255,7 +257,8 @@ describe("an aggregation's exact numbers", () => {
       any: KEY,
       first: KEY,
       last: KEY,
-      max: Number(KEY),
+      max: KEY,
+      avg: Number(KEY),
     });
     const [line] = await rows(
       aggregation.query({
@@ -297,10 +300,10 @@ describe("an aggregation's exact numbers", () => {
         'utf8',
       );
     expect(page('en')).toContain(
-      "an aggregation's computed metric values (a sum, a maximum); an aggregation's `terms` key over such a field, and the value of an `any`, `first` or `last` metric over one, are read as their text.",
+      "an aggregation's computed metric values (an average, a percentile, a metric of an expression); an aggregation's `terms` key over such a field, and the value of an `any`, `first` or `last` metric over one, are read as their text.",
     );
     expect(page('zh')).toContain(
-      '聚合查询中计算得出的指标值（求和、最大值）；聚合查询中以这类字段分组的 `terms` 键，以及对这类字段取 `any`、`first` 或 `last` 的指标值，按文本读取。',
+      '聚合查询中计算得出的指标值（平均值、百分位数、表达式上的指标）；聚合查询中以这类字段分组的 `terms` 键，以及对这类字段取 `any`、`first` 或 `last` 的指标值，按文本读取。',
     );
   });
 });
