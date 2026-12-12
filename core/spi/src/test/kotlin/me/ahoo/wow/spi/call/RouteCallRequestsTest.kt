@@ -66,6 +66,18 @@ class RouteCallRequestsTest {
         ids.assert().containsExactly(id(sent[0]), id(sent[1]), id(sent[2], index = 1))
     }
 
+    /** A request that names no aggregate (its body names it, or a creation) has only its class for a target. */
+    @Test
+    fun `requests of one class naming no aggregate are told apart by their order alone`() {
+        val requests = RouteCallRequests("shop.relay", mary, null, "r-1")
+        val first = CommandRequest.of(Reserve("mug"), type = type)
+        val second = CommandRequest.of(Reserve("cup"), type = type)
+        listOf(requests.next(first), requests.next(second)).assert()
+            .containsExactly(id(first), id(second, index = 1))
+        // The body is no part of it: the same command of another body at that place takes the same id.
+        id(first, index = 1).assert().isEqualTo(id(second, index = 1))
+    }
+
     @Test
     fun `another route, tenant, subject, target, request id, command target or index derives another id`() {
         val mug = reserve("mug")

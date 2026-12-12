@@ -32,6 +32,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.spi.call.RouteCallRequests
 import me.ahoo.wow.spi.call.requestIdOf
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** A route call's commands: in the call's target, and under the call's request ids (#8973). */
@@ -109,6 +110,17 @@ class RouteCallCommandsTest {
             sent.filter { it.second.aggregateId == aggregate }.map { it.third }.assert()
                 .containsExactly(id(reserve(aggregate)), id(reserve(aggregate)))
         }
+    }
+
+    @Test
+    fun `a stream the client refuses at once is refused when it is asked for, not when it is collected`() {
+        val refusing = object : CommandClient by Recording() {
+            override fun of(caller: Caller): CommandClient = this
+            override fun stream(request: CommandRequest<*>): Flow<CommandResult> = error("refused at once")
+        }
+        val commands = RouteCallCommands.of(refusing, mary, null, RouteCallRequests("shop.relay", mary, null, "r-1"))
+        assertThrows<IllegalStateException> { commands.stream(reserve("mug")) }.message.assert()
+            .isEqualTo("refused at once")
     }
 
     @Test

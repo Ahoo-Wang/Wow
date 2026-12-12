@@ -93,9 +93,10 @@ class RouteCallCommands private constructor(
         derived(request) { client.wait(inTarget(request)) }
 
     override fun stream(request: CommandRequest<*>): Flow<CommandResult> {
-        val derived = requestId(request) ?: return client.stream(inTarget(request))
-        // Each collection sends the request again, under the same id.
-        return flow { emitAll(client.stream(inTarget(request)).flowOn(RouteCallRequest(derived))) }
+        val sent = client.stream(inTarget(request))
+        val derived = requestId(request) ?: return sent
+        // Each collection sends the request again, under the same id, taken once by that collection.
+        return flow { emitAll(sent.flowOn(RouteCallRequest(derived))) }
     }
 
     /** [send] in a context giving [request] the call's next request id, when it takes one. */

@@ -32,8 +32,9 @@ import kotlin.coroutines.CoroutineContext
  * request id of a call whose answer was lost sends the same commands under the same request ids, and their aggregates
  * answer them as the repeats they are, with the first call's commits, rather than deciding them again: as a decide
  * function's calls ([DecidingCommand]). Commands to different targets are told apart whatever their order, so a
- * handler may send them concurrently; commands of one class to one aggregate are told apart by their order alone, so
- * the handler sends those in a fixed order.
+ * handler may send requests that name different aggregates concurrently. Commands of one class to one aggregate, and
+ * of one class naming no aggregate in their request (one whose body names it, or a creation), are told apart by their
+ * order alone, so the handler sends those in a fixed order.
  *
  * The ids are the call's, whichever caller a command is sent as, so another route, another caller, another target or
  * another request id derives others. A caller with no subject (the anonymous caller) has no ids derived: two such
