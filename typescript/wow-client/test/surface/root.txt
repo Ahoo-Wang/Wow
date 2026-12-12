@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client — 126 names, from src/index.ts.
+# @ahoo-wang/wow-client — 128 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AccessAttributeManifest
@@ -113,7 +113,9 @@ value formatScope
 value formatWaitPlan
 value formatWaitTimeout
 value getWowClientOptions
+value isCommandRejectedError
 value isProblem
+value isWowProblemError
 value newRequestId
 value parseHop
 value parseJson

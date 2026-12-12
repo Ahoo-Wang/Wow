@@ -1215,7 +1215,13 @@ export type Including<Q, INCLUDE extends string> = Q & {
 };
 
 // @public
+export function isCommandRejectedError(error: unknown): error is CommandRejectedError;
+
+// @public
 export function isProblem(value: unknown): value is Problem;
+
+// @public
+export function isWowProblemError(error: unknown): error is WowProblemError;
 
 // @public
 export interface JobManifest {

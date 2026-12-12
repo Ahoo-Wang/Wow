@@ -56,6 +56,7 @@ const update = process.argv.includes('-u');
 const ENTRIES = {
   'dist/index.d.ts': 'root',
   'dist/dsl.d.ts': 'dsl',
+  'dist/errors.d.ts': 'errors',
   'dist/testing.d.ts': 'testing',
   'dist/routes.d.ts': 'routes',
 };
@@ -64,6 +65,10 @@ const ENTRIES = {
 const PAGES = {
   root: { entry: '@ahoo-wang/wow-client', page: 'symbols.md' },
   dsl: { entry: '@ahoo-wang/wow-client/dsl', page: 'symbols-dsl.md' },
+  errors: {
+    entry: '@ahoo-wang/wow-client/errors',
+    page: 'symbols-errors.md',
+  },
   testing: {
     entry: '@ahoo-wang/wow-client/testing',
     page: 'symbols-testing.md',

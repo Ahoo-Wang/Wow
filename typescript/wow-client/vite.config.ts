@@ -21,6 +21,7 @@ export default defineConfig({
       entry: {
         index: 'src/index.ts',
         dsl: 'src/dsl.ts',
+        errors: 'src/errors.ts',
         testing: 'src/testing.ts',
         routes: 'src/routes.ts',
       },
