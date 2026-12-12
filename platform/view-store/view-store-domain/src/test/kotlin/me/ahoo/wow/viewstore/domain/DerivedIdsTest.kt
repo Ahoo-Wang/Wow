@@ -222,51 +222,6 @@ class DerivedIdsTest {
                     nobody(),
                 ),
                 wording("a wording under its derived id", ORDERS, set, committed = DatasetWordingSet::class),
-                preferences(
-                    "#8976 preferences in a space under the id of none",
-                    ALICES,
-                    caller = user(ALICE, space = SPACE_A),
-                    derived = ALICES_IN_A,
-                ),
-                preferences(
-                    "#8976 preferences in a space under their derived id",
-                    ALICES_IN_A,
-                    ViewPreferencesSet::class,
-                    user(ALICE, space = SPACE_A),
-                    derived = ALICES_IN_A,
-                ),
-                wording(
-                    "#8976 a wording in a space under the id of none",
-                    ORDERS,
-                    set,
-                    derived = ORDERS_IN_A,
-                    space = SPACE_A,
-                ),
-                wording(
-                    "#8976 a wording in a space under its derived id",
-                    ORDERS_IN_A,
-                    set,
-                    committed = DatasetWordingSet::class,
-                    derived = ORDERS_IN_A,
-                    space = SPACE_A,
-                ),
-                wording(
-                    "#8976 a clear in a space of the wording under the id of none",
-                    ORDERS,
-                    ClearDatasetWording("orders"),
-                    written,
-                    derived = ORDERS_IN_A,
-                    space = SPACE_A,
-                ),
-                wording(
-                    "#8976 a clear in a space of the wording under its derived id",
-                    ORDERS_IN_A,
-                    ClearDatasetWording("orders"),
-                    written,
-                    DatasetWordingCleared::class,
-                    ORDERS_IN_A,
-                    SPACE_A,
-                ),
                 wording(
                     "a clear of the wording under its derived id",
                     ORDERS,
@@ -274,7 +229,56 @@ class DerivedIdsTest {
                     written,
                     DatasetWordingCleared::class,
                 ),
-            )
+            ) + spaceRows(set, written)
         }
+
+        /** A caller in a space derives the ids of its space, and only those (#8976). */
+        private fun spaceRows(set: SetDatasetWording, written: List<Any>): List<Row<*>> = listOf(
+            preferences(
+                "#8976 preferences in a space under the id of none",
+                ALICES,
+                caller = user(ALICE, space = SPACE_A),
+                derived = ALICES_IN_A,
+            ),
+            preferences(
+                "#8976 preferences in a space under their derived id",
+                ALICES_IN_A,
+                ViewPreferencesSet::class,
+                user(ALICE, space = SPACE_A),
+                derived = ALICES_IN_A,
+            ),
+            wording(
+                "#8976 a wording in a space under the id of none",
+                ORDERS,
+                set,
+                derived = ORDERS_IN_A,
+                space = SPACE_A,
+            ),
+            wording(
+                "#8976 a wording in a space under its derived id",
+                ORDERS_IN_A,
+                set,
+                committed = DatasetWordingSet::class,
+                derived = ORDERS_IN_A,
+                space = SPACE_A,
+            ),
+            wording(
+                "#8976 a clear in a space of the wording under the id of none",
+                ORDERS,
+                ClearDatasetWording("orders"),
+                written,
+                derived = ORDERS_IN_A,
+                space = SPACE_A,
+            ),
+            wording(
+                "#8976 a clear in a space of the wording under its derived id",
+                ORDERS_IN_A,
+                ClearDatasetWording("orders"),
+                written,
+                DatasetWordingCleared::class,
+                ORDERS_IN_A,
+                SPACE_A,
+            ),
+        )
     }
 }
