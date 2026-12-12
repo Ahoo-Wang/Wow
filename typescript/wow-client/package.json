@@ -42,6 +42,11 @@
       "import": "./dist/dsl.es.js",
       "default": "./dist/dsl.es.js"
     },
+    "./errors": {
+      "types": "./dist/errors.d.ts",
+      "import": "./dist/errors.es.js",
+      "default": "./dist/errors.es.js"
+    },
     "./testing": {
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.es.js",

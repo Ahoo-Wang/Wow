@@ -44,6 +44,12 @@ const FORBIDDEN: [from: string, source: string][] = [
   ['src/testing/probe.ts', 'vitest'],
   ['src/testing/probe.ts', '@vitest/expect'],
   ['src/testing/probe.ts', 'reflect-metadata'],
+  ['src/errors.ts', './commands.js'],
+  ['src/errors.ts', './queries.js'],
+  ['src/errors.ts', './http.js'],
+  ['src/errors.ts', '@ahoo-wang/fetcher'],
+  ['src/errors.ts', '@ahoo-wang/fetcher-eventstream'],
+  ['src/errors.ts', 'reflect-metadata'],
 ];
 
 const ALLOWED: [from: string, code: string][] = [
@@ -63,6 +69,8 @@ const ALLOWED: [from: string, code: string][] = [
   ['src/dsl.ts', "export * from './dsl/filter/index.js';"],
   ['src/testing/probe.ts', "import { problemOf } from './wire.js';"],
   ['src/testing.ts', "export * from './testing/wire.js';"],
+  ['src/errors.ts', "export { WowProblemError } from './problem.js';"],
+  ['src/errors.ts', "export type { Violation } from './wire.js';"],
 ];
 
 describe('layer boundaries', () => {

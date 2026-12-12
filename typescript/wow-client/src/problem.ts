@@ -318,6 +318,26 @@ export class CommandRejectedError extends Error {
   }
 }
 
+/**
+ * Whether `error` is a {@link WowProblemError}.
+ *
+ * @param error - What a request or handler failed with
+ */
+export function isWowProblemError(error: unknown): error is WowProblemError {
+  return error instanceof WowProblemError;
+}
+
+/**
+ * Whether `error` is a {@link CommandRejectedError}.
+ *
+ * @param error - What a command or handler failed with
+ */
+export function isCommandRejectedError(
+  error: unknown,
+): error is CommandRejectedError {
+  return error instanceof CommandRejectedError;
+}
+
 /** The request ids the client sent, by the errors the requests failed with. */
 const SENT_REQUEST_IDS = new WeakMap<object, string>();
 
