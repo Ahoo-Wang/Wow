@@ -101,9 +101,10 @@ fun interface CommandRouter {
  *   ([ResultCodes.BUSY]) while it has not, as a full lane is. Either way it was not executed, so it is not reported
  *   unknown; and running it here instead, under the load that kept it from the owner, would put a second writer beside
  *   the owner.
- * - Past its wait's deadline a command whose routes were read again runs nowhere either: the read, or the wait for
- *   another command's read, is a suspension before the forward or the run without the lease, and once it ends past the
- *   wait's deadline the command is withdrawn ([ResultCodes.WAIT_TIMEOUT]), not executed, whatever the routes named.
+ * - Past its wait's deadline a command whose route named no owner runs nowhere either: its lookup of the routes (a
+ *   read, or the wait for another command's read) is a suspension before the forward or the run without the lease, and
+ *   once the lookup returns past the wait's deadline, whether it read or not, the command is withdrawn
+ *   ([ResultCodes.WAIT_TIMEOUT]), not executed, whatever the routes named.
  * - A forward that was sent waits for the reply until its deadline and the channel's [ClusterChannel.answerGrace]
  *   after it: the owner answers a command it withdraws at its wait's deadline just after that deadline, and that
  *   answer ([ResultCodes.WAIT_TIMEOUT], not executed) is the outcome. One that got no reply by then, or failed after it

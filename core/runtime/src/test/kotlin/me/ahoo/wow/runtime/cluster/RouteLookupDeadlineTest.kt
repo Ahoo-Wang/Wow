@@ -58,16 +58,19 @@ class RouteLookupDeadlineTest : ClusterTestCase() {
     }
 
     /**
-     * A lease store whose reads of the routes run [reading] and name no owner: every command of a node with no route
-     * reads them again.
+     * A lease store whose reads of the routes run [reading] and then name the [owners] it gives, none by default: every
+     * command of a node with no route reads them again.
      */
-    private class Routes(private val reading: suspend () -> Unit = {}) : LeaseStore by InMemoryLeaseStore() {
+    private class Routes(
+        private val owners: suspend (LeaseGroup) -> List<Lease> = { emptyList() },
+        private val reading: suspend () -> Unit = {},
+    ) : LeaseStore by InMemoryLeaseStore() {
         val reads = AtomicInteger()
 
         override suspend fun owners(group: LeaseGroup): List<Lease> {
             reads.incrementAndGet()
             reading()
-            return emptyList()
+            return owners.invoke(group)
         }
     }
 
@@ -80,8 +83,11 @@ class RouteLookupDeadlineTest : ClusterTestCase() {
             clock.millis() + within,
         )
 
-    /** The router of node-3, which holds nothing and whose routes name nobody, reading them from [routes]. */
-    private fun routerOf(one: TestNode, routes: LeaseStore): PartitionedRouter {
+    /**
+     * The router of node-3, which holds nothing and whose routes name nobody yet, reading them from [routes]; the
+     * members it knows are those [membership] read, none when not given.
+     */
+    private fun routerOf(one: TestNode, routes: LeaseStore, membership: ServiceMembership? = null): PartitionedRouter {
         val ownership = PartitionOwnership(
             one.ownership.group,
             "node-3",
@@ -89,6 +95,7 @@ class RouteLookupDeadlineTest : ClusterTestCase() {
             cluster.partitions,
             routes,
             cluster.options,
+            membership = membership,
         )
         return PartitionedRouter(listOf(ownership), cluster.channel, cluster.options, observer, clock)
     }
@@ -182,6 +189,30 @@ class RouteLookupDeadlineTest : ClusterTestCase() {
                 ObservedEvent.RouteLookedUp.Outcome.NONE,
             )
             refused.assert().containsExactly(ResultCodes.WAIT_TIMEOUT, ResultCodes.WAIT_TIMEOUT)
+        }
+
+    /**
+     * The routes, read past the wait's deadline, name an owner: the command is withdrawn by the lookup, never offered
+     * to the owner, and answered as one whose routes were being read when its wait ended.
+     */
+    @Test
+    fun `a route lookup that names an owner past the wait's deadline is withdrawn before the forward`(): Unit =
+        runBlocking {
+            val (one) = cluster.start("node-1")
+            cluster.awaitStable()
+            // node-3 knows node-1 as a member; the routes it reads name node-1 the owner of every partition.
+            val membership = ServiceMembership(SERVICE, "node-3", { "node-3.internal:7070" }, cluster.leases)
+            membership.refresh()
+            val routes = Routes(owners = { cluster.leases.owners(it) }, reading = { clock.advance(1.seconds) })
+            val router = routerOf(one, routes, membership)
+            val settlement = router.routed(one, one.command("acc-1"), waitOf(within = 100))
+
+            one.decided.assert().isEmpty()
+            withdrawn(settlement)
+            lookups.assert().containsExactly(ObservedEvent.RouteLookedUp.Outcome.OWNER)
+            refused.assert().containsExactly(ResultCodes.WAIT_TIMEOUT)
+            cluster.connects.assert().isEmpty()
+            cluster.forwards.assert().isEmpty()
         }
 
     /** Control: a detached command (no wait) is bound by no deadline: it runs here once the read is cut, as before. */
