@@ -44,7 +44,7 @@ spec:
         {{- end }}
       annotations:
         # A change of the shared settings rolls the nodes.
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/config: {{ include "wow-service.configData" . | sha256sum }}
         {{- with .Values.service.manifest }}
         {{- with .route }}
         # Where every node serves the service's Manifest, on either port.

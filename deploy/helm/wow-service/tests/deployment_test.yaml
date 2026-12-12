@@ -200,6 +200,44 @@ tests:
           path: spec.template.metadata.annotations["wow.ahoo.me/manifest"]
           value: /wow/manifest
 
+  - it: hashes only the ConfigMap data in checksum/config so chart version bumps do not roll pods (10.0.0-test.1)
+    template: templates/deployment.yaml
+    chart:
+      version: 10.0.0-test.1
+      appVersion: 10.0.0-test.1
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/config"]
+          value: dc6dd1c13282e6deb8edb8561c55eae7e9ae4c04aa9968c9570db727c6219c5d
+
+  - it: keeps checksum/config unchanged when only chart version and appVersion change (10.1.0-test.2)
+    template: templates/deployment.yaml
+    chart:
+      version: 10.1.0-test.2
+      appVersion: 10.1.0-test.2
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/config"]
+          value: dc6dd1c13282e6deb8edb8561c55eae7e9ae4c04aa9968c9570db727c6219c5d
+
+  - it: changes checksum/config when config changes
+    template: templates/deployment.yaml
+    set:
+      config.WOW_LOG_PARTITIONS: 32
+    asserts:
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/config"]
+          value: dc6dd1c13282e6deb8edb8561c55eae7e9ae4c04aa9968c9570db727c6219c5d
+
+  - it: changes checksum/config when settings change
+    template: templates/deployment.yaml
+    set:
+      settings.wow.log.partitions: 32
+    asserts:
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/config"]
+          value: dc6dd1c13282e6deb8edb8561c55eae7e9ae4c04aa9968c9570db727c6219c5d
+
   - it: leaves the replicas to the autoscaler
     template: templates/deployment.yaml
     set:

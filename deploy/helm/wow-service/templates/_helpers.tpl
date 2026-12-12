@@ -288,6 +288,51 @@ them; nothing on the pods' own nodes you do not trust as the gateway (NetworkPol
 and no one the cluster's RBAC lets port-forward to the pods or exec into them
 {{- end -}}
 
+{{/*
+The ConfigMap's data entries (configmap.yaml), rendered on their own so deployment.yaml's checksum/config hashes only
+the shared settings and never the ConfigMap's metadata labels (helm.sh/chart, app.kubernetes.io/version).
+*/}}
+{{- define "wow-service.configData" -}}
+{{- $name := include "wow-service.name" . -}}
+{{- with .Values.javaOpts }}
+JAVA_OPTS: {{ . | quote }}
+{{- end }}
+{{- if not (hasKey .Values.config "OTEL_SERVICE_NAME") }}
+OTEL_SERVICE_NAME: {{ $name | quote }}
+{{- end }}
+# The shutdown's bounds, which terminationGracePeriodSeconds counts (shutdown.*).
+WOW_WAIT_MAXTIMEOUT: {{ printf "%ds" (int .Values.shutdown.waitMaxTimeoutSeconds) | quote }}
+WOW_CLUSTER_DRAINTIMEOUT: {{ printf "%ds" (int .Values.shutdown.drainTimeoutSeconds) | quote }}
+WOW_SUBSCRIPTION_STOPTIMEOUT: {{ printf "%ds" (int .Values.shutdown.subscriptionStopTimeoutSeconds) | quote }}
+{{- if include "wow-service.chartStatesOnlyGateway" . }}
+# The statement CoSec asks of a service behind its gateway (wow.cosec.mode: gateway), which believes the CoSec-Identity
+# header it is sent: only the gateway can reach the public port, which the public NetworkPolicy makes true while
+# networkPolicy.public.from names the gateway's pods alone (networkPolicy.public.onlyGateway says so), the public
+# Service is ClusterIP, no monitor scrapes that port and the internal port has a number of its own
+# (wow-service.validate refuses the rest). It also rests on what the chart cannot see:
+{{- include "wow-service.onlyGatewayUnseen" . | nindent 0 | replace "\n" "\n# " }}.
+# A service that does not run CoSec in gateway mode reads nothing of it.
+COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+{{- else if not (include "wow-service.configSetsOnlyGateway" .) }}
+{{- if .Values.networkPolicy.enabled }}
+# No statement to CoSec that only the gateway can reach the public port: networkPolicy.public.onlyGateway is off (by
+# default), a fact about the network the chart cannot see. A service in wow.cosec.mode: gateway does not start without
+# it: set onlyGateway true once networkPolicy.public.from admits the gateway's pods alone, the cluster's network
+# plugin enforces NetworkPolicy and nothing reaches the pods around the pod network.
+{{- else }}
+# No statement to CoSec that only the gateway can reach the public port: the NetworkPolicies are off. A service in
+# wow.cosec.mode: gateway does not start without it: turn them on and set networkPolicy.public.onlyGateway true once
+# its conditions hold, or state it yourself in config where your network makes it true.
+{{- end }}
+{{- end }}
+{{- range $key, $value := .Values.config }}
+{{ $key }}: {{ include "wow-service.configValue" $value | quote }}
+{{- end }}
+{{- with include "wow-service.settings" . }}
+SPRING_APPLICATION_JSON: {{ . | quote }}
+{{- end }}
+{{- end -}}
+
 {{/* Refuses values that cannot work together; each template that renders them includes it, so one rendered alone (helm template -s) refuses them too. */}}
 {{- define "wow-service.validate" -}}
 {{- if and .Values.autoscaling.hpa.enabled .Values.autoscaling.keda.enabled -}}
