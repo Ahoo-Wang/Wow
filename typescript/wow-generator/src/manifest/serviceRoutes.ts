@@ -88,7 +88,7 @@ export function serviceRouteModel(
       ? {}
       : {
           responseType: answerType(
-            types.type(route.response, `${where} answer`),
+            types.type(route.response, `${where} answer`, 'read'),
             route.responseOptional === true,
           ),
         }),

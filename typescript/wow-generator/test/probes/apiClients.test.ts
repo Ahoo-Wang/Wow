@@ -213,6 +213,68 @@ describe('typed parameters and request bodies', () => {
     );
   });
 
+  it("requires a request body's required write-only properties, which its model, a response's too, leaves optional (#9007)", async () => {
+    const { read } = await generateCompiling(
+      document(
+        {
+          '/vaults': {
+            post: {
+              tags: ['Vaults'],
+              operationId: 'open',
+              requestBody: {
+                required: true,
+                content: {
+                  'application/json': {
+                    schema: { $ref: '#/components/schemas/Vault' },
+                  },
+                },
+              },
+              responses: {
+                '200': {
+                  description: 'Opened',
+                  content: {
+                    'application/json': {
+                      schema: { $ref: '#/components/schemas/Vault' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          Vault: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              secret: { type: 'string', writeOnly: true },
+              hint: { type: 'string', writeOnly: true },
+              id: { type: 'string', readOnly: true },
+            },
+            required: ['name', 'secret', 'id'],
+          },
+        },
+      ),
+      `import { VaultsApiClient, type Vault } from './out/index.js';
+       declare const client: VaultsApiClient;
+       void client.open({ name: 'n', secret: 's' });
+       void client.open({ name: 'n', secret: 's', hint: 'h' });
+       // @ts-expect-error the request requires its write-only property
+       void client.open({ name: 'n' });
+       // A response holds none of them.
+       const answered: Vault = { name: 'n', id: 'i' };
+       void answered;
+       void client.open({ name: 'n', secret: 's' }).then(vault => {
+         const secret: string | undefined = vault.secret;
+         return secret;
+       });`,
+    );
+    expect(read('vaultsApiClient.ts')).toContain(
+      "open(@body() body: RequiredBy<PartialBy<Vault, 'hint' | 'id'>, 'secret'>,",
+    );
+    expect(read('types.ts')).toContain('secret?: string;');
+  });
+
   it("compiles the issue's nested reproduction from a document's input components (#6642)", async () => {
     const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
     const productRef = (required: string[]) => ({

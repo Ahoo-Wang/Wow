@@ -179,8 +179,9 @@ function apiMethod(
 /**
  * The type of a body. A JSON body leaves optional the properties its schema
  * does not require and the read-only ones, as a command body does
- * (`PartialBy<Item, 'id'>`), unless its type is a union, an intersection or
- * `any`.
+ * (`PartialBy<Item, 'id'>`), and requires the write-only ones its schema
+ * requires, which its model declares optional (`RequiredBy<Item, 'secret'>`,
+ * #9007), unless its type is a union, an intersection or `any`.
  */
 function bodyType(body: BodyModel, types: ClientTypes): string {
   const { content } = body;
@@ -188,11 +189,18 @@ function bodyType(body: BodyModel, types: ClientTypes): string {
     case 'json': {
       const type = types.resolveType(content.schema);
       const optional = content.optionalFields;
-      if (optional.length === 0 || /[|&]/.test(type) || type === 'any') {
-        return type;
+      const required = content.requiredFields ?? [];
+      if (/[|&]/.test(type) || type === 'any') return type;
+      let body = type;
+      if (optional.length > 0) {
+        addImport(types.module, FETCHER_MODULE_SPECIFIER, ['PartialBy']);
+        body = `PartialBy<${body}, ${optional.map(quoteStringLiteral).join(' | ')}>`;
       }
-      addImport(types.module, FETCHER_MODULE_SPECIFIER, ['PartialBy']);
-      return `PartialBy<${type}, ${optional.map(quoteStringLiteral).join(' | ')}>`;
+      if (required.length > 0) {
+        addImport(types.module, FETCHER_MODULE_SPECIFIER, ['RequiredBy']);
+        body = `RequiredBy<${body}, ${required.map(quoteStringLiteral).join(' | ')}>`;
+      }
+      return body;
     }
     case 'formData':
       return 'FormData';

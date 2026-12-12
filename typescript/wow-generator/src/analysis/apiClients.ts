@@ -11,7 +11,14 @@
  * limitations under the License.
  */
 
-import type { Operation, RequestBody, Tag } from '@ahoo-wang/fetcher-openapi';
+import type {
+  Components,
+  Operation,
+  Reference,
+  RequestBody,
+  Schema,
+  Tag,
+} from '@ahoo-wang/fetcher-openapi';
 import type { GeneratorConfiguration } from '../api/configuration';
 import { GeneratorError } from '../api/errors';
 import type { ModelInfo } from '../naming/modelInfo';
@@ -36,7 +43,11 @@ import {
   isJsonContentType,
   isTextContentType,
 } from '../openapi/responses';
-import { isArray, resolveOptionalFields } from '../openapi/schemas';
+import {
+  isArray,
+  resolveOptionalFields,
+  resolveRequiredWriteOnlyFields,
+} from '../openapi/schemas';
 import { API_CLIENT_MEMBERS, resolveMethodName } from './clientNames';
 import type {
   ApiClientModel,
@@ -294,6 +305,7 @@ class ApiClientAnalysis {
             json.schema,
             this.document.components,
           ),
+          ...requiredFieldsOf(json.schema, this.document.components),
         },
       };
     }
@@ -419,4 +431,13 @@ function apiClientFileName(className: string): string {
 
 function clientKey(modelInfo: ModelInfo): string {
   return `${modelInfo.path}/${modelInfo.name}`.toLowerCase();
+}
+
+/** A body's required write-only properties, when it has any. */
+function requiredFieldsOf(
+  schema: Schema | Reference,
+  components?: Components,
+): { requiredFields?: readonly string[] } {
+  const requiredFields = resolveRequiredWriteOnlyFields(schema, components);
+  return requiredFields.length === 0 ? {} : { requiredFields };
 }

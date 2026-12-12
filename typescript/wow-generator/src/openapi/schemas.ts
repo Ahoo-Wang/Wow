@@ -176,19 +176,26 @@ export function isReadOnly(schema: Schema | Reference): boolean {
   return (schema as Schema).readOnly === true;
 }
 
+/** Whether a property is write-only: a request sends it, a response never holds it. */
+export function isWriteOnly(schema: Schema | Reference): boolean {
+  return (schema as Schema).writeOnly === true;
+}
+
 /**
  * Whether a model declares the property `name` of `schema` optional. A model
- * declares every property without `?`, required or not; the one exception is
+ * declares every property without `?`, required or not; the exceptions are
  * a read-only property the schema does not require, because the document says
- * a reader may not find it: the input of a type whose computed property a
- * request may leave out.
+ * a reader may not find it (the input of a type whose computed property a
+ * request may leave out), and a write-only property, required or not, which
+ * no response holds: OpenAPI 3.0 applies `required` to it in a request only,
+ * where a body takes it back ({@link resolveRequiredWriteOnlyFields}, #9007).
  */
 export function isOptionalProperty(schema: Schema, name: string): boolean {
   const property = schema.properties?.[name];
   return (
     property !== undefined &&
-    isReadOnly(property) &&
-    !(schema.required ?? []).includes(name)
+    (isWriteOnly(property) ||
+      (isReadOnly(property) && !(schema.required ?? []).includes(name)))
   );
 }
 
@@ -240,9 +247,51 @@ export function resolveOptionalFields(
   schema: Schema | Reference,
   components?: Components,
 ): string[] {
+  const fields = bodyFields(schema, components);
+  if (fields === undefined) return [];
+  const { declared, required, readOnly } = fields;
+  return declared.filter(name => !required.has(name) || readOnly.has(name));
+}
+
+/**
+ * Lists the write-only property names a command body requires: its model
+ * declares them optional, since no response holds them, and the body takes
+ * them back (`RequiredBy<Command, ...>`), as OpenAPI 3.0 applies `required`
+ * to a write-only property in a request (#9007). The walk is
+ * {@link resolveOptionalFields}'s; a read-only property is not one of them.
+ *
+ * @param schema - The command body schema, or a reference to it
+ * @param components - The components a reference resolves against
+ * @returns The declared write-only property names a `required` list names
+ */
+export function resolveRequiredWriteOnlyFields(
+  schema: Schema | Reference,
+  components?: Components,
+): string[] {
+  const fields = bodyFields(schema, components);
+  if (fields === undefined) return [];
+  const { declared, required, readOnly, writeOnly } = fields;
+  return declared.filter(
+    name => required.has(name) && writeOnly.has(name) && !readOnly.has(name),
+  );
+}
+
+/** What a command body declares, through `allOf` and references; undefined when it admits null. */
+function bodyFields(
+  schema: Schema | Reference,
+  components?: Components,
+):
+  | {
+      declared: string[];
+      required: Set<string>;
+      readOnly: Set<string>;
+      writeOnly: Set<string>;
+    }
+  | undefined {
   const declared: string[] = [];
   const required = new Set<string>();
   const readOnly = new Set<string>();
+  const writeOnly = new Set<string>();
   const visited = new Set<Schema | Reference>();
   // A schema that admits null generates `T | null`, whose `keyof` is `never`:
   // naming a field of it would make `PartialBy<Model, 'field'>` violate
@@ -273,11 +322,12 @@ export function resolveOptionalFields(
       if (isReadOnly(property)) {
         readOnly.add(name);
       }
+      if (isWriteOnly(property)) {
+        writeOnly.add(name);
+      }
     }
     current.allOf?.forEach(walk);
   };
   walk(schema);
-  return admitsNull
-    ? []
-    : declared.filter(name => !required.has(name) || readOnly.has(name));
+  return admitsNull ? undefined : { declared, required, readOnly, writeOnly };
 }

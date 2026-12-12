@@ -40,6 +40,8 @@ export interface TypeModel {
   readonly description?: string;
   /** Of an input type, the name of the type it is the input of. */
   readonly inputOf?: string;
+  /** Of a read type, the name of the type it is what a read answers of. */
+  readonly readOf?: string;
   /** An interface's properties, or undefined for a type alias. */
   readonly properties?: readonly PropertyModel[];
   /** A type alias's type; or, for an interface, its index signature's. */

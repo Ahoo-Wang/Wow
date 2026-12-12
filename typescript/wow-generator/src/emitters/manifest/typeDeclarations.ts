@@ -33,6 +33,9 @@ export function emitType(
     type.inputOf === undefined
       ? undefined
       : `What a caller sends for \`${type.inputOf}\`: its read-only properties, at any depth, which the service computes and never reads, may be left out or handed back.`,
+    type.readOf === undefined
+      ? undefined
+      : `What a read answers for \`${type.readOf}\`: its write-only properties, at any depth, which no read answers, left out.`,
     `- key: \`${type.key}\``,
   ]);
   if (type.properties === undefined) {

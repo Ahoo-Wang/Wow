@@ -278,4 +278,49 @@ describe('schema constraints in generated models', () => {
       ).diagnostics,
     ).toEqual([]);
   });
+
+  // A response's model leaves a write-only property out: required or not, a
+  // reader may not find it, and the one model is a request's too (#9007).
+  it.each(['named', 'nested', 'allOf'] as const)(
+    'admits a value without a write-only property, required or not (%s)',
+    placement => {
+      const objectSchema: Schema = {
+        type: 'object',
+        required: ['name', 'secret'],
+        properties: {
+          name: { type: 'string' },
+          secret: { type: 'string', writeOnly: true },
+          pin: { type: 'string', writeOnly: true },
+        },
+      };
+      const schema: Schema =
+        placement === 'nested'
+          ? {
+              type: 'object',
+              required: ['nested'],
+              properties: { nested: objectSchema },
+            }
+          : placement === 'allOf'
+            ? { allOf: [objectSchema] }
+            : objectSchema;
+      const value = (object: string) =>
+        placement === 'nested' ? `{ nested: ${object} }` : object;
+      const at = placement === 'nested' ? '.nested' : '';
+      expect(
+        generateModel(
+          schema,
+          `
+            const answered: Model = ${value("{ name: 'name' }")};
+            const sent: Model = ${value("{ name: 'name', secret: 's', pin: 'p' }")};
+            const secret: string | undefined = answered${at}.secret;
+            // @ts-expect-error a write-only property is still typed
+            const wrong: Model = ${value("{ name: 'name', secret: 1 }")};
+            // @ts-expect-error a property a read answers is still required
+            const missing: Model = ${value("{ secret: 's' }")};
+            void sent; void secret; void wrong; void missing;
+          `,
+        ).diagnostics,
+      ).toEqual([]);
+    },
+  );
 });

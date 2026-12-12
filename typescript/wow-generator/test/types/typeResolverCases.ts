@@ -392,6 +392,17 @@ export const CASES: readonly ResolverCase[] = [
     }),
   },
   {
+    name: 'object with write-only properties',
+    schema: object(
+      {
+        name: { type: 'string' },
+        secret: { type: 'string', writeOnly: true },
+        hint: { type: 'string', writeOnly: true },
+      },
+      { required: ['name', 'secret'] },
+    ),
+  },
+  {
     name: 'object without additional properties',
     schema: object({ a: { type: 'string' } }, { additionalProperties: false }),
   },
