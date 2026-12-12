@@ -300,12 +300,11 @@ export const havingDsl: HavingDsl = {
     return { type: HavingExpressionType.BETWEEN, metric, lower, upper };
   },
   isIn(metric, values) {
+    const [first, ...rest] = values;
+    if (first === undefined) {
+      throw new TypeError(`having in [${metric}] values must not be empty.`);
+    }
     requireInValues(metric, values);
-    // requireInValues refuses an empty list.
-    const [first, ...rest] = values as readonly [
-      number | string,
-      ...(number | string)[],
-    ];
     return { type: HavingExpressionType.IN, metric, values: [first, ...rest] };
   },
   isNull: metric => ({ type: HavingExpressionType.IS_NULL, metric }),

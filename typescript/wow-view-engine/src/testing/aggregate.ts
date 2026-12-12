@@ -498,6 +498,15 @@ function derive(expression: DerivedExpression, row: RecordData): number | null {
 }
 
 /**
+ * An operand as the service meets an exact metric with it: the number its
+ * text spells, but 0 for one a double cannot tell from 0 (`'1e-400'`), as
+ * the service compares it.
+ */
+function exactOperand(operand: number | string): number | `${number}` {
+  return Number(operand) === 0 ? 0 : (operand as number | `${number}`);
+}
+
+/**
  * Whether one grouped row survives the having. A metric with no number
  * passes no comparison, range or set — there is nothing to compare — and
  * only `IS_NULL` asks about that. A metric is compared as the service
@@ -520,11 +529,7 @@ function keeps(having: HavingExpression, row: RecordData): boolean {
   ) =>
     typeof value === 'number'
       ? compares(operator, value, Number(operand))
-      : compares(
-          operator,
-          compareNumbers(value, operand as number | `${number}`),
-          0,
-        );
+      : compares(operator, compareNumbers(value, exactOperand(operand)), 0);
   switch (having.type) {
     case HavingExpressionType.AND:
       return having.operands.every(operand => keeps(operand, row));

@@ -5,7 +5,9 @@
 ## 图表规格
 
 ```ts
-export type AnalysisHavingExpression = LiteralEnums<HavingExpression>;
+// Wow HavingExpression，但每个操作数（value、lower、upper、values）都是 number：
+// 客户端另收数字的精确文本（#9037），分析存在视图配置里，只存数字
+export type AnalysisHavingExpression = LiteralEnums<HavingExpression>; // 操作数限为 number
 export type AnalysisDerivedExpression = LiteralEnums<DerivedExpression>;
 
 // 图表按族保存：type 所属族的子对象必填，其余可选并在切换时保留，跨族切换不丢配置。

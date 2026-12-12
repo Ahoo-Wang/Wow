@@ -163,5 +163,11 @@ describe("a having operand given as a number's exact text", () => {
     expect(() => having.isIn('m', [])).toThrow(
       new TypeError('having in [m] values must not be empty.'),
     );
+    // A list whose first item is a hole is empty to the builder, as before.
+    const holed: number[] = [];
+    holed[1] = 1;
+    expect(() => having.isIn('m', holed)).toThrow(
+      new TypeError('having in [m] values must not be empty.'),
+    );
   });
 });

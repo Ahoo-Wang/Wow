@@ -86,6 +86,12 @@ describe("the memory source's having", () => {
     ]);
   });
 
+  it('meets a text metric with an operand a double cannot tell from 0 as 0, as the service does', async () => {
+    const zero: RecordData[] = [{ group: 'zero', id: '0' }];
+    expect(await kept(zero, max, having.eq('max', '1e-400'))).toEqual(['zero']);
+    expect(await kept(zero, max, having.lt('max', '1e-400'))).toEqual([]);
+  });
+
   it('compares a text metric with a number operand, as the service does, where it never matched before', async () => {
     expect(await kept(ids, max, having.gte('max', 5))).toEqual([
       'even',
