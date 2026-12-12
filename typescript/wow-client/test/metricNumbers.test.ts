@@ -272,9 +272,9 @@ describe("an aggregation's metric over a field read exactly (#9021)", () => {
         'utf8',
       );
     const en =
-      "A row's value of a field marked exact is text, while its `min`, `max` or `sum` is a `number` up to ±(2^53 − 1) and its digits past it; a decimal metric past 15 significant digits is still read through a double (see [#9023](https://github.com/Ahoo-Wang/Wow/issues/9023)).";
+      "A row's value of a field marked exact is text, while its `min`, `max` or `sum` is a `number` up to ±(2^53 − 1) and its digits past it; a `min`, `max` or `sum` of a dataset's decimal field is a `number`, read through a double past 15 significant digits (see [#9149](https://github.com/Ahoo-Wang/Wow/issues/9149)).";
     const zh =
-      '标记为精确的字段，其行中的值是文本，而它的 `min`、`max` 或 `sum` 在 ±(2^53 − 1) 以内是 `number`，超出时为其数字文本；超过 15 位有效数字的小数指标仍经由 double 读取（见 [#9023](https://github.com/Ahoo-Wang/Wow/issues/9023)）。';
+      '标记为精确的字段，其行中的值是文本，而它的 `min`、`max` 或 `sum` 在 ±(2^53 − 1) 以内是 `number`，超出时为其数字文本；数据集小数字段的 `min`、`max` 或 `sum` 是 `number`，超过 15 位有效数字时经由 double 读取（见 [#9149](https://github.com/Ahoo-Wang/Wow/issues/9149)）。';
     for (const path of ['reference/json-values.md', 'typescript/queries.md']) {
       expect(page(`en/${path}`)).toContain(en);
       expect(page(`zh/${path}`)).toContain(zh);

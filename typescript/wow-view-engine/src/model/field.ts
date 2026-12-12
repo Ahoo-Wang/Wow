@@ -430,7 +430,8 @@ export interface FieldDefinition {
    * For a `number` field, that the source reads its numbers exactly: as
    * their text where a double would round them, and a filter's operand of
    * that text back as the number it spells (wow-client's marks, an `int64`,
-   * `bigint` or `decimal` of a Manifest, a dataset's integer past 2^53).
+   * `bigint` or `decimal` of a Manifest, a dataset's integer past 2^53 or
+   * decimal past a double).
    * `'integer'` where its values are whole numbers, `'decimal'` otherwise
    * or where the source does not say. A condition on it then keeps a value
    * a double cannot hold as its digits, typed, pressed or saved (#9015).

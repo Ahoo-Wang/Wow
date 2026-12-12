@@ -14,8 +14,9 @@
 import {
   chosenBy,
   kind,
+  pastDouble,
+  pastNumbers,
   pastSafe,
-  pastSafeIntegers,
   type TextNumbers,
 } from './exactJson.js';
 
@@ -40,7 +41,8 @@ export function marksNumberAt(
 /**
  * The marks of a number at the dotted `path`, as {@link marksNumberAt}
  * finds it (internal): `true` where any marks read it as its text, else
- * {@link pastSafeIntegers}' where any read it so, else `undefined`. An
+ * the kinds of number any read past a double ({@link pastSafeIntegers},
+ * `pastDoubles`), else `undefined`. An
  * aggregation's key or stored value of the field is read with them.
  */
 export function numberMarkAt(
@@ -76,15 +78,18 @@ function numberMark(
     }
   }
   const mine = kind(marks, false);
-  return mine === true ? true : pastSafe(mine) ? pastSafeIntegers() : undefined;
+  return mine === true ? true : pastNumbers(pastSafe(mine), pastDouble(mine));
 }
 
-/** `true` when any of `marks` is, else a {@link pastSafeIntegers} one, else `undefined`. */
+/**
+ * `true` when any of `marks` is, else the kinds of number any of them reads
+ * past a double (`pastNumbers`), else `undefined`.
+ */
 function strongest(
   marks: readonly (TextNumbers | undefined)[],
 ): TextNumbers | undefined {
   if (marks.includes(true)) return true;
-  return marks.find(pastSafe);
+  return pastNumbers(marks.some(pastSafe), marks.some(pastDouble));
 }
 
 /**
