@@ -16,14 +16,22 @@ package me.ahoo.wow.compiler.model.subscription
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import me.ahoo.wow.api.subscribe.StateTypedEvent
+import me.ahoo.wow.compiler.model.symbol.GenericPayloads
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.concreteClasses
 import me.ahoo.wow.compiler.model.symbol.declaredName
+import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.sourceName
 
 /** An event class of an aggregate of the module: its [type], its [binary] name and its [state]. */
 internal data class ModuleEvent(val type: KSType, val binary: String, val state: String)
+
+/**
+ * The events of the module's aggregates a handler may take: those [bound], and the binary names of the classes with
+ * type parameters a sourcing function takes, [generic], refused there ([GenericPayloads]).
+ */
+internal data class ModuleEvents(val bound: List<ModuleEvent> = emptyList(), val generic: Set<String> = emptySet())
 
 /**
  * The event a handler of each event of a type takes: `StateTypedEvent<S, E>` ([TYPED]) or `E` itself
@@ -65,7 +73,7 @@ internal object TypedEventResolver {
         where: String,
         first: KSType,
         aggregates: List<String>,
-        events: List<ModuleEvent>,
+        events: ModuleEvents,
         problems: MutableList<String>,
     ): EventParameter? {
         val typed = first.declaration.qualifiedName?.asString() == STATE_TYPED_EVENT
@@ -74,6 +82,17 @@ internal object TypedEventResolver {
         val eventName = event?.declaration?.sourceName()
         if (event == null || eventName == null) {
             problems += "$where takes a StateTypedEvent of no event type: name the event, StateTypedEvent<S, E>"
+            return null
+        }
+        // The class an event is found by takes no type parameters: one of the module's is refused at its sourcing
+        // function, which fails the build; another context's here.
+        val generic = (event.declaration as? KSClassDeclaration)?.let(::concreteClasses).orEmpty()
+            .filter(GenericPayloads::isGeneric)
+        if (generic.isNotEmpty()) {
+            generic.filterNot { it.binaryName() in events.generic }.forEach { refused ->
+                val through = refused.takeIf { refused != event.declaration }
+                problems += GenericPayloads.eventProblem(where, event.render(), through)
+            }
             return null
         }
         if (declaredState != null && declaredState.arguments.isNotEmpty()) {
@@ -87,7 +106,7 @@ internal object TypedEventResolver {
         if (aggregates.isNotEmpty()) {
             return named(where, typed, event, eventName, state, problems)?.copy(nullableState = nullable)
         }
-        if (typed && events.none { event.isAssignableFrom(it.type) }) {
+        if (typed && events.bound.none { event.isAssignableFrom(it.type) }) {
             // Another context's events, of its api: the service's Manifest finds their aggregate from its contract.
             return named(where, typed, event, eventName, state, problems)?.let { parameter ->
                 val classes = (event.declaration as? KSClassDeclaration)?.let(::concreteClasses).orEmpty()
@@ -97,7 +116,7 @@ internal object TypedEventResolver {
                 )
             }
         }
-        return local(where, typed, event, eventName, state, events, problems)
+        return local(where, typed, event, eventName, state, events.bound, problems)
     }
 
     /** The event parameter of a handler of the module's own events that are an `E`. */

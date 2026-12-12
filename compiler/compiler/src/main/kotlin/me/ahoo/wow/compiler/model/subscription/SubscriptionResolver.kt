@@ -159,7 +159,7 @@ internal object SubscriptionResolver {
     fun resolve(
         processor: KSClassDeclaration,
         reactorTypes: Set<String>,
-        events: List<ModuleEvent> = emptyList(),
+        events: ModuleEvents = ModuleEvents(),
     ): SubscriptionBinding {
         val className = processor.simpleName.asString()
         val problems = AnnotationSet.problems(processor, "processor $className", processor = true).toMutableList()
@@ -512,7 +512,7 @@ internal object SubscriptionResolver {
         processor: String,
         kind: Kind?,
         reactorTypes: Set<String>,
-        events: List<ModuleEvent>,
+        events: ModuleEvents,
         problems: MutableList<String>,
     ): HandlerBinding? {
         val callee = function.simpleName.asString()
@@ -581,7 +581,7 @@ internal object SubscriptionResolver {
         functions: List<KSFunctionDeclaration>,
         allHandlerFunctions: List<KSFunctionDeclaration>,
         reactorTypes: Set<String>,
-        events: List<ModuleEvent>,
+        events: ModuleEvents,
         problems: MutableList<String>,
     ): List<HandlerBinding> {
         val allHandlerNames = allHandlerFunctions.mapTo(HashSet()) { it.handlerName("", mutableListOf()) }

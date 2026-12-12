@@ -35,6 +35,7 @@ import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet.NameSites
 import me.ahoo.wow.compiler.model.symbol.Descriptions
+import me.ahoo.wow.compiler.model.symbol.GenericPayloads
 import me.ahoo.wow.compiler.model.symbol.ModelNameCheck
 import me.ahoo.wow.compiler.model.symbol.ModelNames.AFTER_COMMAND
 import me.ahoo.wow.compiler.model.symbol.ModelNames.AFTER_COMMAND_ANNOTATION
@@ -88,10 +89,17 @@ internal class AggregateAnalyzer(
         val rootArguments = root.argumentsOf(AggregateRoot::class, problems)
         val state = RootStateResolver.stateOf(root, problems)
         val rootIsState = state == root
+        if (GenericPayloads.isGeneric(state)) {
+            problems += GenericPayloads.stateProblem(state.simpleName.asString())
+        }
+        if (!rootIsState && GenericPayloads.isGeneric(root)) {
+            problems += GenericPayloads.rootProblem(root.simpleName.asString())
+        }
         val stateArguments = StateConstructors.stateArguments(state, problems)
 
         val dependencies = linkedMapOf<String, Dependency>()
-        val (commands, sourcing, afters) = handlersOf(root, rootArguments, state, dependencies, problems, warnings)
+        val (commands, sourcing, afters, genericEvents) =
+            handlersOf(root, rootArguments, state, dependencies, problems, warnings)
         if (!rootIsState) {
             problems += RootStateResolver.misplacedProblems(root, state)
         }
@@ -120,6 +128,7 @@ internal class AggregateAnalyzer(
             dependencies = dependencies.values.toList(),
             commands = commands,
             sourcing = sourcing,
+            genericEvents = genericEvents,
             afters = afters,
             upgrades = upgradeBindings,
             problems = problems,
@@ -143,11 +152,15 @@ internal class AggregateAnalyzer(
         )
     }
 
-    /** The handlers of an aggregate, as [handlersOf] finds them. */
+    /**
+     * The handlers of an aggregate, as [handlersOf] finds them, and the [genericEvents] its sourcing functions take,
+     * refused ([SourcingResolver.genericEvents]).
+     */
     private data class Handlers(
         val commands: List<CommandBinding>,
         val sourcing: List<SourcingBinding>,
         val afters: List<AfterBinding>,
+        val genericEvents: List<String>,
     )
 
     /**
@@ -182,7 +195,10 @@ internal class AggregateAnalyzer(
         commands.groupBy { it.command }.filterValues { it.size > 1 }.keys.forEach {
             problems += "two command functions handle $it"
         }
-        val sourcing = SourcingResolver.sourcingOf(sourcingFunctions, state, problems)
+        val genericEvents = SourcingResolver.genericEvents(sourcingFunctions)
+        problems += genericEvents.values
+        val generic = genericEvents.keys.mapNotNull { it.sourceName() }.toSet()
+        val sourcing = SourcingResolver.sourcingOf(sourcingFunctions, state, generic, problems)
         val commandTypes = commandFunctions.mapNotNull { firstParameterClass(it, unwrapCommand = true) }
         // A command could name its aggregate where it is not @Unaddressed and its aggregate's id is not its owner's.
         if (idSource != AggregateIdSource.OWNER.name) {
@@ -200,12 +216,12 @@ internal class AggregateAnalyzer(
                 argument(name, parameter, dependencies, problems)
             }
         }
-        problems += SourcingResolver.producesProblems(commands, sourcing)
-        problems += SourcingResolver.yieldProblems(commands, afters, sourcing)
+        problems += SourcingResolver.producesProblems(commands, sourcing, generic)
+        problems += SourcingResolver.yieldProblems(commands, afters, sourcing, generic)
         problems += LifecycleCompositions.problems(commands, afters, ownership, idSource)
         val eventTypes = sourcingFunctions.mapNotNull { firstParameterClass(it, unwrapCommand = false) }
         problems += annotationProblems(root, state, kinds, commandTypes, eventTypes)
-        return Handlers(commands, sourcing, afters)
+        return Handlers(commands, sourcing, afters, genericEvents.keys.map { it.binaryName() })
     }
 
     /** The problems of the `@Alias` values of the aggregate's commands and events ([AliasCheck]). */

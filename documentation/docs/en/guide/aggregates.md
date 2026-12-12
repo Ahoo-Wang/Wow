@@ -41,6 +41,8 @@ data class SubmitOrder(
 
 `@Summary` gives the command a one-line summary: the `title` of its schema in the Manifest and the OpenAPI document. A command that takes no data is a `data object`, such as `ShipOrder`.
 
+A command class has no type parameters. Its body is read by its class alone, at the endpoint and on every hop, so `Wrap<String>` and `Wrap<Money>` would be one command whose body arrives untyped. The build refuses a command function that takes such a class, bare or as `Command<Wrap<String>>`, and a `@MountedCommand` class with type parameters, and asks for a command class per payload type. A generic base class or interface that the command classes extend with its type arguments bound, and a property of a generic type (`List<OrderItem>`), are fine.
+
 ### Check its shape
 
 A rule about the command alone, such as a positive quantity, a name that is not blank or an order that has items, is a Jakarta Bean Validation constraint on the command class, with Kotlin's `@field:` target:
@@ -412,6 +414,7 @@ fun onSourcing(event: OrderSubmitted) {
 - Give every property a value before the first event. The kernel serializes the state as it is, for snapshots and for the published stream.
 - A property in a `val` with no setter reads back into its field from a snapshot, or from a state a query returns: a collection or map the state fills as it goes (`val items = sortedSetOf<String>()`, a `MutableList` or a `MutableMap`) and a value set at construction alike. A computed property, a getter with no field behind it, is written and not read. So hold a collection the state fills in such a `val`, not behind a getter of its own over a private field (`val items: List<Item> get() = lines`): that one is not read back, and the kernel replays the aggregate's log instead of loading its snapshot.
 - A state and its events hold no type of Wow's query protocol (`me.ahoo.wow.api.query`: a filter, a sort, a projection, a field). Those are wire types that evolve with Wow, and the build refuses a state or an event that holds one, naming its path: hold a type of your own, such as a list of field names, and build the query from it when it runs. A command or a query holds them freely.
+- A state, its root and its events have no type parameters. The log, the snapshots and the Manifest name each one by its class alone, with one name and one schema, so a type argument is lost on the way back: a replayed `Envelope<Money>` would hold a map where the decision held a `Money`. The build refuses, once for each class, a sourcing function that takes such an event (directly, through a sealed type, or as `Envelope<*>`), a handler that takes one, and a state or a root with type parameters, and asks for a class per payload type. A generic base class that the state, the root or the events extend with its type arguments bound (wow-models' `Tree` and `TreeState`), a sealed parent with type parameters whose subclasses have none, and a property of a generic type are fine.
 - A command function never changes the state, it only reads it. The test DSL compares the state before and after each decision and fails the test if it changed.
 - A member marked `@Access` is one of the aggregate's access attributes, which its access policy compares with the caller's claims ([Declare access attributes](./ownership#declare-access-attributes)).
 

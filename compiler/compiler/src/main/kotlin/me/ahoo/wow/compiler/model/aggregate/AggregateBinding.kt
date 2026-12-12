@@ -34,6 +34,11 @@ internal data class AggregateBinding(
     val dependencies: List<Dependency>,
     val commands: List<CommandBinding>,
     val sourcing: List<SourcingBinding>,
+    /**
+     * The binary names of the event classes with type parameters its sourcing functions take, refused there and bound
+     * by none: a handler of one adds no second refusal.
+     */
+    val genericEvents: List<String> = emptyList(),
     val afters: List<AfterBinding>,
     /** The `@Upgrade` functions of its events, by event and revision. */
     val upgrades: List<UpgradeBinding> = emptyList(),

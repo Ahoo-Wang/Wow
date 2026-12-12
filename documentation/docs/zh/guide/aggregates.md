@@ -41,6 +41,8 @@ data class SubmitOrder(
 
 `@Summary` 为命令提供一行摘要：它是命令的 schema 在 Manifest 和 OpenAPI 文档中的 `title`。不带数据的命令是一个 `data object`，例如 `ShipOrder`。
 
+命令类没有类型参数。命令体只按它的类读取，在端点上和每一跳都是如此，所以 `Wrap<String>` 和 `Wrap<Money>` 会是同一条命令，命令体到达时类型参数已经丢失。构建会拒绝接收这种类的命令函数（直接接收或以 `Command<Wrap<String>>` 接收），以及带类型参数的 `@MountedCommand` 类，并要求每种载荷类型各用一个命令类。命令类继承一个绑定了类型参数的泛型基类或接口，或者持有泛型类型的属性（`List<OrderItem>`），都没有问题。
+
 ### 检查它的形状 {#check-its-shape}
 
 只关乎命令本身的规则，例如数量为正、名称不为空白、订单有条目，是命令类上的 Jakarta Bean Validation 约束，用 Kotlin 的 `@field:` 目标：
@@ -412,6 +414,7 @@ fun onSourcing(event: OrderSubmitted) {
 - 在第一个事件之前就给每个属性一个值。内核按状态的原样序列化它，用于快照和发布的事件流。
 - 没有 setter 的 `val` 属性，从快照或查询返回的状态读回时会写入它的字段：状态边执行边填充的集合或映射（`val items = sortedSetOf<String>()`、`MutableList` 或 `MutableMap`）和构造时设定的值都是如此。计算属性（背后没有字段的 getter）只写出，不读回。所以状态填充的集合要放在这样的 `val` 中，而不是放在私有字段上、由自己的 getter 暴露（`val items: List<Item> get() = lines`）：后者读不回，内核会回放聚合的日志，而不是加载它的快照。
 - 状态及其事件不持有 Wow 查询协议的类型（`me.ahoo.wow.api.query`：过滤条件、排序、投影、字段）。它们是随 Wow 演进的传输类型，构建会拒绝持有它们的状态或事件，并给出路径：改持应用自己的类型（例如字段名列表），在执行查询时再据此构建查询。命令或查询可以自由持有它们。
+- 状态、它的根和它的事件没有类型参数。事件日志、快照和 Manifest 只按类来命名它们，一个名字、一份 schema，所以类型参数在读回时丢失：回放出来的 `Envelope<Money>` 里会是一个 Map，而决策时它是 `Money`。构建会对每个类只报一次地拒绝：接收这种事件的演化函数（直接接收、经由 sealed 类型，或以 `Envelope<*>` 接收）、接收它的处理函数，以及带类型参数的状态或根，并要求每种载荷类型各用一个类。状态、根或事件继承一个绑定了类型参数的泛型基类（wow-models 的 `Tree` 和 `TreeState`），带类型参数、但子类都不带的 sealed 父类型，以及泛型类型的属性，都没有问题。
 - 命令函数从不修改状态，只读取它。测试 DSL 比较每次决定前后的状态，若有改变就让测试失败。
 - 标注 `@Access` 的成员是聚合的访问属性之一，聚合的访问策略用调用方的声明比较它（[声明访问属性](./ownership#declare-access-attributes)）。
 
