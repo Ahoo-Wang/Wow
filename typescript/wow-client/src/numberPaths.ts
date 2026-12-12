@@ -35,7 +35,8 @@ import {
  * under that key, and as the member of each item of an array, which a path
  * crosses without naming it. Either may hold, so both are read, but where
  * the marks mark a member `{}`, a property declared beside a map, which
- * makes them an object's. A lazy mark
+ * makes them an object's, and where the items name the member, which is
+ * then each item's, as on `main`. A lazy mark
  * is followed, the object side of a {@link textNumbersOr} is taken, and
  * every case of a {@link textNumbersBy}, an object's, is read: a path names
  * no case, so it is marked where any case marks it (#7615), as the server
@@ -169,9 +170,31 @@ function membersOf(
   const member = child(at, name);
   if (member === undefined) return [];
   // A member the marks name is an object's, as are marks that declare one.
-  return object ||
+  if (
+    object ||
     Object.prototype.hasOwnProperty.call(at, name) ||
     declares(at)
-    ? [member]
-    : [member, ...membersOf(member, name, seen)];
+  ) {
+    return [member];
+  }
+  // A member of each item where the items name it, as on `main`; else a
+  // map's value under that key too.
+  const items = membersOf(member, name, seen);
+  return names(member, name) ? items : [member, ...items];
+}
+
+/** Whether marks, or any case of them, name the member `name` (#9030). */
+function names(marks: TextNumbers, name: string): boolean {
+  const at = kind(marks, true);
+  if (at === undefined || at === true) return false;
+  const by = chosenBy(at);
+  return by === undefined
+    ? Object.prototype.hasOwnProperty.call(at, name)
+    : Object.values(by.cases).some(each => {
+        const case_ = kind(each, true);
+        return (
+          typeof case_ === 'object' &&
+          Object.prototype.hasOwnProperty.call(case_, name)
+        );
+      });
 }

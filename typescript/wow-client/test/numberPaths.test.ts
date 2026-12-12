@@ -80,6 +80,19 @@ describe('the marks of a path through a map key (#9030)', () => {
       true,
     ],
     ['a map of recursive trees', { t: TREE }, 't.children.x.amount', true],
+    // Marks keyed by a symbol mark something: no property `{}`.
+    [
+      'an array’s items beside a member read past 2^53',
+      { m: { n: pastSafeIntegers(), '*': { amount: true } } },
+      'm.amount',
+      true,
+    ],
+    [
+      'a map key of a map of objects that carry a map',
+      { m: { '*': { '*': true, sku: {}, product: {} } } },
+      'm.k.weight',
+      true,
+    ],
     // A sealed type's subtypes, one an object, one an array, in one mark:
     // the array's items beside the object's named members.
     [
@@ -134,6 +147,26 @@ describe('the marks of a path through a map key (#9030)', () => {
       'a member of a map’s objects beside a declared property',
       { x: { color: {}, '*': { amount: true } } },
       'x.amount',
+    ],
+    // A list of objects whose items name `product`: the path is each item's
+    // `product`, never a key of the list read as a map.
+    [
+      'a member of a list’s objects that carry a map',
+      { lines: { '*': { '*': true, sku: {}, product: {} } } },
+      'lines.product.name',
+    ],
+    // A list of sealed items, one of which names `product`.
+    [
+      'a member of a list’s sealed items that carry a map',
+      {
+        lines: {
+          '*': textNumbersBy('kind', {
+            a: { '*': true, product: {} },
+            b: { qty: true },
+          }),
+        },
+      },
+      'lines.product.name',
     ],
     // A discriminant is a string wherever a case applies.
     [
@@ -226,6 +259,18 @@ const objects = (members: Members | undefined) =>
         Reflect.ownKeys(member).length === 0,
     ));
 
+/** Whether the items of marks (`'*'`), or any case of them, name `name`. */
+function itemsName(members: Members | undefined, name: string): boolean {
+  const items = own(members, '*') ? compound(members!['*']) : undefined;
+  if (items === undefined) return false;
+  const by = keyOf(items, 'wow.textNumbersBy');
+  return by === undefined
+    ? own(items, name)
+    : Object.values(
+        (items as unknown as Record<symbol, { cases: Members }>)[by]!.cases,
+      ).some(each => own(compound(each), name));
+}
+
 /**
  * Every JSON document of one value, `N` for its number, that holds a value
  * at `path`, shaped as `marks` allow: an object at each member, the case a
@@ -255,6 +300,16 @@ function documents(
   const [name, ...rest] = path as [string, ...string[]];
   const object = (each: TextNumbers | undefined, beside: string) => {
     const at = compound(each);
+    // Where the marks may be an array's and its items name the member, the
+    // path names each item's member, never a key of a map (as on `main`).
+    if (
+      !own(at, name) &&
+      !objects(at) &&
+      beside === '' &&
+      itemsName(at, name)
+    ) {
+      return [];
+    }
     const next = own(at, name)
       ? at![name]
       : own(at, '*')
@@ -360,6 +415,10 @@ describe('the lookup and the parser agree (#9030)', () => {
     [
       'a map of objects beside a declared property',
       { x: { color: {}, '*': { amount: true } } },
+    ],
+    [
+      'a list of objects that carry a map beside a nested object',
+      { lines: { '*': { '*': true, sku: {}, product: {} } } },
     ],
     [
       'a list and a map of objects with a property beside a map',

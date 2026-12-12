@@ -143,7 +143,9 @@ describe("a property beside a map's exact values (#9030)", () => {
         context: 'shop',
         name: 'tagged',
         textNumbers: {
-          state: { lines: { '*': { color: {}, count: {}, '*': true } } },
+          state: {
+            lines: { '*': { color: {}, count: {}, product: {}, '*': true } },
+          },
         },
       },
       { fetcher: testFetcher() },
@@ -152,9 +154,12 @@ describe("a property beside a map's exact values (#9030)", () => {
         filter.eq('state.lines.color', '123'),
         filter.eq('state.lines.count', '5'),
         filter.eq('state.lines.weight', KEY),
+        // A member of a declared object beside the map, not a key of it.
+        filter.eq('state.lines.product.name', '123'),
       ]),
     });
     const body = requests[0]!.text!;
+    expect(body).toContain('"field":"state.lines.product.name","value":"123"');
     expect(body).toContain('"field":"state.lines.color","value":"123"');
     expect(body).toContain('"field":"state.lines.count","value":"5"');
     expect(body).toContain(`"field":"state.lines.weight","value":${KEY}`);
