@@ -438,7 +438,7 @@ function SourceField({
   const messages = useViewMessages();
   // A reference id typed into the list is named as the engine knows it,
   // its id until then.
-  const { labels } = useSurfaceDisplay();
+  const { labels, locale } = useSurfaceDisplay();
   const remote = field.kind === 'reference' ? field.remote : undefined;
   const labelOf = (value: string | number): string =>
     remote !== undefined && labels ? labels.text(remote, value) : String(value);
@@ -482,7 +482,7 @@ function SourceField({
               parse={text => {
                 const trimmed = text.trim();
                 if (!trimmed) return null;
-                return numeric ? parseNumber(trimmed, true) : trimmed;
+                return numeric ? parseNumber(trimmed, true, locale) : trimmed;
               }}
               unparsable={messages.label('label.filter.not-a-number')}
               inputMode={numeric ? 'decimal' : 'text'}

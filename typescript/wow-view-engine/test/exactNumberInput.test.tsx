@@ -253,6 +253,80 @@ describe('an integer field read exactly', () => {
     expect(changes).toEqual(['-12345678901234567890']);
   });
 
+  it('reads a decimal mark of another script one key at a time, as the number field does', async () => {
+    const user = userEvent.setup();
+    const japanese = editor(
+      { input: 'number', exactNumbers: 'integer' },
+      null,
+      'ja',
+    );
+    await user.type(screen.getByLabelText('amount'), '１．５');
+    expect(last(japanese)).toBe(1.5);
+    cleanup();
+    const arabic = editor(
+      { input: 'number', exactNumbers: 'integer' },
+      null,
+      'ar',
+    );
+    await user.type(screen.getByLabelText('amount'), '١٢٫٥');
+    expect(last(arabic)).toBe(12.5);
+    cleanup();
+    const decimal = editor(
+      { input: 'number', exactNumbers: 'decimal' },
+      '12345678901234567890',
+    );
+    await user.click(screen.getByLabelText('amount'));
+    await user.keyboard('{End}．５');
+    expect(last(decimal)).toBe('12345678901234567890.5');
+  });
+
+  it('reads every dash as a minus, Han numerals as digits, and the last point as the decimal', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number', exactNumbers: 'integer' });
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    for (const [pasted, read] of [
+      ['\u20135', -5],
+      ['\uFE635', -5],
+      ['一二三', 123],
+      ['1.234.567', 1234.567],
+      ['\uFF0B5', 5],
+    ] as const) {
+      await user.clear(box);
+      await user.paste(pasted);
+      expect(last(changes)).toBe(read);
+    }
+  });
+
+  it('keeps the value in force for a plus sign alone', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number', exactNumbers: 'integer' }, 42);
+    await user.tripleClick(screen.getByLabelText('amount'));
+    await user.keyboard('+');
+    expect(changes).toEqual([]);
+  });
+
+  it('reads what an input method composes once it is composed', () => {
+    const changes = editor({ input: 'number', exactNumbers: 'integer' });
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!;
+    fireEvent.compositionStart(box);
+    setValue.call(box, '１２ｘ');
+    box.dispatchEvent(
+      new InputEvent('input', { bubbles: true, isComposing: true }),
+    );
+    expect(changes).toEqual([]);
+    expect(box.value).toBe('１２ｘ');
+    setValue.call(box, '１２３');
+    box.dispatchEvent(
+      new InputEvent('input', { bubbles: true, isComposing: true }),
+    );
+    fireEvent.compositionEnd(box);
+    expect(last(changes)).toBe(123);
+  });
+
   it('shows a number past what String writes plainly as its digits', () => {
     editor({ input: 'number', exactNumbers: 'integer' }, 1e21);
     expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
@@ -478,6 +552,19 @@ describe('a list of numbers', () => {
       '42{Enter}',
     );
     expect(changes).toEqual([]);
+  });
+
+  it('keeps the digits of a long number written with a leading zero or a point', async () => {
+    const user = userEvent.setup();
+    const changes = editor(
+      { input: 'number', multiple: true, exactNumbers: 'integer' },
+      [],
+    );
+    await user.type(
+      screen.getByRole('combobox', { name: 'New amount' }),
+      `0${PAST_SAFE}{Enter}`,
+    );
+    expect(last(changes)).toEqual([PAST_SAFE]);
   });
 
   it('reads it as the number it rounds to on any other', async () => {

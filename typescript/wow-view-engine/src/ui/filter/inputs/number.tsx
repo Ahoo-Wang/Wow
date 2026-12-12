@@ -325,28 +325,58 @@ function separatorsOf(locale: string | undefined): Separators {
 
 /**
  * Typed or pasted text as a number's text, read in the surface's language
- * as the number field reads it: full-width digits as digits (an IME's), a
- * minus sign as a hyphen, no plus sign, white space and the language's
- * group mark left out, and its decimal mark as the point a number's exact
- * text is written with — `1,234.5` in English and `1.234,5` in German are
- * both `1234.5`. `undefined` for text that cannot become a number. It is
- * only read: the box shows what was typed.
+ * the way Base UI's number field reads it (`number-field/utils/parse`), so
+ * the two boxes take the same text alike:
+ * - bidi and other format marks left out (the mark Intl writes before a
+ *   negative in Hebrew, Arabic or Persian);
+ * - every minus sign and dash a minus, every plus sign a plus, a sign at
+ *   either end;
+ * - the language's group mark left out — any space where it is a space,
+ *   either apostrophe where it is one — and white space with it;
+ * - its decimal mark, the full-width point and the Arabic decimal
+ *   separator the point; the full-width comma and the Arabic thousands
+ *   separator left out;
+ * - full-width, Arabic-Indic, Persian, Devanagari, Bengali and Thai digits
+ *   and Han numerals as digits;
+ * - only the last point a decimal point.
+ *
+ * `1,234.5` in English and `1.234,5` in German are both `1234.5`; `１．５`
+ * is `1.5` anywhere. A percent sign, a unit or an exponent is not taken:
+ * a filter value is a number. `undefined` for text that cannot become a
+ * number. It is only read: the box shows what was typed.
  */
 function readTyped(
   raw: string,
   { group, decimal }: Separators,
 ): string | undefined {
-  // A bidi mark Intl writes before a negative in Hebrew, Arabic or Persian
-  // (U+200E, U+061C, U+200F) is formatting, not a character of the number.
-  const bare = latinDigits(raw.replace(/\p{Cf}/gu, '').trim())
-    .replace(/^([^-\u2212\uFF0D]+)[-\u2212\uFF0D]$/, '-$1')
-    .replace(/^[\u2212\uFF0D]/, '-')
-    .replace(/^\+/, '')
-    .replace(/\s/g, '');
-  // An apostrophe groups wherever a curly one does (Swiss German).
-  const groups = group === '\u2019' ? [group, "'"] : [group];
-  const text = groups.reduce((left, mark) => left.split(mark).join(''), bare);
-  const point = decimal === '.' ? text : text.split(decimal).join('.');
+  let negative = false;
+  const sign = (_: string, mark: string) => {
+    if (mark === '-') negative = true;
+    return '';
+  };
+  const signed = raw
+    .replace(/\p{Cf}/gu, '')
+    .trim()
+    .replace(/[-\u2212\uFF0D\u2012\u2013\u2014\uFE63]/gu, '-')
+    .replace(/[+\uFF0B\uFE62]/gu, '+')
+    .replace(/([+-])\s*$/, sign)
+    .replace(/^\s*([+-])/, sign);
+  const groups = /\p{Zs}/u.test(group)
+    ? /\p{Zs}/gu
+    : group === "'" || group === '\u2019'
+      ? /['\u2019]/g
+      : new RegExp(group.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
+  let text = latinDigits(signed)
+    .replace(groups, '')
+    .replace(/\s/g, '')
+    .split(decimal)
+    .join('.')
+    .replace(/[\uFF0E\u066B]/g, '.')
+    .replace(/[\uFF0C\u066C]/g, '');
+  const last = text.lastIndexOf('.');
+  if (last !== -1)
+    text = `${text.slice(0, last).replace(/\./g, '')}.${text.slice(last + 1)}`;
+  const point = `${negative ? '-' : ''}${text}`;
   return TYPING.test(point) ? point : undefined;
 }
 
@@ -357,13 +387,22 @@ function readTyped(
  */
 const DIGIT_ZEROS = [0xff10, 0x0660, 0x06f0, 0x0966, 0x09e6, 0x0e50];
 
-/** `text` with the digits of `DIGIT_ZEROS` written as ASCII digits. */
+/** Han numerals in digit order, both zeros first, as Base UI reads them. */
+const HAN_NUMERALS = '零〇一二三四五六七八九';
+
+/** `text` with the digits of `DIGIT_ZEROS` and Han numerals written as ASCII digits. */
 function latinDigits(text: string): string {
-  return text.replace(/\p{Nd}/gu, digit => {
-    const code = digit.codePointAt(0)!;
-    const zero = DIGIT_ZEROS.find(first => code >= first && code < first + 10);
-    return zero === undefined ? digit : String(code - zero);
-  });
+  return text
+    .replace(/\p{Nd}/gu, digit => {
+      const code = digit.codePointAt(0)!;
+      const zero = DIGIT_ZEROS.find(
+        first => code >= first && code < first + 10,
+      );
+      return zero === undefined ? digit : String(code - zero);
+    })
+    .replace(/[零〇一二三四五六七八九]/g, numeral =>
+      String(Math.max(HAN_NUMERALS.indexOf(numeral) - 1, 0)),
+    );
 }
 
 /**
@@ -412,6 +451,27 @@ function DigitsInput({
     draft !== null && Object.is(draft.over, value)
       ? draft.text
       : digitsOf(value, separators.decimal);
+  // What is typed, read: refused whole when it cannot become a number (the
+  // box keeps what it held), else the number it is or would be finished as.
+  const take = (raw: string) => {
+    const read = readTyped(raw, separators);
+    if (read === undefined) return;
+    // A sign alone reads as nothing, but nothing was not typed.
+    if (read === '' && raw.trim() !== '') {
+      setDraft({ text: raw, over: value });
+      return;
+    }
+    // Half a number — a sign, a point at either end — stays typed, and is
+    // the number it would be finished as: `12.` is 12, `.5` is 0.5; a sign
+    // or a point alone keeps the value in force.
+    const next = numberOfDigits(finished(read));
+    if (next === undefined) {
+      setDraft({ text: raw, over: value });
+      return;
+    }
+    setDraft({ text: raw, over: next });
+    if (!Object.is(next, value)) onNumber(next);
+  };
   useEffect(() => {
     const input = box.current;
     if (!takeFocus || !input) return;
@@ -429,6 +489,8 @@ function DigitsInput({
       // number is typed on the text keyboard, as the number field does.
       inputMode={onIOS ? 'text' : 'decimal'}
       autoComplete="off"
+      autoCorrect="off"
+      spellCheck={false}
       aria-roledescription={messages.label('label.filter.number-field')}
       aria-label={label}
       aria-invalid={invalid}
@@ -444,20 +506,16 @@ function DigitsInput({
         setDraft(null);
         onBlur?.();
       }}
+      onCompositionEnd={event => take(event.currentTarget.value)}
       onChange={event => {
         const raw = event.currentTarget.value;
-        const read = readTyped(raw, separators);
-        if (read === undefined) return;
-        // Half a number — a sign, a point at either end — stays typed, and
-        // is the number it would be finished as: `12.` is 12, `.5` is 0.5;
-        // a sign or a point alone keeps the value in force.
-        const next = numberOfDigits(finished(read));
-        if (next === undefined) {
+        // An input method's text is read once it is composed: half of it
+        // may be no number yet, and refusing it would undo the composition.
+        if ((event.nativeEvent as InputEvent).isComposing) {
           setDraft({ text: raw, over: value });
           return;
         }
-        setDraft({ text: raw, over: next });
-        if (!Object.is(next, value)) onNumber(next);
+        take(raw);
       }}
     />
   );
@@ -562,6 +620,7 @@ function NumberListValue({
   exactNumbers,
 }: ValueProps & { exactNumbers?: FieldDefinition['exactNumbers'] }) {
   const messages = useViewMessages();
+  const { locale } = useSurfaceDisplay();
   const exact = exactNumbers === 'integer' || exactNumbers === 'decimal';
   return (
     <ValueChips<NumberValue>
@@ -575,7 +634,7 @@ function NumberListValue({
       label={label}
       disabled={disabled}
       invalid={invalid}
-      parse={text => parseNumber(text, exact)}
+      parse={text => parseNumber(text, exact, locale)}
       unparsable={messages.label('label.filter.not-a-number')}
       inputMode="decimal"
     />
@@ -587,11 +646,22 @@ function NumberListValue({
  * field the source reads exactly a number's text a double cannot hold
  * keeps its digits (#9015); anything else is the `number` it reads as.
  */
-export function parseNumber(text: string, exact = false): NumberValue | null {
+export function parseNumber(
+  text: string,
+  exact = false,
+  locale?: string,
+): NumberValue | null {
   const trimmed = text.trim();
   if (trimmed.length === 0) return null;
-  if (exact && isExactNumberText(trimmed) && !doubleHolds(trimmed))
-    return trimmed;
+  if (exact) {
+    // Read as the boxes read it, in the surface's language; a value a
+    // double cannot hold keeps its digits, any other is read as before.
+    const read = readTyped(trimmed, separatorsOf(locale));
+    const digits = numberOfDigits(
+      read === undefined ? undefined : finished(read),
+    );
+    if (typeof digits === 'string') return digits;
+  }
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : null;
 }
