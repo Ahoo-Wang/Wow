@@ -12,6 +12,7 @@
  */
 import type { StoryObj } from '@storybook/react-vite';
 import { expect, screen, userEvent, waitFor, within } from 'storybook/test';
+import type { ViewConfig } from '@ahoo-wang/wow-view-engine';
 import { zhCN } from '@ahoo-wang/wow-view-engine/ui';
 import displayMeta, {
   AnalysisEmbed as DisplayAnalysisEmbed,
@@ -616,7 +617,8 @@ export const RefusedAnalysis: Story = {
       {
         ...savedViews[1],
         id: 'orders-analysis-refused',
-        config: { ...savedViews[1].config, groups: 7 as never },
+        // What the store handed back, not an analysis: groups no list.
+        config: { ...savedViews[1].config, groups: 7 } as unknown as ViewConfig,
       },
     ],
   },
