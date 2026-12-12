@@ -9,12 +9,13 @@ description: 'Every name @ahoo-wang/wow-client/errors exports, generated from it
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client/errors` exports — 16 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/errors.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client/errors` exports — 18 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/errors.api.md). This index is English only.
 
 ::: v-pre
 
 | Symbol | Kind | Summary | Covered in |
 |---|---|---|---|
+| `CommandFailedError` | class | The command failed technically (`CommandResultStatus.FAILED`), thrown when `CommandRequest.throwOnFailed` is `true`. | — |
 | `CommandRejectedError` | class | The command was rejected: its result's status is `rejected`, decided by its aggregate (a business outcome with the domain's code) or at admission (an unknown command, an invalid one, a caller the authorizer forbids). | — |
 | `ErrorInfo` | interface | Why a command was rejected or failed. | — |
 | `FrameworkErrorCode` | type | A `FrameworkErrorCodes` value. | — |
@@ -24,6 +25,7 @@ Every name `@ahoo-wang/wow-client/errors` exports — 16 — with its kind and t
 | `RetryAdvice` | type | What a retry of a request answered with an error may do, as the error catalog declares it for the error's code and every problem carries it (`retry`): `none`, a retry fails alike; `same-request`, send it again with the same request id (`Wow-Request-Id`), so a command that did commit is answered as its duplicate; `new-request`, send it again as it is. | — |
 | `Violation` | interface | Why a request broke a rule, one field or part at a time: a command's body that failed its validation, or a query the server refused (`QueryViolation` narrows its `code`). | — |
 | `WowProblemError` | class | A request a Wow service answered with a problem: a non-2xx response, a command result that did not succeed, or the `error` event that ends a streamed query. | — |
+| `isCommandFailedError` | function | Whether `error` is a `CommandFailedError`. | — |
 | `isCommandRejectedError` | function | Whether `error` is a `CommandRejectedError`. | — |
 | `isProblem` | function | Whether `value` reads as a problem: an object with a numeric `status`. | — |
 | `isWowProblemError` | function | Whether `error` is a `WowProblemError`. | — |

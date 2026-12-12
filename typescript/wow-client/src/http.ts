@@ -334,6 +334,13 @@ export interface RequestOptions {
   readonly headers?: Readonly<Record<string, string>>;
   /** Cancels the request. */
   readonly signal?: AbortSignal;
+  /**
+   * Per-call attributes forwarded to the underlying `@ahoo-wang/fetcher`
+   * exchange (`exchange.attributes`), for interceptors such as error-toast
+   * suppression or tracing metadata.
+   */
+  readonly attributes?:
+    Readonly<Record<string, unknown>> | ReadonlyMap<string, unknown>;
 }
 
 /**
@@ -486,6 +493,7 @@ export interface PreparedCall {
     readonly body?: string | object;
     readonly signal?: AbortSignal;
     readonly abortController?: AbortController;
+    readonly attributes?: Record<string, unknown> | Map<string, unknown>;
   };
   readonly answerNumbers: TextNumbers | undefined;
   readonly notModified: boolean;
@@ -543,6 +551,14 @@ export function prepareCall(
       ...(call.abortController === undefined
         ? {}
         : { abortController: call.abortController }),
+      ...(options.attributes === undefined
+        ? {}
+        : {
+            attributes:
+              options.attributes instanceof Map
+                ? new Map(options.attributes)
+                : { ...options.attributes },
+          }),
     },
     answerNumbers: call.numbers.answer,
     notModified: call.notModified === true,

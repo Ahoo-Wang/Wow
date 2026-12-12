@@ -70,9 +70,11 @@ export {
 export type * from './manifestTypes.js';
 export * from './wire.js';
 export {
+  CommandFailedError,
   CommandRejectedError,
   type FrameworkErrorCode,
   FrameworkErrorCodes,
+  isCommandFailedError,
   isCommandRejectedError,
   isProblem,
   isWowProblemError,

@@ -36,6 +36,7 @@ export class WowDatasetWordings implements DatasetWordingStore {
 // @public
 export interface WowDatasetWordingsOptions extends WowClientOptions {
     readonly fetcher: Fetcher;
+    readonly timeout?: number;
 }
 
 // @public
@@ -71,6 +72,7 @@ export interface WowViewStoreOptions extends WowClientOptions {
     readonly fetcher: Fetcher;
     readonly pageSize?: number;
     readonly permissions?: (definitionId: string) => ViewPermissions;
+    readonly timeout?: number;
 }
 
 // (No @packageDocumentation comment for this package)

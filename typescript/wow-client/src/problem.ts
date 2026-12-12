@@ -11,7 +11,11 @@
  * limitations under the License.
  */
 
-import { FRAMEWORK_RETRIES, type RetryAdvice } from './frameworkErrors.js';
+import {
+  FRAMEWORK_RETRIES,
+  FrameworkErrorCodes,
+  type RetryAdvice,
+} from './frameworkErrors.js';
 import { sanitizeCause } from './sanitizeError.js';
 import {
   CommandResultStatus,
@@ -319,6 +323,56 @@ export class CommandRejectedError extends Error {
 }
 
 /**
+ * The command failed technically (`CommandResultStatus.FAILED`), thrown when
+ * {@link CommandRequest.throwOnFailed} is `true`. Carries the failed result,
+ * its error info (when present), its field violations, and the request id.
+ */
+export class CommandFailedError extends Error {
+  override readonly name = 'CommandFailedError';
+  /** The failed command result. */
+  readonly result: RefusedResult;
+  /** Why the command failed, when the server included an error object. */
+  readonly error?: ErrorInfo;
+  /** The fields the command broke, when present on the result's error. */
+  readonly violations: readonly Violation[];
+  /** The error this one explains. */
+  readonly cause?: unknown;
+
+  /**
+   * @param result - The failed result (must have status `failed`)
+   * @param options - The error this one explains
+   */
+  constructor(result: RefusedResult, options: { cause?: unknown } = {}) {
+    if (result.status !== CommandResultStatus.FAILED) {
+      throw new TypeError(
+        `A command failure has a failed result, not ${result.status}.`,
+      );
+    }
+    const said = [result.error?.code, result.error?.message]
+      .filter(Boolean)
+      .join(' ');
+    super(
+      `${result.ref.type.context}.${result.ref.type.name}/${result.ref.id ?? '(no id)'} failed the command` +
+        (said ? `: ${said}` : '.'),
+    );
+    this.result = result;
+    if (result.error != null) this.error = result.error;
+    this.violations = result.error?.violations ?? [];
+    if (options.cause !== undefined) this.cause = sanitizeCause(options.cause);
+  }
+
+  /** The failure's error code, or `wow.command.failed` when the result carried none. */
+  get code(): string {
+    return this.error?.code ?? FrameworkErrorCodes.COMMAND_FAILED;
+  }
+
+  /** The request id (`Wow-Request-Id`) of the failed command. */
+  get requestId(): string {
+    return this.result.requestId;
+  }
+}
+
+/**
  * Whether `error` is a {@link WowProblemError}.
  *
  * @param error - What a request or handler failed with
@@ -336,6 +390,17 @@ export function isCommandRejectedError(
   error: unknown,
 ): error is CommandRejectedError {
   return error instanceof CommandRejectedError;
+}
+
+/**
+ * Whether `error` is a {@link CommandFailedError}.
+ *
+ * @param error - What a command or handler failed with
+ */
+export function isCommandFailedError(
+  error: unknown,
+): error is CommandFailedError {
+  return error instanceof CommandFailedError;
 }
 
 /** The request ids the client sent, by the errors the requests failed with. */
