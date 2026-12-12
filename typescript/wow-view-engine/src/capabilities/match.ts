@@ -30,7 +30,8 @@ export interface DescribedField {
   canonical?: string;
   /**
    * The value types it holds: a field's own, or every type the patterns it
-   * falls under hold, since its values are of one of them.
+   * falls under hold, since its values are of one of them. Empty where the
+   * descriptor names none, as a hand-written descriptor may.
    */
   types: readonly string[];
   /** Every operator the path admits on its own. */
@@ -93,7 +94,7 @@ export function describedField(
   if (field)
     return {
       ...(field.path === path ? {} : { canonical: field.path }),
-      types: field.types,
+      types: field.types ?? [],
       operators: new Set(field.filter.operators),
       sort: field.sort,
       project: field.project,
@@ -119,7 +120,7 @@ export function describedField(
   const aggregate = commonAggregate(matched);
   const semantic = commonSemantic(matched);
   return {
-    types: [...new Set(matched.flatMap(entry => entry.types))],
+    types: [...new Set(matched.flatMap(entry => entry.types ?? []))],
     operators: new Set(matched.flatMap(entry => entry.filter.operators)),
     sort: commonSort(matched),
     ...(aggregate ? { aggregate } : {}),

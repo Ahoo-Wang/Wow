@@ -307,6 +307,16 @@ describe('the number fields under a map key a source reads exactly', () => {
         { exactNumbers: 'integer' },
       ),
     ).toBe('decimal');
+    // In either order: neither pattern's types stand for the key alone.
+    expect(
+      flagOf(
+        [
+          pattern([QueryValueTypes.DECIMAL], { pattern: '{key}.weight' }),
+          pattern([QueryValueTypes.INTEGER]),
+        ],
+        { exactNumbers: 'integer' },
+      ),
+    ).toBe('decimal');
   });
 
   it('are undescribed where the pattern excludes their key', () => {
@@ -387,5 +397,55 @@ describe('the number fields of an element a source reads exactly', () => {
     expect(read('lines')).toBe('integer');
     expect(read(undefined)).toBe('decimal');
     expect(read('orders')).toBe('decimal');
+  });
+
+  it("are read by an alias in their array's scope alone", () => {
+    const read = (scope: string) =>
+      new ExactNumberFields().of(
+        definition([
+          {
+            name: 'lines',
+            label: 'Lines',
+            kind: 'elementMatch',
+            elements: [{ name: 'cost', label: 'Cost', kind: 'number' }],
+          },
+        ]),
+        recordSource(
+          testSource({ readsNumberExactly: path => path === 'lines.cost' }),
+        ),
+        ordersDescriptor({
+          fields: [
+            describedField('lines.price', {
+              types: [QueryValueTypes.INTEGER],
+              aliases: ['lines.cost'],
+              scope,
+            }),
+          ],
+        }),
+      ).fields[0]!.elements![0]!.exactNumbers;
+    expect(read('lines')).toBe('integer');
+    expect(read('orders')).toBe('decimal');
+  });
+
+  it('are not described by a dynamic pattern, which describes record-level keys alone', () => {
+    const flagged = new ExactNumberFields().of(
+      definition([FIELDS[4]!]),
+      recordSource(testSource({ readsNumberExactly })),
+      ordersDescriptor({
+        fields: [],
+        dynamic: [
+          {
+            pattern: 'lines.{key}',
+            types: [QueryValueTypes.INTEGER],
+            kind: QueryValueKind.SCALAR as never,
+            nullable: true,
+            filter: { operators: [FilterOperator.EQ] },
+            sort: { paged: true, cursor: true },
+            excludedKeys: [],
+          } as DynamicFieldDescriptor,
+        ],
+      }),
+    );
+    expect(flagged.fields[0]!.elements![0]!.exactNumbers).toBe('decimal');
   });
 });
