@@ -151,6 +151,24 @@ class ParkedRetryRunTest {
         }
 
     @Test
+    fun `a retry runs from the version it was queued for when the parking moved later meanwhile`(): Unit =
+        runBlocking {
+            val runtime = runtime()
+            parkedFromTwo(runtime)
+            val queued = checkNotNull(inner.parked(ID, cart("x")))
+            // Before the run's own read, the parking it was queued for moves to a later version, at the same time.
+            reads.set(0)
+            onRead = { read ->
+                if (read == 3) inner.repark(queued.copyWith(fromVersion = 3)).assert().isTrue()
+            }
+
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+
+            inner.parked(ID, cart("x")).assert().isNull()
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+        }
+
+    @Test
     fun `a retry a stop cancels answers cancelled and leaves the aggregate parked`(): Unit = runBlocking {
         val runtime = runtime()
         parkedFromTwo(runtime)
