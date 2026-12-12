@@ -235,6 +235,11 @@ interface AggregationResult<ROW = Record<string, unknown>> {
 }
 
 // @public
+export type AllPagesQuery<FIELDS extends string = string> = Omit<PagedQuery<FIELDS>, 'filter' | 'pagination' | 'total'> & {
+    filter?: FilterExpression<FIELDS>;
+};
+
+// @public
 interface AnalysisDescriptor {
     approximate: (AggregationMetricType | (string & {}))[];
     dateDiffUnits: (DateDiffUnit | (string & {}))[];
@@ -1224,6 +1229,9 @@ export function isProblem(value: unknown): value is Problem;
 export function isWowProblemError(error: unknown): error is WowProblemError;
 
 // @public
+export function iterateAll<R, FIELDS extends string = string>(source: PagedSource<R, FIELDS>, query?: AllPagesQuery<FIELDS>, options?: ReadAllPagesOptions): AsyncGenerator<R, void, undefined>;
+
+// @public
 export interface JobManifest {
     // (undocumented)
     readonly cron: string;
@@ -1389,6 +1397,14 @@ export class OwnStateClient<S = unknown, E extends CommittedEvent = CommittedEve
 }
 
 // @public
+export interface PagedClient<R, FIELDS extends string = string> {
+    paged(query: PagedQuery<FIELDS>, options?: RequestOptions): Promise<Pick<PagedList<R>, 'list'>>;
+}
+
+// @public
+export type PagedExecutor<R, FIELDS extends string = string> = (query: PagedQuery<FIELDS>, options?: RequestOptions) => Promise<Pick<PagedList<R>, 'list'>>;
+
+// @public
 interface PagedList<T> {
     // (undocumented)
     readonly exact: boolean;
@@ -1403,6 +1419,9 @@ interface PagedQuery<FIELDS extends string = string> extends Queryable<FIELDS> {
     pagination?: Pagination;
     total?: TotalMode;
 }
+
+// @public
+export type PagedSource<R, FIELDS extends string = string> = PagedClient<R, FIELDS> | PagedExecutor<R, FIELDS>;
 
 // @public
 interface Pagination {
@@ -1644,6 +1663,17 @@ const QueryValueTypes: Readonly<{
     readonly BOOLEAN: "boolean";
     readonly OBJECT: "object";
 }>;
+
+// @public
+export function readAllPages<R, FIELDS extends string = string>(source: PagedSource<R, FIELDS>, query?: AllPagesQuery<FIELDS>, options?: ReadAllPagesOptions): Promise<R[]>;
+
+// @public
+export interface ReadAllPagesOptions extends RequestOptions {
+    readonly maxItems?: number;
+    readonly maxPages?: number;
+    readonly pageSize?: number;
+    readonly tieBreaker?: string | false;
+}
 
 // @public
 export function readProblem(response: Response): Promise<Problem>;

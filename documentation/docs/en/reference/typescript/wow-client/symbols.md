@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 128 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 135 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -23,6 +23,7 @@ Every name `@ahoo-wang/wow-client` exports — 128 — with its kind and the fir
 | `AggregateRef` | interface | One aggregate: its type, its tenant and its id. | — |
 | `AggregateTextNumbers` | interface | The numbers of an aggregate type kept as their exact text (`TextNumbers`). | — |
 | `AggregateType` | interface | An aggregate type: its bounded context and its name. | — |
+| `AllPagesQuery` | type | A paged query without `pagination` or `total`, which `iterateAll` and `readAllPages` manage automatically. | — |
 | `CommandClient` | class | Sends commands to the command routes of a Wow service as its Manifest lists them (`POST /{context}/{aggregate}/{id}/{command}`, the route without `{id}` for a request that names none, `DELETE /{context}/{aggregate}/{id}` for `DeleteAggregate`): the Manifest the client is given, else the service's, fetched once (`GET /wow/manifest`). | — |
 | `CommandClientOptions` | interface | How a `CommandClient` sends, beside how it reaches the service. | — |
 | `CommandManifest` | interface | A command of an aggregate or a context, and the routes that send it. | — |
@@ -66,12 +67,16 @@ Every name `@ahoo-wang/wow-client` exports — 128 — with its kind and the fir
 | `Operator` | interface | Who sent a command: the opaque id of the authenticated subject, its own tenant, and whether it acted in another tenant or scope. | — |
 | `OwnStateClient` | class | Reads the states of an aggregate type whose id is its owner's (`@AggregateRoot(idSource = OWNER)`, the Manifest's `idSource: "owner"`): by id as `StateClient` does, for a caller with no owner, and the caller's own by no id, `GET /{context}/{aggregate}/state` and `…/state/trace`, its id the owner the caller reads as. | — |
 | `OwnerTransferred` | interface | The body of `wow.lifecycle.OwnerTransferred`: the aggregate's new owner. | — |
+| `PagedClient` | interface | A client (such as `QueryModelClient` or `SnapshotQueryClient`) whose `paged` method fetches one page of records. | — |
+| `PagedExecutor` | type | A function that fetches a single page matching `query`. | — |
+| `PagedSource` | type | Either a `PagedClient` or a `PagedExecutor`. | — |
 | `Positioned` | interface | One row of a streamed list, with its position. | — |
 | `Problem` | interface | An RFC 9457 problem as a Wow service writes it: `type` is `urn:wow:error:<code>`, or `about:blank` for an error that is only HTTP's (a missing route, 406, 415). | — |
 | `PublishedManifest` | interface | A stream a context publishes of an aggregate's events, and its topic. | — |
 | `QUERYABLE_SUBSCRIPTION` | const | The name a `queryable` hop gives the snapshot subscription of the store an aggregate type's snapshot queries read: its copy's where it has one, else its own store's, as `snapshot` is. | — |
 | `QueryManifest` | interface | A query model of an aggregate (snapshot, events) and its routes. | — |
 | `QueryModelClient` | class | Queries one query model of a Wow service: `POST {path}` with a body whose `kind` names the operation, `GET {path}` for the capability descriptor. | — |
+| `ReadAllPagesOptions` | interface | Options for `iterateAll` and `readAllPages`. | — |
 | `RefusedResult` | interface | A result that may not have succeeded, as a rejection or a problem carries it (`CommandRejectedError.result`, `WowProblemError.result`): a command refused before an aggregate id was decided names none (`CommandRef`). | — |
 | `RequestOptions` | interface | What every request may carry beside its own parameters. | — |
 | `RetryAdvice` | type | What a retry of a request answered with an error may do, as the error catalog declares it for the error's code and every problem carries it (`retry`): `none`, a retry fails alike; `same-request`, send it again with the same request id (`Wow-Request-Id`), so a command that did commit is answered as its duplicate; `new-request`, send it again as it is. | — |
@@ -130,10 +135,12 @@ Every name `@ahoo-wang/wow-client` exports — 128 — with its kind and the fir
 | `isCommandRejectedError` | function | Whether `error` is a `CommandRejectedError`. | — |
 | `isProblem` | function | Whether `value` reads as a problem: an object with a numeric `status`. | — |
 | `isWowProblemError` | function | Whether `error` is a `WowProblemError`. | — |
+| `iterateAll` | function | Iterates all records matching `query` page by page using `total: 'none'` and a deterministic tie-breaker sort (`aggregateId` ascending by default). | — |
 | `newRequestId` | function | A new request id (`Wow-Request-Id`): a UUIDv7 (RFC 9562), the Unix milliseconds it was made in, then random bits. | — |
 | `parseHop` | function | The hop one part of a `Wow-Wait` value spells; see `parseWaitPlan`: a keyword of ASCII letters, then, after optional white space, an argument in parentheses that holds none, white space around it ignored. | — |
 | `parseJson` | function | `text` read as `JSON.parse` reads it, but each number `marks` marks comes back as its exact text, a string. | — |
 | `parseWaitPlan` | function | The plan a `Wow-Wait` value spells, as the service reads it: hops separated by `>`, each `accepted`, `committed`, `snapshot`, `queryable` or `handled(subscription)`, with its context in parentheses (`committed(ctx)`, `handled(ctx/subscription)`); the inverse of `formatWaitPlan`. | — |
+| `readAllPages` | function | Collects all records matching `query` across pages into an array using `iterateAll`, with `total: 'none'`, deterministic tie-breaker sorting (`aggregateId` ascending by default), `AbortSignal` support, and configurable `maxPages` / `maxItems` bounds. | — |
 | `readProblem` | function | The problem a response that did not succeed carries: its body when it is a problem (or a code the `type` names), else one made of its status. | — |
 | `requestIdOf` | function | The request id (`Wow-Request-Id`) a command or service route call that failed with `error` was sent with: also after a failure no server answered (the network, a proxy, an abort), so the request can be retried with the same id. | — |
 | `retryOf` | function | What a retry of `problem` may do: its `retry` member, which every problem a Wow service writes carries, when it is one this client knows (a value a newer service added is read as absent, as the Kotlin client reads it); else the error catalog's for its code; else, for a body that is no Wow problem, `same-request` when it is a proxy's 503 or 429, which nothing behind it handled, or a gateway's 502 or 504: the gateway does not say whether the node behind it took the command and committed it, and the same request id is safe either way, a command that did commit answered as the duplicate it is. | — |
