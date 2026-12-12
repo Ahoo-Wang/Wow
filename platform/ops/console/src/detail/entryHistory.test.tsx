@@ -17,7 +17,13 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider, type Locale } from "@/i18n.tsx";
 import { ParkedHistory } from "./ParkedHistory.tsx";
-import { HISTORY_LIMIT, historyOf, historySource } from "./entryHistory.ts";
+import {
+  HISTORY_LIMIT,
+  historyOf,
+  historySource,
+  type HistoryRead,
+  type HistorySource,
+} from "./entryHistory.ts";
 
 const AT = Date.parse("2026-10-01T08:00:00Z");
 
@@ -200,14 +206,16 @@ describe("an entry's history", () => {
       }),
     );
     try {
-      const streams = await historySource(fetcher)("ops-id");
+      const { streams, cut } = await historySource(fetcher)("ops-id");
       expect(streams).toHaveLength(1);
+      expect(cut).toBe(false);
       const request = requests[0];
       expect(request.url).toBe("http://ops.test/ops/parked/events/query");
       expect(await request.json()).toMatchObject({
         kind: "list",
         limit: HISTORY_LIMIT,
         filter: { field: "aggregateId", value: "ops-id" },
+        sort: [{ field: "version", direction: "desc" }],
       });
     } finally {
       vi.unstubAllGlobals();
@@ -216,7 +224,7 @@ describe("an entry's history", () => {
 });
 
 function timeline(
-  source: (id: string) => Promise<EventStream[]>,
+  source: HistorySource,
   locale: Locale = "en",
 ) {
   render(
@@ -229,7 +237,7 @@ function timeline(
 
 describe("an entry's timeline", () => {
   it("says what happened, when, and who asked", async () => {
-    const section = timeline(async () => STREAMS);
+    const section = timeline(async () => ({ streams: STREAMS, cut: false }));
     expect(section).toHaveTextContent("Reading the entry's history…");
     const steps = await within(section).findAllByRole("listitem");
     expect(steps).toHaveLength(STREAMS.length);
@@ -253,7 +261,10 @@ describe("an entry's timeline", () => {
   });
 
   it("says when there is none, in Chinese too", async () => {
-    const section = timeline(async () => [], "zh-CN");
+    const section = timeline(
+      async () => ({ streams: [], cut: false }),
+      "zh-CN",
+    );
     expect(await within(section).findByText("没有记录历史。")).toBeVisible();
   });
 
@@ -275,7 +286,7 @@ describe("an entry's timeline", () => {
     const signals: AbortSignal[] = [];
     const source = vi.fn(
       (_id: string, signal?: AbortSignal) =>
-        new Promise<EventStream[]>(() => {
+        new Promise<HistoryRead>(() => {
           if (signal) signals.push(signal);
         }),
     );

@@ -94,6 +94,9 @@ const SHELL = {
     historyParkedAgain: "Parked again",
     historyRetried: "Retry recorded",
     historyUpdated: "Record updated",
+    historyRecorded: "Recorded (the steps before it were not read)",
+    historyCut:
+      "Only the newest {count} records of this entry are shown: its earlier steps are not.",
     historyRetryRequested: "Retry requested",
     historySkipRequested: "Skip requested",
     historyMarkRecoverableRequested: "Recoverability mark requested",
@@ -171,6 +174,8 @@ const SHELL = {
     historyParkedAgain: "再次停放",
     historyRetried: "已记录重试",
     historyUpdated: "记录已更新",
+    historyRecorded: "已记录（之前的步骤未读取）",
+    historyCut: "只显示该条目最新的 {count} 条记录：更早的步骤未显示。",
     historyRetryRequested: "已请求重试",
     historySkipRequested: "已请求跳过",
     historyMarkRecoverableRequested: "已请求标记可恢复性",

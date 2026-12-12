@@ -91,24 +91,27 @@ function console_(
     markRecoverable: vi.fn(async () => ({})),
     applyRetrySpec: vi.fn(async () => ({})),
   };
-  const history = vi.fn(async (id: string) => [
-    {
-      aggregateId: id,
-      tenantId: "(0)",
-      version: 1,
-      commitTime: Date.parse("2026-10-01T08:00:02Z"),
-      commandId: "c-1",
-      requestId: "r-1",
-      commandType: "ops.parked.RecordParked",
-      events: [
-        {
-          name: "ops.parked.ParkedRecorded",
-          revision: 1,
-          body: { entry: ENTRIES[0].state },
-        },
-      ],
-    },
-  ]);
+  const history = vi.fn(async (id: string) => ({
+    cut: false,
+    streams: [
+      {
+        aggregateId: id,
+        tenantId: "(0)",
+        version: 1,
+        commitTime: Date.parse("2026-10-01T08:00:02Z"),
+        commandId: "c-1",
+        requestId: "r-1",
+        commandType: "ops.parked.RecordParked",
+        events: [
+          {
+            name: "ops.parked.ParkedRecorded",
+            revision: 1,
+            body: { entry: ENTRIES[0].state },
+          },
+        ],
+      },
+    ],
+  }));
   const services: OpsServices = {
     callers,
     fetcher: new Fetcher({ baseURL: "" }),
@@ -119,7 +122,7 @@ function console_(
     }),
     history,
     topology: {
-      list: vi.fn(async () => []),
+      list: vi.fn(async () => ({ records: [], cut: false })),
       remove: vi.fn(async () => ({})),
     },
   };
