@@ -406,13 +406,35 @@ function routeProblems(
   }
   // A parameter's name and location, which the schema requires, decide how
   // the generated client sends it; neither has a default (#7513).
+  const listed = new Map<string, number>();
   listOf(route.parameters, `${named}: parameters`, problems).forEach(
     (parameter, at) => {
       for (const member of ['name', 'in'])
         if (!hasText(parameter, member))
           problems.push(`${named}: parameters[${at}] has no ${member}`);
+      if (
+        isObject(parameter) &&
+        typeof parameter.name === 'string' &&
+        typeof parameter.in === 'string'
+      ) {
+        const key = JSON.stringify([parameter.in, parameter.name]);
+        listed.set(key, (listed.get(key) ?? 0) + 1);
+      }
     },
   );
+  // A parameter is one per name and location: the generated method would
+  // declare one listed twice twice, and fail to compile (#9043).
+  for (const [key, count] of listed) {
+    if (count < 2) continue;
+    const [location, name] = JSON.parse(key) as [string, string];
+    const parameter =
+      location === 'path'
+        ? `the path variable {${name}}`
+        : `the ${location} parameter ${name}`;
+    problems.push(
+      `${named} lists ${parameter} ${count === 2 ? 'twice' : `${count} times`}: give each its own name where the route is declared, and build the Manifest again`,
+    );
+  }
 }
 
 /** The JSON types a schema names: its `type`, a string or an array of them. */

@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateIdLimits
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.WireNames
 
 /**
  * Assembles a service's Manifest from its modules' fragments. The build merges them into the
@@ -37,9 +38,10 @@ import me.ahoo.wow.api.result.FrameworkCodes
  * - a schema key of `$defs` declared by two fragments holds the same schema in both (a type shared by two modules);
  * - a route, a method and a path, belongs to one command, one query model or one service route only, two paths whose
  *   variables alone are named apart (`{id}`, `{key}`) being one; an aggregate lists a query model once, a context
- *   names a service route once; a service route lies below its own context, takes no reserved segment, and in a
- *   context with aggregates or jobs begins, below the context, with a literal segment, whose routes the edge mounts
- *   first and may answer for a pattern there;
+ *   names a service route once, and a service route lists a parameter once per name and location (a path variable
+ *   and a query parameter may share a name); a service route lies below its own context, takes no reserved segment,
+ *   and in a context with aggregates or jobs begins, below the context, with a literal segment, whose routes the edge
+ *   mounts first and may answer for a pattern there;
  * - a context publishes the state events of one of its own aggregates, each once, and a topic carries one aggregate's
  *   state events only, across all contexts;
  * - only a saga's subscription handles receipts, of rejections or of commits;
@@ -72,6 +74,10 @@ object ManifestMerger {
             { it.first }
         ).filterValues { it.size > 1 }
             .forEach { (name, sources) -> conflicts += "context $name is declared by ${sources.joinToString(" and ")}" }
+        // Each fragment's own routes, so a conflict names the fragment that lists the route, not every one merged.
+        declared.forEach { (source, context) ->
+            context.routes.forEach { conflicts += parameterConflicts(source, context, it) }
+        }
         val contexts = withRoutesAdded(declared, conflicts)
         contexts.forEach { (source, context) -> conflicts += conflictsWithin(source, context) }
         contexts.forEach { (source, context) -> conflicts += undeclaredRefusals(source, context) }
@@ -209,6 +215,31 @@ object ManifestMerger {
             add("error ${it.code} of context ${context.name} in $source takes the framework's prefix")
         }
     }
+
+    /**
+     * The parameters [route] lists more than once in one location: one parameter on the wire, which the OpenAPI
+     * document and a generated client would declare twice (#9043). The compiler refuses such a route; a fragment written by an
+     * older one, or by hand, may hold it.
+     */
+    private fun parameterConflicts(
+        source: String,
+        context: ContextManifest,
+        route: ServiceRouteManifest,
+    ): List<String> = route.parameters.groupBy { it.location to it.name }.filterValues { it.size > 1 }
+        .map { (key, listed) ->
+            val (location, name) = key
+            val where = "service route ${context.name}.${route.name} ($source)"
+            val times = if (listed.size == 2) "twice" else "${listed.size} times"
+            when (location) {
+                RouteParameterManifest.Location.PATH ->
+                    "$where lists the path variable {$name} $times: a route lists each path variable once; rebuild " +
+                        "the module that owns the route, or correct what wrote $source"
+                else ->
+                    "$where lists the ${WireNames.of(location)} parameter $name $times: give each of its parameters " +
+                        "its own @RouteQuery name and rebuild the module that owns the route, or correct what wrote " +
+                        source
+            }
+        }
 
     /** Jobs of one name that differ. */
     private fun jobConflicts(source: String, context: ContextManifest): List<String> = buildList {
