@@ -76,6 +76,7 @@ import type { OptionSource } from '../runtime/index.js';
 import type { AnalysisViewRuntime } from '../runtime/viewRuntimeTypes.js';
 import { outOfDate } from '../runtime/autoApply.js';
 import { comparePending, pendingBesides } from '../runtime/pending.js';
+import { storedShapeIssues } from '../runtime/storedConfig.js';
 import { useViewRuntime } from './useViewRuntime.js';
 
 const NO_WINDOWS: readonly WindowFunctionName[] = [];
@@ -297,7 +298,14 @@ export function useAnalysisEditor(
   runtime: AnalysisViewRuntime | null,
 ): AnalysisEditorController {
   const state = useViewRuntime(runtime);
-  const config = state?.draft;
+  // A draft whose skeleton does not hold is the stored data admission
+  // refused, not an analysis (#9068): the editor offers what it offers with
+  // none open, and the runtime's issues say which view and why (#9145).
+  const draft = state?.draft;
+  const config = useMemo(
+    () => (draft && storedShapeIssues(draft).length === 0 ? draft : undefined),
+    [draft],
+  );
 
   // Without an analysis open there are no fields and no capabilities; the
   // controller then reports an empty scope rather than editing something

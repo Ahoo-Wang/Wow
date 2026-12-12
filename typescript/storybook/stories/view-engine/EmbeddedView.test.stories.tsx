@@ -12,6 +12,7 @@
  */
 import type { StoryObj } from '@storybook/react-vite';
 import { expect, screen, userEvent, waitFor, within } from 'storybook/test';
+import type { ViewConfig } from '@ahoo-wang/wow-view-engine';
 import { zhCN } from '@ahoo-wang/wow-view-engine/ui';
 import displayMeta, {
   AnalysisEmbed as DisplayAnalysisEmbed,
@@ -30,8 +31,9 @@ import displayMeta, {
   ReferenceNamesAnalysis as DisplayReferenceNamesAnalysis,
 } from './EmbeddedView.stories.js';
 import { amountOf, readColumn, readPage, readTotal } from './readTable.js';
-import { releaseCustomerResolve } from './fixtures.js';
+import { releaseCustomerResolve, savedViews } from './fixtures.js';
 import { chartsDrawn, drawnMarks } from './chartDom.js';
+import { matchScreenshot } from './screenshot.js';
 
 const meta = {
   ...displayMeta,
@@ -594,5 +596,43 @@ export const ReferenceNamesAnalysis: Story = {
     );
     await expect(readColumn(table, '客户')).not.toContain('c-03');
     await expect(resolves(canvasElement)).toBe('1');
+  },
+};
+
+/**
+ * A stored analysis the store handed back in no analysis's shape (#9145):
+ * its groups are not a list. Admission refuses it, and the embed says so
+ * in the one strip, naming the view — no editor, no table, no chart, and
+ * no 「这一块没能画出来」 from a read of the refused draft as an analysis.
+ */
+export const RefusedAnalysis: Story = {
+  name: '存下的分析不成形',
+  tags: ['visual'],
+  args: {
+    instanceId: 'orders-analysis-refused',
+    caption: '存储里这份分析的分组不是列表：嵌入处只说这一条。',
+    embed: { withTitle: true },
+    instances: [
+      ...savedViews,
+      {
+        ...savedViews[1],
+        id: 'orders-analysis-refused',
+        // What the store handed back, not an analysis: groups no list.
+        config: { ...savedViews[1].config, groups: 7 } as unknown as ViewConfig,
+      },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const surface = surfaceOf(canvasElement);
+    const embed = within(surface);
+    const alert = await embed.findByRole('alert');
+    await expect(alert.textContent).toContain(
+      zhCN['analysis.config.malformed'],
+    );
+    await expect(embed.getByText(savedViews[1].title)).toBeTruthy();
+    await expect(embed.queryByText(zhCN['label.render.failed'])).toBeNull();
+    await expect(embed.queryByRole('table')).toBeNull();
+    await expect(surface.querySelector('[data-slot="chart"]')).toBeNull();
+    await matchScreenshot(surface, 'embedded-refused-analysis');
   },
 };

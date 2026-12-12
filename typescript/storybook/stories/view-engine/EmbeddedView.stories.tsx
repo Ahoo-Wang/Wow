@@ -321,6 +321,7 @@ function EmbeddedViewDemo({
   scopePicker = false,
   caption = '这份共享视图筛的是待出库的单，按金额倒序。',
   embed,
+  instances,
 }: {
   behaviour?: SourceBehaviour;
   instanceId?: string;
@@ -330,6 +331,8 @@ function EmbeddedViewDemo({
   scopePicker?: boolean;
   caption?: string;
   embed?: Partial<EmbeddedViewProps>;
+  /** What the store holds, when not the shared fixtures (`savedViews`). */
+  instances?: ViewInstance[];
   /** For regression plays: hold `resolve` until `releaseCustomerResolve()`. */
   holdResolve?: boolean;
 }) {
@@ -341,6 +344,7 @@ function EmbeddedViewDemo({
         createStoryEngine({
           behaviour,
           definitions: [searchableOrders, overviewDefinition],
+          ...(instances ? { instances } : {}),
         })
       }
     >
@@ -527,6 +531,7 @@ const meta = {
     scopePicker: { table: { disable: true } },
     caption: { table: { disable: true } },
     embed: { table: { disable: true } },
+    instances: { table: { disable: true } },
   },
 } satisfies Meta<typeof EmbeddedViewDemo>;
 
