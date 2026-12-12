@@ -409,6 +409,14 @@ class GenericPayloadClassTest {
                 ),
             ),
             valid(
+                "a shared subscription member of a type alias of the module's event",
+                cart(types = "typealias Boxed = Packed"),
+                saga(
+                    "@OnEvent(subscription = \"carts\") fun onBoxed(event: StateTypedEvent<CartState, Boxed>) = Unit\n" +
+                        "@OnEvent(subscription = \"carts\") fun onPacked(event: Packed) = Unit",
+                ),
+            ),
+            valid(
                 "a handler of the module's sealed type with a generic subclass no sourcing function takes",
                 cart(
                     handlers = "@OnSourcing fun onLabelled(event: Labelled) = Unit",
