@@ -544,7 +544,8 @@ describe("topologyGraph", () => {
     const posB = layout.positions.hubB;
     expect(posA.x).toBe(posB.x);
     expect(posA.h).toBeGreaterThan(250);
-    expect(posB.y).toBeGreaterThanOrEqual(posA.y + posA.h + 20);
+    const [topPos, bottomPos] = posA.y <= posB.y ? [posA, posB] : [posB, posA];
+    expect(bottomPos.y).toBeGreaterThanOrEqual(topPos.y + topPos.h + 20);
 
     const edge0 = computeL1EdgePath(posA, posB, 0, 2);
     const edge1 = computeL1EdgePath(posB, posA, 1, 2);
@@ -579,7 +580,153 @@ describe("topologyGraph", () => {
         ...records[0],
         placeholder: true,
       }),
-    ).toBe(76);
+    ).toBe(68);
+
+    // Large 17-context hub-heavy graph splits into balanced widescreen multi-columns with ultra-compact card heights.
+    const largeHubs = Array.from({ length: 11 }, (_, i) => `hub-${i}`);
+    const largeRecords = [
+      ...Array.from({ length: 6 }, (_, i) => makeCtx(`src-${i}`, 8, 4, [`hub-${i}`])),
+      ...largeHubs.map((name, i) =>
+        makeCtx(name, 20, 14, [largeHubs[(i + 1) % largeHubs.length], largeHubs[(i + 2) % largeHubs.length]]),
+      ),
+    ];
+    const largeLinks = buildCrossContextLinks(largeRecords);
+    const largeGrouped = groupCrossLinks(largeLinks);
+    const largeLayout = layoutL1(largeRecords, largeGrouped);
+    const uniqueCols = new Set(Object.values(largeLayout.positions).map((p) => p.x));
+    expect(uniqueCols.size).toBeGreaterThanOrEqual(5);
+    expect(largeLayout.height).toBeLessThan(1200);
+    // Ultra-compact card height cap keeps 20-aggregate contexts fitting one screen in L1.
+    expect(largeLayout.positions["hub-0"].h).toBeLessThan(260);
+  });
+
+  it("aggregates wildcard All-events subscriptions to one aggregate trunk edge and excludes them when focusing a specific command or event", () => {
+    const record: TopologyRecord = {
+      service: "trading-service",
+      version: "1.0.0",
+      syncedAt: "100",
+      name: "trading",
+      description: null,
+      published: [{ aggregate: "order", topic: "wow.trading.order.state", includeState: true }],
+      aggregates: [
+        {
+          name: "order",
+          description: null,
+          commands: [
+            {
+              name: "CreateOrder",
+              creation: "required",
+              produces: ["OrderCreated"],
+              routes: [],
+              mounted: false,
+              transformsTo: null,
+              description: null,
+              system: false,
+              internal: false,
+            },
+            {
+              name: "CancelOrder",
+              creation: "none",
+              produces: ["OrderCancelled"],
+              routes: [],
+              mounted: false,
+              transformsTo: null,
+              description: null,
+              system: false,
+              internal: false,
+            },
+          ],
+          events: [
+            { name: "OrderCreated", revision: 1, description: null },
+            { name: "OrderCancelled", revision: 1, description: null },
+          ],
+          queries: [],
+          schedules: [],
+          ownership: "owner",
+        },
+      ],
+      subscriptions: [
+        {
+          name: "ExactSaga.onCreated",
+          kind: "saga",
+          processor: "ExactSaga",
+          fn: "onCreated",
+          source: { context: "trading", aggregates: ["order"], events: ["OrderCreated"] },
+          derives: [],
+          calls: [],
+          schedules: [],
+          rejected: null,
+          committed: null,
+          job: null,
+        },
+        {
+          name: "AuditProjection.onAny",
+          kind: "projection",
+          processor: "AuditProjection",
+          fn: "onAny",
+          source: { context: "trading", aggregates: ["order"], events: [] },
+          derives: [],
+          calls: [],
+          schedules: [],
+          rejected: null,
+          committed: null,
+          job: null,
+        },
+      ],
+    };
+
+    const peerSub: TopologyRecord = {
+      service: "analytics-service",
+      version: "1.0.0",
+      syncedAt: "100",
+      name: "analytics",
+      description: null,
+      published: [],
+      aggregates: [],
+      subscriptions: [
+        {
+          name: "OrderLake.onAll",
+          kind: "projection",
+          processor: "OrderLake",
+          fn: "onAll",
+          source: { context: "trading", aggregates: ["order"], events: [] },
+          derives: [],
+          calls: [],
+          schedules: [],
+          rejected: null,
+          committed: null,
+          job: null,
+        },
+      ],
+    };
+
+    const allRecords = [record, peerSub];
+    const links = buildCrossContextLinks(allRecords);
+    const model = buildL2Model(allRecords, links, "trading", DEFAULT_FILTERS)!;
+
+    // Intra-context wildcard produces ONE aggregated edge from agg:order (not 2 per-event edges).
+    const wildcardIntra = model.edges.filter((e) => e.to === "hdl:AuditProjection.onAny");
+    expect(wildcardIntra).toHaveLength(1);
+    expect(wildcardIntra[0].from).toBe("agg:order");
+    expect(wildcardIntra[0].wildcard).toBe(true);
+
+    // Outbound wildcard peer subscriber connects ONCE from agg:order.
+    const outSub = model.outbound.find((o) => o.kind === "peerSubscriber")!;
+    expect(outSub.sourceNodeIds).toEqual(["agg:order"]);
+    expect(outSub.wildcard).toBe(true);
+
+    // Focusing specific command CreateOrder highlights OrderCreated and ExactSaga, NOT AuditProjection or OrderLake.
+    const cmdFocus = computeL2CausalHighlight(model, "cmd:order.CreateOrder");
+    expect(cmdFocus.nodeSet.has("evt:order.OrderCreated")).toBe(true);
+    expect(cmdFocus.nodeSet.has("hdl:ExactSaga.onCreated")).toBe(true);
+    expect(cmdFocus.nodeSet.has("hdl:AuditProjection.onAny")).toBe(false);
+    expect(cmdFocus.nodeSet.has(outSub.id)).toBe(false);
+
+    // Focusing wildcard processor AuditProjection highlights the wildcard edge and upstream order aggregate + commands/events.
+    const procFocus = computeL2CausalHighlight(model, "proc:AuditProjection");
+    expect(procFocus.nodeSet.has("agg:order")).toBe(true);
+    expect(procFocus.nodeSet.has("cmd:order.CreateOrder")).toBe(true);
+    expect(procFocus.edgeSet.has(wildcardIntra[0].id)).toBe(true);
   });
 
   it("handles parseFullRef, filter helpers, manifest JSON edge cases, and L2 node/causal highlight variants", () => {

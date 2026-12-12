@@ -185,7 +185,17 @@
 }
 
 .topo-edge-base-active {
-  opacity: 0.72;
+  opacity: 0.78;
+}
+
+.topo-edge-dense {
+  opacity: 0.22;
+  transition: opacity 160ms ease;
+}
+
+.topo-dimmed-edge {
+  opacity: 0.06;
+  transition: opacity 160ms ease;
 }
 
 .topo-edge-flow {
@@ -211,7 +221,7 @@
 }
 
 .topo-edge-flow.topo-edge-flow-paused {
-  opacity: 0.35;
+  opacity: 0.25;
 }
 
 @media (prefers-reduced-motion: reduce) {
