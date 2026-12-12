@@ -17,12 +17,12 @@ import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PeerContracts
-import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
  * The views of a context's aggregate states generated from its contract, beside its
  * `<Context>Contract` ([ContractSources]): per state an aggregate publishes, `<package>.<State>View`, an immutable
- * `data class` of the state's fields, which another context reads the state as.
+ * `data class` of the state's fields, which another context reads the state as (a class of no field is a plain class
+ * equal to every other of its type, below).
  *
  * - The package is the one the aggregate's command and event classes share (the api module's aggregate package), the
  *   name the state class's simple name followed by `View`: `OrderState` is `OrderStateView`, never the domain's own
@@ -31,11 +31,13 @@ import me.ahoo.wow.manifest.SensitiveSchemas
  *   generation, since a view is of one aggregate.
  * - Fields only: a field the state schema requires is non-null, any other nullable and `null` by default. Reading
  *   ignores a field the view does not know (Wow's JSON does), so a field the producer adds breaks no reader.
- * - A write-only property ([SensitiveSchemas.writeOnly]: `writeOnly` on it, on its `$ref`'s definition, on an `allOf`
- *   member or on every alternative) is no field of the view nor of a class it copies (#8858): no read answers it and
- *   no published stream carries it, so a view that required it could read no state. A class that leaves of no field
- *   is a plain class, a data class taking a parameter; a state of write-only properties alone keeps its view, the one
- *   [PeerContracts.viewsOf] lists.
+ * - A write-only property is no field of the view nor of a class it copies (#8858): no read answers it and no
+ *   published stream carries it, so a view that required it could read no state. A property is write-only as a read
+ *   removes it ([StateFields.writeOnlyNames]): marked `writeOnly` on itself, on its `$ref`'s definition, on an `allOf`
+ *   member or on every alternative, in any `allOf` part of its object. A class whose every property is write-only has
+ *   no field, so it is generated as a plain class, since a data class needs at least one; it is equal to every other
+ *   instance of its type, as a data class of no field would be. A state of write-only properties alone keeps its
+ *   view, the one [PeerContracts.viewsOf] lists.
  * - A field's type is read from its schema ([WireTypes]): a `format` names the type a plain JSON type does not
  *   (`int64` a `Long`, `date-time` an `Instant`), `uniqueItems` a `Set`, and `x-wow-class` a class: one on the api's
  *   class path ([onClassPath]) is referenced, a domain's own object or enumeration is copied into the view as a nested
@@ -124,7 +126,8 @@ internal class StateViewSources(
          * plain class when [schema] has no property a read answers.
          */
         fun dataClass(name: String, binary: String, schema: Map<String, Any?>, indent: String): String {
-            val properties = properties(schema).filterValues { !SensitiveSchemas.writeOnly(it, defs) }
+            val writeOnly = StateFields.writeOnlyNames(schema, defs)
+            val properties = properties(schema).filterKeys { it !in writeOnly }
             val required = required(schema)
             val fields = properties.map { (field, property) ->
                 val type = typeOf(property, "$binary.$field")
@@ -138,32 +141,41 @@ internal class StateViewSources(
             return buildString {
                 // The view and each class it copies: an annotation marks the class file it is on alone.
                 append("$indent${ContractSources.GENERATED}\n")
+                val members = mutableListOf<String>()
                 if (fields.isEmpty()) {
-                    // What no read answers leaves a class of no field, and a data class takes a parameter.
-                    append("${indent}public class $name(")
+                    // No property a read answers: a data class needs one, so a plain class, equal as one would be.
+                    append("${indent}public class $name()")
+                    members += plainMembers(name, "$indent    ")
                 } else {
                     append("${indent}public data class $name(\n")
                     fields.forEach { appendLine(it) }
-                    append(indent)
+                    append("$indent)")
                 }
+                // The root holds every copy, so each is named once, `<View>.<Type>`.
+                var index = 0
                 if (indent.isEmpty()) {
-                    append(")")
-                    // The root holds every copy, so each is named once, `<View>.<Type>`.
-                    var index = 0
-                    if (bodies.isEmpty()) {
-                        appendLine()
-                    } else {
-                        appendLine(" {")
-                        while (index < bodies.size) {
-                            if (index > 0) appendLine()
-                            append(bodies[index++])
-                        }
-                        appendLine("}")
-                    }
+                    while (index < bodies.size) members += bodies[index++]
+                }
+                if (members.isEmpty()) {
+                    appendLine()
                 } else {
-                    appendLine(")")
+                    appendLine(" {")
+                    members.forEachIndexed { at, member ->
+                        if (at > 0) appendLine()
+                        append(member)
+                    }
+                    appendLine("$indent}")
                 }
             }
+        }
+
+        /** What a data class of no field would have of [name], at [indent]: every instance equal, printed `name()`. */
+        private fun plainMembers(name: String, indent: String): String = buildString {
+            appendLine("${indent}override fun equals(other: kotlin.Any?): kotlin.Boolean = other is $name")
+            appendLine()
+            appendLine("${indent}override fun hashCode(): kotlin.Int = 0")
+            appendLine()
+            appendLine("${indent}override fun toString(): kotlin.String = ${literal("$name()")}")
         }
 
         /** The Kotlin type of a value of [schema], at [field] (`class.field`, for a failure's message). */

@@ -56,6 +56,12 @@ class StateViewWriteOnlyTest {
     /** A state that holds a [SealedCard]. */
     data class CardState(val id: String, val card: SealedCard)
 
+    /** A tag whose one property is write-only and optional: a view on main read it, a data class of a null field. */
+    data class Tag(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val code: String? = null)
+
+    /** A state that holds a [Tag]. */
+    data class TaggedState(val id: String, val tag: Tag)
+
     /** An entry whose `secret` is an ordinary property. */
     data class LedgerEntry(val secret: String)
 
@@ -70,13 +76,18 @@ class StateViewWriteOnlyTest {
      * The context `shop` of the aggregate `probe`, whose state `shop.ProbeState` has the [properties] a test writes
      * by hand, each required, beside [defs].
      */
-    private fun probe(properties: Map<String, Any?>, defs: Map<String, Any?> = emptyMap()): Manifest {
-        val state = mapOf(
+    private fun probe(properties: Map<String, Any?>, defs: Map<String, Any?> = emptyMap()): Manifest = probeOf(
+        mapOf(
             "type" to "object",
             "properties" to mapOf("id" to mapOf("type" to "string")) + properties,
             "required" to listOf("id") + properties.keys,
             "x-wow-class" to "shop.ProbeState",
-        )
+        ),
+        defs,
+    )
+
+    /** The context `shop` of the aggregate `probe`, whose state `shop.ProbeState` is [state], beside [defs]. */
+    private fun probeOf(state: Map<String, Any?>, defs: Map<String, Any?> = emptyMap()): Manifest {
         val aggregate = AggregateManifest("probe", state = StateManifest(Manifest.schemaRef("shop.ProbeState")))
         val context = ContextManifest("shop", aggregates = listOf(aggregate))
         return Manifest(contexts = listOf(context), defs = defs + ("shop.ProbeState" to state))
@@ -113,7 +124,11 @@ class StateViewWriteOnlyTest {
 
     /** The view [source] generates, compiled, reading [state] as Wow's JSON stores it. */
     private fun read(source: ContractSources.Source, name: String, state: Any): Any =
-        WowJson.mapper.treeToValue(WowJson.mapper.valueToTree<JsonNode>(state), compiled(source, name))
+        read(compiled(source, name), state)
+
+    /** The compiled [view] reading [state] as Wow's JSON stores it. */
+    private fun read(view: Class<*>, state: Any): Any =
+        WowJson.mapper.treeToValue(WowJson.mapper.valueToTree<JsonNode>(state), view)
 
     @Test
     fun `a view should not require a write-only property, which no read answers`() {
@@ -145,16 +160,29 @@ class StateViewWriteOnlyTest {
 
     @Test
     fun `the generated view should read a state whose every property is write-only`() {
-        val source = views(contract(PinState::class.java, "pin")).single()
-        read(source, "shop.contract.PinStateView", PinState("1234")).assert().isNotNull()
+        val type = compiled(views(contract(PinState::class.java, "pin")).single(), "shop.contract.PinStateView")
+        val view = read(type, PinState("1234"))
+        view.toString().assert().isEqualTo("PinStateView()")
+        view.assert().isEqualTo(read(type, PinState("5678")))
+        view.hashCode().assert().isEqualTo(read(type, PinState("5678")).hashCode())
+    }
+
+    @Test
+    fun `a copied class of no field left should compare and print as the data class main read it as`() {
+        val source = views(contract(TaggedState::class.java, "tagged")).single()
+        val type = compiled(source, "shop.contract.TaggedStateView")
+        val view = read(type, TaggedState("t-1", Tag("a")))
+        view.toString().assert().isEqualTo("TaggedStateView(id=t-1, tag=Tag())")
+        view.assert().isEqualTo(read(type, TaggedState("t-1", Tag("b"))))
+        view.hashCode().assert().isEqualTo(read(type, TaggedState("t-1", Tag("b"))).hashCode())
+        view.assert().isNotEqualTo(read(type, TaggedState("t-2", Tag("a"))))
     }
 
     @Test
     fun `the generated view should read a state through a copied class whose every property is write-only`() {
         val source = views(contract(CardState::class.java, "card")).single()
         read(source, "shop.contract.CardStateView", CardState("c-1", SealedCard("123"))).toString().assert()
-            .contains("id=c-1")
-            .contains("card=shop.contract.CardStateView")
+            .isEqualTo("CardStateView(card=SealedCard(), id=c-1)")
     }
 
     @Test
@@ -227,5 +255,24 @@ class StateViewWriteOnlyTest {
         queryPaths(manifest).assert().containsExactlyInAnyOrder("state.id", "state.entry", "state.entry.secret")
         read(source, "shop.contract.LedgerStateView", LedgerState("l-1", "s3cr3t", LedgerEntry("shown"))).toString()
             .assert().isEqualTo("LedgerStateView(entry=LedgerEntry(secret=shown), id=l-1)")
+    }
+
+    @Test
+    fun `a name one allOf part marks write-only should be left out whichever part comes last`() {
+        val marked = mapOf("properties" to mapOf("secret" to mapOf("type" to "string", "writeOnly" to true)))
+        val plain = mapOf("properties" to mapOf("secret" to mapOf("type" to "string")), "required" to listOf("secret"))
+        listOf(listOf(marked, plain), listOf(plain, marked)).forEach { parts ->
+            val manifest = probeOf(
+                mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("id" to mapOf("type" to "string")),
+                    "required" to listOf("id"),
+                    "allOf" to parts,
+                    "x-wow-class" to "shop.ProbeState",
+                ),
+            )
+            views(manifest).single().text.assert().contains("val id: kotlin.String,").doesNotContain("secret")
+            queryPaths(manifest).assert().containsExactly("state.id")
+        }
     }
 }
