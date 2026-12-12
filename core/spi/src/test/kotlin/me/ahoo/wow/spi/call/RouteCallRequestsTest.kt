@@ -19,49 +19,83 @@ import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.spi.id.DerivedIds
 import org.junit.jupiter.api.Test
 
-/** The request ids of a service route call's commands (#8973): the call's, by its route, caller, id and their order. */
+/** The request ids of a service route call's commands (#8973): the call's, by its route, caller, id and targets. */
 class RouteCallRequestsTest {
     data class Reserve(val sku: String)
+
+    data class Release(val sku: String)
 
     private val mary = Caller.of(tenantId = "t1", subject = "mary")
     private val type = AggregateType("inventory", "stock")
     private val request = CommandRequest.of(Reserve("mug"), "mug", type)
 
+    private fun reserve(id: String, sku: String = id) = CommandRequest.of(Reserve(sku), id, type)
+
+    private fun id(request: CommandRequest<*>, index: Int = 0, target: TargetScope? = null) =
+        RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", target, "r-1", request, index)
+
     @Test
-    fun `a call's commands take their ids in order, the same for every call of one route, caller and request id`() {
-        val first = RouteCallRequests("shop.relay", mary, "r-1")
-        val again = RouteCallRequests("shop.relay", mary, "r-1")
-        val ids = listOf(first.next(), first.next())
-        listOf(again.next(), again.next()).assert().isEqualTo(ids)
+    fun `a call's commands take one id each, the same for every call of one route, caller and request id`() {
+        val first = RouteCallRequests("shop.relay", mary, null, "r-1")
+        val again = RouteCallRequests("shop.relay", mary, null, "r-1")
+        val ids = listOf(first.next(reserve("mug")), first.next(reserve("cup")))
+        listOf(again.next(reserve("mug")), again.next(reserve("cup"))).assert().isEqualTo(ids)
         ids[0].assert().isNotEqualTo(ids[1])
         ids.forEach { DerivedIds.isFrameworkRequestId(it!!).assert().isTrue() }
-        ids[0].assert().isEqualTo(RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", "r-1", 0))
+        ids.assert().containsExactly(id(reserve("mug")), id(reserve("cup")))
+    }
+
+    /** Commands to different targets keep their ids in any order: a handler may send them concurrently. */
+    @Test
+    fun `commands to different targets take the same ids in another order, one target's by its order`() {
+        val first = RouteCallRequests("shop.relay", mary, null, "r-1")
+        val again = RouteCallRequests("shop.relay", mary, null, "r-1")
+        val sent = listOf(reserve("mug"), reserve("cup"), reserve("mug", "pear"))
+        val ids = sent.map { first.next(it) }
+        val reordered = sent.reversed().map { again.next(it) }.reversed()
+        // Each target keeps its id; the two to one aggregate are told apart by their order alone, so they swap.
+        reordered[1].assert().isEqualTo(ids[1])
+        listOf(reordered[0], reordered[2]).assert().isEqualTo(listOf(ids[2], ids[0]))
+        ids.assert().containsExactly(id(sent[0]), id(sent[1]), id(sent[2], index = 1))
     }
 
     @Test
-    fun `another route, tenant, subject, request id or index derives another id, and no decide function's`() {
-        val base = RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", "r-1", 0)
+    fun `another route, tenant, subject, target, request id, command target or index derives another id`() {
+        val mug = reserve("mug")
+        val base = id(mug)
         listOf(
-            RouteCallRequests.requestIdOf("shop.pair", "t1", "mary", "r-1", 0),
-            RouteCallRequests.requestIdOf("shop.relay", "t2", "mary", "r-1", 0),
-            RouteCallRequests.requestIdOf("shop.relay", "t1", "bob", "r-1", 0),
-            RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", "r-2", 0),
-            RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", "r-1", 1),
+            RouteCallRequests.requestIdOf("shop.pair", "t1", "mary", null, "r-1", mug, 0),
+            RouteCallRequests.requestIdOf("shop.relay", "t2", "mary", null, "r-1", mug, 0),
+            RouteCallRequests.requestIdOf("shop.relay", "t1", "bob", null, "r-1", mug, 0),
+            RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", null, "r-2", mug, 0),
+            id(mug, index = 1),
+            // The tenant and scope the call acts in (Wow-Scope), and the request's own.
+            id(mug, target = TargetScope.of("t2", Scope("bob"))),
+            id(mug, target = TargetScope.of(scope = Scope("bob"))),
+            id(mug, target = TargetScope.of(scope = Scope(null, "bob"))),
+            id(CommandRequest.of(Reserve("mug"), "mug", type, targetScope = TargetScope.of("t2"))),
+            // Another aggregate, type or command class; an aggregate the request leaves to admission.
+            id(reserve("cup", "mug")),
+            id(CommandRequest.of(Reserve("mug"), "mug", AggregateType("inventory", "shelf"))),
+            id(CommandRequest.of(Release("mug"), "mug", type)),
+            id(CommandRequest.of(Reserve("mug"), type = type)),
             // Fields that would join alike if they were not length-prefixed.
-            RouteCallRequests.requestIdOf("shop.relay1", "t", "mary", "r-1", 0),
+            RouteCallRequests.requestIdOf("shop.relay1", "t", "mary", null, "r-1", mug, 0),
             DecidingCommand.requestIdOf(AggregateType("shop", "relay"), "t1", "r-1", 0),
         ).forEach { it.assert().isNotEqualTo(base) }
     }
 
     @Test
     fun `a caller with no subject derives no id`() {
-        RouteCallRequests("shop.relay", Caller.ANONYMOUS, "r-1").next().assert().isNull()
-        RouteCallRequests("shop.relay", Caller.of(tenantId = "t1"), "r-1").next().assert().isNull()
+        RouteCallRequests("shop.relay", Caller.ANONYMOUS, null, "r-1").next(request).assert().isNull()
+        RouteCallRequests("shop.relay", Caller.of(tenantId = "t1"), null, "r-1").next(request).assert().isNull()
     }
 
     @Test
@@ -80,6 +114,6 @@ class RouteCallRequestsTest {
                 .isEqualTo(DecidingCommand.requestIdOf(type, "t1", "deciding", 0))
         }
         RouteCallRequest("wow:route").toString().assert().contains("wow:route")
-        RouteCallRequests("shop.relay", mary, "r-1").toString().assert().contains("shop.relay")
+        RouteCallRequests("shop.relay", mary, null, "r-1").toString().assert().contains("shop.relay")
     }
 }

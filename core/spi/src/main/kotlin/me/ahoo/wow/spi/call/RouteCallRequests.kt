@@ -15,7 +15,10 @@ package me.ahoo.wow.spi.call
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.spi.id.DerivedIds
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -23,26 +26,35 @@ import kotlin.coroutines.CoroutineContext
 
 /**
  * The request ids of the commands a call of a service route sends through its commands with no request id of their
- * own (#8973): the [index]-th (from 0) takes [requestIdOf] the route, the call's [caller] and its [requestId]
- * (`Wow-Request-Id`). So a route called again with the request id of a call whose answer was lost sends the same
- * commands under the same request ids, and their aggregates answer them as the repeats they are, with the first
- * call's commits, rather than deciding them again: as a decide function's calls ([DecidingCommand]), as long as the
- * handler sends its commands in a fixed order.
+ * own (#8973): each takes [requestIdOf] the route, the call's [caller], the [target] it acts in (`Wow-Scope`), its
+ * [requestId] (`Wow-Request-Id`), the command's own target (its aggregate type and id, its command class and the
+ * target scope it names) and its index among the call's commands to that target. So a route called again with the
+ * request id of a call whose answer was lost sends the same commands under the same request ids, and their aggregates
+ * answer them as the repeats they are, with the first call's commits, rather than deciding them again: as a decide
+ * function's calls ([DecidingCommand]). Commands to different targets are told apart whatever their order, so a
+ * handler may send them concurrently; commands of one class to one aggregate are told apart by their order alone, so
+ * the handler sends those in a fixed order.
  *
- * The ids are the call's, whichever caller a command is sent as: the route, the call's caller (its tenant and subject)
- * and the call's request id, so another route, or another caller, sending the same `Wow-Request-Id` derives others. A
- * caller with no subject (the anonymous caller) has no ids derived: two such callers are not told apart, and one would
- * be answered with the other's commit, so each command takes a new id, and the call is not deduplicated.
+ * The ids are the call's, whichever caller a command is sent as, so another route, another caller, another target or
+ * another request id derives others. A caller with no subject (the anonymous caller) has no ids derived: two such
+ * callers are not told apart, and one would be answered with the other's commit, so each command takes a new id, and
+ * the call is not deduplicated.
  */
 @InternalWowApi
-class RouteCallRequests(private val route: String, private val caller: Caller, private val requestId: String) {
-    /** The index the next command of the call takes. */
-    private val sent = AtomicInteger()
+class RouteCallRequests(
+    private val route: String,
+    private val caller: Caller,
+    private val target: TargetScope?,
+    private val requestId: String,
+) {
+    /** The index the next command of the call takes, by its target ([sendKeyOf]). */
+    private val sent = ConcurrentHashMap<String, AtomicInteger>()
 
-    /** The request id of the call's next command with no id of its own, or null when its caller has no subject. */
-    fun next(): String? {
+    /** The request id of the call's next [request] with no id of its own, or null when its caller has no subject. */
+    fun next(request: CommandRequest<*>): String? {
         val subject = caller.subject ?: return null
-        return requestIdOf(route, caller.tenantId, subject, requestId, sent.getAndIncrement())
+        val index = sent.computeIfAbsent(sendKeyOf(request)) { AtomicInteger() }.getAndIncrement()
+        return requestIdOf(route, caller.tenantId, subject, target, requestId, request, index)
     }
 
     override fun toString(): String = "RouteCallRequests($route, $requestId)"
@@ -52,11 +64,48 @@ class RouteCallRequests(private val route: String, private val caller: Caller, p
         private const val ROUTE = "route"
 
         /**
-         * The request id of the [index]-th command (from 0) a call of [route] (`context.name`) by the caller [subject]
-         * of [tenantId] sends under the call's [requestId]: a name-based UUID of them all, in [DerivedIds.encoded].
+         * The request id of [request], the [index]-th command (from 0) to its target that a call of [route]
+         * (`context.name`) by the caller [subject] of [tenantId], acting in [target], sends under the call's
+         * [requestId]: a name-based UUID of them all, in [DerivedIds.encoded].
          */
-        fun requestIdOf(route: String, tenantId: String, subject: String, requestId: String, index: Int): String =
-            DerivedIds.idOf(DerivedIds.encoded(ROUTE, route, tenantId, subject, requestId, index.toString()))
+        @Suppress("LongParameterList") // Each part of the call that tells one derived request from another.
+        fun requestIdOf(
+            route: String,
+            tenantId: String,
+            subject: String,
+            target: TargetScope?,
+            requestId: String,
+            request: CommandRequest<*>,
+            index: Int,
+        ): String = DerivedIds.idOf(
+            DerivedIds.encoded(
+                ROUTE,
+                route,
+                tenantId,
+                subject,
+                targetOf(target),
+                requestId,
+                sendKeyOf(request),
+                index.toString(),
+            ),
+        )
+
+        /** Where [request] goes: its aggregate type and id, its command class and the target scope it names. */
+        private fun sendKeyOf(request: CommandRequest<*>): String = DerivedIds.encoded(
+            present(request.type?.toString()),
+            present(request.aggregateId),
+            request.command.javaClass.name,
+            targetOf(request.targetScope),
+        )
+
+        private fun targetOf(target: TargetScope?): String = DerivedIds.encoded(
+            present(target?.tenantId),
+            present(target?.scope?.ownerId),
+            present(target?.scope?.spaceId),
+        )
+
+        /** [value] told apart from its absence: an absent value is empty, a present one starts with `=`. */
+        private fun present(value: String?): String = value?.let { "=$it" }.orEmpty()
     }
 }
 

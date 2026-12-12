@@ -162,6 +162,9 @@ class ServiceRouteCommandsTest {
     /** `alice` of [TENANT], who may act across scopes, naming another tenant's owner `bob` in `Wow-Scope`. */
     private val elsewhere = mapOf("X-Admin" to "true", WowHeaders.SCOPE to "tenant=\"other\", owner=\"bob\"")
 
+    /** The target [elsewhere] names. */
+    private val bobOfOther = TargetScope.of("other", Scope("bob"))
+
     private fun Command<*>.where() = listOf(ref.tenantId, scope.ownerId)
 
     private fun Command<*>.recorded() = operator!!.let { listOf(it.id, it.tenantId, it.actedElsewhere) }
@@ -303,10 +306,10 @@ class ServiceRouteCommandsTest {
         }
         // Each takes the id its call derives, which the client reads where it sends (#8973).
         ids.assert().containsExactly(
-            routeId("relay", "r-send", 0),
-            routeId("relay", "r-wait", 0),
-            routeId("relay", "r-stream", 0),
-            routeId("relay", "r-scoped", 0),
+            routeId("relay", "r-send", "c-1", target = bobOfOther),
+            routeId("relay", "r-wait", "c-1", target = bobOfOther),
+            routeId("relay", "r-stream", "c-1", target = bobOfOther),
+            routeId("relay", "r-scoped", "c-1", target = bobOfOther, own = TargetScope.of(scope = Scope("carol"))),
         )
         sent.map { (caller, _) -> caller?.tenantId to caller?.subject }.distinct().assert()
             .containsExactly(TENANT to "alice")
@@ -367,11 +370,31 @@ class ServiceRouteCommandsTest {
         again.status.assert().describedAs(again.body.toString()).isEqualTo(200)
         node.commands.map { (it.body as AddItem).sku }.assert().containsExactly("apple", "apple")
         // The route's command took the id derived from the call, under the framework's namespace.
-        node.commands.first().requestId.assert().isEqualTo(routeId("relay", "r-1", 0))
+        node.commands.first().requestId.assert().isEqualTo(routeId("relay", "r-1", "c-1"))
     }
 
-    private fun routeId(route: String, requestId: String, index: Int, subject: String = "alice") =
-        RouteCallRequests.requestIdOf("$CONTEXT.$route", TENANT, subject, requestId, index)
+    /**
+     * The id the call [requestId] of [route] by [subject], acting in [target], derives for its [index]-th `AddItem` to
+     * the cart [cart], which names [own] as its target.
+     */
+    @Suppress("LongParameterList")
+    private fun routeId(
+        route: String,
+        requestId: String,
+        cart: String,
+        index: Int = 0,
+        subject: String = "alice",
+        target: TargetScope? = null,
+        own: TargetScope? = null,
+    ) = RouteCallRequests.requestIdOf(
+        "$CONTEXT.$route",
+        TENANT,
+        subject,
+        target,
+        requestId,
+        CommandRequest.of(AddItem("any"), cart, targetScope = own),
+        index,
+    )
 
     private val r2 = mapOf(WowHeaders.REQUEST_ID to "r-2")
 
@@ -384,7 +407,7 @@ class ServiceRouteCommandsTest {
         again.status.assert().describedAs(again.body.toString()).isEqualTo(200)
         node.commands.map { (it.body as AddItem).sku }.assert().containsExactly("apple", "pear")
         node.commands.map { it.requestId }.assert()
-            .containsExactly(routeId("pair", "r-2", 0), routeId("pair", "r-2", 1))
+            .containsExactly(routeId("pair", "r-2", "c-1"), routeId("pair", "r-2", "c-2"))
         // Called once more, both are the duplicates they are.
         node.post("/$CONTEXT/pair", null, headers = r2).status.assert().isEqualTo(200)
         node.commands.size.assert().isEqualTo(2)
@@ -397,7 +420,7 @@ class ServiceRouteCommandsTest {
             val routed = node.post("/$CONTEXT/relay/as-service/c-1", null, headers = r3)
             routed.status.assert().describedAs(routed.body.toString()).isEqualTo(200)
         }
-        node.commands.single().requestId.assert().isEqualTo(routeId("relay", "r-3", 0))
+        node.commands.single().requestId.assert().isEqualTo(routeId("relay", "r-3", "c-1"))
     }
 
     @Test
@@ -416,8 +439,8 @@ class ServiceRouteCommandsTest {
         node.post("/$CONTEXT/relay/plain/c-1", null, headers = r5).status.assert().isEqualTo(200)
         node.post("/$CONTEXT/relay/plain/c-6", null, user = "bob", headers = r5).status.assert().isEqualTo(200)
         node.commands.map { it.requestId }.assert()
-            .containsExactly(routeId("relay", "r-5", 0), routeId("relay", "r-5", 0, subject = "bob"))
-        routeId("relay", "r-5", 0).assert().isNotEqualTo(routeId("pair", "r-5", 0))
+            .containsExactly(routeId("relay", "r-5", "c-1"), routeId("relay", "r-5", "c-6", subject = "bob"))
+        routeId("relay", "r-5", "c-1").assert().isNotEqualTo(routeId("pair", "r-5", "c-1"))
     }
 
     /**

@@ -14,6 +14,8 @@
 package me.ahoo.wow.kernel.route
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -38,10 +40,12 @@ import me.ahoo.wow.spi.call.RouteCallRequests
  * scope, as [CommandClient.of] gives one everywhere else: its requests still take the call's request ids.
  *
  * A request with no request id of its own takes the next of the call's [requests] (#8973), whichever caller it is sent
- * as: the call's id, so a route called again under the same request id sends the same commands under the same ids.
+ * as: the call's id, so a route called again under the same request id sends the same commands under the same ids. A
+ * client of Wow's takes it ([me.ahoo.wow.spi.call.requestIdOf]); a client of the application's own takes it only
+ * through one of Wow's.
  *
  * The one rule of a call's commands, which the edge gives a handler and the test DSL's call gives it too: built by
- * [Companion.of].
+ * [Companion.of] with the call's [requests].
  */
 @InternalWowApi
 class RouteCallCommands private constructor(
@@ -55,6 +59,7 @@ class RouteCallCommands private constructor(
         /**
          * The commands of a call of [caller] over [client]: [client]'s client of [caller], sending in [target] for what
          * a request leaves out when the call acts in one, and as it is when the call acts in the caller's own scope.
+         * Its requests take no request id of the call's: a call that has one gives it to the other [of].
          */
         fun of(client: CommandClient, caller: Caller, target: TargetScope?): CommandClient {
             val sender = client.of(caller)
@@ -88,19 +93,20 @@ class RouteCallCommands private constructor(
         derived(request) { client.wait(inTarget(request)) }
 
     override fun stream(request: CommandRequest<*>): Flow<CommandResult> {
-        val sent = client.stream(inTarget(request))
-        return requestOf(request)?.let { sent.flowOn(it) } ?: sent
+        val derived = requestId(request) ?: return client.stream(inTarget(request))
+        // Each collection sends the request again, under the same id.
+        return flow { emitAll(client.stream(inTarget(request)).flowOn(RouteCallRequest(derived))) }
     }
 
     /** [send] in a context giving [request] the call's next request id, when it takes one. */
     private suspend fun derived(request: CommandRequest<*>, send: suspend () -> CommandResult): CommandResult {
-        val derived = requestOf(request) ?: return send()
-        return withContext(derived) { send() }
+        val derived = requestId(request) ?: return send()
+        return withContext(RouteCallRequest(derived)) { send() }
     }
 
     /** The call's next request id for [request], when it names none of its own and the call derives one. */
-    private fun requestOf(request: CommandRequest<*>): RouteCallRequest? =
-        if (request.requestId == null) requests?.next()?.let(::RouteCallRequest) else null
+    private fun requestId(request: CommandRequest<*>): String? =
+        if (request.requestId == null) requests?.next(request) else null
 
     override fun toString(): String = "RouteCallCommands($client)"
 

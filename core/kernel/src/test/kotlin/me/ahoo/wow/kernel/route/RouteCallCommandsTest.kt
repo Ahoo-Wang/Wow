@@ -14,6 +14,8 @@
 package me.ahoo.wow.kernel.route
 
 import io.mockk.mockk
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -74,20 +76,47 @@ class RouteCallCommandsTest {
         RouteCallCommands.of(Recording(), mary, target = null).toString().assert().isEqualTo("the node's commands")
     }
 
+    private fun id(request: CommandRequest<*>, index: Int = 0, target: TargetScope? = null) =
+        RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", target, "r-1", request, index)
+
     @Test
     fun `with them, every command takes the call's next id, whichever caller it is sent as`(): Unit = runBlocking {
-        val requests = RouteCallRequests("shop.relay", mary, "r-1")
-        val commands = RouteCallCommands.of(Recording(), mary, target = null, requests)
+        val requests = RouteCallRequests("shop.relay", mary, target, "r-1")
+        val commands = RouteCallCommands.of(Recording(), mary, target, requests)
         commands.send(reserve("mug"))
         commands.of(billing).wait(reserve("cup"))
         commands.of(billing).of(billing).stream(reserve("pen")).toList()
         commands.of(mary).wait(CommandRequest.of(Reserve("own"), "own", stock, requestId = "own"))
         sent.map { it.third }.assert().containsExactly(
-            RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", "r-1", 0),
-            RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", "r-1", 1),
-            RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", "r-1", 2),
+            id(reserve("mug"), target = target),
+            id(reserve("cup"), target = target),
+            id(reserve("pen"), target = target),
             "own",
         )
         sent.map { it.first }.assert().containsExactly(mary, billing, billing, mary)
+    }
+
+    /** A handler's commands to different targets, sent in another order or concurrently, keep their ids (#8973). */
+    @Test
+    fun `a call retried with its commands in another order sends each under its first id`(): Unit = runBlocking {
+        val first = RouteCallCommands.of(Recording(), mary, null, RouteCallRequests("shop.relay", mary, null, "r-1"))
+        first.wait(reserve("mug"))
+        first.wait(reserve("cup"))
+        val again = RouteCallCommands.of(Recording(), mary, null, RouteCallRequests("shop.relay", mary, null, "r-1"))
+        listOf(async { again.wait(reserve("cup")) }, async { again.wait(reserve("mug")) }).awaitAll()
+        sent.size.assert().isEqualTo(4)
+        for (aggregate in listOf("mug", "cup")) {
+            sent.filter { it.second.aggregateId == aggregate }.map { it.third }.assert()
+                .containsExactly(id(reserve(aggregate)), id(reserve(aggregate)))
+        }
+    }
+
+    @Test
+    fun `a stream collected again sends its request again under the same id`(): Unit = runBlocking {
+        val commands = RouteCallCommands.of(Recording(), mary, null, RouteCallRequests("shop.relay", mary, null, "r-1"))
+        val stream = commands.stream(reserve("mug"))
+        stream.toList()
+        stream.toList()
+        sent.map { it.third }.assert().containsExactly(id(reserve("mug")), id(reserve("mug")))
     }
 }

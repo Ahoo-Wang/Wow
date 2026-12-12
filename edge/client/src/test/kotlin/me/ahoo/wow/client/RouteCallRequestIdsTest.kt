@@ -42,7 +42,7 @@ class RouteCallRequestIdsTest {
 
     private val ref = BOX.ref("t1", "a b")
     private val alice = Caller.of(tenantId = "t1", scope = Scope("alice"), subject = "alice")
-    private val derived = RouteCallRequests.requestIdOf("shop.relay", "t1", "alice", "r-1", 0)
+    private val derived = RouteCallRequests("shop.relay", alice, null, "r-1").next(deliver("mug"))!!
 
     private fun client(mode: ClientMode = ClientMode.Service(SERVICE)) = WowClient.open(
         mode,

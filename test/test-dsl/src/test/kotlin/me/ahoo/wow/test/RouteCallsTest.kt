@@ -128,6 +128,10 @@ class RouteCallsTest {
             commands.calls.single().caller.assert().isEqualTo(Caller.ANONYMOUS)
         }
 
+    /** The id a call of mary under `r-1` in its own scope derives for its first [request] to that target. */
+    private fun derived(request: CommandRequest<*>) =
+        RouteCallRequests.requestIdOf("", "t1", "mary", null, "r-1", request, 0)
+
     /** A handler called twice with one request id sends the same request ids, as a node's call does (#8973). */
     @Test
     fun `a route call's commands take ids derived from its request id, none for a caller with no subject`(): Unit =
@@ -142,8 +146,8 @@ class RouteCallsTest {
             val ids = commands.calls.map { it.requestId }
             ids.take(3).assert().isEqualTo(ids.drop(3))
             ids.take(2).assert().containsExactly(
-                RouteCallRequests.requestIdOf("", "t1", "mary", "r-1", 0),
-                RouteCallRequests.requestIdOf("", "t1", "mary", "r-1", 1),
+                derived(CommandRequest.of(Reserve("mug"), "mug", type = stock)),
+                derived(CommandRequest.of(Reserve("cup"), "cup", type = stock)),
             )
             ids[2].assert().isEqualTo("own")
             val anonymous = answeringCommandClient { it.committed() }

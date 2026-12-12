@@ -52,6 +52,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  * [target]; its commands are [commands] sending as [caller], in [target] for what a request leaves out. Both by the
  * rules a node applies to them ([RouteCallQueries], [RouteCallCommands]).
  *
+ * A command it sends with no request id of its own takes one derived from [requestId], as a node's call does (#8973):
+ * a call is one `routeCall`, so a test that calls a handler again under the same request id, as a retrying caller
+ * would, builds another with that id, and sees the same commands sent under the same ids.
+ *
  * Left at a default: the anonymous caller ([Caller.ANONYMOUS]), its own tenant and scope, the request id
  * `request-1`, and neither queries nor commands. A handler that reads or sends then fails the test, naming what to
  * give `routeCall`; an [answeringCommandClient] answers the commands, and `memoryQueries` of `wow-test-query` serves
@@ -119,7 +123,7 @@ private class TestRouteCall(
      * them (#8973): a test calling a handler twice with one request id sees it send the same ids. The call names no
      * route, so they are not the ids a node gives the same call.
      */
-    private val requests = RouteCallRequests("", caller, requestId)
+    private val requests = RouteCallRequests("", caller, target, requestId)
 
     override val queries: Queries
         get() {
