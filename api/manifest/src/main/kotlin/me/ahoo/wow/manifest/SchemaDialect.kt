@@ -24,6 +24,9 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  */
 @InternalWowApi
 object SchemaDialect {
+    /** Per-value descriptions of an enumeration (`x-wow-enum-descriptions`), keyed by wire value. */
+    const val ENUM_DESCRIPTIONS: String = "x-wow-enum-descriptions"
+
     /** What a keyword of a definition does. */
     @InternalWowApi
     enum class Role {
@@ -93,6 +96,7 @@ object SchemaDialect {
         "\$comment" to Role.ANNOTATION,
         "title" to Role.ANNOTATION,
         "description" to Role.ANNOTATION,
+        ENUM_DESCRIPTIONS to Role.ANNOTATION,
         "default" to Role.ANNOTATION,
         "examples" to Role.ANNOTATION,
         "deprecated" to Role.ANNOTATION,

@@ -18,6 +18,11 @@ import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
+import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import kotlin.reflect.KProperty
@@ -70,6 +75,9 @@ internal object SchemaWords {
         builder.forTypesInGeneral()
             .withTitleResolver { scope -> summary(scope.type.erasedType.declaredAnnotations.asList()) }
             .withDescriptionResolver { scope -> description(scope.type.erasedType.declaredAnnotations.asList()) }
+            .withTypeAttributeOverride { attributes, scope, _ ->
+                writeEnumDescriptions(attributes, scope.type.erasedType)
+            }
         builder.forFields()
             .withTitleResolver { wordOf(it, ::summary) }
             .withDescriptionResolver { wordOf(it, ::description) }
@@ -124,6 +132,38 @@ internal object SchemaWords {
     /** The description the [annotations] of one element declare, as [summary] reads the summary. */
     private fun description(annotations: List<Annotation>): String? =
         annotations.firstNotNullOfOrNull { words((it as? Description)?.value) } ?: swagger(annotations, "description")
+
+    /**
+     * Writes `x-wow-enum-descriptions` onto an enum type's schema for every constant listed in `enum` or `const` that
+     * carries `@Description`, `@Schema(description = ...)`, `@Summary` or `@Schema(title = ...)`, keyed by its wire
+     * value so property-level descriptions never shadow per-value enum descriptions.
+     */
+    private fun writeEnumDescriptions(attributes: ObjectNode, type: Class<*>) {
+        if (!type.isEnum) return
+        val listed = listedWireKeys(attributes)
+        if (listed.isEmpty()) return
+        val descriptions = linkedMapOf<String, String>()
+        type.enumConstants.orEmpty().forEach { constant ->
+            val enumConstant = constant as Enum<*>
+            val annotations = type.getDeclaredField(enumConstant.name).declaredAnnotations.asList()
+            val text = description(annotations) ?: summary(annotations) ?: return@forEach
+            val key = wireKeyOf(StateJson.mapper.valueToTree(enumConstant))
+            if (key in listed) descriptions[key] = text
+        }
+        if (descriptions.isEmpty()) return
+        val target = attributes.putObject(SchemaDialect.ENUM_DESCRIPTIONS)
+        descriptions.forEach(target::put)
+    }
+
+    private fun listedWireKeys(attributes: ObjectNode): Set<String> {
+        val enumNode = attributes.get(SchemaShapes.ENUM) as? ArrayNode
+        if (enumNode != null) {
+            return enumNode.mapTo(linkedSetOf(), ::wireKeyOf)
+        }
+        return attributes.get(SchemaShapes.CONST)?.let { setOf(wireKeyOf(it)) } ?: emptySet()
+    }
+
+    private fun wireKeyOf(node: JsonNode): String = if (node.isString) node.asString() else node.toString()
 
     /**
      * What swagger's `@Schema` among [annotations] says by its [attribute], `title` or `description`: the first that
