@@ -57,7 +57,7 @@ import { recordIssueNamer } from '../record/issueNames.js';
  * sits in the same track as its neighbours.
  */
 const PILL_FRAME =
-  'fve:border-border fve:bg-muted/40 fve:data-[blank]:border-dashed fve:data-[invalid]:border-destructive fve:data-[warning]:border-warning fve:@[40rem]:data-[wide]:col-span-2 fve:relative fve:flex fve:min-w-0 fve:flex-wrap fve:items-center fve:gap-1 fve:rounded-md fve:border fve:py-0.5 fve:pr-0.5 fve:pl-2 fve:text-sm';
+  'fve:border-border fve:bg-muted/40 fve:data-[blank]:border-dashed fve:data-[invalid]:border-destructive fve:data-[warning]:border-warning fve:@[54.375rem]:data-[wide]:col-span-2 fve:relative fve:flex fve:min-w-0 fve:flex-wrap fve:items-center fve:gap-1 fve:rounded-md fve:border fve:py-0.5 fve:pr-0.5 fve:pl-2 fve:text-sm';
 
 /**
  * One condition: a field, an operator and whatever value editor the kind
@@ -168,15 +168,17 @@ export function ConditionPill({
     found => !found.code.startsWith('filter.operator.'),
   );
   const holdsTree = editor?.input === 'predicate';
-  // Two inputs need two cells' room; below two columns there is only the one.
-  // A list of numbers asks for the same room: its values sit beside the field
-  // they are typed into, and in one cell they wrap after the first.
+  // Two inputs (or a duration's four controls) need two cells' room; below
+  // two columns (`54.375rem` = 2 × 27rem + 0.375rem gap) there is only the
+  // one. A list of numbers asks for the same room: its values sit beside the
+  // field they are typed into, and in one cell they wrap after the first.
   const wide =
     editor?.range === true ||
     (editor?.input === 'number' && editor.multiple === true) ||
     editor?.input === 'date' ||
     editor?.input === 'dateRange' ||
-    editor?.input === 'relativeDate';
+    editor?.input === 'relativeDate' ||
+    editor?.input === 'duration';
 
   const operatorSelect = (
     <Select
@@ -377,8 +379,9 @@ export function ConditionPill({
       aria-describedby={errors.length > 0 ? reasonId : undefined}
       // `flex-wrap`: the answer (the value with its negation and its ✕) takes
       // a line of its own where the strip is too narrow to hold the whole
-      // sentence on one — see the floor on the value below. Nothing wraps at
-      // a strip width the track was designed for (`GroupBlock`'s 23rem).
+      // sentence on one — see the definite floor on `filter-answer` below.
+      // Nothing wraps at a strip width the track was designed for
+      // (`GroupBlock`'s 27rem).
       className={PILL_FRAME}
     >
       {pending && <PendingDot named className={PENDING_AT_CORNER} />}
@@ -415,31 +418,22 @@ export function ConditionPill({
           so a registry rename cannot silently give the pill its borders
           back. */}
       {/* The answer and what is done to it wrap as one: the value, the
-          negation and the ✕. Laid out as three items of the pill, the value
-          could still fit at its floor while the ✕ after it could not, and the
-          ✕ took a line to itself under a sentence that had room for nothing
-          else. No `min-w-0` here: the group's own content (the value's floor
-          and the two buttons) is the width the pill wraps on. */}
+          negation and the ✕. The definite floor lives here (clamped to 100%
+          for narrow bands) rather than on `filter-value`: with `min-width:
+          auto`, any child's intrinsic `min-content` (such as a multi-selected
+          label or chip input) bubbled up and inflated the wrap threshold,
+          while a bare `min-w-0` here disabled wrapping altogether. A definite
+          floor on `filter-answer` plus pure `min-w-0 flex-1` on `filter-value`
+          keeps wrapping strictly at value floor + trailing buttons and lets
+          the value control shrink cleanly inside that budget. */}
       <div
         data-slot="filter-answer"
-        className="fve:flex fve:flex-1 fve:items-center fve:gap-1"
+        className={cn(
+          'fve:flex fve:flex-1 fve:items-center fve:gap-1',
+          answerFloor(negatable, editor?.input === 'none', wide),
+        )}
       >
-        <div
-          data-slot="filter-value"
-          className={cn(
-            'fve:min-w-0 fve:flex-1',
-            // The floor that decides where the pill wraps. A value control is
-            // the answer itself, and below a few characters it stops being one:
-            // on a 420-wide strip the field's name and the operator left 38px,
-            // in which a range's second box ran 31px past the ✕ and an enum
-            // select showed its chevron and none of the value. The floor makes
-            // the value drop to a line of its own instead, with the negation
-            // and the ✕ beside it, where it has the rest of the pill — 6rem for
-            // one input, 9rem for the two a range or a date needs. Above the
-            // floor it still takes only what is left, and clamps.
-            wide ? 'fve:min-w-36' : 'fve:min-w-24',
-          )}
-        >
+        <div data-slot="filter-value" className="fve:min-w-0 fve:flex-1">
           {/* `field` is defined wherever `editor` is — the descriptor comes
             from its kind — and is named so the fallback can say which kind
             asked for an input nobody wrote. */}
@@ -529,6 +523,31 @@ function operatorLabel(
     undefined,
     operator.split('_').join(' ').toLowerCase(),
   );
+}
+
+/**
+ * Definite wrap floor for `[data-slot="filter-answer"]`: value floor (0 when
+ * the operator takes no value, 6rem for a single input, 9rem for a wide
+ * editor) plus the trailing buttons (`negate` + `✕` in simple mode, `✕` alone
+ * in advanced mode) and their gaps, clamped to `100%` so narrow bands never
+ * overflow.
+ */
+function answerFloor(
+  negatable: boolean | undefined,
+  noValue: boolean,
+  wide: boolean,
+): string {
+  if (noValue)
+    return negatable
+      ? 'fve:min-w-[min(4rem,100%)]'
+      : 'fve:min-w-[min(2rem,100%)]';
+  if (wide)
+    return negatable
+      ? 'fve:min-w-[min(13rem,100%)]'
+      : 'fve:min-w-[min(11rem,100%)]';
+  return negatable
+    ? 'fve:min-w-[min(10rem,100%)]'
+    : 'fve:min-w-[min(8rem,100%)]';
 }
 
 function samePath(a: FilterPath, b: FilterPath): boolean {

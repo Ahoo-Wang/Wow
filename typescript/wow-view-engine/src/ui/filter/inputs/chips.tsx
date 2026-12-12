@@ -19,8 +19,6 @@ import { Button } from '../../components/button.js';
 import {
   Combobox,
   ComboboxChip,
-  ComboboxChips,
-  ComboboxChipsInput,
   ComboboxEmpty,
   ComboboxItem,
   ComboboxList,
@@ -28,6 +26,7 @@ import {
 } from '../../components/combobox.js';
 import { IconTooltip } from '../../kit/IconButton.js';
 import { useViewMessages } from '../../kit/MessagesProvider.js';
+import { PillChips, PillChipsInput } from '../../kit/pills.js';
 import { ComboboxContent } from '../../kit/popups.js';
 import { isPlainEnter } from '../enter.js';
 
@@ -142,14 +141,15 @@ export function ValueChips<T extends string | number>({
     >
       <ComboboxValue>
         {(selected: T[]) => (
-          <ComboboxChips aria-label={label}>
+          <PillChips aria-label={label}>
             {selected.map(item => (
               <ComboboxChip
                 key={item}
                 aria-label={String(item)}
+                className="fve:max-w-full"
                 showRemove={false}
               >
-                {String(item)}
+                <span className="fve:min-w-0 fve:truncate">{String(item)}</span>
                 {/* The registry's chip draws its ✕ with no name; the
                     primitive's own remove part, named after the value and
                     said on hover like every icon button here (D12). */}
@@ -169,7 +169,7 @@ export function ValueChips<T extends string | number>({
                 </IconTooltip>
               </ComboboxChip>
             ))}
-            <ComboboxChipsInput
+            <PillChipsInput
               aria-label={messages.label('label.filter.new-value-of', {
                 field: label,
               })}
@@ -207,7 +207,7 @@ export function ValueChips<T extends string | number>({
                 if (!open) commit();
               }}
             />
-          </ComboboxChips>
+          </PillChips>
         )}
       </ComboboxValue>
       <ComboboxContent>

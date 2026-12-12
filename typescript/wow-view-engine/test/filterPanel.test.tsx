@@ -370,16 +370,62 @@ describe('FilterPanel tree editing', () => {
       actions.compareDocumentPosition(conditions) &
         Node.DOCUMENT_POSITION_PRECEDING,
     ).toBeTruthy();
-    // A bare `minmax(23rem, …)` is a floor the track keeps even when the
+    // A bare `minmax(27rem, …)` is a floor the track keeps even when the
     // band is narrower than it, so at a phone's width every column stayed
     // at the floor and the pills hung past the editor band. Clamped to the
-    // band, the column is 23rem (one condition's sentence on one line, its
-    // negation and its ✕ included) where there is 23rem and the band's width
-    // where there is not.
+    // band, the column is 27rem (one condition's sentence on one line across
+    // every built-in kind in English and Chinese, negation included) where
+    // there is 27rem and the band's width where there is not.
     // A **surviving class assertion**: how many condition columns fit is a
     // grid template, and the number of columns it comes to at a given width
     // is the browser story's to count.
-    expect(conditions.className).toContain('minmax(min(23rem,100%),1fr)');
+    expect(conditions.className).toContain('minmax(min(27rem,100%),1fr)');
+  });
+
+  it('sets a definite wrap floor on filter-answer and keeps filter-value shrinkable', () => {
+    const { filter } = panel();
+    act(() => {
+      filter().addLeaf('warehouse');
+      filter().addLeaf('amount');
+      filter().updateLeaf([1], { operator: FilterOperator.BETWEEN });
+      filter().addLeaf('id');
+      filter().updateLeaf([2], { operator: FilterOperator.IS_NULL });
+    });
+    const parts = (name: string) => {
+      const pill = screen.getByRole('group', { name });
+      const value = pill.querySelector<HTMLElement>(
+        '[data-slot="filter-value"]',
+      )!;
+      // Surviving class assertion: flex sizing contract verified in Chromium stories.
+      expect(value.className).toBe('fve:min-w-0 fve:flex-1');
+      return {
+        pill,
+        answer: pill.querySelector<HTMLElement>('[data-slot="filter-answer"]')!,
+      };
+    };
+    const wide = parts('Amount condition');
+    expect(wide.pill.hasAttribute('data-wide')).toBe(true);
+    expect(wide.pill.className).toContain(
+      'fve:@[54.375rem]:data-[wide]:col-span-2',
+    );
+    expect(parts('Warehouse condition').answer.className).toContain(
+      'fve:min-w-[min(10rem,100%)]',
+    );
+    expect(wide.answer.className).toContain('fve:min-w-[min(13rem,100%)]');
+    expect(parts('Order condition').answer.className).toContain(
+      'fve:min-w-[min(4rem,100%)]',
+    );
+
+    act(() => filter().setMode('advanced'));
+    expect(parts('Warehouse condition').answer.className).toContain(
+      'fve:min-w-[min(8rem,100%)]',
+    );
+    expect(parts('Amount condition').answer.className).toContain(
+      'fve:min-w-[min(11rem,100%)]',
+    );
+    expect(parts('Order condition').answer.className).toContain(
+      'fve:min-w-[min(2rem,100%)]',
+    );
   });
 
   it('keeps the fields to add with when it has no way out of its own', () => {

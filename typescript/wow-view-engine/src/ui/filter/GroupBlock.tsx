@@ -207,18 +207,21 @@ export function ConditionStrip({
   return (
     <div
       data-slot="filter-conditions"
-      // 23rem is the width one condition's sentence needs on one line: the
-      // name (4rem), the operator (6rem, 7.4rem for the longest word a kind
-      // offers in Chinese), the value at its floor (6rem), the negation and
-      // the ✕ (1.75rem each), four gaps and the pill's own padding and
-      // border. It was 20rem, which held the sentence until the negation
-      // joined it: at 326px every pill then put its ✕ on a second line.
-      // `min(23rem,100%)` rather than `23rem`: a bare floor is one the track
-      // keeps even when the band is narrower than it, so at a phone's width
-      // every column was pinned to it and the pills hung past the editor
-      // band they are in. Clamped to the band, the column is the floor where
-      // there is room for it and the band's own width where there is not.
-      className="fve:@container fve:grid fve:grid-cols-[repeat(auto-fill,minmax(min(23rem,100%),1fr))] fve:gap-1.5"
+      // 27rem is the width one condition's sentence needs on one line across
+      // every built-in kind in English and Chinese, negated conditions
+      // included: the name (4rem), the optional negation badge (~2rem), the
+      // operator sizer (6–9rem for the longest operator a kind offers, e.g.
+      // 「不含其中任何一个」 or `does not exist`), the value at its floor
+      // (6rem), the negation switch and the ✕ (1.75rem each), gaps, pill
+      // chrome, and cross-platform font headroom. `min(27rem,100%)` rather
+      // than `27rem`: a bare floor is one the track keeps even when the band
+      // is narrower than it, so at a phone's width every column was pinned to
+      // it and the pills hung past the editor band they are in. Clamped to
+      // the band, the column is the floor where there is room for it and the
+      // band's own width where there is not. `ConditionPill`'s `data-wide`
+      // span-2 breakpoint (`54.375rem` = 2 × 27rem + 0.375rem gap) matches
+      // this track so a wide pill never creates an implicit second column.
+      className="fve:@container fve:grid fve:grid-cols-[repeat(auto-fill,minmax(min(27rem,100%),1fr))] fve:gap-1.5"
     >
       {group.children.map((child, index) => {
         const pressed = negated.get(index);
