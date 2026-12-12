@@ -23,6 +23,7 @@ import {
   type RecordData,
 } from '../model/index.js';
 import { joinCurrencies } from '../model/currency.js';
+import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
 import { isPercentStacked, stacks } from './chartOptions.js';
 import { currenciesAcross, metricCurrencyUnit } from './currency.js';
@@ -193,7 +194,7 @@ function crossesAtAPoint(
   const points = new Map<unknown, CurrencyReading[]>();
   for (const row of rows)
     for (const metric of metrics) {
-      if (typeof row[metric] !== 'number') continue;
+      if (measuredNumber(row[metric]) === undefined) continue;
       const entry = byAlias.get(metric);
       const readings = entry
         ? metricCurrencyUnit(entry, byAlias, row).readings

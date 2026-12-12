@@ -21,6 +21,7 @@ import {
 import { isRunning } from '../../analysis/derived.js';
 import {
   REFERENCE_STATISTICS,
+  measuredNumber,
   without,
   type CartesianSpec,
   type ChartSpec,
@@ -327,8 +328,10 @@ function ReferenceBands(props: SpecProps) {
     setBands(bands.map((entry, at) => (at === index ? band : entry)));
   const first = spec.series[0]?.metric;
   const values = rows
-    .map(row => (first === undefined ? undefined : row[first]))
-    .filter((value): value is number => typeof value === 'number');
+    .map(row =>
+      first === undefined ? undefined : measuredNumber(row[first]),
+    )
+    .filter((value): value is number => value !== undefined);
   const fresh: ReferenceBand = {
     axis: spec.series[0]?.axis ?? 'left',
     from: values.length > 0 ? Math.min(0, ...values) : 0,

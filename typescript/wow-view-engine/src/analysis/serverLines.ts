@@ -33,6 +33,7 @@ import {
   SortDirections,
   WindowFunctions,
 } from '../model/index.js';
+import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
 import { companionAliases } from './currency.js';
 import { timeGroup } from './timeAxis.js';
@@ -472,10 +473,10 @@ export function serverLineValues(
   if (rows.length === 0 || !rows.every(row => alias in row)) return undefined;
   return new Map(
     rows.map(row => {
-      const value = row[alias];
+      const value = measuredNumber(row[alias]);
       return [
         row[x],
-        typeof value === 'number' && Number.isFinite(value) ? value : null,
+        value !== undefined && Number.isFinite(value) ? value : null,
       ];
     }),
   );

@@ -27,6 +27,7 @@ import {
   DEFAULT_RUNTIME_LIMITS,
 } from '../model/index.js';
 import { inCurrency, joinCurrencies } from '../model/currency.js';
+import { measuredNumber } from '../model/values.js';
 import type { FieldKindRegistry } from '../filter/index.js';
 import { analysisScope } from './capability.js';
 import { companionsReading } from './currency.js';
@@ -339,7 +340,7 @@ export function projectAnalysis(
     if (!currency?.writes) return format;
     const reading = joinCurrencies(
       [...cut.rows, ...(overall ? [overall] : [])]
-        .filter(row => typeof row[alias] === 'number')
+        .filter(row => measuredNumber(row[alias]) !== undefined)
         .map(row => companionsReading(row, currency.companions)),
     );
     return reading?.type === 'one' ? inCurrency(format, reading.code) : format;
@@ -535,7 +536,7 @@ function settleRow(
   const mixed = [...currencies]
     .filter(
       ([alias, currency]) =>
-        typeof row[alias] === 'number' &&
+        measuredNumber(row[alias]) !== undefined &&
         companionsReading(row, currency.companions)?.type === 'mixed',
     )
     .map(([alias]) => alias);

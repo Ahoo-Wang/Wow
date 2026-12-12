@@ -14,6 +14,7 @@
 import { readInstant } from '../filter/index.js';
 import type { AnalysisViewConfig, RecordData } from '../model/index.js';
 import { AggregationGroupTypes, SortDirections } from '../model/index.js';
+import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
 import { narrowsGroups } from './top.js';
 
@@ -83,8 +84,7 @@ export type Measured = number | typeof UNMEASURED;
  * metric the row does not carry. None of them is 0.
  */
 export function measure(row: RecordData, alias: string): Measured {
-  const value = row[alias];
-  return typeof value === 'number' ? value : UNMEASURED;
+  return measuredNumber(row[alias]) ?? UNMEASURED;
 }
 
 /** How a family reads a metric off a row: `measure`, or `rowReader`'s. */

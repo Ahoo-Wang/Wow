@@ -52,6 +52,7 @@ import {
   derivedOperands,
 } from './currency.js';
 import { companionReading, joinCurrencies } from '../model/currency.js';
+import { measuredNumber } from '../model/values.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -645,7 +646,7 @@ function summed(
         bucket => !outAt(bucket).includes(metric.alias),
       );
       const measured = inReach.filter(
-        bucket => typeof bucket[metric.alias] === 'number',
+        bucket => measuredNumber(bucket[metric.alias]) !== undefined,
       );
       if (currenciesAcross(metric.alias, config, measured)) {
         row[metric.alias] = null;
