@@ -62,7 +62,10 @@ export function BasketPage() {
   const names = useProductNames(items.map((item) => item.productId));
   const [problem, setProblem] = useState<unknown>();
   const [progress, setProgress] = useState<CheckoutProgress>();
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  // A change is held from its press until the basket read after it shows it:
+  // each control sends a quantity computed from the row it is in.
+  const busy = sending || (basket.status === "loaded" && basket.refreshing === true);
   // Where the focus goes once an item is removed: the basket's title stays, the item's row does not.
   const basketTitle = useRef<HTMLDivElement>(null);
   const checkoutController = useRef<AbortController | null>(null);
@@ -76,14 +79,14 @@ export function BasketPage() {
 
   async function act(action: () => Promise<unknown>, signal?: AbortSignal) {
     setProblem(undefined);
-    setBusy(true);
+    setSending(true);
     try {
       await action();
     } catch (error) {
       if (!signal?.aborted) setProblem(error);
     } finally {
       if (!signal?.aborted) {
-        setBusy(false);
+        setSending(false);
         reload();
         basketChanged();
       }
@@ -92,8 +95,9 @@ export function BasketPage() {
 
   /**
    * Changes an item's quantity, or removes it at 0. A control pressed while
-   * another change is sent does nothing, and stays focused: it is marked
-   * `aria-disabled`, not disabled, so the keyboard keeps its place.
+   * another change is sent, or before the basket read after it shows it,
+   * does nothing, and stays focused: it is marked `aria-disabled`, not
+   * disabled, so the keyboard keeps its place.
    */
   function changeQuantity(item: BasketItem, quantity: number) {
     if (busy) return;
