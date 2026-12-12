@@ -35,7 +35,7 @@ Requirements: Gradle (there is no Maven build), JDK 21, Kotlin with KSP, Spring 
 - `wow.routing`, `wow.wait.default-timeout`, `wow.subscriptions.[<context>.<name>].start` (a subscription by its context and name), `wow.subscription.retry.*`, `wow.subscription.parked.*`, `wow.aggregates.[<context>.<aggregate>].tenant`.
 - `wow.kafka.bootstrap-servers`, `wow.kafka.command-intake.enabled` (`cross-context.md`); `wow.transport` for local runs without Kafka.
 - `wow.http.ops.enabled`, `wow.ops.webhook.*`, `wow.ops.publish.enabled` (`processes.md`).
-- `wow.health.*`: the node's health under Actuator's `wow`, `readiness` and `liveness` groups.
+- `wow.health.*`: the node's health: Actuator's contributor `wow` and the probe groups `readiness` and `liveness`.
 
 ## Callers and request facts
 

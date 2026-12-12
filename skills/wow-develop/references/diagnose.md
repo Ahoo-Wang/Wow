@@ -18,7 +18,7 @@ The problem's `code` in the response (`application/problem+json`) or in the comm
 
 | Symptom | First suspects | Evidence to collect |
 | --- | --- | --- |
-| 504 `wow.wait.timeout` | The command may have committed: the wait ran out at a later stage. The problem carries the last stage reached. A slow or parked subscription on a `handled(...)` plan; a snapshot subscription behind | The last stage in the problem; the aggregate's state read (`GET …/{id}/state`); subscription lag and parked entries (`/wow/ops/parked`, health `wow` group) |
+| 504 `wow.wait.timeout` | The command may have committed: the wait ran out at a later stage. The problem carries the last stage reached. A slow or parked subscription on a `handled(...)` plan; a snapshot subscription behind | The last stage in the problem; the aggregate's state read (`GET …/{id}/state`); subscription lag and parked entries (`/wow/ops/parked`, health `/actuator/health/wow`) |
 | 500 `wow.subscription.parked` | A subscription on the wait chain parked the aggregate | The parked entry: subscription, version, reason; the handler's log at that time |
 | 409 `wow.aggregate.version-mismatch` (412 with `If-Match`) | The caller's expected version is stale | The request's `If-Match` and the current version |
 | 409 `wow.command.contended` | Writers keep winning the version | Retrying with the same `Wow-Request-Id` is safe; look for a hot aggregate |
@@ -29,7 +29,7 @@ The problem's `code` in the response (`application/problem+json`) or in the comm
 | 429 `wow.command.busy` | The node's executor or waits are full | `wow.executor.max-in-flight`, `wow.wait.max-registered`; load |
 | 429 `wow.query.busy` | The store's query bulkhead is full | `wow.query.max-concurrent`, the adaptive bound, the append latency |
 | 503 `wow.command.unknown` | A forward or append whose outcome is unknown | Retry with the same request id; the cluster's health |
-| 503 `wow.storage.unavailable` | A store unreachable | Health `wow` group, the store |
+| 503 `wow.storage.unavailable` | A store unreachable | Health `/actuator/health/wow` (`stores`), the store |
 | 503 `wow.node.standby` | The node runs with `wow.node.standby=true` (a migration's dual-run) | `GET /wow/node/standby` on the internal port |
 | A derived command is rejected and the aggregate parks | No `@OnRejected` for an expected rejection | The saga's handlers; the parked entry's reason |
 | A handler never runs | Subscription start (`end` for a reactor or saga of the own log), wrong `aggregates`, a typed handler parked on an event at a revision its contract does not declare (the parked entry names both revisions), no Kafka for another context | The subscription's start, checkpoint and the Manifest's `subscriptions` |
@@ -42,7 +42,7 @@ The problem's `code` in the response (`application/problem+json`) or in the comm
 - The command's result and problem, the request id and the aggregate id.
 - `GET …/{id}/state`, `?version=`, `…/state/trace` (the commits that built it).
 - The ops routes (`wow.http.ops.enabled`): parked entries, their reasons and retry state. Retrying or skipping one is a production write.
-- Actuator health groups `wow`, `readiness`, `liveness`.
+- Actuator health: the contributor `wow` (`/actuator/health/wow`) and the probe groups `readiness`, `liveness`.
 
 ## Rules
 
