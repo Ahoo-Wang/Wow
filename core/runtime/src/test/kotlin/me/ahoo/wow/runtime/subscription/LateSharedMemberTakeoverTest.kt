@@ -111,7 +111,7 @@ class LateSharedMemberTakeoverTest {
         clock,
     ).also { runtimes += it }
 
-    /** Waits until [runtime]'s shared subscription has come past [position]: what it passed and did not handle is held. */
+    /** Waits until [runtime]'s shared subscription came past [position]: what it passed and did not handle is held. */
     private suspend fun passed(runtime: SubscriptionRuntime, position: Long) =
         eventually { (runtime.progress(SHARED, 1) ?: 0L) >= position }
 
@@ -210,7 +210,7 @@ class LateSharedMemberTakeoverTest {
     }
 
     @Test
-    fun `an adopted entry earlier than the shared subscription's own parks the aggregate from the earlier version`(): Unit =
+    fun `an adopted entry earlier than the shared subscription's own parks the aggregate from its version`(): Unit =
         runBlocking {
             val refs = appendOrders()
             log.append(orderStream(refs[1], 2))
