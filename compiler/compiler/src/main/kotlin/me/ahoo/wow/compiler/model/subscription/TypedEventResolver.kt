@@ -31,7 +31,7 @@ internal data class ModuleEvent(val type: KSType, val binary: String, val state:
  * The events of the module's aggregates a handler may take: those [bound], and the binary names of the classes with
  * type parameters a sourcing function takes, [generic], refused there ([GenericPayloads]).
  */
-internal data class ModuleEvents(val bound: List<ModuleEvent> = emptyList(), val generic: Set<String> = emptySet())
+internal data class ModuleEvents(val bound: List<ModuleEvent>, val generic: Set<String>)
 
 /**
  * The event a handler of each event of a type takes: `StateTypedEvent<S, E>` ([TYPED]) or `E` itself

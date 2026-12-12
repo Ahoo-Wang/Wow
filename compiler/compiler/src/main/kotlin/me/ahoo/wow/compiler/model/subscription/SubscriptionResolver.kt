@@ -159,7 +159,7 @@ internal object SubscriptionResolver {
     fun resolve(
         processor: KSClassDeclaration,
         reactorTypes: Set<String>,
-        events: ModuleEvents = ModuleEvents(),
+        events: ModuleEvents,
     ): SubscriptionBinding {
         val className = processor.simpleName.asString()
         val problems = AnnotationSet.problems(processor, "processor $className", processor = true).toMutableList()

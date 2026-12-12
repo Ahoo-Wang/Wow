@@ -182,8 +182,10 @@ class GenericPayloadClassTest {
         private fun valid(name: String, vararg sources: SourceFile) = Row(name, sources.toList(), emptyList())
 
         @JvmStatic
-        fun rows(): List<Arguments> =
-            (issueRows() + surfaceEventRows() + commandRows() + stateRows() + validRows()).map { Arguments.of(it) }
+        fun rows(): List<Arguments> {
+            val refused = issueRows() + surfaceEventRows() + aliasRows() + commandRows() + stateRows()
+            return (refused + validRows()).map { Arguments.of(it) }
+        }
 
         /** The event of a generic class, in the issue's five shapes. */
         private fun issueRows(): List<Row> = listOf(
@@ -257,11 +259,56 @@ class GenericPayloadClassTest {
                     "sample.shop.Remote<kotlin.String>, a class with type parameters: $EVENT_REASON",
             ),
             refused(
+                "a handler of another context's sealed type with a generic event class",
+                cart(),
+                saga(
+                    "@OnEvent fun onRemote(event: StateTypedEvent<RemoteState, RemoteEvent>) = Unit",
+                    "class RemoteState\nsealed interface RemoteEvent\ndata class Opened(val id: String) : RemoteEvent\n" +
+                        "data class Boxed<T>(val value: T) : RemoteEvent",
+                ),
+                error = "sample.shop.EnvelopeSaga: handler EnvelopeSaga.onRemote takes sample.shop.RemoteEvent, whose " +
+                    "event class sample.shop.Boxed has type parameters: $EVENT_REASON",
+            ),
+            refused(
                 "a bare handler of a generic event class no aggregate of the module takes",
                 cart(),
                 saga("@OnEvent fun onRemote(event: Remote<String>) = Unit", "data class Remote<T>(val value: T)"),
                 error = "sample.shop.EnvelopeSaga: handler EnvelopeSaga.onRemote takes " +
                     "sample.shop.Remote<kotlin.String>, a class with type parameters: $EVENT_REASON",
+            ),
+        )
+
+        /** A generic class named through a type alias: refused as any alias is, a class being what is bound. */
+        private fun aliasRows(): List<Row> = listOf(
+            refused(
+                "a sourcing function taking an alias of the generic event",
+                cart(
+                    handlers = "@OnSourcing fun onText(event: TextEnvelope) = Unit",
+                    types = "typealias TextEnvelope = Envelope<String>",
+                ),
+                error = "$STATE: sourcing function onText takes sample.shop.TextEnvelope: a sourcing function takes " +
+                    "the class of its event",
+            ),
+            refused(
+                "a command function taking an alias of a generic command",
+                cart(
+                    "@OnCommand fun onPack(cmd: PackCart) = Packed(cmd.sku)\n" +
+                        "@OnCommand fun onWrap(cmd: TextWrap) = Packed(cmd.value)",
+                    types = "data class Wrap<T>(val value: T)\ntypealias TextWrap = Wrap<String>",
+                ),
+                error = "$STATE: onWrap takes sample.shop.TextWrap: a command function names the class of its " +
+                    "command, as its first parameter X or me.ahoo.wow.api.decide.Command<X>",
+            ),
+            refused(
+                "a handler taking an alias of another context's generic event",
+                cart(),
+                saga(
+                    "@OnEvent fun onRemote(event: StateTypedEvent<RemoteState, TextRemote>) = Unit",
+                    "class RemoteState\ndata class Remote<T>(val value: T)\ntypealias TextRemote = Remote<String>",
+                ),
+                error = "sample.shop.EnvelopeSaga: handler EnvelopeSaga.onRemote takes sample.shop.TextRemote of " +
+                    "the aggregate @OnEvent(aggregates) names: name an event class of its context's api, or a sealed " +
+                    "type of them",
             ),
         )
 

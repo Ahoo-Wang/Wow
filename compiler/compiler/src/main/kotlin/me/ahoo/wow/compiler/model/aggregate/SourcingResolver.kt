@@ -104,7 +104,7 @@ internal object SourcingResolver {
                 generic to GenericPayloads.eventProblem(site, type.render(), generic.takeIf { it != event })
             }
         }
-        return refused.distinctBy { (event, _) -> event.qualifiedName?.asString() }.toMap()
+        return refused.distinctBy { (event, _) -> event }.toMap()
     }
 
     /**
