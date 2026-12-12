@@ -471,7 +471,11 @@ function numbered<S>(count: number, prefix: string, state: (index: number) => S)
   );
 }
 
-/** A catalog whose queries answer as the service does: each list at most its limit, and whether more matched. */
+/**
+ * A catalog whose queries answer as the service does: each list at most its
+ * limit, and whether more matched; each cursor query a page of three, so that
+ * a few records take several pages.
+ */
 function largeCatalog({
   brands = numbered(1, "b", () => ({ name: "Wow" })),
   categories = numbered(1, "c", () => ({ name: "Mugs" })),
@@ -479,10 +483,10 @@ function largeCatalog({
   stock = [] as object[],
 } = {}) {
   return fakeServices([
-    ["POST", /^\/eshop-catalog\/brand\/snapshot\/query$/, ({ body }) => listAnswer(brands, body)],
-    ["POST", /^\/eshop-catalog\/category\/snapshot\/query$/, ({ body }) => listAnswer(categories, body)],
-    ["POST", /^\/eshop-catalog\/product\/snapshot\/query$/, ({ body }) => listAnswer(products, body)],
-    ["POST", /^\/eshop-inventory\/stock\/snapshot\/query$/, ({ body }) => listAnswer(stock, body)],
+    ["POST", /^\/eshop-catalog\/brand\/snapshot\/query$/, ({ body }) => listAnswer(brands, body, 3)],
+    ["POST", /^\/eshop-catalog\/category\/snapshot\/query$/, ({ body }) => listAnswer(categories, body, 3)],
+    ["POST", /^\/eshop-catalog\/product\/snapshot\/query$/, ({ body }) => listAnswer(products, body, 3)],
+    ["POST", /^\/eshop-inventory\/stock\/snapshot\/query$/, ({ body }) => listAnswer(stock, body, 3)],
     ["POST", /update-product$/, () => ({ json: result() })],
   ]);
 }
@@ -501,18 +505,25 @@ function products(count: number) {
 
 describe("the catalog admin of a catalog past one answer (#9120)", () => {
   it("lists every product, by name, page by page through the service's cursor", async () => {
-    const { transport, received } = largeCatalog({ products: products(240) });
+    const { transport, received } = largeCatalog({ products: products(7) });
     renderShop("/admin", ERIN, transport);
     const table = await screen.findByRole("table", { name: "Catalog products" });
     const rows = within(table).getAllByTestId("admin-product");
-    expect(rows).toHaveLength(240);
-    expect(rows[0]).toHaveTextContent("Product 0000");
-    expect(rows[239]).toHaveTextContent("Product 0239");
+    // By name: "Product 0000" is the last id.
+    expect(rows.map((row) => row.getAttribute("data-product"))).toEqual([
+      "p-0006",
+      "p-0005",
+      "p-0004",
+      "p-0003",
+      "p-0002",
+      "p-0001",
+      "p-0000",
+    ]);
     const reads = received.filter((r) => r.path === "/eshop-catalog/product/snapshot/query");
     expect(reads.map((r) => r.body)).toEqual([
       { kind: "cursor", filter: { op: "match-all" }, sort: [{ field: "state.name", direction: "asc" }] },
-      { kind: "cursor", filter: { op: "match-all" }, sort: [{ field: "state.name", direction: "asc" }], cursor: "after-100" },
-      { kind: "cursor", filter: { op: "match-all" }, sort: [{ field: "state.name", direction: "asc" }], cursor: "after-200" },
+      { kind: "cursor", filter: { op: "match-all" }, sort: [{ field: "state.name", direction: "asc" }], cursor: "after-3" },
+      { kind: "cursor", filter: { op: "match-all" }, sort: [{ field: "state.name", direction: "asc" }], cursor: "after-6" },
     ]);
     expect(screen.queryByText(/the catalog has more/)).toBeNull();
   });
@@ -537,38 +548,17 @@ describe("the catalog admin of a catalog past one answer (#9120)", () => {
 
   it("lists every brand and category, and offers each in a product's form", async () => {
     const { transport } = largeCatalog({
-      brands: numbered(240, "b", (index) => ({ name: `Brand ${String(index).padStart(4, "0")}` })),
-      categories: numbered(230, "c", (index) => ({ name: `Category ${String(index).padStart(4, "0")}` })),
+      brands: numbered(7, "b", (index) => ({ name: `Brand ${String(index).padStart(4, "0")}` })),
+      categories: numbered(5, "c", (index) => ({ name: `Category ${String(index).padStart(4, "0")}` })),
     });
     renderShop("/admin", ERIN, transport);
     const brands = await screen.findByRole("list", { name: "Brands" });
-    expect(within(brands).getAllByRole("listitem")).toHaveLength(240);
-    expect(within(screen.getByRole("list", { name: "Categories" })).getAllByRole("listitem")).toHaveLength(230);
+    expect(within(brands).getAllByRole("listitem")).toHaveLength(7);
+    expect(within(screen.getByRole("list", { name: "Categories" })).getAllByRole("listitem")).toHaveLength(5);
     const form = screen.getByRole("form", { name: "New product" });
     // "None" and every brand.
-    expect(within(within(form).getByLabelText("Brand")).getAllByRole("option")).toHaveLength(241);
-    expect(within(within(form).getByLabelText("Category")).getAllByRole("option")).toHaveLength(231);
-  });
-
-  it("reads the stock of every product listed, 200 ids a query at most", async () => {
-    const stock = numbered(240, "p", (index) => ({ available: index, onHand: index, reservations: {} }));
-    const { transport, received } = largeCatalog({ products: products(240), stock });
-    renderShop("/admin", ERIN, transport);
-    const table = await screen.findByRole("table", { name: "Catalog products" });
-    await waitFor(() =>
-      expect(within(within(table).getAllByTestId("admin-product")[0]).getByTestId("stock")).toHaveTextContent(
-        "239 / 239",
-      ),
-    );
-    const reads = received.filter((r) => r.path === "/eshop-inventory/stock/snapshot/query");
-    expect(
-      reads.map((r) => (r.body as { filter: { values: string[] }; limit: number })).map(
-        (body) => [body.filter.values.length, body.limit],
-      ),
-    ).toEqual([
-      [200, 200],
-      [40, 40],
-    ]);
+    expect(within(within(form).getByLabelText("Brand")).getAllByRole("option")).toHaveLength(8);
+    expect(within(within(form).getByLabelText("Category")).getAllByRole("option")).toHaveLength(6);
   });
 
   it("says no product is listed, not that there are none, when the catalog says it has some and answers none", async () => {

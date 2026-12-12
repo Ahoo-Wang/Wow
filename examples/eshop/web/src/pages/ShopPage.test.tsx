@@ -346,17 +346,25 @@ describe("the shop's categories past one answer (#9120)", () => {
   }
 
   it("offers every category, by name", async () => {
-    const all = Array.from({ length: 120 }, (_, index) =>
-      snapshot(`c-${String(index).padStart(4, "0")}`, { name: `Category ${String(119 - index).padStart(4, "0")}` }),
+    const all = Array.from({ length: 7 }, (_, index) =>
+      snapshot(`c-${String(index).padStart(4, "0")}`, { name: `Category ${String(6 - index).padStart(4, "0")}` }),
     );
-    const { transport } = shopOf((body) => listAnswer(all, body));
+    const { transport, received } = shopOf((body) => listAnswer(all, body, 3));
     renderShop("/", ALICE, transport);
     await waitFor(() =>
-      expect(within(screen.getByLabelText("Category")).getAllByRole("option")).toHaveLength(121),
+      expect(within(screen.getByLabelText("Category")).getAllByRole("option")).toHaveLength(8),
     );
-    expect(within(screen.getByLabelText("Category")).getAllByRole("option")[1]).toHaveTextContent(
-      "Category 0000",
-    );
+    expect(
+      within(screen.getByLabelText("Category"))
+        .getAllByRole("option")
+        .slice(1)
+        .map((option) => option.textContent),
+    ).toEqual(["Category 0000", "Category 0001", "Category 0002", "Category 0003", "Category 0004", "Category 0005", "Category 0006"]);
+    expect(
+      received
+        .filter((r) => r.path === "/eshop-catalog/category/snapshot/query")
+        .map((r) => (r.body as { cursor?: string }).cursor),
+    ).toEqual([undefined, "after-3", "after-6"]);
   });
 
   it("says the categories offered are not all when the catalog says it has more and answers none", async () => {

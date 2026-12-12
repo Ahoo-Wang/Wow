@@ -408,12 +408,12 @@ describe("the orders past one answer (#9120)", () => {
   }
 
   it("lists every order, newest first, page by page through the service's cursor", async () => {
-    const all = orders(260);
+    const all = orders(7);
     const { transport, received } = fakeServices([
-      ["POST", /^\/eshop-ordering\/order\/snapshot\/query$/, ({ body }) => listAnswer(all, body)],
+      ["POST", /^\/eshop-ordering\/order\/snapshot\/query$/, ({ body }) => listAnswer(all, body, 3)],
     ]);
     renderShop("/orders", ERIN, transport);
-    await waitFor(() => expect(screen.getAllByTestId("order")).toHaveLength(260));
+    await waitFor(() => expect(screen.getAllByTestId("order")).toHaveLength(7));
     const times = screen
       .getAllByTestId("order")
       .map((row) => all.find((order) => order.aggregateId === within(row).getAllByRole("link")[0].textContent)!.firstEventTime);
@@ -421,8 +421,8 @@ describe("the orders past one answer (#9120)", () => {
     const reads = received.filter((r) => r.path === "/eshop-ordering/order/snapshot/query");
     expect(reads.map((r) => (r.body as { cursor?: string }).cursor)).toEqual([
       undefined,
-      "after-100",
-      "after-200",
+      "after-3",
+      "after-6",
     ]);
     expect(screen.queryByText(/older ones are not/)).toBeNull();
   });

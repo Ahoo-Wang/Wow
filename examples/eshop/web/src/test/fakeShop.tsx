@@ -191,11 +191,12 @@ function matches(record: unknown, where: Filter): boolean {
  * A snapshot query's answer over `records`, as a service answers it: those
  * its filter matches (match-all, ids, eq, gt, lt, and, or), in its sort.
  * A `list` answers at most its `limit` and whether more matched; a `cursor`
- * appends the aggregate id to its sort, answers a page of its `size` (100
- * when absent) from where its `cursor` says, and the cursor of the next
- * page, or `null` after the last.
+ * appends the aggregate id to its sort, answers a page of its `size`
+ * (`pageSize` when absent: the service's 100, or fewer, so that a few
+ * records take several pages) from where its `cursor` says, and the cursor
+ * of the next page, or `null` after the last.
  */
-export function listAnswer(records: readonly object[], body: unknown): Answer {
+export function listAnswer(records: readonly object[], body: unknown, pageSize = 100): Answer {
   const query = body as {
     kind?: string;
     filter?: Filter;
@@ -218,7 +219,7 @@ export function listAnswer(records: readonly object[], body: unknown): Answer {
   });
   if (query.kind === "cursor") {
     const start = query.cursor ? Number(query.cursor.replace("after-", "")) : 0;
-    const end = start + (query.size ?? 100);
+    const end = start + (query.size ?? pageSize);
     return {
       json: { list: sorted.slice(start, end), nextCursor: end < sorted.length ? `after-${end}` : null },
     };
