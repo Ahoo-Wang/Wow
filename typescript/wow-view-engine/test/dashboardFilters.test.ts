@@ -346,7 +346,7 @@ describe('how a filter is edited', () => {
     ).toEqual({ input: 'remote', multiple: false, remote: 'customers' });
     expect(
       filterEditor({ ...REGION, kind: 'number' }, undefined, kinds),
-    ).toEqual({ input: 'number', multiple: false });
+    ).toEqual({ input: 'number', multiple: false, exactNumbers: 'decimal' });
   });
 
   it('picks from the list its wired fields declare, where it has none of its own', () => {

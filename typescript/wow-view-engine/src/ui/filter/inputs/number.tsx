@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { NumberField as NumberFieldPrimitive } from '@base-ui/react';
 import {
   isFiniteNumber,
@@ -59,6 +59,7 @@ export function NumberInput({
   describedBy,
   id,
   required,
+  inputRef,
 }: ControlChromeProps & {
   /** The number in force, if there is one. */
   value: unknown;
@@ -79,6 +80,8 @@ export function NumberInput({
   id?: string;
   /** Said to a reader: the form cannot go without it. */
   required?: boolean;
+  /** The input element, for a caller that reads the text being typed. */
+  inputRef?: RefObject<HTMLInputElement | null>;
 }) {
   const messages = useViewMessages();
   const { locale } = useSurfaceDisplay();
@@ -98,6 +101,7 @@ export function NumberInput({
         aria-roledescription={messages.label('label.filter.number-field')}
         render={
           <PillInput
+            ref={inputRef}
             aria-label={label}
             aria-invalid={invalid}
             aria-required={required}
@@ -198,35 +202,99 @@ function FieldNumberInput({
 
 /**
  * A decimal's box: the number field, but the digits box while the value is
- * a text a double cannot hold, and for as long as it is being edited there
- * — a value typed back into a double's range would otherwise swap the box
- * under the caret.
+ * a text a double cannot hold — one that arrived so, or one typed past what
+ * a double holds, the moment it is — and for as long as it is being edited
+ * there: a value typed back into a double's range would otherwise swap the
+ * box under the caret. The digits box takes the focus and the caret at the
+ * end of the text, where the number field had them.
  */
 function ExactDecimalInput(props: NumberBoxProps) {
-  const [editing, setEditing] = useState(false);
-  if (editing || isExactNumberText(props.value))
+  const [editing, setEditing] = useState<'idle' | 'focused' | 'typed'>('idle');
+  const typing = useRef<HTMLInputElement | null>(null);
+  const { value, onNumber } = props;
+  if (editing !== 'idle' || (isExactNumberText(value) && !doubleHolds(value)))
     return (
       <DigitsInput
         {...props}
-        onFocus={() => setEditing(true)}
-        onBlur={() => setEditing(false)}
+        takeFocus={editing === 'typed'}
+        onFocus={() => setEditing(edit => (edit === 'idle' ? 'focused' : edit))}
+        onBlur={() => setEditing('idle')}
       />
     );
-  return <NumberInput {...props} />;
+  return (
+    <NumberInput
+      {...props}
+      inputRef={typing}
+      onNumber={next => {
+        // The number field hands a double; the text it holds says whether
+        // that double is what was typed.
+        const typed = numberOfDigits(typing.current?.value.trim() ?? '');
+        if (typeof typed === 'string') {
+          setEditing('typed');
+          onNumber(typed);
+          return;
+        }
+        onNumber(next);
+      }}
+    />
+  );
+}
+
+/** Whether this is an iPhone or iPad, whose decimal keypad has no minus. */
+function iOS(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return (
+    /iP(hone|ad|od)/.test(navigator.userAgent) ||
+    (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1)
+  );
 }
 
 /** What may stand in the digits box while a number is typed: digits, a sign, one point. */
 const TYPING = /^-?\d*(?:\.\d*)?$/;
 
+/** The marks a language groups digits and writes a fraction with. */
+interface Separators {
+  group: string;
+  decimal: string;
+}
+
+/** The surface language's group and decimal marks, as Intl writes a number. */
+function separatorsOf(locale: string | undefined): Separators {
+  const parts = new Intl.NumberFormat(locale).formatToParts(12345.6);
+  return {
+    group: parts.find(part => part.type === 'group')?.value ?? ',',
+    decimal: parts.find(part => part.type === 'decimal')?.value ?? '.',
+  };
+}
+
+/**
+ * Typed or pasted text as the digits box reads it, in the surface's
+ * language as the number field reads it: full-width digits as digits (an
+ * IME's), no plus sign, the language's group mark and the separators that
+ * only group — white space, underscores, apostrophes — left out, and its
+ * decimal mark as the point a number's exact text is written with. So
+ * `1,234` is 1234 in English and `1.234,5` is 1234.5 in German.
+ */
+function typedDigits(raw: string, { group, decimal }: Separators): string {
+  const text = raw
+    .normalize('NFKC')
+    .trim()
+    .replace(/^\+/, '')
+    .replace(/[\s_']/g, '')
+    .split(group.normalize('NFKC'))
+    .join('');
+  return decimal === '.' ? text : text.split(decimal).join('.');
+}
+
 /**
  * A box that keeps a number's digits as typed (#9015): a value a double
  * holds is given as the `number`, one it cannot hold as its exact text,
  * which the source writes as the number it spells. It takes only what can
- * become a number — digits, a leading minus, one point — so a paste with
- * grouping in it is refused, as the number field refuses it; it neither
- * steps nor groups. The text being typed belongs to the value it was typed
- * over, as `ValueChips` keeps its entry: a value replaced from outside
- * shows itself.
+ * become a number — digits, a leading minus, one decimal mark, after
+ * grouping is left out in the surface's language (`typedDigits`); anything
+ * else is refused, as the number field refuses a letter. It neither steps nor groups. The text being typed
+ * belongs to the value it was typed over, as `ValueChips` keeps its entry:
+ * a value replaced from outside shows itself.
  */
 function DigitsInput({
   value,
@@ -242,8 +310,16 @@ function DigitsInput({
   required,
   onFocus,
   onBlur,
-}: NumberBoxProps & { onFocus?: () => void; onBlur?: () => void }) {
+  takeFocus,
+}: NumberBoxProps & {
+  onFocus?: () => void;
+  onBlur?: () => void;
+  /** Take the focus, the caret at the end, when it is first drawn. */
+  takeFocus?: boolean;
+}) {
   const messages = useViewMessages();
+  const { locale } = useSurfaceDisplay();
+  const box = useRef<HTMLInputElement | null>(null);
   const [draft, setDraft] = useState<{ text: string; over: unknown } | null>(
     null,
   );
@@ -251,11 +327,22 @@ function DigitsInput({
     draft !== null && Object.is(draft.over, value)
       ? draft.text
       : digitsOf(value);
+  useEffect(() => {
+    const input = box.current;
+    if (!takeFocus || !input) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+    // Only as it is first drawn: a later render keeps the caret where it is.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <PillInput
+      ref={box}
       id={id}
       type="text"
-      inputMode="decimal"
+      // The decimal keypad of an iPhone has no minus, so there a negative
+      // number is typed on the text keyboard, as the number field does.
+      inputMode={iOS() ? 'text' : 'decimal'}
       autoComplete="off"
       aria-roledescription={messages.label('label.filter.number-field')}
       aria-label={label}
@@ -273,19 +360,27 @@ function DigitsInput({
         onBlur?.();
       }}
       onChange={event => {
-        const typed = event.currentTarget.value.trim();
+        const typed = typedDigits(
+          event.currentTarget.value,
+          separatorsOf(locale),
+        );
         if (!TYPING.test(typed)) return;
-        const next = numberOfDigits(typed);
-        if (next === undefined) {
-          // Half a number — a sign, a trailing point — stays typed.
-          setDraft({ text: typed, over: value });
-          return;
-        }
+        // Half a number — a sign, a point at either end — stays typed, and
+        // is the number it would be finished as: `12.` is 12, `.5` is 0.5,
+        // a sign alone nothing yet, as the number field reads them.
+        const next = numberOfDigits(finished(typed));
+        if (next === undefined) return;
         setDraft({ text: typed, over: next });
         onNumber(next);
       }}
     />
   );
+}
+
+/** Half a number as the number it would be finished as. */
+function finished(typed: string): string {
+  if (typed === '-' || typed === '.' || typed === '-.') return '';
+  return typed.replace(/^(-?)\./, '$10.').replace(/\.$/, '');
 }
 
 /** A number as the digits box shows it: its text, every digit. */
@@ -357,7 +452,11 @@ function NumberListValue({
   return (
     <ValueChips<NumberValue>
       value={value}
-      values={(Array.isArray(value) ? value : []).filter(isNumberValue)}
+      // A number's text a double holds is that number, so a key `'42'` a
+      // press handed over and a typed 42 are one value, not two chips.
+      values={(Array.isArray(value) ? value : [])
+        .filter(isNumberValue)
+        .map(heldNumber)}
       onChange={onChange}
       label={label}
       disabled={disabled}
@@ -381,6 +480,11 @@ export function parseNumber(text: string, exact = false): NumberValue | null {
     return trimmed;
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** A number's text a double holds as that number; anything else as it is. */
+function heldNumber(value: NumberValue): NumberValue {
+  return isExactNumberText(value) && doubleHolds(value) ? Number(value) : value;
 }
 
 /** One end of a range, as it is held: a number, a number's text, or nothing. */

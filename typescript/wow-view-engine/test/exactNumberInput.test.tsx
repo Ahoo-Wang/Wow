@@ -96,7 +96,7 @@ describe('an integer field read exactly', () => {
     expect(changes).not.toContain('-');
   });
 
-  it('takes a pasted number trimmed, and refuses one with grouping in it', async () => {
+  it('takes a pasted number with its grouping, full-width digits and a plus sign left out', async () => {
     const user = userEvent.setup();
     const changes = editor({ input: 'number', exactNumbers: 'integer' });
     const box = screen.getByLabelText('amount') as HTMLInputElement;
@@ -105,11 +105,64 @@ describe('an integer field read exactly', () => {
     await user.paste(` ${PAST_SAFE} `);
     expect(last(changes)).toBe(PAST_SAFE);
 
+    for (const [pasted, read] of [
+      ['9,007,199,254,740,993', PAST_SAFE],
+      ['9 007 199 254 740 993', PAST_SAFE],
+      ['１２３', 123],
+      ['+5', 5],
+    ] as const) {
+      await user.clear(box);
+      await user.paste(pasted);
+      expect(last(changes)).toBe(read);
+    }
+
     await user.clear(box);
     const before = changes.length;
-    await user.paste('9,007,199,254,740,993');
+    await user.paste('12abc');
     expect(changes).toHaveLength(before);
     expect(box.value).toBe('');
+  });
+
+  it('reads grouping and the decimal mark in the surface language', async () => {
+    const user = userEvent.setup();
+    const changes: FilterValue[] = [];
+    render(
+      <ViewSurface locale="de-DE">
+        <FilterValueEditor
+          kind="number"
+          editor={{ input: 'number', exactNumbers: 'integer' }}
+          value={null}
+          label="amount"
+          onChange={next => changes.push(next)}
+        />
+      </ViewSurface>,
+    );
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.click(box);
+    await user.paste('9.007.199.254.740.993');
+    expect(last(changes)).toBe(PAST_SAFE);
+    await user.clear(box);
+    await user.paste('12,5');
+    expect(last(changes)).toBe(12.5);
+  });
+
+  it('reads half a number as the number it would be finished as', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number', exactNumbers: 'integer' }, 42);
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+
+    await user.tripleClick(box);
+    await user.keyboard('-');
+    expect(box.value).toBe('-');
+    expect(last(changes)).toBeNull();
+
+    await user.clear(box);
+    await user.type(box, '.5');
+    expect(last(changes)).toBe(0.5);
+    await user.clear(box);
+    await user.type(box, '12.');
+    expect(box.value).toBe('12.');
+    expect(last(changes)).toBe(12);
   });
 
   it('shows a value held as its text whole, and writes it back with the other end of a range', () => {
@@ -138,6 +191,31 @@ describe('a decimal field read exactly', () => {
     await user.keyboard('{ArrowUp}');
 
     expect(last(changes)).toBe(4);
+  });
+
+  it('takes the digits box, focus and caret with it, the moment a typed number passes what a double holds', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number', exactNumbers: 'decimal' });
+    const field = screen.getByLabelText('amount') as HTMLInputElement;
+
+    await user.type(field, '900719925474099');
+    expect(last(changes)).toBe(900719925474099);
+    await user.keyboard('3');
+    expect(last(changes)).toBe(PAST_SAFE);
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    expect(box).not.toBe(field);
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe(PAST_SAFE);
+
+    await user.keyboard('.25');
+    expect(last(changes)).toBe(`${PAST_SAFE}.25`);
+  });
+
+  it('keeps the number field for a text a double holds', () => {
+    editor({ input: 'number', exactNumbers: 'decimal' }, '12.50');
+    expect(
+      (screen.getByLabelText('amount') as HTMLInputElement).value,
+    ).not.toBe('12.50');
   });
 
   it('shows a value a double cannot hold as it is, and keeps the box while it is edited', async () => {
@@ -224,6 +302,19 @@ describe('a list of numbers', () => {
     expect(
       await add({ input: 'number', multiple: true, exactNumbers: 'decimal' }),
     ).toEqual([PAST_SAFE]);
+  });
+
+  it('takes a typed number already listed as its text as the one listed', async () => {
+    const user = userEvent.setup();
+    const changes = editor(
+      { input: 'number', multiple: true, exactNumbers: 'integer' },
+      ['42'],
+    );
+    await user.type(
+      screen.getByRole('combobox', { name: 'New amount' }),
+      '42{Enter}',
+    );
+    expect(changes).toEqual([]);
   });
 
   it('reads it as the number it rounds to on any other', async () => {
