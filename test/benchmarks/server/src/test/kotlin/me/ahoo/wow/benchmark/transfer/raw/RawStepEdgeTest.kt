@@ -101,7 +101,7 @@ class RawStepEdgeTest {
             counters = { emptyMap() },
             edge = { suffix ->
                 // Half a second: fifty flushes fall due while the opening pause holds the workers.
-                if (suffix == BEFORE) Thread.sleep(500)
+                if (suffix == EDGE_BEFORE) Thread.sleep(500)
                 emptyMap()
             },
         ) { _ -> worker {} }

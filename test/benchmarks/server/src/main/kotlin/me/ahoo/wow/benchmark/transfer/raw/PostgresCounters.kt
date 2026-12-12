@@ -127,8 +127,8 @@ class PostgresCounters(private val connect: () -> Connection) {
      * next update): every SAMPLE_MILLIS, the oldest backend_xmin's age in transactions and the longest-open
      * transaction holding one, in this database and besides the watcher's own. The returned stop gives their means and
      * maxima over the window (XMIN_METRICS). It samples inside the window because it is a figure of the window itself;
-     * each sample reads `pg_stat_activity`, a view of the sessions' shared memory that touches no table, on a connection
-     * of its own that holds no snapshot between samples.
+     * each sample reads `pg_stat_activity`, a view of the sessions' shared memory joined to two small catalogs and no
+     * user table, on a connection of its own that holds no snapshot between samples.
      */
     fun watch(): () -> Map<String, Double> {
         val ages = ArrayList<Double>()

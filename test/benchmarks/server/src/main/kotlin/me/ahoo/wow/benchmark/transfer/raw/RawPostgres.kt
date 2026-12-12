@@ -101,7 +101,8 @@ class RawPostgres(
 
     /**
      * The clone's snapshot table's layout at a window's edge, named by it ([layoutOf]: a full scan of the table, read
-     * at the edge with no write in flight, outside the window: runStep's edge).
+     * in runStep's pauses, outside the window and its counters; with no flush in flight, though Wow's shape's writers
+     * may still be saving behind its paused callers).
      */
     fun layout(edge: String): Map<String, Double> = connect().use { layoutOf(it, "raw_snapshot", edge) }
 

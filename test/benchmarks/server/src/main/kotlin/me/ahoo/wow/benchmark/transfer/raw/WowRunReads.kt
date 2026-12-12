@@ -44,7 +44,7 @@ internal class WowRunReads(
     fun onMeasure(starting: Boolean) {
         if (starting) {
             settle()
-            edgeBefore = edge(BEFORE)
+            edgeBefore = edge(EDGE_BEFORE)
             before = counters()
             from = clock()
             watched = watch()
@@ -54,7 +54,7 @@ internal class WowRunReads(
             settle()
             to = clock()
             after = counters()
-            diagnostics = stopped + edgeBefore + edge(AFTER)
+            diagnostics = stopped + edgeBefore + edge(EDGE_AFTER)
         }
     }
 }

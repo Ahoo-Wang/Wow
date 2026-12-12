@@ -174,8 +174,9 @@ data class Pace(val timing: Pair<Int, Int>, val rate: Double? = null)
  * counters ([counters]) are read at the window's edges with every worker paused between flushes, so the units counted
  * and the counters' growth cover the same writes. What the step reads of the store at an edge ([edge], named `Before`
  * and `After`: a layout scan on PostgreSQL) is read in the same pauses, before the opening reads and after the closing
- * ones, so neither the window nor the CPU's and counters' growth holds it; [watch] samples between the pauses, over the
- * window, and so must be cheap. With a rate, a flush's latency starts at its scheduled time, and a flush that started
+ * ones, so neither the window nor the CPU's and counters' growth holds it (a pause holds the workers: Wow's shape's
+ * writers, behind its callers, may still be saving then); [watch] samples between the pauses, over the window, and so
+ * must be cheap. With a rate, a flush's latency starts at its scheduled time, and a flush that started
  * more than [LATE_NANOS] after it counts as late.
  */
 fun runStep(
@@ -203,7 +204,7 @@ fun runStep(
         // edge reads outside the CPU's and the counters' reads too.
         var edgeBefore: Map<String, Double> = emptyMap()
         val (cpuBefore, before, startedAt) = tally.paused {
-            edgeBefore = edge(BEFORE)
+            edgeBefore = edge(EDGE_BEFORE)
             val read = cpu.micros() to counters()
             tally.measuring.set(true)
             Triple(read.first, read.second, System.nanoTime())
@@ -215,7 +216,9 @@ fun runStep(
         val (endedAt, cpuAfter, after) = tally.paused {
             val ended = System.nanoTime()
             tally.measuring.set(false)
-            Triple(ended, cpu.micros(), counters()).also { edgeAfter = edge(AFTER) }
+            val read = Triple(ended, cpu.micros(), counters())
+            edgeAfter = edge(EDGE_AFTER)
+            read
         }
         val elapsed = (endedAt - startedAt) / NANOS_PER_SECOND
         val units = tally.counted.sum()
@@ -529,9 +532,11 @@ fun jsonOf(value: Any?): String = when (value) {
     else -> "\"" + value.toString().replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
 }
 
-/** The names of a window's two edges, as its edge reads are told them. */
-const val BEFORE = "Before"
-const val AFTER = "After"
+/** The name of a window's opening edge, as its edge reads are told it. */
+const val EDGE_BEFORE = "Before"
+
+/** The name of a window's closing edge, as its edge reads are told it. */
+const val EDGE_AFTER = "After"
 
 /** How late a paced flush may start before it counts as late. */
 const val LATE_NANOS: Long = 1_000_000L
