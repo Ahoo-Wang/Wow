@@ -21,8 +21,7 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.Sort
-import me.ahoo.wow.query.backend.compareScalars
-import me.ahoo.wow.query.backend.orderKey
+import me.ahoo.wow.query.backend.orderOf
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
@@ -162,8 +161,10 @@ internal class DatePartFill(
 /**
  * Keeps the first [limit] rows under [sort] while rows stream in, holding at most [limit] of them. Sort fields that
  * are [groupAliases] keep the order the backend emitted the groups in, since the storage's group order (dates,
- * keywords) is not necessarily the JSON order of the keys; metric fields compare by value, nulls first: a number
- * exactly, whatever its width, and a value [readings] reads as a date by its instant.
+ * keywords) is not necessarily the JSON order of the keys; metric fields compare as a list orders the same values
+ * ([orderOf]): nulls first, a number exactly, whatever its width, a value [readings] reads as a date by its instant,
+ * and values of different kinds by kind (numbers, strings, booleans, then any other value by its JSON text), so a
+ * metric of a field declared with several types, or stored with values of several kinds, orders as its list does.
  */
 internal class BoundedTopRows(
     sort: List<Sort>,
@@ -213,26 +214,8 @@ private fun rankedRowComparator(
         val path = field.field.path
         val comparison = groupIndexes[path]?.let { index ->
             left.groupOrder[index].compareTo(right.groupOrder[index])
-        } ?: compareValues(left.row[path], right.row[path], readings[path])
+        } ?: orderOf(left.row[path], right.row[path], readings[path])
             .let { if (field.direction == Sort.Direction.ASC) it else -it }
         comparison.takeIf { it != 0 }
     } ?: 0
 }
-
-/** Two metric values by value ([compareScalars] of their [orderKey]s), `null` first; values of two kinds fail. */
-private fun compareValues(left: JsonNode?, right: JsonNode?, temporal: Temporal?): Int {
-    val leftValue = left?.takeUnless(JsonNode::isNull)?.orderKey(temporal)
-    val rightValue = right?.takeUnless(JsonNode::isNull)?.orderKey(temporal)
-    return when {
-        leftValue == null && rightValue == null -> 0
-        leftValue == null -> -1
-        rightValue == null -> 1
-        else -> compareScalars(leftValue, rightValue) ?: incomparableValues(left, right)
-    }
-}
-
-private fun incomparableValues(left: JsonNode?, right: JsonNode?): Nothing =
-    error(
-        "Aggregation sort values must have comparable types, " +
-            "but were [${left?.nodeType}] and [${right?.nodeType}].",
-    )

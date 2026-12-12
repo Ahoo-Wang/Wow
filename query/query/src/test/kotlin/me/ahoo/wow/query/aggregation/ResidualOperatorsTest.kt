@@ -31,9 +31,9 @@ import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 
@@ -259,15 +259,49 @@ class ResidualOperatorsTest {
     }
 
     @Test
-    fun `top rows should reject incomparable values`() {
+    fun `top rows order values of different kinds by kind, as a list does`() {
         val rows = listOf(
-            mapOf("value" to 1).toObjectNode(),
-            mapOf("value" to "1").toObjectNode(),
+            json("""{"id":"true","value":true}"""),
+            json("""{"id":"text","value":"text"}"""),
+            json("""{"id":"null","value":null}"""),
+            json("""{"id":"42","value":42}"""),
+            json("""{"id":"missing"}"""),
+            json("""{"id":"7.5","value":7.5}"""),
+            json("""{"id":"false","value":false}"""),
+            json("""{"id":"A","value":"A"}"""),
+        )
+        // A missing value and a JSON null are one rank, so the tie breaker orders them.
+        val ascending = listOf("missing", "null", "7.5", "42", "A", "text", "false", "true")
+
+        fun top(direction: Sort.Direction, limit: Int) = selectTopRows(
+            rows,
+            listOf(Sort(QueryField("value"), direction), Sort(QueryField("id"), Sort.Direction.ASC)),
+            limit,
+        ).map { it.path("id").asString() }
+
+        top(Sort.Direction.ASC, rows.size).assert().containsExactly(*ascending.toTypedArray())
+        top(Sort.Direction.DESC, rows.size).assert()
+            .containsExactly("true", "false", "text", "A", "42", "7.5", "missing", "null")
+        // The cut keeps the same rows a full sort would: kinds compare while rows stream in, not only at the end.
+        top(Sort.Direction.DESC, 3).assert().containsExactly("true", "false", "text")
+        top(Sort.Direction.ASC, 4).assert().containsExactly("missing", "null", "7.5", "42")
+    }
+
+    @Test
+    fun `top rows order a date that does not parse after every date, as a list does`() {
+        val rows = listOf(
+            json("""{"id":"text","day":"not a date"}"""),
+            json("""{"id":"late","day":"2026-01-02T00:00:00Z"}"""),
+            json("""{"id":"early","day":"2026-01-01T01:00:00+01:00"}"""),
         )
 
-        assertThrows<IllegalStateException> {
-            selectTopRows(rows, listOf(Sort(QueryField("value"), Sort.Direction.ASC)), limit = 2)
-        }.message.assert().contains("Aggregation sort values must have comparable types")
+        BoundedTopRows(
+            listOf(Sort(QueryField("day"), Sort.Direction.DESC)),
+            limit = 3,
+            readings = mapOf("day" to Temporal.Date),
+        ).apply { rows.forEach(::add) }.result()
+            .map { it.path("id").asString() }
+            .assert().containsExactly("text", "late", "early")
     }
 
     @Test
@@ -285,15 +319,16 @@ class ResidualOperatorsTest {
     }
 
     @Test
-    fun `top rows should reject object and array sort values`() {
+    fun `top rows order objects and arrays after every scalar, by their JSON text`() {
         val rows = listOf(
-            mapOf("value" to mapOf("nested" to 1)).toObjectNode(),
-            mapOf("value" to listOf(1)).toObjectNode(),
+            mapOf("id" to "object", "value" to mapOf("nested" to 1)).toObjectNode(),
+            mapOf("id" to "array", "value" to listOf(1)).toObjectNode(),
+            mapOf("id" to "boolean", "value" to true).toObjectNode(),
         )
 
-        assertThrows<IllegalStateException> {
-            selectTopRows(rows, listOf(Sort(QueryField("value"), Sort.Direction.ASC)), limit = 2)
-        }.message.assert().contains("Aggregation sort values must have comparable types")
+        selectTopRows(rows, listOf(Sort(QueryField("value"), Sort.Direction.ASC)), limit = 3)
+            .map { it.path("id").asString() }
+            .assert().containsExactly("boolean", "array", "object")
     }
 
     @Test

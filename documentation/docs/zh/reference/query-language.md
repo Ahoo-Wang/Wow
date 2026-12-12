@@ -299,7 +299,7 @@ outline: deep
 
 ## 排序与投影 {#sort-and-projection}
 
-`sort` 是一个由 `{"field": …, "direction": "asc" | "desc"}` 组成的数组，至多 32 项，每个字段只出现一次。只有能力描述说明可以排序的字段（`sort.paged`、`sort.cursor`）才能排序。缺失值与 `null` 升序排在最前、降序排在最后；数组升序按其最小元素排序（`null` 元素最小），降序按其最大元素排序。无法这样排序元素可能为 `null` 的数组的存储（Elasticsearch）不提供该字段的排序。
+`sort` 是一个由 `{"field": …, "direction": "asc" | "desc"}` 组成的数组，至多 32 项，每个字段只出现一次。只有能力描述说明可以排序的字段（`sort.paged`、`sort.cursor`）才能排序。缺失值与 `null` 升序排在最前、降序排在最后；数组升序按其最小元素排序（`null` 元素最小），降序按其最大元素排序。无法这样排序元素可能为 `null` 的数组的存储（Elasticsearch）不提供该字段的排序。值有多种类型的字段（声明了多种类型，或存储中如此）按类型排序：先数字，再字符串，再布尔值，同类型内按值排序；在每个提供其排序的后端上都如此（内存后端与 MongoDB；PostgreSQL、Elasticsearch 和 ClickHouse 不为声明了多种类型的字段提供排序）。没有后端会按声明了两类类型（例如字符串与数字）的字段排序游标（其 `sort.cursor` 为 `false`）：游标靠比较值来续读，而存储只在同一类值之内比较；请改用偏移分页。
 
 文本在每个后端（内存后端在内）都按码点排序与比较（`gt`、`between` 等），与各存储的顺序一致：`Ａ`（U+FF21）排在 `😀`（U+1F600）之前，而按 UTF-16 码元会是相反的顺序。
 
@@ -420,7 +420,7 @@ outline: deep
 - **`elements`**：`[{"path": "state.lines", "filter": …}]` 展开一个集合，让分组和指标在它的元素上运行，只取其中的对象：数组里的 `null` 或标量不是元素（至多 5 层）；此后字段相对于最内层的元素，带 `"scope": "root"` 的分组则读取记录的绝对路径。
 - **`groupBy`**：`terms`（`field` 或 `expression`，可选的 `missingKey`）、`histogram`（`field` 或 `expression`，`interval`）、`date-histogram`（`field`，`unit`：`year`、`quarter`、`month`、`week`、`day`、`hour`、`minute`、`second`，`timeZone`，`dense`）和 `date-part`（`field`，`part`：`day-of-week`、`day-of-month`、`hour-of-day`、`month-of-year`，`timeZone`，`dense`）；每个都有一个 `alias`。没有分组取值（字段的或表达式的，如除以零）的记录归入 `terms` 或 `histogram` 的 `null` 分组，在每个后端、每条路径上都如此，按指标取前 N 也不例外；`date-histogram` 与 `date-part` 不把它放进任何桶。`dense` 填充空的桶，并要求这个分组是唯一的分组。`date-histogram` 的键是记录所在的本地 `unit` 周期在 `timeZone` 中开始的时刻（毫秒时间戳），按该周期自己的偏移：夏令时回拨重复的那个小时是两个桶，春季跳过的那个小时没有桶；沿它的 `previous` 一步走到前一个桶（带 `period` 时走到上一个周期里同一本地时间所在的桶）。有一个限制：在时区偏移的变化量不是单位整数倍的那一天（历史上以分、秒计的变化，如 Africa/Monrovia 在 1972 年的变化），各存储按自己的截断放置那天的 HOUR 与 MINUTE 的桶，可能与这条规则不同。在 ClickHouse 上，1970 年以前的每个这样的日子也是如此，多是时区从地方平太阳时的切换（如 Asia/Shanghai 在 1901-01-01 的切换）。
 - **`metrics`**：`count`、`numeric`（`function`：`sum`、`avg`、`min`、`max`、`stddev`、`variance`，`expression`）、`distinct-count`（`expression`）、`percentile`（`expression`、`percentile`）、`any`（`field`）、`first` 和 `last`（`field`，`orderBy`：默认为模型的事件时间，快照上为 `lastEventTime`，事件上为 `commitTime`；在 `elements` 内必须写明，否则为 `first-last-requires-order-by`），以及 `derived`（基于其他指标的 `expression`：`metric-ref`、`constant`、`binary`、`total`、`running`、`previous`、`rank`）。除 `derived` 之外，每个指标都接收一个可选的 `filter`，只统计匹配的部分。`any` 是持有该值的记录中按记录键排第一的那条记录的值，即按键的 `first`，聚合 ID 在前（快照为聚合 ID、租户；事件流为聚合 ID、租户、版本；数据集为其 ID）。`first` 或 `last` 在 `orderBy` 上相等时按同一个键决定，`first` 升序，`last` 降序。键也相等的成员没有约定的顺序，存储可能取其中任何一个：同一条记录的元素、身份在租户间重复的数据集的记录（其键只有身份），以及没有身份的数据集的每条记录，此时 `any` 由存储自行选取。在 Elasticsearch 上，`elements` 内的 `any` 是多数元素持有的值，相等时保持分片中的顺序：嵌套文档只持有元素自己的字段。
-- **`sort`** 指明分组别名和指标别名；没有指明的分组排在它们之后，按升序。
+- **`sort`** 指明分组别名和指标别名；没有指明的分组排在它们之后，按升序。指标值的排序与[列表](#sort-and-projection)对同样的值的排序相同：对值有多种类型的字段取 `any`、`first` 或 `last`，其分组按类型排序，与该字段在列表中的排序一致。
 - **`having`** 保留指标匹配的分组：`condition`（`metric`、`operator`、`value`）、`between`（`metric`、`lower`、`upper`）、`in`（`metric`、`values`）、`is-null`（`metric`、`negated`）、`and` 和 `or`（`operands`）。
 
 能力描述的 `analysis` 说明后端运行其中的哪些。
