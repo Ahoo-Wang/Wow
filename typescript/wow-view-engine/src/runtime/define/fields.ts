@@ -33,6 +33,7 @@ import {
   QueryValueTypes,
   TimeUnits,
   readsAsNames,
+  text,
   type FieldDefinition,
   type FieldKindId,
   type FieldOption,
@@ -336,9 +337,29 @@ function kindOf(
 }
 
 /**
+ * Standard Wow snapshot metadata fields whose built-in labels live in the
+ * default catalogues (`en` / `zhCN`), so `defineView` labels them cleanly
+ * without emitting `definition.field.unlabelled` when the host and descriptor
+ * leave them unnamed.
+ */
+const WOW_SYSTEM_FIELD_LABELS: Readonly<Record<string, string>> = {
+  aggregateId: text('label.field.aggregateId'),
+  tenantId: text('label.field.tenantId'),
+  ownerId: text('label.field.ownerId'),
+  spaceId: text('label.field.spaceId'),
+  version: text('label.field.version'),
+  deleted: text('label.field.deleted'),
+  firstEventTime: text('label.field.firstEventTime'),
+  lastEventTime: text('label.field.lastEventTime'),
+  'firstOperator.id': text('label.field.firstOperator.id'),
+  'operator.id': text('label.field.operator.id'),
+};
+
+/**
  * The host's word, else the domain's title (the summary the model declares
- * for the field), else its description, else the path — the fallbacks said,
- * since a reader would see a word the host did not choose.
+ * for the field), else its description, else a built-in Wow system field
+ * label, else the path — the fallbacks said, since a reader would see a word
+ * the host did not choose (except standard Wow snapshot metadata fields).
  */
 function labelOf(
   spec: FieldSpec,
@@ -348,7 +369,6 @@ function labelOf(
 ): string {
   if (typeof spec.label === 'string' && spec.label.trim() !== '')
     return spec.label;
-  findings.push(found('definition.field.unlabelled', { field: path }, 'note'));
   const title =
     typeof raw?.title === 'string' && raw.title.trim() !== ''
       ? raw.title
@@ -357,7 +377,21 @@ function labelOf(
     typeof raw?.description === 'string' && raw.description.trim() !== ''
       ? raw.description
       : undefined;
-  return title ?? description ?? path;
+  if (title !== undefined || description !== undefined) {
+    findings.push(
+      found('definition.field.unlabelled', { field: path }, 'note'),
+    );
+    return title ?? description ?? path;
+  }
+  const builtIn = Object.prototype.hasOwnProperty.call(
+    WOW_SYSTEM_FIELD_LABELS,
+    path,
+  )
+    ? WOW_SYSTEM_FIELD_LABELS[path]
+    : undefined;
+  if (builtIn !== undefined) return builtIn;
+  findings.push(found('definition.field.unlabelled', { field: path }, 'note'));
+  return path;
 }
 
 /**

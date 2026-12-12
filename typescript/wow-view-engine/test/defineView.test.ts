@@ -29,12 +29,15 @@ import {
 import { describe, expect, it } from 'vitest';
 import { narrowDefinition } from '../src/capabilities/index.js';
 import {
+  TEMPORAL_FIELD_KIND_IDS,
   builtinFieldKindRegistry,
   defineView,
   validateDefinition,
   type DefineViewSpec,
   type Issue,
 } from '../src/index.js';
+import { say } from '../src/model/index.js';
+import { en, zhCN } from '../src/ui/index.js';
 import { describedField, ordersDescriptor } from './fixtures/descriptor.js';
 import { recordConfig } from './fixtures.js';
 
@@ -300,6 +303,84 @@ describe('defineView', () => {
         fields: { status: { label: 'State' } },
       }).fields[0].label,
     ).toBe('State');
+  });
+
+  it('provides built-in en and zhCN fallback labels for Wow snapshot metadata fields', () => {
+    const systemFields = [
+      'aggregateId',
+      'tenantId',
+      'ownerId',
+      'spaceId',
+      'version',
+      'deleted',
+      'firstEventTime',
+      'lastEventTime',
+      'firstOperator.id',
+      'operator.id',
+    ] as const;
+    const base = descriptor();
+    const withSystem = {
+      ...base,
+      fields: [
+        ...base.fields,
+        ...systemFields.map(path =>
+          describedField(path, {
+            types: [QueryValueTypes.STRING],
+            filter: { operators: [FilterOperator.EQ] },
+          }),
+        ),
+      ],
+    };
+    const definition = defineView(withSystem, {
+      id: 'orders',
+      source: 'orders',
+      title: 'Orders',
+      fields: Object.fromEntries(systemFields.map(path => [path, {}])),
+    });
+
+    expect(definition.described?.findings ?? []).toEqual([]);
+    expect(
+      Object.fromEntries(
+        definition.fields.map(field => [field.name, say(field.label, en)]),
+      ),
+    ).toEqual({
+      aggregateId: 'Aggregate ID',
+      tenantId: 'Tenant ID',
+      ownerId: 'Owner ID',
+      spaceId: 'Space ID',
+      version: 'Version',
+      deleted: 'Deleted',
+      firstEventTime: 'Created at',
+      lastEventTime: 'Updated at',
+      'firstOperator.id': 'Created by',
+      'operator.id': 'Updated by',
+    });
+    expect(
+      Object.fromEntries(
+        definition.fields.map(field => [field.name, say(field.label, zhCN)]),
+      ),
+    ).toEqual({
+      aggregateId: '聚合 ID',
+      tenantId: '租户 ID',
+      ownerId: '所有者 ID',
+      spaceId: '空间 ID',
+      version: '版本',
+      deleted: '已删除',
+      firstEventTime: '创建时间',
+      lastEventTime: '更新时间',
+      'firstOperator.id': '创建人',
+      'operator.id': '更新人',
+    });
+
+    // Host override still takes precedence over built-in metadata labels.
+    const overridden = defineView(withSystem, {
+      id: 'orders',
+      source: 'orders',
+      title: 'Orders',
+      fields: { aggregateId: 'Order ID' },
+    });
+    expect(overridden.fields[0].label).toBe('Order ID');
+    expect(TEMPORAL_FIELD_KIND_IDS).toEqual(['date', 'datetime']);
   });
 
   it('sorts where the path sorts, unless the host says not', () => {

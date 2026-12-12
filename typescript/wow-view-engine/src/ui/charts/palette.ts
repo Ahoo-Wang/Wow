@@ -88,6 +88,7 @@ export function pinnedColor(
  * category with no tone does.
  */
 const TONE_COLORS: Readonly<Record<Exclude<FieldTone, 'neutral'>, string>> = {
+  info: 'var(--info)',
   success: 'var(--success)',
   warning: 'var(--warning)',
   danger: 'var(--destructive)',

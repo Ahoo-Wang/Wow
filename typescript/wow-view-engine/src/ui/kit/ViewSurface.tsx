@@ -124,6 +124,14 @@ export interface ViewSurfaceProps extends React.ComponentProps<'div'> {
    * out, a surface inside another reads the outer one's.
    */
   labels?: ReferenceLabelReader | null;
+  /**
+   * Synchronous remote options lookup, matching `DataWorkbench` /
+   * `FilterPanel` (`optionsFor`). Table cells and text formatters resolve
+   * `remote` fields (including ID arrays) through this lookup before falling
+   * back to `labels` or raw IDs. Left out, a surface inside another reads the
+   * outer one's.
+   */
+  optionsFor?: DisplayContext['optionsFor'];
 }
 
 /**
@@ -340,6 +348,7 @@ function Surface({
   timeZone,
   clock,
   labels: own,
+  optionsFor: ownOptionsFor,
   children,
   style,
   ref,
@@ -363,8 +372,9 @@ function Surface({
   const wordsIn = lang ?? catalogue['label.language'];
   // The names of reference ids, followed: a new context each time one
   // arrives, so every reading under the surface draws again.
-  const outer = React.useContext(SurfaceDisplayContext).labels;
-  const labels = own ?? outer;
+  const outerDisplay = React.useContext(SurfaceDisplayContext);
+  const labels = own ?? outerDisplay.labels;
+  const optionsFor = ownOptionsFor ?? outerDisplay.optionsFor;
   const version = useReferenceLabels(labels);
   const year = useCalendarYear(clock, timeZone);
   const display = React.useMemo<DisplayContext>(
@@ -374,10 +384,11 @@ function Surface({
       say,
       clock,
       ...(labels ? { labels } : {}),
+      ...(optionsFor ? { optionsFor } : {}),
       [LABELS_VERSION]: version,
       [CURRENT_YEAR]: year,
     }),
-    [language, timeZone, say, clock, labels, version, year],
+    [language, timeZone, say, clock, labels, optionsFor, version, year],
   );
   // The surface keeps its own handle on the root — the resolved theme is read
   // off it — and hands the caller the same element. A caller's ref cannot

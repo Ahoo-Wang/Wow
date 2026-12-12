@@ -154,6 +154,7 @@ export {
   type RowMoneyNumeric,
 } from './model/fieldNumeric.js';
 export {
+  TEMPORAL_FIELD_KIND_IDS,
   type DateTemporal,
   type EpochTemporal,
   type EpochTimeUnit,

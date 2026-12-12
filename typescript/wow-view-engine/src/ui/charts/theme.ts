@@ -436,6 +436,7 @@ export function readChartTheme(element: Element): ChartTheme {
       ...[
         '--_fve-rise-fill',
         '--_fve-fall-fill',
+        '--info',
         '--success',
         '--warning',
         '--destructive',

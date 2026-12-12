@@ -30,7 +30,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FieldOption, RecordData } from '../src/index.js';
 import type { RecordColumnView } from '../src/record/index.js';
-import { RecordCards, RecordTable } from '../src/ui/index.js';
+import { RecordCards, RecordTable, ViewSurface } from '../src/ui/index.js';
 import { recordTableController } from './fixtures/ui.js';
 
 afterEach(cleanup);
@@ -904,5 +904,87 @@ describe('cards read a value as the table does', () => {
     );
 
     expect(screen.getByText('SHIPPED')).toBeDefined();
+  });
+});
+
+describe('remote optionsFor resolution in table cells', () => {
+  const USERS: FieldOption[] = [
+    { value: 'u-1', label: 'Alice' },
+    { value: 'u-2', label: 'Bob', tone: 'info' },
+  ];
+  const optionsFor = (remote: string) =>
+    remote === 'users' ? USERS : undefined;
+
+  it('resolves scalar and array remote IDs via ViewSurface optionsFor', () => {
+    render(
+      <ViewSurface optionsFor={optionsFor}>
+        <RecordTable
+          table={recordTableController({
+            columns: [
+              {
+                field: 'id',
+                label: 'ID',
+                kind: 'string',
+                cell: 'string',
+                sortable: false,
+              },
+              {
+                field: 'owner',
+                label: 'Owner',
+                kind: 'reference',
+                cell: 'reference',
+                remote: 'users',
+                sortable: false,
+              },
+              {
+                field: 'reviewers',
+                label: 'Reviewers',
+                kind: 'array',
+                cell: 'array',
+                remote: 'users',
+                sortable: false,
+              },
+              {
+                field: 'tags',
+                label: 'Tags',
+                kind: 'array',
+                cell: 'tags',
+                remote: 'users',
+                sortable: false,
+              },
+            ],
+            rows: [
+              {
+                key: 'r-1',
+                data: {
+                  id: 'r-1',
+                  owner: 'u-1',
+                  reviewers: ['u-1', 'u-2', 'u-unknown'],
+                  tags: ['u-2'],
+                },
+              },
+            ],
+          })}
+        />
+      </ViewSurface>,
+    );
+
+    expect(screen.getByText('Alice')).toBeDefined();
+    expect(screen.getByText('Alice, Bob, u-unknown')).toBeDefined();
+    const tag = document.querySelector<HTMLElement>('[data-slot="badge"]');
+    expect(tag?.textContent).toBe('Bob');
+    expect(tag?.dataset.tone).toBe('info');
+  });
+
+  it('falls back to raw IDs when optionsFor returns undefined', () => {
+    render(
+      <ViewSurface optionsFor={optionsFor}>
+        <RecordTable
+          table={oneCell({ kind: 'reference', remote: 'missing' }, 'raw-1')}
+        />
+      </ViewSurface>,
+    );
+
+    expect(screen.getByText('raw-1')).toBeDefined();
   });
 });

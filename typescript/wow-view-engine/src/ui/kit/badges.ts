@@ -53,11 +53,12 @@ export function badgeEntries(
   value: unknown,
   field: DisplayField,
   say: (value: string) => string = SAID,
+  resolvedOptions?: readonly FieldOption[],
 ): BadgeEntry[] | undefined {
   const cell = field.cell ?? field.kind;
   if (cell !== 'enum' && cell !== 'status' && cell !== 'tags') return undefined;
   if (value === null || value === undefined) return undefined;
-  const options = field.options ?? [];
+  const options = resolvedOptions ?? field.options ?? [];
   const items = Array.isArray(value) ? value : [value];
   if (cell === 'enum') {
     if (options.length === 0) return undefined;

@@ -1534,6 +1534,7 @@ export interface DisplayContext {
     };
     labels?: ReferenceLabelReader;
     locale?: string;
+    optionsFor?(remote: string): FieldOption[] | undefined;
     say?: (value: string) => string;
     timeZone?: string;
 }
@@ -3510,6 +3511,16 @@ const enCatalogue: {
     'label.field.none': string;
     'label.field.search': string;
     'label.field.deprecated': string;
+    'label.field.aggregateId': string;
+    'label.field.tenantId': string;
+    'label.field.ownerId': string;
+    'label.field.spaceId': string;
+    'label.field.version': string;
+    'label.field.deleted': string;
+    'label.field.firstEventTime': string;
+    'label.field.lastEventTime': string;
+    'label.field.firstOperator.id': string;
+    'label.field.operator.id': string;
     'label.filter.operator-of': string;
     'label.filter.value-of': string;
     'label.filter.remove-of': string;
@@ -4217,7 +4228,7 @@ interface FieldSpec {
 type FieldTemporal = EpochTemporal | DateTemporal;
 
 // @public
-type FieldTone = 'neutral' | 'success' | 'warning' | 'danger';
+type FieldTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 
 // @public
 interface FilterEditorController extends FilterTreeController {
@@ -6411,6 +6422,15 @@ const TOKENS: readonly [{
     readonly modes: 2;
     readonly block: true;
     readonly preset: true;
+    readonly name: "info";
+}, {
+    readonly chart: true;
+    readonly bridge: false;
+    readonly tier: "semantic";
+    readonly kind: "color";
+    readonly modes: 2;
+    readonly block: true;
+    readonly preset: true;
     readonly name: "success";
 }, {
     readonly chart: true;
@@ -8328,6 +8348,7 @@ export interface ViewSurfaceProps extends React_2.ComponentProps<'div'> {
     labels?: ReferenceLabelReader | null;
     locale?: string;
     messages?: ViewMessages;
+    optionsFor?: DisplayContext['optionsFor'];
     preset?: ViewPreset;
     timeZone?: string;
     tokens?: Partial<Record<FveToken, string>>;

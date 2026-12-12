@@ -15,10 +15,11 @@ import type * as React from 'react';
 import { cn } from 'cn';
 import { isSafeContentUrl } from '../../dashboard/index.js';
 import { CopyButton } from '../kit/CopyButton.js';
-import { badgeEntries, type BadgeEntry } from '../kit/badges.js';
+import { badgeEntries, optionLabel, type BadgeEntry } from '../kit/badges.js';
 import {
   cellText,
   displayValue,
+  effectiveOptions,
   heldReading,
   labelsOf,
   type DisplayContext,
@@ -26,7 +27,7 @@ import {
 } from '../kit/display.js';
 import { tableTime } from '../kit/displayTime.js';
 import { formatNumber } from '../kit/numbers.js';
-import { isExactNumberText } from '../../model/index.js';
+import { isExactNumberText, type FieldOption } from '../../model/index.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import { ToneBadge } from '../kit/variants.js';
 import { IDENTIFIER_FACE } from './columns.js';
@@ -109,9 +110,10 @@ export function cellValue(
     );
   }
 
-  const badges = badgeEntries(value, field, display.say);
+  const options = effectiveOptions(field, display);
+  const badges = badgeEntries(value, field, display.say, options);
   if (badges)
-    return saysStatus(field) ? (
+    return saysStatus(field, options) ? (
       <Badges entries={badges} surface={surface} />
     ) : (
       // A choice that is not a status is a value like any other: its
@@ -121,8 +123,14 @@ export function cellValue(
       </span>
     );
 
-  const reference = referenceValue(value, field, display);
-  if (reference) return reference;
+  const remoteOptionLabel =
+    field.remote !== undefined && options && options.length > 0
+      ? optionLabel(value, options, display.say)
+      : undefined;
+  if (remoteOptionLabel === undefined) {
+    const reference = referenceValue(value, field, display);
+    if (reference) return reference;
+  }
 
   const cell = field.cell ?? field.kind;
   // A record's detail reads a long value whole: the message a column cut to
@@ -290,11 +298,13 @@ function referenceValue(
  * pill around every one of them made a table of twenty columns a table of
  * pills, with the statuses that matter no louder than the rest.
  */
-function saysStatus(field: DisplayField): boolean {
+function saysStatus(
+  field: DisplayField,
+  options: readonly FieldOption[] | undefined = field.options,
+): boolean {
   const cell = field.cell ?? field.kind;
   return (
-    cell !== 'enum' ||
-    (field.options ?? []).some(option => option.tone !== undefined)
+    cell !== 'enum' || (options ?? []).some(option => option.tone !== undefined)
   );
 }
 
