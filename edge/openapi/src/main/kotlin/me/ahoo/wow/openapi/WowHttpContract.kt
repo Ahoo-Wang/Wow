@@ -31,6 +31,18 @@ object WowHttpContract {
     /** The datasets the caller sees, and the root of each dataset's query route. */
     const val DATASETS_PATH: String = "/wow/dataset"
 
+    /** The operator's routes over parked entries. */
+    const val OPS_PARKED_PATH: String = "/wow/ops/parked"
+
+    /** The operator's read of the node's subscriptions. */
+    const val OPS_SUBSCRIPTIONS_PATH: String = "/wow/ops/subscriptions"
+
+    /** The operator's route for dropping unplanned query indexes. */
+    const val OPS_QUERY_INDEXES_PATH: String = "/wow/ops/query-indexes"
+
+    /** The operator's routes for immediately triggering scheduled jobs and timers. */
+    const val OPS_SCHEDULES_PATH: String = "/wow/ops/schedules"
+
     /** The last segment of a state read: `GET /{context}/{aggregate}/{id}/state`. */
     const val STATE_SEGMENT: String = "state"
 

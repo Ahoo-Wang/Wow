@@ -77,6 +77,33 @@ class HostSpringdocTest {
             val served = host.get("/wow/openapi").body!!
             pathsOf(group).assert().isEqualTo(pathsOf(served))
             pathsOf(group).assert().doesNotContain("/accounts/{owner}/summary")
+            pathsOf(served).filter { it.startsWith("/wow/ops/") }.assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `ops routes should appear in wow openapi and springdoc when wow-http-ops-enabled is true`() {
+        springdocHost("wow.http.ops.enabled" to true).use { host ->
+            listOf(API_DOCS, "$API_DOCS/${SpringdocAutoConfiguration.DEFAULT_GROUP}", "/wow/openapi").forEach { path ->
+                val document = host.get(path).body!!
+                val paths = document["paths"].propertyNames().toList()
+                paths.assert().describedAs(path).contains(
+                    "/wow/ops/schedules/run-job",
+                    "/wow/ops/schedules/fire-timer",
+                    "/wow/ops/parked/list",
+                    "/wow/ops/parked/entry",
+                    "/wow/ops/parked/retry",
+                    "/wow/ops/parked/skip",
+                    "/wow/ops/parked/mark-recoverable",
+                    "/wow/ops/parked/apply-retry-spec",
+                    "/wow/ops/subscriptions",
+                    "/wow/ops/query-indexes/drop-unplanned",
+                )
+                document["tags"].toList().map { it["name"].asString() }.assert().describedAs(path).contains("ops")
+                val runJob = document["paths"]["/wow/ops/schedules/run-job"]["post"]
+                runJob["tags"].toList().map { it.asString() }.assert().contains("ops")
+                runJob["responses"].propertyNames().toList().assert().contains("200", "400", "401", "403", "404")
+            }
         }
     }
 

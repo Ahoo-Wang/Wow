@@ -134,6 +134,57 @@ class ManifestOpenApiTest {
             .anyMatch { it == "\$ref #/components/schemas/x resolves to nothing" }
     }
 
+    @Test
+    fun `ops routes should be omitted by default and documented as valid OpenAPI 3_1 when ops is enabled`() {
+        @Suppress("UNCHECKED_CAST")
+        val defaultPaths = (document["paths"] as Map<String, Any?>).keys
+        defaultPaths.filter { it.startsWith("/wow/ops/") }.assert().isEmpty()
+
+        val withOps = ManifestOpenApi.write(
+            MANIFEST,
+            OpenApiOptions.of(ops = true).withSecuritySchemes(
+                mapOf("bearer" to OpenApiSecurityScheme.bearer("JWT")),
+            ),
+        )
+        OpenApiChecks.check(withOps)
+        @Suppress("UNCHECKED_CAST")
+        val tags = (withOps["tags"] as List<Map<String, Any?>>).map { it["name"] }
+        tags.assert().contains(ManifestOpenApi.OPS_TAG)
+
+        @Suppress("UNCHECKED_CAST")
+        val paths = withOps["paths"] as Map<String, Map<String, Map<String, Any?>>>
+        paths.keys.assert().contains(
+            "/wow/ops/schedules/run-job",
+            "/wow/ops/schedules/fire-timer",
+            "/wow/ops/parked/list",
+            "/wow/ops/parked/entry",
+            "/wow/ops/parked/retry",
+            "/wow/ops/parked/skip",
+            "/wow/ops/parked/mark-recoverable",
+            "/wow/ops/parked/apply-retry-spec",
+            "/wow/ops/subscriptions",
+            "/wow/ops/query-indexes/drop-unplanned",
+        )
+        val runJob = paths.getValue("/wow/ops/schedules/run-job").getValue("post")
+        runJob["operationId"].assert().isEqualTo("wow.ops.schedules.runJob")
+        runJob["tags"].assert().isEqualTo(listOf(ManifestOpenApi.OPS_TAG))
+        runJob[Json.EXPERIMENTAL].assert().isEqualTo(true)
+        @Suppress("UNCHECKED_CAST")
+        (runJob["responses"] as Map<String, Any?>).keys.assert().contains("200", "400", "401", "403", "404")
+
+        val retry = paths.getValue("/wow/ops/parked/retry").getValue("post")
+        @Suppress("UNCHECKED_CAST")
+        (retry["responses"] as Map<String, Any?>).keys.assert().contains(
+            "200",
+            "202",
+            "400",
+            "401",
+            "403",
+            "404",
+            "409"
+        )
+    }
+
     private fun info(document: Map<String, Any?>): Map<String, Any?> =
         (document["info"] as Map<*, *>).filterKeys { it != "description" }.mapKeys { it.key.toString() }
 }

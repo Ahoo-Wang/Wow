@@ -94,6 +94,9 @@ internal class OpenApiPaths(
         if (options.datasets) {
             datasetRoutes()
         }
+        if (options.ops) {
+            OpsOperations(errors).addTo(::add)
+        }
     }
 
     /** A framework endpoint answering [content]: what the public port refuses of any request, and 406. */
