@@ -805,6 +805,7 @@ const EDITOR_INPUTS: readonly ["none", "text", "number", "boolean", "deletion", 
 
 // @public
 interface EditorDescriptor {
+    exactNumbers?: 'integer' | 'decimal';
     // (undocumented)
     input: EditorInput;
     multiple?: boolean;
@@ -867,6 +868,7 @@ interface FieldDefinition {
     elements?: FieldDefinition[];
     elementTitle?: string;
     emptyIsMissing?: boolean;
+    exactNumbers?: 'integer' | 'decimal';
     // (undocumented)
     kind: FieldKindId;
     // (undocumented)
@@ -1863,6 +1865,7 @@ interface ViewSource {
     describe?(version?: string, options?: SourceOptions): Promise<DescriptorResult>;
     // (undocumented)
     paged(query: PagedQuery, options?: SourceOptions): Promise<PagedList<object>>;
+    readsNumberExactly?(path: string): boolean;
 }
 
 // @public

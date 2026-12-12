@@ -19,15 +19,27 @@
 import {
   ANALYSIS_DATE_DIFF_UNITS,
   ComparisonOperators,
+  compareNumbers,
+  doubleHolds,
+  isExactNumberText,
   type DateDiffUnitName,
+  type FieldDefinition,
 } from '../model/index.js';
 
 export type StringFilterValue = string | string[];
 
-export type NumberFilterValue = number | number[] | NumberRange;
+export type NumberFilterValue = NumberValue | NumberValue[] | NumberRange;
+
+/**
+ * One number of a `number` condition: a `number`, or a number's exact text
+ * (`isExactNumberText`), as a source that reads the field exactly sent it
+ * or as it was typed (#9015). A text a double holds is read as the number;
+ * only one it cannot hold is kept as text (`readNumber`).
+ */
+export type NumberValue = number | `${number}`;
 
 /** Inclusive bounds of a `BETWEEN`. */
-export type NumberRange = [number, number];
+export type NumberRange = [NumberValue, NumberValue];
 
 export type BooleanFilterValue = boolean;
 
@@ -195,9 +207,38 @@ export function isNonBlankString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+/** A finite `number` or a number's exact text: `NumberValue`. */
+export function isNumberValue(value: unknown): value is NumberValue {
+  return isFiniteNumber(value) || isExactNumberText(value);
+}
+
+/**
+ * A number of a condition on `field` as it goes on the wire: the `number`
+ * a double holds, or its exact text where the field is read exactly and a
+ * double would round it (`FieldDefinition.exactNumbers`), which the source
+ * writes as the number it spells. On any other field a text is the
+ * `number` it reads as, the one a typed value always was. `undefined` for
+ * a value that is no number (#9015).
+ */
+export function readNumber(
+  value: unknown,
+  field: Pick<FieldDefinition, 'exactNumbers'>,
+): NumberValue | undefined {
+  if (isFiniteNumber(value)) return value;
+  if (!isExactNumberText(value)) return undefined;
+  return isExactField(field) && !doubleHolds(value) ? value : Number(value);
+}
+
+/** Whether the source reads `field`'s numbers exactly. */
+export function isExactField(
+  field: Pick<FieldDefinition, 'exactNumbers'>,
+): boolean {
+  return field.exactNumbers === 'integer' || field.exactNumbers === 'decimal';
+}
+
 /**
  * The shape of a `BETWEEN` value: two finite numbers, in whichever order they
- * were typed.
+ * were typed. Either may be a number's exact text (`NumberValue`).
  *
  * Order is a separate question deliberately. Folding it in here made `[5, 1]`
  * report "enter a range of two numbers" — which it is — where a date saying
@@ -206,13 +247,17 @@ export function isNonBlankString(value: unknown): value is string {
  */
 export function isNumberRange(value: unknown): value is NumberRange {
   return (
-    Array.isArray(value) && value.length === 2 && value.every(isFiniteNumber)
+    Array.isArray(value) && value.length === 2 && value.every(isNumberValue)
   );
 }
 
-/** Whether a range's lower bound really is the lower one. */
+/**
+ * Whether a range's lower bound really is the lower one, compared as the
+ * decimals they are: two bounds past 2^53 a double reads as one are told
+ * apart (#9015).
+ */
 export function isOrderedRange(range: NumberRange): boolean {
-  return range[0] <= range[1];
+  return compareNumbers(range[0], range[1]) <= 0;
 }
 
 export function isReferenceFilterValue(

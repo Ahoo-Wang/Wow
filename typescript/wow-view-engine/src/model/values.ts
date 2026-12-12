@@ -38,3 +38,86 @@ const EXACT_NUMBER = /^-?(?:0|[1-9]\d{0,299})(?:\.\d{1,300})?$/;
 export function isExactNumberText(value: unknown): value is `${number}` {
   return typeof value === 'string' && EXACT_NUMBER.test(value);
 }
+
+/**
+ * A decimal as a sign, its significant digits and the power of ten they
+ * are multiplied by: `-12.50` is `-`, `'125'`, `-1`. Zero has no digits and
+ * no sign, so `0`, `-0` and `0.00` are one value.
+ */
+interface DecimalParts {
+  negative: boolean;
+  digits: string;
+  exponent: number;
+}
+
+const DECIMAL = /^(-)?(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i;
+
+/** `text` (a number's exact text, or a `number` as `String` writes it) as its parts. */
+function decimalParts(text: string): DecimalParts | null {
+  const match = DECIMAL.exec(text);
+  if (!match) return null;
+  const [, sign, whole = '', fraction = '', power = '0'] = match;
+  const all = `${whole}${fraction}`;
+  const leading = all.length - all.replace(/^0+/, '').length;
+  const significant = all.slice(leading).replace(/0+$/, '');
+  if (significant.length === 0)
+    return { negative: false, digits: '', exponent: 0 };
+  const trailing = all.length - leading - significant.length;
+  return {
+    negative: sign === '-',
+    digits: significant,
+    exponent: Number(power) - fraction.length + trailing,
+  };
+}
+
+/**
+ * Whether a double holds a number's exact text: `Number(text)` writes back
+ * as the same decimal value, so sending the `number` sends the text's
+ * value. `'42'`, `'12.50'` and `'0.1'` are held; `'9007199254740993'` and a
+ * decimal of more digits than a double keeps are not (#9015).
+ */
+export function doubleHolds(text: `${number}`): boolean {
+  const number = Number(text);
+  if (!Number.isFinite(number)) return false;
+  const typed = decimalParts(text);
+  const held = decimalParts(String(number));
+  return (
+    typed !== null &&
+    held !== null &&
+    typed.negative === held.negative &&
+    typed.digits === held.digits &&
+    typed.exponent === held.exponent
+  );
+}
+
+/**
+ * The order of two numbers, each a finite `number` or a number's exact
+ * text, compared as the decimals they are rather than through a double:
+ * negative when `a` is less, positive when it is greater, `0` when equal.
+ * `'9007199254740993'` is greater than `9007199254740992`, which a double
+ * reads as equal (#9015).
+ */
+export function compareNumbers(
+  a: number | `${number}`,
+  b: number | `${number}`,
+): number {
+  const left = decimalParts(String(a));
+  const right = decimalParts(String(b));
+  if (left === null || right === null) return Number(a) - Number(b);
+  const sign = (parts: DecimalParts) =>
+    parts.digits === '' ? 0 : parts.negative ? -1 : 1;
+  if (sign(left) !== sign(right)) return sign(left) - sign(right);
+  if (sign(left) === 0) return 0;
+  return sign(left) * compareMagnitudes(left, right);
+}
+
+/** The order of two non-zero decimals' absolute values. */
+function compareMagnitudes(a: DecimalParts, b: DecimalParts): number {
+  // The power of ten of the first digit decides first; equal, the digits.
+  const order = (parts: DecimalParts) => parts.digits.length + parts.exponent;
+  if (order(a) !== order(b)) return order(a) - order(b);
+  const width = Math.max(a.digits.length, b.digits.length);
+  const left = a.digits.padEnd(width, '0');
+  const right = b.digits.padEnd(width, '0');
+  return left < right ? -1 : left > right ? 1 : 0;
+}

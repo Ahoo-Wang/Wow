@@ -11,8 +11,18 @@
  * limitations under the License.
  */
 
+import { useState } from 'react';
 import { NumberField as NumberFieldPrimitive } from '@base-ui/react';
-import { isFiniteNumber } from '../../../filter/index.js';
+import {
+  isFiniteNumber,
+  isNumberValue,
+  type NumberValue,
+} from '../../../filter/index.js';
+import {
+  doubleHolds,
+  isExactNumberText,
+  type FieldDefinition,
+} from '../../../model/index.js';
 import { useViewMessages } from '../../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../../kit/ViewSurface.js';
 import { PillInput, type ControlChromeProps } from '../../kit/pills.js';
@@ -114,7 +124,13 @@ export function NumberValue({
   range,
   multiple,
   control,
-}: ValueProps & { range: boolean; multiple: boolean }) {
+  exactNumbers,
+}: ValueProps & {
+  range: boolean;
+  multiple: boolean;
+  /** That the source reads the field exactly (`EditorDescriptor.exactNumbers`). */
+  exactNumbers?: FieldDefinition['exactNumbers'];
+}) {
   // A list and a range are two different shapes and used to share one pair
   // of boxes, which capped `IN` at the two ends a range has.
   if (multiple)
@@ -125,6 +141,7 @@ export function NumberValue({
         label={label}
         disabled={disabled}
         invalid={invalid}
+        exactNumbers={exactNumbers}
       />
     );
 
@@ -136,11 +153,13 @@ export function NumberValue({
         label={label}
         disabled={disabled}
         invalid={invalid}
+        exactNumbers={exactNumbers}
       />
     );
 
   return (
-    <NumberInput
+    <FieldNumberInput
+      exactNumbers={exactNumbers}
       label={label}
       disabled={disabled}
       invalid={invalid}
@@ -153,6 +172,140 @@ export function NumberValue({
   );
 }
 
+/** The props of a number box, whichever one the field takes. */
+type NumberBoxProps = Omit<Parameters<typeof NumberInput>[0], 'onNumber'> & {
+  onNumber(value: NumberValue | null): void;
+};
+
+/**
+ * The box a number of this field is typed in (#9015). A field the source
+ * reads exactly as whole numbers — an id, a counter, where a value past
+ * 2^53 is the real case and grouping is noise — takes the digits as typed
+ * (`DigitsInput`). One read exactly as decimals — money, mostly, whose
+ * values a double holds — keeps the number field and its stepping, and
+ * takes the digits box only while it holds a value a double cannot, so
+ * such a value is shown and edited as it is. Any other field: the number
+ * field, as ever.
+ */
+function FieldNumberInput({
+  exactNumbers,
+  ...props
+}: NumberBoxProps & { exactNumbers?: FieldDefinition['exactNumbers'] }) {
+  if (exactNumbers === 'integer') return <DigitsInput {...props} />;
+  if (exactNumbers === 'decimal') return <ExactDecimalInput {...props} />;
+  return <NumberInput {...props} />;
+}
+
+/**
+ * A decimal's box: the number field, but the digits box while the value is
+ * a text a double cannot hold, and for as long as it is being edited there
+ * — a value typed back into a double's range would otherwise swap the box
+ * under the caret.
+ */
+function ExactDecimalInput(props: NumberBoxProps) {
+  const [editing, setEditing] = useState(false);
+  if (editing || isExactNumberText(props.value))
+    return (
+      <DigitsInput
+        {...props}
+        onFocus={() => setEditing(true)}
+        onBlur={() => setEditing(false)}
+      />
+    );
+  return <NumberInput {...props} />;
+}
+
+/** What may stand in the digits box while a number is typed: digits, a sign, one point. */
+const TYPING = /^-?\d*(?:\.\d*)?$/;
+
+/**
+ * A box that keeps a number's digits as typed (#9015): a value a double
+ * holds is given as the `number`, one it cannot hold as its exact text,
+ * which the source writes as the number it spells. It takes only what can
+ * become a number — digits, a leading minus, one point — so a paste with
+ * grouping in it is refused, as the number field refuses it; it neither
+ * steps nor groups. The text being typed belongs to the value it was typed
+ * over, as `ValueChips` keeps its entry: a value replaced from outside
+ * shows itself.
+ */
+function DigitsInput({
+  value,
+  onNumber,
+  label,
+  disabled,
+  invalid,
+  chrome,
+  className,
+  placeholder,
+  describedBy,
+  id,
+  required,
+  onFocus,
+  onBlur,
+}: NumberBoxProps & { onFocus?: () => void; onBlur?: () => void }) {
+  const messages = useViewMessages();
+  const [draft, setDraft] = useState<{ text: string; over: unknown } | null>(
+    null,
+  );
+  const text =
+    draft !== null && Object.is(draft.over, value)
+      ? draft.text
+      : digitsOf(value);
+  return (
+    <PillInput
+      id={id}
+      type="text"
+      inputMode="decimal"
+      autoComplete="off"
+      aria-roledescription={messages.label('label.filter.number-field')}
+      aria-label={label}
+      aria-invalid={invalid}
+      aria-required={required}
+      aria-describedby={describedBy}
+      chrome={chrome}
+      className={className}
+      disabled={disabled}
+      placeholder={placeholder ?? messages.label('label.filter.not-set')}
+      value={text}
+      onFocus={onFocus}
+      onBlur={() => {
+        setDraft(null);
+        onBlur?.();
+      }}
+      onChange={event => {
+        const typed = event.currentTarget.value.trim();
+        if (!TYPING.test(typed)) return;
+        const next = numberOfDigits(typed);
+        if (next === undefined) {
+          // Half a number — a sign, a trailing point — stays typed.
+          setDraft({ text: typed, over: value });
+          return;
+        }
+        setDraft({ text: typed, over: next });
+        onNumber(next);
+      }}
+    />
+  );
+}
+
+/** A number as the digits box shows it: its text, every digit. */
+function digitsOf(value: unknown): string {
+  if (isExactNumberText(value)) return value;
+  return isFiniteNumber(value) ? String(value) : '';
+}
+
+/**
+ * What typed digits are: `null` for nothing, the `number` a double holds
+ * exactly, else the exact text; `undefined` while they are half a number.
+ */
+function numberOfDigits(typed: string): NumberValue | null | undefined {
+  if (typed.length === 0) return null;
+  // `007` is the number 7: a JSON number has no leading zeros.
+  const text = typed.replace(/^(-?)0+(?=\d)/, '$1');
+  if (!isExactNumberText(text)) return undefined;
+  return doubleHolds(text) ? Number(text) : text;
+}
+
 /** The two ends of a `BETWEEN`, either of which may still be blank. */
 function NumberRangeValue({
   value,
@@ -160,12 +313,14 @@ function NumberRangeValue({
   label,
   disabled,
   invalid,
-}: ValueProps) {
+  exactNumbers,
+}: ValueProps & { exactNumbers?: FieldDefinition['exactNumbers'] }) {
   const messages = useViewMessages();
   const parts = Array.isArray(value) ? value : [];
-  const ends = [numberOrBlank(parts[0]), numberOrBlank(parts[1])];
+  const ends = [endOf(parts[0]), endOf(parts[1])];
   const end = (index: 0 | 1) => (
-    <NumberInput
+    <FieldNumberInput
+      exactNumbers={exactNumbers}
       label={messages.label(
         index === 0 ? 'label.filter.range-from' : 'label.filter.range-to',
         { field: label },
@@ -195,31 +350,49 @@ function NumberListValue({
   label,
   disabled,
   invalid,
-}: ValueProps) {
+  exactNumbers,
+}: ValueProps & { exactNumbers?: FieldDefinition['exactNumbers'] }) {
   const messages = useViewMessages();
+  const exact = exactNumbers === 'integer' || exactNumbers === 'decimal';
   return (
-    <ValueChips
+    <ValueChips<NumberValue>
       value={value}
-      values={(Array.isArray(value) ? value : []).filter(isFiniteNumber)}
+      values={(Array.isArray(value) ? value : []).filter(isNumberValue)}
       onChange={onChange}
       label={label}
       disabled={disabled}
       invalid={invalid}
-      parse={parseNumber}
+      parse={text => parseNumber(text, exact)}
       unparsable={messages.label('label.filter.not-a-number')}
       inputMode="decimal"
     />
   );
 }
 
-/** The text as a number, or `null` while it is empty or not one yet. */
-function parseNumber(text: string): number | null {
-  if (text.trim().length === 0) return null;
-  const parsed = Number(text);
+/**
+ * The text as a number, or `null` while it is empty or not one yet. On a
+ * field the source reads exactly a number's text a double cannot hold
+ * keeps its digits (#9015); anything else is the `number` it reads as.
+ */
+export function parseNumber(text: string, exact = false): NumberValue | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return null;
+  if (exact && isExactNumberText(trimmed) && !doubleHolds(trimmed))
+    return trimmed;
+  const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-/** One end of a range, as a number or as nothing. */
+/** One end of a range, as it is held: a number, a number's text, or nothing. */
+function endOf(value: unknown): NumberValue | null {
+  return isNumberValue(value) ? value : null;
+}
+
+/**
+ * A number as the number field shows it, or nothing. A number's text —
+ * a key a board press handed over — is the number it reads as.
+ */
 function numberOrBlank(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  if (isFiniteNumber(value)) return value;
+  return isExactNumberText(value) ? Number(value) : null;
 }

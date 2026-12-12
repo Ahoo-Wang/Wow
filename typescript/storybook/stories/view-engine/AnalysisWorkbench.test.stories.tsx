@@ -44,7 +44,22 @@ import displayMeta, {
   LoadingChart as DisplayLoadingChart,
 } from './AnalysisWorkbench.stories.js';
 import { converter, formatRgb, parse } from 'culori';
-import { aggregateCalls } from './fixtures.js';
+import type {
+  AnalysisViewConfig,
+  DataViewDefinition,
+  ViewSource,
+} from '@ahoo-wang/wow-view-engine';
+import { DataWorkbench } from '@ahoo-wang/wow-view-engine/ui';
+import {
+  aggregateCalls,
+  analysisConfig,
+  createStoryEngine,
+  HOST_LANGUAGE,
+  ordersDefinition,
+  overviewDefinition,
+} from './fixtures.js';
+import { rowSource } from './rowSource.js';
+import { StoryEngine } from './StoryEngine.js';
 import {
   amountOf,
   columnIndex,
@@ -74,6 +89,9 @@ import {
 import {
   AggregationDateUnit,
   AggregationFunction,
+  AggregationGroupType,
+  AggregationMetricType,
+  SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
 
 /** Whether no two of these texts are drawn over each other (`typeBox`). */
@@ -3368,5 +3386,126 @@ export const TrayExpansion: Story = {
       formatMessage(zhCN, 'label.analysis.unit', { name: '订单' }),
     );
     await answered(canvasElement);
+  },
+};
+
+/** An id past 2^53, which a double reads as `9007199254740992`. */
+const PAST_SAFE = '9007199254740993';
+
+/** The filters the source of `PressesAKeyPastWhatADoubleHolds` was sent. */
+const pressedFilters: unknown[] = [];
+
+/**
+ * The orders with a 「流水号」 the source reads exactly: an id that the
+ * client reads as its digits, so a group's key is `'9007199254740993'`.
+ */
+const serialDefinition: DataViewDefinition = {
+  ...ordersDefinition,
+  fields: [
+    ...ordersDefinition.fields,
+    {
+      name: 'serial',
+      label: '流水号',
+      kind: 'number',
+      exactNumbers: 'integer',
+      numberFormat: { useGrouping: false },
+    },
+  ],
+  analysis: {
+    ...ordersDefinition.analysis!,
+    fields: [
+      ...ordersDefinition.analysis!.fields,
+      { field: 'serial', groups: [AggregationGroupType.TERMS], functions: [] },
+    ],
+  },
+};
+
+/**
+ * #9015: a bar pressed on a group whose key the source read as its digits
+ * narrows to that key, every digit. On `main` the number kind refused the
+ * key (`filter.value.expected-number`), and a press on a key it took went
+ * as the double, another id. 「只显示这一组」 sends `'9007199254740993'`,
+ * which wow-client writes on the wire as the number it spells.
+ */
+export const PressesAKeyPastWhatADoubleHolds: Story = {
+  render: () => {
+    pressedFilters.length = 0;
+    const base = rowSource([
+      { id: 'SO-1', serial: PAST_SAFE, amount: 10 },
+      { id: 'SO-2', serial: PAST_SAFE, amount: 5 },
+      { id: 'SO-3', serial: '9007199254740995', amount: 7 },
+    ]);
+    const source: ViewSource = {
+      ...base,
+      aggregate: (query, options) => {
+        pressedFilters.push(query.filter);
+        return base.aggregate(query, options);
+      },
+      readsNumberExactly: path => path === 'serial',
+    };
+    const groups = [
+      {
+        alias: 'serial',
+        field: 'serial',
+        type: AggregationGroupType.TERMS,
+      },
+    ];
+    const metrics: AnalysisViewConfig['metrics'] = [
+      { alias: 'orders', type: AggregationMetricType.COUNT },
+    ];
+    const view = {
+      id: 'serials-analysis',
+      definitionId: serialDefinition.id,
+      title: '按流水号',
+      scope: 'shared' as const,
+      revision: '1',
+      config: analysisConfig({
+        groups,
+        metrics,
+        sort: [{ alias: 'orders', direction: SortDirection.DESC }],
+        chart: {
+          type: 'bar',
+          cartesian: { x: 'serial', series: [{ metric: 'orders' }] },
+        },
+      }),
+    };
+    return (
+      <StoryEngine
+        create={() =>
+          createStoryEngine({
+            definitions: [serialDefinition, overviewDefinition],
+            source,
+            instances: [view],
+          })
+        }
+      >
+        {engine => (
+          <DataWorkbench
+            engine={engine}
+            definitionId={serialDefinition.id}
+            instanceId={view.id}
+            {...HOST_LANGUAGE}
+            viewKinds={['analysis']}
+          />
+        )}
+      </StoryEngine>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    await chartsDrawn(canvasElement);
+    await waitFor(() => expect(bars(canvasElement)).toHaveLength(2));
+    pressMark(bars(canvasElement)[0]!);
+
+    const menu = await drillMenu();
+    await userEvent.click(
+      within(menu).getByRole('menuitem', { name: zhCN['label.drill.focus'] }),
+    );
+
+    await waitFor(() =>
+      expect(JSON.stringify(pressedFilters.at(-1))).toContain(
+        `"value":"${PAST_SAFE}"`,
+      ),
+    );
+    await waitFor(() => expect(bars(canvasElement)).toHaveLength(1));
   },
 };

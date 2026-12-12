@@ -67,6 +67,7 @@ import {
   PopoverTrigger,
 } from '../components/popover.js';
 import { ValueChips } from '../filter/inputs/chips.js';
+import { parseNumber } from '../filter/inputs/number.js';
 import { FilterValueEditor } from '../filter/FilterValueEditor.js';
 import { IconTooltip } from '../kit/IconButton.js';
 import { useSaidText, useViewMessages } from '../kit/MessagesProvider.js';
@@ -474,12 +475,14 @@ function SourceField({
               value={writeValue(field.options ?? null)}
               values={values}
               label={messages.label('label.filters.list')}
+              // A number a double cannot hold keeps its digits (#9015):
+              // each panel's field takes it as its source reads it, the
+              // digits where the source reads them exactly, else the
+              // number they read as.
               parse={text => {
                 const trimmed = text.trim();
                 if (!trimmed) return null;
-                if (!numeric) return trimmed;
-                const number = Number(trimmed);
-                return Number.isFinite(number) ? number : null;
+                return numeric ? parseNumber(trimmed, true) : trimmed;
               }}
               unparsable={messages.label('label.filter.not-a-number')}
               inputMode={numeric ? 'decimal' : 'text'}

@@ -16,10 +16,11 @@ import type { FilterOperatorName } from '../../model/index.js';
 import { issue, readValue, type FieldKind } from '../fieldKind.js';
 import { OPERATOR_TEXT } from '../operatorWords.js';
 import {
-  isFiniteNumber,
   isNumberRange,
+  isNumberValue,
   isOrderedRange,
-  type NumberRange,
+  readNumber,
+  type NumberValue,
 } from '../values.js';
 import {
   compilePresence,
@@ -71,51 +72,66 @@ export const numberFieldKind: FieldKind = {
     }
 
     if (MULTI_VALUE.includes(operator)) {
-      if (!Array.isArray(value) || !value.every(isFiniteNumber))
+      if (!Array.isArray(value) || !value.every(isNumberValue))
         return [issue('filter.value.expected-number-list', path)];
       if (value.length === 0) return [issue('filter.value.required', path)];
       return [];
     }
 
-    if (!isFiniteNumber(value))
+    if (!isNumberValue(value))
       return [issue('filter.value.expected-number', path)];
     return [];
   },
 
+  // Each number goes as `readNumber` reads it (#9015): a value a double
+  // holds is the `number`, whatever it was held as — a group key `'42'`
+  // pressed on a board, a text a board's filter handed a field the source
+  // reads as doubles — and one it cannot hold keeps its digits on a field
+  // the source reads exactly, which wow-client writes as the number.
   compile({ leaf, field }): FilterExpression {
     const presence = compilePresence(field.name, leaf.operator);
     if (presence) return presence;
 
     const name = field.name;
+    const one = (value: unknown) => readNumber(value, field) as NumberValue;
+    const each = (value: unknown) => (value as unknown[]).map(one);
     switch (leaf.operator) {
       case FilterOperators.BETWEEN: {
-        const [lower, upper] = leaf.value as NumberRange;
+        const [lower, upper] = each(leaf.value);
         return filter.between(name, lower, upper);
       }
       case FilterOperators.IN:
-        return filter.isIn(name, leaf.value as number[]);
+        return filter.isIn(name, each(leaf.value));
       case FilterOperators.NOT_IN:
-        return filter.notIn(name, leaf.value as number[]);
+        return filter.notIn(name, each(leaf.value));
       case FilterOperators.NE:
-        return filter.ne(name, leaf.value as number);
+        return filter.ne(name, one(leaf.value));
       case FilterOperators.GT:
-        return filter.gt(name, leaf.value as number);
+        return filter.gt(name, one(leaf.value));
       case FilterOperators.GTE:
-        return filter.gte(name, leaf.value as number);
+        return filter.gte(name, one(leaf.value));
       case FilterOperators.LT:
-        return filter.lt(name, leaf.value as number);
+        return filter.lt(name, one(leaf.value));
       case FilterOperators.LTE:
-        return filter.lte(name, leaf.value as number);
+        return filter.lte(name, one(leaf.value));
       default:
-        return filter.eq(name, leaf.value as number);
+        return filter.eq(name, one(leaf.value));
     }
   },
 
-  editor(operator) {
+  editor(operator, field) {
     if (isPresenceOperator(operator)) return { input: 'none' };
+    const exact =
+      field.exactNumbers === 'integer' || field.exactNumbers === 'decimal'
+        ? { exactNumbers: field.exactNumbers }
+        : {};
     if (operator === FilterOperators.BETWEEN)
-      return { input: 'number', range: true };
-    return { input: 'number', multiple: MULTI_VALUE.includes(operator) };
+      return { input: 'number', range: true, ...exact };
+    return {
+      input: 'number',
+      multiple: MULTI_VALUE.includes(operator),
+      ...exact,
+    };
   },
 
   // A summary line describes what is in force, and a value this kind cannot
@@ -124,27 +140,33 @@ export const numberFieldKind: FieldKind = {
   describe({ leaf, field }) {
     const presence = describePresenceParts(leaf.operator, field);
     if (presence) return presence;
+    // What is in force, as it goes on the wire: a value past what a double
+    // holds as its digits on a field read exactly, never rounded (#9015).
+    const shown = (value: unknown) => readNumber(value, field);
     if (leaf.operator === FilterOperators.BETWEEN) {
       if (!isNumberRange(leaf.value))
         return { text: field.label, value: { kind: 'blank' } };
-      const [lower, upper] = leaf.value;
+      const [lower, upper] = leaf.value.map(shown) as NumberValue[];
       return {
         text: `${field.label} ${lower} ~ ${upper}`,
         value: { kind: 'range', from: lower, to: upper },
       };
     }
     if (Array.isArray(leaf.value)) {
-      const values = readValue<number[]>(leaf.value);
+      const values = readValue<unknown[]>(leaf.value).map(
+        value => (shown(value) ?? value) as string | number,
+      );
       return {
         text: `${field.label} ${OPERATOR_TEXT[leaf.operator]} ${values.join(', ')}`,
         value: { kind: 'list', values },
       };
     }
-    if (!isFiniteNumber(leaf.value))
+    const value = shown(leaf.value);
+    if (value === undefined)
       return { text: field.label, value: { kind: 'blank' } };
     return {
-      text: `${field.label} ${OPERATOR_TEXT[leaf.operator]} ${leaf.value}`,
-      value: { kind: 'text', value: leaf.value },
+      text: `${field.label} ${OPERATOR_TEXT[leaf.operator]} ${value}`,
+      value: { kind: 'text', value },
     };
   },
 };

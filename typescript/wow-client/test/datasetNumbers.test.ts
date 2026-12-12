@@ -185,6 +185,21 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
     ]);
   });
 
+  it('says which fields it reads exactly: none before a descriptor, its integers after (#9015)', async () => {
+    service(() => json(`{"list":${ROWS},"total":3,"exact":true}`));
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    expect(orders.readsNumberExactly('member')).toBe(false);
+    await orders.describe();
+    expect(orders.readsNumberExactly('member')).toBe(true);
+    expect(orders.readsNumberExactly('price')).toBe(false);
+    expect(orders.readsNumberExactly('id')).toBe(false);
+    const given = new DatasetClient(client()).dataset('shop', 'orders', {
+      price: true,
+    });
+    expect(given.readsNumberExactly('price')).toBe(true);
+    expect(given.readsNumberExactly('member')).toBe(false);
+  });
+
   it('reads every kind of answer with them: a cursor, a single row, a stream', async () => {
     service(request => {
       const kind = (request.body as { kind: string }).kind;
@@ -568,6 +583,23 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
     expect(sent(requests)).toEqual([
       ['POST', '/shop/order/snapshot/query', 'list'],
     ]);
+  });
+
+  it('a query client that is not a dataset’s reads exactly what it was made to (#9015)', () => {
+    const generated = new QueryModelClient(
+      '/shop/order/snapshot/query',
+      client(),
+      { state: { amount: true, lines: { '*': { price: true } } } },
+    );
+    expect(generated.readsNumberExactly('state.amount')).toBe(true);
+    expect(generated.readsNumberExactly('state.lines.price')).toBe(true);
+    expect(generated.readsNumberExactly('state.name')).toBe(false);
+    expect(
+      new QueryModelClient(
+        '/shop/order/snapshot/query',
+        client(),
+      ).readsNumberExactly('state.amount'),
+    ).toBe(false);
   });
 
   it('takes the marks of each new descriptor the client reads', async () => {

@@ -15,7 +15,11 @@ import type {
   DescriptorResult,
   QueryModelDescriptor,
 } from './dsl/descriptor.js';
-import { pastSafeIntegers, type TextNumbers } from './exactJson.js';
+import {
+  marksNumberAt,
+  pastSafeIntegers,
+  type TextNumbers,
+} from './exactJson.js';
 import { WowProblemError } from './problem.js';
 import {
   pathSegment,
@@ -139,6 +143,10 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
       this.described = descriptorNumbers(result.descriptor);
     }
     return result;
+  }
+
+  override readsNumberExactly(path: string): boolean {
+    return marksNumberAt(this.described ?? undefined, path);
   }
 
   protected override async recordMarks(

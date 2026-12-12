@@ -425,6 +425,22 @@ export interface FieldDefinition {
    * nothing (#3552).
    */
   numeric?: FieldNumeric;
+  /**
+   * For a `number` field, that the source reads its numbers exactly: as
+   * their text where a double would round them, and a filter's operand of
+   * that text back as the number it spells (wow-client's marks, an `int64`,
+   * `bigint` or `decimal` of a Manifest, a dataset's integer past 2^53).
+   * `'integer'` where its values are whole numbers, `'decimal'` otherwise
+   * or where the source does not say. A condition on it then keeps a value
+   * a double cannot hold as its digits, typed, pressed or saved (#9015).
+   * The engine writes it from a source that answers
+   * `ViewSource.readsNumberExactly`: whether the field is read so is the
+   * source's word, and integer or decimal the descriptor's, a definition's
+   * standing only where the descriptor does not describe the field. Over
+   * a source that does not answer, the definition declares it, for a
+   * hand-written source that writes such operands as numbers.
+   */
+  exactNumbers?: 'integer' | 'decimal';
   /** Summary functions this field allows. */
   summary?: SummaryFunction[];
   /**
