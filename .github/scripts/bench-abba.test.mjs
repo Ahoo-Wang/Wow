@@ -191,6 +191,28 @@ test('an ABBA root gives each step its arms a sweep, the ratio to the first, eac
   );
 });
 
+test('the base is the arm the command named first: without its sweeps, it says so and no arm has a ratio (#9083)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'bench-abba-'));
+  sweep(root, '1-branch-postgres', 11_000);
+  sweep(root, '1-other-postgres', 12_000);
+  sweep(root, '2-other-postgres', 12_400);
+  sweep(root, '2-branch-postgres', 11_400);
+  const rows = rowsOf(sessionsOf(root), ['main', 'branch', 'other']);
+  assert.deepEqual(
+    rows.map(row => [row.arm, row.noSweep ?? false]),
+    [
+      ['main', true],
+      ['branch', false],
+      ['other', false],
+    ],
+  );
+  // Never against the next arm.
+  assert.ok(rows.every(row => !Number.isFinite(row.ratio)));
+  const table = tableOf(rows);
+  assert.match(table, /\| 1,024 \| main \| no sweep \|( - \|){20}\n/);
+  assert.match(table, /\| 1,024 \| other \| 12,000, 12,400 \| - \|/);
+});
+
 test("a step's foreign cores are the host's mean over its window, and a busy one is marked disturbed", () => {
   const samples = hostSamples(
     `epoch\tforeignCores\ttop\n${END - 40}\t9\tx\n${END - 20}\t1\ty\n${END}\t3\tz\nnoise\n`,

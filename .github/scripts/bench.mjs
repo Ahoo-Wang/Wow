@@ -1255,25 +1255,76 @@ export function checkpointPairs(suite) {
 }
 
 /**
- * The ok runs of a suite's two arms paired by round, mode and scenario, the first arm's first (#8743): a suite that runs
- * two scenarios an arm in a round pairs each arm's run of one scenario with the other's of the same.
+ * The runs of a suite's two arms bound by what they are (#8743, #9083): a run's round, mode, view and scenario, and its
+ * ordinal among its arm's runs of those, counted in recorded order over every run, a failed one included. So a rate a
+ * session runs twice (`-e1`, `-e1-2`) pairs each arm's first with the other's first and its second with the other's
+ * second, a failed first run leaves its arm's second paired with the other's second, and an own-share run never meets
+ * the other arm's same-rate run. The offered rate is not part of what a run is: an own-share run's is its arm's own by
+ * design, and storeLatencyPairs reads only pairs at one rate. `pairs`: both sides ok, in the first arm's order.
+ * `unpaired`: each ok run whose counterpart failed or never ran, with that counterpart (undefined when none ran), in
+ * recorded order; a run of a third arm is unpaired too, the checks pairing two arms.
  */
-function armPairs(suite) {
-  const [a, b] = (suite.arms ?? []).map(arm => arm.id);
-  if (!a || !b) return [];
-  const ok = (suite.runs ?? []).filter(run => run.status === 'ok');
-  return ok
-    .filter(run => run.arm === a)
+function armBinding(suite) {
+  const ids = (suite.arms ?? []).map(arm => arm.id);
+  const [a, b] = ids;
+  const runs = suite.runs ?? [];
+  if (!a || !b) return { pairs: [], unpaired: [] };
+  const counted = new Map();
+  const slotOf = new Map();
+  for (const run of runs) {
+    const key = JSON.stringify([
+      run.round ?? null,
+      run.mode ?? '',
+      run.view ?? '',
+      run.scenario ?? '',
+    ]);
+    const ordinal = (counted.get(`${run.arm}\n${key}`) ?? 0) + 1;
+    counted.set(`${run.arm}\n${key}`, ordinal);
+    slotOf.set(run, `${key}\n${ordinal}`);
+  }
+  const bySlot = arm =>
+    new Map(
+      runs.filter(run => run.arm === arm).map(run => [slotOf.get(run), run]),
+    );
+  const sides = { [a]: bySlot(b), [b]: bySlot(a) };
+  const pairs = runs
+    .filter(run => run.arm === a && run.status === 'ok')
     .flatMap(first => {
-      const second = ok.find(
-        run =>
-          run.arm === b &&
-          run.round === first.round &&
-          (run.mode ?? '') === (first.mode ?? '') &&
-          (run.scenario ?? '') === (first.scenario ?? ''),
-      );
-      return second ? [[first, second]] : [];
+      const second = sides[a].get(slotOf.get(first));
+      return second?.status === 'ok' ? [[first, second]] : [];
     });
+  const unpaired = runs
+    .filter(run => run.status === 'ok')
+    .flatMap(run => {
+      if (run.arm !== a && run.arm !== b) return [{ run, third: true }];
+      const other = sides[run.arm].get(slotOf.get(run));
+      return other?.status === 'ok'
+        ? []
+        : [{ run, other, arm: run.arm === a ? b : a }];
+    });
+  return { pairs, unpaired };
+}
+
+const armPairs = suite => armBinding(suite).pairs;
+
+/** The heading of the runs without a pair (unpairedLines), in a suite's summary and the report. */
+export const UNPAIRED_NOTE =
+  'Runs without a pair (a note, not an anomaly: the pair checks had nothing to read them against):';
+
+/**
+ * The ok runs of a paired or sessions suite that the pair checks (checkpointPairs, storeLatencyPairs) had no pair to read
+ * against (#9083), in words: the counterpart that failed, or that the other arm never ran. A note, not an anomaly: it
+ * is in no anomaly table or count and changes no verdict.
+ */
+export function unpairedLines(suite) {
+  if (!['paired', 'sessions'].includes(suite.kind)) return [];
+  return armBinding(suite).unpaired.map(({ run, other, arm, third }) =>
+    third
+      ? `- ${labelOf(suite)} ${run.name}: no pair in the other arm (a third arm; the checks pair the first two).`
+      : other
+        ? `- ${labelOf(suite)} ${run.name}: no pair in the other arm (its counterpart ${other.name} ${other.status}).`
+        : `- ${labelOf(suite)} ${run.name}: no pair in the other arm (${arm} ran no counterpart).`,
+  );
 }
 
 /**
@@ -2836,7 +2887,11 @@ const SESSION_METRICS = [
   ],
 ];
 
-/** A sessions suite's open-loop runs of one view, per scenario and metric, the arms side by side in session order. */
+/**
+ * A sessions suite's open-loop runs of one view, per scenario and metric, the arms side by side in session order: each
+ * of an arm's sessions keeps its place, `-` where it ran no such run (#9083: an own-share run its sweep found no
+ * sustainable rate for), so the n-th entry of each arm is its n-th session's.
+ */
 function viewTable(suite, view) {
   const ids = suite.arms.map(arm => arm.id);
   const runs = suite.runs.filter(run => run.view === view);
@@ -2845,14 +2900,34 @@ function viewTable(suite, view) {
     `| Scenario | Metric | ${ids.join(' | ')} |`,
     `| --- | --- | ${ids.map(() => '---').join(' | ')} |`,
   ];
+  // An arm's rounds in session order; a suite recorded without its sessions, the rounds its runs name.
+  const roundsOf = id => [
+    ...new Set(
+      (suite.sessions?.length ? suite.sessions : runs)
+        .filter(each => each.arm === id)
+        .map(each => each.round),
+    ),
+  ];
   for (const scenario of [...new Set(runs.map(run => run.scenario))]) {
-    const values = (id, format) =>
-      runs
-        .filter(run => run.arm === id && run.scenario === scenario)
-        .map(run =>
-          run.status === 'ok' ? format(run.metrics, run) : `**${run.status}**`,
+    const values = (id, format) => {
+      const own = runs.filter(
+        run => run.arm === id && run.scenario === scenario,
+      );
+      if (own.length === 0) return '-';
+      return roundsOf(id)
+        .map(
+          round =>
+            own
+              .filter(run => run.round === round)
+              .map(run =>
+                run.status === 'ok'
+                  ? format(run.metrics, run)
+                  : `**${run.status}**`,
+              )
+              .join(', ') || '-',
         )
-        .join(', ') || '-';
+        .join(', ');
+    };
     for (const [label, format] of SESSION_METRICS) {
       lines.push(
         `| ${scenario} | ${label} | ${ids.map(id => values(id, format)).join(' | ')} |`,
@@ -3284,6 +3359,8 @@ export function renderSuite(suite) {
   }
   const found = anomalyTable(anomalies(suite));
   if (found.length > 0) lines.push('Anomalies:', '', ...found, '');
+  const unpaired = unpairedLines(suite);
+  if (unpaired.length > 0) lines.push(UNPAIRED_NOTE, '', ...unpaired, '');
   if (suite.failures > 0)
     lines.push(`**${suite.failures} step(s) failed**; see the job log.`, '');
   return `${lines.join('\n')}\n`;
@@ -4390,6 +4467,8 @@ export function renderReport(suites, meta = {}) {
       '',
     );
   }
+  const unpaired = suites.flatMap(unpairedLines);
+  if (unpaired.length > 0) lines.push(UNPAIRED_NOTE, '', ...unpaired, '');
   lines.push(...significanceSection(suites, meta.noise ?? {}, noiseLabel));
   lines.push(...thresholdModeLines(suites, meta.noise ?? {}));
   const aaSuites = suites.filter(s => s.aa);
