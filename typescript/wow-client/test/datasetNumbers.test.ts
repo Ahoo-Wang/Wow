@@ -360,6 +360,13 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
       { model: 'dataset', fields: [], dynamic: [{ pattern: 'a.{key}' }] },
       { model: 'dataset', fields: [], dynamic: [{ types: ['integer'] }] },
       { model: 'dataset', fields: [], dynamic: {} },
+      { model: 'dataset', fields: [{ types: ['integer'] }] },
+      {
+        model: 'dataset',
+        fields: [{ path: 'member', types: ['integer'], aliases: null }],
+      },
+      { model: 'dataset', fields: [], elements: {} },
+      { model: 'dataset', fields: [null] },
     ]) {
       service(
         () => json(`{"list":${ROWS},"limited":false}`),

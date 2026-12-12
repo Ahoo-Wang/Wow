@@ -63,7 +63,10 @@ export class DatasetClient {
    * an integer field its descriptor declares as its digits, a `string`, when
    * `Number.isSafeInteger` refuses it (past ±(2^53 − 1)), and as the `number`
    * it is otherwise (#8975): one column may hold both, and none is rounded.
-   * Such a string goes back in a filter as the number it spells. The client
+   * Such a string goes back in a filter as the number it spells. A field
+   * declared to hold a string as well is read as JSON reads it, as on
+   * earlier versions: a digit string read from it could be either, and one
+   * written to it would change what it is compared with. The client
    * takes the fields from each descriptor it reads
    * ({@link QueryModelClient.describe}), and reads the descriptor first when
    * a read comes before any. A read whose descriptor cannot be read fails
@@ -113,26 +116,10 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
     if (!result.notModified) {
       // Its fields say which numbers are exact: a descriptor without them
       // cannot be read, as one without a model cannot.
-      const { fields, dynamic } = result.descriptor as {
-        fields?: unknown;
-        dynamic?: unknown;
-      };
-      const typed = (entry: unknown) =>
-        Array.isArray((entry as { types?: unknown } | null)?.types);
-      if (
-        !Array.isArray(fields) ||
-        !fields.every(typed) ||
-        (dynamic !== undefined &&
-          (!Array.isArray(dynamic) ||
-            !dynamic.every(
-              entry =>
-                typed(entry) &&
-                typeof (entry as { pattern?: unknown }).pattern === 'string',
-            )))
-      ) {
+      if (!markable(result.descriptor)) {
         throw invalidQueryAnswer(
           'describe',
-          'its fields and their types are missing.',
+          'its fields, their paths or their types are missing.',
         );
       }
       this.described = descriptorNumbers(result.descriptor);
@@ -148,6 +135,48 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
     if (this.described === null) await this.describe(undefined, options);
     return this.described ?? undefined;
   }
+}
+
+/**
+ * Whether `descriptor` holds what its records' marks are read from, as
+ * Wow writes it: each field's path and types (and its aliases and scope
+ * where it has them), each dynamic entry's pattern and types, each
+ * element's path.
+ */
+function markable(descriptor: unknown): boolean {
+  const { fields, dynamic, elements } = descriptor as Record<string, unknown>;
+  const text = (value: unknown) => typeof value === 'string';
+  const texts = (value: unknown) => Array.isArray(value) && value.every(text);
+  const optional = (value: unknown, check: (value: unknown) => boolean) =>
+    value === undefined || check(value);
+  const each = (
+    value: unknown,
+    check: (entry: Record<string, unknown>) => boolean,
+  ) =>
+    Array.isArray(value) &&
+    value.every(
+      entry => typeof entry === 'object' && entry !== null && check(entry),
+    );
+  return (
+    each(
+      fields,
+      field =>
+        text(field.path) &&
+        texts(field.types) &&
+        optional(field.aliases, texts) &&
+        optional(field.scope, text),
+    ) &&
+    optional(dynamic, value =>
+      each(
+        value,
+        entry =>
+          text(entry.pattern) &&
+          texts(entry.types) &&
+          optional(entry.excludedKeys, texts),
+      ),
+    ) &&
+    optional(elements, value => each(value, element => text(element.path)))
+  );
 }
 
 /** The value types whose values a double may round: a whole number past 2^53. */
