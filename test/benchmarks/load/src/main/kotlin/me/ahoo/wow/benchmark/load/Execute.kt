@@ -29,8 +29,8 @@ private const val END_GRACE_MILLIS = 1_000L
  * the end, and its exit. A command that has not answered by then is ended, and so is the reader of its output. Ended
  * means the process and every process below it at that moment, each by its handle and never by name: first asked to
  * stop (`docker run`'s client passes that on to its container), then killed [END_GRACE_MILLIS] later if still there.
- * A process whose parent had already exited is no longer below the command, so it is not ended, though the answer is
- * still null at the bound. Its standard error is discarded, so it never fills a pipe and holds the command.
+ * A process whose parent had already exited is no longer below the command, so it is not ended, though the answer still
+ * comes by the bound. Its standard error is discarded, so it never fills a pipe and holds the command.
  *
  * Keep it textually parallel with its copies (#9119): the load generator's (`test/benchmarks/load`), the benchmark
  * server's (`test/benchmarks/server`, `raw`) and the soak's (`examples/eshop/e2e`, `soakTest`), each in `Execute.kt`.
@@ -44,15 +44,15 @@ fun execute(vararg command: String, timeoutSeconds: Long = 30): String? {
         return null
     }
     val output = CompletableFuture<String>()
-    // Read from the start, so a command that writes more than a pipe holds is never held by its own output.
-    thread(name = "execute-${process.pid()}", isDaemon = true) {
-        try {
-            output.complete(process.inputStream.readAllBytes().decodeToString())
-        } catch (failure: IOException) {
-            output.completeExceptionally(failure)
-        }
-    }
     return try {
+        // Read from the start, so a command that writes more than a pipe holds is never held by its own output.
+        thread(name = "execute-${process.pid()}", isDaemon = true) {
+            try {
+                output.complete(process.inputStream.readAllBytes().decodeToString())
+            } catch (failure: IOException) {
+                output.completeExceptionally(failure)
+            }
+        }
         val exited = process.waitFor(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
         // A child of the command can hold its output after the command exited: the output's end is bounded too.
         val text = if (exited) {
@@ -80,6 +80,10 @@ private fun end(process: Process) {
         try {
             handle.onExit().get((grace - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
         } catch (_: TimeoutException) {
+            handle.destroyForcibly()
+        } catch (_: InterruptedException) {
+            // Interrupted in the grace: what is left is killed now, and the interrupt kept for the caller.
+            Thread.currentThread().interrupt()
             handle.destroyForcibly()
         }
     }

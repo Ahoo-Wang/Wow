@@ -19,11 +19,14 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * [execute]'s bound holds the whole of a command (#9119). Each row has a short bound of its own, and no row leaves a
- * process it started running: the processes below this JVM are the same after it as before. Keep it textually
- * parallel with its copies, beside each copy of [execute].
+ * process it started running: the processes below this JVM are the same after it as before, and a process no longer
+ * below it (the orphan's row) the row ends itself, by its pid. Keep it textually parallel with its copies, beside each
+ * copy of [execute].
  */
 @Suppress("FunctionNaming") // detekt names test functions so only under src/test; its soak copy is under src/soakTest.
 class ExecuteTest {
@@ -74,19 +77,59 @@ class ExecuteTest {
         output.assert().isNull()
         seconds.assert().isLessThan(LATEST_SECONDS)
         val (shell, child) = pids.readLines().map(String::toLong)
-        settled { listOf(shell, child).filter { pid -> ProcessHandle.of(pid).map { it.isAlive }.orElse(false) } }
-            .assert().isEmpty()
+        settled { alive(listOf(shell, child)) }.assert().isEmpty()
         settled { Thread.getAllStackTraces().keys.filter { it.name == "execute-$shell" && it.isAlive } }.assert().isEmpty()
     }
 
     @Test
-    fun `a child that holds the output after the command exited is answered null at the bound`() {
+    fun `a command that does not stop when asked is killed once the grace passed`() {
+        val pids = File(directory, "pids")
+        val (output, seconds) = timed {
+            execute(
+                "sh",
+                "-c",
+                "trap '' TERM; echo \$\$ > '$pids'; sleep 30 & echo \$! >> '$pids'; wait",
+                timeoutSeconds = 1,
+            )
+        }
+        output.assert().isNull()
+        seconds.assert().isLessThan(LATEST_KILLED_SECONDS)
+        settled { alive(pids.readLines().map(String::toLong)) }.assert().isEmpty()
+    }
+
+    @Test
+    fun `an interrupt in the grace still kills what did not stop, and is kept`() {
+        val pids = File(directory, "pids")
+        val asked = File(directory, "asked")
+        val interrupted = AtomicBoolean()
+        val running = thread {
+            execute(
+                "sh",
+                "-c",
+                "trap 'echo asked > \"$asked\"' TERM; echo \$\$ > '$pids'; while :; do sleep 0.1; done",
+                timeoutSeconds = 1,
+            )
+            interrupted.set(Thread.currentThread().isInterrupted)
+        }
+        // The gate: the shell was asked to stop, and stays, so the helper is in its grace.
+        settled { listOf(Unit).filterNot { asked.exists() } }.assert().isEmpty()
+        running.interrupt()
+        running.join(JOIN_MILLIS)
+        running.isAlive.assert().isFalse()
+        interrupted.get().assert().isTrue()
+        settled { alive(pids.readLines().map(String::toLong)) }.assert().isEmpty()
+    }
+
+    @Test
+    fun `a child that holds the output after the command exited holds nothing past the bound`() {
         val pid = File(directory, "pid")
         try {
             val (output, seconds) = timed {
                 execute("sh", "-c", "sleep 30 & echo \$! > '$pid'; echo started", timeoutSeconds = 1)
             }
-            output.assert().isNull()
+            // Null at the bound; or, when the JVM read what the shell wrote as it exited and closed the pipe, that answer.
+            // Either way the orphan holds nothing past the bound.
+            output.assert().isIn(null, "started\n")
             seconds.assert().isLessThan(LATEST_SECONDS)
         } finally {
             // No longer below the command once its shell exited (execute's known limit): the row ends it, by its pid.
@@ -107,6 +150,9 @@ class ExecuteTest {
         val output = execute("sh", "-c", "head -c $FLOOD_BYTES /dev/zero >&2; echo done", timeoutSeconds = 5)
         output.assert().isEqualTo("done\n")
     }
+
+    private fun alive(pids: List<Long>): List<Long> =
+        pids.filter { pid -> ProcessHandle.of(pid).map { it.isAlive }.orElse(false) }
 
     private fun below(): Set<Long> = ProcessHandle.current().descendants().map { it.pid() }.toList().toSet()
 
@@ -130,6 +176,10 @@ class ExecuteTest {
     companion object {
         // A bound of one second, answered null at it: with the grace, well under the 30 s the command would take.
         private const val LATEST_SECONDS = 2.5
+
+        // ... and of one that stays when asked: the bound, then the grace of a second, then the kill.
+        private const val LATEST_KILLED_SECONDS = 3.5
+        private const val JOIN_MILLIS = 5_000L
         private const val FLOOD_BYTES = 1_048_576
         private const val SETTLE_MILLIS = 2_000L
         private const val POLL_MILLIS = 20L

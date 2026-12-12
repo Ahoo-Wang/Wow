@@ -863,8 +863,9 @@ class Resources(
 
         /**
          * The command of the clean mode's edge reader: `<store>-edge` (the harness's own name, so a host sampler counts it
-         * as the benchmark's and `bench.sh down` removes one left over), `--rm`, `--cgroupns=host` so the host's cgroup
-         * tree is in view, on the store's network, on [cpus] when set, the store's [image] with `sh` running [script]
+         * as the benchmark's and `bench.sh down` removes one left over), `--rm`, `--init` (so its client's stop at the
+         * read's bound reaches `sh`, which as the container's first process would ignore it, #9119), `--cgroupns=host` so
+         * the host's cgroup tree is in view, on the store's network, on [cpus] when set, the store's [image] with `sh` running [script]
          * over the containers' [ids], the store's read in `WOW_READ`.
          */
         fun edgeCommand(
@@ -875,7 +876,7 @@ class Resources(
             script: String,
             ids: Collection<String>,
         ): List<String> =
-            listOf("docker", "run", "--rm", "--name", "$store-edge", "--cgroupns=host", "--network", "container:$store") +
+            listOf("docker", "run", "--rm", "--init", "--name", "$store-edge", "--cgroupns=host", "--network", "container:$store") +
                 cpus?.let { listOf("--cpuset-cpus", it) }.orEmpty() +
                 listOf("-e", "WOW_READ=$read", "--entrypoint", "sh", image, "-c", script, "sh") + ids
 
