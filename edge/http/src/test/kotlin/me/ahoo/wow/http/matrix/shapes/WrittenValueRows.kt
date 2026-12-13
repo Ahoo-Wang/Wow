@@ -49,7 +49,11 @@ data class WPin(
     val pin: String,
 )
 
-/** W5: a state that made a written `@Sensitive` value write-only, whose older snapshots and events hold it. */
+/**
+ * W5: a state that made a written `@Sensitive` value write-only, whose older snapshots and events hold it. The build
+ * refuses the class (#9143: the value has a default, and a snapshot resets it); a fragment that declares it write-only,
+ * as a declared schema may, still reaches the node.
+ */
 data class WWriteOnlyState(
     val note: String,
     @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
@@ -65,8 +69,9 @@ data class WUnwrittenState(
 )
 
 /**
- * The rows of a value its class reads and its writer leaves out (#7684, #7702, #7705, #9078: refused by the build, #7720), and
- * of a write-only value a stored payload holds (#7711): never answered and never published, or masked as its mark says.
+ * The rows of a value its class reads and its writer leaves out (#7684, #7702, #7705, #9078, #9143: refused by the build,
+ * #7720), and of a write-only value a stored payload holds (#7711): never answered and never published, or masked as its
+ * mark says.
  */
 object WrittenValueRows {
     private const val PIN = "conf-pin"
@@ -137,19 +142,45 @@ object WrittenValueRows {
         )
     }
 
-    /** W5: an older snapshot of a state that made its value write-only holds it. */
+    /**
+     * W5: an older snapshot of a state that made its value write-only holds it. The build refuses the class, whatever
+     * the value's default (#9143); the node starts on a fragment that declares the value write-only, and answers it
+     * nowhere.
+     */
     val STORED_WRITE_ONLY: ShapeCase = run {
         val stored = Stored(
             state = """{"note":"${Shapes.PLAIN}","pin":"$PIN"}""",
             event = """{"note":"${Shapes.PLAIN}"}""",
             leaves = mapOf("/pin" to PIN),
         )
+        val state = WWriteOnlyState::class.java.name
+        val note = WNote::class.java.name
+        val string = mapOf("type" to "string")
+        val pin = mapOf(
+            "type" to listOf("string", "null"),
+            "writeOnly" to true,
+            "x-wow-sensitive" to mapOf("level" to "confidential"),
+        )
         ShapeCase(
             "stored-write-only-value",
             declaration = Declaration(WWriteOnlyState::class.java, WNote::class.java),
-            fragment = null,
+            fragment = fragmentOf(
+                state,
+                note,
+                mapOf(
+                    state to mapOf(
+                        "type" to "object",
+                        "properties" to mapOf("note" to string, "pin" to pin),
+                        "required" to listOf("note"),
+                    ),
+                    note to mapOf("type" to "object", "properties" to mapOf("note" to string)),
+                ),
+            ),
             stored = stored,
-            expected = mapOf(ShapeColumn.BUILD to Accepted, ShapeColumn.START to Accepted) + reads(stored, Leaf.ABSENT),
+            expected = mapOf(
+                ShapeColumn.BUILD to Refused(ShapePhrases.UNWRITTEN_READ),
+                ShapeColumn.START to Accepted,
+            ) + reads(stored, Leaf.ABSENT),
         )
     }
 

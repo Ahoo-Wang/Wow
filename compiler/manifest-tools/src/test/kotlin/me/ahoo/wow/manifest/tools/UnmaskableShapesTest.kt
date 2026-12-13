@@ -99,7 +99,9 @@ class UnmaskableShapesTest {
         refusal(stateFragment(Pins::class.java)).assert().contains("shop.plan state: state.pin", "integer")
         refusal(held(Pins::class.java)).assert()
             .contains("shop.plan event Changed: body.pin", "shop.plan command Set: body.pin", "integer")
-        complete(stateFragment(WrittenPins::class.java)).defs.assert().containsKey("shop.plan")
+        // On a command, whose body carries a write-only value; a state's snapshot does not (#9143).
+        val written = complete(SchemaIntrospectorFixtures.commandFragment(WrittenPins::class.java))
+        SchemaIntrospectorFixtures.defOf(written, WrittenPins::class.java).assert().isNotNull()
     }
 
     @Test

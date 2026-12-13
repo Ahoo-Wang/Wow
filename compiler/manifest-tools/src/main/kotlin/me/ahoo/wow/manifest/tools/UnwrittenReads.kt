@@ -33,10 +33,11 @@ import me.ahoo.wow.manifest.tools.WrittenNode as Node
  *   a write-only property included;
  * - an event, which the log holds as Wow's JSON writes it ([StateJson]), and a write-only value is in none of it;
  * - a state, which Wow's JSON writes the same way in its snapshot, the state a node shares and a state event's state
- *   (#9078); there a value its class gives a default of is kept by the class (see #9143), so only a value the class
- *   reads with none (a creator's parameter of no default) is refused.
+ *   (#9078, #9143), whatever default the class gives the value: a decide function on a state loaded from a snapshot
+ *   would read the default, not the value its events set. Only a managed back reference is not refused: its reader
+ *   sets it from the object that holds it, whatever the JSON holds.
  *
- * So a write-only property travels on a command and is refused on an event, by the same rule. What the class reads
+ * So a write-only property travels on a command and is refused on an event and on a state, by the same rule. What the class reads
  * and what Wow's JSON writes of it is the model of the payload ([WrittenModel], one walk of each in a run through
  * [WrittenModels]): a constructor parameter, a setter, a field, a getter-only collection or map (`SETTERLESS`), a
  * builder's property, and the entries of a `@JsonAnySetter`. Every value the payload's JSON holds is held to the same
@@ -85,25 +86,28 @@ internal object UnwrittenReads {
             "Wow's JSON",
             StateJson.mapper,
             "Wow's JSON writes a state, in its snapshot, the state a node shares and a state event's state, and a " +
-                "value it writes under no name the class reads it by (a write-only or a private one) is in none of " +
-                "it, so such a value is lost wherever the state is read again: one that may be null reads back as " +
-                "null, and a required one fails to read, so the snapshot is never used and every load replays the " +
-                "log, and a handler of the state event fails. Keep the value in a property Wow's JSON writes under " +
-                "the name the class reads (a val, not write-only, not private), or give the parameter a default",
+                "value it writes under no name the class reads it by is in none of it (a write-only one, a private " +
+                "one, an internal one, which Kotlin writes under a mangled name such as region\$module, one only a " +
+                "constructor parameter or a setter reads), so such a value is lost wherever the state is read again, " +
+                "whatever default the class gives it: a decide function on a state loaded from a snapshot reads the " +
+                "default, not the value its events set; one of no default that may be null reads back as null, and " +
+                "a required one fails to read, so the snapshot is never used and every load replays the log. Keep " +
+                "the value in a property Wow's JSON writes under the name the class reads (public, not " +
+                "write-only); a secret stays stored and is masked where it is read: mark it @Sensitive",
         ) {
             override fun written(owner: Node.Object): Set<String>? = WOW_JSON.written(owner)
 
             // A back reference's reader sets it from the object that holds it, whatever the JSON holds.
-            override fun loses(property: Node.Property?): Boolean =
-                property != null && !property.defaulted && Shape.MANAGED_REFERENCE !in property.shapes
+            override fun loses(property: Node.Property): Boolean =
+                super.loses(property) && Shape.MANAGED_REFERENCE !in property.shapes
         },
         ;
 
         /**
-         * Whether a value this writer leaves out, which the class reads as [property] (null for the entries of an
-         * `@JsonAnySetter`), is refused: every one, but on a state, whose class keeps a value it gives a default of.
+         * Whether a value this writer leaves out, which the class reads as [property], is refused: every one but one
+         * a written property's setter sets again ([Node.Property.setAgain]), and a managed back reference on a state.
          */
-        open fun loses(property: Node.Property?): Boolean = true
+        open fun loses(property: Node.Property): Boolean = !property.setAgain
 
         /**
          * The names this writer writes of [owner]: of its class, for the body a node writes; of the object at its
@@ -156,8 +160,8 @@ internal object UnwrittenReads {
     fun problem(problems: List<Problem>): String =
         problems.groupBy { it.writer }.entries.joinToString(" ") { (writer, found) ->
             "${writer.payloads} whose classes read a value ${writer.writerName} leaves out: " +
-                "${found.joinToString("; ")}. ${writer.consequence}" +
-                if (writer.loses(null)) "; an @JsonAnySetter needs an @JsonAnyGetter that gives its entries." else "."
+                "${found.joinToString("; ")}. ${writer.consequence}; an @JsonAnySetter needs an @JsonAnyGetter that " +
+                "gives its entries."
         }
 
     /** One payload's walk of its model, each object checked once at the first path that reaches it. */
@@ -213,6 +217,13 @@ internal object UnwrittenReads {
                 }
                 walk(model, property.node, if (platform) path else at(path, placed.name))
             }
+            // A member written in its owner's place whose class writes nothing is placed nowhere: what it reads is lost.
+            owner.properties.filter { it.unwrapped != null && it.written }.forEach { property ->
+                val inner = (property.node as? Node.Bean)?.let(model::objectOf) ?: return@forEach
+                if (!isPlatform(inner.type.rawClass) && checked.add(inner)) {
+                    found += unwrittenInPlace(inner, path)
+                }
+            }
         }
 
         private fun bodyOnlyAt(model: WrittenModel, owner: Node.Object, path: String) {
@@ -258,7 +269,7 @@ internal object UnwrittenReads {
         }
 
         private fun entriesOf(owner: Node.Object, path: String): String? {
-            val anySetter = owner.anySetter?.takeIf { writer.loses(null) } ?: return null
+            val anySetter = owner.anySetter ?: return null
             val reads = "the entries the @JsonAnySetter of ${anySetter.name} reads"
             return if (path.isEmpty()) reads else "$path, $reads"
         }

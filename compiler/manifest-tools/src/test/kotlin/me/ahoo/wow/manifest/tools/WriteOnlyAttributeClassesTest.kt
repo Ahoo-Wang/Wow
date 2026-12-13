@@ -68,7 +68,9 @@ class AttrCovariant : AttrCoded {
 /**
  * Where the classes the generation reads an access attribute's member from come from (#7849): a supertype from a
  * library's jar, a module built with each of Kotlin's `-jvm-default` modes (this module's tests are built with Wow's
- * `no-compatibility`), a member beside its bridge, and a class Kotlin reflection cannot read.
+ * `no-compatibility`), a member beside its bridge, and a class Kotlin reflection cannot read. The check is asked
+ * directly ([attributeRefusal]): the generation refuses each of these states first, for a value Wow's JSON writes under
+ * no name it reads it by (#9143), as one row holds.
  */
 @OptIn(ExperimentalCompilerApi::class)
 class WriteOnlyAttributeClassesTest {
@@ -79,7 +81,7 @@ class WriteOnlyAttributeClassesTest {
         val state = compile(SHELVED, classpath = jar)
         val loader = URLClassLoader(arrayOf(jar.toURI().toURL(), state.outputDirectory.toURI().toURL()), loader())
         val shelved = loader.loadClass("shop.Shelved")
-        val refusal = accessRefusal(shelved.name to listOf("region", "label", "zone"), classLoader = loader)
+        val refusal = attributeRefusal(shelved.name to listOf("region", "label", "zone"), classLoader = loader)
         refusal.assert().contains(
             REFUSED,
             named(shelved, "property region", "region"),
@@ -109,15 +111,21 @@ class WriteOnlyAttributeClassesTest {
         val loader = URLClassLoader(arrayOf(compiled.outputDirectory.toURI().toURL()), loader())
         val shelved = loader.loadClass("shop.Shelved")
         // Jackson holds the interface's getter, its default method's, in each mode, and its ignoral with it.
-        accessRefusal(shelved.name to listOf("region", "label", "zone"), classLoader = loader).assert().contains(
+        attributeRefusal(shelved.name to listOf("region", "label", "zone"), classLoader = loader).assert().contains(
             named(shelved, "property region", "region"),
             named(shelved, "property label", "label"),
         ).doesNotContain("property zone")
     }
 
     @Test
+    fun `the generation refuses such a state first, for a value Wow's JSON writes under no name it reads`() {
+        accessRefusal(AttrCovariant::class.java, "code", "title").assert()
+            .contains(AccessFragments.unwritten(AttrCovariant::class.java.name, "code"))
+    }
+
+    @Test
     fun `a member is read over its bridge, whose annotations Kotlin does not copy`() {
-        val refusal = accessRefusal(AttrCovariant::class.java, "code", "title")
+        val refusal = attributeRefusal(AttrCovariant::class.java.name to listOf("code", "title"))
         refusal.assert().contains(
             named(AttrCovariant::class.java, "property code", "code"),
             named(AttrCovariant::class.java, "function title", "title"),

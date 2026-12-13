@@ -43,8 +43,9 @@ data class UnionNoted(val note: String)
 
 /**
  * The rows of a state's write-only property below a union (#7711, D503 ⑫ and ⑭): the build refuses the declaration,
- * and a fragment that holds the same schema is refused by the start, which asks the read side's own compile, where a
- * first read of the state refused it before (#7725), so no read is served.
+ * for a value a state's snapshot does not hold before the union is asked of (#9143), and a fragment that holds the same
+ * schema is refused by the start, which asks the read side's own compile, where a first read of the state refused it
+ * before (#7725), so no read is served.
  */
 object UnionRows {
     private const val CVV = "conf-cvv"
@@ -94,7 +95,7 @@ object UnionRows {
             ),
             stored = stored,
             expected = mapOf(
-                ShapeColumn.BUILD to Refused(ShapePhrases.BELOW_UNION),
+                ShapeColumn.BUILD to Refused(ShapePhrases.UNWRITTEN_READ),
                 ShapeColumn.START to Refused(ShapePhrases.BELOW_UNION),
             ) + ShapeColumn.READS.associateWith { NotStarted },
         )

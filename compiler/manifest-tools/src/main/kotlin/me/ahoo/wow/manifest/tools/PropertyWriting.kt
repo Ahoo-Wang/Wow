@@ -28,11 +28,16 @@ import tools.jackson.databind.deser.impl.MethodProperty
 import tools.jackson.databind.deser.impl.SetterlessProperty
 import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.introspect.AnnotatedMethod
 import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.std.StdConvertingSerializer
+import java.lang.reflect.Method
+import kotlin.reflect.KMutableProperty
+import kotlin.reflect.full.memberProperties
+import kotlin.reflect.jvm.javaSetter
 import me.ahoo.wow.manifest.tools.WrittenNode as Node
 
 /*
@@ -203,19 +208,34 @@ internal fun readKindOf(settable: SettableBeanProperty, builder: Boolean): Node.
 }
 
 /**
- * Whether the reader gives [settable] a value of its class's own where the JSON leaves it out: a Kotlin creator's
- * parameter with a default, which the Kotlin module gives; a setter or a field, which keeps the value the class gave
- * it. Not a creator's parameter of no default, which is read as `null` or refused, nor a Java creator's, which Jackson
- * reads as `null` or its primitive's zero, nor a property of the class's [builder], which hands the class whatever the
- * builder holds (a Lombok builder, `null`).
+ * Whether [settable] is the setter Kotlin compiles for a property that Jackson also reads, and Wow's JSON writes, under
+ * the property's own name, one of [paired] (#9175): a value class's, whose setter's name is mangled (`setDept-VgHz1P4`),
+ * and a Boolean `isOpen`, whose setter is `setOpen`. Jackson holds such a setter as a property of its own, under the
+ * name it takes from the setter (`dept-VgHz1P4`, `open`), which no JSON holds: the value is read through the property's
+ * name, so the setter reads nothing the writer leaves out.
  */
-internal fun isDefaulted(settable: SettableBeanProperty, builder: Boolean): Boolean {
-    if (builder) return false
-    if (settable !is CreatorProperty) return true
-    // None where Jackson builds the property with no parameter of the class behind it, such as an unwrapped one's.
-    val parameter = (settable.member ?: return false) as AnnotatedParameter
-    if (!parameter.owner.declaringClass.isAnnotationPresent(Metadata::class.java)) return false
-    return KotlinCreators.parameterOf(parameter)?.isOptional == true
+internal fun isKotlinSetterOf(settable: SettableBeanProperty, paired: Set<String>): Boolean {
+    val setter = (settable.member as? AnnotatedMethod)?.annotated ?: return false
+    if (!setter.declaringClass.isAnnotationPresent(Metadata::class.java)) return false
+    val property = attempt {
+        setter.declaringClass.kotlin.memberProperties.firstOrNull { (it as? KMutableProperty<*>)?.javaSetter == setter }
+    } ?: return false
+    return property.name in paired
+}
+
+/**
+ * Whether [settable] is a creator's parameter of a Kotlin `var` whose setter is one of [pairedSetters]: Jackson reads
+ * and writes the property again under its setter's name (`region$module` for an `internal var`, a `@JvmName` one), and
+ * sets the value through it once the constructor has run, so the parameter reads nothing the writer leaves out.
+ */
+internal fun isCreatorOfPairedSetter(settable: SettableBeanProperty, pairedSetters: Set<Method>): Boolean {
+    if (settable !is CreatorProperty || pairedSetters.isEmpty()) return false
+    val parameter = settable.member as? AnnotatedParameter ?: return false
+    val name = KotlinCreators.parameterOf(parameter)?.name ?: return false
+    val property = attempt {
+        parameter.owner.declaringClass.kotlin.memberProperties.firstOrNull { it.name == name }
+    } as? KMutableProperty<*> ?: return false
+    return property.javaSetter in pairedSetters
 }
 
 internal fun readKindOf(definition: BeanPropertyDefinition): Node.Read? = when {

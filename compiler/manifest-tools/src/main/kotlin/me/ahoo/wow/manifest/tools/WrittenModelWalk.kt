@@ -45,6 +45,7 @@ import tools.jackson.databind.ser.std.StdContainerSerializer
 import tools.jackson.databind.ser.std.StdConvertingSerializer
 import tools.jackson.databind.util.NameTransformer
 import java.io.StringWriter
+import java.lang.reflect.Method
 import java.util.IdentityHashMap
 import me.ahoo.wow.manifest.tools.WrittenNode as Node
 
@@ -428,7 +429,10 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             }
         }
         // What the reader sets under a name no writer is paired with, though it may share a written one's member.
-        settable.values.filter { it.name !in paired }.forEach { properties += readOf(it, builder, writes, reads) }
+        val pairedNames = reads.filter { it.name in paired }.mapTo(HashSet()) { it.internalName }
+        val pairedSetters = paired.mapNotNullTo(HashSet()) { (settable[it]?.member?.member as? Method) }
+        settable.values.filter { it.name !in paired && !isKotlinSetterOf(it, pairedNames) }
+            .forEach { properties += readOf(it, builder, writes, reads, isCreatorOfPairedSetter(it, pairedSetters)) }
         val open = if (anyGetter != null || appended.isNotEmpty()) Node.Open(anyGetter, appended) else null
         // A builder's reader handles the builder, whose any-setter reads the names.
         val anySetter = deserializer?.takeIf { it.hasAnySetter() }?.handledType()
@@ -513,7 +517,6 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             ownSerializer = own?.takeIf { unwrapping == null && it.javaClass != plain?.javaClass }
                 ?.javaClass?.name,
             sensitive = isSensitive(member, written.type),
-            defaulted = settable != null && isDefaulted(settable, builder),
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),
             shapes = writtenShapesOf(written, definition, internalName, suppressed, read),
         )
@@ -601,6 +604,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         builder: Boolean,
         writes: List<BeanPropertyDefinition>,
         reads: List<BeanPropertyDefinition>,
+        setAgain: Boolean,
     ): Node.Property {
         val member = settable.member
         val internalName = reads.firstOrNull { it.name == settable.name }?.internalName ?: settable.name
@@ -641,9 +645,9 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
                 ?.let { Node.Unwrapping(it.prefix, it.suffix) },
             ownSerializer = null,
             sensitive = isSensitive(member, settable.type),
-            defaulted = isDefaulted(settable, builder),
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),
             shapes = shapes,
+            setAgain = setAgain,
         )
     }
 

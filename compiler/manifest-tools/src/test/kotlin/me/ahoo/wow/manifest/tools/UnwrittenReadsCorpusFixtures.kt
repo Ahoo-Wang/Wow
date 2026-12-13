@@ -26,8 +26,8 @@ import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
 
 /**
- * The writers the corpus answers for: a command's body and an event. A state is written by Wow's JSON too and walked as
- * an event is, its refusals narrowed to values its class gives no default of: [UnwrittenReadsStatesTest] holds it.
+ * The writers the corpus answers for: a command's body and an event. A state is written by Wow's JSON too, walked and
+ * refused as an event is but for a managed back reference (#9143): [UnwrittenReadsStatesTest] holds it.
  */
 internal val CORPUS_WRITERS: List<UnwrittenReads.Writer> =
     listOf(UnwrittenReads.Writer.COMMAND_BODY, UnwrittenReads.Writer.WOW_JSON)
@@ -252,7 +252,8 @@ class UcHoldsUnwrappedBag(val sku: String, @field:JsonUnwrapped val inner: UcUnw
 
 /**
  * An unwrapped value read `as` a class below, whose override inherits the declared type's write-only setter: Jackson
- * reads `pin` into the class below, and Wow's JSON writes none of it, which neither check holds (`WriteOnlyMarks`).
+ * reads `pin` into the class below, and Wow's JSON writes none of it: the walk refuses it on an event (#9143), and
+ * `WriteOnlyMarks` holds no mark of it.
  */
 @JsonDeserialize(`as` = UcUnwrappedMarkedSub::class)
 open class UcUnwrappedMarked {
@@ -408,6 +409,12 @@ class UcHoldsUntypedListed(
 
 /** A platform class whose reader reads a value its writer writes none of (`Random`'s `seed`), which no check holds. */
 class UcHoldsRandom(val sku: String, val random: java.util.Random)
+
+/** A platform class written in its owner's place: held at its holder's path, not itself (`Random` reads a `seed`). */
+class UcUnwrapsRandom(val note: String) {
+    @field:JsonUnwrapped
+    var random: java.util.Random = java.util.Random(1)
+}
 
 // A creator property with no member: Jackson's own `TokenStreamLocation`'s `sourceRef`, and each of
 // `UcJavaInstantiated`'s, a Java class (the Kotlin module refuses a Kotlin class's own value instantiator).
