@@ -64,18 +64,20 @@ internal class PostgresFailureLedgerTables(val name: String) {
 
     /**
      * Inserts the entry (at revision 0, the column's default), or replaces where the parked one is parked and why
-     * only when this entry's from version is earlier, at the next revision and unscheduled, clearing an operator's
-     * request left for a parking of another failure time. The conflict update locks the row and re-checks its condition against the latest committed row, so
-     * concurrent parks keep the earliest. Returns a row only when the ledger changed.
+     * only when this entry's from version is earlier, at the next revision and unscheduled, clearing any operator's
+     * request and ensuring a distinct failure time when the incoming time equals the stored one (#8988). The conflict
+     * update locks the row and re-checks its condition against the latest committed row, so concurrent parks keep the
+     * earliest. Returns a row only when the ledger changed.
      */
     val park = """
         INSERT INTO $table AS parked ($KEY, $PLACE, $RETRY_STATE)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT ($KEY) DO UPDATE
         SET partition = excluded.partition, from_version = excluded.from_version, reason = excluded.reason,
-            failed_at = excluded.failed_at, from_position = excluded.from_position, skip_only = excluded.skip_only,
+            failed_at = CASE WHEN excluded.failed_at = parked.failed_at THEN parked.failed_at + 1 ELSE excluded.failed_at END,
+            from_position = excluded.from_position, skip_only = excluded.skip_only,
             from_incarnation = excluded.from_incarnation,
-            request = CASE WHEN parked.failed_at = excluded.failed_at THEN parked.request END,
+            request = NULL,
             $UNSCHEDULED, revision = parked.revision + 1
         WHERE excluded.from_version < parked.from_version
         RETURNING from_version
@@ -116,7 +118,11 @@ internal class PostgresFailureLedgerTables(val name: String) {
     /** Counts up to a bound: the service, the subscription's context and name, the bound. */
     val count = "SELECT count(*) FROM (SELECT 1 FROM $table WHERE $OF_SUBSCRIPTION LIMIT ?) AS parked"
 
-    val resolve = "DELETE FROM $table WHERE $MATCH RETURNING *"
+    /**
+     * Resolves an entry wherever it is parked while it is the parking of a failure time (any, when null): the key,
+     * then the parking's failure time (#8949).
+     */
+    val resolve = "DELETE FROM $table WHERE $MATCH AND $OF_PARKING RETURNING *"
 
     /**
      * Resolves an entry while it is parked in a partition and is the parking of a failure time (any, when null): the
@@ -150,12 +156,14 @@ internal class PostgresFailureLedgerTables(val name: String) {
     """.trimIndent()
 
     /**
-     * Replaces the whole entry while it is at the revision read, an amendment's generic path: where it is parked and
-     * why, its retry state and its revision, then the key, then the revision read. A `recoverable` or a `request` a
+     * Replaces the retry state and revision while the entry is still at the revision and failure time read, an
+     * amendment's generic path (#8969): never overwrites where the entry is parked or why, and fences by both revision
+     * and failure time so a resolve and new park at revision 0 is never overwritten. A `recoverable` or a `request` a
      * later version stored, which this one read as `unknown` or as none, is kept ([KEPT_RECOVERABLE], [KEPT_REQUEST]).
      */
-    val replace = "UPDATE $table SET ($PLACE, $RETRY_STATE, revision) = " +
-        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, $KEPT_RECOVERABLE, $KEPT_REQUEST, ?, ?) WHERE $MATCH AND revision = ?"
+    val replace = "UPDATE $table SET ($RETRY_STATE, revision) = " +
+        "(?, ?, ?, ?, ?, $KEPT_RECOVERABLE, $KEPT_REQUEST, ?, ?) " +
+        "WHERE $MATCH AND revision = ? AND failed_at = ?"
 
     /** Takes a request: the key, then the revision read. */
     val takeRequest = "UPDATE $table SET request = NULL, $NEXT_REVISION WHERE $MATCH AND revision = ? RETURNING *"

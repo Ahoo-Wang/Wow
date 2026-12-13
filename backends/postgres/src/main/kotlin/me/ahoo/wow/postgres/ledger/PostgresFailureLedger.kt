@@ -52,8 +52,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * or replayed parks converge on the earliest without a transaction; a repark is one update of an
  * existing row; a resolve is one delete returning the removed row; an amendment with a statement of its own is one
  * update returning the amended row at the next revision, conditional on the revision read when it claims, takes or
- * schedules, and any other one ([amendByRevision]) a read and an update of the whole row conditional on the revision
- * it read. The table holds the
+ * schedules, and any other one ([amendByRevision]) a read and an update of its retry state conditional on the revision
+ * and failure time it read (#8969). The table holds the
  * source partition and position of the entry, the retry state and the revision among its columns. A table of
  * another format, or without a format record, is refused ([PostgresFormat]): nothing is converted.
  * Key columns use the "C" collation, so [list] orders by code point on every database, whatever its default collation.
@@ -187,10 +187,15 @@ class PostgresFailureLedger(
         }
     }
 
-    override suspend fun resolveAnywhere(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+    override suspend fun resolveAnywhere(
+        subscription: SubscriptionId,
+        ref: AggregateRef,
+        parking: Long?,
+    ): ParkedAggregate? =
         jdbc { connection ->
             connection.prepareStatement(tables.resolve).use { delete ->
                 delete.setKey(subscription, ref)
+                delete.setNullableLong(KEY_COLUMNS + 1, parking)
                 delete.executeQuery().use { rows -> if (rows.next()) entryOf(rows) else null }
             }
         }
@@ -285,14 +290,17 @@ class PostgresFailureLedger(
         else -> null
     }
 
-    /** Stores [amended] whole while the stored entry is at [revision]: the generic path's write. */
-    private suspend fun replace(amended: ParkedAggregate, revision: Long): Boolean = jdbc { connection ->
+    /**
+     * Stores [amended]'s retry state while the stored entry is still [current] (its revision and failure time): the
+     * generic path's write (#8969).
+     */
+    private suspend fun replace(amended: ParkedAggregate, current: ParkedAggregate): Boolean = jdbc { connection ->
         connection.prepareStatement(tables.replace).use { update ->
-            update.setPlace(1, amended)
-            update.setRetryState(PLACE_COLUMNS + 1, amended)
-            update.setLong(PLACE_COLUMNS + RETRY_STATE_COLUMNS + 1, amended.revision)
-            update.setKey(amended.subscription, amended.ref, first = PLACE_COLUMNS + RETRY_STATE_COLUMNS + 2)
-            update.setLong(PLACE_COLUMNS + RETRY_STATE_COLUMNS + KEY_COLUMNS + 2, revision)
+            update.setRetryState(1, amended)
+            update.setLong(RETRY_STATE_COLUMNS + 1, amended.revision)
+            update.setKey(amended.subscription, amended.ref, first = RETRY_STATE_COLUMNS + 2)
+            update.setLong(RETRY_STATE_COLUMNS + KEY_COLUMNS + 2, current.revision)
+            update.setLong(RETRY_STATE_COLUMNS + KEY_COLUMNS + 3, current.failedAt)
             update.executeUpdate() > 0
         }
     }

@@ -41,10 +41,14 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
 
     /** The ledger, its operator's resolve held at [resolving]. */
     private val heldResolve = object : FailureLedger by ledger {
-        override suspend fun resolveAnywhere(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+        override suspend fun resolveAnywhere(
+            subscription: SubscriptionId,
+            ref: AggregateRef,
+            parking: Long?,
+        ): ParkedAggregate? {
             atResolve.complete(Unit)
             resolving.await()
-            return ledger.resolveAnywhere(subscription, ref)
+            return ledger.resolveAnywhere(subscription, ref, parking)
         }
     }
 

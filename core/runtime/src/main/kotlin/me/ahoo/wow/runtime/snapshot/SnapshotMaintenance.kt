@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.state.SharedStates
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -377,10 +378,12 @@ class SnapshotMaintenance(
      * rewrite or after it, is left to the node of that revision, whose rebuild resolves the entry once it rewrites it;
      * a failure that skips it leaves the entry as it is.
      */
-    suspend fun retry(ref: AggregateRef): Boolean {
-        val model = models[ref.type] ?: return false
-        val skips = skips ?: return false
-        return skips.retry(ref) { page(model) { it.rebuild(ref) { records.recordOf(model, ref) } } }
+    suspend fun retry(ref: AggregateRef): Boolean = retry(ref, failedAt = null) == RetryOutcome.RESOLVED
+
+    internal suspend fun retry(ref: AggregateRef, failedAt: Long?): RetryOutcome {
+        val model = models[ref.type] ?: return RetryOutcome.PARKED
+        val skips = skips ?: return RetryOutcome.PARKED
+        return skips.retry(ref, failedAt) { page(model) { it.rebuild(ref) { records.recordOf(model, ref) } } }
     }
 
     /** Runs [rebuilds] in a page of [model]'s rebuilds ([RebuildPage]); whether they and the page kept every target. */

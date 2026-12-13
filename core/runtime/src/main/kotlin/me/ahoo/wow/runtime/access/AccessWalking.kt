@@ -30,6 +30,7 @@ import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.state.ReplayGate
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -464,10 +465,12 @@ class AccessWalking(
      * An operator's retry of [ref], which the walk skipped: its history stamped with its current attributes, as the
      * walk does; true when it is, and its entry resolved. A failure that skips it leaves the entry as it is.
      */
-    suspend fun retry(ref: AggregateRef): Boolean {
-        val model = models[ref.type] ?: return false
-        val skips = skips ?: return false
-        return skips.retry(ref) {
+    suspend fun retry(ref: AggregateRef): Boolean = retry(ref, failedAt = null) == RetryOutcome.RESOLVED
+
+    internal suspend fun retry(ref: AggregateRef, failedAt: Long?): RetryOutcome {
+        val model = models[ref.type] ?: return RetryOutcome.PARKED
+        val skips = skips ?: return RetryOutcome.PARKED
+        return skips.retry(ref, failedAt) {
             stampWalked(model, ref)
             true
         }

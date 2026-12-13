@@ -438,36 +438,60 @@ class TimerRunner(
      *
      * @return how many timers were retried.
      */
-    suspend fun retry(target: AggregateRef): Int {
+    suspend fun retry(target: AggregateRef): Int = retryFor(target, null)!!
+
+    /**
+     * Like [retry], fenced to the parking at [failedAt] when given (#8996): returns null when the target's entry is
+     * not that parking (resolved since, or resolved and parked again).
+     */
+    internal suspend fun retry(target: AggregateRef, failedAt: Long?): Int? = retryFor(target, failedAt)
+
+    private suspend fun retryFor(target: AggregateRef, failedAt: Long?): Int? {
         val now = loop.clock.millis()
-        val retried = store.settle(
-            store.parked(target).map {
-                TimerChange(it, it.copyWith(status = TimerStatus.PENDING, attempts = 0, outcome = null, dueAt = now))
-            },
-        ).count { it }
-        resolve(target, now)
-        return retried
+        return actOnParked(target, failedAt, now) {
+            it.copyWith(status = TimerStatus.PENDING, attempts = 0, outcome = null, dueAt = now)
+        }
     }
 
     /**
      * Cancels the PARKED timers of [target] with the outcome `SKIPPED` and resolves its ledger entry: an operator's
-     * skip ([resolve]). One that names the parking at [failedAt] cancels nothing unless the target's entry is that
-     * parking (#7422): resolved since, by a retry, or resolved and parked again, by a retry whose timer failed again.
-     * The entry is read just before the cancel, with no lock across the nodes, as [resolve] reads the timers.
+     * skip ([resolve]). One that names the parking at [failedAt] reads the PARKED timers before checking the ledger
+     * entry, settles only those loaded rows (whose `dueAt` records their parking time, #8949), and resolves the ledger
+     * entry conditionally on [failedAt], so a concurrent retry and re-park never has its new parking cancelled or
+     * resolved (#7422, #8949).
      *
      * @return how many timers were skipped; null when the entry is not the parking at [failedAt].
      */
-    suspend fun skip(target: AggregateRef, failedAt: Long? = null): Int? {
-        if (failedAt != null && ledger.parked(parkedSubscription, target)?.failedAt != failedAt) {
+    suspend fun skip(target: AggregateRef, failedAt: Long? = null): Int? =
+        actOnParked(target, failedAt, loop.clock.millis()) {
+            it.copyWith(status = TimerStatus.CANCELLED, outcome = TimerOutcomes.SKIPPED)
+        }
+
+    /**
+     * Settles the PARKED timers of [target] with [transition] and resolves its ledger entry. When [failedAt] is named,
+     * reads the PARKED timers before checking the ledger so a timer parked anew after the check is never loaded into
+     * the cancel/retry batch, relies on [TimerStore.settle]'s conditional match (with [park] setting `dueAt = now` on
+     * PARKED rows) to reject rows replaced after the read, and conditionally resolves [failedAt] in the ledger
+     * (#8949, #8996).
+     */
+    private suspend fun actOnParked(
+        target: AggregateRef,
+        failedAt: Long?,
+        now: Long,
+        transition: (Timer) -> Timer,
+    ): Int? {
+        if (failedAt == null) {
+            val settled = store.settle(store.parked(target).map { TimerChange(it, transition(it)) }).count { it }
+            resolve(target, now, null)
+            return settled
+        }
+        val parked = store.parked(target)
+        if (ledger.parked(parkedSubscription, target)?.failedAt != failedAt) {
             return null
         }
-        val skipped = store.settle(
-            store.parked(target).map {
-                TimerChange(it, it.copyWith(status = TimerStatus.CANCELLED, outcome = TimerOutcomes.SKIPPED))
-            },
-        ).count { it }
-        resolve(target, loop.clock.millis())
-        return skipped
+        val settled = store.settle(parked.map { TimerChange(it, transition(it)) }).count { it }
+        val removed = resolve(target, now, failedAt)
+        return if (removed != null || settled > 0) settled else null
     }
 
     /**
@@ -477,9 +501,12 @@ class TimerRunner(
      * then reads the PARKED timers. Whichever of the two comes last finds the other's write, so a PARKED timer keeps
      * its entry, with no lock across the nodes.
      */
-    private suspend fun resolve(target: AggregateRef, now: Long) {
-        ledger.resolveAnywhere(parkedSubscription, target)
-        store.parked(target).firstOrNull()?.let { ledger.park(entryOf(it, it.outcome.orEmpty(), now)) }
+    private suspend fun resolve(target: AggregateRef, now: Long, parking: Long? = null): ParkedAggregate? {
+        val removed = ledger.resolveAnywhere(parkedSubscription, target, parking)
+        if (removed != null || parking == null) {
+            store.parked(target).firstOrNull()?.let { ledger.park(entryOf(it, it.outcome.orEmpty(), now)) }
+        }
+        return removed
     }
 
     /** The ledger entry of [timer]'s target, parked with [reason] at [now]. */
@@ -797,7 +824,7 @@ class TimerRunner(
         }
         val parked = TimerChange(
             timer,
-            timer.copyWith(status = TimerStatus.PARKED, attempts = attempts, outcome = reason),
+            timer.copyWith(status = TimerStatus.PARKED, attempts = attempts, outcome = reason, dueAt = now),
         )
         if (quietly("park the timer ${timer.id}") { store.settle(listOf(parked)).single() } != false) {
             quietly("record the parked target of the timer ${timer.id} again") { ledger.park(entry) }

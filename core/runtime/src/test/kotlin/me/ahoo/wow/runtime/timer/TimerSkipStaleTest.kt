@@ -24,8 +24,10 @@ import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
+import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -60,6 +62,22 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
                 proceed.await()
             }
             return found
+        }
+    }
+
+    /** Once set, the skip's next settle cancelling a timer waits at [settleHeld] until [settleProceed]. */
+    private val armSettle = AtomicBoolean(false)
+    private val settleHeld = CompletableDeferred<Unit>()
+    private val settleProceed = CompletableDeferred<Unit>()
+
+    private val gatedStore = object : TimerStore by store {
+        override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+            val skips = currentCoroutineContext()[OperatorSkip] != null
+            if (skips && changes.any { it.next.status == TimerStatus.CANCELLED } && armSettle.compareAndSet(true, false)) {
+                settleHeld.complete(Unit)
+                settleProceed.await()
+            }
+            return store.settle(changes)
         }
     }
 
@@ -121,4 +139,89 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
         status("pay").outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
         parkedAt().assert().isNull()
     }
+
+    @Test
+    fun `a skip held right before timer settle while retry re-parks at F2 cancels nothing and answers STALE (#8949)`():
+        Unit = runTimerTest {
+        answers["pay"] = IllegalStateException("down")
+        store.put(timer("pay"))
+        val runner = TimerRunner(SHOP, gatedStore, gated, firer, loop(maxAttempts = 1)).also { runners += it }
+        runner.startPartition(0)
+        awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
+        val f1 = parkedAt()!!
+
+        // Hold the skip AFTER TimerRunner.skip already passed its ledger.parked check, right before store.settle!
+        armSettle.set(true)
+        val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
+        val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), f1) }
+        withTimeout(10.seconds) { settleHeld.await() }
+
+        // Meanwhile retry resolves F1, and the timer fails again and parks at F2.
+        clock.advance(1.seconds)
+        runner.retry(order("o-1")).assert().isEqualTo(1)
+        awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() == f1 + 1_000 }
+        val f2 = parkedAt()!!
+
+        settleProceed.complete(Unit)
+        skipping.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
+        status("pay").status.assert().isEqualTo(TimerStatus.PARKED)
+        parkedAt().assert().isEqualTo(f2)
+    }
+
+    @Test
+    fun `a fenced timer retry is stale when replaced before running and not parked when resolved (#8996)`(): Unit =
+        runTimerTest {
+            answers["pay"] = IllegalStateException("down")
+            store.put(timer("pay"))
+            val runner = TimerRunner(SHOP, store, gated, firer, loop(maxAttempts = 1)).also { runners += it }
+            runner.startPartition(0)
+            awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
+            val f1 = parkedAt()!!
+
+            armed.set(true)
+            val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
+            val retrying = async(OperatorSkip()) { ops.retry(id, order("o-1"), f1) }
+            withTimeout(10.seconds) { readHeld.await() }
+
+            clock.advance(1.seconds)
+            runner.retry(order("o-1")).assert().isEqualTo(1)
+            awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() == f1 + 1_000 }
+            val f2 = parkedAt()!!
+
+            proceed.complete(Unit)
+            retrying.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
+            status("pay").status.assert().isEqualTo(TimerStatus.PARKED)
+            parkedAt().assert().isEqualTo(f2)
+
+            // Retrying with F2 resolves it; a subsequent fenced retry of F2 finds NOT_PARKED.
+            answers.remove("pay")
+            ops.retry(id, order("o-1"), f2).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+            awaitUntil { status("pay").status == TimerStatus.FIRED }
+            ops.retry(id, order("o-1"), f2).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+        }
+
+    @Test
+    fun `a fenced timer retry whose parking resolves between locate and retry answers NOT_PARKED (#8996)`(): Unit =
+        runTimerTest {
+            answers["pay"] = IllegalStateException("down")
+            store.put(timer("pay"))
+            val runner = TimerRunner(SHOP, store, gated, firer, loop(maxAttempts = 1)).also { runners += it }
+            runner.startPartition(0)
+            awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
+            val f1 = parkedAt()!!
+
+            armed.set(true)
+            val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
+            val retrying = async(OperatorSkip()) { ops.retry(id, order("o-1"), f1) }
+            withTimeout(10.seconds) { readHeld.await() }
+
+            answers.remove("pay")
+            runner.retry(order("o-1")).assert().isEqualTo(1)
+            awaitUntil { status("pay").status == TimerStatus.FIRED }
+
+            proceed.complete(Unit)
+            retrying.await().assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+            status("pay").outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
+            parkedAt().assert().isNull()
+        }
 }

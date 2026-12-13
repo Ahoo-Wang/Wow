@@ -536,18 +536,18 @@ class TopicSubscriptions internal constructor(
      * Handles [subscription]'s parked aggregate [ref] again by re-scanning its partition from the offset parked
      * ([SubscriptionRuntime.retry]): [RetryOutcome.NOT_HERE] when this node does not read its partition now.
      */
-    suspend fun retry(subscription: String, ref: AggregateRef): RetryOutcome =
-        runtime?.retry(subscription, ref) ?: RetryOutcome.NOT_HERE
+    suspend fun retry(subscription: String, ref: AggregateRef, failedAt: Long? = null): RetryOutcome =
+        runtime?.retry(subscription, ref, failedAt) ?: RetryOutcome.NOT_HERE
 
     /**
      * Resolves [subscription]'s parked aggregate [ref] without handling what was skipped ([SubscriptionRuntime.skip]):
      * false when this node does not read its partition now, whose owner skips it on a request.
      */
-    suspend fun skip(subscription: String, ref: AggregateRef): Boolean {
+    suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long? = null): Boolean {
         requireNotNull(subscriptions.firstOrNull { it.name == subscription }) {
             "No subscription $subscription reads $topic."
         }
-        return runtime?.skip(subscription, ref) ?: false
+        return runtime?.skip(subscription, ref, failedAt) ?: false
     }
 
     override fun toString(): String = "TopicSubscriptions($topic, ${subscriptions.map { it.name }})"

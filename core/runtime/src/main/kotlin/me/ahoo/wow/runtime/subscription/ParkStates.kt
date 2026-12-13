@@ -101,10 +101,10 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
     }
 
     /** Marks [held]'s aggregate retrying, with the replay's [result], only while its state is still the one read. */
-    fun replaying(held: Held, result: CompletableDeferred<Boolean>): Boolean {
+    fun replaying(held: Held, result: CompletableDeferred<RetryOutcome>): Boolean {
         val current = states[held.ref]
         if (current !== held.state) return false
-        states[held.ref] = State.Retrying(result, current.fromOrdinal)
+        states[held.ref] = State.Retrying(result, current.fromOrdinal, held.entry.failedAt)
         return true
     }
 
@@ -139,7 +139,7 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
     fun park(ref: AggregateRef, ordinal: Long, entry: ParkedAggregate) {
         when (val state = states[ref]) {
             is State.Retrying -> if (state.heldInLaneFrom == null || ordinal < state.heldInLaneFrom) {
-                states[ref] = State.Retrying(state.result, ordinal, state.joinable)
+                states[ref] = State.Retrying(state.result, ordinal, state.failedAt, state.joinable)
             }
             is State.Skipping -> if (state.parked == null || ordinal < state.parked.fromOrdinal) {
                 states[ref] = State.Skipping(State.Parked(ordinal, entry))
@@ -152,19 +152,28 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
     /**
      * The result of the operator's action running on [ref] that a retry asked for now answers with: the retry running
      * (unless it is a replay that has already failed and is persisting a new parking while [hasLedgerEntry] is true,
-     * #8119), or false while a skip runs, since the skip discards what is parked. Null when neither runs.
+     * #8119, or it retries a different parking than [failedAt], #8996 — returning [RetryOutcome.PARKED] when
+     * [hasLedgerEntry] is true because the named parking still stands, and [RetryOutcome.STALE] when no ledger entry
+     * stands), or [RetryOutcome.PARKED] while a skip runs, since the skip discards what is parked. Null when neither
+     * runs.
      */
     fun running(
         ref: AggregateRef,
         hasLedgerEntry: Boolean = false,
-    ): Deferred<Boolean>? = when (val state = states[ref]) {
-        is State.Retrying -> state.result.takeIf { state.joinable || !hasLedgerEntry }
-        is State.Skipping -> SKIPPING
+        failedAt: Long? = null,
+    ): Deferred<RetryOutcome>? = when (val state = states[ref]) {
+        is State.Retrying -> when {
+            !state.joinable && hasLedgerEntry -> null
+            failedAt != null && state.failedAt != null && state.failedAt != failedAt ->
+                if (hasLedgerEntry) PARKED else STALE
+            else -> state.result
+        }
+        is State.Skipping -> PARKED
         else -> null
     }
 
     /** The active retry's result of [ref], or null when no retry of it is running. */
-    fun retryingResult(ref: AggregateRef): Deferred<Boolean>? = (states[ref] as? State.Retrying)?.result
+    fun retryingResult(ref: AggregateRef): Deferred<RetryOutcome>? = (states[ref] as? State.Retrying)?.result
 
     /**
      * Marks [ref]'s active replay as no longer joinable once its new parking is visible in the ledger (#8119):
@@ -178,17 +187,27 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
      * Marks [ref] retrying, with the retry's [result]: from now on its new entries queue behind the retry, while
      * [fromOrdinal] (or any earlier ordinal already held) still holds back a live item already popped from its lane.
      */
-    fun retrying(ref: AggregateRef, result: CompletableDeferred<Boolean>, fromOrdinal: Long? = null) {
+    fun retrying(
+        ref: AggregateRef,
+        result: CompletableDeferred<RetryOutcome>,
+        fromOrdinal: Long? = null,
+        failedAt: Long? = null,
+    ) {
         val current = states[ref]?.fromOrdinal
         val heldFrom = when {
             current != null && fromOrdinal != null -> minOf(current, fromOrdinal)
             else -> current ?: fromOrdinal
         }
-        states[ref] = State.Retrying(result, heldFrom)
+        states[ref] = State.Retrying(result, heldFrom, failedAt)
     }
 
     /** [ref]'s retry answering [result] failed or stopped: it is parked again, by [entry], from [ordinal]. */
-    fun parkedAgain(ref: AggregateRef, result: CompletableDeferred<Boolean>, ordinal: Long, entry: ParkedAggregate) {
+    fun parkedAgain(
+        ref: AggregateRef,
+        result: CompletableDeferred<RetryOutcome>,
+        ordinal: Long,
+        entry: ParkedAggregate,
+    ) {
         if ((states[ref] as? State.Retrying)?.result === result) {
             states[ref] = State.Parked(ordinal, entry)
         }
@@ -239,8 +258,9 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
          * lane before the retry was queued is still held back and cannot overtake it (#8231).
          */
         class Retrying(
-            val result: CompletableDeferred<Boolean>,
+            val result: CompletableDeferred<RetryOutcome>,
             val heldInLaneFrom: Long?,
+            val failedAt: Long? = null,
             var joinable: Boolean = true,
         ) : State {
             override val fromOrdinal: Long? get() = null
@@ -262,7 +282,16 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
          */
         const val RECHECK: Long = 30
 
-        /** A retry's answer while a skip runs: nothing is handled. Completed when made, and by nobody after. */
-        private val SKIPPING: Deferred<Boolean> = CompletableDeferred(false)
+        /**
+         * A retry's answer while a skip runs or while a retry of an older parking runs alongside a newer standing
+         * ledger entry: nothing is handled. Completed when made, and by nobody after.
+         */
+        private val PARKED: Deferred<RetryOutcome> = CompletableDeferred(RetryOutcome.PARKED)
+
+        /**
+         * A fenced retry's answer when no ledger entry stands while a retry of another parking runs. Completed when
+         * made, and by nobody after.
+         */
+        private val STALE: Deferred<RetryOutcome> = CompletableDeferred(RetryOutcome.STALE)
     }
 }

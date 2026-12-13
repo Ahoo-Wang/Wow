@@ -186,10 +186,10 @@ internal class ParkedRetries(
     }
 
     private suspend fun skip(worker: SubscriptionWorker, entry: ParkedAggregate) {
-        // Its resolve settles the request. A retry of it running here, or the partition stopped here, leaves the skip
-        // to a scan once the claim lapses: of this owner, or of the next.
+        // Its resolve settles the request, naming the parking read (#8949, #8988). A retry of it running here, or the
+        // partition stopped here, leaves the skip to a scan once the claim lapses: of this owner, or of the next.
         if (claim(entry)) {
-            worker.skip(entry.ref)
+            worker.skip(entry.ref, entry.failedAt)
         }
     }
 
@@ -201,9 +201,10 @@ internal class ParkedRetries(
         }
         if (claim(entry)) {
             logger.info { "Subscription ${entry.subscription} retries ${entry.ref} as an operator asked." }
-            // An operator's retry, asked of this owner through the ledger: it accepts a gap. Its resolve or repark
-            // settles the request; the partition stopped here leaves it to the next owner once the claim lapses.
-            worker.retry(entry.ref, acceptGaps = true)
+            // An operator's retry, asked of this owner through the ledger: it accepts a gap and names the parking read
+            // (#8996). Its resolve or repark settles the request; the partition stopped here leaves it to the next
+            // owner once the claim lapses.
+            worker.retry(entry.ref, acceptGaps = true, failedAt = entry.failedAt)
         }
     }
 

@@ -60,7 +60,7 @@ class ParkedRetryCancelledLaunchTest {
 
     private fun worker(semaphore: Semaphore = permits) = mockk<SubscriptionWorker> {
         every { retryPermits } returns semaphore
-        coEvery { retry(ref, any()) } coAnswers {
+        coEvery { retry(ref, any(), any()) } coAnswers {
             calls.incrementAndGet()
             RetryOutcome.RESOLVED
         }

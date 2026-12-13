@@ -41,7 +41,9 @@ class InMemoryFailureLedger : FailureLedger {
         if (existing != null && existing.fromVersion <= entry.fromVersion) {
             return false
         }
-        parked[entry.ref] = existing?.placedAs(entry) ?: entry.copyWith(revision = 0)
+        parked[entry.ref] = existing?.let {
+            it.placedAs(if (entry.failedAt == it.failedAt) entry.copyWith(failedAt = it.failedAt + 1) else entry)
+        } ?: entry.copyWith(revision = 0)
         true
     }
 
@@ -57,9 +59,9 @@ class InMemoryFailureLedger : FailureLedger {
         subscription: SubscriptionId,
         ref: AggregateRef,
         amendment: ParkedAmendment,
-    ): ParkedAggregate? = amendByRevision(amendment, { parked(subscription, ref) }) { amended, revision ->
+    ): ParkedAggregate? = amendByRevision(amendment, { parked(subscription, ref) }) { amended, current ->
         lock.withLock {
-            val parked = subscriptions[subscription]?.takeIf { it[ref]?.revision == revision } ?: return@withLock false
+            val parked = subscriptions[subscription]?.takeIf { it[ref] == current } ?: return@withLock false
             parked[ref] = amended
             true
         }
@@ -103,8 +105,15 @@ class InMemoryFailureLedger : FailureLedger {
         }
     }
 
-    override suspend fun resolveAnywhere(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-        lock.withLock { subscriptions[subscription]?.remove(ref) }
+    override suspend fun resolveAnywhere(
+        subscription: SubscriptionId,
+        ref: AggregateRef,
+        parking: Long?,
+    ): ParkedAggregate? = lock.withLock {
+        val parked = subscriptions[subscription] ?: return null
+        val existing = parked[ref]
+        if (existing != null && existing.isParking(parking)) parked.remove(ref) else null
+    }
 
     override suspend fun resolve(
         subscription: SubscriptionId,
