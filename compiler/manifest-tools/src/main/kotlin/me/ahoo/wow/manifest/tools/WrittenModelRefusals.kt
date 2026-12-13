@@ -256,7 +256,7 @@ internal object WrittenModelRefusals {
                 return
             }
             if (!seenObjects.add(owner)) return
-            if (UNWALKED.any { raw.name.startsWith(it) } || owner.readerKind != Node.ReaderKind.PROPERTIES) return
+            if (owner.readerKind != Node.ReaderKind.PROPERTIES) return
             owner.properties.forEach { property -> walkProperty(model, raw, property, path) }
         }
 
