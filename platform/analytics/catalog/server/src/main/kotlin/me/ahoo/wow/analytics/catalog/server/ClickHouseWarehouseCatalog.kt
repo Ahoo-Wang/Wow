@@ -18,7 +18,7 @@ import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.future.await
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
@@ -31,7 +31,10 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resumeWithException
 
 /**
  * The [WarehouseCatalog] of a ClickHouse server, over the host's client-v2 [client]:
@@ -143,7 +146,8 @@ class ClickHouseWarehouseCatalog(
     ).isNotEmpty()
 
     private suspend fun rows(sql: String, parameters: Map<String, Any>): List<JsonNode> = withContext(Dispatchers.IO) {
-        client.query(sql, parameters, QuerySettings().setFormat(ClickHouseFormat.JSONEachRow)).await().use { response ->
+        val settings = QuerySettings().setFormat(ClickHouseFormat.JSONEachRow)
+        client.query(sql, parameters, settings).awaitResponse().use { response ->
             response.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank).map(json::readTree).toList()
         }
     }
@@ -230,3 +234,23 @@ class ClickHouseWarehouseCatalog(
         }
     }
 }
+
+/**
+ * Waits for the client's response, which the caller closes; one that arrives after the wait was cancelled is closed
+ * here, since nothing else holds it, which releases its HTTP connection to the client's pool (#5796, #9303).
+ *
+ * The client's future is not cancelled: cancelled, it would drop the response its request still returns. A client
+ * with synchronous operations (client-v2's default) answers with a future already completed, so the response is the
+ * caller's at once.
+ */
+internal suspend fun <R : AutoCloseable> CompletableFuture<R>.awaitResponse(): R =
+    suspendCancellableCoroutine { continuation ->
+        whenComplete { response, failure ->
+            if (failure == null) {
+                // Nobody waits for a late response: closing it is cleanup, never a failure of its own.
+                continuation.resume(response) { _, late, _ -> runCatching { late.close() } }
+            } else {
+                continuation.resumeWithException((failure as? CompletionException)?.cause ?: failure)
+            }
+        }
+    }

@@ -18,7 +18,6 @@ import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
@@ -86,7 +85,7 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
     ) = withContext(Dispatchers.IO) {
         try {
             val settings = QuerySettings().setFormat(format)
-            client.query(sql, parameters, settings).await().use { response ->
+            client.query(sql, parameters, settings).awaitResponse().use { response ->
                 response.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank)
                     .map { WowJson.mapper.readTree(it) }
                     .toList()
@@ -103,7 +102,7 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
 
     private suspend fun execute(sql: String) = withContext(Dispatchers.IO) {
         try {
-            client.execute(sql).await().close()
+            client.execute(sql).awaitResponse().close()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
