@@ -140,8 +140,35 @@ class ViewStoreDevelopmentCallersTest {
         // Naming another space is not reserved: caller keeps its own scope for admission to refuse.
         resolveSpaced("""owner="(shared)", space="space-b"""").scope.assert()
             .isEqualTo(Scope("alice", "space-a"))
-        // Naming (platform)/(system) preserves space-a on the resolved caller scope.
+        // Cross-tenant (platform)/(system) keeps spaceId = null, matching admission's ReservedTargets.scopeFor.
         resolveSpaced("""tenant="${ViewStoreContext.SYSTEM_TENANT_ID}", owner="${ViewStoreContext.SYSTEM_OWNER_ID}"""")
-            .scope.assert().isEqualTo(Scope(ViewStoreContext.SYSTEM_OWNER_ID, "space-a"))
+            .scope.assert().isEqualTo(Scope(ViewStoreContext.SYSTEM_OWNER_ID))
+        // Same-tenant (platform) spaced caller naming owner="(system)" also keeps spaceId = null (explicitly tenanted target).
+        val platformSpaced = Caller.of(
+            tenantId = ViewStoreContext.SYSTEM_TENANT_ID,
+            scope = Scope("admin", "space-a"),
+            subject = "admin",
+        )
+        runBlocking {
+            val request = MockServerRequest.builder()
+                .header(WowHeaders.SCOPE, """owner="${ViewStoreContext.SYSTEM_OWNER_ID}"""")
+                .build()
+            ReservedScopeCallers { platformSpaced }.resolve(request)!!.scope.assert()
+                .isEqualTo(Scope(ViewStoreContext.SYSTEM_OWNER_ID))
+        }
+        // Cross-scope spaced caller naming owner="(shared)" keeps spaceId = null, matching admission.
+        val crossScopeSpaced = Caller.of(
+            tenantId = Caller.DEFAULT_TENANT,
+            scope = Scope("admin", "space-a"),
+            subject = "admin",
+            crossScope = true,
+        )
+        runBlocking {
+            val request = MockServerRequest.builder()
+                .header(WowHeaders.SCOPE, """owner="${ViewStoreContext.SHARED_OWNER_ID}"""")
+                .build()
+            ReservedScopeCallers { crossScopeSpaced }.resolve(request)!!.scope.assert()
+                .isEqualTo(Scope(ViewStoreContext.SHARED_OWNER_ID))
+        }
     }
 }
