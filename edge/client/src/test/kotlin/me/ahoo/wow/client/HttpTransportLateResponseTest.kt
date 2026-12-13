@@ -114,9 +114,7 @@ class HttpTransportLateResponseTest {
         val probe = PublisherProbe()
         val client = SkewedTimeoutHttpClient(realClient, Duration.ofMillis(1_200), probe::wrap)
         try {
-            val answer = runBlocking {
-                transport(peer.base, client, timeout = 400.milliseconds).exchange(request(), Exchange.COMMAND)
-            }
+            val answer = runBlocking { transport(peer.base, client).exchange(request(), Exchange.COMMAND) }
             (answer as Answer.Problem).problem.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
             probe.subscriptions.get().assert().isEqualTo(1)
             probe.cancellations.get().assert().isEqualTo(1)
