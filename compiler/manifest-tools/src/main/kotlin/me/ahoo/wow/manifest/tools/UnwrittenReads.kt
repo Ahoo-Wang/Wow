@@ -19,6 +19,7 @@ import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.util.NameTransformer
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -284,28 +285,48 @@ internal object UnwrittenReads {
             unwrappedAt(model, owner, path)
         }
 
-        private fun unwrappedAt(model: WrittenModel, owner: Node.Object, path: String) {
+        private fun unwrappedAt(
+            model: WrittenModel,
+            owner: Node.Object,
+            path: String,
+            transformer: NameTransformer = NameTransformer.NOP,
+            unwrapped: Boolean = false,
+        ) {
             if (!unwrappedWalked.add(owner)) return
+            if (unwrapped && writer == Writer.COMMAND_BODY) {
+                bodyOnlyAt(model, owner, path, transformer)
+            }
             owner.properties.filter { it.unwrapped != null && it.written }.forEach { property ->
                 val inner = model.objectOf(property.node) ?: return@forEach
+                val next = property.unwrapped!!.let {
+                    NameTransformer.chainedTransformer(
+                        transformer,
+                        NameTransformer.simpleTransformer(it.prefix, it.suffix),
+                    )
+                }
                 if (!isPlatform(inner.type.rawClass) && checked.add(inner)) {
                     found += unwrittenInPlace(inner, path)
                 }
-                unwrappedAt(model, inner, path)
+                unwrappedAt(model, inner, path, next, unwrapped = true)
             }
         }
 
-        private fun bodyOnlyAt(model: WrittenModel, owner: Node.Object, path: String) {
+        private fun bodyOnlyAt(
+            model: WrittenModel,
+            owner: Node.Object,
+            path: String,
+            transformer: NameTransformer = NameTransformer.NOP,
+        ) {
             val body = writer.written(owner).orEmpty()
             owner.properties.filter { !it.written && it.name in body }
-                .forEach { walk(model, it.node, at(path, it.name)) }
+                .forEach { walk(model, it.node, at(path, transformer.transform(it.name))) }
         }
 
         /**
          * What an unwrapped object [inner], written in its owner's place at [path], reads and [writer] leaves out.
-         * Prefixed unwrapped writers carry prefixed names (`p_a`), while [Writer.COMMAND_BODY] reports unprefixed
-         * class property names (`a`), so a written property (`it.written`) or one whose unprefixed internal name is
-         * in the command body is carried.
+         * Prefixed unwrapped writers carry prefixed names (`p_a`), while unwritten properties and [Writer.COMMAND_BODY]
+         * carry unprefixed wire names (`a`), so a written property (`it.written`) or one whose wire name is in the
+         * command body is carried.
          */
         private fun unwrittenInPlace(inner: Node.Object, path: String): List<String> {
             if (!inner.readsProperties) return emptyList()
@@ -319,7 +340,7 @@ internal object UnwrittenReads {
             val properties = inner.properties
                 .filter {
                     it.read != null && it.name !in writtenNames &&
-                        (writer != Writer.COMMAND_BODY || it.internalName !in body) &&
+                        (writer != Writer.COMMAND_BODY || it.name !in body) &&
                         (it.unwrapped == null || !it.written)
                 }
                 .filter(writer::loses)

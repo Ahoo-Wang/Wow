@@ -19,6 +19,7 @@ import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -27,6 +28,8 @@ import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.spi.json.CommandBodyJson
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
@@ -37,6 +40,7 @@ import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
+import tools.jackson.module.kotlin.KotlinInvalidNullException
 
 /**
  * A payload's class reads only what its writer writes (#7684, #7702): the body a node writes for a command, which Wow
@@ -166,6 +170,82 @@ class UnwrittenReadsTest {
         val length: Int get() = note.length
     }
 
+    /** Unwritten read inside a write-only property of an `@JsonUnwrapped` inner class on commands (#9294). */
+    class DeepSecret(private val secret: String) {
+        val ok: String = "ok"
+    }
+
+    data class ReadablePayload(val ok: String = "ok")
+
+    class CmdLeaf {
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var deep: DeepSecret = DeepSecret("s")
+    }
+
+    class CmdUnwrapsLeaf(val note: String) {
+        @field:JsonUnwrapped
+        var leaf: CmdLeaf = CmdLeaf()
+    }
+
+    class CmdMidWithShown {
+        var shown: String = "x"
+
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var deep: DeepSecret = DeepSecret("s")
+    }
+
+    class CmdUnwrapsMid(val note: String) {
+        @field:JsonUnwrapped
+        var mid: CmdMidWithShown = CmdMidWithShown()
+    }
+
+    class CmdUnwrapsPrefixed(val note: String) {
+        @field:JsonUnwrapped(prefix = "p_", suffix = "_s")
+        var leaf: CmdLeaf = CmdLeaf()
+    }
+
+    class CmdNestedUnwrapMiddle {
+        @field:JsonUnwrapped
+        var leaf: CmdLeaf = CmdLeaf()
+    }
+
+    class CmdNestedUnwrapOuter(val note: String) {
+        @field:JsonUnwrapped
+        var middle: CmdNestedUnwrapMiddle = CmdNestedUnwrapMiddle()
+    }
+
+    class CmdValidWriteOnlyLeaf {
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var secret: ReadablePayload = ReadablePayload("ok")
+    }
+
+    class CmdUnwrapsValidWriteOnly(val note: String) {
+        @field:JsonUnwrapped(prefix = "p_", suffix = "_s")
+        var leaf: CmdValidWriteOnlyLeaf = CmdValidWriteOnlyLeaf()
+    }
+
+    class CmdRenamedWriteOnlyLeaf {
+        @JsonProperty(value = "wire_sec", access = JsonProperty.Access.WRITE_ONLY)
+        var secret: ReadablePayload = ReadablePayload("ok")
+    }
+
+    class CmdUnwrapsRenamedWriteOnly(val note: String) {
+        @field:JsonUnwrapped(prefix = "p_", suffix = "_s")
+        var leaf: CmdRenamedWriteOnlyLeaf = CmdRenamedWriteOnlyLeaf()
+    }
+
+    class CmdNestedUnwrapPrefixedMiddle {
+        @field:JsonUnwrapped(prefix = "i_", suffix = "_2")
+        var leaf: CmdLeaf = CmdLeaf()
+    }
+
+    class CmdNestedUnwrapPrefixedOuter(val note: String) {
+        @field:JsonUnwrapped
+        var middle: CmdNestedUnwrapPrefixedMiddle = CmdNestedUnwrapPrefixedMiddle()
+    }
+
+    class CmdHoldsUnwrapsLeaf(val wrapped: CmdUnwrapsLeaf)
+
     companion object {
         private const val COMMANDS = "Commands whose classes read a value the body a node writes leaves out"
         private const val EVENTS = "Events whose classes read a value Wow's JSON leaves out"
@@ -290,5 +370,57 @@ class UnwrittenReadsTest {
         refusal(fragment(command = Delegated::class.java, event = Delegated::class.java)).assert()
             .contains("Payloads whose JSON Wow's state/command mappers write cannot be read back")
             .doesNotContain("#7959")
+    }
+
+    @Test
+    fun `commands unwrapping write-only properties holding unwritten reads are refused at any depth and with prefix or suffix`() {
+        val leafJson = CommandBodyJson.text(CmdUnwrapsLeaf("n"))
+        leafJson.assert().isEqualTo("""{"note":"n","deep":{"ok":"ok"}}""")
+        assertThrows<KotlinInvalidNullException> {
+            WowJson.mapper.readValue(leafJson, CmdUnwrapsLeaf::class.java)
+        }
+        val midJson = CommandBodyJson.text(CmdUnwrapsMid("n"))
+        assertThrows<KotlinInvalidNullException> {
+            WowJson.mapper.readValue(midJson, CmdUnwrapsMid::class.java)
+        }
+        val prefixedJson = CommandBodyJson.text(CmdUnwrapsPrefixed("n"))
+        prefixedJson.assert().isEqualTo("""{"note":"n","p_deep_s":{"ok":"ok"}}""")
+        assertThrows<KotlinInvalidNullException> {
+            WowJson.mapper.readValue(prefixedJson, CmdUnwrapsPrefixed::class.java)
+        }
+
+        val secretSite = "a constructor parameter of ${DeepSecret::class.java.name}"
+        refusal(fragment(command = CmdUnwrapsLeaf::class.java)).assert()
+            .contains(COMMANDS, "deep.secret, $secretSite")
+        refusal(fragment(command = CmdUnwrapsMid::class.java)).assert()
+            .contains(COMMANDS, "deep.secret, $secretSite")
+        refusal(fragment(command = CmdUnwrapsPrefixed::class.java)).assert()
+            .contains(COMMANDS, "p_deep_s.secret, $secretSite")
+        refusal(fragment(command = CmdNestedUnwrapOuter::class.java)).assert()
+            .contains(COMMANDS, "deep.secret, $secretSite")
+        refusal(fragment(command = CmdNestedUnwrapPrefixedOuter::class.java)).assert()
+            .contains(COMMANDS, "i_deep_2.secret, $secretSite")
+        refusal(fragment(command = CmdHoldsUnwrapsLeaf::class.java)).assert()
+            .contains(COMMANDS, "wrapped.deep.secret, $secretSite")
+
+        // A write-only property inside a prefixed/suffixed @JsonUnwrapped pointing to a fully readable value passes.
+        val validJson = CommandBodyJson.text(CmdUnwrapsValidWriteOnly("n"))
+        validJson.assert().isEqualTo("""{"note":"n","p_secret_s":{"ok":"ok"}}""")
+        val validBack = WowJson.mapper.readValue(validJson, CmdUnwrapsValidWriteOnly::class.java)
+        validBack.leaf.secret.ok.assert().isEqualTo("ok")
+        complete(fragment(command = CmdUnwrapsValidWriteOnly::class.java)).defs.assert()
+            .containsKey("shop.stock.Reserve")
+
+        // A renamed write-only property inside a prefixed/suffixed @JsonUnwrapped is carried by its wire name.
+        val renamedJson = CommandBodyJson.text(CmdUnwrapsRenamedWriteOnly("n"))
+        renamedJson.assert().isEqualTo("""{"note":"n","p_wire_sec_s":{"ok":"ok"}}""")
+        val renamedBack = WowJson.mapper.readValue(renamedJson, CmdUnwrapsRenamedWriteOnly::class.java)
+        renamedBack.leaf.secret.ok.assert().isEqualTo("ok")
+        UnwrittenReads.problems(
+            "c",
+            CmdUnwrapsRenamedWriteOnly::class.java,
+            UnwrittenReads.Writer.COMMAND_BODY,
+            WrittenModels(),
+        ).assert().isEmpty()
     }
 }
