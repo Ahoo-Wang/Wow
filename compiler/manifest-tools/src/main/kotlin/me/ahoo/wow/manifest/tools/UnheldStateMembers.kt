@@ -44,7 +44,10 @@ import me.ahoo.wow.manifest.tools.WrittenNode as Node
  * (it refuses it, knows it set again, or takes it as a back reference, which the reader sets from its holder).
  *
  * Not refused, since the build cannot tell an evolve changes it: a `val` (a lazy one included) holding a mutable value,
- * whose content a sourcing function may change and a snapshot leaves out when Wow's JSON does not write it. Not
+ * whose content a sourcing function may change and a snapshot leaves out when Wow's JSON does not write it. Nor, since
+ * the build cannot tell which member they set: the members of a class, and of its superclasses, with a property Wow's
+ * JSON writes and reads back through a setter or a creator's parameter of no field of its own, or whose any-setter
+ * reads back its any-getter's entries; an ignored member among them is a known miss. Not
  * walked: a class its reader reads whole (a delegating creator, a deserializer of its own), whose members the reader
  * does not set one by one.
  */
