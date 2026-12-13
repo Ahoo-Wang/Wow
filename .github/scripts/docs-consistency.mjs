@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { trackedFiles } from './docs-layout.mjs';
 import { blocks, isSampled } from './docs-samples.mjs';
 
-// Two checks of the documentation that read only tracked files:
+// Three checks of the documentation that read only tracked files:
 //
 // - The English and Chinese sites are one structure: the same pages, and in
 //   each page the same headings by level and the same code blocks by
@@ -19,6 +19,9 @@ import { blocks, isSampled } from './docs-samples.mjs';
 //   or a group above keys), compared as Spring binds them (relaxed: case,
 //   `-` and `_` do not count). Read: the site's pages, the root READMEs and
 //   the Skills.
+// - Every TypeScript package symbol index page (`symbols*.md` under
+//   `documentation/docs/en/reference/typescript/<package>/`) is linked in both
+//   the English and Chinese VitePress sidebars.
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const SITE = 'documentation/docs/';
@@ -155,6 +158,133 @@ export function configProblems(page, text, known) {
   return problems;
 }
 
+const SIDEBARS = [
+  {
+    locale: 'en',
+    file: 'documentation/docs/.vitepress/configs/sidebar.en.ts',
+  },
+  {
+    locale: 'zh',
+    file: 'documentation/docs/.vitepress/configs/sidebar.zh.ts',
+  },
+];
+
+const SYMBOL_PAGE =
+  /^documentation\/docs\/en\/reference\/typescript\/([^/]+)\/(symbols(?:-[^/]+)?)\.md$/;
+
+/**
+ * Resolved link paths (without `.html`) declared in a VitePress sidebar file,
+ * combining each item's `link` with its own or nearest enclosing `base`.
+ */
+export function sidebarLinks(source) {
+  const links = new Set();
+  const stack = [];
+  const readString = start => {
+    const quote = source[start];
+    let out = '';
+    let i = start + 1;
+    while (i < source.length) {
+      const ch = source[i];
+      if (ch === '\\') {
+        out += source[i + 1] ?? '';
+        i += 2;
+        continue;
+      }
+      if (ch === quote) return { value: out, end: i + 1 };
+      out += ch;
+      i++;
+    }
+    return { value: out, end: source.length };
+  };
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '/' && source[i + 1] === '/') {
+      const nl = source.indexOf('\n', i + 2);
+      i = nl < 0 ? source.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
+      i = end < 0 ? source.length : end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      i = readString(i).end;
+      continue;
+    }
+    if (ch === '{') {
+      stack.push({ base: null, link: null });
+      i++;
+      continue;
+    }
+    if (ch === '}') {
+      const frame = stack.pop();
+      if (frame?.link != null) {
+        let base = frame.base;
+        if (base == null) {
+          for (let j = stack.length - 1; j >= 0; j--) {
+            if (stack[j].base != null) {
+              base = stack[j].base;
+              break;
+            }
+          }
+        }
+        const raw = frame.link.startsWith('/')
+          ? frame.link
+          : `${base ?? ''}${frame.link}`;
+        links.add(raw.replace(/\/+/g, '/').replace(/\.html$/, ''));
+      }
+      i++;
+      continue;
+    }
+    if (stack.length > 0 && (ch === 'b' || ch === 'l')) {
+      const rest = source.slice(i);
+      const match = /^(base|link)\s*:\s*(['"])/.exec(rest);
+      const prev = i === 0 ? '' : source[i - 1];
+      if (match && !/[\w$]/.test(prev)) {
+        const str = readString(i + match[0].length - 1);
+        stack.at(-1)[match[1]] = str.value;
+        i = str.end;
+        continue;
+      }
+    }
+    i++;
+  }
+  return links;
+}
+
+/**
+ * TypeScript package symbol index pages (`symbols*.md`) that are missing from
+ * either the English or Chinese VitePress sidebar.
+ */
+export function sidebarSymbolProblems(files, sidebars) {
+  const symbolPages = files
+    .map(file => {
+      const match = SYMBOL_PAGE.exec(file);
+      return match ? { file, pkg: match[1], stem: match[2] } : null;
+    })
+    .filter(Boolean);
+  const problems = [];
+  for (const { locale, file: sidebarFile, text } of sidebars) {
+    const links = sidebarLinks(text);
+    for (const { file, pkg, stem } of symbolPages) {
+      const enTarget = `/reference/typescript/${pkg}/${stem}`;
+      const zhTarget = `/zh${enTarget}`;
+      const present =
+        locale === 'zh'
+          ? links.has(enTarget) || links.has(zhTarget)
+          : links.has(enTarget);
+      if (!present) {
+        problems.push(
+          `${sidebarFile}: missing symbol index link ${enTarget} for ${file}`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
@@ -172,11 +302,15 @@ if (
   const site = files.filter(
     path => path.startsWith(SITE) && path.endsWith('.md'),
   );
+  const sidebars = SIDEBARS.filter(({ file }) => files.includes(file)).map(
+    entry => ({ ...entry, text: read(entry.file) }),
+  );
   const problems = [
     ...localeProblems(site.map(path => [path, read(path)])),
     ...files
       .filter(isSampled)
       .flatMap(path => configProblems(path, read(path), known)),
+    ...sidebarSymbolProblems(files, sidebars),
   ];
   for (const problem of problems) console.error(problem);
   if (problems.length > 0) process.exit(1);
