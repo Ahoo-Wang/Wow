@@ -522,7 +522,7 @@ describe('all-visible omission, search across all 3 regions, and rowKey-first in
     expect(listed()).toEqual(['id', 'title', 'state', 'createdAt']);
   });
 
-  it('keeps a broken column with pinned: true in scrolling without dropping or duplicating it on reorder', () => {
+  it('keeps a broken column with pinned: true in scrolling for repair while preserving its pinned config slot on reorder (#9219)', () => {
     const fields = INTERLEAVED_FIELDS.slice(0, 6);
     const columns = ['id', 'title', 'owner', 'gone', 'state', 'createdAt'];
     const rows = columnSettingRows({
@@ -542,12 +542,12 @@ describe('all-visible omission, search across all 3 regions, and rowKey-first in
       field: 'gone',
       broken: true,
       placed: true,
-      pinned: false,
+      pinned: true,
       region: 'scrolling',
       movable: false,
     });
 
-    // Reordering pinned columns keeps `gone` once in its scrolling slot.
+    // Reordering pinned columns keeps `gone` once at its pinned slot.
     expect(reorderColumns(rows, 'owner', 0)).toEqual([
       'id',
       'owner',
@@ -556,8 +556,8 @@ describe('all-visible omission, search across all 3 regions, and rowKey-first in
       'state',
       'createdAt',
     ]);
-    // Reordering scrolling columns permutes visible movable rows around `gone`
-    // without dropping or duplicating it.
+    // Reordering scrolling columns permutes visible movable rows without
+    // displacing, dropping or duplicating `gone`.
     expect(reorderColumns(rows, 'createdAt', 0)).toEqual([
       'id',
       'title',
@@ -565,6 +565,145 @@ describe('all-visible omission, search across all 3 regions, and rowKey-first in
       'gone',
       'createdAt',
       'state',
+    ]);
+  });
+
+  it('keeps a broken pinned column at its exact interior config slot when pinned columns reorder and restores it in place (#9219)', () => {
+    const fieldsWithGone: FieldDefinition[] = [
+      ...INTERLEAVED_FIELDS.slice(0, 5),
+      { name: 'gone', label: 'Gone', kind: 'string' },
+    ];
+    const panelFields = fieldsWithGone.filter(field => field.name !== 'gone');
+    const pinnedOf = (field: string) =>
+      field === 'gone' || field === 'title' || field === 'owner';
+
+    // `gone` sits right after `id`, before both movable pinned columns.
+    const leadingColumns = [
+      'id',
+      'gone',
+      'title',
+      'owner',
+      'state',
+      'createdAt',
+    ];
+    const leadingRows = columnSettingRows({
+      fields: panelFields,
+      columns: leadingColumns,
+      rowKey: 'id',
+      summaryFields: ['orphanSummary'],
+      pinnedOf: field => pinnedOf(field) || field === 'orphanSummary',
+      hiddenOf: () => false,
+      summaryOf: () => null,
+    });
+
+    expect(leadingRows.find(r => r.field === 'gone')).toMatchObject({
+      broken: true,
+      placed: true,
+      pinned: true,
+      region: 'scrolling',
+      movable: false,
+    });
+    // A summary-only broken row is not placed and holds no pin.
+    expect(leadingRows.find(r => r.field === 'orphanSummary')).toMatchObject({
+      broken: true,
+      summaryOnly: true,
+      placed: false,
+      pinned: false,
+      region: 'scrolling',
+      movable: false,
+    });
+
+    const reordered = reorderColumns(leadingRows, 'owner', 0);
+    expect(reordered).toEqual([
+      'id',
+      'gone',
+      'owner',
+      'title',
+      'state',
+      'createdAt',
+    ]);
+    expect(reorderColumns(leadingRows, 'createdAt', 0)).toEqual([
+      'id',
+      'gone',
+      'title',
+      'owner',
+      'createdAt',
+      'state',
+    ]);
+
+    // `gone` sitting between two movable pinned columns also stays in place.
+    const middleRows = columnSettingRows({
+      fields: panelFields,
+      columns: ['id', 'title', 'gone', 'owner', 'state', 'createdAt'],
+      rowKey: 'id',
+      summaryFields: [],
+      pinnedOf,
+      hiddenOf: () => false,
+      summaryOf: () => null,
+    });
+    expect(reorderColumns(middleRows, 'owner', 0)).toEqual([
+      'id',
+      'owner',
+      'gone',
+      'title',
+      'state',
+      'createdAt',
+    ]);
+
+    // When a later definition offers `gone` again, `projectRecord` draws it at
+    // its remembered slot (index 1, after `id`), while preserving the user's
+    // swap of `owner` before `title`.
+    const restoredDefinition: DataViewDefinition = {
+      id: 'tickets',
+      title: 'Tickets',
+      kind: 'data',
+      source: 'tickets',
+      fields: fieldsWithGone,
+      fieldGroups: INTERLEAVED_GROUPS,
+      record: { rowKey: 'id', layouts: ['table'], paging: 'paged' },
+    };
+    const configOf = (list: readonly string[]): RecordViewConfig => ({
+      kind: 'record',
+      filter: { op: 'and', children: [] },
+      filterMode: 'simple',
+      refresh: { interval: null },
+      sort: [],
+      pageSize: 20,
+      layout: 'table',
+      summaries: [],
+      table: {
+        columns: list.map(field =>
+          pinnedOf(field) ? { field, pinned: true } : { field },
+        ),
+      },
+      card: { title: 'id', fields: [] },
+    });
+    const before = projectRecord(restoredDefinition, configOf(leadingColumns), {
+      list: [],
+      total: 0,
+      exact: true,
+    }).columns.map(column => column.field);
+    const after = projectRecord(restoredDefinition, configOf(reordered!), {
+      list: [],
+      total: 0,
+      exact: true,
+    }).columns.map(column => column.field);
+
+    expect(before).toEqual([
+      'id',
+      'gone',
+      'title',
+      'owner',
+      'state',
+      'createdAt',
+    ]);
+    expect(after).toEqual([
+      'id',
+      'gone',
+      'owner',
+      'title',
+      'state',
+      'createdAt',
     ]);
   });
 
