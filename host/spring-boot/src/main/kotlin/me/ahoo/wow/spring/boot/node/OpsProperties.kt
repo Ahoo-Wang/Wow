@@ -93,9 +93,12 @@ class TopologyProperties {
                 (configuredUrl.scheme == "http" || configuredUrl.scheme == "https") &&
                     !configuredUrl.host.isNullOrBlank(),
                 "wow.ops.topology.url",
-                configuredUrl,
+                null,
                 "Set an http or https URL with a host, such as http://ops-service:9098.",
-            ) { "wow.ops.topology.url must be an http or https URL with a host, got \"$configuredUrl\"." }
+            ) {
+                "wow.ops.topology.url must be an http or https URL with a host; " +
+                    "it is not shown, as a URL may hold a credential."
+            }
         }
         configCheck(
             timeout > Duration.ZERO,

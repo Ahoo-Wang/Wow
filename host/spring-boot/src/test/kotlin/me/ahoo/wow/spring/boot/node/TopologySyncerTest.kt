@@ -566,6 +566,28 @@ class TopologySyncerTest {
             }.validate(selfHosted = false, discoverable = false)
         }.key.assert().isEqualTo("wow.ops.topology.max-backoff")
     }
+
+    @Test
+    fun `refusal of an invalid wow ops topology url does not expose the configured url or its credentials`() {
+        listOf(
+            "user:secret@ops-service:9098",
+            "HTTPS://user:secret@ops-service:9098",
+            "ftp://ops-service:9098?token=secret",
+        ).forEach { badUrl ->
+            val properties = WowProperties.of(
+                MockEnvironment().apply { setProperty("wow.ops.topology.url", badUrl) },
+            ).ops.topology
+            val refusal = assertThrows<WowConfigurationException> {
+                properties.validate(selfHosted = false, discoverable = false)
+            }
+            refusal.key.assert().isEqualTo("wow.ops.topology.url")
+            refusal.value.assert().isNull()
+            refusal.reason.assert().contains("it is not shown, as a URL may hold a credential.")
+            val shown = refusal.reason + refusal.value.toString() + refusal.fix
+            shown.assert().describedAs("The refusal of wow.ops.topology.url ($badUrl)")
+                .doesNotContain("secret", "user:", "token=")
+        }
+    }
 }
 
 @OptIn(InternalWowApi::class)

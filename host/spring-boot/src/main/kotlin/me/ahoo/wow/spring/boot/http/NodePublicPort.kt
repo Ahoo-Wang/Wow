@@ -59,6 +59,7 @@ import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.reactor.netty.NettyServerCustomizer
 import org.springframework.boot.web.server.autoconfigure.ServerProperties
@@ -290,17 +291,20 @@ internal class NodePublicPort {
      * The context 404 fallback routes ([wowFallbackRoutes]), registered as a [HandlerMapping] ordered after Spring
      * WebFlux's `RequestMappingHandlerMapping` (`0`) and before static resource handling: custom `@RestController` and
      * functional routes under a context path match first, while genuinely unmatched context paths still receive Wow's
-     * 404 `application/problem+json` response and `PublicRequests` header checks.
+     * 404 `application/problem+json` response and `PublicRequests` header checks. Active only in a reactive web
+     * application, and falls back to [ServerCodecConfigurer.create] when no [ServerCodecConfigurer] bean is present
+     * (for example in a sliced context without `WebFluxAutoConfiguration`, #9221).
      */
     @Bean
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
     @InternalWowApi
     fun wowFallbackHandlerMapping(
         manifest: Manifest,
         options: WowHttpOptions,
-        codecConfigurer: ServerCodecConfigurer,
+        codecConfigurer: ObjectProvider<ServerCodecConfigurer>,
     ): HandlerMapping {
         val delegate = RouterFunctionMapping(wowFallbackRoutes(manifest, options)).apply {
-            setMessageReaders(codecConfigurer.readers)
+            setMessageReaders(codecConfigurer.getIfAvailable { ServerCodecConfigurer.create() }.readers)
         }
         return object : HandlerMapping, Ordered {
             override fun getOrder(): Int = FALLBACK_HANDLER_ORDER
