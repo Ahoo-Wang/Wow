@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.manifest.tools;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 
@@ -35,5 +37,22 @@ public final class JavaPartialIncludeState {
     public static class SkipNullWithDefault {
         @JsonSetter(nulls = Nulls.SKIP)
         public String banner = "WELCOME";
+    }
+
+    /** Java class whose JSON creator requires a parameter, so probing falls back to its private no-arg constructor. */
+    public static class PrivateNoArgWithCreator {
+        public final String id;
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String banner = "WELCOME";
+
+        private PrivateNoArgWithCreator() {
+            this.id = "fallback";
+        }
+
+        @JsonCreator
+        public PrivateNoArgWithCreator(@JsonProperty(value = "id", required = true) String id) {
+            this.id = id;
+        }
     }
 }
