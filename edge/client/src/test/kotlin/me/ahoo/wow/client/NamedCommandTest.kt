@@ -250,6 +250,7 @@ class NamedCommandTest {
             WowClientOptions(manifestPeers = setOf("mail")),
             contracts = contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java),
         )
+        client.manifestPeers.assert().containsExactly("mail")
         client.manifestOf("mail", alice).assert().isEqualTo(MANIFEST)
         client.manifestOf("mail", alice).assert().isEqualTo(MANIFEST)
         peer.taken.single().path.assert().isEqualTo("/wow/manifest")
@@ -265,10 +266,12 @@ class NamedCommandTest {
             EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
             WowClientOptions(manifestPeers = setOf("mail")),
         )
+        user.manifestPeers.assert().containsExactly("mail")
         withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer alice"))) { user.manifestOf("mail", alice) }
             .assert().isEqualTo(MANIFEST)
         peer.taken.last().headers.containsKey(WowHeaders.CALL).assert().isFalse()
         val plain = WowClient.service("console", EndpointResolver.NONE)
+        plain.manifestPeers.assert().isEmpty()
         assertThrownBy<Misuse.Argument> { runBlocking { plain.manifestOf("mail", alice) } }
             .hasMessageContaining("not described by its Manifest")
     }

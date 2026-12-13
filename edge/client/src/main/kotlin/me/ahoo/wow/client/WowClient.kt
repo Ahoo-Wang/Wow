@@ -56,6 +56,12 @@ class WowClient private constructor(
     val commands: CommandClient get() = http
 
     /**
+     * The peer contexts described by their Manifest alone ([WowClientOptions.manifestPeers]), whose Manifests
+     * [manifestOf] reads.
+     */
+    val manifestPeers: Set<String> get() = http.manifestPeers
+
+    /**
      * The Manifest of [context], a peer described by its Manifest alone ([WowClientOptions.manifestPeers]), read from
      * its `GET /wow/manifest` as [caller] and kept a minute, as the [NamedCommand]s to it are checked against: what a
      * console or a gateway offers of its commands.

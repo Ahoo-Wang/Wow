@@ -21,9 +21,8 @@ import java.io.File
 
 /**
  * The applications of the Wow modules build on their public API alone (review R2.5-7): no build or file opts in to
- * `InternalWowApi`, and a platform server's declaration does only to read a host setting no public type gives
- * (design rule K1), each on [HOST_SETTING_READERS] with its reason; the benchmark server's one instrument of the
- * node's queues and its tuning seam are on [BENCHMARK_INSTRUMENTS].
+ * `InternalWowApi`; only the benchmark server's instrument of the node's queues and its tuning seam are on
+ * [BENCHMARK_INSTRUMENTS].
  */
 class InternalOptInTest {
     private val repositoryRoot: File =
@@ -114,18 +113,6 @@ class InternalOptInTest {
 
     private companion object {
         const val REPOSITORY_ROOT = "wow-test.repository.root"
-        private const val CATALOG = "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
-            "AnalyticsCatalogConfiguration.kt"
-
-        /**
-         * The platform servers' declarations that read a host setting no public type gives (design rule K1, one
-         * reader), each with its reason; every other opt-in of an application stays forbidden (review R2.5-7).
-         */
-        val HOST_SETTING_READERS: Map<String, String> = mapOf(
-            "$CATALOG#datasetReferenceActions" to "wow.peers.<context>.contract: no public type gives the described peers",
-            "$CATALOG#manifestPeers" to "wow.peers.<context>.contract: no public type gives the described peers",
-        )
-
         private const val BENCH_PIPELINE =
             "test/benchmarks/server/src/main/kotlin/me/ahoo/wow/benchmark/transfer/BenchPipeline.kt"
         private const val BENCH_TUNING =
@@ -143,6 +130,6 @@ class InternalOptInTest {
                 "a never-published benchmark seam: one build run with the append queue's and snapshot writes' counts",
         )
 
-        val ALLOWED: Map<String, String> = HOST_SETTING_READERS + BENCHMARK_INSTRUMENTS
+        val ALLOWED: Map<String, String> = BENCHMARK_INSTRUMENTS
     }
 }
