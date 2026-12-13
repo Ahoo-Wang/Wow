@@ -205,6 +205,7 @@ function broken(
   input: ColumnSettingInput,
   summaryOnly = false,
 ): ColumnSettingRow {
+  const placed = !summaryOnly;
   return {
     field,
     label: field,
@@ -217,8 +218,12 @@ function broken(
     // the setting it stands for is in force, and it is in no column order:
     // `placed` is what keeps it out of the one the panel writes back.
     visible: summaryOnly || !input.hiddenOf(field),
-    placed: !summaryOnly,
-    pinned: false,
+    placed,
+    // Carry the remembered pin so `placedOf` keeps a broken column in its
+    // saved config slot when pinned columns reorder, while `region` keeps it
+    // listed in `scrolling` for repair (#9219). A summary-only row is not a
+    // column and holds no pin.
+    pinned: placed && columnPinned(input.pinnedOf(field)),
     functions: [],
     summary: input.summaryOf(field),
     movable: false,

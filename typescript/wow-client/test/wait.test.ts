@@ -139,11 +139,41 @@ describe('wait plans', () => {
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
-  it('spells timeouts in seconds when whole, else milliseconds', () => {
+  it('spells timeouts in seconds when whole, else milliseconds, and falls back to ISO-8601 past nine digits (#9230)', () => {
+    expect(formatWaitTimeout(1)).toBe('1ms');
     expect(formatWaitTimeout(10_000)).toBe('10s');
     expect(formatWaitTimeout(1500)).toBe('1500ms');
-    expect(() => formatWaitTimeout(0)).toThrow(TypeError);
-    expect(() => formatWaitTimeout(1.5)).toThrow(TypeError);
+    // Boundary of the host's 9-digit short timeout grammar (`^(\d{1,9})(ms|s|m)$`).
+    expect(formatWaitTimeout(999_999_999)).toBe('999999999ms');
+    expect(formatWaitTimeout(1_000_000_000)).toBe('1000000s');
+    expect(formatWaitTimeout(999_999_999_000)).toBe('999999999s');
+    // Past nine digits: ISO-8601 duration accepted by `WaitHeader.parseTimeout`.
+    expect(formatWaitTimeout(1_000_000_001)).toBe('PT1000000.001S');
+    expect(formatWaitTimeout(1_000_000_010)).toBe('PT1000000.01S');
+    expect(formatWaitTimeout(1_000_000_500)).toBe('PT1000000.5S');
+    expect(formatWaitTimeout(2_592_000_500)).toBe('PT2592000.5S');
+    expect(formatWaitTimeout(1_000_000_000_000)).toBe('PT1000000000S');
+    expect(formatWaitTimeout(Number.MAX_SAFE_INTEGER)).toBe(
+      'PT9007199254740.991S',
+    );
+    expect(
+      formatWaitTimeout(
+        WaitPlan.of(Hop.committed()).within(1_000_000_500).timeout,
+      ),
+    ).toBe('PT1000000.5S');
+    for (const invalid of [
+      0,
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.MAX_SAFE_INTEGER + 1,
+      1e21,
+    ]) {
+      expect(() => formatWaitTimeout(invalid), String(invalid)).toThrow(
+        TypeError,
+      );
+    }
   });
 });
 

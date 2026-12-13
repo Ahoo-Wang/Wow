@@ -325,19 +325,35 @@ function argumentOf(value: string, open: number): string {
   return trimSpace(value.slice(open + 1, close));
 }
 
+/** The largest integer accepted by the host's short `Wow-Wait-Timeout` form (`^(\d{1,9})(ms|s|m)$`). */
+const MAX_SHORT_TIMEOUT_VALUE = 999_999_999;
+
 /**
  * A wait timeout as the `Wow-Wait-Timeout` header spells it: milliseconds
- * as `<n>s` when whole seconds, else `<n>ms`.
+ * as `<n>s` when whole seconds, else `<n>ms`. When the short form would
+ * exceed nine digits, writes an ISO-8601 duration (`PT...S`) that the host's
+ * parser accepts (#9230).
  *
  * @param timeout - Milliseconds
  */
 export function formatWaitTimeout(timeout: number): string {
   checkTimeout(timeout);
-  return timeout % 1000 === 0 ? `${timeout / 1000}s` : `${timeout}ms`;
+  if (timeout % 1000 === 0) {
+    const seconds = timeout / 1000;
+    return seconds <= MAX_SHORT_TIMEOUT_VALUE ? `${seconds}s` : `PT${seconds}S`;
+  }
+  if (timeout <= MAX_SHORT_TIMEOUT_VALUE) {
+    return `${timeout}ms`;
+  }
+  const seconds = Math.floor(timeout / 1000);
+  const fraction = String(timeout % 1000)
+    .padStart(3, '0')
+    .replace(/0+$/, '');
+  return `PT${seconds}.${fraction}S`;
 }
 
 function checkTimeout(timeout: number): void {
-  if (!Number.isInteger(timeout) || timeout <= 0) {
+  if (!Number.isSafeInteger(timeout) || timeout <= 0) {
     throw new TypeError(
       `A wait timeout is a positive whole number of milliseconds: ${timeout}.`,
     );

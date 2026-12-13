@@ -99,25 +99,61 @@ describe('problems', () => {
     expect(parseRetryAfter(null)).toBeUndefined();
   });
 
-  it('reads a Retry-After that is neither delay seconds nor an HTTP date as absent, as the Kotlin client does', () => {
-    const now = Date.UTC(2015, 9, 21, 7, 28, 0);
+  it('reads a Retry-After that is neither delay seconds nor an HTTP date as absent, as the Kotlin client does (#9237)', () => {
+    const now = Date.parse('2026-10-20T10:00:00Z');
+    // Shared table with Kotlin `ProblemsTest` (`Problems.retryAfterOf`):
+    // every row must agree between the two clients.
+    const table: readonly (readonly [string, number | undefined])[] = [
+      ['0', 0],
+      ['5', 5000],
+      ['+5', undefined],
+      ['-5', undefined],
+      ['05', 5000],
+      [' 7 ', 7000],
+      ['5.5', undefined],
+      ['1e3', undefined],
+      ['2147483648', 2_147_483_648_000],
+      ['9007199254740', 9_007_199_254_740_000],
+      ['9007199254741', undefined],
+      ['99999999999999999999', undefined],
+      ['9'.repeat(400), undefined],
+      ['Tue, 20 Oct 2026 10:00:05 GMT', 5000],
+      ['TUE, 20 OCT 2026 10:00:05 GMT', 5000],
+      ['tue, 20 oct 2026 10:00:05 gmt', 5000],
+      ['Tue, 20 Oct 2026 10:00:05 +0000', 5000],
+      ['Tue, 20 Oct 2026 10:00:05 +00:00', undefined],
+      ['Tue, 20 Oct 2026 10:00 GMT', 0],
+      ['Tue, 20 Oct 2026 10:00:05 UTC', undefined],
+      ['20 Oct 2026 10:00:05 GMT', 5000],
+      ['20 oct 2026 10:00:05 gmt', 5000],
+      ['Tue, 20 Oct 202610:00:05 GMT', undefined],
+    ];
+    for (const [value, expected] of table) {
+      expect(parseRetryAfter(value, now), value.slice(0, 40)).toBe(expected);
+    }
+
+    const earlierNow = Date.UTC(2015, 9, 21, 7, 28, 0);
     // `Date.parse` reads each of these as some date; RFC 9110 reads none.
     for (const value of ['1.5', '-1', '+2', 'March 7', '1e3'])
-      expect(parseRetryAfter(value, now), value).toBeUndefined();
+      expect(parseRetryAfter(value, earlierNow), value).toBeUndefined();
     // RFC 1123's forms, as `DateTimeFormatter.RFC_1123_DATE_TIME` reads them.
-    expect(parseRetryAfter('21 Oct 2015 07:28:05 GMT', now)).toBe(5000);
-    expect(parseRetryAfter('Wed, 21 Oct 2015 08:28:05 +0100', now)).toBe(5000);
-    // So the catalog's wait applies to a problem whose header says nothing.
-    const busy = new WowProblemError(
-      {
-        type: 'urn:wow:error:wow.query.busy',
-        title: 'Query busy',
-        status: 429,
-        code: 'wow.query.busy',
-      },
-      { retryAfterMs: parseRetryAfter('1.5') },
+    expect(parseRetryAfter('21 Oct 2015 07:28:05 GMT', earlierNow)).toBe(5000);
+    expect(parseRetryAfter('Wed, 21 Oct 2015 08:28:05 +0100', earlierNow)).toBe(
+      5000,
     );
-    expect(busy.retryAfterMs).toBe(1000);
+    // So the catalog's wait applies to a problem whose header says nothing or overflows.
+    for (const header of ['1.5', '99999999999999999999', '9'.repeat(400)]) {
+      const busy = new WowProblemError(
+        {
+          type: 'urn:wow:error:wow.query.busy',
+          title: 'Query busy',
+          status: 429,
+          code: 'wow.query.busy',
+        },
+        { retryAfterMs: parseRetryAfter(header, now) },
+      );
+      expect(busy.retryAfterMs, header.slice(0, 40)).toBe(1000);
+    }
   });
 
   it.each<[string, Problem, RetryAdvice]>([

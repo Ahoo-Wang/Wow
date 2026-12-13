@@ -225,10 +225,12 @@ object Problems {
 
     private fun JsonNode.text(field: String): String? = get(field)?.takeIf { it.isString }?.asString()
 
-    /** A `Retry-After` (RFC 9110): delay seconds, or an HTTP date, as the time left until it; null when neither. */
+    /** A `Retry-After` (RFC 9110): delay seconds (`1*DIGIT`), or an HTTP date, as the time left until it; null when neither. */
     internal fun retryAfterOf(value: String, now: Instant = Instant.now()): Duration? {
         val trimmed = value.trim()
-        trimmed.toLongOrNull()?.let { return if (it >= 0) it.seconds else null }
+        if (trimmed.isNotEmpty() && trimmed.all { it in '0'..'9' }) {
+            return trimmed.toLongOrNull()?.seconds
+        }
         return try {
             val at = ZonedDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()
             (at.toEpochMilli() - now.toEpochMilli()).coerceAtLeast(0).milliseconds
