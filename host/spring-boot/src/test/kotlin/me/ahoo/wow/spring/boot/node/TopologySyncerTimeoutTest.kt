@@ -63,7 +63,7 @@ class TopologySyncerTimeoutTest {
                     resolveTargets = { listOf(stalling.uri, healthyUri) },
                     opsContext = "ops",
                     httpClient = client,
-                    timeout = Duration.ofMillis(300),
+                    timeout = Duration.ofMillis(500),
                     initialBackoff = Duration.ofMillis(50),
                     maxBackoff = Duration.ofMillis(200),
                 )

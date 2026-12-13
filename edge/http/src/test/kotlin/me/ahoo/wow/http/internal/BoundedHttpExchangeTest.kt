@@ -97,14 +97,31 @@ class BoundedHttpExchangeTest {
         runBlocking {
             val hugeBody = "x".repeat(128 * 1024).toByteArray()
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+                createContext("/small") { exchange ->
+                    val small = "hello".toByteArray()
+                    exchange.sendResponseHeaders(200, small.size.toLong())
+                    exchange.responseBody.use { it.write(small) }
+                }
                 createContext("/huge") { exchange ->
                     exchange.sendResponseHeaders(200, hugeBody.size.toLong())
                     runCatching { exchange.responseBody.use { it.write(hugeBody) } }
+                }
+                createContext("/truncated") { exchange ->
+                    exchange.sendResponseHeaders(200, 1024)
+                    exchange.responseBody.close()
                 }
                 start()
             }
             val client = HttpClient.newHttpClient()
             try {
+                val smallReq = HttpRequest.newBuilder(URI.create("http://127.0.0.1:${server.address.port}/small"))
+                    .GET().build()
+                val smallText = BoundedHttpExchange.sendString(client, smallReq, 5.seconds, 64) { "timeout" }
+                smallText.statusCode().assert().isEqualTo(200)
+                smallText.body().assert().isEqualTo("hello")
+                BoundedHttpExchange.sendDiscarding(client, smallReq, 5.seconds, 64) { "timeout" }
+                    .statusCode().assert().isEqualTo(200)
+
                 val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:${server.address.port}/huge"))
                     .GET().build()
                 val text = BoundedHttpExchange.sendString(client, request, 5.seconds, 64) { "timeout" }
@@ -113,6 +130,14 @@ class BoundedHttpExchangeTest {
 
                 val discarded = BoundedHttpExchange.sendDiscarding(client, request, 5.seconds, 64) { "timeout" }
                 discarded.statusCode().assert().isEqualTo(200)
+
+                // A server that drops the connection mid-body surfaces the stream IOException cleanly via onError.
+                val truncatedReq = HttpRequest.newBuilder(
+                    URI.create("http://127.0.0.1:${server.address.port}/truncated"),
+                ).GET().build()
+                assertThrownBy<IOException> {
+                    runBlocking { BoundedHttpExchange.sendString(client, truncatedReq, 5.seconds, 64) { "timeout" } }
+                }
 
                 assertClosesPromptly { client.close() }
             } finally {
@@ -212,6 +237,20 @@ class BoundedHttpExchangeTest {
             String(result.body()).assert().isEqualTo("ok")
             secondSub.requests.get().assert().isEqualTo(2)
             secondSub.cancels.get().assert().isEqualTo(0)
+
+            // Empty buffers are skipped cleanly by sendString and sendDiscarding as well.
+            val emptyChunkClient = StubHttpClient { req, handler ->
+                val sub = handler.apply(OK_RESPONSE_INFO)
+                val recording = RecordingSubscription()
+                sub.onSubscribe(recording)
+                sub.onNext(listOf(ByteBuffer.allocate(0), ByteBuffer.wrap("hi".toByteArray())))
+                sub.onComplete()
+                CompletableFuture.completedFuture(stubResponse(req, 200, sub.body.toCompletableFuture().join()))
+            }
+            BoundedHttpExchange.sendString(emptyChunkClient, request, 5.seconds, 16) { "timeout" }
+                .body().assert().isEqualTo("hi")
+            BoundedHttpExchange.sendDiscarding(emptyChunkClient, request, 5.seconds, 16) { "timeout" }
+                .statusCode().assert().isEqualTo(200)
 
             // Late handler invocation after timeout cancels immediately on onSubscribe.
             val captured = AtomicReference<HttpResponse.BodyHandler<*>>()

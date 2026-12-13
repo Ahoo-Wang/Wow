@@ -75,6 +75,15 @@ class TopologySyncerLogRedactionTest {
         // An '@' in the path is preserved when authority has no userinfo.
         TopologySyncer.stripUserInfo(URI.create("http://127.0.0.1:9098/@ops/v1"))
             .assert().isEqualTo(URI.create("http://127.0.0.1:9098/@ops/v1"))
+        // Authority-less (opaque) and scheme-less URIs are handled safely without leaking query/fragment/userinfo.
+        TopologySyncer.stripUserInfo(URI.create("urn:ops:service"))
+            .assert().isEqualTo(URI.create("urn:ops:service"))
+        TopologySyncer.shownEndpoint(URI.create("urn:ops:service?token=q-secret#frag"))
+            .assert().isEqualTo("urn:ops:service")
+        TopologySyncer.stripUserInfo(URI.create("//ops-user:top-secret@ops-service:9098/prefix"))
+            .assert().isEqualTo(URI.create("//ops-service:9098/prefix"))
+        TopologySyncer.shownEndpoint(URI.create("//ops-user:top-secret@ops-service:9098/prefix?k=v#f"))
+            .assert().isEqualTo("//ops-service:9098/prefix")
     }
 
     @Test

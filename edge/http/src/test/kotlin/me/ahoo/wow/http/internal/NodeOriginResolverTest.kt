@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.WaitSignal
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterMembers
 import me.ahoo.wow.runtime.cluster.ForwardReply
@@ -36,6 +37,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.net.http.HttpRequest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -355,12 +357,22 @@ class NodeOriginResolverTest {
                     StallingSeed().use { stalling ->
                         val oversizedUri = URI.create("http://127.0.0.1:${oversizedServer.address.port}")
                         val healthyUri = URI.create("http://${healthy.address}")
+                        // Warm up the Reactor Netty + WebFlux server once so cold classloading cannot trip lookupTimeout.
+                        BoundedHttpExchange.sendBytes(
+                            client = client,
+                            request = HttpRequest.newBuilder(
+                                InternalHttp.uri(healthy.address, InternalHttp.MEMBERS_PATH),
+                            ).header(WowHeaders.SERVICE, "caller-service").GET().build(),
+                            timeout = 10.seconds,
+                            maxBytes = NodeOriginResolver.MAX_MEMBERS_RESPONSE_BYTES,
+                        ) { "warmup timed out" }.statusCode().assert().isEqualTo(200)
+
                         val resolver = NodeOriginResolver(
                             service = "caller-service",
                             localMember = { _, _ -> null },
                             serviceSeeds = { listOf(stalling.uri, oversizedUri, healthyUri) },
                             client = client,
-                            lookupTimeout = 1.seconds,
+                            lookupTimeout = 500.milliseconds,
                         )
                         val resolved = withTimeoutOrNull(10.seconds) {
                             resolver.resolve(Origin("peer-service", "peer-1"))

@@ -199,11 +199,7 @@ object BoundedHttpExchange {
                 buffer.get(chunk)
                 out.write(chunk)
             }
-            if (cancelled.get()) {
-                subscription?.cancel()
-            } else {
-                subscription?.request(1)
-            }
+            subscription?.request(1)
         }
 
         override fun completeValue(): ByteArray = out.toByteArray()
@@ -227,8 +223,6 @@ object BoundedHttpExchange {
                 if (cancelled.compareAndSet(false, true)) {
                     result.complete(out.toString(Charsets.UTF_8))
                 }
-                subscription?.cancel()
-            } else if (cancelled.get()) {
                 subscription?.cancel()
             } else {
                 subscription?.request(1)
@@ -254,8 +248,6 @@ object BoundedHttpExchange {
                 if (cancelled.compareAndSet(false, true)) {
                     result.complete(Unit)
                 }
-                subscription?.cancel()
-            } else if (cancelled.get()) {
                 subscription?.cancel()
             } else {
                 subscription?.request(1)
