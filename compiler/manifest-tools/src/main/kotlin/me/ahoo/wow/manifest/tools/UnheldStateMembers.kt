@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.BeanDescription
@@ -22,6 +23,7 @@ import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.lang.reflect.Member
 import java.lang.reflect.Modifier
 import kotlin.reflect.KMutableProperty
+import kotlin.reflect.KMutableProperty1
 import kotlin.reflect.KVisibility
 import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.jvm.javaField
@@ -56,6 +58,13 @@ internal object UnheldStateMembers {
     enum class Why(val text: String) {
         IGNORED("ignored explicitly: by its own @JsonIgnore or access marks, or the class's @JsonIgnoreProperties"),
         TRANSIENT("a @JvmField @Transient field, which Jackson does not see"),
+        IGNORED_TYPE("its type is marked @JsonIgnoreType, so Jackson leaves it out"),
+        EXCLUDED("excluded by the class's @JsonIncludeProperties"),
+        UNREAD(
+            "written by Wow's JSON and not read back (for example @JsonProperty(access = READ_ONLY), allowGetters, " +
+                "transient getter, or unpaired @JsonAnyGetter)",
+        ),
+        UNSEEN("not seen by Jackson (for example a private var or field with no setter/creator reading it back)"),
     }
 
     /** A member [name] of [type] in the state [label] that a snapshot does not hold, and [why]. */
@@ -123,20 +132,126 @@ internal object UnheldStateMembers {
         val ignoredNames = reads.ignoredPropertyNames + attempt {
             reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
         }.orEmpty()
+        val includedNames = attempt {
+            reading.config.getDefaultPropertyInclusions(type.rawClass, reads.classInfo).included
+        }
+        val unpairedAnyGetterName = owner.open?.anyGetter?.takeIf { owner.anySetter == null }
         val marked = ignoreMarked(reading, reads, writes)
         return members.mapNotNull { member ->
             val names = internalNamesOf(member, members, writes, reads)
             val held = names.any { it in written } && names.any { it in read }
+            val unpairedAnyGetter = unpairedAnyGetterName != null && (
+                unpairedAnyGetterName == member.name || unpairedAnyGetterName in names ||
+                    unpairedAnyGetterName == "get${member.name.replaceFirstChar(Char::uppercase)}"
+                )
             when {
-                held || bridging || entriesHeld -> null
+                held -> null
+                unpairedAnyGetter -> Triple(member.declaring, member.name, Why.UNREAD)
                 // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference.
                 names.any { it in read } -> null
-                member.accessors.any { it in marked } || member.name in ignoredNames || names.any { it in ignoredNames } ->
-                    Triple(member.declaring, member.name, Why.IGNORED)
-                member.transientField -> Triple(member.declaring, member.name, Why.TRANSIENT)
-                // Left out for a reason the member does not declare itself: taken, #9213.
-                else -> null
+                else -> classifyUnheld(
+                    reading,
+                    writes,
+                    reads,
+                    member,
+                    names,
+                    written,
+                    bridging || entriesHeld,
+                    ignoredNames,
+                    includedNames,
+                    marked,
+                )
             }
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun classifyUnheld(
+        reading: DeserializationContext,
+        writes: BeanDescription,
+        reads: BeanDescription,
+        member: Assignable,
+        names: Set<String>,
+        written: Set<String>,
+        hasBridge: Boolean,
+        ignoredNames: Set<String>,
+        includedNames: Set<String>?,
+        marked: Set<Member>,
+    ): Triple<Class<*>, String, Why>? {
+        val explicitlyIgnored =
+            member.accessors.any { it in marked } || member.name in ignoredNames || names.any { it in ignoredNames }
+        val isWritten = names.any { it in written }
+        val excluded = includedNames != null && member.name !in includedNames && names.none { it in includedNames }
+        val ignoredType = isIgnoredType(reading, member.valueType)
+        val roundTrip = member.slot?.let(StateSnapshotProbe::roundTrips)
+        val why = when (roundTrip) {
+            true -> null
+            false -> whyRoundTripLost(ignoredType, excluded, isWritten, explicitlyIgnored, member.transientField)
+            null -> whyStaticallyUnheld(
+                hasBridge,
+                ignoredType,
+                excluded,
+                isWritten,
+                explicitlyIgnored,
+                member.transientField,
+                isReadOnlyMarked(reading, writes, reads, names, member),
+            )
+        }
+        return why?.let { Triple(member.declaring, member.name, it) }
+    }
+
+    private fun whyRoundTripLost(
+        ignoredType: Boolean,
+        excluded: Boolean,
+        isWritten: Boolean,
+        explicitlyIgnored: Boolean,
+        transientField: Boolean,
+    ): Why = when {
+        ignoredType -> Why.IGNORED_TYPE
+        excluded -> Why.EXCLUDED
+        isWritten -> Why.UNREAD
+        explicitlyIgnored -> Why.IGNORED
+        transientField -> Why.TRANSIENT
+        else -> Why.UNSEEN
+    }
+
+    @Suppress("LongParameterList")
+    private fun whyStaticallyUnheld(
+        hasBridge: Boolean,
+        ignoredType: Boolean,
+        excluded: Boolean,
+        isWritten: Boolean,
+        explicitlyIgnored: Boolean,
+        transientField: Boolean,
+        readOnlyMarked: Boolean,
+    ): Why? = when {
+        hasBridge -> null
+        ignoredType -> Why.IGNORED_TYPE
+        excluded -> Why.EXCLUDED
+        isWritten && readOnlyMarked -> Why.UNREAD
+        !isWritten && explicitlyIgnored -> Why.IGNORED
+        transientField -> Why.TRANSIENT
+        else -> null
+    }
+
+    private fun isIgnoredType(reading: DeserializationContext, valueType: Class<*>): Boolean = attempt {
+        val annotated = reading.config.classIntrospectorInstance()
+            .introspectClassAnnotations(reading.constructType(valueType))
+        reading.annotationIntrospector.isIgnorableType(reading.config, annotated)
+    } == true
+
+    private fun isReadOnlyMarked(
+        reading: DeserializationContext,
+        writes: BeanDescription,
+        reads: BeanDescription,
+        names: Set<String>,
+        member: Assignable,
+    ): Boolean {
+        val introspector = reading.annotationIntrospector
+        val definitions = (writes.findProperties() + reads.findProperties())
+            .filter { it.internalName in names || membersOf(it).any { m -> m.member in member.accessors } }
+        return definitions.flatMap(::membersOf).any { annotated ->
+            attempt { introspector.findPropertyAccess(reading.config, annotated) } == JsonProperty.Access.READ_ONLY
         }
     }
 
@@ -208,8 +323,10 @@ internal object UnheldStateMembers {
     private class Assignable(
         val declaring: Class<*>,
         val name: String,
+        val valueType: Class<*>,
         val accessors: List<Member>,
         val transientField: Boolean = false,
+        val slot: StateSnapshotProbe.Slot? = null,
     )
 
     /**
@@ -221,16 +338,16 @@ internal object UnheldStateMembers {
         val overridden = HashSet<String>()
         return generateSequence(type) { it.superclass }.takeWhile { !isPlatform(it) }.flatMap { level ->
             if (level.isAnnotationPresent(Metadata::class.java)) {
-                val own = kotlinAssignable(level, overridden).toList()
+                val own = kotlinAssignable(type, level, overridden).toList()
                 overridden += level.kotlin.declaredMemberProperties.map { it.name }
                 own.asSequence()
             } else {
-                javaAssignable(level)
+                javaAssignable(type, level)
             }
         }.toList()
     }
 
-    private fun kotlinAssignable(level: Class<*>, overridden: Set<String>): Sequence<Assignable> =
+    private fun kotlinAssignable(ownerType: Class<*>, level: Class<*>, overridden: Set<String>): Sequence<Assignable> =
         level.kotlin.declaredMemberProperties.asSequence()
             .filterIsInstance<KMutableProperty<*>>()
             .filter { it.visibility == KVisibility.PRIVATE || it.name !in overridden }
@@ -240,12 +357,24 @@ internal object UnheldStateMembers {
                 val accessors = listOfNotNull(field, getter, attempt { property.javaSetter })
                 // A `@JvmField` property has no getter; `@Transient` makes its field transient.
                 val jvmFieldTransient = getter == null && Modifier.isTransient(field.modifiers)
-                Assignable(level, property.name, accessors, jvmFieldTransient)
+                val slot = (property as? KMutableProperty1<*, *>)?.let {
+                    StateSnapshotProbe.kotlinSlot(ownerType, it, field)
+                }
+                Assignable(level, property.name, field.type, accessors, jvmFieldTransient, slot)
             }
 
-    private fun javaAssignable(level: Class<*>): Sequence<Assignable> = level.declaredFields.asSequence()
-        .filter { !it.isSynthetic && !Modifier.isStatic(it.modifiers) && !Modifier.isFinal(it.modifiers) }
-        .map { Assignable(level, it.name, listOf(it)) }
+    private fun javaAssignable(ownerType: Class<*>, level: Class<*>): Sequence<Assignable> =
+        level.declaredFields.asSequence()
+            .filter { !it.isSynthetic && !Modifier.isStatic(it.modifiers) && !Modifier.isFinal(it.modifiers) }
+            .map {
+                Assignable(
+                    level,
+                    it.name,
+                    it.type,
+                    listOf(it),
+                    slot = StateSnapshotProbe.javaSlot(ownerType, it),
+                )
+            }
 
     private fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }
 }

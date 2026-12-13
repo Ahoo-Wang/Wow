@@ -177,39 +177,29 @@ class UnheldMatrixTest {
         private fun row(name: String, knownMisses: Map<String, String> = emptyMap(), create: () -> Any) =
             Row(name, create, knownMisses)
 
-        private const val CREATOR_MISS = "a creator's parameter of no field of its own may set any member of its class"
-        private const val UNSEEN_MISS = "Jackson does not see it, and the member does not declare it ignored: #9213"
-
-        private fun unseen(type: Class<*>, member: String) = mapOf("${type.name}#$member" to UNSEEN_MISS)
-
         @JvmStatic
         fun rows(): List<Row> = listOf(
             row("Boolean is-names") { MxIsFlags() },
             row("has- and get-prefixed names") { MxPrefixed() },
-            row("acronyms, digits, underscores", unseen(MxAcronyms::class.java, "_under")) { MxAcronyms() },
+            row("acronyms, digits, underscores") { MxAcronyms() },
             row("renamed and aliased") { MxRenamed() },
             row("a renamed constructor parameter") { MxParamRenamed() },
             row("ignored at each site") { MxIgnoredSites() },
             row("setter visibility") { MxSetVisibility() },
-            row("whole-property visibility", unseen(MxWholeVisibility::class.java, "whole")) { MxWholeVisibility() },
+            row("whole-property visibility") { MxWholeVisibility() },
             row("lateinit, nullable, @JvmField, @JvmName, delegated, @Transient, value class") { MxKinds() },
             row("constructor and body properties") { MxCtor() },
             row("an inherited var") { MxSub() },
             row("an overridden var") { MxOverrider() },
             row("an interface's var") { MxFaceImpl() },
             row("an abstract base's accessor pair over a subclass's member") { MxTally() },
-            row("a base class's private var a subclass's hides", unseen(MxHiddenBase::class.java, "shadowed")) {
-                MxHider()
-            },
+            row("a base class's private var a subclass's hides") { MxHider() },
             row("a backing var behind a setter") { MxBackedSetter() },
             row("a backing var behind a creator") { MxBackedCreator() },
-            row(
-                "an ignored var beside a creator-backed property",
-                mapOf("${MxBackedCreatorBeside::class.java.name}#ignoredBeside" to CREATOR_MISS),
-            ) { MxBackedCreatorBeside() },
-            row("a backing list behind a getter", unseen(MxBackedList::class.java, "lines")) { MxBackedList() },
-            row("a backing map behind a getter", unseen(MxBackedMap::class.java, "tags")) { MxBackedMap() },
-            row("a backing number behind a getter", unseen(MxBackedCount::class.java, "counted")) { MxBackedCount() },
+            row("an ignored var beside a creator-backed property") { MxBackedCreatorBeside() },
+            row("a backing list behind a getter") { MxBackedList() },
+            row("a backing map behind a getter") { MxBackedMap() },
+            row("a backing number behind a getter") { MxBackedCount() },
             row("a list with a private setter") { MxPrivateSetList() },
             row("a held value object") { MxBox() },
             row("an unwrapped member") { MxUnwrapping() },
@@ -217,8 +207,14 @@ class UnheldMatrixTest {
             row("an ignored field whose named getter and setter hold it") { MxMarkedButHeld() },
             row("an ignored backing var behind a setter") { MxIgnoredBacking() },
             row("an ignored map behind an any-getter and an any-setter") { MxIgnoredEntries() },
+            row("a READ_ONLY var") { MxReadOnlyVar() },
+            row("a var in @JsonIgnoreProperties(allowGetters = true)") { MxAllowGettersVar() },
+            row("a var of a @JsonIgnoreType type") { MxIgnoredTypeVar() },
+            row("a var excluded by @JsonIncludeProperties") { MxIncludePropertiesOnly() },
             row("a Java bean") { JavaMxBean() },
             row("Java: a getter alone, an m-prefixed field, an is-getter, a public field") { JavaMxShapes() },
+            row("Java: a private field with no accessor") { JavaUnheldState() },
+            row("Java: a transient field with a getter only") { JavaUnreadState() },
         )
     }
 }
