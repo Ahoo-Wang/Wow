@@ -134,11 +134,38 @@ class ProblemsTest {
     @Test
     fun `Retry-After should be seconds or an HTTP date, the time left until it`() {
         val now = Instant.parse("2026-10-20T10:00:00Z")
-        Problems.retryAfterOf(" 3 ", now).assert().isEqualTo(3.seconds)
-        Problems.retryAfterOf("-1", now).assert().isNull()
-        Problems.retryAfterOf("Tue, 20 Oct 2026 10:00:05 GMT", now).assert().isEqualTo(5.seconds)
-        Problems.retryAfterOf("Tue, 20 Oct 2026 09:00:00 GMT", now).assert().isEqualTo(0.seconds)
-        Problems.retryAfterOf("soon", now).assert().isNull()
+        // Shared table with TypeScript `problem.test.ts` (`parseRetryAfter`, #9237):
+        // delay-seconds is `1*DIGIT` (no sign) and HTTP dates are RFC 1123 case-insensitively.
+        val cases = listOf(
+            "0" to 0.seconds,
+            " 3 " to 3.seconds,
+            "5" to 5.seconds,
+            "+5" to null,
+            "-1" to null,
+            "-5" to null,
+            "05" to 5.seconds,
+            " 7 " to 7.seconds,
+            "5.5" to null,
+            "1e3" to null,
+            "2147483648" to 2_147_483_648L.seconds,
+            "99999999999999999999" to null,
+            "9".repeat(400) to null,
+            "Tue, 20 Oct 2026 10:00:05 GMT" to 5.seconds,
+            "TUE, 20 OCT 2026 10:00:05 GMT" to 5.seconds,
+            "tue, 20 oct 2026 10:00:05 gmt" to 5.seconds,
+            "Tue, 20 Oct 2026 10:00:05 +0000" to 5.seconds,
+            "Tue, 20 Oct 2026 10:00:05 +00:00" to null,
+            "Tue, 20 Oct 2026 10:00 GMT" to 0.seconds,
+            "Tue, 20 Oct 2026 10:00:05 UTC" to null,
+            "20 Oct 2026 10:00:05 GMT" to 5.seconds,
+            "20 oct 2026 10:00:05 gmt" to 5.seconds,
+            "Tue, 20 Oct 202610:00:05 GMT" to null,
+            "Tue, 20 Oct 2026 09:00:00 GMT" to 0.seconds,
+            "soon" to null,
+        )
+        cases.forEach { (value, expected) ->
+            Problems.retryAfterOf(value, now).assert().isEqualTo(expected)
+        }
     }
 
     @Test

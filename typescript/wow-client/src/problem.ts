@@ -456,17 +456,18 @@ export function isProblem(value: unknown): value is Problem {
 /**
  * An HTTP date as `Retry-After` carries it (RFC 9110 §5.6.7, RFC 1123): an
  * optional day name, the day, the month's name, the year, the time with or
- * without seconds, and `GMT` or an offset, as the Kotlin client reads it
- * (`DateTimeFormatter.RFC_1123_DATE_TIME`).
+ * without seconds, and `GMT` or an offset, case-insensitively as the Kotlin
+ * client reads it (`DateTimeFormatter.RFC_1123_DATE_TIME`).
  */
 const HTTP_DATE =
-  /^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), )?\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}(?::\d{2})? (?:GMT|[+-]\d{4})$/;
+  /^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), )?\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}(?::\d{2})? (?:GMT|[+-]\d{4})$/i;
 
 /**
- * The milliseconds of a `Retry-After` header: delay seconds (`1*DIGIT`) or
- * an HTTP date (RFC 9110 §10.2.3); undefined for anything else, a fraction
- * or a negative number among them, as the Kotlin client reads it, so the
- * error catalog's wait applies rather than none.
+ * The milliseconds of a `Retry-After` header: delay seconds (`1*DIGIT`, within
+ * safe millisecond range) or an HTTP date (RFC 9110 §10.2.3); undefined for
+ * anything else, a fraction, a sign or an overflowing number among them, as
+ * the Kotlin client reads it, so the error catalog's wait applies rather than
+ * none.
  *
  * @param value - The header's value
  * @param now - The current time, in epoch milliseconds
@@ -477,7 +478,10 @@ export function parseRetryAfter(
 ): number | undefined {
   if (!value) return undefined;
   const trimmed = value.trim();
-  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
+  if (/^\d+$/.test(trimmed)) {
+    const ms = Number(trimmed) * 1000;
+    return Number.isSafeInteger(ms) ? ms : undefined;
+  }
   if (!HTTP_DATE.test(trimmed)) return undefined;
   const date = Date.parse(trimmed);
   return Number.isNaN(date) ? undefined : Math.max(0, date - now);
