@@ -16,7 +16,7 @@ The template is a selection baseline, not runtime proof. Compare its catalog wit
 
 | Surface | Required decision |
 |---|---|
-| Wow | Keep the base `wow-spring-boot-starter`; add only the capability-qualified starter declarations the application actually uses. |
+| Wow | Declare what the target tag publishes. A V10 target: `wow-spring-boot` (wiring only) plus the module of each technology the application uses (`wow-postgres`, `wow-mongo`, `wow-kafka`, `wow-http`, `wow-cosec`, ...), versioned by `wow-bom`; 10.x publishes no starter and no capability variant, and [Build and dependencies](v9-to-v10.md#build-and-dependencies) maps the 9.x starters to them. A pre-V10 target (8.x or 9.x on Boot 4): keep the base `wow-spring-boot-starter`; add only the capability-qualified starter declarations the application actually uses. |
 | Boot modules | Map every imported or referenced Boot auto-configuration class to its target Boot 4 module and package. |
 | Application APIs | Add a direct Boot starter/module only when application source uses its API or the selected Wow capability does not provide it. |
 | Tests | Replace broad Boot 3 test infrastructure with the target technology test starters only when the pinned target requires them. |
@@ -53,7 +53,7 @@ Apply the same ownership test to Redis, Elasticsearch, Kafka, WebFlux, Actuator,
 
 ## Preserve Jackson and wire contracts
 
-Boot 4 defaults to Jackson 3. Most classes and dependency coordinates move from `com.fasterxml.jackson` to `tools.jackson`; Jackson annotations retain the compatibility namespace. Inspect custom serializers/deserializers, mix-ins, modules, `ObjectMapper`/`JsonMapper` construction, Kotlin module registration, and Wow's `WowModule` rather than applying a global import rewrite.
+Boot 4 defaults to Jackson 3. Most classes and dependency coordinates move from `com.fasterxml.jackson` to `tools.jackson`; Jackson annotations retain the compatibility namespace. Inspect custom serializers/deserializers, mix-ins, modules, `ObjectMapper`/`JsonMapper` construction, Kotlin module registration, and Wow's own mapper (`WowJson.mapper` on a V10 target, `WowModule` before it) rather than applying a global import rewrite.
 
 Migrate feature keys by their Jackson 3 owner:
 
@@ -80,19 +80,21 @@ Use the target serializer to read representative source-version commands, events
 
 Treat temporary Jackson 2 support or old-default switches as migration bridges only when the pinned Boot target supports them and the user accepts an exit plan. Do not silently run two mapper stacks without proving which mapper owns HTTP, messaging, and persistence.
 
-## Check selected Wow capabilities
+## Check the Wow modules or capabilities the host uses
 
-| Capability | Boot 3 to 4 evidence |
+A V10 target declares modules; a pre-V10 target declares the starter's capabilities.
+
+| V10 module / pre-V10 capability | Boot 3 to 4 evidence |
 |---|---|
-| `mongo-support` | Mongo Boot module/starter, property binding, selected database, client Bean, collection/index initialization, snapshot and query path. |
-| `redis-support` | Redis module/starter, client factory, property binding, bus/store selection, stream recovery and health. |
-| `elasticsearch-support` | Boot/client generation, customizers, mapping/template access, query Schema binding and revalidation behavior. |
-| `kafka-support` | Kafka/Spring Kafka train, client and retry customizers, receiver options, topic/consumer startup and shutdown. |
-| `webflux-support` / `openapi-support` | Reactor Netty/WebFlux modules, error handling, request binding, generated routes/OpenAPI and client regeneration. |
-| `opentelemetry-support` | Boot observability modules, Micrometer/OpenTelemetry bridge, exporter ownership, metrics/traces and graceful shutdown. |
-| `cosec-support` and other starters | Exact Boot 4/Jakarta-compatible train, auto-configuration conditions, security context and authorization behavior. |
+| `wow-mongo` / `mongo-support` | Mongo Boot module/starter, property binding, selected database, client Bean, collection/index initialization, snapshot and query path. |
+| none / `redis-support` | Pre-V10: Redis module/starter, client factory, property binding, bus/store selection, stream recovery and health. V10 has no Redis backend: a Redis event store moves to MongoDB on 9.x first, as [the data tool](data.md) reads only a MongoDB one. |
+| `wow-elasticsearch` / `elasticsearch-support` | Boot/client generation, customizers, mapping/template access, query Schema binding and revalidation behavior. |
+| `wow-kafka` / `kafka-support` | Kafka/Spring Kafka train, client and retry customizers, receiver options, topic/consumer startup and shutdown. |
+| `wow-http`, `wow-openapi` / `webflux-support`, `openapi-support` | Reactor Netty/WebFlux modules, error handling, request binding, generated routes/OpenAPI and client regeneration. |
+| `wow-observability` / `opentelemetry-support` | Boot observability modules, Micrometer/OpenTelemetry bridge, exporter ownership, metrics/traces and graceful shutdown. |
+| `wow-cosec` / `cosec-support`, and every other module or starter | Exact Boot 4/Jakarta-compatible train, auto-configuration conditions, security context and authorization behavior. |
 
-An unused capability is `NOT APPLICABLE`; do not add it merely to satisfy this matrix.
+An unused module or capability is `NOT APPLICABLE`; do not add it merely to satisfy this matrix.
 
 ## Adapt source and auto-configuration
 

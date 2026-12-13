@@ -18,12 +18,12 @@ The job: serve and read the read side of a V10 service, and keep its contract (t
 `NodeQueryApi` (`me.ahoo.wow.api.read`, a bean of the host; its `QueryApi` part is what a client has) runs the same admission, visibility, bulkhead and budget as the public port:
 
 - `queries.of(caller)` reads within that caller's scope; `queries.trusted()`, on `NodeQueryApi` alone, reads every tenant (trusted code only); `trusted().unbounded()` drops the budget, under `wow.query.unbounded-timeout`.
-- From a command function: a `QueryApi` or `NodeQueryApi` service of the model, read as the caller rebuilt from the command, or `trusted()` filtered by the command's tenant ([model.md](model.md), "A decide function that queries").
+- From a command function: a `QueryApi` or `NodeQueryApi` service of the model, read as the command's recorded caller (`scope.command.recordedCaller`), or `trusted()` filtered by the command's tenant ([model.md](model.md), "A decide function that queries").
 - A subscription handler reads through its context's `queries`: the whole tenant of the commit it handles, as trusted code pinned to that tenant.
 - `snapshots<S>()` (or `snapshots(type)`), `events(type)`, `datasets<R>(name)`; each has `single`, `list` (a `Flow`), `stream`, `paged`, `cursor`, `count`, `aggregate`. A typed snapshot row reads the whole record; a query with a projection goes through `dynamic<T>()`.
 - Failures: `wow.query.invalid` (refused), `wow.query.timeout`, `wow.query.busy` (back off), `MinVersionNotReachedException`.
 
-Queries are built with the DSL of `wow-query-api` (`me.ahoo.wow.api.query.dsl`: `singleQuery`, `listQuery`, `pagedQuery`, `cursorQuery`, `countQuery`, `aggregation`, `filter`), which builds the same objects the JSON reads as. With `wow-query-api` on the domain's compile class path, the compiler writes `<State>Properties` (`QueryField` constants of every queryable path) beside each state: use them instead of string paths, so a renamed field is a compile error.
+Queries are built with the DSL of `wow-query-api` (`me.ahoo.wow.api.query.dsl`: `singleQuery`, `listQuery`, `pagedQuery`, `cursorQuery`, `countQuery`, `aggregation`, `filter`), which builds the same objects the JSON reads as. With `wow-query-api` on the domain's compile class path (`wow-api` brings it), the compiler writes `<State>Properties` (`QueryField` constants of every queryable path) beside each state: use them instead of string paths, so a renamed field is a compile error.
 
 ## Declaring the read side on the state
 

@@ -15,7 +15,7 @@ Three ways to read, by what the screen needs:
 
 ## Queries and the DSL
 
-The body names its operation; the client sets it: `single`, `list`, `stream`, `paged`, `cursor`, `count`, `aggregate`. Build bodies with `@ahoo-wang/wow-client/dsl` (the root entry does not export it; `/dsl` alone loads no HTTP code):
+The body names its operation; the client sets it: `single`, `list`, `paged`, `cursor`, `count`, `aggregate` (`stream` sends `list` as server-sent events). Build bodies with `@ahoo-wang/wow-client/dsl` (the root entry does not export it; `/dsl` alone loads no HTTP code):
 
 ```ts
 import { Fetcher } from '@ahoo-wang/fetcher';

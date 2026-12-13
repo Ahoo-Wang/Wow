@@ -4,14 +4,20 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { trackedFiles } from './docs-layout.mjs';
 import {
+  ARTIFACT_EXCEPTIONS,
   abiNames,
+  artifactProblems,
   isSampled,
+  knownArtifacts,
+  publishedArtifacts,
   sampleProblems,
   sampleText,
 } from './docs-samples.mjs';
@@ -245,5 +251,94 @@ test('a block that is no sample imports from Wow only what the ABI dumps declare
       declared,
     ),
     [],
+  );
+});
+
+test('the published artifacts are the modules with an ABI dump, the libraries without one, the BOM and wow-dependencies', () => {
+  const published = publishedArtifacts();
+  for (const artifact of [
+    'wow-kernel',
+    'wow-spring-boot',
+    'wow-mongo',
+    'wow-test',
+    'wow-migrate-data',
+    'wow-manifest-tools',
+    'wow-bom',
+    'wow-dependencies',
+  ])
+    assert.ok(published.has(artifact), artifact);
+  // Neither a 9.x artifact nor a module a release does not publish: a platform service, a tool, an example.
+  for (const gone of [
+    'wow-test-dsl',
+    'wow-spring-boot-starter',
+    'wow-redis',
+    'wow-core',
+    'wow-ops-server',
+    'wow-view-store-server',
+    'wow-architecture',
+    'wow-code-coverage-report',
+  ])
+    assert.ok(!published.has(gone), gone);
+});
+
+test('the command holds the repository: its pages pass', () => {
+  const out = execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL('./docs-samples.mjs', import.meta.url))],
+    { encoding: 'utf8' },
+  );
+  assert.match(out, /The documentation samples match their sources/);
+});
+
+test('the exceptions are named, each with what it is, and are known beside the packages and the Skills', () => {
+  assert.deepEqual(
+    [...ARTIFACT_EXCEPTIONS.keys()],
+    ['wow-project-template', 'wow-view-store-server'],
+  );
+  for (const what of ARTIFACT_EXCEPTIONS.values()) assert.ok(what.length > 0);
+  const known = knownArtifacts();
+  for (const name of [
+    'wow-project-template',
+    'wow-view-store-server',
+    'wow-view-engine',
+    'wow-client',
+    'wow-migrate',
+  ])
+    assert.ok(known.has(name), name);
+});
+
+test('a Skill names an artifact 10.x does not publish only as 9.x', () => {
+  const known = new Set(['wow-spring-boot', 'wow-mongo']);
+  assert.deepEqual(
+    artifactProblems(
+      'p.md',
+      page(
+        '| Wow | Keep the base `wow-spring-boot-starter`. |',
+        '',
+        'Use `wow-spring-boot` and `wow-mongo`; the 9.x `wow-redis` is gone.',
+        '| 9.x | V10 |',
+        '|---|---|',
+        '| `wow-spring-boot-starter` with `mongo-support` | `wow-spring-boot`, `wow-mongo` |',
+        '| `wow-core` | `wow-runtime` |',
+        '`wow-dispatch-N` threads, the project `:wow-spring`, `@ahoo-wang/wow-react`, `wow-spring-boot-x`',
+        '`implementation("me.ahoo.wow:wow-redis")`, `me.ahoo.wow:wow-mongo`',
+      ),
+      known,
+    ),
+    [
+      'p.md:1: wow-spring-boot-starter is no artifact a 10.x release publishes; name it as 9.x, or name the V10 module',
+      'p.md:7: wow-runtime is no artifact a 10.x release publishes; name it as 9.x, or name the V10 module',
+      'p.md:8: wow-spring-boot-x is no artifact a 10.x release publishes; name it as 9.x, or name the V10 module',
+      'p.md:9: wow-redis is no artifact a 10.x release publishes; name it as 9.x, or name the V10 module',
+    ],
+  );
+  // The 9.x column is the first only: a name in the V10 column is held.
+  assert.deepEqual(
+    artifactProblems(
+      'p.md',
+      page('| Before | After |', '|---|---|', '| `wow-core` | x |'),
+      known,
+    ).length,
+    1,
   );
 });
