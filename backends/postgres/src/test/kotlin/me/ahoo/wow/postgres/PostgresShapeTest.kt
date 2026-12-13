@@ -15,12 +15,17 @@ package me.ahoo.wow.postgres
 
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
+import java.sql.SQLException
+import java.sql.Savepoint
 import java.sql.Statement
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Normalization and formatting of PostgreSQL column defaults in [PostgresShape]. */
 class PostgresShapeTest {
@@ -148,5 +153,198 @@ class PostgresShapeTest {
         setPathValues.clear()
         PostgresShape.differences(connection, listOf("""CREATE TABLE IF NOT EXISTS wow_z (id text NOT NULL)"""))
         setPathValues.assert().containsExactly("pg_temp")
+    }
+
+    @Test
+    fun `differences preserves primary TEMPORARY-privilege exception and restores autoCommit when rollback throws`() {
+        val denied = SQLException("permission denied for database", "42501")
+        val rollbackErr = SQLException("connection closed during rollback", "08003")
+        val autoCommitRestored = AtomicBoolean(false)
+        val connection = referenceConnection(
+            autoCommit = true,
+            createTempTableFailure = denied,
+            rollbackFailure = rollbackErr,
+            onAutoCommitTrue = { autoCommitRestored.set(true) },
+        )
+
+        val thrown = assertThrows<IllegalStateException> {
+            PostgresShape.differences(connection, SIMPLE_DDL)
+        }
+
+        thrown.cause.assert().isSameAs(denied)
+        thrown.suppressed.toList().assert().containsExactly(rollbackErr)
+        autoCommitRestored.get().assert().isTrue()
+        verify(exactly = 1) { connection.rollback() }
+    }
+
+    @Test
+    fun `differences attaches both rollback and autoCommit restore failures to primary exception`() {
+        val primary = SQLException("statement failed", "08006")
+        val rollbackErr = SQLException("rollback failed", "08003")
+        val autoCommitErr = SQLException("reset autoCommit failed", "08003")
+        val connection = referenceConnection(
+            autoCommit = true,
+            createTempTableFailure = primary,
+            rollbackFailure = rollbackErr,
+            autoCommitFailure = autoCommitErr,
+        )
+
+        val thrown = assertThrows<SQLException> {
+            PostgresShape.differences(connection, SIMPLE_DDL)
+        }
+
+        (thrown as Throwable).assert().isSameAs(primary)
+        thrown.suppressed.toList().assert().containsExactly(rollbackErr, autoCommitErr)
+    }
+
+    @Test
+    fun `differences preserves non-Exception Throwable and restores autoCommit when rollback throws`() {
+        val primary = LinkageError("simulated error")
+        val rollbackErr = SQLException("rollback failed", "08003")
+        val autoCommitRestored = AtomicBoolean(false)
+        val connection = referenceConnection(
+            autoCommit = true,
+            createTempTableFailure = primary,
+            rollbackFailure = rollbackErr,
+            onAutoCommitTrue = { autoCommitRestored.set(true) },
+        )
+
+        val thrown = assertThrows<LinkageError> {
+            PostgresShape.differences(connection, SIMPLE_DDL)
+        }
+
+        (thrown as Throwable).assert().isSameAs(primary)
+        thrown.suppressed.toList().assert().containsExactly(rollbackErr)
+        autoCommitRestored.get().assert().isTrue()
+    }
+
+    @Test
+    fun `differences propagates cleanup failures on normal completion while still restoring autoCommit`() {
+        val rollbackErr = SQLException("rollback failed", "08003")
+        val autoCommitRestored = AtomicBoolean(false)
+        val rollbackOnlyConnection = referenceConnection(
+            autoCommit = true,
+            rollbackFailure = rollbackErr,
+            onAutoCommitTrue = { autoCommitRestored.set(true) },
+        )
+
+        val rollbackThrown = assertThrows<SQLException> {
+            PostgresShape.differences(rollbackOnlyConnection, SIMPLE_DDL)
+        }
+        (rollbackThrown as Throwable).assert().isSameAs(rollbackErr)
+        rollbackThrown.suppressed.assert().isEmpty()
+        autoCommitRestored.get().assert().isTrue()
+
+        val rollbackBothErr = SQLException("rollback failed", "08003")
+        val autoCommitErr = SQLException("reset autoCommit failed", "08003")
+        val bothFailConnection = referenceConnection(
+            autoCommit = true,
+            rollbackFailure = rollbackBothErr,
+            autoCommitFailure = autoCommitErr,
+        )
+        val bothThrown = assertThrows<SQLException> {
+            PostgresShape.differences(bothFailConnection, SIMPLE_DDL)
+        }
+        (bothThrown as Throwable).assert().isSameAs(rollbackBothErr)
+        bothThrown.suppressed.toList().assert().containsExactly(autoCommitErr)
+
+        val restoreOnlyErr = SQLException("reset autoCommit failed", "08003")
+        val restoreOnlyConnection = referenceConnection(
+            autoCommit = true,
+            autoCommitFailure = restoreOnlyErr,
+        )
+        val restoreThrown = assertThrows<SQLException> {
+            PostgresShape.differences(restoreOnlyConnection, SIMPLE_DDL)
+        }
+        (restoreThrown as Throwable).assert().isSameAs(restoreOnlyErr)
+    }
+
+    @Test
+    fun `differences suppresses savepoint rollback failure when caller already holds a transaction`() {
+        val savepoint = mockk<Savepoint>()
+        val primary = SQLException("permission denied for database", "42501")
+        val rollbackErr = SQLException("savepoint rollback failed", "08003")
+        val failedConnection = referenceConnection(
+            autoCommit = false,
+            savepoint = savepoint,
+            createTempTableFailure = primary,
+            rollbackSavepointFailure = rollbackErr,
+        )
+
+        val thrown = assertThrows<IllegalStateException> {
+            PostgresShape.differences(failedConnection, SIMPLE_DDL)
+        }
+        thrown.cause.assert().isSameAs(primary)
+        thrown.suppressed.toList().assert().containsExactly(rollbackErr)
+        verify(exactly = 1) { failedConnection.rollback(savepoint) }
+        verify(exactly = 0) { failedConnection.autoCommit = true }
+
+        val cleanupOnlyErr = SQLException("savepoint rollback failed", "08003")
+        val cleanupOnlyConnection = referenceConnection(
+            autoCommit = false,
+            savepoint = savepoint,
+            rollbackSavepointFailure = cleanupOnlyErr,
+        )
+        val cleanupThrown = assertThrows<SQLException> {
+            PostgresShape.differences(cleanupOnlyConnection, SIMPLE_DDL)
+        }
+        (cleanupThrown as Throwable).assert().isSameAs(cleanupOnlyErr)
+
+        val okConnection = referenceConnection(autoCommit = false, savepoint = savepoint)
+        PostgresShape.differences(okConnection, SIMPLE_DDL).assert().isEmpty()
+        verify(exactly = 1) { okConnection.rollback(savepoint) }
+        verify(exactly = 0) { okConnection.rollback() }
+    }
+
+    @Suppress("LongParameterList")
+    private fun referenceConnection(
+        autoCommit: Boolean,
+        savepoint: Savepoint? = null,
+        createTempTableFailure: Throwable? = null,
+        rollbackFailure: Throwable? = null,
+        rollbackSavepointFailure: Throwable? = null,
+        autoCommitFailure: Throwable? = null,
+        onAutoCommitTrue: () -> Unit = {},
+    ): Connection {
+        val searchPathRows = mockk<ResultSet>(relaxed = true) {
+            every { next() } returnsMany listOf(true, false)
+            every { getString(1) } returns "public"
+        }
+        val emptyRows = mockk<ResultSet>(relaxed = true) {
+            every { next() } returns false
+        }
+        val queryStmt = mockk<PreparedStatement>(relaxed = true) {
+            every { executeQuery() } returns emptyRows
+        }
+        val plainStmt = mockk<Statement>(relaxed = true) {
+            every { executeQuery("SELECT current_setting('search_path')") } returns searchPathRows
+            if (createTempTableFailure != null) {
+                every { execute(match { it.startsWith("CREATE TEMP TABLE") }) } throws createTempTableFailure
+            }
+        }
+        return mockk(relaxed = true) {
+            every { this@mockk.autoCommit } returns autoCommit
+            every { this@mockk.autoCommit = false } returns Unit
+            if (autoCommitFailure != null) {
+                every { this@mockk.autoCommit = true } throws autoCommitFailure
+            } else {
+                every { this@mockk.autoCommit = true } answers { onAutoCommitTrue() }
+            }
+            if (savepoint != null) {
+                every { setSavepoint() } returns savepoint
+                if (rollbackSavepointFailure != null) {
+                    every { rollback(savepoint) } throws rollbackSavepointFailure
+                }
+            }
+            if (rollbackFailure != null) {
+                every { rollback() } throws rollbackFailure
+            }
+            every { prepareStatement(any()) } returns queryStmt
+            every { createStatement() } returns plainStmt
+        }
+    }
+
+    private companion object {
+        val SIMPLE_DDL = listOf("CREATE TABLE IF NOT EXISTS wow_test (id text NOT NULL)")
     }
 }
