@@ -13,8 +13,11 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
@@ -138,6 +141,111 @@ class UnheldEventMembersTest {
         }
     }
 
+    /** Accepted: ignored mutable backing map held through `@JsonAnyGetter` and `@JsonAnySetter`. */
+    class OpenAnyEvent(val level: Int) {
+        @JsonIgnore
+        private var extra = LinkedHashMap<String, String>()
+
+        @JsonAnyGetter
+        fun extra(): Map<String, String> = extra
+
+        @JsonAnySetter
+        fun putExtra(key: String, value: String) {
+            extra[key] = value
+        }
+    }
+
+    /** Refused: fieldless getter-only collection (`SETTERLESS`) does not bridge an unrelated ignored field. */
+    class SetterlessNotBridgingEvent(val level: Int) {
+        @JsonIgnore
+        private val hiddenTags = mutableListOf<String>()
+
+        val tags: MutableList<String>
+            get() = hiddenTags
+
+        @JsonIgnore
+        var tier: String = "default"
+    }
+
+    /** Refused: field-ignored property whose getter/setter keep its name (`hasField == false`, name in carried). */
+    class FieldIgnoredKeptAccessorEvent(val level: Int) {
+        @field:JsonIgnore
+        @get:JsonProperty("code")
+        @set:JsonProperty("code")
+        var code: String = "ok"
+
+        @field:JsonIgnore
+        @get:JsonProperty("active")
+        @set:JsonProperty("active")
+        var isActive: Boolean = false
+
+        @JsonIgnore
+        var tier: String = "default"
+    }
+
+    /** Subclass declares an ignored member with the same name as a superclass private member. */
+    class SubIgnoredSameNameAsSuperPrivate(level: Int) : HiddenSuperBase(level) {
+        @JsonIgnore
+        var tier: String = "sub"
+    }
+
+    /** Accepted: ignored backing field bridged by a fieldless getter and setter. */
+    class SetterBridgedEvent(val level: Int) {
+        @JsonIgnore
+        private var raw: Int = 0
+
+        var encoded: String
+            get() = raw.toString()
+            set(value) {
+                raw = value.toInt()
+            }
+    }
+
+    /** Accepted: ignored backing field bridged by a fieldless getter and constructor parameter. */
+    class CtorBridgedEvent(val level: Int, encoded: String) {
+        @JsonIgnore
+        private var raw: Int = encoded.toInt()
+
+        val encoded: String
+            get() = raw.toString()
+    }
+
+    /** Refused: has a written computed getter (not read), so it does not bridge the ignored member. */
+    class ComputedPlusIgnoredEvent(val level: Int) {
+        val summary: String get() = "L$level"
+
+        @JsonIgnore
+        var tier: String = "default"
+    }
+
+    /** Supertype private member hidden by a subclass property of the same name, plus an overridden open var. */
+    open class HiddenSuperBase(val level: Int) {
+        private var tier: String = "base"
+
+        open var shared: String = "base"
+
+        fun baseTier(): String = tier
+    }
+
+    class HiddenSuperSub(level: Int, val tier: String = "sub") : HiddenSuperBase(level) {
+        override var shared: String = "sub"
+    }
+
+    /** Accepted: fieldless `var` (no backing field) and a platform object (`Pair`) held on the event. */
+    class FieldlessVarAndPlatformEvent(val level: Int, val pair: Pair<String, String>) {
+        @get:JsonIgnore
+        var alias: Int
+            get() = level
+            set(_) = Unit
+    }
+
+    /** Refused: non-transient `@JvmField` with `@JsonIgnore` is refused as IGNORED, not TRANSIENT. */
+    class JvmFieldIgnoredVar(val level: Int) {
+        @JvmField
+        @JsonIgnore
+        var tier: String = "default"
+    }
+
     private fun fragment(event: Class<*>? = null, command: Class<*>? = null) = Manifest(
         contexts = listOf(
             ContextManifest(
@@ -195,6 +303,32 @@ class UnheldEventMembersTest {
 
         complete(event = WholeEvent::class.java).exceptionOrNull().assert().isNull()
 
+        complete(event = OpenAnyEvent::class.java).exceptionOrNull().assert().isNull()
+        val openBack = roundTrip(OpenAnyEvent(2).apply { putExtra("k", "v") }) as OpenAnyEvent
+        openBack.extra().assert().isEqualTo(mapOf("k" to "v"))
+
+        complete(event = SetterBridgedEvent::class.java).exceptionOrNull().assert().isNull()
+        val setterBack = roundTrip(SetterBridgedEvent(2).apply { encoded = "42" }) as SetterBridgedEvent
+        setterBack.encoded.assert().isEqualTo("42")
+
+        complete(event = CtorBridgedEvent::class.java).exceptionOrNull().assert().isNull()
+        val ctorBack = roundTrip(CtorBridgedEvent(2, "99")) as CtorBridgedEvent
+        ctorBack.encoded.assert().isEqualTo("99")
+
+        complete(event = FieldlessVarAndPlatformEvent::class.java).exceptionOrNull().assert().isNull()
+        val pairBack = roundTrip(FieldlessVarAndPlatformEvent(4, "a" to "b")) as FieldlessVarAndPlatformEvent
+        pairBack.pair.assert().isEqualTo("a" to "b")
+
+        complete(event = JavaUnheldEvent.NoArgFixed::class.java).exceptionOrNull().assert().isNull()
+        val fixedBack = roundTrip(JavaUnheldEvent.NoArgFixed().apply { level = 7 }) as JavaUnheldEvent.NoArgFixed
+        fixedBack.fixed.assert().isEqualTo("constant")
+
+        complete(event = HiddenSuperSub::class.java).exceptionOrNull().assert().isNull()
+        val hiddenBack = roundTrip(HiddenSuperSub(5, "custom").also { it.shared = "updated" }) as HiddenSuperSub
+        hiddenBack.tier.assert().isEqualTo("custom")
+        hiddenBack.shared.assert().isEqualTo("updated")
+        hiddenBack.baseTier().assert().isEqualTo("base")
+
         // The same ignored member is still allowed on a command (not stored as an event).
         complete(command = Opened::class.java).exceptionOrNull().assert().isNull()
 
@@ -231,6 +365,29 @@ class UnheldEventMembersTest {
                 (it as JvmFieldTransientVar).tier
             },
             row(JavaUnheldEvent(1, "gold"), "tier", Why.IGNORED) { (it as JavaUnheldEvent).tier },
+            row(
+                JavaUnheldEvent.NoArgMutable().apply {
+                    level = 1
+                    note = "changed"
+                },
+                "note",
+                Why.IGNORED,
+            ) { (it as JavaUnheldEvent.NoArgMutable).note },
+            row(ComputedPlusIgnoredEvent(1).also { it.tier = "gold" }, "tier", Why.IGNORED) {
+                (it as ComputedPlusIgnoredEvent).tier
+            },
+            row(SetterlessNotBridgingEvent(1).also { it.tier = "gold" }, "tier", Why.IGNORED) {
+                (it as SetterlessNotBridgingEvent).tier
+            },
+            row(FieldIgnoredKeptAccessorEvent(1).also { it.tier = "gold" }, "tier", Why.IGNORED) {
+                (it as FieldIgnoredKeptAccessorEvent).tier
+            },
+            row(SubIgnoredSameNameAsSuperPrivate(1).also { it.tier = "gold" }, "tier", Why.IGNORED) {
+                (it as SubIgnoredSameNameAsSuperPrivate).tier
+            },
+            row(JvmFieldIgnoredVar(1).also { it.tier = "gold" }, "tier", Why.IGNORED) {
+                (it as JvmFieldIgnoredVar).tier
+            },
             row(HoldsDetail(1, Detail("c", "gold")), "note", Why.IGNORED, Detail::class.java) {
                 (it as HoldsDetail).detail.note
             },

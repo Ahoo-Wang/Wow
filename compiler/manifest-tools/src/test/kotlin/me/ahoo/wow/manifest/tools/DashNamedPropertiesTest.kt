@@ -362,6 +362,17 @@ class DashNamedPropertiesTest {
     }
 
     @Test
+    fun `non-Kotlin classes and classes whose serializer cannot be resolved are skipped for other checks`() {
+        DashNamedProperties.problems(listOf(JavaUnheldEvent::class.java)).assert().isEmpty()
+        assertThrows<tools.jackson.databind.DatabindException> {
+            DashNamedProperties.problems(listOf(WoConflicting::class.java))
+        }.message.assert().contains("Conflicting getter")
+        assertThrows<StackOverflowError> {
+            DashNamedProperties.problems(listOf(WmDeep::class.java))
+        }
+    }
+
+    @Test
     fun `the message says why the property is written under another name, and how to name it`() {
         val message = refusal(state = SeveralDashes::class.java)
         message.assert().isEqualTo(

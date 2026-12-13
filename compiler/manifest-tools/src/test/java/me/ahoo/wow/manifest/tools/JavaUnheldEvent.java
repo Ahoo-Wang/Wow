@@ -19,6 +19,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 /** A Java event whose ignored constructor-set final field is lost on replay (#9188). */
 public class JavaUnheldEvent {
+    public static final String CONSTANT = "ignored-static";
+
     public final int level;
 
     @JsonIgnore
@@ -32,5 +34,21 @@ public class JavaUnheldEvent {
     public JavaUnheldEvent(int level, String tier) {
         this.level = level;
         this.tier = tier;
+    }
+
+    /** A Java event with only a no-arg constructor: its final field is fixed, never constructor-supplied. */
+    public static class NoArgFixed {
+        public int level;
+
+        @JsonIgnore
+        public final String fixed = "constant";
+    }
+
+    /** A Java event with a no-arg constructor and an ignored mutable field assigned after construction. */
+    public static class NoArgMutable {
+        public int level;
+
+        @JsonIgnore
+        public String note = "default";
     }
 }

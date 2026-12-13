@@ -670,6 +670,8 @@ class WrittenModelTest {
         mismatches.assert().isEmpty()
         val access: CsAccess = WowJson.mapper.readValue("""{"r":"r","w":"read"}""")
         access.w.assert().isEqualTo("read")
+        WrittenNode.TypeId(WrittenNode.TypeIdInclusion.PROPERTY, "kind", WrittenNode.TypeIdKind.NAME)
+            .visible.assert().isFalse()
     }
 
     /**

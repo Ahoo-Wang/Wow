@@ -13,8 +13,15 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonAutoDetect
+import com.fasterxml.jackson.annotation.JsonBackReference
+import com.fasterxml.jackson.annotation.JsonManagedReference
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -27,6 +34,10 @@ import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.module.kotlin.KotlinInvalidNullException
 
 /**
@@ -85,6 +96,185 @@ class HiddenTypeIdPropertyTest {
     class PropertyBranch(val kind: String = "unset", val amount: Double = 0.0) : PropertyBase()
 
     class HolderOfProperty(val item: PropertyBase)
+
+    /** Polymorphic branches that unwrap a type holding the hidden type id property (#9193). */
+    data class KindTag(val kind: String = "unset")
+
+    class FixedKindTag {
+        val kind: String get() = "fixed-tag"
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(value = UnwrappedKindBranch::class, name = "wrapped"))
+    open class UnwrappedBase
+
+    class UnwrappedKindBranch(
+        @field:JsonUnwrapped val tag: KindTag,
+        val amount: Double = 0.0,
+    ) : UnwrappedBase()
+
+    class HolderOfUnwrapped(val item: UnwrappedBase)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(value = UnwrappedFixedBranch::class, name = "fixed-tag"))
+    open class UnwrappedFixedBase
+
+    class UnwrappedFixedBranch(
+        @field:JsonUnwrapped val tag: FixedKindTag = FixedKindTag(),
+        val amount: Double = 0.0,
+    ) : UnwrappedFixedBase() {
+        private val extra = LinkedHashMap<String, String>()
+
+        @JsonAnyGetter
+        fun extra(): Map<String, String> = extra
+
+        @JsonAnySetter
+        fun putExtra(key: String, value: String) {
+            extra[key] = value
+        }
+    }
+
+    class HolderOfUnwrappedFixed(val item: UnwrappedFixedBase)
+
+    /** Branch with a write-only property beside its hidden type id. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(value = WriteOnlySiblingBranch::class, name = "wo"))
+    open class WriteOnlySiblingBase
+
+    class WriteOnlySiblingBranch(val kind: String = "unset") : WriteOnlySiblingBase() {
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var secret: String = "s"
+    }
+
+    class HolderOfWriteOnlySibling(val item: WriteOnlySiblingBase)
+
+    /** Polymorphic property whose branch is a platform class (`kotlin.Pair`). */
+    class HolderOfPlatformBranch(
+        @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "first")
+        @JsonSubTypes(JsonSubTypes.Type(value = Pair::class, name = "pair"))
+        val item: Any,
+    )
+
+    /** Unwrapped inner objects with custom reader, platform type, and final field. */
+    @JsonDeserialize(using = CustomKindTagDeserializer::class)
+    data class CustomKindTag(val kind: String = "custom")
+
+    class CustomKindTagDeserializer : ValueDeserializer<CustomKindTag>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): CustomKindTag = CustomKindTag("custom")
+    }
+
+    @JsonAutoDetect(fieldVisibility = JsonAutoDetect.Visibility.ANY)
+    class FinalFieldTag {
+        @JvmField
+        val kind: String = "final-tag"
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(value = UnwrappedCustomBranch::class, name = "custom"),
+        JsonSubTypes.Type(value = UnwrappedFinalFieldBranch::class, name = "final-tag"),
+    )
+    open class UnwrappedSafeBase
+
+    class UnwrappedCustomBranch(
+        @field:JsonUnwrapped val tag: CustomKindTag = CustomKindTag(),
+        val amount: Double = 0.0,
+    ) : UnwrappedSafeBase()
+
+    class UnwrappedFinalFieldBranch(
+        @field:JsonUnwrapped val tag: FinalFieldTag = FinalFieldTag(),
+        val amount: Double = 0.0,
+    ) : UnwrappedSafeBase()
+
+    class HolderOfUnwrappedSafe(val item: UnwrappedSafeBase)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "first")
+    @JsonSubTypes(JsonSubTypes.Type(value = UnwrappedPlatformBranch::class, name = "p"))
+    open class UnwrappedPlatformBase
+
+    class UnwrappedPlatformBranch(
+        @field:JsonUnwrapped val pair: Pair<String, String> = "p" to "v",
+        val amount: Double = 0.0,
+    ) : UnwrappedPlatformBase()
+
+    class HolderOfUnwrappedPlatform(val item: UnwrappedPlatformBase)
+
+    /** Managed-reference hidden type id: snapshot writer does not lose managed references. */
+    class RefChild(val name: String = "c") {
+        @JsonBackReference
+        var parent: Any? = null
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(value = BackRefBranch::class, name = "ref"),
+        JsonSubTypes.Type(value = UnwrappedBackRefBranch::class, name = "uref"),
+    )
+    open class BackRefBase
+
+    class BackRefBranch(val amount: Double = 0.0) : BackRefBase() {
+        @JsonManagedReference
+        var kind: RefChild? = null
+    }
+
+    class BackRefTag {
+        @JsonManagedReference
+        var kind: RefChild? = null
+    }
+
+    class UnwrappedBackRefBranch(
+        @field:JsonUnwrapped val tag: BackRefTag = BackRefTag(),
+        val amount: Double = 0.0,
+    ) : BackRefBase()
+
+    class HolderOfBackRef(val item: BackRefBase)
+
+    /** Branch with a custom deserializer (`readsProperties == false`). */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(value = CustomReadBranch::class, name = "custom"))
+    open class CustomReadBase
+
+    @JsonDeserialize(using = CustomReadBranchDeserializer::class)
+    class CustomReadBranch(val kind: String = "custom", val amount: Double = 0.0) : CustomReadBase()
+
+    class CustomReadBranchDeserializer : ValueDeserializer<CustomReadBranch>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): CustomReadBranch {
+            val tree = ctxt.readTree(p)
+            return CustomReadBranch("custom", tree.get("amount").asDouble())
+        }
+    }
+
+    class HolderOfCustomRead(val item: CustomReadBase)
+
+    /** Field-read branches: a final field is ignored on write-back, a mutable field is lost. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(value = FinalFieldBranch::class, name = "final-field"))
+    open class FinalFieldBase
+
+    @JsonAutoDetect(fieldVisibility = JsonAutoDetect.Visibility.ANY)
+    class FinalFieldBranch : FinalFieldBase() {
+        @JvmField
+        val kind: String = "final-field"
+
+        @JvmField
+        var amount: Double = 0.0
+    }
+
+    class HolderOfFinalField(val item: FinalFieldBase)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(value = MutableFieldBranch::class, name = "mut-field"))
+    open class MutableFieldBase
+
+    class MutableFieldBranch : MutableFieldBase() {
+        @JvmField
+        var kind: String = "unset"
+
+        @JvmField
+        var amount: Double = 0.0
+    }
+
+    class HolderOfMutableField(val item: MutableFieldBase)
 
     private fun fragment(
         state: Class<*> = PlainState::class.java,
@@ -192,5 +382,61 @@ class HiddenTypeIdPropertyTest {
         if (message.startsWith("States whose classes read a value")) {
             message.assert().contains("item<PropertyBranch>.kind", "visible = true")
         }
+    }
+
+    @Test
+    fun `unwrapped hidden type id read by inner class is refused while unwrapped fixed kind and custom reader pass`() {
+        val wrappedError = assertThrows<IllegalStateException> { complete(state = HolderOfUnwrapped::class.java) }
+        wrappedError.message.assert().contains(
+            "States whose classes read a value Wow's JSON leaves out",
+            "item<UnwrappedKindBranch>.kind",
+            "a constructor parameter of ${KindTag::class.java.name}",
+            "visible = true",
+        )
+
+        complete(state = HolderOfUnwrappedFixed::class.java).defs.assert().isNotEmpty()
+        complete(state = HolderOfCustomRead::class.java).defs.assert().isNotEmpty()
+    }
+
+    @Test
+    fun `field-read hidden type id refuses mutable field and accepts final field`() {
+        val mutableError = assertThrows<IllegalStateException> { complete(state = HolderOfMutableField::class.java) }
+        mutableError.message.assert().contains(
+            "States whose classes read a value Wow's JSON leaves out",
+            "item<MutableFieldBranch>.kind",
+            "visible = true",
+        )
+
+        complete(state = HolderOfFinalField::class.java).defs.assert().isNotEmpty()
+    }
+
+    @Test
+    fun `platform, unwrapped custom, unwrapped final-field, write-only sibling, and back-ref branches behave consistently`() {
+        val models = WrittenModels()
+        UnwrittenReads.problems("platform", HolderOfPlatformBranch::class.java, UnwrittenReads.Writer.SNAPSHOT, models)
+            .assert().isEmpty()
+        UnwrittenReads.problems(
+            "unwrapped-safe",
+            HolderOfUnwrappedSafe::class.java,
+            UnwrittenReads.Writer.SNAPSHOT,
+            models,
+        ).assert().isEmpty()
+        UnwrittenReads.problems(
+            "unwrapped-platform",
+            HolderOfUnwrappedPlatform::class.java,
+            UnwrittenReads.Writer.SNAPSHOT,
+            models,
+        ).assert().isEmpty()
+        UnwrittenReads.problems("back-ref", HolderOfBackRef::class.java, UnwrittenReads.Writer.SNAPSHOT, models)
+            .assert().isEmpty()
+
+        val siblingProblems = UnwrittenReads.problems(
+            "wo-sibling",
+            HolderOfWriteOnlySibling::class.java,
+            UnwrittenReads.Writer.SNAPSHOT,
+            models,
+        ).map { it.what }
+        siblingProblems.any { it.contains("item<WriteOnlySiblingBranch>.kind") && it.contains("visible = true") }
+            .assert().isTrue()
     }
 }

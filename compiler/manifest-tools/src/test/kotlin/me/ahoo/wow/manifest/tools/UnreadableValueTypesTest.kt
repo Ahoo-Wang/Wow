@@ -14,6 +14,8 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -27,7 +29,9 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.exc.InvalidDefinitionException
+import java.util.Optional
 import java.util.function.Supplier
 
 /**
@@ -46,6 +50,27 @@ class UnreadableValueTypesTest {
     data class CrateHolder(val id: String, val armed: CrateArmed)
 
     data class CrateCallbacks(val id: String, val callbacks: List<() -> Unit> = emptyList())
+
+    data class CrateCallbackMap(val id: String, val callbacks: Map<String, () -> Unit> = emptyMap())
+
+    data class CrateCallbackRef(val id: String, val callback: Optional<() -> Unit> = Optional.empty())
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(value = CallbackAction::class, name = "cb"))
+    sealed interface Action
+
+    data class CallbackAction(val run: () -> Unit = {}) : Action
+
+    data class CrateAction(val id: String, val action: Action)
+
+    @JsonDeserialize(`as` = ReadAsImpl::class)
+    interface ReadAsAction {
+        val run: () -> Unit
+    }
+
+    data class ReadAsImpl(override val run: () -> Unit = {}) : ReadAsAction
+
+    data class CrateReadAs(val id: String, val action: ReadAsAction)
 
     data class CrateIgnored(val note: String, @JsonIgnore val onArm: () -> Unit = {})
 
@@ -84,7 +109,8 @@ class UnreadableValueTypesTest {
         command: Class<*>? = null,
         event: Class<*>? = null,
         response: Class<*>? = null,
-    ): Manifest = SchemaIntrospector(javaClass.classLoader, emptyMap(), WrittenModels())
+        overrides: Map<String, String> = emptyMap(),
+    ): Manifest = SchemaIntrospector(javaClass.classLoader, overrides, WrittenModels())
         .complete(fragment(state, command, event, response))
 
     @Test
@@ -121,6 +147,38 @@ class UnreadableValueTypesTest {
                 "Payloads whose classes read a value Wow's JSON has no reader for",
                 "kotlin.jvm.functions.Function0",
             )
+        assertThrows<IllegalStateException> { complete(event = CrateCallbackMap::class.java) }.message.assert()
+            .contains("callbacks{}", "kotlin.jvm.functions.Function0")
+        assertThrows<IllegalStateException> { complete(event = CrateCallbackRef::class.java) }.message.assert()
+            .contains("callback", "kotlin.jvm.functions.Function0")
+        assertThrows<IllegalStateException> { complete(event = CrateAction::class.java) }.message.assert()
+            .contains("action<CallbackAction>.run", "kotlin.jvm.functions.Function0")
+        assertThrows<IllegalStateException> {
+            WrittenModelRefusals.requireSupported(
+                all = emptyList(),
+                statesAndEvents = listOf(CrateReadAs::class.java),
+                commands = emptyList(),
+                declared = emptySet(),
+                models = WrittenModels(),
+            )
+        }.message.assert().contains("action.run", "kotlin.jvm.functions.Function0")
+    }
+
+    @Test
+    fun `declared schema overrides for the property, value type, or owner bypass unreadable value refusal`() {
+        val objSchema = """{"type":"object"}"""
+        complete(
+            command = CrateArmed::class.java,
+            overrides = mapOf("${CrateArmed::class.java.name}#onArm" to objSchema),
+        ).defs.assert().isNotEmpty()
+        complete(
+            command = CrateArmed::class.java,
+            overrides = mapOf(Function0::class.java.name to objSchema),
+        ).defs.assert().isNotEmpty()
+        complete(
+            command = CrateHolder::class.java,
+            overrides = mapOf(CrateArmed::class.java.name to objSchema),
+        ).defs.assert().isNotEmpty()
     }
 
     @Test

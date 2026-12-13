@@ -208,6 +208,14 @@ class UnwrittenReadsStatesTest {
         var mid: MidUnwrappedNothingWritten = MidUnwrappedNothingWritten()
     }
 
+    /** Reaches the same unwrapped inner object both unwrapped and as a direct property. */
+    class HoldsUnwrappedAndDirect(val note: String) {
+        @field:JsonUnwrapped
+        var mid: MidUnwrappedNothingWritten = MidUnwrappedNothingWritten()
+
+        var direct: MidUnwrappedNothingWritten = MidUnwrappedNothingWritten()
+    }
+
     data class UnwrappedDefaulted(
         val shown: String = "",
         @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String = "default",
@@ -365,6 +373,16 @@ class UnwrittenReadsStatesTest {
             )
             .doesNotContain("States whose classes read a value Wow's JSON leaves out")
         roundTrip(DashState("k")).isFailure.assert().describedAs("its snapshot does not read back").isTrue()
+    }
+
+    @Test
+    fun `an unwrapped type also held directly is checked once without looping`() {
+        val error = complete(HoldsUnwrappedAndDirect::class.java).exceptionOrNull()
+        error.assert().isInstanceOf(IllegalStateException::class.java)
+        error!!.message.assert().contains(
+            "States whose classes read a value Wow's JSON leaves out",
+            "direct.pin, a setter of ${OnlyWriteOnlyBody::class.java.name}",
+        )
     }
 
     companion object {
