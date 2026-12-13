@@ -49,6 +49,15 @@ class MongoLogSizeLimitTest : MongoLogFixtures() {
             .assert().isInstanceOf(AppendOutcome.Rejected::class.java)
     }
 
+    @Test
+    fun `a stream a byte past the size limit is refused beside another, which commits, in a group`(): Unit =
+        runBlocking {
+            val pad = padAtLimit()
+            val outcomes = log.appendAll(listOf(Append.of(padded("edge-5", pad + 1)), Append.of(padded("edge-6", 1))))
+            outcomes[0].assert().isInstanceOf(AppendOutcome.Rejected::class.java)
+            outcomes[1].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        }
+
     /** The pad that makes a stream of an id of [PROBE]'s length exactly [LIMIT] bytes as stored. */
     private suspend fun padAtLimit(): Int {
         log.append(padded(PROBE, 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
