@@ -57,6 +57,7 @@ class UnheldMatrixTest {
         val back = runCatching {
             StateJson.mapper.readValue(StateJson.mapper.writeValueAsString(state), state.javaClass)
         }.getOrNull()
+        back.assert().describedAs("$row reads back").isNotNull()
         val refused = UnheldStateMembers.problems("s", state.javaClass, WrittenModels())
             .mapTo(HashSet()) { "${it.type.name}#${it.name}" }
         val other = runCatching {
@@ -76,6 +77,7 @@ class UnheldMatrixTest {
             }
         }
         wrong.assert().describedAs("$row: ${slots.map { it.where }}").isEmpty()
+        refused.assert().describedAs("$row refuses only members it sets").isSubsetOf(slots.map { it.where })
     }
 
     /**
@@ -176,33 +178,38 @@ class UnheldMatrixTest {
             Row(name, create, knownMisses)
 
         private const val CREATOR_MISS = "a creator's parameter of no field of its own may set any member of its class"
+        private const val UNSEEN_MISS = "Jackson does not see it, and the member does not declare it ignored: #9213"
+
+        private fun unseen(type: Class<*>, member: String) = mapOf("${type.name}#$member" to UNSEEN_MISS)
 
         @JvmStatic
         fun rows(): List<Row> = listOf(
             row("Boolean is-names") { MxIsFlags() },
             row("has- and get-prefixed names") { MxPrefixed() },
-            row("acronyms, digits, underscores") { MxAcronyms() },
+            row("acronyms, digits, underscores", unseen(MxAcronyms::class.java, "_under")) { MxAcronyms() },
             row("renamed and aliased") { MxRenamed() },
             row("a renamed constructor parameter") { MxParamRenamed() },
             row("ignored at each site") { MxIgnoredSites() },
             row("setter visibility") { MxSetVisibility() },
-            row("whole-property visibility") { MxWholeVisibility() },
+            row("whole-property visibility", unseen(MxWholeVisibility::class.java, "whole")) { MxWholeVisibility() },
             row("lateinit, nullable, @JvmField, @JvmName, delegated, @Transient, value class") { MxKinds() },
             row("constructor and body properties") { MxCtor() },
             row("an inherited var") { MxSub() },
             row("an overridden var") { MxOverrider() },
             row("an interface's var") { MxFaceImpl() },
             row("an abstract base's accessor pair over a subclass's member") { MxTally() },
-            row("a base class's private var a subclass's hides") { MxHider() },
+            row("a base class's private var a subclass's hides", unseen(MxHiddenBase::class.java, "shadowed")) {
+                MxHider()
+            },
             row("a backing var behind a setter") { MxBackedSetter() },
             row("a backing var behind a creator") { MxBackedCreator() },
             row(
                 "an ignored var beside a creator-backed property",
                 mapOf("${MxBackedCreatorBeside::class.java.name}#ignoredBeside" to CREATOR_MISS),
             ) { MxBackedCreatorBeside() },
-            row("a backing list behind a getter") { MxBackedList() },
-            row("a backing map behind a getter") { MxBackedMap() },
-            row("a backing number behind a getter") { MxBackedCount() },
+            row("a backing list behind a getter", unseen(MxBackedList::class.java, "lines")) { MxBackedList() },
+            row("a backing map behind a getter", unseen(MxBackedMap::class.java, "tags")) { MxBackedMap() },
+            row("a backing number behind a getter", unseen(MxBackedCount::class.java, "counted")) { MxBackedCount() },
             row("a list with a private setter") { MxPrivateSetList() },
             row("a held value object") { MxBox() },
             row("an unwrapped member") { MxUnwrapping() },

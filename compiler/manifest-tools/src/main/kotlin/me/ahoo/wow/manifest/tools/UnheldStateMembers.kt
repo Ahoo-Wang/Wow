@@ -30,34 +30,32 @@ import kotlin.reflect.jvm.javaSetter
 import me.ahoo.wow.manifest.tools.WrittenNode as Node
 
 /**
- * The build's check that every value a state's sourcing functions can assign survives its snapshot (#9181): Wow's JSON
- * writes a state in its snapshot, the state a node shares and a state event's state, and reads it back from them, so a
- * member assignable after construction that it does not both write and read back holds, in a state loaded from a
- * snapshot, the value its class gives on construction, not the one its events set, and a decide function reads that.
+ * The build's check that a value a state's sourcing functions can assign, which the member itself declares Wow's JSON
+ * leaves out, is refused (#9181): Wow's JSON writes a state in its snapshot, the state a node shares and a state event's
+ * state, and reads it back from them, so such a member holds, in a state loaded from a snapshot, the value its class
+ * gives on construction, not the one its events set, and a decide function reads that.
  *
  * Such a member is a Kotlin `var` with a backing field (a private one, a `lateinit` one, a `@JvmField` one, a delegated
- * one's delegate) or a Java field neither static nor final, of the state's class or of any object its JSON holds (a
- * value object, an unwrapped member's class, a container's element, a polymorphic value's branch: the state's model,
- * [WrittenModel]). It is held when Jackson's writer and Jackson's reader of its class both reach it: through its field,
- * its getter, its setter or a creator's parameter of the property Jackson makes of it. Whatever leaves it out is
- * Jackson's to say, never this check's: `@JsonIgnore` on any of its accessors, `@JsonIgnoreProperties`, a class
- * `@JsonIgnoreType` marks, a mix-in, a transient field, a visibility. A member read and not written is [UnwrittenReads]'
- * (it refuses it, knows it set again, or takes it as a back reference, which the reader sets from its holder).
+ * one's delegate; not a property a subclass overrides) or a Java field neither static nor final, of the state's class
+ * or of any object its JSON holds (a value object, an unwrapped member's class, a container's element, a polymorphic
+ * value's branch: the state's model, [WrittenModel]). It is refused when it is itself explicitly ignored: an
+ * `@JsonIgnore` on its field or one of its accessors (as Jackson's introspection reads it, a bundle or a mix-in
+ * included), its name in the class's `@JsonIgnoreProperties`, or a `@JvmField @Transient` field; and when the model,
+ * at the object's position, does not both write and read back any property Jackson makes of it (every definition its
+ * field, getter or setter belongs to). A member Wow's JSON leaves out for a reason it does not declare itself (one
+ * Jackson does not see, one written and not read back) is taken: inferring it refused shapes whose snapshot
+ * round-trips, #9213. A member read and not written is [UnwrittenReads]'.
  *
- * Not refused, since the build cannot tell an evolve changes it: a `val` (a lazy one included) holding a mutable value,
- * whose content a sourcing function may change and a snapshot leaves out when Wow's JSON does not write it. Nor, since
- * the build cannot tell which member they set: the members of a class, and of its superclasses, with a property Wow's
- * JSON writes and reads back through a setter or a creator's parameter of no field of its own, or whose any-setter
- * reads back its any-getter's entries; an ignored member among them is a known miss. Not
- * walked: a class its reader reads whole (a delegating creator, a deserializer of its own), whose members the reader
- * does not set one by one.
+ * Not refused, since the build cannot tell which member they set: the members of an object whose class, at any level,
+ * has a property Wow's JSON writes and reads back through a setter or a creator's parameter of no field of its own,
+ * or whose any-setter reads back its any-getter's entries; an ignored member among them is a known miss. Not walked: a
+ * class its reader reads whole (a delegating creator, a deserializer of its own).
  */
 internal object UnheldStateMembers {
     /** Why a member is not held: what Wow's JSON does with it. */
     enum class Why(val text: String) {
-        IGNORED("Jackson ignores it"),
-        UNSEEN("Jackson does not see it: a transient field, or one of no accessor Jackson takes"),
-        UNREAD("written and not read back"),
+        IGNORED("ignored explicitly: by its own @JsonIgnore or access marks, or the class's @JsonIgnoreProperties"),
+        TRANSIENT("a @JvmField @Transient field, which Jackson does not see"),
     }
 
     /** A member [name] of [type] in the state [label] that a snapshot does not hold, and [why]. */
@@ -98,10 +96,8 @@ internal object UnheldStateMembers {
             } + ". A snapshot, the state a node shares and a state event's state hold what Wow's JSON writes and " +
             "reads back, so a state loaded from one holds the value such a member's class gives on construction, " +
             "not the one its events set, and a decide function reads that. Have Wow's JSON write it and read it " +
-            "back (remove what ignores it; give it, or the property that exposes it, a setter or a constructor " +
-            "parameter Jackson takes: Wow's JSON uses no getter as a setter, so a private var behind a getter-only " +
-            "val is written and never read back), or make it a val, a by lazy val or a computed getter derived " +
-            "from the members Wow's JSON writes."
+            "back (remove what ignores it), or make it a val, a by lazy val or a computed getter derived from the " +
+            "members Wow's JSON writes."
 
     /**
      * The members of [owner]'s class that [owner], as the model holds it at its position, does not hold: what Wow's
@@ -119,36 +115,41 @@ internal object UnheldStateMembers {
         val reads = reading.introspectBeanDescription(type)
         val written = owner.properties.filter { it.written }.mapTo(HashSet()) { it.internalName }
         val read = owner.properties.filter { it.read != null }.mapTo(HashSet()) { it.internalName }
-        val anyGetter = writes.findAnyGetter()?.member
-        // The any-getter's property, which a field of its name joins (a Java field behind `getExtras`).
-        val anyGetterName = anyGetter?.let { getter ->
-            (writes.findProperties() + reads.findProperties())
-                .firstOrNull { definition -> membersOf(definition).any { it.member == getter } }?.internalName
-        }
         // An any-setter reads back what an any-getter writes, from members the build cannot tell.
         val entriesHeld = owner.open?.anyGetter != null && owner.anySetter != null
         val members = assignableOf(type.rawClass)
         // A setter or a creator's parameter of no field of its own anywhere in the object's class may set any member.
         val bridging = isBridging(writes, reads, written, read, members)
+        val ignoredNames = reads.ignoredPropertyNames + attempt {
+            reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
+        }.orEmpty()
+        val marked = ignoreMarked(reading, reads, writes)
         return members.mapNotNull { member ->
             val names = internalNamesOf(member, members, writes, reads)
-            val isWritten = names.any { it in written }
-            val isRead = names.any { it in read }
+            val held = names.any { it in written } && names.any { it in read }
             when {
-                // Written as entries under other names, which no any-setter reads back.
-                anyGetter != null && (anyGetter in member.accessors || anyGetterName in names) ->
-                    Triple(member.declaring, member.name, Why.UNREAD).takeIf { owner.anySetter == null }
-                isWritten && isRead -> null
-                // A setter or a creator's parameter of no field of its own, or an any-setter, may set it: no telling.
-                bridging || entriesHeld -> null
-                // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference;
-                // in an object with an any-getter neither check refuses it (#9180).
-                isRead -> null
-                isWritten -> Triple(member.declaring, member.name, Why.UNREAD)
-                isIgnored(writes, reads, member) -> Triple(member.declaring, member.name, Why.IGNORED)
-                else -> Triple(member.declaring, member.name, Why.UNSEEN)
+                held || bridging || entriesHeld -> null
+                // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference.
+                names.any { it in read } -> null
+                member.accessors.any { it in marked } || member.name in ignoredNames || names.any { it in ignoredNames } ->
+                    Triple(member.declaring, member.name, Why.IGNORED)
+                member.transientField -> Triple(member.declaring, member.name, Why.TRANSIENT)
+                // Left out for a reason the member does not declare itself: taken, #9213.
+                else -> null
             }
         }
+    }
+
+    /**
+     * The Java members of the class Jackson's introspection finds an ignoral marker on (`@JsonIgnore`, in a bundle or a
+     * mix-in as well): its fields and its methods, as the reader's and the writer's descriptions hold them.
+     */
+    private fun ignoreMarked(reading: DeserializationContext, vararg described: BeanDescription): Set<Member> {
+        val introspector = reading.annotationIntrospector
+        return described.flatMap { description ->
+            description.classInfo.fields() + description.classInfo.memberMethods()
+        }.filter { member -> attempt { introspector.hasIgnoreMarker(reading.config, member) } == true }
+            .mapNotNullTo(HashSet()) { it.member }
     }
 
     /**
@@ -204,7 +205,12 @@ internal object UnheldStateMembers {
     }
 
     /** A member a sourcing function can assign: [accessors] are its field, getter and setter. */
-    private class Assignable(val declaring: Class<*>, val name: String, val accessors: List<Member>)
+    private class Assignable(
+        val declaring: Class<*>,
+        val name: String,
+        val accessors: List<Member>,
+        val transientField: Boolean = false,
+    )
 
     /**
      * [type]'s members assignable after construction, its own and its supertypes', each level read as it is written.
@@ -230,22 +236,16 @@ internal object UnheldStateMembers {
             .filter { it.visibility == KVisibility.PRIVATE || it.name !in overridden }
             .mapNotNull { property ->
                 val field = attempt { property.javaField } ?: return@mapNotNull null
-                val accessors = listOfNotNull(field, attempt { property.javaGetter }, attempt { property.javaSetter })
-                Assignable(level, property.name, accessors)
+                val getter = attempt { property.javaGetter }
+                val accessors = listOfNotNull(field, getter, attempt { property.javaSetter })
+                // A `@JvmField` property has no getter; `@Transient` makes its field transient.
+                val jvmFieldTransient = getter == null && Modifier.isTransient(field.modifiers)
+                Assignable(level, property.name, accessors, jvmFieldTransient)
             }
 
     private fun javaAssignable(level: Class<*>): Sequence<Assignable> = level.declaredFields.asSequence()
         .filter { !it.isSynthetic && !Modifier.isStatic(it.modifiers) && !Modifier.isFinal(it.modifiers) }
         .map { Assignable(level, it.name, listOf(it)) }
-
-    /**
-     * Whether Jackson's descriptions know [member] and leave it out: by a name an explicit ignoral names (the reader's
-     * description collects them; the writer's collects none), or as a property its writer drops
-     * (`@JsonIgnoreProperties`, `@JsonIgnoreType`).
-     */
-    private fun isIgnored(writes: BeanDescription, reads: BeanDescription, member: Assignable): Boolean =
-        member.name in reads.ignoredPropertyNames ||
-            writes.findProperties().any { definition -> membersOf(definition).any { it.member in member.accessors } }
 
     private fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }
 }
