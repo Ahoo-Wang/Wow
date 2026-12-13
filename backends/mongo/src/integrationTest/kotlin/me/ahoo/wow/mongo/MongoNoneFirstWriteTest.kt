@@ -68,7 +68,9 @@ class MongoNoneFirstWriteTest {
         runBlocking {
             val database = newDatabase()
             val context = MongoLogFixture.newContext("none")
-            createByHand(database, logName(context))
+            // Its request key made, its version key not: the keys are checked as they are made, the version key last.
+            log(database, context, Ddl.AUTO, listOf(ORDER))
+            client.getDatabase(database).getCollection(logName(context)).dropIndex("version_key")
             val log = log(database, context, Ddl.NONE)
             assertThrownBy<IllegalStateException> {
                 runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
