@@ -133,26 +133,59 @@ class ArchitectureTest {
             "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
                 "ClickHouseWarehouseCatalog.kt" to "ClickHouse's own JSON",
         )
-        val builders = repositoryRoot.walkTopDown()
-            .onEnter { it.name != "build" && it.name != "node_modules" && !it.name.startsWith(".") }
-            .filter { it.isFile && it.extension == "kt" && "/src/main/" in it.invariantSeparatorsPath }
-            // The compiler and the test tooling run at build or test time: what they read is not what Wow stores.
-            .filterNot { file ->
-                TOOLING.any {
-                    file.relativeTo(
-                        repositoryRoot
-                    ).invariantSeparatorsPath.startsWith(it)
-                }
-            }
-            .filter { JSON_MAPPER_BUILDER.containsMatchIn(it.readText()) }
-            .map { it.relativeTo(repositoryRoot).invariantSeparatorsPath }
-            .toSet()
+        val builders = ArchitectureRules.jsonMapperBuilders(repositoryRoot)
         (builders - readersOfOtherJson.keys).assert()
             .describedAs("Build a mapper with WowJson.builder(), or list the reader here with its reason")
             .isEmpty()
         (readersOfOtherJson.keys - builders).assert().describedAs(
             "Listed readers that build no mapper any more"
         ).isEmpty()
+    }
+
+    @Test
+    fun `JSON mapper funnel should catch non-builder factories and ignore build tooling`(@TempDir root: File) {
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/JacksonKotlin.kt",
+            "package me.ahoo.wow.runtime\nprivate val mapper = jacksonObjectMapper()\n",
+        )
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/DslMapper.kt",
+            "package me.ahoo.wow.runtime\nprivate val mapper = jsonMapper { }\n",
+        )
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/DirectJsonMapper.kt",
+            "package me.ahoo.wow.runtime\nprivate val mapper = JsonMapper()\n",
+        )
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/DirectObjectMapper.kt",
+            "package me.ahoo.wow.runtime\nprivate val mapper = ObjectMapper()\n",
+        )
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/SharedMapper.kt",
+            "package me.ahoo.wow.runtime\nprivate val mapper = JsonMapper.shared()\n",
+        )
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/SafeUse.kt",
+            "package me.ahoo.wow.runtime\nfun wowJsonMapper(): JsonMapper = WowJson.mapper\n",
+        )
+        root.writeSource(
+            ArchitectureRules.COMPILER.dir,
+            "me/ahoo/wow/compiler/ToolingMapper.kt",
+            "package me.ahoo.wow.compiler\nprivate val mapper = jacksonObjectMapper()\n",
+        )
+        ArchitectureRules.jsonMapperBuilders(root).assert().containsExactlyInAnyOrder(
+            "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/JacksonKotlin.kt",
+            "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/DslMapper.kt",
+            "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/DirectJsonMapper.kt",
+            "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/DirectObjectMapper.kt",
+            "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/SharedMapper.kt",
+        )
     }
 
     @TestFactory
@@ -255,6 +288,46 @@ class ArchitectureTest {
             "settings.gradle.kts: :wow-core",
             "app/build.gradle.kts: :example-domain",
             "app/build.gradle.kts: :wow-core",
+        )
+    }
+
+    @Test
+    fun `deleted 9x rule should catch deleted coordinates with or without a version while allowing substituted release artifacts`(
+        @TempDir root: File,
+    ) {
+        File(root, "settings.gradle.kts").writeText(
+            """
+            //region wow
+            include(":mongo")
+            project(":mongo").projectDir = file("backends/mongo")
+            include(":test-dsl")
+            project(":test-dsl").projectDir = file("test/test-dsl")
+            include(":view-store-domain")
+            project(":view-store-domain").projectDir = file("platform/view-store/view-store-domain")
+            include(":app")
+            project(":app").projectDir = file("app")
+            //endregion
+            """.trimIndent(),
+        )
+        File(root, "app").apply { mkdirs() }.resolve("build.gradle.kts").writeText(
+            """
+            dependencies {
+                implementation("me.ahoo.wow:wow-mongo")
+                testImplementation("me.ahoo.wow:wow-test")
+                implementation("me.ahoo.wow:wow-core")
+                implementation("me.ahoo.wow:wow-core:9.3.0")
+                implementation("me.ahoo.wow:wow-mongo:9.3.0")
+                implementation("me.ahoo.wow:wow-view-store-domain")
+                implementation("me.ahoo.wow:example-domain:9.3.0")
+            }
+            """.trimIndent(),
+        )
+        ArchitectureRules.deletedNineXViolations(root).assert().containsExactly(
+            "app/build.gradle.kts: me.ahoo.wow:example-domain:9.3.0",
+            "app/build.gradle.kts: me.ahoo.wow:wow-core",
+            "app/build.gradle.kts: me.ahoo.wow:wow-core:9.3.0",
+            "app/build.gradle.kts: me.ahoo.wow:wow-mongo:9.3.0",
+            "app/build.gradle.kts: me.ahoo.wow:wow-view-store-domain",
         )
     }
 
@@ -402,6 +475,3 @@ class ArchitectureTest {
         const val REPOSITORY_ROOT = "wow-test.repository.root"
     }
 }
-
-private val JSON_MAPPER_BUILDER = Regex("""\bJsonMapper\.builder\(""")
-private val TOOLING = listOf("compiler/", "test/")

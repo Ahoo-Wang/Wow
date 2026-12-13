@@ -90,6 +90,10 @@ class ConfigurationReadersTest {
             val c = System.getProperty("wow-test.snapshot.update")
             val d = environment.getProperty("WOW.routing")
             // System.getProperty("WOW.snapshot.update") in a comment
+            val e = System.setProperty("WOW.snapshot.update", "true")
+            val f = System.setProperty(SWITCH, "mongodb://localhost")
+            val g = System.setProperty("wow-test.snapshot.update", "true")
+            val h = System.setProperty("WOW.internal.host", "127.0.0.1")
             """.trimIndent().replace("WOW.", "wow."),
         )
         File(root, "core/runtime/build.gradle.kts").writeText(
@@ -106,6 +110,8 @@ class ConfigurationReadersTest {
             .assert().containsExactlyInAnyOrder(
                 "Switches.kt:2",
                 "Switches.kt:3",
+                "Switches.kt:7",
+                "Switches.kt:8",
                 "build.gradle.kts:1",
                 "build.gradle.kts:2",
                 "build.gradle.kts:3",

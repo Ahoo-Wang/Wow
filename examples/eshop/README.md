@@ -175,7 +175,7 @@ curl -s -X POST localhost:8081/eshop-catalog/product/snapshot/query -H 'Content-
   "pagination": {"index": 1, "size": 2}}'
 ```
 
-`GET` on the same path answers the model's descriptor: its fields and their operators. The guide does not describe the filter language yet ([G15](DX-GAPS.md)).
+`GET` on the same path answers the model's descriptor: its fields and their operators; the [Query Language](https://wow.ahoo.me/reference/query-language) reference describes the filter language.
 
 The catalog also serves service routes of its own code, `Storefront` (`@ServiceRoute`, [Service Routes](https://wow.ahoo.me/guide/service-routes)): `GET /eshop-catalog/listings/{id}`, a published product as a shopper sees it, `204 No Content` for any other; `GET /eshop-catalog/categories/{categoryId}/listings?limit=`, a category's published products, cheapest first; and `POST /eshop-catalog/quotes`, the price of a basket's lines. The web app's generated client calls them as `catalog.routes`.
 
@@ -250,7 +250,7 @@ Work package E.7: `examples/eshop/web`, a React app (Vite, shadcn) on the client
 - **Problems.** A refusal or rejection shows its title, status, code, detail and violations. A service that did not answer is named, with a button to try again.
 - **Users.** Switching user starts each page afresh: nothing of the last user's checkout or problems shows.
 
-The dev server forwards each context's routes (`/eshop-<context>/`) to its service on the ports of [Running](#running) (`ESHOP_<CONTEXT>_URL` overrides one). Without Kafka, run the whole shop in one JVM, in memory: `EshopLocal` runs the five services with `runWowLocal` of `wow-test-spring-boot`, sharing one set of in-memory topics among them ([G27](DX-GAPS.md); [Run several services locally](https://wow.ahoo.me/start/quickstart#run-several-services-locally)). `-Dwow-local.ports=random` binds every port at 0, and it prints `wow-local ready {…}` with the public ports once they listen.
+The dev server forwards each context's routes (`/eshop-<context>/`) to its service on the ports of [Running](#running) (`ESHOP_<CONTEXT>_URL` overrides one). Without Kafka, run the whole shop in one JVM, in memory: `EshopLocal` runs the five services with `runWowLocal` of `wow-test-spring-boot`, sharing one set of in-memory topics among them ([Run several services locally](https://wow.ahoo.me/start/quickstart#run-several-services-locally)). `-Dwow-local.ports=random` binds every port at 0, and it prints `wow-local ready {…}` with the public ports once they listen.
 
 ```bash
 ./gradlew :eshop-e2e:eshopLocal          # the five services, ports 8081 to 8085
@@ -266,7 +266,7 @@ The catalog's tests are in three places:
 
 - **`:eshop-catalog-domain`.** The specs of the three aggregates (`aggregateSpec`), a test of the binding index and fragment, and `StatePropertiesTest`: the compiler's `ProductStateProperties`, `BrandStateProperties` and `CategoryStateProperties` name exactly the state schemas' paths, and the query DSL takes them.
 - **`:eshop-catalog-server`.** Its commands and rejections over HTTP (`CatalogEndToEndTest`), and the storefront's query contract on the memory backend (`CatalogQueryContract`): the descriptor, lists, pages, cursors and counts, a list as server-sent events, a product's events by version, the operator and the creator from the employee's command to the snapshot query, and the storefront's query written with the DSL and `ProductStateProperties`, run on the node's query gateway.
-- **`:eshop-e2e`.** The storefront queries, the DSL's query and the indexes on PostgreSQL, in a container (`CatalogPostgresTest`). The catalog server has no `integrationTest` source set of its own ([G17](DX-GAPS.md)).
+- **`:eshop-e2e`.** The storefront queries, the DSL's query and the indexes on PostgreSQL, in a container (`CatalogPostgresTest`). The catalog server is not in the root build's `integrationTestProjects` list (#5344), so its container test lives in `:eshop-e2e`.
 
 The basket, ordering and inventory tests:
 
@@ -279,17 +279,17 @@ The basket, ordering and inventory tests:
 - **`:eshop-ordering-server` `integrationTest`.** `OrderingAnalyticsTest` runs the ordering in the test's JVM in its `postgres` and `clickhouse` profiles, on PostgreSQL and ClickHouse in containers: the orders' snapshot and event queries are each buyer's own and every order an employee's; the Sink writes each order's current state to the flat view, and the sales dataset is read in the caller's scope, aggregated by buyer, listed and described with its version as ETag.
 - **`:eshop-e2e`.** Besides `CatalogPostgresTest`:
   - `EshopE2eTest`: the catalog and inventory, each in a JVM of its own.
-  - `EshopSharedJvmTest`: services in the test's JVM, on one class path, each including its own context: the catalog and basket; and the inventory, ordering and payment, whose servers carry each other's Manifests as peers (DX gap G21). Services on one class path read one `application.yaml`, so the test passes each one's configuration as arguments.
+  - `EshopSharedJvmTest`: services in the test's JVM, on one class path, each including its own context: the catalog and basket; and the inventory, ordering and payment, whose servers carry each other's Manifests as peers (#4385). Services on one class path read one `application.yaml`, so the test passes each one's configuration as arguments.
   - `EshopOrderFlowTest`: the basket, ordering and inventory, each in a JVM of its own with its `postgres` and `kafka` profiles, on PostgreSQL and Kafka in containers. It covers the checkout end to end, the rejection's compensation and the grace period. No payment service runs, so the test pays the order itself.
   - `EshopPaymentFlowTest`: the ordering, inventory and payment the same way, with a gateway limit of 100.00. An order of 29.00 is paid and shipped; an order of 150.00 is declined, cancelled, and its stock released.
   - `EshopFullChainTest`: all five services the same way (`EshopStack`), the ordering with its `clickhouse` profile, on PostgreSQL, Kafka and ClickHouse in containers. In order:
     1. **Full chain.** Products created and published in the catalog, their stock received, a basket filled at the catalog's prices and checked out with the 15-hop wait of [Waiting for the order](#the-order-flow), which answers with the committed `PayOrder`; then the order shipped and its reservations committed, each order event once.
-    2. **Declined payment** ([DX-GAPS.md](DX-GAPS.md)). An order over the gateway's limit: `OrderPaymentSaga.onPaymentSucceeded` sends nothing, so the 15-hop wait ends at that hop, answered `chainEnded` with the ordering's commit as its `pending` hop, at once and as server-sent events alike, and the order is cancelled.
+    2. **Declined payment** (#4487). An order over the gateway's limit: `OrderPaymentSaga.onPaymentSucceeded` sends nothing, so the 15-hop wait ends at that hop, answered `chainEnded` with the ordering's commit as its `pending` hop, at once and as server-sent events alike, and the order is cancelled.
     3. **Rejection.** A stock too short cancels the order, and no payment is requested.
     4. **Sales.** The sales dataset sums the revenue of those two orders by status (29.00 shipped, 6.00 cancelled) and the shipped revenue by day.
     5. **Node killed.** The ordering node owning the order's partition is killed (`SIGKILL`) right after a checkout, before the payment is requested, and a node of another id is started in its place. The order is paid and shipped with every effect once: one order with each event once, the stock reserved and committed once, one payment requested and succeeded once. The test logs how long the order's partition was unavailable. On this machine the replacement served after about 1.7 s and took the partition's commands at once (a node without the lease runs them itself), after about 2 s; the partition's lease, and with it the order process's subscriptions, followed after about 4.6 to 5.2 s (the lease's 5 s TTL), and the order was paid after about 5 to 5.4 s. The test's bound is 90 s, for slow CI runners.
 
-    The ordering runs on two nodes sharing its database: a saga's commands go to the owner of their partition like any other (G32), and the order process's subscriptions save their starting checkpoints as they start, so a node killed before its first save does not make its successor skip the partition's first orders (G33).
+    The ordering runs on two nodes sharing its database: a saga's commands go to the owner of their partition like any other (#4390), and the order process's subscriptions save their starting checkpoints as they start, so a node killed before its first save does not make its successor skip the partition's first orders (#4390).
 - **Load.** `EshopLoad`, in the same source set, starts `EshopStack` and drives checkouts through the full chain, each with the 15-hop wait, and reports their throughput and latency. It is not part of any check; [e2e/README.md](e2e/README.md) has the baseline and how to run it.
 
 ```bash

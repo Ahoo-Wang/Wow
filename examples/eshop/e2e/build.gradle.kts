@@ -6,7 +6,7 @@ description = "Wow eShop: end-to-end tests across the eShop's services"
 //   server project alone; the class paths reach the tests as system properties (`eshop.<context>.classpath`).
 // - EshopSharedJvmTest runs services in the test's own JVM, on one class path that holds their servers: each selects
 //   its own context with `wow.contexts.include` (decision D169), since the host serves every binding index on its
-//   class path by default, and leaves out another server's copy of its own Manifest from its peers (DX gap G21).
+//   class path by default, and leaves out another server's copy of its own Manifest from its peers (#4385).
 // - EshopOrderFlowTest runs the basket, ordering and inventory services each in a JVM of its own, on PostgreSQL and
 //   Kafka in containers: the checkout, the order flow, the stock rejection's compensation and the payment grace
 //   period. Each JVM reads its own server's `application.yaml`, as a deployment does; on one class path, Spring Boot

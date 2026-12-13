@@ -68,7 +68,7 @@ class EshopStack(
             )
             check(created.exitCode == 0) { "CREATE DATABASE $database failed: ${created.stderr}" }
         }
-        // The nodes do not create topics; each command topic has as many partitions as its context's log (G11), and
+        // The nodes do not create topics; each command topic has as many partitions as its context's log (decision D168), and
         // each published stream's at least as many (#6783).
         Admin.create(
             mapOf<String, Any>(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to kafka.bootstrapServers)

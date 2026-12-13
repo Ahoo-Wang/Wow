@@ -13,11 +13,16 @@
 
 package me.ahoo.wow.example.eshop.ordering.server
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.example.eshop.ordering.api.order.OrderStatus
 import me.ahoo.wow.example.eshop.ordering.domain.order.OrderSummary
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import java.math.BigDecimal
 
 /** The service's own bindings of the order processors' ports. */
@@ -37,11 +42,20 @@ class OrderingPortsTest {
     }
 
     @Test
-    fun `the logged notifications should accept a shipped order`(): Unit = runBlocking {
-        LoggedBuyerNotifications().orderShipped(
-            "alice",
-            "alice-1",
-            key = "eshop-ordering.ShipmentNotifier.onOrderShipped:x@6:0",
-        )
+    fun `the logged notifications should log the order, buyer and idempotency key`(): Unit = runBlocking {
+        val logger = LoggerFactory.getLogger(LoggedBuyerNotifications::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        val key = "eshop-ordering.ShipmentNotifier.onOrderShipped:x@6:0"
+        try {
+            LoggedBuyerNotifications().orderShipped("alice", "alice-1", key = key)
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+        val event = appender.list.single()
+        event.level.assert().isEqualTo(Level.INFO)
+        event.formattedMessage.assert().isEqualTo("The order alice-1 of alice is on its way (notification $key).")
+        event.argumentArray.toList().assert().containsExactly("alice-1", "alice", key)
     }
 }

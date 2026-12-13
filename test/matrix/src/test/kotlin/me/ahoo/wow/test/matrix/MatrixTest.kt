@@ -85,4 +85,15 @@ class MatrixTest {
         val twice = Matrix(listOf(Row.ONE, Row.ONE), Column.entries, emptyList(), rule, answered)
         assertThrows<AssertionError> { twice.checkKnown() }.message.assert().isEqualTo("Each row is named once: [one]")
     }
+
+    @Test
+    fun `a matrix should refuse empty rows or empty columns`() {
+        val answered: (Row, Column) -> Cell<Int> = { row, _ -> Cell.Answered(row.ordinal + 1) }
+        assertThrows<IllegalArgumentException> {
+            Matrix(emptyList(), Column.entries, emptyList(), rule, answered)
+        }.message.assert().contains("rows")
+        assertThrows<IllegalArgumentException> {
+            Matrix(Row.entries, emptyList(), emptyList(), rule, answered)
+        }.message.assert().contains("columns")
+    }
 }

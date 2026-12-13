@@ -24,7 +24,7 @@ import me.ahoo.wow.test.server.runWowLocal
 /**
  * The whole eShop in this one JVM, on the memory backend and without Kafka, for the web UI (work package E.7) and for
  * trying the shop out: `./gradlew :eshop-e2e:eshopLocal`. The five services share one class path, each serving its own
- * context, and one set of topics in memory (`runWowLocal`, DX gap G27): each one's sagas send other contexts' commands
+ * context, and one set of topics in memory (`runWowLocal`, #4678): each one's sagas send other contexts' commands
  * through it, its published streams are written to it, and it executes the commands sent to its own command topic. So
  * the checkout's whole chain runs, to the payment, as it does on Kafka.
  *

@@ -28,12 +28,12 @@ import java.util.concurrent.Executors
 
 /**
  * The whole eShop end to end (work package E.6): [EshopStack]'s five services on PostgreSQL, Kafka and ClickHouse,
- * the ordering on two nodes sharing its database, so a saga's commands are routed to their partitions' owners (G32).
+ * the ordering on two nodes sharing its database, so a saga's commands are routed to their partitions' owners (#4390).
  *
  * - **Full chain.** Products created and published in the catalog, stock received, a basket checked out with one
  *   `Wow-Wait` chain that follows the order through the ordering, the inventory and the payment until the order's
  *   `PayOrder` is committed, then shipped, and its reservations committed.
- * - **Declined payment** (G34, decision D212). The gateway declines a payment over its limit, so the payment saga's
+ * - **Declined payment** (decision D212, #4487). The gateway declines a payment over its limit, so the payment saga's
  *   `onPaymentSucceeded` sends nothing: the wait ends at that hop, marked as the chain's end, naming the order's
  *   commit as the hop that will not come, answered at once and as server-sent events alike.
  * - **Rejection.** A stock too short cancels the order (the receipt's `@OnRejected`), and no payment is requested.
@@ -114,7 +114,7 @@ class EshopFullChainTest {
 
     @Test
     @Order(2)
-    fun `a declined payment should end the wait early, saying which hops will not come (G34, D212)`() {
+    fun `a declined payment should end the wait early, saying which hops will not come (D212)`() {
         product("tv", "Wow TV", "1500.00")
         receive("tv", 2)
         addItem("erin", "tv", price("tv"), 1)
@@ -436,7 +436,7 @@ class EshopFullChainTest {
 
     /**
      * Awaits the order process's starting checkpoints in every partition: its subscriptions save them as they start, 0
-     * in a partition without an order yet (G33), so the next owner of a partition does not start at a later end. An
+     * in a partition without an order yet (#4390), so the next owner of a partition does not start at a later end. An
      * order's partition is known only once the ordering has numbered it, so every partition is awaited.
      */
     private fun awaitOrderProcessCheckpoints() {

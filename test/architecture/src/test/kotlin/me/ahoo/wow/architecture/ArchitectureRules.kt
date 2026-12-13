@@ -389,8 +389,26 @@ object ArchitectureRules {
     /** A Wow module declared by its coordinates, as a user's build does (D363 ⑤): `"me.ahoo.wow:wow-kernel"`. */
     private val WOW_COORDINATES = Regex(""""me\.ahoo\.wow:wow-([\w-]+)"""")
 
+    /**
+     * The projects whose published Maven coordinates the root build substitutes with project dependencies
+     * (`releaseProjects` in the root build): every module except the unpublished ones (`:simulation`, the platform
+     * domains and the analytics catalog) plus `:bom`.
+     */
+    val RELEASE_PROJECTS: Set<String> =
+        (MODULES - SIMULATION - OPS_DOMAIN - VIEW_STORE_DOMAIN - ANALYTICS_CATALOG_API - ANALYTICS_CATALOG_DOMAIN)
+            .map { it.name }.toSet() + "bom"
+
     /** The projects whose artifactId is not `wow-<name>` (the root build's `artifactIds`), by artifact. */
     private val PROJECT_OF_ARTIFACT = mapOf("test" to "test-dsl")
+
+    /** The Maven artifactId of a Wow project (the root build's `artifactName()`). */
+    private val ARTIFACT_OF_PROJECT =
+        PROJECT_OF_ARTIFACT.entries.associate { (artifact, project) -> project to "wow-$artifact" }
+
+    private fun artifactOf(project: String): String = ARTIFACT_OF_PROJECT[project] ?: "wow-$project"
+
+    /** Any Maven coordinate under Wow's group, with or without an explicit version: `"me.ahoo.wow:<artifact>[:<version>]"`. */
+    private val WOW_GROUP_COORDINATE = Regex(""""(me\.ahoo\.wow:([\w-]+)(?::([^"]+))?)"""")
 
     /** An api module's pairing with a domain module, whose contract it carries: no dependency of its code. */
     private val CONTRACT_PAIRING = Regex("""\bwowContract\(\s*project\(\s*":[\w-]+"\s*\)\s*\)""")
@@ -533,17 +551,34 @@ object ArchitectureRules {
     }
 
     /**
-     * The settings include no deleted 9.x project ([DELETED_9X]) and no build script depends on one; each violation
-     * reads `settings.gradle.kts: :<project>` or `<build script>: :<project>`.
+     * The settings include no deleted 9.x project ([DELETED_9X]) and no build script depends on one, whether by
+     * `project(":<project>")` or by Maven coordinates (`me.ahoo.wow:<artifact>[:<version>]`); each violation reads
+     * `settings.gradle.kts: :<project>`, `<build script>: :<project>`, or `<build script>: <coordinate>`.
+     *
+     * A versionless coordinate whose artifact is published by an included release project of this build
+     * ([RELEASE_PROJECTS]) is substituted with that project by the root build and is not a 9.x dependency.
      */
     fun deletedNineXViolations(repositoryRoot: File): List<String> {
         val included = settingsProjects(repositoryRoot)
+        val substitutedArtifacts = included.keys.filter { it in RELEASE_PROJECTS }.map(::artifactOf).toSet()
         val includes = included.keys.filter { it in DELETED_9X }.sorted().map { "settings.gradle.kts: :$it" }
         val dependencies = included.toSortedMap().flatMap { (_, dir) ->
             val buildScript = File(repositoryRoot, "$dir/build.gradle.kts")
             if (buildScript.isFile) {
-                PROJECT_DEPENDENCY.findAll(buildScript.readText()).map { it.groupValues[1] }
+                val text = buildScript.readText()
+                val projectDeps = PROJECT_DEPENDENCY.findAll(text).map { it.groupValues[1] }
                     .filter { it in DELETED_9X }.distinct().sorted().map { "$dir/build.gradle.kts: :$it" }.toList()
+                val coordinateDeps = WOW_GROUP_COORDINATE.findAll(text)
+                    .filter { match ->
+                        val artifact = match.groupValues[2]
+                        val version = match.groupValues[3]
+                        artifact in DELETED_9X && (version.isNotEmpty() || artifact !in substitutedArtifacts)
+                    }
+                    .map { it.groupValues[1] }
+                    .distinct().sorted()
+                    .map { "$dir/build.gradle.kts: $it" }
+                    .toList()
+                projectDeps + coordinateDeps
             } else {
                 emptyList()
             }
@@ -617,6 +652,30 @@ object ArchitectureRules {
                 }
             }
         }
+
+    private val JSON_MAPPER_FACTORY = Regex(
+        """\b(?:JsonMapper\.(?:builder|shared)|ObjectMapper\.builder|JsonMapper|ObjectMapper|jacksonObjectMapper|jsonMapper|jacksonMapperBuilder)\s*[({]""",
+    )
+    private val JSON_MAPPER_TOOLING = listOf("compiler/", "test/")
+
+    /**
+     * Production sources outside build/test tooling ([JSON_MAPPER_TOOLING]) that construct a Jackson JSON mapper
+     * directly (through `JsonMapper.builder(`, `JsonMapper.shared(`, `JsonMapper(`, `ObjectMapper(`,
+     * `ObjectMapper.builder(`, `jacksonObjectMapper(`, `jsonMapper(` / `jsonMapper {`, or `jacksonMapperBuilder(`).
+     */
+    fun jsonMapperBuilders(repositoryRoot: File): Set<String> =
+        repositoryRoot.walkTopDown()
+            .onEnter { it.name != "build" && it.name != "node_modules" && !it.name.startsWith(".") }
+            .filter { it.isFile && it.extension in setOf("kt", "java") && "/src/main/" in it.invariantSeparatorsPath }
+            // The compiler and the test tooling run at build or test time: what they read is not what Wow stores.
+            .filterNot { file ->
+                JSON_MAPPER_TOOLING.any {
+                    file.relativeTo(repositoryRoot).invariantSeparatorsPath.startsWith(it)
+                }
+            }
+            .filter { JSON_MAPPER_FACTORY.containsMatchIn(it.readText()) }
+            .map { it.relativeTo(repositoryRoot).invariantSeparatorsPath }
+            .toSet()
 
     /** The Kotlin and Java production sources of [MODULES]. */
     internal fun productionSources(repositoryRoot: File): List<File> =

@@ -64,6 +64,11 @@ class Matrix<R : MatrixKey, C : MatrixKey, A>(
     private val rule: (row: R, column: C, answer: A) -> Unit,
     private val answer: (row: R, column: C) -> Cell<A>,
 ) {
+    init {
+        require(rows.isNotEmpty()) { "Matrix rows must not be empty." }
+        require(columns.isNotEmpty()) { "Matrix columns must not be empty." }
+    }
+
     private val listed: Map<Pair<String, String>, KnownDifference<A>> = known.associateBy { it.row to it.column }
 
     /** Every cell, row by row, each named `row × column`. */
