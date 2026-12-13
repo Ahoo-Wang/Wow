@@ -706,11 +706,11 @@ src/
       touchGate.ts            — `gateTouchStart`: a grid item keeps the `touchstart` listener `react-draggable` adds as it mounts and hands it to the element only while the board is built, so a read board has no non-passive listener on a panel and nothing is remounted in or out of the building
     columns/
       ColumnRow.tsx           — One row of the column settings: checkbox, two-state pin toggle, summary, width, handle
-      drag.ts                 — What the settings make of a drag: `columnDrop` refuses one across the areas, plus what a reader hears
-      rows.ts                 — The column settings' model: rows, the two areas (D19), order
-      sections.ts             — Rows of one area by catalogue group; the search over them
-      ColumnSettings.tsx      — Which columns show, in which order, pinned or not, summarised how — the search, the drag over both areas, one `Region` per area (D19)
-      ColumnRegion.tsx        — One area's list under its heading, and inside it each catalogue group's block — one sortable group per area and group (D19)
+      drag.ts                 — What the settings make of a drag: `columnDrop` refuses one across regions or on hidden rows, plus what a reader hears
+      rows.ts                 — The column settings' model: rows, the three regions (`pinned`, `scrolling`, `hidden`; D19, #9210), order
+      sections.ts             — Flat visible areas (`pinned`, `scrolling`) and catalogue-grouped `hidden` rows; the search over them
+      ColumnSettings.tsx      — Which columns show, in which order, pinned or not, summarised how — the search, the drag over the visible areas, one `Region` per region (D19, #9210)
+      ColumnRegion.tsx        — One region's list under its heading (`pinned` and `scrolling` flat with one sortable group each; `hidden` grouped by `fieldGroups`)
       WidthInput.tsx          — A column's width typed on its settings row: the no-drag way to it (WCAG 2.5.7), read on Enter or leaving, held to 48–2000px, what is not a width marked and said
     components/               — 34 shadcn/ui primitives — vendored, see below
     filter/                   — What the panel is made of

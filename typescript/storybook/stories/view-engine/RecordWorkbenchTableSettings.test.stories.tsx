@@ -246,14 +246,19 @@ export const TableSettings: Story = {
     );
     const popover = within(document.body);
 
-    // Two region headings and no row for the host's actions: a column is
-    // pinned to the left or not at all (D19), and the right edge is the
-    // engine's frame rather than anything a reader sets here.
+    // Three region headings and no row for the host's actions: visible
+    // columns split by left pinning (D19), hidden/unplaced fields sit under
+    // `Not shown`, and the right edge is the engine's frame rather than
+    // anything a reader sets here.
     await expect(
       popover
         .getAllByRole('heading', { level: 3 })
         .map(heading => heading.textContent),
-    ).toEqual([zhCN['label.columns.pin.left'], zhCN['label.columns.pin.none']]);
+    ).toEqual([
+      zhCN['label.columns.pin.left'],
+      zhCN['label.columns.pin.none'],
+      zhCN['label.columns.not-shown'],
+    ]);
     await expect(
       popover.queryByRole('checkbox', {
         name: say('label.columns.show', {
@@ -501,8 +506,9 @@ export const HiddenColumnKeepsItsPlace: Story = {
     await open();
     await userEvent.click(checkbox());
 
-    // Off in the table, still second in the panel — with a handle that
-    // works, because a place in the order is exactly what it kept.
+    // Off in the table and moved into `Not shown` (`data-region="hidden"`)
+    // with its handle disabled so the visible regions stay 1:1 with `<thead>`,
+    // while `table.columns` still keeps its slot in place (D17-8).
     await waitFor(() =>
       expect(readHeaders(canvas.getByRole('table'))).toEqual([
         '订单号',
@@ -510,12 +516,15 @@ export const HiddenColumnKeepsItsPlace: Story = {
         '金额',
       ]),
     );
-    expect(columnRows()).toEqual(own);
+    expect(columnRows()).toEqual(['id', 'status', 'amount', 'warehouse']);
+    await expect(
+      document.querySelector('[data-field="warehouse"]'),
+    ).toHaveAttribute('data-region', 'hidden');
     await expect(
       within(document.body).getByRole('button', {
         name: say('label.columns.drag', { field: '仓库' }),
       }),
-    ).toBeEnabled();
+    ).toBeDisabled();
     await userEvent.keyboard('{Escape}');
 
     // And what a save writes is the switch, in place — not a list with one
@@ -779,28 +788,36 @@ async function readColumnSettings(canvasElement: HTMLElement) {
   ).toBeLessThanOrEqual(Math.round(list.getBoundingClientRect().bottom) + 1);
   list.scrollTop = 0;
 
-  // The two areas first (D19), the catalogue inside the scrolling one, in
-  // the order the definition declares its groups — and the fields no group
-  // lists in front of all of them, under no heading of their own.
+  // Visible areas stay flat in exact `<thead>` order (D19, #9210), while
+  // hidden columns (`phone`, in group `收发双方`) sit under `Not shown`
+  // organized by `fieldGroups`.
   await expect(headings()).toEqual([
     zhCN['label.columns.pin.left'],
     zhCN['label.columns.pin.none'],
+    zhCN['label.columns.not-shown'],
     '收发双方',
-    '运输',
-    '计费',
-    '时间',
   ]);
   const whole = fields();
+  const visibleFields = [
+    ...list.querySelectorAll<HTMLElement>(
+      '[data-region="pinned"] [data-slot="column-setting"], [data-region="scrolling"] [data-slot="column-setting"]',
+    ),
+  ].map(row => row.dataset.field);
+  const tableColumns = [
+    ...canvasElement.querySelectorAll<HTMLElement>('thead th[data-field]'),
+  ].map(cell => cell.dataset.field);
+  await expect(visibleFields).toEqual(tableColumns);
   await expect(whole.slice(0, 8)).toEqual([
     'id',
     'orderNo',
-    'status',
-    'tags',
-    'signed',
-    'trackingUrl',
-    'note',
     'customer',
+    'receiver',
+    'destination',
+    'warehouse',
+    'carrier',
+    'channel',
   ]);
+  await expect(whole.at(-1)).toBe('phone');
 
   // A search narrows the rows, and refuses the ordering it is hiding the
   // neighbours of.
@@ -828,13 +845,70 @@ async function readColumnSettings(canvasElement: HTMLElement) {
   await userEvent.clear(search);
   await waitFor(() => expect(fields()).toEqual(whole));
   await userEvent.keyboard('{Escape}');
+  await waitFor(() =>
+    expect(document.querySelector('[data-slot="popover-content"]')).toBeNull(),
+  );
 }
 
-/** Twenty columns in a full-width workbench. */
+/** Twenty columns in a full-width workbench, including cross-group pointer drag (#9210). */
 export const WideTableColumnSettings: Story = {
   ...DisplayWideTable,
   play: async ({ canvasElement }) => {
     await readColumnSettings(canvasElement);
+
+    // Reopen and drag `customer` (group `收发双方`) across groups onto
+    // `destination` (group `运输`): both ColumnSettings and `<thead>` must
+    // reflect the new order 1:1.
+    await userEvent.click(
+      canvasElement.querySelector<HTMLElement>('[data-control="columns"]')!,
+    );
+    const popup = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(
+        '[data-slot="popover-content"]',
+      );
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    await waitFor(() =>
+      expect(
+        popup
+          .getAnimations()
+          .filter(animation => animation.playState === 'running'),
+      ).toHaveLength(0),
+    );
+    await nextFrame();
+    const list = popup.querySelector<HTMLElement>('[data-slot="column-list"]')!;
+    const handle = within(list).getByRole('button', {
+      name: say('label.columns.drag', { field: '客户' }),
+    });
+    const target = list.querySelector<HTMLElement>(
+      '[data-slot="column-setting"][data-field="destination"]',
+    )!;
+    await dragHandleOnto(handle, target);
+
+    const visibleFields = () =>
+      [
+        ...list.querySelectorAll<HTMLElement>(
+          '[data-region="pinned"] [data-slot="column-setting"], [data-region="scrolling"] [data-slot="column-setting"]',
+        ),
+      ].map(row => row.dataset.field);
+    const tableColumns = () =>
+      [
+        ...canvasElement.querySelectorAll<HTMLElement>('thead th[data-field]'),
+      ].map(cell => cell.dataset.field);
+
+    await waitFor(() =>
+      expect(tableColumns().slice(0, 6)).toEqual([
+        'id',
+        'orderNo',
+        'receiver',
+        'destination',
+        'customer',
+        'warehouse',
+      ]),
+    );
+    await waitFor(() => expect(visibleFields()).toEqual(tableColumns()));
+    await userEvent.keyboard('{Escape}');
   },
 };
 

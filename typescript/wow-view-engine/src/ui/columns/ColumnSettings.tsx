@@ -90,8 +90,9 @@ export interface ColumnSettingsProps {
   /** The fields the definition offers, in its order. */
   fields: readonly FieldDefinition[];
   /**
-   * The picker groups of the definition the fields come from, which the
-   * scrolling area is listed under.
+   * The picker groups of the definition the fields come from, which organize
+   * hidden columns under `Not shown` while keeping visible columns in exact
+   * table order.
    */
   fieldGroups?: readonly FieldGroupDefinition[];
   /** The field holding each row's identity, when the definition declares one. */
@@ -350,8 +351,8 @@ export function ColumnSettings({
                 );
                 if (!drop) return;
                 // Read off the whole list, never off what is on screen: a
-                // place in the order is a place among every column the
-                // config knows.
+                // place in the order is a place among the visible movable
+                // columns of its area.
                 moveTo(drop.source, movableIndex(rows, drop.target));
               }}
             >

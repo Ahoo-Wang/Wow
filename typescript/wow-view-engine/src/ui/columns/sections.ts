@@ -29,30 +29,21 @@ interface ColumnSection {
 }
 
 /**
- * One area's rows as the panel draws them — under the catalogue's headings
- * where there is a catalogue, and as one unheaded block where there is not.
+ * One region's rows as the panel draws them — flat in table order for the
+ * two visible areas (`pinned` and `scrolling`), and grouped by the
+ * definition's catalogue (`fieldGroups`) inside `hidden` when groups exist.
  *
- * The areas stay the primary split: an area *is* a pinning, and a column
- * joins the other one by being pinned rather than by being listed
- * elsewhere. The catalogue is a second level **inside the scrolling area
- * only**, because the held area is short by construction — a handful of
- * columns against the left edge — while the scrolling one is the whole
- * table on a wide definition, and that is the list a reader gets lost in.
+ * Visible columns are never partitioned by `fieldGroups`: `pinned` and
+ * `scrolling` mirror the drawn `<table>` 1:1 so displayed order matches
+ * `<thead>` and drag/keyboard reorder moves freely across every scrolling
+ * column regardless of which catalogue group declared it.
  *
- * Laid out the way every other field picker lays the catalogue out (see
- * `fieldGroups`): the fields no group lists first and without a heading,
- * then each declared group in the definition's order. A group none of the
- * area's rows belong to is not drawn.
- *
- * Inside one section the rows keep the order they arrived in, which is the
- * order the table draws them — and **not** the order the group declares its
- * fields in, which is the one place this picker parts from the others. They
- * have no order of their own to respect; this list is the column order, and
- * that is also what keeps a drag honest: a drop is committed as "put this
- * column where that one is" over the whole area's order, and because a
- * section's rows are a subsequence of that order, the column lands next to
- * the row it was dropped on while the columns of the other sections — which
- * the reader is not looking at — keep their places.
+ * Inside `hidden`, columns are not part of the drawn table order — the user
+ * is picking fields to turn on — so `fieldGroups` lays them out the same
+ * way every other field picker does (`FieldChecklist`, `FieldMenu`,
+ * `SortSettings`): ungrouped fields first and without a heading, then each
+ * declared group in the definition's order and in its own `fields` order,
+ * omitting empty groups.
  */
 export function columnSections(
   rows: readonly ColumnSettingRow[],
@@ -61,14 +52,11 @@ export function columnSections(
 ): ColumnSection[] {
   const own = regionRows(rows, region);
   if (own.length === 0) return [];
-  if (region !== 'scrolling' || groups.length === 0)
+  if (region !== 'hidden' || groups.length === 0)
     return [{ group: undefined, rows: own }];
-  const at = new Map(own.map((row, index) => [row.field, index]));
   return fieldGroups(own, groups, row => row.field).map(entry => ({
     group: entry.group,
-    rows: [...entry.items].sort(
-      (one, other) => at.get(one.field)! - at.get(other.field)!,
-    ),
+    rows: entry.items,
   }));
 }
 
