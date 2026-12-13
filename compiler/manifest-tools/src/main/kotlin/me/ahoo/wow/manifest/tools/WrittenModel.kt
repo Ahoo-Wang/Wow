@@ -138,7 +138,7 @@ internal sealed interface WrittenNode {
     /**
      * How the reader reads a bean written as an [Object]: property by property ([PROPERTIES]), via a delegating or
      * scalar-only creator ([DELEGATING]), via a custom deserializer or converter ([CUSTOM]), or not at all because
-     * Jackson refuses to build a deserializer for it ([UNREADABLE]).
+     * Jackson refuses to build a deserializer for it or returns its placeholder `AbstractDeserializer` ([UNREADABLE]).
      */
     enum class ReaderKind { PROPERTIES, DELEGATING, CUSTOM, UNREADABLE }
 
@@ -176,6 +176,7 @@ internal sealed interface WrittenNode {
         val writeOnlyMark: Boolean,
         val shapes: Set<Shape>,
         val setAgain: Boolean = false,
+        val unreadableValue: Boolean = false,
     ) {
         /** Whether the reader reads it and the writer writes none of it. */
         val writeOnly: Boolean get() = read != null && !written

@@ -23,6 +23,7 @@ import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.deser.AbstractDeserializer
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer
@@ -445,11 +446,15 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     }
 
     private fun readerKindOf(raw: ValueDeserializer<*>?, bean: BeanDeserializerBase?): Node.ReaderKind = when {
-        raw == null -> Node.ReaderKind.UNREADABLE
+        raw == null || raw is AbstractDeserializer -> Node.ReaderKind.UNREADABLE
         bean == null -> Node.ReaderKind.CUSTOM
         readsProperties(bean) -> Node.ReaderKind.PROPERTIES
         else -> Node.ReaderKind.DELEGATING
     }
+
+    /** Whether [settable] reads its value through Jackson's placeholder [AbstractDeserializer] with no type id. */
+    private fun hasAbstractDeserializer(settable: SettableBeanProperty?): Boolean =
+        settable != null && !settable.hasValueTypeDeserializer() && settable.valueDeserializer is AbstractDeserializer
 
     /**
      * Whether [deserializer] reads an object property by property, as Jackson does with no delegating creator and a
@@ -523,6 +528,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             sensitive = isSensitive(member, written.type),
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),
             shapes = writtenShapesOf(written, definition, internalName, suppressed, read),
+            unreadableValue = hasAbstractDeserializer(settable),
         )
     }
 
@@ -652,6 +658,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),
             shapes = shapes,
             setAgain = setAgain,
+            unreadableValue = hasAbstractDeserializer(settable),
         )
     }
 

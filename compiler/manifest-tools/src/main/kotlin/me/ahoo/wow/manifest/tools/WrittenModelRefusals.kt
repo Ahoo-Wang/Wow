@@ -74,6 +74,7 @@ internal object WrittenModelRefusals {
         commands: Collection<Class<*>>,
         declared: Set<String>,
         models: WrittenModels,
+        responses: Collection<Class<*>> = emptyList(),
     ) {
         val problems = all.distinct().flatMap { root ->
             ShapeWalk(declared, earlyOnly = false).also {
@@ -81,6 +82,16 @@ internal object WrittenModelRefusals {
             }.found
         }.distinct()
         check(problems.isEmpty()) { shapeProblem(problems) }
+
+        val unreadableProblems = buildList {
+            (statesAndEvents + responses).distinct().forEach { root ->
+                addAll(unreadableOf(root, StateJson.mapper, declared, models))
+            }
+            commands.distinct().forEach { root ->
+                addAll(unreadableOf(root, WowJson.mapper, declared, models))
+            }
+        }.distinct()
+        check(unreadableProblems.isEmpty()) { unreadableProblem(unreadableProblems) }
 
         val roundTripProblems = buildList {
             statesAndEvents.distinct().forEach { root ->
@@ -93,8 +104,23 @@ internal object WrittenModelRefusals {
         check(roundTripProblems.isEmpty()) { roundTripProblem(roundTripProblems) }
     }
 
+    private fun unreadableOf(
+        root: Class<*>,
+        reader: JsonMapper,
+        declared: Set<String>,
+        models: WrittenModels,
+    ): List<String> = UnreadableWalk(declared)
+        .also { it.walk(models.of(root, StateJson.mapper, reader), root.name) }
+        .found
+
     private fun roundTripOf(root: Class<*>, reader: JsonMapper, models: WrittenModels): List<String> =
         RoundTripWalk().also { it.walk(models.of(root, StateJson.mapper, reader), root.name) }.found
+
+    private fun unreadableProblem(problems: List<String>): String =
+        "Payloads whose classes read a value Wow's JSON has no reader for: ${problems.joinToString("; ")}. " +
+            "Wow's JSON writes such a value as an empty object or cannot reconstruct it when reading back (for " +
+            "example a Kotlin function type). Keep the value out of a stored class, or @JsonIgnore it with a " +
+            "default where the class is not stored."
 
     private fun shapeProblem(problems: List<String>): String =
         "Contract types use shapes Wow's schema generation refuses: ${problems.joinToString("; ")}. " +
@@ -191,6 +217,63 @@ internal object WrittenModelRefusals {
             if (earlyOnly && !isEarlyCrash) return
             val serializerNote = if (node.serializer.isNotEmpty()) " (${node.serializer})" else ""
             found += "$path (${raw.name}): unsupported serializer/shape$serializerNote: ${node.reason}"
+        }
+    }
+
+    /**
+     * Walks a model to refuse any property a class reads whose value deserializer is Jackson's placeholder
+     * `AbstractDeserializer` (for example a Kotlin function type, #9178), directly or inside a readable container or
+     * reference.
+     */
+    private class UnreadableWalk(private val declared: Set<String>) {
+        val found = mutableListOf<String>()
+        private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+
+        fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path, inReadable = false)
+
+        private fun walkNode(model: WrittenModel, node: Node, path: String, inReadable: Boolean) {
+            if (node.type.rawClass.name in declared) return
+            when (node) {
+                is Node.Bean -> walkObject(model, model.objectOf(node), path, inReadable)
+                is Node.Object -> walkObject(model, node, path, inReadable)
+                is Node.Array -> walkNode(model, node.element, "$path[]", inReadable)
+                is Node.Map -> walkNode(model, node.value, "$path{}", inReadable)
+                is Node.Reference -> walkNode(model, node.content, path, inReadable)
+                is Node.Union -> node.branches.forEach { branch ->
+                    val leaf = branch.node.type.rawClass
+                    val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
+                    walkNode(model, branch.node, branchPath, inReadable = false)
+                }
+                is Node.Unknown, is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+            }
+        }
+
+        private fun walkObject(model: WrittenModel, owner: Node.Object, path: String, inReadable: Boolean) {
+            val raw = owner.type.rawClass
+            if (raw.name in declared) return
+            if (inReadable && owner.readerKind == Node.ReaderKind.UNREADABLE) {
+                found += "$path (${raw.name}): Wow's JSON has no reader for ${raw.name}"
+                return
+            }
+            if (!seenObjects.add(owner)) return
+            if (UNWALKED.any { raw.name.startsWith(it) } || owner.readerKind != Node.ReaderKind.PROPERTIES) return
+            owner.properties.forEach { property -> walkProperty(model, raw, property, path) }
+        }
+
+        private fun walkProperty(model: WrittenModel, raw: Class<*>, property: Node.Property, path: String) {
+            val propKey = property.declaring?.let { "${it.name}#${property.internalName}" }
+            if (propKey != null && propKey in declared) return
+            val valueType = property.node.type.rawClass.name
+            if (valueType in declared) return
+            val childPath = "$path.${property.name}"
+            if (property.unreadableValue) {
+                found += "$childPath ($valueType): ${raw.name}#${property.name} reads $valueType, which Wow's " +
+                    "JSON has no reader for"
+                return
+            }
+            val readableContainer = property.read != null &&
+                (property.node is Node.Array || property.node is Node.Map || property.node is Node.Reference)
+            walkNode(model, property.node, childPath, inReadable = readableContainer)
         }
     }
 
