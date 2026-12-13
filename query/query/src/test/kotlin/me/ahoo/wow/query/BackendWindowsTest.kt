@@ -155,6 +155,59 @@ class BackendWindowsTest {
     }
 
     @Test
+    fun `rank ties negative zero and positive zero in both directions and when every value is negative zero (#9311)`() {
+        runTest {
+            val rowsWithSignedZero = listOf(
+                json("""{"province":"zj","city":"neg","gmv":-0.0}"""),
+                json("""{"province":"zj","city":"pos","gmv":0.0}"""),
+                json("""{"province":"zj","city":"low","gmv":-1.0}"""),
+                json("""{"province":"zj","city":"high","gmv":1.0}"""),
+                json("""{"province":"zj","city":"none","gmv":null}"""),
+                json("""{"province":"js","city":"onlyNeg","gmv":-0.0}"""),
+            )
+            val backend = RecordingBackend { rowsWithSignedZero.map { it.deepCopy() }.asFlow() }
+            val query = AggregationQuery(
+                groupBy = listOf(province, city),
+                metrics = listOf(
+                    gmv,
+                    derived(
+                        "asc",
+                        DerivedExpression.Rank(
+                            "gmv",
+                            within = listOf("province"),
+                            direction = Sort.Direction.ASC,
+                        ),
+                    ),
+                    derived(
+                        "desc",
+                        DerivedExpression.Rank(
+                            "gmv",
+                            within = listOf("province"),
+                            direction = Sort.Direction.DESC,
+                        ),
+                    ),
+                ),
+            )
+            val rows = backend.aggregate(QueryAdmission.Trusted.aggregate(query, schema)).toList()
+            val byCity = rows.associateBy { it["city"].stringValue() }
+            byCity.getValue("low")["asc"].doubleValue().assert().isEqualTo(1.0)
+            byCity.getValue("neg")["asc"].doubleValue().assert().isEqualTo(2.0)
+            byCity.getValue("pos")["asc"].doubleValue().assert().isEqualTo(2.0)
+            byCity.getValue("high")["asc"].doubleValue().assert().isEqualTo(3.0)
+            byCity.getValue("none")["asc"].isNull.assert().isTrue()
+
+            byCity.getValue("high")["desc"].doubleValue().assert().isEqualTo(1.0)
+            byCity.getValue("neg")["desc"].doubleValue().assert().isEqualTo(2.0)
+            byCity.getValue("pos")["desc"].doubleValue().assert().isEqualTo(2.0)
+            byCity.getValue("low")["desc"].doubleValue().assert().isEqualTo(3.0)
+            byCity.getValue("none")["desc"].isNull.assert().isTrue()
+
+            byCity.getValue("onlyNeg")["asc"].doubleValue().assert().isEqualTo(1.0)
+            byCity.getValue("onlyNeg")["desc"].doubleValue().assert().isEqualTo(1.0)
+        }
+    }
+
+    @Test
     fun `a running sum and a moving average follow their order within each partition`() {
         runTest {
             val months = listOf(
