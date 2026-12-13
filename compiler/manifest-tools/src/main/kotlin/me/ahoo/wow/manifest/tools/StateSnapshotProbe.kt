@@ -27,9 +27,17 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZonedDateTime
+import java.util.ArrayDeque
+import java.util.LinkedList
 import java.util.Objects
 import java.util.Optional
+import java.util.PriorityQueue
+import java.util.TreeMap
+import java.util.TreeSet
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentSkipListMap
+import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.reflect.KClass
 import kotlin.reflect.KMutableProperty1
@@ -56,6 +64,7 @@ import java.lang.reflect.Array as JvmArray
  */
 internal object StateSnapshotProbe {
     private const val MAX_DEPTH = 4
+    private const val MAX_CAUSE_DEPTH = 16
     private const val SHIFT = 7
     private const val PROBE_KEY = "__wow_probe__"
     private const val PROBE_TEXT = "-wow-probe"
@@ -73,20 +82,33 @@ internal object StateSnapshotProbe {
 
     /**
      * Tests whether [slot] survives a real [StateJson.mapper] snapshot round trip on a freshly constructed instance of
-     * [Slot.ownerType]. Returns `true` if held, `false` if lost, or `null` if indeterminate.
+     * [Slot.ownerType]. Returns `true` if held, `false` if lost (including when reading back throws
+     * [UninitializedPropertyAccessException] on an uninitialized `lateinit var`), or `null` if indeterminate.
      */
+    @Suppress("TooGenericExceptionCaught")
     fun roundTrips(slot: Slot): Boolean? {
         val instance = instantiate(slot.ownerType) ?: return null
         val current = attempt { slot.read(instance) }
         val mutated = distinctValue(slot, current) ?: return null
         if (valuesEqual(mutated, current)) return null
-        return attempt {
+        val back = attempt {
             slot.write(instance, mutated)
             val json = StateJson.mapper.writeValueAsString(instance)
-            val back = StateJson.mapper.readValue(json, slot.ownerType)
+            StateJson.mapper.readValue(json, slot.ownerType)
+        } ?: return null
+        return try {
             valuesEqual(slot.read(back), mutated)
+        } catch (error: Exception) {
+            if (isUninitializedProperty(error)) false else null
         }
     }
+
+    /**
+     * Whether [error] or any cause in its chain is [UninitializedPropertyAccessException] (`kotlin-reflect`'s
+     * `KProperty1.get` invokes the getter reflectively and wraps it in [java.lang.reflect.InvocationTargetException]).
+     */
+    fun isUninitializedProperty(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }.take(MAX_CAUSE_DEPTH).any { it is UninitializedPropertyAccessException }
 
     private fun distinctValue(slot: Slot, current: Any?): Any? {
         val kotlinSample = slot.kotlinType?.let { distinctForKType(it, current, 0) }
@@ -108,20 +130,25 @@ internal object StateSnapshotProbe {
     private fun distinctKotlinContainer(raw: Class<*>, type: KType, depth: Int): Any? {
         val args = type.arguments.map { it.type }
         val firstElem = { args.firstOrNull()?.let { distinctForKType(it, null, depth + 1) } ?: PROBE_TEXT }
-        return when (raw) {
-            List::class.java, MutableList::class.java, Collection::class.java, Iterable::class.java ->
-                mutableListOf(firstElem())
-            Set::class.java, MutableSet::class.java -> linkedSetOf(firstElem())
-            Map::class.java, MutableMap::class.java -> distinctKotlinMap(args, depth)
-            Optional::class.java -> Optional.of(firstElem())
+        return when {
+            raw.isArray -> {
+                val elem = args.firstOrNull()?.let { distinctForKType(it, null, depth + 1) }
+                    ?: distinctForType(raw.componentType, raw.componentType, null, depth + 1)
+                    ?: return null
+                attempt { JvmArray.newInstance(raw.componentType, 1).also { JvmArray.set(it, 0, elem) } }
+            }
+            raw == Optional::class.java -> Optional.of(firstElem())
+            Map::class.java.isAssignableFrom(raw) -> distinctKotlinMap(raw, args, depth)
+            Collection::class.java.isAssignableFrom(raw) || raw == Iterable::class.java ->
+                populateCollection(raw, firstElem())
             else -> null
         }
     }
 
-    private fun distinctKotlinMap(args: List<KType?>, depth: Int): MutableMap<Any, Any> {
+    private fun distinctKotlinMap(raw: Class<*>, args: List<KType?>, depth: Int): Any? {
         val key = args.getOrNull(0)?.let { mapKeyForKType(it, depth + 1) } ?: PROBE_KEY
         val value = args.getOrNull(1)?.let { distinctForKType(it, null, depth + 1) } ?: PROBE_TEXT
-        return linkedMapOf(key to value)
+        return populateMap(raw, key, value)
     }
 
     private fun mapKeyForKType(type: KType, depth: Int): Any {
@@ -142,20 +169,65 @@ internal object StateSnapshotProbe {
         return when {
             raw.isArray -> {
                 val elem = distinctForType(raw.componentType, raw.componentType, null, depth + 1) ?: return null
-                JvmArray.newInstance(raw.componentType, 1).also { JvmArray.set(it, 0, elem) }
+                attempt { JvmArray.newInstance(raw.componentType, 1).also { JvmArray.set(it, 0, elem) } }
             }
-            List::class.java.isAssignableFrom(raw) || Collection::class.java == raw || Iterable::class.java == raw ->
-                mutableListOf(elementArg(typeArgs.firstOrNull(), depth + 1))
-            Set::class.java.isAssignableFrom(raw) ->
-                linkedSetOf(elementArg(typeArgs.firstOrNull(), depth + 1))
+            raw == Optional::class.java -> Optional.of(elementArg(typeArgs.firstOrNull(), depth + 1))
             Map::class.java.isAssignableFrom(raw) -> {
                 val key = mapKeyArg(typeArgs.getOrNull(0), depth + 1)
                 val value = elementArg(typeArgs.getOrNull(1), depth + 1)
-                linkedMapOf(key to value)
+                populateMap(raw, key, value)
             }
-            raw == Optional::class.java -> Optional.of(elementArg(typeArgs.firstOrNull(), depth + 1))
+            Collection::class.java.isAssignableFrom(raw) || raw == Iterable::class.java ->
+                populateCollection(raw, elementArg(typeArgs.firstOrNull(), depth + 1))
             else -> null
         }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun populateCollection(raw: Class<*>, elem: Any): Any? {
+        val container = newEmptyContainer(raw) as? MutableCollection<Any?> ?: return null
+        return container.takeIf { attempt { it.add(elem) } != null }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun populateMap(raw: Class<*>, key: Any, value: Any): Any? {
+        val container = newEmptyContainer(raw) as? MutableMap<Any?, Any?> ?: return null
+        return container.takeIf { attempt { it[key] = value } != null }
+    }
+
+    /**
+     * Constructs an empty container assignable to [type] (concrete JVM `Collection`/`Map` via its no-arg constructor,
+     * or a standard concrete implementation matching subinterfaces such as `SortedSet`, `Queue`/`Deque`, `SortedMap`,
+     * `ConcurrentMap`, `List`, `Set`, `Map`). Returns `null` if [type] is not a supported container type.
+     */
+    fun newEmptyContainer(type: Class<*>): Any? {
+        val isCollection = Collection::class.java.isAssignableFrom(type)
+        val isMap = Map::class.java.isAssignableFrom(type)
+        val isIterable = Iterable::class.java.isAssignableFrom(type)
+        if (!isCollection && !isMap && !isIterable) return null
+        if (!type.isInterface && !Modifier.isAbstract(type.modifiers)) {
+            attempt { type.getDeclaredConstructor().apply { isAccessible = true }.newInstance() }
+                ?.takeIf(type::isInstance)
+                ?.let { return it }
+        }
+        val fallbacks: List<() -> Any> = when {
+            isMap -> listOf(
+                { LinkedHashMap<Any?, Any?>() },
+                { TreeMap<Any?, Any?>() },
+                { ConcurrentHashMap<Any?, Any?>() },
+                { ConcurrentSkipListMap<Any?, Any?>() },
+            )
+            else -> listOf(
+                { ArrayList<Any?>() },
+                { LinkedHashSet<Any?>() },
+                { TreeSet<Any?>() },
+                { ArrayDeque<Any?>() },
+                { LinkedList<Any?>() },
+                { PriorityQueue<Any?>() },
+                { LinkedBlockingDeque<Any?>() },
+            )
+        }
+        return fallbacks.firstNotNullOfOrNull { create -> create().takeIf(type::isInstance) }
     }
 
     private fun elementArg(type: Type?, depth: Int): Any {
@@ -233,7 +305,11 @@ internal object StateSnapshotProbe {
         }
     }
 
-    private fun instantiate(type: Class<*>, depth: Int = 0): Any? {
+    /**
+     * Constructs a baseline instance of [type] with non-empty, non-default sample arguments for any required Kotlin
+     * constructor parameters and initializes uninitialized Kotlin `lateinit var`s so it serializes cleanly.
+     */
+    fun instantiate(type: Class<*>, depth: Int = 0): Any? {
         if (depth > MAX_DEPTH) return null
         if (type.isInterface || Modifier.isAbstract(type.modifiers) || type.isEnum) return null
         val created = attempt { StateJson.mapper.readValue("{}", type) }
@@ -252,7 +328,9 @@ internal object StateSnapshotProbe {
             val args = HashMap<KParameter, Any?>()
             for (param in ctor.parameters) {
                 if (param.isOptional) continue
+                val raw = (param.type.classifier as? KClass<*>)?.java
                 val value = distinctForKType(param.type, null, depth + 1)
+                    ?: raw?.let { instantiate(it, depth + 1) }
                     ?: if (param.type.isMarkedNullable) null else return null
                 args[param] = value
             }
@@ -278,7 +356,10 @@ internal object StateSnapshotProbe {
                         attempt {
                             field.isAccessible = true
                             if (field.get(instance) == null) {
-                                distinctForKType(property.returnType, null, depth + 1)?.let { value ->
+                                val raw = (property.returnType.classifier as? KClass<*>)?.java
+                                val sample = distinctForKType(property.returnType, null, depth + 1)
+                                    ?: raw?.let { instantiate(it, depth + 1) }
+                                sample?.let { value ->
                                     property.isAccessible = true
                                     property.set(instance, value)
                                 }
@@ -288,7 +369,7 @@ internal object StateSnapshotProbe {
             }
     }
 
-    private fun valuesEqual(actual: Any?, expected: Any?): Boolean = when {
+    fun valuesEqual(actual: Any?, expected: Any?): Boolean = when {
         actual === expected -> true
         actual == null || expected == null -> false
         actual is AtomicReference<*> && expected is AtomicReference<*> -> valuesEqual(actual.get(), expected.get())
@@ -307,7 +388,18 @@ internal object StateSnapshotProbe {
         actual is Set<*> && expected is Set<*> -> setEquals(actual, expected)
         actual is Map<*, *> && expected is Map<*, *> ->
             actual.size == expected.size && expected.entries.all { (k, v) -> k in actual && valuesEqual(actual[k], v) }
+        actual is Collection<*> && expected is Collection<*> -> collectionEquals(actual, expected)
         else -> null
+    }
+
+    private fun collectionEquals(actual: Collection<*>, expected: Collection<*>): Boolean {
+        if (actual.size != expected.size) return false
+        val left = actual.iterator()
+        val right = expected.iterator()
+        while (left.hasNext() && right.hasNext()) {
+            if (!valuesEqual(left.next(), right.next())) return false
+        }
+        return !left.hasNext() && !right.hasNext()
     }
 
     private fun setEquals(actual: Set<*>, expected: Set<*>): Boolean =

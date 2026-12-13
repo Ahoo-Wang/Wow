@@ -24,11 +24,24 @@ import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.time.Duration
+import java.util.ArrayDeque
+import java.util.Deque
+import java.util.LinkedList
+import java.util.NavigableMap
+import java.util.NavigableSet
 import java.util.Optional
 import java.util.OptionalDouble
 import java.util.OptionalInt
 import java.util.OptionalLong
+import java.util.PriorityQueue
+import java.util.Queue
+import java.util.SortedMap
+import java.util.SortedSet
+import java.util.TreeMap
+import java.util.TreeSet
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.reflect.KMutableProperty1
 import kotlin.reflect.jvm.javaField
@@ -238,6 +251,105 @@ class StateRoundTripProbeTest {
         var emptied: String? = null,
     )
 
+    class RequiredCtorNonEmpty(
+        val id: String,
+        @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var note: String,
+    )
+
+    class RequiredCtorNonDefault(
+        val id: String,
+        @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        var retries: Int,
+    )
+
+    class LateinitNonEmpty(val id: String = "i") {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        lateinit var note: String
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    class ClassLevelNonEmptyHarmlessList(
+        val id: String,
+        var tags: List<String> = emptyList(),
+    )
+
+    class CustomSetterRejectingEmpty(val id: String = "i") {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var note: String = "init"
+            set(value) {
+                require(value.isNotEmpty())
+                field = value
+            }
+    }
+
+    class ConcreteEmptyCandidates {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var arrayList: ArrayList<String> = arrayListOf("a")
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var linkedList: LinkedList<String> = LinkedList(listOf("a"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var hashSet: HashSet<String> = hashSetOf("a")
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var linkedHashSet: LinkedHashSet<String> = linkedSetOf("a")
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var treeSet: TreeSet<String> = TreeSet(listOf("a"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var arrayDeque: ArrayDeque<String> = ArrayDeque(listOf("a"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var priorityQueue: PriorityQueue<String> = PriorityQueue(listOf("a"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var hashMap: HashMap<String, String> = hashMapOf("k" to "v")
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var linkedHashMap: LinkedHashMap<String, String> = linkedMapOf("k" to "v")
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var treeMap: TreeMap<String, String> = TreeMap(mapOf("k" to "v"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var concurrentMap: ConcurrentHashMap<String, String> = ConcurrentHashMap(mapOf("k" to "v"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var sortedSet: SortedSet<String> = TreeSet(listOf("a"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var navigableSet: NavigableSet<String> = TreeSet(listOf("a"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var queue: Queue<String> = ArrayDeque(listOf("a"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var deque: Deque<String> = ArrayDeque(listOf("a"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var sortedMap: SortedMap<String, String> = TreeMap(mapOf("k" to "v"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var navigableMap: NavigableMap<String, String> = TreeMap(mapOf("k" to "v"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var concurrentMapIface: ConcurrentMap<String, String> = ConcurrentHashMap(mapOf("k" to "v"))
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var nullableArrayList: ArrayList<String>? = null
+    }
+
+    class HarmlessIdentityEqualsCollections {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var arrayDeque: ArrayDeque<String> = ArrayDeque()
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var priorityQueue: PriorityQueue<String> = PriorityQueue()
+    }
+
     private inline fun <reified T : Any> slot(property: KMutableProperty1<T, *>): StateRoundTripProbe.Slot =
         StateRoundTripProbe.kotlinSlot(T::class.java, property, property.javaField!!)
 
@@ -344,6 +456,64 @@ class StateRoundTripProbeTest {
         StateRoundTripProbe.losesNull(uninstSlot, NullHandling.SET).assert().isFalse()
         StateRoundTripProbe.losesNull(uninstSlot, NullHandling.SKIP).assert().isFalse()
         StateRoundTripProbe.losesNull(uninstSlot, NullHandling.AS_EMPTY).assert().isTrue()
+        StateRoundTripProbe.losesNull(
+            uninstSlot,
+            NullHandling.AS_EMPTY,
+            fallbackWhenUninstantiable = false,
+        ).assert().isFalse()
+    }
+
+    @Test
+    fun `readValue and lateinit reload failures are caught without falsely refusing harmless shapes (#9290)`() {
+        StateRoundTripProbe.losesSuppressed(slot(RequiredCtorNonEmpty::note), Suppressed.EMPTY).assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(RequiredCtorNonDefault::retries), Suppressed.DEFAULT).assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(LateinitNonEmpty::note), Suppressed.EMPTY).assert().isTrue()
+
+        StateRoundTripProbe.losesSuppressed(
+            slot(ClassLevelNonEmptyHarmlessList::tags),
+            Suppressed.EMPTY,
+        ).assert().isFalse()
+        StateRoundTripProbe.losesSuppressed(
+            slot(CustomSetterRejectingEmpty::note),
+            Suppressed.EMPTY,
+        ).assert().isFalse()
+    }
+
+    @Test
+    fun `concrete collection and map types are probed without false refusal on identity-equals queues (#9292)`() {
+        listOf(
+            slot(ConcreteEmptyCandidates::arrayList),
+            slot(ConcreteEmptyCandidates::linkedList),
+            slot(ConcreteEmptyCandidates::hashSet),
+            slot(ConcreteEmptyCandidates::linkedHashSet),
+            slot(ConcreteEmptyCandidates::treeSet),
+            slot(ConcreteEmptyCandidates::arrayDeque),
+            slot(ConcreteEmptyCandidates::priorityQueue),
+            slot(ConcreteEmptyCandidates::hashMap),
+            slot(ConcreteEmptyCandidates::linkedHashMap),
+            slot(ConcreteEmptyCandidates::treeMap),
+            slot(ConcreteEmptyCandidates::concurrentMap),
+            slot(ConcreteEmptyCandidates::sortedSet),
+            slot(ConcreteEmptyCandidates::navigableSet),
+            slot(ConcreteEmptyCandidates::queue),
+            slot(ConcreteEmptyCandidates::deque),
+            slot(ConcreteEmptyCandidates::sortedMap),
+            slot(ConcreteEmptyCandidates::navigableMap),
+            slot(ConcreteEmptyCandidates::concurrentMapIface),
+            slot(ConcreteEmptyCandidates::nullableArrayList),
+        ).forEach { candidateSlot ->
+            StateRoundTripProbe.losesSuppressed(candidateSlot, Suppressed.EMPTY)
+                .assert().describedAs(candidateSlot.valueType.simpleName).isTrue()
+        }
+
+        StateRoundTripProbe.losesSuppressed(
+            slot(HarmlessIdentityEqualsCollections::arrayDeque),
+            Suppressed.EMPTY,
+        ).assert().isFalse()
+        StateRoundTripProbe.losesSuppressed(
+            slot(HarmlessIdentityEqualsCollections::priorityQueue),
+            Suppressed.EMPTY,
+        ).assert().isFalse()
     }
 
     @Test
