@@ -65,6 +65,8 @@ internal object UnheldStateMembers {
                 "transient getter, or unpaired @JsonAnyGetter)",
         ),
         UNSEEN("not seen by Jackson (for example a private var or field with no setter/creator reading it back)"),
+        PARTIAL_INCLUDE("omitted for some values by @JsonInclude, whose snapshot reads back its construction value"),
+        NULLS_HANDLING("skips or replaces null via @JsonSetter(nulls), whose snapshot reads back another value"),
     }
 
     /** A member [name] of [type] in the state [label] that a snapshot does not hold, and [why]. */
@@ -145,7 +147,7 @@ internal object UnheldStateMembers {
                     unpairedAnyGetterName == "get${member.name.replaceFirstChar(Char::uppercase)}"
                 )
             when {
-                held -> null
+                held -> partialHoldProblem(owner, member, names)
                 unpairedAnyGetter -> Triple(member.declaring, member.name, Why.UNREAD)
                 // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference.
                 names.any { it in read } -> null
@@ -183,7 +185,7 @@ internal object UnheldStateMembers {
         val isWritten = names.any { it in written }
         val excluded = includedNames != null && member.name !in includedNames && names.none { it in includedNames }
         val ignoredType = isIgnoredType(reading, member.valueType)
-        val roundTrip = member.slot?.let(StateSnapshotProbe::roundTrips)
+        val roundTrip = member.snapshotSlot?.let(StateSnapshotProbe::roundTrips)
         val why = when (roundTrip) {
             true -> null
             false -> whyRoundTripLost(ignoredType, excluded, isWritten, explicitlyIgnored, member.transientField)
@@ -253,6 +255,30 @@ internal object UnheldStateMembers {
         return definitions.flatMap(::membersOf).any { annotated ->
             attempt { introspector.findPropertyAccess(reading.config, annotated) } == JsonProperty.Access.READ_ONLY
         }
+    }
+
+    /**
+     * Checks whether a normally held member loses values omitted by `@JsonInclude` or skipped/replaced by
+     * `@JsonSetter(nulls = SKIP / AS_EMPTY)` when round-tripped through [StateJson.mapper] (#9212).
+     */
+    private fun partialHoldProblem(
+        owner: Node.Object,
+        member: Assignable,
+        names: Set<String>,
+    ): Triple<Class<*>, String, Why>? {
+        val slot = member.roundTripSlot ?: return null
+        val properties = owner.properties.filter { it.written && it.read != null && it.internalName in names }
+        val suppressed = properties.firstOrNull {
+            it.suppressed != Node.Suppressed.NEVER && it.suppressed != Node.Suppressed.CUSTOM
+        }?.suppressed
+        if (suppressed != null && StateRoundTripProbe.losesSuppressed(slot, suppressed)) {
+            return Triple(member.declaring, member.name, Why.PARTIAL_INCLUDE)
+        }
+        val nullHandling = properties.firstOrNull { it.nullHandling != Node.NullHandling.SET }?.nullHandling
+        if (nullHandling != null && StateRoundTripProbe.losesNull(slot, nullHandling)) {
+            return Triple(member.declaring, member.name, Why.NULLS_HANDLING)
+        }
+        return null
     }
 
     /**
@@ -326,7 +352,8 @@ internal object UnheldStateMembers {
         val valueType: Class<*>,
         val accessors: List<Member>,
         val transientField: Boolean = false,
-        val slot: StateSnapshotProbe.Slot? = null,
+        val snapshotSlot: StateSnapshotProbe.Slot? = null,
+        val roundTripSlot: StateRoundTripProbe.Slot? = null,
     )
 
     /**
@@ -357,10 +384,10 @@ internal object UnheldStateMembers {
                 val accessors = listOfNotNull(field, getter, attempt { property.javaSetter })
                 // A `@JvmField` property has no getter; `@Transient` makes its field transient.
                 val jvmFieldTransient = getter == null && Modifier.isTransient(field.modifiers)
-                val slot = (property as? KMutableProperty1<*, *>)?.let {
-                    StateSnapshotProbe.kotlinSlot(ownerType, it, field)
-                }
-                Assignable(level, property.name, field.type, accessors, jvmFieldTransient, slot)
+                val mutableProperty = property as? KMutableProperty1<*, *>
+                val snapshotSlot = mutableProperty?.let { StateSnapshotProbe.kotlinSlot(ownerType, it, field) }
+                val roundTripSlot = mutableProperty?.let { StateRoundTripProbe.kotlinSlot(ownerType, it, field) }
+                Assignable(level, property.name, field.type, accessors, jvmFieldTransient, snapshotSlot, roundTripSlot)
             }
 
     private fun javaAssignable(ownerType: Class<*>, level: Class<*>): Sequence<Assignable> =
@@ -372,7 +399,8 @@ internal object UnheldStateMembers {
                     it.name,
                     it.type,
                     listOf(it),
-                    slot = StateSnapshotProbe.javaSlot(ownerType, it),
+                    snapshotSlot = StateSnapshotProbe.javaSlot(ownerType, it),
+                    roundTripSlot = StateRoundTripProbe.javaSlot(ownerType, it),
                 )
             }
 

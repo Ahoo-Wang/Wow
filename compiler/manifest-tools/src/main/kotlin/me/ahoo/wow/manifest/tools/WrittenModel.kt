@@ -177,10 +177,14 @@ internal sealed interface WrittenNode {
         val shapes: Set<Shape>,
         val setAgain: Boolean = false,
         val unreadableValue: Boolean = false,
+        val nullHandling: NullHandling = NullHandling.SET,
     ) {
         /** Whether the reader reads it and the writer writes none of it. */
         val writeOnly: Boolean get() = read != null && !written
     }
+
+    /** How the reader treats a JSON `null` for a property: sets it ([SET]), skips it ([SKIP]), or coerces to empty ([AS_EMPTY]). */
+    enum class NullHandling { SET, SKIP, AS_EMPTY }
 
     /** How a reader reads a property: by a creator's parameter, a setter, a field, a builder, or a getter's value. */
     enum class Read { CREATOR, SETTER, FIELD, BUILDER, SETTERLESS, OTHER }

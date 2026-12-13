@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
+import com.fasterxml.jackson.annotation.Nulls
 import me.ahoo.wow.manifest.ContractShapes.Shape
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
@@ -27,6 +28,8 @@ import tools.jackson.databind.deser.AbstractDeserializer
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer
+import tools.jackson.databind.deser.impl.NullsAsEmptyProvider
+import tools.jackson.databind.deser.impl.NullsConstantProvider
 import tools.jackson.databind.deser.impl.ObjectIdValueProperty
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.BeanPropertyDefinition
@@ -529,6 +532,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),
             shapes = writtenShapesOf(written, definition, internalName, suppressed, read),
             unreadableValue = hasAbstractDeserializer(settable),
+            nullHandling = nullHandlingOf(settable),
         )
     }
 
@@ -659,7 +663,21 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             shapes = shapes,
             setAgain = setAgain,
             unreadableValue = hasAbstractDeserializer(settable),
+            nullHandling = nullHandlingOf(settable),
         )
+    }
+
+    /** How [settable]'s reader handles a JSON `null`: sets it, skips it (`Nulls.SKIP`), or replaces it (`Nulls.AS_EMPTY`). */
+    private fun nullHandlingOf(settable: SettableBeanProperty?): Node.NullHandling {
+        if (settable == null) return Node.NullHandling.SET
+        val provider = attempt { settable.nullValueProvider }
+        if (provider != null && NullsConstantProvider.isSkipper(provider)) return Node.NullHandling.SKIP
+        if (provider is NullsAsEmptyProvider) return Node.NullHandling.AS_EMPTY
+        return when (settable.metadata?.valueNulls) {
+            Nulls.SKIP -> Node.NullHandling.SKIP
+            Nulls.AS_EMPTY -> Node.NullHandling.AS_EMPTY
+            else -> Node.NullHandling.SET
+        }
     }
 
     /** Whether a member Jackson holds for the property [internalName], to write it or to read it, says `WRITE_ONLY`. */
