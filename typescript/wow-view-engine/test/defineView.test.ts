@@ -36,7 +36,8 @@ import {
   type DefineViewSpec,
   type Issue,
 } from '../src/index.js';
-import { say } from '../src/model/index.js';
+import { say, textKeyOf } from '../src/model/index.js';
+import { BUILTIN_SYSTEM_FIELD_LABEL_KEYS } from '../src/runtime/define/fields.js';
 import { en, zhCN } from '../src/ui/index.js';
 import { describedField, ordersDescriptor } from './fixtures/descriptor.js';
 import { recordConfig } from './fixtures.js';
@@ -339,6 +340,17 @@ describe('defineView', () => {
     });
 
     expect(definition.described?.findings ?? []).toEqual([]);
+    expect(
+      new Set(
+        definition.fields
+          .map(field => textKeyOf(field.label))
+          .filter((key): key is string => key !== null),
+      ),
+    ).toEqual(BUILTIN_SYSTEM_FIELD_LABEL_KEYS);
+    for (const key of BUILTIN_SYSTEM_FIELD_LABEL_KEYS) {
+      expect(en).toHaveProperty(key);
+      expect(zhCN).toHaveProperty(key);
+    }
     expect(
       Object.fromEntries(
         definition.fields.map(field => [field.name, say(field.label, en)]),

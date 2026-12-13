@@ -33,6 +33,7 @@ import {
   type ViewInstance,
 } from '../model/index.js';
 import { issue, type FieldKindRegistry } from '../filter/index.js';
+import { BUILTIN_SYSTEM_FIELD_LABEL_KEYS } from './define/fields.js';
 import {
   isUsableDefinition,
   validateDefinition,
@@ -181,17 +182,23 @@ export class DefinitionRegistry {
 /**
  * A definition in the words `text` says its keys in (`withText`), and a
  * warning for each key it has no words for, where the key sits.
+ *
+ * Built-in system field label keys injected by `defineView`
+ * (`BUILTIN_SYSTEM_FIELD_LABEL_KEYS`) live in the default UI catalogues
+ * (`en` / `zhCN`), so they are treated as known when `text` leaves them
+ * unset; a host word still takes precedence when provided.
  */
 export function sayDefinition(
   definition: ViewDefinition,
   text: TextResolver = () => undefined,
 ): { definition: ViewDefinition; findings: Issue[] } {
   const findings: Issue[] = [];
-  const said = withText(definition, text, (key, path) =>
+  const said = withText(definition, text, (key, path) => {
+    if (BUILTIN_SYSTEM_FIELD_LABEL_KEYS.has(key)) return;
     findings.push(
       issue('definition.text.unknown', [...path], { key }, 'warning'),
-    ),
-  );
+    );
+  });
   return { definition: said, findings };
 }
 

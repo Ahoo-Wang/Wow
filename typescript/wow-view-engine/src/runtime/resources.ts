@@ -21,6 +21,7 @@ import {
 import { issue, type FieldKindRegistry } from '../filter/index.js';
 import type { RecordAction } from './actions.js';
 import type { DatasetWordingEditor } from './datasetResources.js';
+import { BUILTIN_SYSTEM_FIELD_LABEL_KEYS } from './define/fields.js';
 import { DefinitionRegistry, sayDefinition } from './definitions.js';
 import {
   recordSource,
@@ -76,9 +77,15 @@ export class Resources {
       ? found => host.onIssue?.(found)
       : defaultIssueReporter();
     // Called on the host's object, which a catalogue's method may read.
-    this.text = new EngineText(host.text && (key => host.text?.(key)), () =>
-      textKeysIn([...this.registry.definitions.values()]),
-    );
+    // Built-in system field label keys live in the default UI catalogues, so
+    // they do not count as host definition words when `saysAny` checks
+    // whether a Provider supplied translations for the host's definitions.
+    this.text = new EngineText(host.text && (key => host.text?.(key)), () => {
+      const keys = textKeysIn([...this.registry.definitions.values()]);
+      for (const builtIn of BUILTIN_SYSTEM_FIELD_LABEL_KEYS)
+        keys.delete(builtIn);
+      return keys;
+    });
     // The sources before the registry, which judges each data definition
     // by whether its source is registered.
     for (const { definition, source, wording } of host.resources) {
