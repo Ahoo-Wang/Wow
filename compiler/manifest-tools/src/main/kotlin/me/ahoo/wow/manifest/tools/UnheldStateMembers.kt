@@ -120,10 +120,11 @@ internal object UnheldStateMembers {
         val members = assignableOf(type.rawClass)
         // A setter or a creator's parameter of no field of its own anywhere in the object's class may set any member.
         val bridging = isBridging(writes, reads, written, read, members)
+        // Jackson's own record of what is ignored explicitly: an `@JsonIgnore` on any accessor (a bundle, a mix-in), access
+        // marks that drop the property, the class's `@JsonIgnoreProperties`.
         val ignoredNames = reads.ignoredPropertyNames + attempt {
             reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
         }.orEmpty()
-        val marked = ignoreMarked(reading, reads, writes)
         return members.mapNotNull { member ->
             val names = internalNamesOf(member, members, writes, reads)
             val held = names.any { it in written } && names.any { it in read }
@@ -131,25 +132,13 @@ internal object UnheldStateMembers {
                 held || bridging || entriesHeld -> null
                 // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference.
                 names.any { it in read } -> null
-                member.accessors.any { it in marked } || member.name in ignoredNames || names.any { it in ignoredNames } ->
+                member.name in ignoredNames || names.any { it in ignoredNames } ->
                     Triple(member.declaring, member.name, Why.IGNORED)
                 member.transientField -> Triple(member.declaring, member.name, Why.TRANSIENT)
                 // Left out for a reason the member does not declare itself: taken, #9213.
                 else -> null
             }
         }
-    }
-
-    /**
-     * The Java members of the class Jackson's introspection finds an ignoral marker on (`@JsonIgnore`, in a bundle or a
-     * mix-in as well): its fields and its methods, as the reader's and the writer's descriptions hold them.
-     */
-    private fun ignoreMarked(reading: DeserializationContext, vararg described: BeanDescription): Set<Member> {
-        val introspector = reading.annotationIntrospector
-        return described.flatMap { description ->
-            description.classInfo.fields() + description.classInfo.memberMethods()
-        }.filter { member -> attempt { introspector.hasIgnoreMarker(reading.config, member) } == true }
-            .mapNotNullTo(HashSet()) { it.member }
     }
 
     /**
