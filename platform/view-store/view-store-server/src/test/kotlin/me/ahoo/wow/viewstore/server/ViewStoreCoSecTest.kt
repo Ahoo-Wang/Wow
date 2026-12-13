@@ -15,6 +15,7 @@ package me.ahoo.wow.viewstore.server
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.cosec.CoSecIdentity
 import me.ahoo.wow.test.server.Answer
@@ -145,6 +146,134 @@ class ViewStoreCoSecTest {
             .assert().isEqualTo("shared")
         store.get("$VIEW_BY_ID/$sharedInA", bobSpaceB)
             .assertProblem(NOT_FOUND, ViewStoreRejections.NOT_FOUND)
+    }
+
+    private fun createSharedView(owner: Who, definition: String): String {
+        val id = create(owner, definition).assertOk().id
+        store.post(
+            "/view-store/view/$id/share-view",
+            "{}",
+            owner,
+            mapOf(WowHeaders.WAIT to "handled(ViewAudienceSaga.onAudienceChanged)>snapshot"),
+        ).assertOk()
+        return id
+    }
+
+    @Test
+    fun `a caller confined to a space naming reserved owner (shared) must not read another space's shared views (#9307)`() {
+        val definition = definition()
+        val aliceSpaceA = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-a")
+        val bobSpaceA = signedIn("bob", USER_ROLE, space = "space-a")
+        val bobSpaceB = signedIn("bob", USER_ROLE, space = "space-b")
+        val platformAdmin =
+            signedIn("admin", USER_ROLE, ViewStoreRoles.SYSTEM_WRITER, tenant = ViewStoreContext.SYSTEM_TENANT_ID)
+        val sharedInA = createSharedView(aliceSpaceA, definition)
+        val defaultTenant = Caller.DEFAULT_TENANT
+
+        val bobSpaceBSharedForms = listOf(
+            bobSpaceB.shared,
+            bobSpaceB.with(
+                WowHeaders.SCOPE,
+                """tenant="$defaultTenant", owner="${ViewStoreContext.SHARED_OWNER_ID}"""",
+            ),
+            bobSpaceB.with(WowHeaders.SCOPE, """owner="${ViewStoreContext.SHARED_OWNER_ID}", space=?0"""),
+            bobSpaceB.with(WowHeaders.SCOPE, """owner="${ViewStoreContext.SHARED_OWNER_ID}", space="space-b""""),
+        )
+        bobSpaceBSharedForms.forEach { who ->
+            store.get("$VIEW_BY_ID/$sharedInA", who).assertProblem(NOT_FOUND, ViewStoreRejections.NOT_FOUND)
+            list(who, definition).assertOk().ids.assert().isEmpty()
+            store.post(
+                VIEW_EVENTS,
+                """{"kind":"list","filter":{"op":"id","value":"$sharedInA"}}""",
+                who,
+            ).assertOk().json["list"].values().assert().isEmpty()
+            store.get("/view-store/view/$sharedInA/state", who).status.assert().isEqualTo(NOT_FOUND)
+        }
+
+        // Explicitly naming another space is refused with 403.
+        val bobSpaceBNamingA = bobSpaceB.with(
+            WowHeaders.SCOPE,
+            """owner="${ViewStoreContext.SHARED_OWNER_ID}", space="space-a"""",
+        )
+        store.get("$VIEW_BY_ID/$sharedInA", bobSpaceBNamingA).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        list(bobSpaceBNamingA, definition).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        store.get("/view-store/view/$sharedInA/state", bobSpaceBNamingA).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+
+        // Legitimate same-space shared reads and cross-tenant (platform)/(system) reads continue to work.
+        listOf(
+            bobSpaceA.shared,
+            bobSpaceA.with(WowHeaders.SCOPE, """owner="${ViewStoreContext.SHARED_OWNER_ID}", space="space-a""""),
+        ).forEach { who ->
+            store.get("$VIEW_BY_ID/$sharedInA", who).assertOk().json["scope"].asString().assert().isEqualTo("shared")
+            list(who, definition).assertOk().ids.assert().containsExactly(sharedInA)
+            store.get("/view-store/view/$sharedInA/state", who).assertOk()
+        }
+        val systemView = create(platformAdmin.system, definition).assertOk().id
+        list(bobSpaceB.system, definition).assertOk().ids.assert().containsExactly(systemView)
+        store.get("$VIEW_BY_ID/$systemView", bobSpaceB.system).assertOk().json["scope"].asString()
+            .assert().isEqualTo("system")
+    }
+
+    @Test
+    fun `a shared-writer confined to a space naming reserved owner (shared) must not mutate another space's shared views (#9307)`() {
+        val definition = definition()
+        val aliceSpaceA = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-a")
+        val bobSpaceA = signedIn("bob", USER_ROLE, space = "space-a")
+        val bobSpaceB = signedIn("bob", USER_ROLE, space = "space-b")
+        val mallorySpaceB = signedIn("mallory", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-b")
+        val sharedInA = createSharedView(aliceSpaceA, definition)
+
+        // Cross-space writes by a shared-writer in space-b cannot rename, save, claim, or delete space-a's shared view.
+        store.post("/view-store/view/$sharedInA/rename-view", """{"title":"Tampered"}""", mallorySpaceB.shared)
+            .status.assert().isEqualTo(NOT_FOUND)
+        store.post("/view-store/view/$sharedInA/save-view", """{"config":$RECORD}""", mallorySpaceB.shared)
+            .status.assert().isEqualTo(NOT_FOUND)
+        store.post("/view-store/view/$sharedInA/claim-view", "{}", mallorySpaceB.shared)
+            .status.assert().isEqualTo(NOT_FOUND)
+        store.delete("/view-store/view/$sharedInA", mallorySpaceB.shared)
+            .status.assert().isEqualTo(NOT_FOUND)
+        store.post(
+            "/view-store/view/$sharedInA/rename-view",
+            """{"title":"Tampered"}""",
+            mallorySpaceB.with(WowHeaders.SCOPE, """owner="${ViewStoreContext.SHARED_OWNER_ID}", space="space-a""""),
+        ).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+
+        // Same-space non-writer still cannot mutate shared view; same-space shared-writer can create and rename.
+        store.post("/view-store/view/$sharedInA/rename-view", """{"title":"Forbidden"}""", bobSpaceA.shared)
+            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        store.post("/view-store/view/$sharedInA/rename-view", """{"title":"Space A Renamed"}""", aliceSpaceA.shared)
+            .assertOk()
+        val createdSharedInA = create(aliceSpaceA.shared, definition).assertOk().id
+        list(bobSpaceA.shared, definition).assertOk().ids.assert()
+            .containsExactlyInAnyOrder(sharedInA, createdSharedInA)
+        list(bobSpaceB.shared, definition).assertOk().ids.assert().isEmpty()
+    }
+
+    @Test
+    fun `a caller confined to a space naming reserved owner (shared) must not read or mutate no-space wording or shared preferences (#9307)`() {
+        val definition = definition()
+        val dataset = "sales-${UUID.randomUUID()}"
+        val noSpaceAdmin = signedIn("admin", USER_ROLE, ViewStoreRoles.SHARED_WRITER)
+        val aliceSpaceA = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-a")
+        val bobSpaceB = signedIn("bob", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-b")
+
+        // No-space dataset wording stays isolated when a spaced shared-writer sends Wow-Scope: owner="(shared)".
+        setWording(noSpaceAdmin, dataset, "NoSpaceTitle").assertOk()
+        wordingTitles(aliceSpaceA.shared, dataset).assert().isEmpty()
+        clearWording(aliceSpaceA.shared, dataset).assertProblem(NOT_FOUND, "wow.aggregate.not-found")
+        wordingTitles(noSpaceAdmin, dataset).assert().containsExactly("NoSpaceTitle")
+        setWording(aliceSpaceA.shared, dataset, "SpaceATitle").assertOk()
+        wordingTitles(noSpaceAdmin, dataset).assert().containsExactly("NoSpaceTitle")
+        wordingTitles(aliceSpaceA.shared, dataset).assert().containsExactly("SpaceATitle")
+        wordingTitles(bobSpaceB.shared, dataset).assert().isEmpty()
+
+        // No-space (shared) preferences stay isolated when a spaced shared-writer sends Wow-Scope: owner="(shared)".
+        setPreferences(noSpaceAdmin.shared, definition, "no-space-shared").assertOk()
+        preferencesOrders(aliceSpaceA.shared, definition).assert().isEmpty()
+        setPreferences(aliceSpaceA.shared, definition, "space-a-shared").assertOk()
+        preferencesOrders(noSpaceAdmin.shared, definition).assert().containsExactly("no-space-shared")
+        preferencesOrders(aliceSpaceA.shared, definition).assert().containsExactly("space-a-shared")
+        preferencesOrders(bobSpaceB.shared, definition).assert().isEmpty()
     }
 
     private fun setPreferences(who: Who, definition: String, order: String): Answer =
@@ -304,6 +433,7 @@ class ViewStoreCoSecTest {
         const val USER_ROLE = "orders-user"
         const val VIEWS = "/view-store/view/create-view"
         const val VIEW_QUERY = "/view-store/view/snapshot/query"
+        const val VIEW_EVENTS = "/view-store/view/events/query"
         const val SYSTEM_VIEWS = "/view-store/system-views"
         const val VIEW_BY_ID = "/view-store/views"
         const val PREFERENCES = "/view-store/view_preferences/set-view-preferences"

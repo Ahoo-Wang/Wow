@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.api.caller
 
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 
@@ -44,12 +45,15 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 @ExperimentalWowApi
 class ReservedTargets @InternalWowApi constructor(val targets: Set<TargetScope>) {
     /**
-     * Whether [target], as [caller] names it, is one of these reserved targets (#7564): the one rule that matches a
-     * reserved target, which admission, the reads and a resolver that acts on one (the view store's) ask, so that one
-     * written form gets one answer on every path.
+     * Whether [target], as [caller] names it, is one of these reserved targets (#7564, #9307): the one rule that
+     * matches a reserved target, which admission, the reads and a resolver that acts on one (the view store's) ask, so
+     * that one written form gets one answer on every path.
      * - A target named exactly as one of [targets] is reserved, whoever names it.
      * - A target without a tenant is read with the caller's tenant.
      * - A target with the caller's own tenant is read without it.
+     * - A target of the caller's own tenant (explicit or omitted) naming the caller's own non-null space beside an
+     *   owner reserved without a tenant or fixed space (such as `owner="(shared)"`) is reserved in that space (#9307);
+     *   naming any other space is not.
      * - A target of another tenant, or without a scope, is reserved only as it is named.
      *
      * A target that is the caller's own tenant and scope, written otherwise than exactly as reserved, is the caller's
@@ -61,10 +65,45 @@ class ReservedTargets @InternalWowApi constructor(val targets: Set<TargetScope>)
         }
         val scope = target.scope ?: return false
         return when (target.tenantId) {
-            null -> TargetScope.of(caller.tenantId, scope) in targets
-            caller.tenantId -> TargetScope.of(scope = scope) in targets
+            null -> TargetScope.of(caller.tenantId, scope) in targets || matchesOwnSpace(caller, scope)
+            caller.tenantId -> TargetScope.of(scope = scope) in targets || matchesOwnSpace(caller, scope)
             else -> false
         }
+    }
+
+    /**
+     * Preserves [caller]'s own non-null `spaceId` when a non-cross-scope caller names a same-tenant reserved target
+     * declared without a tenant or fixed space (such as `TargetScope(scope = Scope("(shared)"))` with `spaceId = null`),
+     * so naming that reserved owner never clears the caller's space confinement (#9307). Cross-tenant targets,
+     * explicitly tenanted targets, targets that already name a space, unspaced callers, and cross-scope callers are
+     * returned unchanged.
+     */
+    @InternalWowApi
+    fun scopeFor(caller: Caller, target: TargetScope): TargetScope {
+        val ownSpace = caller.scope.spaceId ?: return target
+        if (caller.crossScope) {
+            return target
+        }
+        val scope = target.scope ?: return target
+        if (scope.spaceId != null) {
+            return target
+        }
+        if (target.tenantId != null && target.tenantId != caller.tenantId) {
+            return target
+        }
+        if (TargetScope.of(scope = Scope(ownerId = scope.ownerId)) !in targets) {
+            return target
+        }
+        return TargetScope.of(target.tenantId, Scope(ownerId = scope.ownerId, spaceId = ownSpace))
+    }
+
+    /**
+     * Whether [scope] names [caller]'s own non-null space beside an owner reserved without a tenant or fixed space
+     * (such as `(shared)`): a caller confined to a space may name that reserved owner in its own space (#9307).
+     */
+    private fun matchesOwnSpace(caller: Caller, scope: Scope): Boolean {
+        val ownSpace = caller.scope.spaceId ?: return false
+        return scope.spaceId == ownSpace && TargetScope.of(scope = Scope(ownerId = scope.ownerId)) in targets
     }
 
     override fun equals(other: Any?): Boolean = this === other || other is ReservedTargets && targets == other.targets

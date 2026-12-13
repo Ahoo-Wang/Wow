@@ -105,7 +105,7 @@ class QueryTargetsTest {
         val reserved =
             QueryTargets(TenantPolicy.CALLERS.withReserved(listOf(shared)), QueryOwnership.OWNERS, none, true)
         val read = reserved.of(cart, user, shared)
-        listOf(read.tenantId, read.principal).assert().isEqualTo(listOf(user.tenantId, Scope("(shared)")))
+        listOf(read.tenantId, read.principal).assert().isEqualTo(listOf(user.tenantId, Scope("(shared)", "s-1")))
         read.caller!!.crossScope.assert().isFalse()
         reserved.admit(Caller.ANONYMOUS, shared)
         // Another target, and the tenants a read crosses, still take a cross-scope caller.
@@ -118,6 +118,45 @@ class QueryTargetsTest {
         reserved.of(cart, asShared, shared).targetScope.assert().isSameAs(shared)
         reserved.targetOf(asShared, shared).assert().isSameAs(shared)
         reserved.acting(asShared, shared).scope.assert().isEqualTo(Scope("(shared)"))
+    }
+
+    @Test
+    fun `a spaced caller naming a same-tenant unspaced reserved target keeps its space across reads and acting (#9307)`() {
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val system = TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)"))
+        val reserved = QueryTargets(
+            TenantPolicy.CALLERS.withReserved(listOf(shared, system)),
+            QueryOwnership.OWNERS,
+            none,
+        )
+        // Non-cross-scope caller in space s-1 keeps s-1 when naming owner="(shared)", with or without own tenant or own space.
+        listOf(
+            shared,
+            TargetScope.of(TENANT, Scope("(shared)")),
+            TargetScope.of(scope = Scope("(shared)", "s-1")),
+            TargetScope.of(TENANT, Scope("(shared)", "s-1")),
+        ).forEach { target ->
+            val read = reserved.of(cart, user, target)
+            listOf(read.tenantId, read.principal).assert().describedAs(target.toString())
+                .isEqualTo(listOf(TENANT, Scope("(shared)", "s-1")))
+            reserved.recheck(cart, read)
+            reserved.acting(user, target).scope.assert().describedAs(target.toString())
+                .isEqualTo(Scope("(shared)", "s-1"))
+            reserved.admit(user, target)
+        }
+        // Naming another space is refused.
+        refusal { reserved.of(cart, user, TargetScope.of(scope = Scope("(shared)", "s-2"))) }
+            .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+        refusal { reserved.acting(user, TargetScope.of(scope = Scope("(shared)", "s-2"))) }
+            .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+        // Unspaced caller and cross-scope caller keep spaceId = null; cross-tenant (platform)/(system) stays unspaced.
+        val unspaced = user.copyWith(scope = Scope("alice"))
+        reserved.of(cart, unspaced, shared).principal.assert().isEqualTo(Scope("(shared)"))
+        reserved.of(cart, operator, shared).principal.assert().isEqualTo(Scope("(shared)"))
+        reserved.of(cart, user, system).let { sys ->
+            listOf(sys.tenantId, sys.principal).assert().isEqualTo(listOf(Caller.PLATFORM_TENANT, Scope("(system)")))
+            reserved.recheck(cart, sys)
+        }
     }
 
     @Test
@@ -136,11 +175,12 @@ class QueryTargetsTest {
             reads.acting(user, named).scope.assert().isEqualTo(Scope("(team)"))
             reads.recheck(cart, read)
         }
-        // (shared), which names no tenant, named with the caller's own: read there, the tenant kept as named.
+        // (shared), which names no tenant, named with the caller's own: read there, the tenant kept as named,
+        // and the caller's own space preserved (#9307).
         val sharedOfTenant = TargetScope.of(TENANT, Scope("(shared)"))
         val read = reads.of(cart, user, sharedOfTenant)
         listOf(read.tenantId, read.principal, read.targetScope).assert()
-            .isEqualTo(listOf(TENANT, Scope("(shared)"), sharedOfTenant))
+            .isEqualTo(listOf(TENANT, Scope("(shared)", "s-1"), TargetScope.of(TENANT, Scope("(shared)", "s-1"))))
         reads.recheck(cart, read)
         // Another tenant's caller does not reach (team) of t-1 by leaving the tenant out: it names its own (team).
         val stranger = user.copyWith(tenantId = "t-2")

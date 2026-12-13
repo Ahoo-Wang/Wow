@@ -80,16 +80,40 @@ class ViewStoreAuthorizer : CommandAuthorizer {
                 "found by their caller's own owner (${caller.scope.ownerId ?: "none"}), so they are written in its " +
                 "own scope alone."
 
+        else -> spaceRefusal(caller, action) ?: ownerlessRefusal(caller, action)
+    }
+
+    private fun spaceRefusal(caller: Caller, action: CommandAction): String? = when {
         action.ref.type.name in SPACED && action.scope.spaceId != caller.scope.spaceId ->
             "${nameOf(caller)} may not ${action.type.name} in ${action.scope.spaceId ?: "no space"}: preferences " +
                 "and a wording are found by their caller's own space (${caller.scope.spaceId ?: "none"}), so they " +
                 "are written in it alone."
 
-        action.ref.type.name != ViewStoreContract.DatasetWording.NAME && action.scope.ownerId == null ->
-            "${nameOf(caller)} may not ${action.type.name}: a write to the view store acts as an owner, a user or " +
-                "${ViewStoreContext.SHARED_OWNER_ID} or ${ViewStoreContext.SYSTEM_OWNER_ID}, and this one names none."
+        // A non-cross-scope caller confined to a space stays in it for view writes too (#9307), even when invoked
+        // outside HTTP (e.g. an in-process CommandClient naming a reserved target with spaceId = null).
+        escapesOwnSpace(caller, action) ->
+            "${nameOf(caller)} may not ${action.type.name} in ${action.scope.spaceId ?: "no space"}: a caller " +
+                "confined to space (${caller.scope.spaceId}) writes in its own space alone."
 
         else -> null
+    }
+
+    private fun ownerlessRefusal(caller: Caller, action: CommandAction): String? =
+        if (action.ref.type.name != ViewStoreContract.DatasetWording.NAME && action.scope.ownerId == null) {
+            "${nameOf(caller)} may not ${action.type.name}: a write to the view store acts as an owner, a user or " +
+                "${ViewStoreContext.SHARED_OWNER_ID} or ${ViewStoreContext.SYSTEM_OWNER_ID}, and this one names none."
+        } else {
+            null
+        }
+
+    private fun escapesOwnSpace(caller: Caller, action: CommandAction): Boolean {
+        val ownSpace = caller.scope.spaceId ?: return false
+        if (caller.crossScope || action.scope.spaceId == ownSpace) {
+            return false
+        }
+        val isSystemView = action.ref.type.name == ViewStoreContract.View.NAME &&
+            action.scope.ownerId == ViewStoreContext.SYSTEM_OWNER_ID
+        return !isSystemView
     }
 
     private fun nameOf(caller: Caller): String = caller.subject ?: "An anonymous caller"

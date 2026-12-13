@@ -113,4 +113,35 @@ class ViewStoreDevelopmentCallersTest {
         resolve(USER to "alice", OWNER to "alice", WowHeaders.SCOPE to """tenant="t2", owner="(shared)"""").scope
             .assert().isEqualTo(Scope("alice"))
     }
+
+    @Test
+    fun `a spaced caller naming a reserved owner should keep its own space and never adopt another (#9307)`() {
+        val aliceInA = Caller.of(
+            tenantId = Caller.DEFAULT_TENANT,
+            scope = Scope("alice", "space-a"),
+            subject = "alice",
+        )
+        val spacedCallers = ReservedScopeCallers { aliceInA }
+        fun resolveSpaced(scopeHeader: String): Caller {
+            val request = MockServerRequest.builder().header(WowHeaders.SCOPE, scopeHeader).build()
+            return runBlocking { spacedCallers.resolve(request)!! }
+        }
+
+        // Omitting space or naming own space preserves space-a.
+        listOf(
+            """owner="(shared)"""",
+            """tenant="${Caller.DEFAULT_TENANT}", owner="(shared)"""",
+            """owner="(shared)", space="space-a"""",
+            """tenant="${Caller.DEFAULT_TENANT}", owner="(shared)", space="space-a"""",
+        ).forEach { header ->
+            resolveSpaced(header).scope.assert().describedAs(header)
+                .isEqualTo(Scope(ViewStoreContext.SHARED_OWNER_ID, "space-a"))
+        }
+        // Naming another space is not reserved: caller keeps its own scope for admission to refuse.
+        resolveSpaced("""owner="(shared)", space="space-b"""").scope.assert()
+            .isEqualTo(Scope("alice", "space-a"))
+        // Naming (platform)/(system) preserves space-a on the resolved caller scope.
+        resolveSpaced("""tenant="${ViewStoreContext.SYSTEM_TENANT_ID}", owner="${ViewStoreContext.SYSTEM_OWNER_ID}"""")
+            .scope.assert().isEqualTo(Scope(ViewStoreContext.SYSTEM_OWNER_ID, "space-a"))
+    }
 }

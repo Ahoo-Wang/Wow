@@ -60,4 +60,39 @@ class ReservedTargetsTest {
         ReservedTargets.of(TargetScope.of("acme")).reserves(bob, TargetScope.of("acme")).assert().isTrue()
         ReservedTargets.of(shared).reserves(alice, TargetScope.of("acme")).assert().isFalse()
     }
+
+    @Test
+    fun `reserves and scopeFor should preserve a spaced caller's own space on same-tenant unspaced reserved targets (#9307)`() {
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val team = TargetScope.of("acme", Scope("(team)"))
+        val system = TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)"))
+        val fixedPub = TargetScope.of(scope = Scope("(pub)", "pub"))
+        val reserved = ReservedTargets.of(shared, team, system, fixedPub)
+
+        val aliceInA = Caller.of(tenantId = "acme", scope = Scope("alice", "space-a"), subject = "alice")
+        val adminInA = aliceInA.copyWith(crossScope = true)
+        val unspaced = Caller.of(tenantId = "acme", scope = Scope("alice"), subject = "alice")
+
+        // Caller's own space beside a same-tenant unspaced reserved owner is reserved; another space or tenant is not.
+        reserved.reserves(aliceInA, TargetScope.of(scope = Scope("(shared)", "space-a"))).assert().isTrue()
+        reserved.reserves(aliceInA, TargetScope.of("acme", Scope("(shared)", "space-a"))).assert().isTrue()
+        reserved.reserves(aliceInA, TargetScope.of(scope = Scope("(shared)", "space-b"))).assert().isFalse()
+        reserved.reserves(aliceInA, TargetScope.of("other", Scope("(shared)", "space-a"))).assert().isFalse()
+        reserved.reserves(unspaced, TargetScope.of(scope = Scope("(shared)", "space-a"))).assert().isFalse()
+        // A reserved target with a fixed space does not match a caller's space.
+        reserved.reserves(aliceInA, TargetScope.of(scope = Scope("(pub)", "space-a"))).assert().isFalse()
+
+        // scopeFor preserves space-a for non-cross-scope spaced caller on same-tenant unspaced targets.
+        reserved.scopeFor(aliceInA, shared).assert().isEqualTo(TargetScope.of(scope = Scope("(shared)", "space-a")))
+        reserved.scopeFor(aliceInA, TargetScope.of("acme", Scope("(shared)")))
+            .assert().isEqualTo(TargetScope.of("acme", Scope("(shared)", "space-a")))
+        // Leaves explicitly tenanted, cross-tenant, scope-less, already-spaced, unspaced-caller and cross-scope targets unchanged.
+        reserved.scopeFor(aliceInA, system).assert().isEqualTo(system)
+        reserved.scopeFor(aliceInA, team).assert().isEqualTo(team)
+        reserved.scopeFor(aliceInA, TargetScope.of("acme")).assert().isEqualTo(TargetScope.of("acme"))
+        reserved.scopeFor(aliceInA, TargetScope.of(scope = Scope("(shared)", "space-b")))
+            .assert().isEqualTo(TargetScope.of(scope = Scope("(shared)", "space-b")))
+        reserved.scopeFor(unspaced, shared).assert().isEqualTo(shared)
+        reserved.scopeFor(adminInA, shared).assert().isEqualTo(shared)
+    }
 }
