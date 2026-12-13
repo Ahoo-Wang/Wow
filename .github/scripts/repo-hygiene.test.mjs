@@ -15,10 +15,12 @@ import {
   concretePath,
   foreignBranches,
   hygieneProblems,
+  missingLicenseHeaders,
   retiredExamplePaths,
   staleIgnoreEntries,
   staleLabelerGlobs,
   uncalledScripts,
+  unreferencedPublicAssets,
   unusedCatalogEntries,
 } from './repo-hygiene.mjs';
 
@@ -285,4 +287,45 @@ project(":quickstart").projectDir = file("examples/quickstart")
       why: 'missing Codecov component for extensions/cocache/src/main/**',
     },
   ]);
+});
+
+test('unreferenced files under documentation/docs/public/ are reported, verification and root metadata files aside (#9224)', () => {
+  const texts = {
+    'documentation/docs/public/favicon.ico': '',
+    'documentation/docs/public/manifest.webmanifest':
+      '{"src":"images/logo.svg"}',
+    'documentation/docs/public/baidu_verify_codeva-ufKazSOGJx.html': '',
+    'documentation/docs/public/images/logo.svg': '<svg/>',
+    'documentation/docs/public/images/used.webp': '',
+    'documentation/docs/public/images/orphan.png': '',
+    'documentation/docs/.vitepress/theme/Award.vue':
+      '<img :src="withBase(\'/images/used.webp\')" />',
+  };
+  assert.deepEqual(
+    unreferencedPublicAssets(Object.keys(texts), file => texts[file]),
+    ['documentation/docs/public/images/orphan.png'],
+  );
+});
+
+test('Kotlin and Java sources under src/ must open with the Apache 2.0 license header, skills eval fixtures aside (#9232)', () => {
+  const header =
+    '/*\n * Licensed under the Apache License, Version 2.0 (the "License");\n */\npackage me.ahoo.wow\n';
+  const texts = {
+    'api/query-api/src/main/kotlin/Ok.kt': header,
+    'api/query-api/src/test/kotlin/Missing.kt': 'package me.ahoo.wow\n',
+    'examples/java-smoke/src/main/java/Missing.java': 'package me.ahoo.wow;\n',
+    'api/query-api/src/main/kotlin/LateHeader.kt':
+      'package me.ahoo.wow\n/* Licensed under the Apache License, Version 2.0 */\n',
+    'skills/wow-migrate/evals/h5-inputs/src/main/kotlin/Fixture.kt':
+      'package me.ahoo.wow\n',
+    'api/query-api/build.gradle.kts': 'plugins {}\n',
+  };
+  assert.deepEqual(
+    missingLicenseHeaders(Object.keys(texts), file => texts[file]),
+    [
+      'api/query-api/src/test/kotlin/Missing.kt',
+      'examples/java-smoke/src/main/java/Missing.java',
+      'api/query-api/src/main/kotlin/LateHeader.kt',
+    ],
+  );
 });

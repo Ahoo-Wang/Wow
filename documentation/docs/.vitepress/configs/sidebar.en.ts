@@ -95,6 +95,8 @@ const typescriptEn: DefaultTheme.SidebarItem[] = [
             {text: 'Overview', link: 'index.html'},
             {text: 'Root entry', link: 'symbols'},
             {text: '/dsl', link: 'symbols-dsl'},
+            {text: '/errors', link: 'symbols-errors'},
+            {text: '/routes', link: 'symbols-routes'},
             {text: '/testing', link: 'symbols-testing'},
         ],
     },

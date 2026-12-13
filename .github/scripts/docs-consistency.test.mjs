@@ -10,6 +10,8 @@ import {
   knownKeys,
   localeProblems,
   propertiesKeys,
+  sidebarLinks,
+  sidebarSymbolProblems,
   structure,
   yamlKeys,
 } from './docs-consistency.mjs';
@@ -137,4 +139,48 @@ test('a configuration block that sets an unknown key fails', () => {
   assert.deepEqual(configProblems('p.md', page, known), [
     'p.md:1: wow.shutdown-timeout is no key of the configuration metadata',
   ]);
+});
+
+test('every TypeScript package symbol index page must appear in both sidebars (#9223)', () => {
+  const enSidebar = `
+    const s = {
+      base: '/reference/typescript/wow-client/',
+      items: [
+        {text: 'Overview', link: 'index.html'},
+        {text: 'Root', link: 'symbols'},
+        {text: '/dsl', link: 'symbols-dsl'},
+      ],
+    }
+  `;
+  const zhSidebar = `
+    const s = {
+      base: '/zh/reference/typescript/wow-client/',
+      items: [
+        // {text: 'commented', link: 'symbols-errors'},
+        {text: '概览', link: 'index.html'},
+        {text: '根入口', base: '/reference/typescript/wow-client/', link: 'symbols'},
+        {text: '/errors', base: '/reference/typescript/wow-client/', link: 'symbols-errors'},
+      ],
+    }
+  `;
+  assert.deepEqual([...sidebarLinks(enSidebar)].sort(), [
+    '/reference/typescript/wow-client/index',
+    '/reference/typescript/wow-client/symbols',
+    '/reference/typescript/wow-client/symbols-dsl',
+  ]);
+  const files = [
+    `${en}reference/typescript/wow-client/symbols.md`,
+    `${en}reference/typescript/wow-client/symbols-dsl.md`,
+    `${en}reference/typescript/wow-client/symbols-errors.md`,
+  ];
+  assert.deepEqual(
+    sidebarSymbolProblems(files, [
+      { locale: 'en', file: 'sidebar.en.ts', text: enSidebar },
+      { locale: 'zh', file: 'sidebar.zh.ts', text: zhSidebar },
+    ]),
+    [
+      `sidebar.en.ts: missing symbol index link /reference/typescript/wow-client/symbols-errors for ${en}reference/typescript/wow-client/symbols-errors.md`,
+      `sidebar.zh.ts: missing symbol index link /reference/typescript/wow-client/symbols-dsl for ${en}reference/typescript/wow-client/symbols-dsl.md`,
+    ],
+  );
 });
