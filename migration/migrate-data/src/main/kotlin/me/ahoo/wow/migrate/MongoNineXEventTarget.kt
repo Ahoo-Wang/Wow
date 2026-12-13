@@ -33,6 +33,7 @@ import me.ahoo.wow.migrate.NineXMongoFields.HEADER
 import me.ahoo.wow.migrate.NineXMongoFields.ID
 import me.ahoo.wow.migrate.NineXMongoFields.TENANT_ID
 import me.ahoo.wow.migrate.NineXMongoFields.VERSION
+import me.ahoo.wow.mongo.MongoDatabases
 import org.bson.Document
 import java.util.concurrent.ConcurrentHashMap
 
@@ -45,7 +46,8 @@ import java.util.concurrent.ConcurrentHashMap
  * A stream is written only into a collection that has 9.x's unique `(aggregateId, version)` index, which 9.x's schema
  * initializer creates: the index is what makes a stream the store already holds a duplicate instead of a second copy.
  */
-internal class MongoNineXEventTarget(private val database: MongoDatabase) : NineXEventTarget {
+internal class MongoNineXEventTarget(database: MongoDatabase) : NineXEventTarget {
+    private val database: MongoDatabase = MongoDatabases.plainDocuments(database)
     private val bodyTypes = ConcurrentHashMap<NineXAggregate, Map<NineXEventType, String>>()
     private val indexed = ConcurrentHashMap.newKeySet<NineXAggregate>()
 

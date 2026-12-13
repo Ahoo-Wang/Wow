@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Sorts
+import me.ahoo.wow.mongo.MongoDatabases
 import org.bson.Document
 import tools.jackson.databind.JsonNode
 
@@ -63,7 +64,8 @@ internal interface NineXReservationSource {
 }
 
 /** The 9.x `PrepareKey`s of the MongoDB [database], one collection `prepare_<name>` each. */
-internal class MongoNineXReservationSource(private val database: MongoDatabase) : NineXReservationSource {
+internal class MongoNineXReservationSource(database: MongoDatabase) : NineXReservationSource {
+    private val database: MongoDatabase = MongoDatabases.plainDocuments(database)
     override fun prepareKeys(): Map<String, Long> =
         database.listCollectionNames().filter { it.startsWith(PREFIX) }.sorted().associate { collection ->
             collection.removePrefix(PREFIX) to database.getCollection(collection).countDocuments()

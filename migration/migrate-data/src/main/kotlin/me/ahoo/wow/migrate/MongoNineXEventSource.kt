@@ -33,6 +33,7 @@ import me.ahoo.wow.migrate.NineXMongoFields.ID
 import me.ahoo.wow.migrate.NineXMongoFields.OWNER_ID
 import me.ahoo.wow.migrate.NineXMongoFields.TENANT_ID
 import me.ahoo.wow.migrate.NineXMongoFields.VERSION
+import me.ahoo.wow.mongo.MongoDatabases
 import org.bson.Document
 import org.bson.conversions.Bson
 import java.nio.charset.StandardCharsets
@@ -52,13 +53,14 @@ import java.util.concurrent.ConcurrentHashMap
  * index; [ensureCommitTimeIndex] creates it only when the operator opts in (`source.createCommitTimeIndex`), the only
  * write the tool makes to a 9.x store but the rollback `export`'s streams.
  */
-internal class MongoNineXEventSource(private val database: MongoDatabase) : NineXEventSource, CommitTimeIndexed {
+internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource, CommitTimeIndexed {
+    private val database: MongoDatabase = MongoDatabases.plainDocuments(database)
     override val store: String get() = "the MongoDB database ${database.name}"
 
     /** The collections found to hold the walk's index ([missingWalkIndexOf]). */
     private val walkable: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    private val inventories = MongoNineXInventory(database)
+    private val inventories = MongoNineXInventory(this.database)
 
     override fun inventory(): List<NineXInventory> =
         database.listCollectionNames().filter { it.endsWith(SUFFIX) }.sorted().flatMap(inventories::inventoryOf)

@@ -245,4 +245,42 @@ class MongoNineXEventSourceTest {
             .count { MongoNineXEventSource.isCommitTimeKey(it.get("key", org.bson.Document::class.java)) }
             .assert().isEqualTo(1)
     }
+
+    @Test
+    fun `streams and reservations decode DBRef-shaped sub-documents intact from MongoDB (#9297)`() {
+        val payloadJson = """{"ref":{"${'$'}ref":"x","${'$'}id":1,"extra":"kept"},"bad":{"${'$'}ref":123,"${'$'}id":null}}"""
+        val bsonBody = NineXBson.bsonOf(WowJson.mapper.readTree(payloadJson)) as Document
+        val stream = Document("_id", "dbref-stream")
+            .append("contextName", order.context)
+            .append("aggregateName", order.name)
+            .append("aggregateId", "dbref-order")
+            .append("tenantId", "(0)")
+            .append("version", 1)
+            .append("commandId", "dbref-cmd")
+            .append("requestId", "dbref-req")
+            .append("createTime", 1_000L)
+            .append("header", Document())
+            .append("size", 1)
+            .append(
+                "body",
+                listOf(
+                    Document("id", "dbref-evt")
+                        .append("name", "order_noted")
+                        .append("revision", "0.0.1")
+                        .append("body", bsonBody),
+                ),
+            )
+        database.getCollection("order${MongoNineXEventSource.SUFFIX}").insertOne(stream)
+
+        val read = source.streams(order, NineXAggregateId("dbref-order", "(0)"), 1, 1).single()
+        WowJson.mapper.writeValueAsString(read.events.single().body).assert().isEqualTo(payloadJson)
+
+        val walked = source.instances(order, after = null, limit = 10, maxStreams = 20)
+            .single { it.id.id == "dbref-order" }
+        WowJson.mapper.writeValueAsString(walked.streams.single().events.single().body).assert().isEqualTo(payloadJson)
+
+        NineXMongoStore.prepare(database, "order_ref", "k-1", bsonBody, NineXPreparedKey.TTL_FOREVER)
+        val reservation = MongoNineXReservationSource(database).key("order_ref", "k-1")!!
+        WowJson.mapper.writeValueAsString(reservation.value).assert().isEqualTo(payloadJson)
+    }
 }

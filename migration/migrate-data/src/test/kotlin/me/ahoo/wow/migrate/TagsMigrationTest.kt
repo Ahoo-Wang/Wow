@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import com.mongodb.MongoClientSettings
 import com.mongodb.client.AggregateIterable
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
@@ -290,6 +291,8 @@ internal class TagsMigrationTest : TagsMigrationFixtures() {
                 .append("count", 2).append("multiple", 1).append("notInteger", 2).append("notBoolean", 2),
         )
         val database = mockk<MongoDatabase>()
+        every { database.codecRegistry } returns MongoClientSettings.getDefaultCodecRegistry()
+        every { database.withCodecRegistry(any()) } returns database
         val collection = mockk<MongoCollection<Document>>()
         val iterable = mockk<AggregateIterable<Document>>()
         val pipelineSlot = slot<List<Bson>>()

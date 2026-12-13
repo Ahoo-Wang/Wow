@@ -165,6 +165,7 @@ class MigrateDataFrozenShapeGuardTest {
                 every { withWriteConcern(any()) } returns this
                 every { withReadConcern(any()) } returns this
                 every { withTimeout(any(), any()) } returns this
+                every { withCodecRegistry(any()) } returns this
                 every { listCollectionNames() } answers { filterableCollectionNames(existing.toList()) }
                 every { createCollection(any<String>()) } answers {
                     val name = firstArg<String>()

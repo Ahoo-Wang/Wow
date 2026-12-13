@@ -24,6 +24,7 @@ import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
 import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.Updates
+import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.postgres.PostgresFormat
@@ -228,7 +229,7 @@ internal class MongoCheckpointTable(
     private val clock: () -> Long = System::currentTimeMillis,
     private val ddl: Ddl = Ddl.AUTO,
 ) : CheckpointTable {
-    private val database = client.getDatabase(databaseName)
+    private val database = MongoDatabases.plainDocuments(client.getDatabase(databaseName))
     private val checkpoints: MongoCollection<Document> = database.getCollection(CHECKPOINTS)
     private val keys: MongoCollection<Document> = database.getCollection(KEYS)
 
