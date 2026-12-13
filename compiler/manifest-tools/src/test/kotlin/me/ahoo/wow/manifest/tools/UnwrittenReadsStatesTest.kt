@@ -194,6 +194,20 @@ class UnwrittenReadsStatesTest {
         var body: OnlyWriteOnlyBody = OnlyWriteOnlyBody()
     }
 
+    /** Writes `shown` and unwraps a value whose class writes nothing (#9192). */
+    class MidUnwrappedNothingWritten {
+        @field:JsonUnwrapped
+        var body: OnlyWriteOnlyBody = OnlyWriteOnlyBody()
+
+        var shown: String = "x"
+    }
+
+    /** Second level: unwraps a value that itself unwraps one whose class writes nothing (#9192). */
+    class HoldsNestedUnwrappedNothingWritten(val note: String) {
+        @field:JsonUnwrapped
+        var mid: MidUnwrappedNothingWritten = MidUnwrappedNothingWritten()
+    }
+
     data class UnwrappedDefaulted(
         val shown: String = "",
         @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String = "default",
@@ -324,6 +338,11 @@ class UnwrittenReadsStatesTest {
     fun `an event that unwraps a value whose class writes nothing should fail the generation, as a state`() {
         complete(Plain::class.java, HoldsUnwrappedNothingWritten::class.java).exceptionOrNull()?.message.assert()
             .contains("Events whose classes read a value Wow's JSON leaves out", "pin, a setter of")
+        complete(Plain::class.java, HoldsNestedUnwrappedNothingWritten::class.java).exceptionOrNull()?.message.assert()
+            .contains(
+                "Events whose classes read a value Wow's JSON leaves out",
+                "pin, a setter of ${OnlyWriteOnlyBody::class.java.name}",
+            )
     }
 
     @Test
@@ -441,6 +460,10 @@ class UnwrittenReadsStatesTest {
                 HoldsUnwrappedNothingWritten("n").also { it.body.pin = "s" },
                 "pin, a setter of ${OnlyWriteOnlyBody::class.java.name}",
             ) { (it as HoldsUnwrappedNothingWritten).body.pin },
+            row(
+                HoldsNestedUnwrappedNothingWritten("n").also { it.mid.body.pin = "s" },
+                "pin, a setter of ${OnlyWriteOnlyBody::class.java.name}",
+            ) { (it as HoldsNestedUnwrappedNothingWritten).mid.body.pin },
             row(
                 OnlyWriteOnlyField().also { codeOf(it).set(it, "s") },
                 "code, a field of ${OnlyWriteOnlyField::class.java.name}",

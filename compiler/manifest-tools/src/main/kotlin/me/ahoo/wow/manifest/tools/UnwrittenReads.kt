@@ -170,6 +170,7 @@ internal object UnwrittenReads {
 
         private val walked = HashSet<Pair<WrittenModel, Int>>()
         private val checked = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+        private val unwrappedWalked = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
 
         fun walk(model: WrittenModel, path: String) = walk(model, model.root, path)
 
@@ -217,12 +218,19 @@ internal object UnwrittenReads {
                 }
                 walk(model, property.node, if (platform) path else at(path, placed.name))
             }
-            // A member written in its owner's place whose class writes nothing is placed nowhere: what it reads is lost.
+            // A member written in its owner's place whose class writes nothing is placed nowhere: what it reads is lost
+            // at any unwrapping depth (#9192).
+            unwrappedAt(model, owner, path)
+        }
+
+        private fun unwrappedAt(model: WrittenModel, owner: Node.Object, path: String) {
+            if (!unwrappedWalked.add(owner)) return
             owner.properties.filter { it.unwrapped != null && it.written }.forEach { property ->
-                val inner = (property.node as? Node.Bean)?.let(model::objectOf) ?: return@forEach
+                val inner = model.objectOf(property.node) ?: return@forEach
                 if (!isPlatform(inner.type.rawClass) && checked.add(inner)) {
                     found += unwrittenInPlace(inner, path)
                 }
+                unwrappedAt(model, inner, path)
             }
         }
 
