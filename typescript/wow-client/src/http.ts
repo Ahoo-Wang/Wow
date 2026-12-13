@@ -493,7 +493,9 @@ export interface PreparedCall {
     readonly body?: string | object;
     readonly signal?: AbortSignal;
     readonly abortController?: AbortController;
-    readonly attributes?: Record<string, unknown> | Map<string, unknown>;
+  };
+  readonly fetchOptions?: {
+    readonly attributes: Record<string, unknown> | Map<string, unknown>;
   };
   readonly answerNumbers: TextNumbers | undefined;
   readonly notModified: boolean;
@@ -540,6 +542,15 @@ export function prepareCall(
       : exact
         ? stringifyJson(call.body, call.numbers.body)
         : (call.body as object);
+  const fetchOptions =
+    options.attributes === undefined
+      ? undefined
+      : {
+          attributes:
+            options.attributes instanceof Map
+              ? new Map(options.attributes)
+              : { ...options.attributes },
+        };
   return {
     fetcher: resolved.fetcher,
     url,
@@ -551,15 +562,8 @@ export function prepareCall(
       ...(call.abortController === undefined
         ? {}
         : { abortController: call.abortController }),
-      ...(options.attributes === undefined
-        ? {}
-        : {
-            attributes:
-              options.attributes instanceof Map
-                ? new Map(options.attributes)
-                : { ...options.attributes },
-          }),
     },
+    ...(fetchOptions === undefined ? {} : { fetchOptions }),
     answerNumbers: call.numbers.answer,
     notModified: call.notModified === true,
   };
@@ -574,7 +578,14 @@ export function prepareCall(
 export async function executeCall(prepared: PreparedCall): Promise<Answer> {
   let response: Response;
   try {
-    response = await prepared.fetcher.fetch(prepared.url, prepared.init);
+    response =
+      prepared.fetchOptions === undefined
+        ? await prepared.fetcher.fetch(prepared.url, prepared.init)
+        : await prepared.fetcher.fetch(
+            prepared.url,
+            prepared.init,
+            prepared.fetchOptions,
+          );
   } catch (error) {
     const errorResponse = (error as { exchange?: { response?: Response } })
       ?.exchange?.response;
