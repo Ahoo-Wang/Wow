@@ -73,7 +73,8 @@ import kotlin.time.Duration.Companion.seconds
  * per context. A counter also holds its partition's lineage, `parent` (null) and `epoch` (0), which
  * [lineage] reads back, and the partition's open blocks.
  *
- * **Appends**. An append is one `insertOne` acknowledged by a majority, at a sequence this node
+ * **Appends**. An append is one write of its stream acknowledged by a majority, an upsert that cannot succeed into a
+ * collection without the version key ([MongoLogWrites], #8171), at a sequence this node
  * allocated from a block it reserved on the partition's counter ([MongoSequencer]); no transaction. The unique keys
  * settle the rest: a taken version is a conflict, a taken request a duplicate, a taken position a block another node
  * sealed (the append takes a new sequence). Every sequence the tail passes is final: an entry, or a placeholder. A
@@ -354,7 +355,7 @@ class MongoEventLog(
     override val appendsAcrossPartitions: Boolean get() = true
 
     /**
-     * Appends [streams], of one partition or of several, with one ordered `insertMany` per aggregate collection (group
+     * Appends [streams], of one partition or of several, with one ordered bulk write per aggregate collection (group
      * commit): each stream takes its own partition's sequence, and gets the outcome [append]
      * would give it. A stream the store refuses alone fails alone, with its aggregate's later streams; a sequence no
      * stream took gets its placeholder; a stream whose position another node sealed is appended again alone. A group
@@ -362,9 +363,9 @@ class MongoEventLog(
      * store cannot make sure of ([refusalsOf]) is [AppendOutcome.Unwritable], carrying what [append] throws for it, and
      * the group goes on with the other types; a group of such streams alone is answered so too.
      *
-     * Per collection, a group the store refuses nothing of is one insert. With a refusal, the streams of the other
-     * aggregates that insert did not reach take at most two more (each aggregate's next stream unordered, then its
-     * later ones ordered), so at most three inserts of streams, and each refusal in a later ordered insert two more;
+     * Per collection, a group the store refuses nothing of is one write. With a refusal, the streams of the other
+     * aggregates that write did not reach take at most two more (each aggregate's next stream unordered, then its
+     * later ones ordered), so at most three writes of streams, and each refusal in a later ordered write two more;
      * the placeholders then take one write more.
      *
      * A group the append queue clocks ([StoreCallMarks] in its context) is marked from its entry to its work done

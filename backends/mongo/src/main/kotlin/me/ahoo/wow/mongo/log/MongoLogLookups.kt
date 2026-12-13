@@ -88,7 +88,8 @@ internal class MongoLogLookups(private val partitions: Int, private val document
     /**
      * Voids [requestId] where an append of [ref] meets its key: a document of the request key alone, in [ref]'s
      * partition, marked [VOID], with no sequence, aggregate or version, so no tail, frontier, block, version key or
-     * read by aggregate sees it. One insert by a majority within [deadline]; when the request key refuses it, a read
+     * read by aggregate sees it. One write by a majority within [deadline], which stands on the request key
+     * ([MongoLogWrites]); when the request key refuses it, a read
      * says what holds the key: an earlier void, or the stream committed for the request.
      */
     fun voidIn(

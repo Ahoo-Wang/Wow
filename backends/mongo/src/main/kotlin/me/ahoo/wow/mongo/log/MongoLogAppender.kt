@@ -164,7 +164,7 @@ internal class MongoLogAppender(
                 }
             }
         } catch (
-            // Any other failure out of the insert call, or after it: thrown only when it surely sent nothing (#8079).
+            // Any other failure out of the write call, or after it: thrown only when it surely sent nothing (#8079).
             @Suppress("TooGenericExceptionCaught")
             failure: RuntimeException,
         ) {
@@ -269,7 +269,7 @@ internal class MongoLogAppender(
     }
 
     /**
-     * [failure], which may hide an applied attempt of an insert into [collection], as an unknown outcome; a refusal for
+     * [failure], which may hide an applied attempt of a write into [collection], as an unknown outcome; a refusal for
      * want of a grant warns, naming the collection, at most once every [UNGRANTED_REPEAT] a collection: each append into
      * it is then answered unknown, and an operator tells a missing grant from a failover by this line.
      */

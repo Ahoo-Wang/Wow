@@ -42,7 +42,8 @@ import org.bson.Document
 import org.bson.RawBsonDocument
 
 /**
- * The group appends of a context's log on MongoDB: one ordered `insertMany` per aggregate collection, each stream's
+ * The group appends of a context's log on MongoDB: one ordered bulk write per aggregate collection, of each stream's
+ * write ([MongoLogWrites]), each stream's
  * outcome as [MongoEventLog.appendAll] gives it, a stream appended again alone through [single], and a placeholder for
  * each sequence no stream took ([MongoLogPlaceholders]), so the tail never waits on one.
  */
@@ -64,10 +65,10 @@ internal class MongoLogGroupAppender(
     )
 
     /**
-     * [streams] encoded and sequenced, each in its partition, then inserted with one ordered `insertMany` per
+     * [streams] encoded and sequenced, each in its partition, then written with one ordered bulk write per
      * collection: a group no store refuses costs one write per collection, whatever its aggregates' chains. A stream
      * the store refuses (a version another node took, a request committed before) stops its aggregate, whose later
-     * streams are not tried; the streams of other aggregates the insert did not reach are inserted again, each
+     * streams are not tried; the streams of other aggregates the write did not reach are written again, each
      * aggregate's next stream unordered and its later ones ordered after it ([insertAll]), so the refusal costs them
      * no write of their own. An aggregate's later streams follow the sequence its previous one in the group took, and
      * are not appended once one did not commit ([EventLog.appendAll]). The sequences no stream took get their
@@ -219,10 +220,10 @@ internal class MongoLogGroupAppender(
     }
 
     /**
-     * Inserts [group], members of one collection, into [outcomes]: all of them with one ordered `insertMany`, which
+     * Writes [group], members of one collection, into [outcomes]: all of them with one ordered bulk write, which
      * stops at its first failure. A member that did not commit stops its aggregate: its later members are not tried,
-     * and their sequences take placeholders. The members of other aggregates the insert did not reach go on in two
-     * rounds: each aggregate's next member with one unordered `insertMany`, so a refusal there fails alone, then the
+     * and their sequences take placeholders. The members of other aggregates the write did not reach go on in two
+     * rounds: each aggregate's next member with one unordered bulk write, so a refusal there fails alone, then the
      * later members of the aggregates whose next one landed, ordered again. Each failure of an ordered insert stops an
      * aggregate, so the rounds end: a refusal at an aggregate's first stream, a stale state's conflict, costs the others
      * two more writes, never one each.
@@ -253,7 +254,7 @@ internal class MongoLogGroupAppender(
     }
 
     /**
-     * Inserts [members] of one collection with one `insertMany`, [ordered] or not: the outcome of each member it
+     * Writes [members] of one collection with one bulk write, [ordered] or not: the outcome of each member it
      * reached, none for a member whose position was taken or that a too-large document's insert did not reach. An
      * ordered insert reaches the members up to its first failure, an unordered one all of them. Each member that did
      * not land adds its sequence to [gaps].
@@ -282,12 +283,12 @@ internal class MongoLogGroupAppender(
             if (MongoFailures.isWriteUnknown(failure)) return members.map { it to unknown(it, failure, gaps) }
             return failedCall(collection, members, gaps, deadline, failure)
         } catch (
-            @Suppress("TooGenericExceptionCaught") // Any other out of the insert call, by the same rule (#8079).
+            @Suppress("TooGenericExceptionCaught") // Any other out of the write call, by the same rule (#8079).
             failure: RuntimeException,
         ) {
             return failedCall(collection, members, gaps, deadline, failure)
         }
-        // Ordered, the insert stopped at its first failure: the members after it were not tried.
+        // Ordered, the write stopped at its first failure: the members after it were not tried.
         val reached = if (ordered) (failures.keys.minOrNull()?.plus(1) ?: members.size) else members.size
         return members.take(reached).mapIndexed { at, member ->
             member to outcomeOf(collection, member, failures[at], gaps, deadline)
@@ -295,7 +296,7 @@ internal class MongoLogGroupAppender(
     }
 
     /**
-     * The outcomes of [members] after their `insertMany` failed with [failure], whose write is not unknown on its face.
+     * The outcomes of [members] after their bulk write failed with [failure], whose write is not unknown on its face.
      * Above the split gate, a later batch's failure, thrown alone, leaves the batches before it written (#8068): what
      * landed is read ([landedOf]). Under it, one batch, whose retry's refusal may hide an attempt that was applied: it
      * is thrown only when none was ([MongoFailures.wroteNothing]), each member unknown otherwise (#8079).
@@ -313,7 +314,7 @@ internal class MongoLogGroupAppender(
     }
 
     /**
-     * The outcomes of [members] after an `insertMany` the driver may have sent in several batches failed part way, the
+     * The outcomes of [members] after a bulk write the driver may have sent in several batches failed part way, the
      * batches before the failure written: a member that landed is committed, the others are appended again alone, and
      * one whose read fails is unknown. Their positions are read with one `find`, and only when it fails one a member,
      * so that a read that fails leaves unknown only its own member. [thrown], when a batch failed rather than a
@@ -371,14 +372,16 @@ internal class MongoLogGroupAppender(
     }
 
     /**
-     * Whether the driver may have sent [members]' `insertMany` in more than one batch, so that a later batch's failure,
+     * Whether the driver may have sent [members]' bulk write in more than one batch, so that a later batch's failure,
      * which it throws alone, leaves the batches before it written: more than one member, and more of them than
      * [SPLIT_MEMBERS] or more encoded bytes than [SPLIT_BYTES]. Both are below every limit at which the driver cuts a
      * batch against a MongoDB server: the batch count a connection falls back to (512), and the message size past
-     * which it cuts an insert's documents, the server's largest document (16 MiB), or 2 MiB on a client that encrypts.
+     * which it cuts a command's statements, the server's largest document (16 MiB), or 2 MiB on a client that encrypts;
+     * a member's statement is its document and a filter and hint of a few hundred bytes, which [SPLIT_MEMBERS] of
+     * them add well within the half of that size [SPLIT_BYTES] leaves.
      * A server that answers a `maxWriteBatchSize` under 512, which no MongoDB server does, has the driver cut below
      * them, and a later batch's failure is then answered as a single batch's, with no read. The documents are encoded
-     * only here, once the insert failed.
+     * only here, once the write failed.
      */
     private fun maySplit(collection: AggregateCollection, members: List<Member>): Boolean {
         if (members.size <= 1) return false
@@ -392,9 +395,9 @@ internal class MongoLogGroupAppender(
     }
 
     /**
-     * [member]'s outcome after its insert, which failed with [error] when there is one; its sequence goes to [gaps]
+     * [member]'s outcome after its write, which failed with [error] when there is one; its sequence goes to [gaps]
      * when it holds no stream. The lookup of a refused member's request or version that fails leaves its outcome
-     * unknown: the insert may have committed the members before it, whose outcomes a throw would lose
+     * unknown: the write may have committed the members before it, whose outcomes a throw would lose
      * ([EventLog.appendAll]).
      */
     private fun outcomeOf(
@@ -429,7 +432,10 @@ internal class MongoLogGroupAppender(
         }
     }
 
-    /** The outcome of [stream], which its insert refused with [error], looked up when a key refused it. */
+    /**
+     * The outcome of [stream], which its write refused with [error], looked up when a key refused it; unwritable when
+     * its collection lost the version key its write names ([MongoLogCollections.lost]).
+     */
     private fun refusedOutcome(
         collection: AggregateCollection,
         stream: EventStreamRecord,
@@ -524,14 +530,15 @@ internal class MongoLogGroupAppender(
 }
 
 /**
- * The members of an `insertMany` past which the driver may cut it in batches: the batch count a connection falls back
+ * The members of a bulk write past which the driver may cut it in batches: the batch count a connection falls back
  * to when a server does not give `maxWriteBatchSize` (`ConnectionDescription`, 512); MongoDB servers give 100,000.
  */
 private const val SPLIT_MEMBERS = 512
 
 /**
- * The encoded bytes of an `insertMany`'s documents past which the driver may cut it in batches, half the least size
+ * The encoded bytes of a bulk write's documents past which the driver may cut it in batches, half the least size
  * at which it cuts one: 2 MiB on a client that encrypts (`CryptConnection`), the server's largest document (16 MiB)
- * otherwise (`CommandMessage` writes an insert's documents up to it), leaving room for the command itself.
+ * otherwise (`CommandMessage` writes a command's statements up to it), leaving room for the command itself and each
+ * statement's filter and hint.
  */
 private const val SPLIT_BYTES = 1L shl 20
