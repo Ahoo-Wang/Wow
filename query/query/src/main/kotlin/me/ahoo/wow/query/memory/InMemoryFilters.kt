@@ -198,8 +198,7 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
             is GreaterThanOrEqualFilter -> range(values, temporal, filter.value) { it >= 0 }
             is LessThanFilter -> range(values, temporal, filter.value) { it < 0 }
             is LessThanOrEqualFilter -> range(values, temporal, filter.value) { it <= 0 }
-            is BetweenFilter -> range(values, temporal, filter.lowerBound) { it >= 0 } &&
-                range(values, temporal, filter.upperBound) { it <= 0 }
+            is BetweenFilter -> between(values, temporal, filter.lowerBound, filter.upperBound)
             is ContainsFilter -> text(
                 values,
                 filter.stringComparison
@@ -229,15 +228,28 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
     private fun range(values: List<JsonNode>, temporal: Temporal?, operand: Any?, accepts: (Int) -> Boolean): Boolean {
         val bound = operand.operandNode()
         return values.flattened().filterNot { it.isNull }.any { value ->
-            val order = if (temporal == Temporal.Date) {
-                val left = value.instant(temporal)
-                val right = bound.instant(temporal)
-                if (left == null || right == null) null else left.compareTo(right)
-            } else {
-                compareScalars(value, bound)
-            }
+            val order = orderOf(value, bound, temporal)
             order != null && accepts(order)
         }
+    }
+
+    /** Whether some stored element falls within `[lower, upper]` inclusive; a date field compares instants. */
+    private fun between(values: List<JsonNode>, temporal: Temporal?, lower: Any?, upper: Any?): Boolean {
+        val low = lower.operandNode()
+        val high = upper.operandNode()
+        return values.flattened().filterNot { it.isNull }.any { value ->
+            val lowOrder = orderOf(value, low, temporal)
+            val highOrder = orderOf(value, high, temporal)
+            lowOrder != null && highOrder != null && lowOrder >= 0 && highOrder <= 0
+        }
+    }
+
+    private fun orderOf(value: JsonNode, bound: JsonNode, temporal: Temporal?): Int? = if (temporal == Temporal.Date) {
+        val left = value.instant(temporal)
+        val right = bound.instant(temporal)
+        if (left == null || right == null) null else left.compareTo(right)
+    } else {
+        compareScalars(value, bound)
     }
 
     private fun text(
