@@ -4,6 +4,7 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -369,4 +370,26 @@ test('the compatibility page lists the packages’ experimental declarations by 
     () => withExperimental('# Page\n', 'en', [], 'page.md'),
     /page\.md must hold <!-- experimental:begin -->/,
   );
+});
+
+test('experimental declaration ordering is independent of the host locale (#9214)', () => {
+  const moduleUrl = new URL('./docs-reference-typescript.mjs', import.meta.url)
+    .href;
+  const result = execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { experimentalOf } from ${JSON.stringify(moduleUrl)};` +
+        `console.log(JSON.stringify(experimentalOf([` +
+        `{ entry: 'a', name: 'Service', marked: true },` +
+        `{ entry: 'a', name: 'Schedule', marked: true },` +
+        `]).map(d => d.name)));`,
+    ],
+    {
+      env: { ...process.env, LC_ALL: 'cs_CZ.UTF-8', LANG: 'cs_CZ.UTF-8' },
+      encoding: 'utf8',
+    },
+  );
+  assert.deepEqual(JSON.parse(result), ['Schedule', 'Service']);
 });

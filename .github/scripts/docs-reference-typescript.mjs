@@ -140,7 +140,11 @@ const packageApiReports = (root, read, pkg, dir) =>
   readdirSync(join(root, dir, 'test/api'))
     .filter(file => file.endsWith('.api.md'))
     .sort((a, b) =>
-      a === 'root.api.md' ? -1 : b === 'root.api.md' ? 1 : a.localeCompare(b),
+      a === 'root.api.md'
+        ? -1
+        : b === 'root.api.md'
+          ? 1
+          : a.localeCompare(b, 'en'),
     )
     .map(file => {
       const report = file.slice(0, -'.api.md'.length);
@@ -186,7 +190,9 @@ export function experimentalOf(declarations) {
   return declarations
     .filter(declaration => declaration.marked)
     .sort(
-      (a, b) => a.entry.localeCompare(b.entry) || a.name.localeCompare(b.name),
+      (a, b) =>
+        a.entry.localeCompare(b.entry, 'en') ||
+        a.name.localeCompare(b.name, 'en'),
     );
 }
 
@@ -354,7 +360,7 @@ export function unmarkedReportDependencies(report, entry, markedByEntry) {
       entry: itemEntry,
       references: [...references].sort(),
     }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => a.name.localeCompare(b.name, 'en'));
 }
 
 /**
@@ -385,7 +391,9 @@ export function unmarkedExperimentalDependencies(
       ),
     )
     .sort(
-      (a, b) => a.entry.localeCompare(b.entry) || a.name.localeCompare(b.name),
+      (a, b) =>
+        a.entry.localeCompare(b.entry, 'en') ||
+        a.name.localeCompare(b.name, 'en'),
     );
 }
 

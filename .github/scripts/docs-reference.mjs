@@ -307,6 +307,9 @@ const defaultOf = value => {
   return text === '' ? '`""`' : `\`${text}\``;
 };
 
+/** Deterministic code-point string order, independent of the host locale. */
+const byCodePoint = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 /** The configuration's groups, each with its properties: `[{ name, description, properties }]`. */
 export function configurationGroups(metadata) {
   const groups = metadata.groups.map(group => ({ ...group, properties: [] }));
@@ -324,10 +327,10 @@ export function configurationGroups(metadata) {
   }
   return groups
     .filter(group => group.properties.length > 0)
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .sort((a, b) => byCodePoint(a.name, b.name))
     .map(group => ({
       ...group,
-      properties: group.properties.sort((a, b) => a.name.localeCompare(b.name)),
+      properties: group.properties.sort((a, b) => byCodePoint(a.name, b.name)),
     }));
 }
 

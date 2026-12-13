@@ -4,8 +4,10 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   annotationsPage,
   configurationGroups,
@@ -507,4 +509,37 @@ test('a configuration type reads as the operator writes it: a host properties cl
     'UnknownContexts',
   );
   assert.equal(javaType('java.time.Duration'), 'Duration');
+});
+
+test('configuration key ordering is deterministic under non-English locales such as Czech (#9214)', () => {
+  const script = fileURLToPath(
+    new URL('./docs-reference.mjs', import.meta.url),
+  );
+  const output = execFileSync(process.execPath, [script], {
+    env: { ...process.env, LC_ALL: 'cs_CZ.UTF-8', LANG: 'cs_CZ.UTF-8' },
+    encoding: 'utf8',
+  });
+  assert.match(output, /up to date/);
+
+  const groups = configurationGroups({
+    groups: [
+      { name: 'wow', type: 'W' },
+      { name: 'wow.service', type: 'W$S' },
+      { name: 'wow.schedules', type: 'W$Sch' },
+    ],
+    properties: [
+      { name: 'wow.service', sourceType: 'W' },
+      { name: 'wow.schedules', sourceType: 'W' },
+      { name: 'wow.service.name', sourceType: 'W$S' },
+      { name: 'wow.schedules.enabled', sourceType: 'W$Sch' },
+    ],
+  });
+  assert.deepEqual(
+    groups.map(group => [group.name, group.properties.map(p => p.name)]),
+    [
+      ['wow', ['wow.schedules', 'wow.service']],
+      ['wow.schedules', ['wow.schedules.enabled']],
+      ['wow.service', ['wow.service.name']],
+    ],
+  );
 });
