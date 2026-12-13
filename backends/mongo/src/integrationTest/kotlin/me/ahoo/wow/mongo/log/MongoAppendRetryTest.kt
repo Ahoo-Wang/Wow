@@ -41,8 +41,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * before it is thrown, so an error that carries the label is the first attempt's and no attempt wrote. These rows hold
  * that to the driver the build resolves, so a driver that throws another of its attempts' errors fails them.
  *
- * A single-node replica set of its own with the server's test commands on, so that `failCommand` fails the inserts of
- * this class's client, named by its application name, as the server would: before it executes them.
+ * A single-node replica set of its own with the server's test commands on, so that `failCommand` fails the stream
+ * writes of this class's client (`update` commands, upserts since #8171), named by its application name, as the
+ * server would: before it executes them.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MongoAppendRetryTest : MongoLogFixtures() {
@@ -66,7 +67,7 @@ class MongoAppendRetryTest : MongoLogFixtures() {
             .applicationName(APP)
             .addCommandListener(object : CommandListener {
                 override fun commandFailed(event: CommandFailedEvent) {
-                    if (event.commandName != "insert") return
+                    if (event.commandName != "update") return
                     failed += event
                     onFailed()
                 }
@@ -89,7 +90,7 @@ class MongoAppendRetryTest : MongoLogFixtures() {
                 .append("mode", Document("times", 1))
                 .append(
                     "data",
-                    Document("failCommands", listOf("insert")).append("appName", APP).append("errorCode", code)
+                    Document("failCommands", listOf("update")).append("appName", APP).append("errorCode", code)
                         .append("errorLabels", labels.toList()),
                 ),
         )

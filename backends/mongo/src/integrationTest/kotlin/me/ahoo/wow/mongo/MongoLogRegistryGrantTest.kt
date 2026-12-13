@@ -167,8 +167,9 @@ class MongoLogRegistryGrantTest {
             // It wrote nothing, and created no collection of the type its node has not appended to.
             registry(database).find().toList().assert().isEqualTo(before)
             admin.getDatabase(database).listCollectionNames().toList().assert().doesNotContain(collectionOf(CART))
-            // A log no node told what it walks appends as before.
-            account.append(ORDER, "o-2").assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            // An append is an upsert that names the version key (#8171), which MongoDB authorizes as an update too: an
+            // account that may only insert writes no stream, and the append is unknown, as any refused write is.
+            account.append(ORDER, "o-2").assert().isInstanceOf(AppendOutcome.Unknown::class.java)
         }
 
     @Test

@@ -178,8 +178,10 @@ class MongoForeignBlockRetireTest : MongoLogFixtures() {
         fun release() = released.countDown()
 
         override fun commandStarted(event: CommandStartedEvent) {
-            if (event.commandName != "insert") return
-            val document = event.command.getArray("documents", null)?.firstOrNull()?.asDocument() ?: return
+            // A stream's write is an upsert of its document (#8171): the first statement's replacement.
+            if (event.commandName != "update") return
+            val document = event.command.getArray("updates", null)?.firstOrNull()?.asDocument()?.getDocument("u")
+                ?: return
             if (document.getString(MongoEventLog.AGGREGATE_ID, null)?.value == aggregateId) {
                 held.complete(Unit)
                 released.await(HOLD_SECONDS, TimeUnit.SECONDS)

@@ -141,7 +141,7 @@ class MongoLogAppenderDeadlineTest : MongoLogFixtures() {
         val bounded = sent.filter { it.collection != MongoEventLog.REGISTRY }
         bounded.assert().containsExactly(
             CountedMongo.Sent("findAndModify", countersName),
-            CountedMongo.Sent("insert", orderName),
+            CountedMongo.Sent("update", orderName),
             CountedMongo.Sent("find", orderName),
             CountedMongo.Sent("find", orderName),
             CountedMongo.Sent("insert", orderName),

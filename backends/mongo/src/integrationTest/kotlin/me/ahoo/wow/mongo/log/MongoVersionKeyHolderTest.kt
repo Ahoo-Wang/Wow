@@ -150,7 +150,7 @@ class MongoVersionKeyHolderTest : MongoLogFixtures() {
             runBlocking { counted.append(stream("a", 2, aggregate = order)) }
         }
         committed.assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        committedSent.map { it.name }.assert().containsExactly("insert")
+        committedSent.map { it.name }.assert().containsExactly("update")
 
         // Another request took version 3, and the majority shows it: no read of the primary.
         other.committed(stream("a", 3, aggregate = order))
@@ -165,7 +165,7 @@ class MongoVersionKeyHolderTest : MongoLogFixtures() {
     /** The reads of the `order` collection sent after the stream's insert into it: the lookups after its refusal. */
     private fun List<CountedMongo.Sent>.findsAfterInsert(): Int {
         val orders = collection(logContext, "order")
-        return dropWhile { it.name != "insert" || it.collection != orders }
+        return dropWhile { it.name != "update" || it.collection != orders }
             .count { it.name == "find" && it.collection == orders }
     }
 

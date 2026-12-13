@@ -275,7 +275,7 @@ class MongoLogSettledTest : MongoLogFixtures() {
             }
         }
 
-        sent.map { it.name }.assert().containsExactly("insert", "insert")
+        sent.map { it.name }.assert().containsExactly("update", "update")
     }
 
     @Test
