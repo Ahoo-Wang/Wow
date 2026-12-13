@@ -100,8 +100,14 @@ object ReferenceActionErrors {
 class DatasetReferenceActions(
     private val datasets: suspend (String) -> DatasetState?,
     private val manifests: suspend (context: String, caller: Caller) -> Manifest,
-    private val described: Set<String>,
+    private val described: () -> Set<String>,
 ) {
+    constructor(
+        datasets: suspend (String) -> DatasetState?,
+        manifests: suspend (context: String, caller: Caller) -> Manifest,
+        described: Set<String>,
+    ) : this(datasets, manifests, { described })
+
     /** The commands each REFERENCE field of the served [dataset] offers on its rows, as the caller may see them. */
     @ServiceRoute(
         method = RouteMethod.GET,
@@ -227,7 +233,7 @@ class DatasetReferenceActions(
 
     @Suppress("TooGenericExceptionCaught") // A peer that cannot answer now offers nothing; the listing still answers.
     private suspend fun manifestOf(context: String, caller: Caller): Manifest? {
-        if (context !in described) return null
+        if (context !in described()) return null
         return try {
             manifests(context, caller)
         } catch (cancelled: CancellationException) {

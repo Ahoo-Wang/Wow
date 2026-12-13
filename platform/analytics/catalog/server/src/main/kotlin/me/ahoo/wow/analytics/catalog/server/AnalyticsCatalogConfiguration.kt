@@ -27,7 +27,6 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
-import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -39,8 +38,6 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
-import me.ahoo.wow.spring.boot.WowProperties
-import me.ahoo.wow.spring.boot.http.PeerTargetProperties
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.security.SignedInCallerResolver
 import org.springframework.beans.factory.ObjectProvider
@@ -182,11 +179,9 @@ class AnalyticsCatalogConfiguration {
      * the context's service routes, the edge mounts them from the Manifest.
      */
     @Bean
-    @OptIn(InternalWowApi::class)
     fun datasetReferenceActions(
         queries: ObjectProvider<NodeQueryApi>,
         client: ObjectProvider<WowClient>,
-        wow: WowProperties,
     ): DatasetReferenceActions = DatasetReferenceActions(
         datasets = { id ->
             queries.getObject().trusted().snapshots<DatasetState>().let {
@@ -194,7 +189,7 @@ class AnalyticsCatalogConfiguration {
             }
         },
         manifests = { context, caller -> client.getObject().manifestOf(context, caller) },
-        described = manifestPeers(wow),
+        described = { client.getObject().manifestPeers },
     )
 
     /**
@@ -208,11 +203,6 @@ class AnalyticsCatalogConfiguration {
         properties: AnalyticsCatalogProperties,
         cosec: ObjectProvider<CoSecCommandAuthorizer>,
     ): CatalogSettingsRoute = CatalogSettingsRoute.of(catalog, properties, rolesDecide = cosec.ifAvailable == null)
-
-    /** The peer contexts `wow.peers.<context>.contract: manifest` describes by their Manifest alone, the host's. */
-    @OptIn(InternalWowApi::class)
-    private fun manifestPeers(wow: WowProperties): Set<String> =
-        wow.peers.filterValues { it.contract == PeerTargetProperties.Contract.MANIFEST }.keys
 
     @Bean
     fun datasetWarehouse(client: ObjectProvider<Client>): DatasetWarehouse =

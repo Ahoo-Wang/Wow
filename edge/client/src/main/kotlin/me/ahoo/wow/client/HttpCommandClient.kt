@@ -104,6 +104,9 @@ internal class HttpCommandClient(
     /** The peers described by their Manifest alone, which take [NamedCommand]s only. */
     private val described: ManifestPeers? = null,
 ) : CommandClient {
+    /** The peer contexts described by their Manifest alone ([WowClientOptions.manifestPeers]). */
+    internal val manifestPeers: Set<String> get() = described?.contexts.orEmpty()
+
     override fun of(caller: Caller): CommandClient = HttpCommandClient(transport, names, ids, caller, described)
 
     override suspend fun send(request: CommandRequest<*>): CommandResult {

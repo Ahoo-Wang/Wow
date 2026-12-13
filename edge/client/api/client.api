@@ -93,6 +93,7 @@ public final class me/ahoo/wow/client/WowClient : java/lang/AutoCloseable {
 	public static final field Companion Lme/ahoo/wow/client/WowClient$Companion;
 	public fun close ()V
 	public final fun getCommands ()Lme/ahoo/wow/api/client/CommandClient;
+	public final fun getManifestPeers ()Ljava/util/Set;
 	public final fun getQueries ()Lme/ahoo/wow/api/read/QueryApi;
 	public final fun manifestOf (Ljava/lang/String;Lme/ahoo/wow/api/caller/Caller;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun service (Ljava/lang/String;Lme/ahoo/wow/client/EndpointResolver;)Lme/ahoo/wow/client/WowClient;
