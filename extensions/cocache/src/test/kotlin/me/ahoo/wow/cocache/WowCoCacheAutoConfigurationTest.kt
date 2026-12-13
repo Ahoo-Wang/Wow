@@ -43,6 +43,7 @@ import org.springframework.boot.context.properties.source.ConfigurationPropertyS
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.core.ResolvableType
 import org.springframework.core.env.CompositePropertySource
+import org.springframework.core.env.Environment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
@@ -377,6 +378,50 @@ class WowCoCacheAutoConfigurationTest {
             ConfigurationPropertySources.attach(this)
         }
         WowCoCacheAutoConfiguration.publishOf(withComposite).assert().containsExactly("shop.invoice")
+    }
+
+    @Test
+    fun `publishOf should read collection, array and non-string property values from a MapPropertySource (#9315)`() {
+        val fromCollection = StandardEnvironment().apply {
+            val values = listOf("shop.order", null, "\${p:shop.cart}", StringBuilder("shop.pay"))
+            propertySources.addFirst(MapPropertySource("app", mapOf("wow.cocache.publish" to values)))
+            ConfigurationPropertySources.attach(this)
+        }
+        WowCoCacheAutoConfiguration.publishOf(fromCollection).assert()
+            .containsExactly("shop.order", "shop.cart", "shop.pay")
+
+        val fromArray = StandardEnvironment().apply {
+            propertySources.addFirst(
+                MapPropertySource("app", mapOf("wow.cocache.publish" to arrayOf("shop.order", null, "shop.payment"))),
+            )
+            ConfigurationPropertySources.attach(this)
+        }
+        WowCoCacheAutoConfiguration.publishOf(fromArray).assert().containsExactly("shop.order", "shop.payment")
+
+        val fromNonStringScalar = StandardEnvironment().apply {
+            propertySources.addFirst(
+                MapPropertySource("app", mapOf("wow.cocache.publish" to StringBuilder("shop.order, shop.cart"))),
+            )
+            ConfigurationPropertySources.attach(this)
+        }
+        WowCoCacheAutoConfiguration.publishOf(fromNonStringScalar).assert().containsExactly("shop.order", "shop.cart")
+    }
+
+    @Test
+    fun `publishOf should fall back cleanly on a plain non-ConfigurableEnvironment (#9315)`() {
+        fun plainEnv(values: Map<String, String>): Environment = mockk<Environment>().also { env ->
+            every { env.getProperty(any()) } answers { values[firstArg()] }
+        }
+        WowCoCacheAutoConfiguration.publishOf(
+            plainEnv(mapOf("wow.cocache.publish" to "shop.order, shop.cart", "wow.cocache.publish[0]" to "shop.other")),
+        ).assert().containsExactly("shop.order", "shop.cart")
+        WowCoCacheAutoConfiguration.publishOf(
+            plainEnv(mapOf("wow.cocache.publish" to "", "wow.cocache.publish[0]" to "shop.order")),
+        ).assert().isEmpty()
+        WowCoCacheAutoConfiguration.publishOf(
+            plainEnv(mapOf("wow.cocache.publish[0]" to "shop.order", "wow.cocache.publish[1]" to " shop.cart ")),
+        ).assert().containsExactly("shop.order", "shop.cart")
+        WowCoCacheAutoConfiguration.publishOf(plainEnv(emptyMap())).assert().isEmpty()
     }
 
     @Test

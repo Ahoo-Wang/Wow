@@ -44,6 +44,9 @@ class WowInstanceMetadataTest {
             .assert().isNull()
         WowInstanceMetadata.of("bank-service", "[fd00::5]:9090")[WowInstanceMetadata.INTERNAL_HOST].assert()
             .isEqualTo("fd00::5")
+        WowInstanceMetadata.of("bank-service", "10.0.0.5:1")[WowInstanceMetadata.INTERNAL_PORT].assert().isEqualTo("1")
+        WowInstanceMetadata.of("bank-service", "10.0.0.5:65535")[WowInstanceMetadata.INTERNAL_PORT].assert()
+            .isEqualTo("65535")
         assertThrows<IllegalArgumentException> { WowInstanceMetadata.of("bank-service", "10.0.0.5") }
         assertThrows<IllegalArgumentException> { WowInstanceMetadata.of("bank-service", "10.0.0.5:http") }
     }

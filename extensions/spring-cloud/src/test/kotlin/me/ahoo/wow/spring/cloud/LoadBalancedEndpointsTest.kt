@@ -179,6 +179,7 @@ class LoadBalancedEndpointsTest {
             "lb://user%40bank-service",
             "lb://bank-service%3A8080",
             "lb://bank%20service",
+            "lb://%20",
         ).forEach { uri ->
             assertThrows<IllegalArgumentException> {
                 LoadBalancedEndpoints.of(loadBalancers, mapOf("bank" to URI.create(uri)))
