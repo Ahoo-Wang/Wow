@@ -319,23 +319,18 @@ internal object SnapshotMatrixKnown {
         },
     )
 
+    /**
+     * [OVERLONG_KEYWORD_ANY_EDGE] on a store whose keyword mapping skips values past its doc-value length limit
+     * (`SnapshotMatrixCases.OVERLONG_KEYWORD_SKIPPED`, Elasticsearch's `ignore_above = 8,191`, #8015): the normal row
+     * matches, while the overlong group falls back to the shorter indexed value.
+     */
+    val OVERLONG_KEYWORD_SKIPPED_ANSWER: QueryAnswer = rows(
+        "NORMAL any Normal first Normal last Normal",
+        "OVERLONG any Short first Short last Short",
+    )
+
     private fun rows(vararg rows: String) = QueryAnswer.Rows(rows.toList())
 
     /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
-    val ENTRIES: List<KnownDifference<QueryAnswer>> = listOf(
-        // Elasticsearch's ANY inside elements is the value most elements hold, the same on every run: a nested document
-        // holds only its element's fields, so no sort reaches the record's key.
-        KnownDifference(ANY_IN_ELEMENTS.key, WowColumns.ELASTICSEARCH, 8007, rows("{any:\"P\"}")),
-        // Elasticsearch caps state keyword fields at ignore_above = 8,191 characters, so longer strings have no doc
-        // value and are skipped by doc-value-backed ANY, FIRST and LAST aggregations.
-        KnownDifference(
-            OVERLONG_KEYWORD_ANY_EDGE.key,
-            WowColumns.ELASTICSEARCH,
-            8015,
-            rows(
-                "NORMAL any Normal first Normal last Normal",
-                "OVERLONG any Short first Short last Short",
-            ),
-        ),
-    )
+    val ENTRIES: List<KnownDifference<QueryAnswer>> = emptyList()
 }

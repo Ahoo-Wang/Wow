@@ -254,7 +254,10 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotHavingOperan
                 snapshot("a", """{"name":"A","lines":[{"sku":"Q","price":1}]}"""),
             ),
         )
-        cell(SnapshotMatrixKnown.ANY_IN_ELEMENTS) {
+        // A nested document holds only its element's fields: no sort reaches the record's key (#8007).
+        val unordered = "a nested document cannot sort by the record's key (#8007)"
+            .takeIf { ELEMENT_RECORD_KEY_UNORDERED in semanticDivergences }
+        cell(SnapshotMatrixKnown.ANY_IN_ELEMENTS, outOfContract = unordered) {
             fixture.aggregate(
                 AggregationQuery(
                     elements = listOf(AggregationElement(QueryField("state.lines"))),
@@ -274,7 +277,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotHavingOperan
         )
         // A nested document holds only its element's fields: no sort reaches the record's key (#8007).
         val unordered = "a nested top_hits cannot sort by the record's key (#8007)"
-            .takeIf { matrixColumn == WowColumns.ELASTICSEARCH }
+            .takeIf { ELEMENT_RECORD_KEY_UNORDERED in semanticDivergences }
         cell(SnapshotMatrixKnown.EDGE_TIES_IN_ELEMENTS, outOfContract = unordered) {
             val price = QueryField("price")
             fixture.aggregate(
@@ -410,7 +413,12 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotHavingOperan
             ),
         )
         fun label(value: String): String = if (value == overlong) "overlong(${value.length})" else value
-        cell(SnapshotMatrixKnown.OVERLONG_KEYWORD_ANY_EDGE) {
+        val expected = if (OVERLONG_KEYWORD_SKIPPED in semanticDivergences) {
+            SnapshotMatrixKnown.OVERLONG_KEYWORD_SKIPPED_ANSWER
+        } else {
+            SnapshotMatrixKnown.expected(SnapshotMatrixKnown.OVERLONG_KEYWORD_ANY_EDGE.key)
+        }
+        cell(SnapshotMatrixKnown.OVERLONG_KEYWORD_ANY_EDGE, expected) {
             fixture.aggregate(
                 AggregationQuery(
                     groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
@@ -744,6 +752,20 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotHavingOperan
          * would have to answer with one (`storage-unsupported`; PostgreSQL, a group's `missingKey`).
          */
         const val NUL_TEXT_REFUSED: String = "text.nul-refused"
+
+        /**
+         * For [semanticDivergences]: a store whose nested element documents do not carry the enclosing record's key, so
+         * `ANY`, `FIRST` and `LAST` inside elements cannot order ties by the record's key (Elasticsearch nested
+         * documents, #8007).
+         */
+        const val ELEMENT_RECORD_KEY_UNORDERED: String = "aggregation.element-record-key-unordered"
+
+        /**
+         * For [semanticDivergences]: a store whose keyword index caps doc values at a length limit, so longer strings
+         * are skipped by doc-value-backed `ANY`, `FIRST` and `LAST` aggregations (Elasticsearch `ignore_above = 8,191`,
+         * #8015).
+         */
+        const val OVERLONG_KEYWORD_SKIPPED: String = "aggregation.overlong-keyword-skipped"
 
         /** The values of a long list: past Elasticsearch's 65,536 terms and ClickHouse's 262,144-byte statement. */
         internal const val LONG_LIST = 70_000
