@@ -431,8 +431,10 @@ class UnheldStateMembersTest {
             "a state loaded from one holds the value such a member's class gives on construction",
             "or make it a val, a by lazy val or a computed getter derived from the members Wow's JSON writes",
         )
-        valueOf(roundTrip(state)).assert().describedAs("$name: its snapshot does not hold the value")
-            .isNotEqualTo(valueOf(state))
+        val back = runCatching { roundTrip(state) }
+        (back.isFailure || valueOf(back.getOrThrow()) != valueOf(state)).assert()
+            .describedAs("$name: its snapshot does not hold the value")
+            .isTrue()
     }
 
     @ParameterizedTest(name = "{0}")
@@ -483,10 +485,53 @@ class UnheldStateMembersTest {
     }
 
     @Test
-    fun `a class whose creator reads a property of no field of its own should take its ignored var, a known miss`() {
-        complete(Cart::class.java).exceptionOrNull().assert().isNull()
+    fun `a class whose creator reads a property of no field of its own still refuses an ignored var lost in round trip`() {
+        val refusal = complete(Cart::class.java).exceptionOrNull()
+        refusal.assert().isInstanceOf(IllegalStateException::class.java)
+        refusal!!.message.assert().contains("${Cart::class.java.name}#checkouts (${Why.IGNORED.text})")
         val state = Cart(listOf("x")).also { it.checkouts = 3 }
         (roundTrip(state) as Cart).checkouts.assert().isEqualTo(0)
+    }
+
+    /** Non-`data` value class (identity `equals`): used to verify round-trip equality compares JSON content (#9213). */
+    class PlainLine(val sku: String = "")
+
+    /** Valid creator-backed private `var` holding non-`data` objects: snapshot restores them, must not false-refuse. */
+    class CreatorPlainLines(val id: String = "i", items: List<PlainLine> = emptyList()) {
+        private var backing: MutableList<PlainLine> = items.toMutableList()
+        val items: List<PlainLine> get() = backing
+
+        fun add(line: PlainLine) {
+            backing.add(line)
+        }
+    }
+
+    /** Broken getter-only private `var` holding non-`data` objects with no creator: snapshot drops them, must refuse. */
+    class BrokenPlainLines(val id: String = "i") {
+        private var backing: MutableList<PlainLine> = mutableListOf()
+        val items: List<PlainLine> get() = backing
+
+        fun add(line: PlainLine) {
+            backing.add(line)
+        }
+    }
+
+    @Test
+    fun `EXTERNAL_PROPERTY type id does not cause false refusal in UnheldStateMembers`() {
+        UnheldStateMembers.problems("s", MxExternalTypeId::class.java, WrittenModels()).assert().isEmpty()
+    }
+
+    @Test
+    fun `creator-backed private var holding non-data objects passes while getter-only private var is refused`() {
+        complete(CreatorPlainLines::class.java).exceptionOrNull().assert().isNull()
+        val held = CreatorPlainLines("i").also { it.add(PlainLine("a")) }
+        (roundTrip(held) as CreatorPlainLines).items.map { it.sku }.assert().containsExactly("a")
+
+        val refusal = complete(BrokenPlainLines::class.java).exceptionOrNull()
+        refusal.assert().isInstanceOf(IllegalStateException::class.java)
+        refusal!!.message.assert().contains("${BrokenPlainLines::class.java.name}#backing (${Why.UNSEEN.text})")
+        val lost = BrokenPlainLines("i").also { it.add(PlainLine("a")) }
+        (roundTrip(lost) as BrokenPlainLines).items.assert().isEmpty()
     }
 
     @Test
@@ -534,28 +579,6 @@ class UnheldStateMembersTest {
             valueOf: (Any) -> Any?,
         ) = Arguments.of(state.javaClass.simpleName, state, valueOf, "${owner.name}#$member (${why.text})")
 
-        private fun taken(state: Any, valueOf: (Any) -> Any?) = Arguments.of(state.javaClass.simpleName, state, valueOf)
-
-        /** Members Wow's JSON leaves out for a reason they do not declare: taken, their snapshot losing them (#9213). */
-        @JvmStatic
-        fun taken(): List<Arguments> = listOf(
-            taken(IgnoredTypeVar().also { it.hidden = Hidden("set") }) {
-                (it as IgnoredTypeVar).hidden.value
-            },
-            taken(PrivateVar().also { it.bump(3) }) { (it as PrivateVar).seenOf() },
-            taken(ReadOnlyVar().also { it.seen = 3 }) { (it as ReadOnlyVar).seen },
-            taken(GettersAllowed().also { it.seen = 3 }) { (it as GettersAllowed).seen },
-            taken(JavaUnheldState().also { it.bump(3) }) { (it as JavaUnheldState).countOf() },
-            taken(JavaUnreadState().also { it.note("set") }) { (it as JavaUnreadState).note },
-            taken(AnyGetterOnly().also { it.extras = mapOf("a" to 1) }) {
-                (it as AnyGetterOnly).extras
-            },
-            taken(JavaAnyGetterOnly().also { it.put("a", 1) }) { (it as JavaAnyGetterOnly).extras },
-            taken(BackedList().also { it.add(Line("a")) }) { (it as BackedList).items.toList() },
-            taken(BackedCount().also { it.bump() }) { (it as BackedCount).count },
-            taken(BackedMap().also { it.put("a", 1) }) { (it as BackedMap).tags.toMap() },
-        )
-
         @JvmStatic
         fun refused(): List<Arguments> = ignored() + unseenOrUnread() + held()
 
@@ -573,9 +596,33 @@ class UnheldStateMembersTest {
             row(IgnoredDelegated().also { it.seen = 3 }, "seen", Why.IGNORED) { (it as IgnoredDelegated).seen },
         )
 
-        /** Members Jackson does not see, and members it writes and does not read back. */
+        /** Members Jackson does not see, members it writes and does not read back, @JsonIgnoreType and @JsonIncludeProperties (#9213). */
         private fun unseenOrUnread(): List<Arguments> = listOf(
             row(JvmFieldTransient().also { it.seen = 3 }, "seen", Why.TRANSIENT) { (it as JvmFieldTransient).seen },
+            row(IgnoredTypeVar().also { it.hidden = Hidden("set") }, "hidden", Why.IGNORED_TYPE) {
+                (it as IgnoredTypeVar).hidden.value
+            },
+            row(MxIncludePropertiesOnly().also { it.dropped = 3 }, "dropped", Why.EXCLUDED) {
+                (it as MxIncludePropertiesOnly).dropped
+            },
+            row(PrivateVar().also { it.bump(3) }, "seen", Why.UNSEEN) { (it as PrivateVar).seenOf() },
+            row(ReadOnlyVar().also { it.seen = 3 }, "seen", Why.UNREAD) { (it as ReadOnlyVar).seen },
+            row(GettersAllowed().also { it.seen = 3 }, "seen", Why.UNREAD) { (it as GettersAllowed).seen },
+            row(JavaUnheldState().also { it.bump(3) }, "count", Why.UNSEEN) { (it as JavaUnheldState).countOf() },
+            row(JavaUnreadState().also { it.note("set") }, "note", Why.UNREAD) { (it as JavaUnreadState).note },
+            row(AnyGetterOnly().also { it.extras = mapOf("a" to 1) }, "extras", Why.UNREAD) {
+                (it as AnyGetterOnly).extras
+            },
+            row(JavaAnyGetterOnly().also { it.put("a", 1) }, "extras", Why.UNREAD) {
+                (it as JavaAnyGetterOnly).extras
+            },
+            row(BackedList().also { it.add(Line("a")) }, "backing", Why.UNSEEN) {
+                (it as BackedList).items.toList()
+            },
+            row(BackedCount().also { it.bump() }, "backing", Why.UNSEEN) { (it as BackedCount).count },
+            row(BackedMap().also { it.put("a", 1) }, "backing", Why.UNSEEN) {
+                (it as BackedMap).tags.toMap()
+            },
         )
 
         /**

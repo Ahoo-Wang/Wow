@@ -296,8 +296,8 @@ class WriteOnlyAttributesTest {
             Row(SettersAllowedBySuperclassRegion::class.java, read = true, written = false),
             Row(IgnoredCreatorRegion::class.java, read = false, written = false),
             Row(ExcludedValRegion::class.java, read = false, written = false),
-            // Left out by the class's inclusions, which the member does not declare: taken (#9213).
-            Row(ExcludedRegion::class.java, read = false, written = false),
+            // Left out by the class's @JsonIncludeProperties: in no snapshot, refused before its attribute (#9213).
+            Row(ExcludedRegion::class.java, read = false, written = false, unheld = true),
             // An ignored var: in no snapshot, refused before its attribute (#9181).
             Row(ExcludedHiddenRegion::class.java, read = false, written = false, unheld = true),
             Row(GetterRenamedPin::class.java, read = true, written = true, "pin", renamed = true),

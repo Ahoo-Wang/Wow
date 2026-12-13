@@ -1,0 +1,587 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonValue
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.UnheldStateMembers.Why
+import org.junit.jupiter.api.Test
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZonedDateTime
+import java.util.Optional
+import java.util.UUID
+import kotlin.reflect.KMutableProperty1
+import kotlin.reflect.full.declaredMemberProperties
+import kotlin.reflect.jvm.javaField
+
+class StateSnapshotProbeTest {
+    enum class Color { RED, BLUE }
+    enum class SingleChoice { ONLY }
+    interface MarkerFace
+    abstract class AbstractHolder {
+        var count: Int = 0
+    }
+
+    class SecondaryOnlyVal {
+        val label: String
+
+        constructor(label: String) {
+            this.label = label
+        }
+    }
+
+    class EmptyCtorVal
+
+    data class WithNullableUnbuildable(val tag: String, val runner: Runnable?)
+
+    data class WithRequiredUnbuildable(val runner: Runnable)
+
+    class EmptyJsonObject(x: Int = 0) {
+        @JsonIgnore
+        val hidden: Int = x
+    }
+
+    class NonDataValue(val code: String = "a")
+
+    data class PrimitiveCtorValues(
+        val b: Boolean,
+        val l: Long,
+        val d: Double,
+        val f: Float,
+        val s: Short,
+        val by: Byte,
+    )
+
+    class StringValuedNonData(val raw: String = "a") {
+        @JsonValue
+        fun asText(): String = raw
+    }
+
+    class AllScalars {
+        var str: String = "init"
+        var strNull: String? = null
+        var anyVal: Any = "init"
+        var boolPrim: Boolean = false
+        var boolBoxNull: Boolean? = null
+        var boolBoxTrue: Boolean? = true
+        var intPrim: Int = 1
+        var intBoxNull: Int? = null
+        var intBoxVal: Int? = 2
+        var longPrim: Long = 1L
+        var longBoxNull: Long? = null
+        var longBoxVal: Long? = 2L
+        var doublePrim: Double = 1.0
+        var doubleBoxNull: Double? = null
+        var doubleBoxVal: Double? = 2.0
+        var floatPrim: Float = 1.0f
+        var floatBoxNull: Float? = null
+        var floatBoxVal: Float? = 2.0f
+        var shortPrim: Short = 1
+        var shortBoxNull: Short? = null
+        var shortBoxVal: Short? = 2
+        var bytePrim: Byte = 1
+        var byteBoxNull: Byte? = null
+        var byteBoxVal: Byte? = 2
+        var charPrimA: Char = 'a'
+        var charPrimX: Char = 'x'
+        var charBoxA: Char? = 'a'
+        var charBoxNull: Char? = null
+        var bigDecNull: BigDecimal? = null
+        var bigDecVal: BigDecimal? = BigDecimal.TEN
+        var bigIntNull: BigInteger? = null
+        var bigIntVal: BigInteger? = BigInteger.TEN
+        var uuidFirst: UUID = UUID(0L, 1L)
+        var uuidNull: UUID? = null
+        var instantFirst: Instant = Instant.ofEpochSecond(1)
+        var instantNull: Instant? = null
+        var localDateFirst: LocalDate = LocalDate.ofEpochDay(1)
+        var localDateNull: LocalDate? = null
+        var localDateTimeNull: LocalDateTime? = null
+        var offsetDateTimeNull: OffsetDateTime? = null
+        var zonedDateTimeNull: ZonedDateTime? = null
+        var durationNull: Duration? = null
+        var durationVal: Duration? = Duration.ofSeconds(5)
+        var color: Color = Color.RED
+    }
+
+    class SameAsProbeScalars {
+        var fixedDateTime: LocalDateTime = LocalDateTime.of(2025, 1, 2, 3, 4)
+        var onlyEnum: SingleChoice = SingleChoice.ONLY
+        var anySame: Any = "-wow-probe"
+        var intPrim: Int = 0
+    }
+
+    class KotlinContainersHeld {
+        var listInt: List<Int> = emptyList()
+        var collectionStr: Collection<String> = emptyList()
+        var setStr: Set<String> = emptySet()
+        var mapStrInt: Map<String, Int> = emptyMap()
+        var mapAnyStr: Map<Any, String> = emptyMap()
+        var mapIntInt: Map<Int, Int> = emptyMap()
+        var optStr: Optional<String> = Optional.empty()
+        var arrStr: Array<String> = emptyArray()
+        var nonData: NonDataValue = NonDataValue("init")
+        var withNullableUnbuildable: WithNullableUnbuildable = WithNullableUnbuildable("init", null)
+        var primitiveCtor: PrimitiveCtorValues = PrimitiveCtorValues(false, 0L, 0.0, 0.0f, 0, 0)
+        var stringValued: StringValuedNonData = StringValuedNonData("init")
+    }
+
+    class KotlinContainersEdge {
+        var id: String = "i"
+
+        @JsonIgnore
+        var iterableStr: Iterable<String> = emptyList()
+
+        @JsonIgnore
+        var starList: List<*> = emptyList<Any>()
+
+        @JsonIgnore
+        var ifaceList: List<Runnable> = emptyList()
+
+        @JsonIgnore
+        var deepList: List<List<List<List<List<List<String>>>>>> = emptyList()
+
+        @JsonIgnore
+        var starMap: Map<*, *> = emptyMap<Any, Any>()
+
+        @JsonIgnore
+        var ifaceKeyMap: Map<Runnable, Runnable> = emptyMap()
+
+        @JsonIgnore
+        var optPresent: Optional<String> = Optional.of("orig")
+
+        @JsonIgnore
+        var optEmpty: Optional<String> = Optional.empty()
+
+        @JsonIgnore
+        var listEmpty: List<String> = emptyList()
+
+        @JsonIgnore
+        var listOrig: List<String> = listOf("orig")
+
+        @JsonIgnore
+        var setEmpty: Set<String> = emptySet()
+
+        @JsonIgnore
+        var setOrig: Set<String> = setOf("orig")
+
+        @JsonIgnore
+        var mapEmpty: Map<String, Int> = emptyMap()
+
+        @JsonIgnore
+        var mapOtherKey: Map<String, Int> = mapOf("other" to 7)
+
+        @JsonIgnore
+        var mapSameKeyDiffVal: Map<String, Int> = mapOf("__wow_probe__" to 999)
+
+        @JsonIgnore
+        var arrEmpty: Array<String> = emptyArray()
+
+        @JsonIgnore
+        var arrOrig: Array<String> = arrayOf("orig")
+
+        @JsonIgnore
+        var anyInt: Any = 1
+
+        @JsonIgnore
+        var anyOpt: Any = Optional.of("orig")
+
+        @JsonIgnore
+        var anyArr: Any = arrayOf("orig")
+
+        @JsonIgnore
+        var anyList: Any = listOf("orig")
+
+        @JsonIgnore
+        var anySet: Any = setOf("orig")
+
+        @JsonIgnore
+        var anyMap: Any = mapOf("k" to 1)
+
+        @JsonIgnore
+        var nonDataLost: NonDataValue = NonDataValue("orig")
+
+        var emptyJson: EmptyJsonObject = EmptyJsonObject(1)
+
+        @JsonIgnore
+        var ifaceVal: Runnable? = null
+
+        @JsonIgnore
+        var abstractVal: AbstractHolder? = null
+
+        @JsonIgnore
+        var secondaryVal: SecondaryOnlyVal? = null
+
+        @JsonIgnore
+        var emptyCtorVal: EmptyCtorVal? = null
+
+        @JsonIgnore
+        var reqUnbuildable: WithRequiredUnbuildable? = null
+
+        @JsonIgnore
+        var nullableStr: String? = null
+    }
+
+    class GenericMemberHolder<K, V> {
+        @JsonIgnore
+        var value: V? = null
+
+        @JsonIgnore
+        var entries: Map<K, V> = emptyMap()
+    }
+
+    class RequiredCtorState(
+        val name: String,
+        val optionalCount: Int = 1,
+        val optionalRunner: Runnable?,
+    ) {
+        var held: Int = 0
+
+        @JsonIgnore
+        var ignored: Int = 0
+    }
+
+    class UnbuildableCtorState(val runner: Runnable) {
+        var held: Int = 0
+    }
+
+    class MixedLateinitState {
+        @Suppress("UNNECESSARY_LATEINIT")
+        lateinit var preInit: String
+        lateinit var uninitStr: String
+
+        @JsonIgnore
+        lateinit var uninitRunner: Runnable
+
+        var tag: String = ""
+
+        init {
+            preInit = "ready"
+        }
+    }
+
+    /** Secondary-only ctor with required non-null parameter: cannot be instantiated by [StateSnapshotProbe]. */
+    class StaticFallbackState {
+        val id: String
+
+        @JsonIgnore
+        var ignored: Int = 0
+
+        @JvmField
+        @Transient
+        var trans: Int = 0
+
+        var hidden: UnheldStateMembersTest.Hidden = UnheldStateMembersTest.Hidden()
+
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        var readOnly: Int = 0
+
+        private var unseen: Int = 0
+
+        constructor(@JsonProperty("id") id: String) {
+            this.id = id
+        }
+
+        fun unseenOf(): Int = unseen
+    }
+
+    @JsonIgnoreProperties(value = ["allowed"], allowGetters = true)
+    class StaticAllowGettersState {
+        val id: String
+        var allowed: Int = 0
+
+        constructor(@JsonProperty("id") id: String) {
+            this.id = id
+        }
+    }
+
+    @JsonIncludeProperties("id")
+    class StaticExcludedState {
+        val id: String
+        var dropped: Int = 0
+
+        constructor(@JsonProperty("id") id: String) {
+            this.id = id
+        }
+    }
+
+    class StaticBridgedState {
+        val id: String
+        private var backing: Int = 0
+
+        var exposed: Int
+            get() = backing
+            set(value) {
+                backing = value
+            }
+
+        @JsonIgnore
+        var beside: Int = 0
+
+        constructor(@JsonProperty("id") id: String) {
+            this.id = id
+        }
+    }
+
+    @JsonIgnoreProperties("seen")
+    class IgnoredByInternalNameState(val id: String = "i") {
+        @get:JvmName("getSeen")
+        @set:JvmName("setSeen")
+        var hiddenFlag: Boolean = false
+    }
+
+    @JsonIncludeProperties("id", "secret", "active")
+    class IncludedNameEdgeState(val id: String = "i") {
+        @JsonIgnore
+        var secret: Int = 0
+
+        @get:JvmName("getActive")
+        @set:JvmName("setActive")
+        @get:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        var flag: Boolean = false
+    }
+
+    private fun kotlinSlotOf(owner: Class<*>, propertyName: String): StateSnapshotProbe.Slot {
+        val prop = owner.kotlin.declaredMemberProperties
+            .filterIsInstance<KMutableProperty1<*, *>>()
+            .first { it.name == propertyName }
+        return StateSnapshotProbe.kotlinSlot(owner, prop, requireNotNull(prop.javaField))
+    }
+
+    private fun javaSlotOf(owner: Class<*>, fieldName: String): StateSnapshotProbe.Slot =
+        StateSnapshotProbe.javaSlot(owner, owner.getDeclaredField(fieldName))
+
+    @Test
+    fun `roundTrips covers every supported scalar type in primitive, boxed, null, and non-null forms`() {
+        val props = AllScalars::class.declaredMemberProperties
+            .filterIsInstance<KMutableProperty1<*, *>>()
+        props.forEach { prop ->
+            val slot = StateSnapshotProbe.kotlinSlot(AllScalars::class.java, prop, requireNotNull(prop.javaField))
+            StateSnapshotProbe.roundTrips(slot).assert().describedAs(prop.name).isEqualTo(true)
+        }
+    }
+
+    @Test
+    fun `roundTrips returns null when probe cannot construct a value distinct from current`() {
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(SameAsProbeScalars::class.java, "fixedDateTime"))
+            .assert().isNull()
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(SameAsProbeScalars::class.java, "onlyEnum"))
+            .assert().isNull()
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(SameAsProbeScalars::class.java, "anySame"))
+            .assert().isNull()
+    }
+
+    @Test
+    fun `roundTrips verifies held Kotlin containers, arrays, optionals, and identity-equals objects`() {
+        val props = KotlinContainersHeld::class.declaredMemberProperties
+            .filterIsInstance<KMutableProperty1<*, *>>()
+        props.forEach { prop ->
+            val slot = StateSnapshotProbe.kotlinSlot(
+                KotlinContainersHeld::class.java,
+                prop,
+                requireNotNull(prop.javaField),
+            )
+            StateSnapshotProbe.roundTrips(slot).assert().describedAs(prop.name).isEqualTo(true)
+        }
+    }
+
+    @Test
+    fun `roundTrips detects lost mutations across Kotlin containers, arrays, optionals, and custom edge shapes`() {
+        listOf(
+            "iterableStr",
+            "starList",
+            "ifaceList",
+            "deepList",
+            "starMap",
+            "ifaceKeyMap",
+            "optPresent",
+            "optEmpty",
+            "listEmpty",
+            "listOrig",
+            "setEmpty",
+            "setOrig",
+            "mapEmpty",
+            "mapOtherKey",
+            "mapSameKeyDiffVal",
+            "arrEmpty",
+            "arrOrig",
+            "anyInt",
+            "anyOpt",
+            "anyArr",
+            "anyList",
+            "anySet",
+            "anyMap",
+            "nonDataLost",
+            "emptyJson",
+            "nullableStr",
+        ).forEach { name ->
+            StateSnapshotProbe.roundTrips(kotlinSlotOf(KotlinContainersEdge::class.java, name))
+                .assert().describedAs(name).isEqualTo(false)
+        }
+        listOf("ifaceVal", "abstractVal", "secondaryVal", "emptyCtorVal", "reqUnbuildable").forEach { name ->
+            StateSnapshotProbe.roundTrips(kotlinSlotOf(KotlinContainersEdge::class.java, name))
+                .assert().describedAs(name).isNull()
+        }
+    }
+
+    @Test
+    fun `roundTrips handles generic Kotlin type parameters gracefully`() {
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(GenericMemberHolder::class.java, "value"))
+            .assert().isEqualTo(false)
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(GenericMemberHolder::class.java, "entries"))
+            .assert().isEqualTo(false)
+    }
+
+    @Test
+    fun `roundTrips covers Java containers, arrays, raw types, wildcards, and depth limits`() {
+        listOf(
+            "stringArray",
+            "intList",
+            "stringCollection",
+            "rawList",
+            "objectList",
+            "nestedList",
+            "stringSet",
+            "stringMap",
+            "objectKeyMap",
+            "intKeyMap",
+            "rawMap",
+            "optString",
+        ).forEach { field ->
+            StateSnapshotProbe.roundTrips(javaSlotOf(JavaSnapshotProbeFixtures.JavaContainers::class.java, field))
+                .assert().describedAs(field).isEqualTo(true)
+        }
+        listOf(
+            "ignoredArray",
+            "ignoredSameLenArray",
+            "iterableField",
+            "interfaceList",
+            "wildcardList",
+            "deepList",
+            "interfaceKeyMap",
+        ).forEach { field ->
+            StateSnapshotProbe.roundTrips(
+                javaSlotOf(JavaSnapshotProbeFixtures.JavaIgnoredContainers::class.java, field),
+            ).assert().describedAs(field).isEqualTo(false)
+        }
+        listOf("interfaceArray", "plainBean").forEach { field ->
+            StateSnapshotProbe.roundTrips(
+                javaSlotOf(JavaSnapshotProbeFixtures.JavaIgnoredContainers::class.java, field),
+            ).assert().describedAs(field).isNull()
+        }
+    }
+
+    @Test
+    fun `roundTrips exercises instantiation fallbacks, uninstantiable types, and lateinit initialization`() {
+        val dummySlot = kotlinSlotOf(AbstractHolder::class.java, "count")
+        StateSnapshotProbe.roundTrips(dummySlot).assert().isNull()
+        StateSnapshotProbe.roundTrips(
+            StateSnapshotProbe.Slot(
+                ownerType = MarkerFace::class.java,
+                rawType = Int::class.javaPrimitiveType!!,
+                kotlinType = null,
+                genericType = Int::class.javaPrimitiveType!!,
+                nullable = false,
+                read = { 0 },
+                write = { _, _ -> },
+            ),
+        ).assert().isNull()
+        StateSnapshotProbe.roundTrips(
+            StateSnapshotProbe.Slot(
+                ownerType = Color::class.java,
+                rawType = Int::class.javaPrimitiveType!!,
+                kotlinType = null,
+                genericType = Int::class.javaPrimitiveType!!,
+                nullable = false,
+                read = { 0 },
+                write = { _, _ -> },
+            ),
+        ).assert().isNull()
+
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(RequiredCtorState::class.java, "held"))
+            .assert().isEqualTo(true)
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(RequiredCtorState::class.java, "ignored"))
+            .assert().isEqualTo(false)
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(UnbuildableCtorState::class.java, "held"))
+            .assert().isNull()
+        StateSnapshotProbe.roundTrips(
+            javaSlotOf(JavaSnapshotProbeFixtures.PrivateNoArgWithCreator::class.java, "tag"),
+        ).assert().isEqualTo(true)
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(MixedLateinitState::class.java, "tag"))
+            .assert().isEqualTo(true)
+    }
+
+    @Test
+    fun `UnheldStateMembers falls back to static classification when probe cannot instantiate the state`() {
+        val found = UnheldStateMembers.problems("s", StaticFallbackState::class.java, WrittenModels())
+            .associate { it.name to it.why }
+        found.assert().containsAllEntriesOf(
+            mapOf(
+                "ignored" to Why.IGNORED,
+                "trans" to Why.TRANSIENT,
+                "hidden" to Why.IGNORED_TYPE,
+                "readOnly" to Why.UNREAD,
+            ),
+        )
+        ("unseen" in found).assert().isFalse()
+
+        UnheldStateMembers.problems("s", StaticAllowGettersState::class.java, WrittenModels())
+            .assert().isEmpty()
+        UnheldStateMembers.problems("s", StaticExcludedState::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("dropped" to Why.EXCLUDED))
+        UnheldStateMembers.problems("s", StaticBridgedState::class.java, WrittenModels())
+            .assert().isEmpty()
+    }
+
+    @Test
+    fun `UnheldStateMembers handles internal-name ignorals, inclusions, Java static fields, and direct any-getter names`() {
+        UnheldStateMembers.problems("s", IgnoredByInternalNameState::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("hiddenFlag" to Why.IGNORED))
+
+        UnheldStateMembers.problems("s", IncludedNameEdgeState::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().containsAllEntriesOf(mapOf("secret" to Why.IGNORED, "flag" to Why.UNREAD))
+
+        UnheldStateMembers.problems(
+            "s",
+            JavaSnapshotProbeFixtures.JavaContainers::class.java,
+            WrittenModels(),
+        ).assert().isEmpty()
+
+        UnheldStateMembers.problems(
+            "s",
+            JavaSnapshotProbeFixtures.UnpairedAnyGetterDirectName::class.java,
+            WrittenModels(),
+        ).associate { it.name to it.why }
+            .assert().containsAllEntriesOf(mapOf("extras" to Why.UNREAD, "untouched" to Why.UNSEEN))
+
+        UnheldStateMembers.problems(
+            "s",
+            JavaSnapshotProbeFixtures.SyntheticFieldHost.InnerJavaState::class.java,
+            WrittenModels(),
+        ).assert().isEmpty()
+    }
+}

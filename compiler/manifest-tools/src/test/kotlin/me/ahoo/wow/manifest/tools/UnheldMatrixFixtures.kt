@@ -19,7 +19,12 @@ import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonIgnoreType
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import kotlin.properties.Delegates
 
@@ -285,4 +290,45 @@ class MxIgnoredEntries {
     fun set(key: String, value: Int) {
         entries[key] = value
     }
+}
+
+// #9213 shapes: READ_ONLY, allowGetters, @JsonIgnoreType, @JsonIncludeProperties, and EXTERNAL_PROPERTY type id.
+class MxReadOnlyVar {
+    var id: String = "i"
+
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    var seen: Int = 0
+}
+
+@JsonIgnoreProperties(value = ["seen"], allowGetters = true)
+class MxAllowGettersVar {
+    var id: String = "i"
+    var seen: Int = 0
+}
+
+@JsonIgnoreType
+data class MxIgnoredValue(val text: String = "h")
+
+class MxIgnoredTypeVar {
+    var id: String = "i"
+    var hidden: MxIgnoredValue = MxIgnoredValue()
+}
+
+@JsonIncludeProperties("id")
+class MxIncludePropertiesOnly {
+    var id: String = "i"
+    var dropped: Int = 0
+}
+
+sealed interface MxExternalPayload {
+    data class Text(val body: String = "a") : MxExternalPayload
+}
+
+/** Valid shape (#9213 round 4): EXTERNAL_PROPERTY type id beside mutable state members. */
+class MxExternalTypeId {
+    var kind: String = "text"
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXTERNAL_PROPERTY, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(value = MxExternalPayload.Text::class, name = "text"))
+    var payload: MxExternalPayload = MxExternalPayload.Text()
 }
