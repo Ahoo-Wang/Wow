@@ -14,6 +14,11 @@
 package me.ahoo.wow.http.ops
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
@@ -31,13 +36,37 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import java.net.Authenticator
+import java.net.CookieHandler
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ProxySelector
+import java.net.ServerSocket
+import java.net.Socket
 import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpHeaders
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
+import java.nio.ByteBuffer
+import java.util.Optional
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Flow
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLParameters
+import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** The webhook of parked entries (roadmap P.1), against a stub server on the loopback interface. */
 class WebhookNotifierTest {
@@ -254,8 +283,237 @@ class WebhookNotifierTest {
         }
     }
 
+    @Test
+    fun `a webhook that answers nothing fails by the timeout and closes promptly`(): Unit = runBlocking {
+        StallingWebhook(sendPartialBody = false).use { webhook ->
+            val notifier = WebhookNotifier(webhook.uri, timeout = 200.milliseconds)
+            val started = TimeSource.Monotonic.markNow()
+            assertThrownBy<HttpTimeoutException> { runBlocking { notifier.notify(parked) } }
+                .message().doesNotContain(WEBHOOK_SECRET)
+            (started.elapsedNow() < 5.seconds).assert().isTrue()
+            assertClosesPromptly { notifier.close() }
+        }
+    }
+
+    @Test
+    fun `a stalled response body fails by the timeout without leaking the exchange or blocking close`(): Unit =
+        runBlocking {
+            StallingWebhook(sendPartialBody = true).use { webhook ->
+                val shared = HttpClient.newHttpClient()
+                val notifier = WebhookNotifier(webhook.uri, timeout = 200.milliseconds, client = shared)
+                val started = TimeSource.Monotonic.markNow()
+                assertThrownBy<HttpTimeoutException> { runBlocking { notifier.notify(parked) } }
+                    .message().doesNotContain(WEBHOOK_SECRET)
+                (started.elapsedNow() < 5.seconds).assert().isTrue()
+                // Plain HttpClient.close() proves notify() cancelled the abandoned body exchange itself.
+                assertClosesPromptly { shared.close() }
+            }
+        }
+
+    @Test
+    fun `cancelling a stalled notification releases the exchange so close returns promptly`(): Unit = runBlocking {
+        StallingWebhook(sendPartialBody = true).use { webhook ->
+            val shared = HttpClient.newHttpClient()
+            val notifier = WebhookNotifier(webhook.uri, timeout = 30.seconds, client = shared)
+            val caller = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                notifier.notify(parked)
+            }
+            webhook.stalled.await(5, TimeUnit.SECONDS).assert().isTrue()
+            caller.cancelAndJoin()
+            caller.isCancelled.assert().isTrue()
+            assertClosesPromptly { shared.close() }
+        }
+    }
+
+    @Test
+    fun `closing an owned notifier while a stalled response body is in flight returns promptly`(): Unit = runBlocking {
+        StallingWebhook(sendPartialBody = true).use { webhook ->
+            val notifier = WebhookNotifier(webhook.uri, timeout = 30.seconds)
+            val caller = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                runCatching { notifier.notify(parked) }.exceptionOrNull()
+            }
+            webhook.stalled.await(5, TimeUnit.SECONDS).assert().isTrue()
+            assertClosesPromptly { notifier.close() }
+            val failure = caller.await()
+            failure.assert().isNotNull()
+            (failure is CancellationException).assert().isFalse()
+        }
+    }
+
+    @Test
+    fun `replacing a body subscriber cancels the previous one and ignores late chunks`(): Unit = runBlocking {
+        val firstSub = RecordingSubscription()
+        val secondSub = RecordingSubscription()
+        val client = StubHttpClient { request, handler ->
+            val first = handler.apply(OK_RESPONSE_INFO)
+            first.onSubscribe(firstSub)
+            // A second BodyHandler invocation (e.g. redirect or retry) cancels the superseded subscriber.
+            val second = handler.apply(OK_RESPONSE_INFO)
+            firstSub.cancels.get().assert().isEqualTo(1)
+            // Late chunks delivered after cancellation are dropped and re-cancel the subscription.
+            first.onNext(listOf(ByteBuffer.wrap("stale".toByteArray())))
+            firstSub.cancels.get().assert().isEqualTo(2)
+            first.body.toCompletableFuture().isCancelled.assert().isTrue()
+
+            second.onSubscribe(secondSub)
+            second.onNext(listOf(ByteBuffer.wrap("ok".toByteArray())))
+            second.onComplete()
+            CompletableFuture.completedFuture(stubResponse(request, 200, second.body.toCompletableFuture().join()))
+        }
+        WebhookNotifier(uri, client = client).notify(parked)
+        secondSub.requests.get().assert().isEqualTo(2)
+        secondSub.cancels.get().assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a body handler invoked after timeout immediately cancels the late subscriber`(): Unit = runBlocking {
+        val captured = AtomicReference<HttpResponse.BodyHandler<*>>()
+        val pending = CompletableFuture<HttpResponse<Any>>()
+        val client = StubHttpClient { _, handler ->
+            captured.set(handler)
+            pending
+        }
+        val notifier = WebhookNotifier(uri, timeout = 50.milliseconds, client = client)
+        assertThrownBy<HttpTimeoutException> { runBlocking { notifier.notify(parked) } }
+        pending.isCancelled.assert().isTrue()
+
+        val handler = captured.get()!!
+        // A late response arriving after abort is cancelled immediately; onNext before onSubscribe is ignored.
+        val late = handler.apply(OK_RESPONSE_INFO)
+        late.onNext(listOf(ByteBuffer.wrap("late".toByteArray())))
+        val lateSub = RecordingSubscription()
+        late.onSubscribe(lateSub)
+        lateSub.cancels.get().assert().isEqualTo(1)
+        lateSub.requests.get().assert().isEqualTo(0)
+        late.body.toCompletableFuture().isCancelled.assert().isTrue()
+
+        // Invoking the handler again after abort cancels the already-cancelled previous subscriber idempotently.
+        val another = handler.apply(OK_RESPONSE_INFO)
+        lateSub.cancels.get().assert().isEqualTo(1)
+        another.body.toCompletableFuture().isCancelled.assert().isTrue()
+    }
+
+    private fun assertClosesPromptly(close: () -> Unit) {
+        val closed = AtomicBoolean(false)
+        val closer = thread(isDaemon = true, name = "webhook-close-check") {
+            close()
+            closed.set(true)
+        }
+        closer.join(5_000)
+        closed.get().assert().describedAs("close() returned within 5 s").isTrue()
+    }
+
+    /** A loopback webhook that reads the request, optionally sends 2xx headers plus 1 byte, and holds the socket. */
+    private class StallingWebhook(private val sendPartialBody: Boolean) : AutoCloseable {
+        private val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        private val sockets = CopyOnWriteArrayList<Socket>()
+        val stalled = CountDownLatch(1)
+        val uri: URI = URI.create("http://127.0.0.1:${server.localPort}/hook/$WEBHOOK_SECRET?key=$WEBHOOK_SECRET")
+        private val thread = thread(isDaemon = true, name = "stalling-webhook") {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                sockets += socket
+                runCatching {
+                    val input = socket.getInputStream()
+                    val buffer = ByteArray(8 * 1024)
+                    var read = 0
+                    while (read < buffer.size) {
+                        val n = input.read(buffer, read, buffer.size - read)
+                        if (n < 0 || String(buffer, 0, read + n, Charsets.US_ASCII).contains("\r\n\r\n")) {
+                            break
+                        }
+                        read += n
+                    }
+                    if (sendPartialBody) {
+                        socket.getOutputStream().apply {
+                            write(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 64\r\n\r\n"
+                                    .toByteArray(Charsets.US_ASCII),
+                            )
+                            write('x'.code)
+                            flush()
+                        }
+                    }
+                    stalled.countDown()
+                }
+            }
+        }
+
+        override fun close() {
+            sockets.forEach { runCatching { it.close() } }
+            runCatching { server.close() }
+            thread.join(5_000)
+        }
+    }
+
+    private class RecordingSubscription : Flow.Subscription {
+        val requests = AtomicInteger(0)
+        val cancels = AtomicInteger(0)
+
+        override fun request(n: Long) {
+            requests.incrementAndGet()
+        }
+
+        override fun cancel() {
+            cancels.incrementAndGet()
+        }
+    }
+
+    private class StubHttpClient(
+        private val onSendAsync: (
+            HttpRequest,
+            HttpResponse.BodyHandler<*>,
+        ) -> CompletableFuture<out HttpResponse<*>>,
+    ) : HttpClient() {
+        override fun cookieHandler(): Optional<CookieHandler> = Optional.empty()
+        override fun connectTimeout(): Optional<java.time.Duration> = Optional.empty()
+        override fun followRedirects(): Redirect = Redirect.NEVER
+        override fun proxy(): Optional<ProxySelector> = Optional.empty()
+        override fun sslContext(): SSLContext = SSLContext.getDefault()
+        override fun sslParameters(): SSLParameters = SSLParameters()
+        override fun authenticator(): Optional<Authenticator> = Optional.empty()
+        override fun version(): Version = Version.HTTP_1_1
+        override fun executor(): Optional<Executor> = Optional.empty()
+
+        override fun <T : Any?> send(
+            request: HttpRequest,
+            responseBodyHandler: HttpResponse.BodyHandler<T>,
+        ): HttpResponse<T> = throw UnsupportedOperationException()
+
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : Any?> sendAsync(
+            request: HttpRequest,
+            responseBodyHandler: HttpResponse.BodyHandler<T>,
+        ): CompletableFuture<HttpResponse<T>> =
+            onSendAsync(request, responseBodyHandler) as CompletableFuture<HttpResponse<T>>
+
+        override fun <T : Any?> sendAsync(
+            request: HttpRequest,
+            responseBodyHandler: HttpResponse.BodyHandler<T>,
+            pushPromiseHandler: HttpResponse.PushPromiseHandler<T>?,
+        ): CompletableFuture<HttpResponse<T>> = throw UnsupportedOperationException()
+    }
+
+    private fun <T> stubResponse(request: HttpRequest, code: Int, body: T): HttpResponse<T> =
+        object : HttpResponse<T> {
+            override fun statusCode(): Int = code
+            override fun request(): HttpRequest = request
+            override fun previousResponse(): Optional<HttpResponse<T>> = Optional.empty()
+            override fun headers(): HttpHeaders = HttpHeaders.of(emptyMap()) { _, _ -> true }
+            override fun body(): T = body
+            override fun sslSession(): Optional<javax.net.ssl.SSLSession> = Optional.empty()
+            override fun uri(): URI = request.uri()
+            override fun version(): HttpClient.Version = HttpClient.Version.HTTP_1_1
+        }
+
     private companion object {
+        val OK_RESPONSE_INFO: HttpResponse.ResponseInfo = object : HttpResponse.ResponseInfo {
+            override fun statusCode(): Int = 200
+            override fun headers(): HttpHeaders = HttpHeaders.of(emptyMap()) { _, _ -> true }
+            override fun version(): HttpClient.Version = HttpClient.Version.HTTP_1_1
+        }
         const val FAILED_AT = 1_700_000_000_000L
+        const val WEBHOOK_SECRET = "s3cret"
         const val NUMBER = "4111 1111 1111 1111"
         const val ADDRESS = "alice.smith@example.com"
         const val CARD = """{"holder":"Alice Smith","digits":"$NUMBER"}"""
