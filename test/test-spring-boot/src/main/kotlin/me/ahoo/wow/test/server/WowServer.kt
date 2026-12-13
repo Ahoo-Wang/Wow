@@ -383,7 +383,7 @@ class WowHttp(val base: URI, private val timeout: Duration = Duration.ofSeconds(
         headers: Map<String, String> = emptyMap(),
         caller: Caller? = null,
     ): Answer {
-        val sent = caller?.let(DevelopmentHeaders::of).orEmpty() + headers
+        val sent = mergeHeaders(caller?.let(DevelopmentHeaders::of).orEmpty(), headers)
         val body = json?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody()
         val typed = json != null || method.uppercase() in TYPED_METHODS
         val request = HttpRequest.newBuilder(base.resolve(path)).timeout(timeout).method(method, body).apply {
@@ -398,6 +398,19 @@ class WowHttp(val base: URI, private val timeout: Duration = Duration.ofSeconds(
 
     override fun close() {
         client.shutdownNow()
+    }
+
+    private fun mergeHeaders(defaults: Map<String, String>, overrides: Map<String, String>): Map<String, String> {
+        if (defaults.isEmpty()) return overrides
+        if (overrides.isEmpty()) return defaults
+        return buildMap {
+            defaults.forEach { (name, value) ->
+                if (overrides.keys.none { it.equals(name, ignoreCase = true) }) {
+                    put(name, value)
+                }
+            }
+            putAll(overrides)
+        }
     }
 }
 
