@@ -15,7 +15,6 @@ package me.ahoo.wow.example.eshop.e2e.soak
 
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
@@ -90,12 +89,13 @@ class SoakResources(private val stack: SoakStack, private val intervalMillis: Lo
         private const val SECONDS_PER_DAY = 86_400.0
         private const val PS_SECONDS = 10L
 
-        /** `ps` of [pid]: its resident memory in MB and cumulative CPU seconds, or null once it is gone. */
+        /**
+         * `ps` of [pid]: its resident memory in MB and cumulative CPU seconds, or null once it is gone, and when `ps`
+         * fails or does not answer within [PS_SECONDS] ([execute]).
+         */
         fun ps(pid: Long): Pair<Double, Double>? = runCatching {
-            val process = ProcessBuilder("ps", "-o", "rss=,time=", "-p", pid.toString())
-                .redirectError(ProcessBuilder.Redirect.DISCARD).start()
-            val output = process.inputStream.bufferedReader().readText().trim()
-            if (!process.waitFor(PS_SECONDS, TimeUnit.SECONDS) || output.isEmpty()) return null
+            val output = execute("ps", "-o", "rss=,time=", "-p", pid.toString(), timeoutSeconds = PS_SECONDS)?.trim()
+            if (output.isNullOrEmpty()) return null
             val (rss, time) = output.split(Regex("\\s+"))
             rss.toDouble() / KB_PER_MB to cpuSeconds(time)
         }.getOrNull()
