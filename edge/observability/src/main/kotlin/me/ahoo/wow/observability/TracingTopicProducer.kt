@@ -63,7 +63,7 @@ class TracingTopicProducer(
             throw cancelled
         } catch (
             @Suppress("TooGenericExceptionCaught") // Recorded on the span, then rethrown unchanged.
-            failure: Exception,
+            failure: Throwable,
         ) {
             outcome = ObservedOutcome.ERROR
             // The class alone, as every Wow span records a failure ([OtelObservation.failed]).
