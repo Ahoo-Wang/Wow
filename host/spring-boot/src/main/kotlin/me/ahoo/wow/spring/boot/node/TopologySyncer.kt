@@ -147,25 +147,26 @@ class TopologySyncer(
         for (baseUrl in targets) {
             if (!running) return Attempt.Done
             val endpoint = endpointOf(baseUrl, opsContext, payload.contextName)
+            val shown = shownEndpoint(endpoint)
             when (val outcome = sendOnce(endpoint, payload, requestId)) {
                 Outcome.Synced -> {
                     logger.info {
                         "Synced static topology of context '${payload.contextName}' " +
-                            "(digest=${payload.digest.take(12)}) to $endpoint."
+                            "(digest=${payload.digest.take(12)}) to $shown."
                     }
                     return Attempt.Done
                 }
 
                 is Outcome.Rejected -> {
                     logger.warn {
-                        "Ops rejected static topology sync of context '${payload.contextName}' at $endpoint " +
+                        "Ops rejected static topology sync of context '${payload.contextName}' at $shown " +
                             "(status=${outcome.status}): ${outcome.body}"
                     }
                     return Attempt.Done
                 }
 
                 is Outcome.Retryable -> {
-                    lastReason = "$endpoint (${outcome.reason})"
+                    lastReason = "$shown (${outcome.reason})"
                 }
             }
         }
@@ -233,8 +234,39 @@ class TopologySyncer(
         private const val MAX_ERROR_BODY = 256
         private val logger = KotlinLogging.logger {}
 
+        /**
+         * [uri] without any user info in its authority: the JDK HTTP client ignores user info, so requests on the wire
+         * are unchanged while runtime logs never carry credentials written into `wow.ops.topology.url` (#9298).
+         * Inspects [URI.getRawAuthority] for `@` rather than [URI.getRawUserInfo] alone, because a registry-style
+         * authority (such as a host with an underscore) leaves `rawUserInfo` null while keeping `user:pass@` in
+         * `rawAuthority`.
+         */
+        internal fun stripUserInfo(uri: URI): URI {
+            val authority = uri.rawAuthority ?: return uri
+            if ('@' !in authority) return uri
+            val stripped = buildString {
+                uri.scheme?.let { append(it).append(':') }
+                append("//").append(authority.substringAfterLast('@'))
+                uri.rawPath?.let(::append)
+                uri.rawQuery?.let { append('?').append(it) }
+                uri.rawFragment?.let { append('#').append(it) }
+            }
+            return URI.create(stripped)
+        }
+
+        /** [uri] as text without any user info, query or fragment, safe for runtime logs (#9298). */
+        internal fun shownEndpoint(uri: URI): String {
+            val authority = uri.rawAuthority
+                ?: return uri.toString().substringBefore('?').substringBefore('#')
+            return buildString {
+                uri.scheme?.let { append(it).append(':') }
+                append("//").append(authority.substringAfterLast('@'))
+                uri.rawPath?.let(::append)
+            }
+        }
+
         internal fun endpointOf(baseUrl: URI, opsContext: String, contextName: String): URI {
-            val base = baseUrl.toString().trimEnd('/')
+            val base = shownEndpoint(baseUrl).trimEnd('/')
             return URI.create("$base/$opsContext/topology/$contextName/sync-topology")
         }
     }
