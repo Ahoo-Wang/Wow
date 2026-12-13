@@ -46,7 +46,11 @@ class AmendByRevisionTest {
                     // Another writer, between this read and its write.
                     if (reads == 1) stored = checkNotNull(stored.amended(ParkedAmendment.Request(LedgerRequest.RETRY)))
                 }
-            }) { next, revision -> (stored.revision == revision).also { if (it) stored = next } }
+            }) { next, current ->
+                (stored.revision == current.revision && stored.failedAt == current.failedAt).also {
+                    if (it) stored = next
+                }
+            }
             reads.assert().isEqualTo(2)
             amended.assert().isEqualTo(stored)
             stored.revision.assert().isEqualTo(2)
@@ -55,9 +59,55 @@ class AmendByRevisionTest {
         }
 
     @Test
+    fun `a resolve and new park at revision 0 between read and write never overwrites the new parking (#8969)`(): Unit =
+        runBlocking {
+            val second = entry.copyWith(fromVersion = 2, reason = "second", failedAt = 200)
+            var stored = entry
+            var reads = 0
+            val spec = ParkedRetrySpec.of(maxRetries = 5)
+            // Named parking F1: after F1 is replaced by F2 at revision 0, replace rejects and re-read returns null.
+            val stale = amendByRevision(ParkedAmendment.ApplyRetrySpec(spec, failedAt = entry.failedAt), {
+                reads++
+                stored.also {
+                    if (reads == 1) stored = second
+                }
+            }) { next, current ->
+                (stored.revision == current.revision && stored.failedAt == current.failedAt).also {
+                    if (it) stored = next
+                }
+            }
+            stale.assert().isNull()
+            reads.assert().isEqualTo(2)
+            stored.assert().isEqualTo(second)
+
+            // Unnamed parking: retries onto F2 and applies the spec to F2 without reverting F2's version or reason.
+            stored = entry
+            reads = 0
+            val applied = amendByRevision(ParkedAmendment.ApplyRetrySpec(spec, failedAt = null), {
+                reads++
+                stored.also {
+                    if (reads == 1) stored = second
+                }
+            }) { next, current ->
+                (stored.revision == current.revision && stored.failedAt == current.failedAt).also {
+                    if (it) stored = next
+                }
+            }
+            reads.assert().isEqualTo(2)
+            applied.assert().isEqualTo(stored)
+            stored.fromVersion.assert().isEqualTo(2)
+            stored.reason.assert().isEqualTo("second")
+            stored.failedAt.assert().isEqualTo(200)
+            stored.retrySpec.assert().isEqualTo(spec)
+            stored.revision.assert().isEqualTo(1)
+        }
+
+    @Test
     fun `nothing is written for an entry not parked, nor for an amendment naming a revision the entry left`(): Unit =
         runBlocking {
-            val written: suspend (ParkedAggregate, Long) -> Boolean = { _, _ -> error("Nothing is written.") }
+            val written: suspend (ParkedAggregate, ParkedAggregate) -> Boolean = { _, _ ->
+                error("Nothing is written.")
+            }
             amendByRevision(ParkedAmendment.Request(LedgerRequest.SKIP), { null }, written).assert().isNull()
             amendByRevision(ParkedAmendment.ClaimRetry(3, 200), { entry }, written).assert().isNull()
         }

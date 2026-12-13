@@ -40,15 +40,10 @@ internal class ParkedSkipRun(
     internal suspend fun runSkip(ref: AggregateRef, item: LaneItem.Skip) {
         var resolved = false
         val outcome = try {
-            val named = item.failedAt
-            if (named != null && ledger.parked(subscription.id, ref)?.let { it.failedAt != named } == true) {
-                Result.success(false)
-            } else {
-                val removed = ledger.resolve(subscription.id, ref, partition)
-                // In this partition: an entry re-homed to another stays parked, its skip that partition's owner's.
-                resolved = removed != null || ledger.parked(subscription.id, ref) == null
-                Result.success(removed != null)
-            }
+            val removed = ledger.resolve(subscription.id, ref, partition, item.failedAt)
+            // In this partition and of the named parking (#8949): an entry re-homed or parked anew stays parked.
+            resolved = removed != null || ledger.parked(subscription.id, ref) == null
+            Result.success(removed != null)
         } catch (failure: Exception) {
             Result.failure(failure)
         } finally {

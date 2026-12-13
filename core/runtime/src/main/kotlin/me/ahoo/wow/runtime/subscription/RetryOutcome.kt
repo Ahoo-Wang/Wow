@@ -29,4 +29,10 @@ enum class RetryOutcome {
 
     /** This runtime does not run the aggregate's partition here (now): its owner retries it on a request. */
     NOT_HERE,
+
+    /**
+     * Refused: the entry was parked at another time than the retry named, resolved and parked anew since, so retrying
+     * it would act on a failure the operator never saw (#8996).
+     */
+    STALE,
 }

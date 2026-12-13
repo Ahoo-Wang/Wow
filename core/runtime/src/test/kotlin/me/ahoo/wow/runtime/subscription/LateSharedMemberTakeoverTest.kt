@@ -21,6 +21,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -28,6 +29,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -73,6 +75,9 @@ class LateSharedMemberTakeoverTest {
     /** Runs once, before the next resolve of an entry parked under onC's name. */
     private val beforeMemberResolve = AtomicReference<(suspend () -> Unit)?>(null)
 
+    /** Runs once, before the next resolve of an entry parked under the shared name. */
+    private val beforeSharedResolve = AtomicReference<(suspend () -> Unit)?>(null)
+
     /** Completed once the runtime read a page holding an entry parked under onC's name. */
     private val memberRead = CompletableDeferred<Unit>()
 
@@ -105,6 +110,9 @@ class LateSharedMemberTakeoverTest {
         ): ParkedAggregate? {
             if (subscription == onCId) {
                 beforeMemberResolve.getAndSet(null)?.invoke()
+            }
+            if (subscription == sharedId) {
+                beforeSharedResolve.getAndSet(null)?.invoke()
             }
             return ledger.resolve(subscription, ref, partition, parking)
         }
@@ -495,6 +503,58 @@ class LateSharedMemberTakeoverTest {
         eventually(BOUND) { ledger.parked(sharedId, refs[2]) == null }
         handled.assert().containsExactly(3L)
     }
+
+    @Test
+    fun `a claimed scan skip naming its parking does not erase an earlier member entry merged at equal failedAt (#8988)`():
+        Unit = runBlocking {
+        val refs = appendOrders()
+        log.append(orderStream(refs[1], 2))
+        checkpoints.save(group, SHARED, 0, 6L)
+        val sameTime = clock.millis()
+        ledger.park(parking(sharedId, refs[1], fromVersion = 2, failedAt = sameTime))
+        ledger.amend(sharedId, refs[1], ParkedAmendment.Request(LedgerRequest.SKIP, sameTime))!!
+
+        // Right before the claimed scan skip resolves the shared entry, adopt an earlier member entry at the same ms.
+        val merged = CompletableDeferred<Unit>()
+        beforeSharedResolve.set {
+            ledger.park(parking(onCId, refs[1], fromVersion = 1, failedAt = sameTime))
+            FormerMemberEntries({ group }, ledger).adopt(shared(), listOf(0))
+            merged.complete(Unit)
+        }
+
+        runtime().start(setOf(0))
+        merged.within()
+
+        // The merged earlier entry has failedAt = sameTime + 1 and no request, so the claimed skip of sameTime leaves it.
+        eventually(BOUND) { ledger.parked(sharedId, refs[1])?.nextAttemptAt != null }
+        val standing = ledger.parked(sharedId, refs[1])!!
+        standing.fromVersion.assert().isEqualTo(1)
+        standing.failedAt.assert().isEqualTo(sameTime + 1)
+        standing.request.assert().isNull()
+    }
+
+    @Test
+    fun `a concurrent retry does not erase an earlier entry merged with the same failure time (#8988)`(): Unit =
+        runBlocking {
+            val refs = appendOrders()
+            log.append(orderStream(refs[1], 2))
+            checkpoints.save(group, SHARED, 0, 6L)
+            val sameTime = clock.millis() - 2.hours.inWholeMilliseconds
+            ledger.park(parking(sharedId, refs[1], fromVersion = 2, failedAt = sameTime))
+            holdAt.set(6L)
+            runtime().start(setOf(0))
+            held.within()
+
+            // While the retry of fromVersion = 2 runs, merge an earlier entry with the exact same failedAt.
+            ledger.park(parking(sharedId, refs[1], fromVersion = 1, failedAt = sameTime)).assert().isTrue()
+            release.complete(Unit)
+
+            // The retry's resolve named sameTime; the merged entry is at sameTime + 1 and must stay parked!
+            eventually(BOUND) { 6L in handled }
+            val standing = ledger.parked(sharedId, refs[1])!!
+            standing.fromVersion.assert().isEqualTo(1)
+            standing.failedAt.assert().isEqualTo(sameTime + 1)
+        }
 
     private companion object {
         const val SHARED = "OrderSaga.stock"

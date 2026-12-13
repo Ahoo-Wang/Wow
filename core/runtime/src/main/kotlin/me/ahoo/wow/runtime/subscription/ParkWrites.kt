@@ -140,7 +140,7 @@ internal class ParkWrites(
             ledger.parked(subscription, ref)
         }?.takeIf { source.ofAnotherIncarnation(it) } ?: return
         retryForever(readRetry, { "resolve the earlier incarnation's entry of $ref for $subscription" }) {
-            ledger.resolve(subscription, ref, earlier.partition)
+            ledger.resolve(subscription, ref, earlier.partition, earlier.failedAt)
         }
         workerLogger.warn {
             "Subscription $subscription parks $ref again, in incarnation ${source.incarnation} of ${source.name}: " +

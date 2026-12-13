@@ -112,8 +112,11 @@ public abstract class me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
 	public final fun a skip racing a repark should never be left on the parking the repark made ()V
 	public final fun an entry should keep the incarnation of the topic it was parked in, and one parked without it reads none ()V
 	public final fun an operator's mark, retry spec or request should apply only to the parking it names ()V
+	public final fun applyRetrySpec racing a resolve and new park at revision 0 should never overwrite the new parking (#8969) ()V
 	protected abstract fun createLedger ()Lme/ahoo/wow/spi/ledger/FailureLedger;
 	public final fun of two owners' claims of a request read at one revision, one should apply ()V
+	public final fun parking an earlier version at the same failure time should advance failedAt and clear any request (#8988) ()V
+	public final fun resolveAnywhere naming a parking should remove only that parking (#8949) ()V
 	public final fun what a claimed request asks should settle it, and a repark of another failure time clear it ()V
 }
 

@@ -263,6 +263,70 @@ abstract class FailureLedgerParkingSpec {
         }
     }
 
+    @Test
+    fun `resolveAnywhere naming a parking should remove only that parking (#8949)`(): Unit = runBlocking {
+        ledger.park(entry(3, FAILED_AT, partition = 2))
+        ledger.resolveAnywhere(subscription, ref, parking = FAILED_AT + 1).assert().isNull()
+        parked().failedAt.assert().isEqualTo(FAILED_AT)
+        ledger.resolveAnywhere(subscription, ref, parking = FAILED_AT)!!.failedAt.assert().isEqualTo(FAILED_AT)
+        ledger.parked(subscription, ref).assert().isNull()
+        // Null names no parking: resolves whichever stands, or null when not parked.
+        ledger.resolveAnywhere(subscription, ref, parking = FAILED_AT).assert().isNull()
+        ledger.park(entry(4, FAILED_AT + 5, partition = 3))
+        ledger.resolveAnywhere(subscription, ref, parking = null)!!.failedAt.assert().isEqualTo(FAILED_AT + 5)
+        ledger.parked(subscription, ref).assert().isNull()
+    }
+
+    @Test
+    fun `parking an earlier version at the same failure time should advance failedAt and clear any request (#8988)`():
+        Unit = runBlocking {
+        ledger.park(entry(5, FAILED_AT, reason = "later"))
+        ledger.amend(subscription, ref, ParkedAmendment.Request(LedgerRequest.SKIP, FAILED_AT))!!
+
+        // Merging an earlier version with an equal failedAt produces a distinct parking and clears the request.
+        ledger.park(entry(2, FAILED_AT, reason = "earlier")).assert().isTrue()
+        val merged = parked()
+        merged.fromVersion.assert().isEqualTo(2)
+        merged.reason.assert().isEqualTo("earlier")
+        merged.failedAt.assert().isEqualTo(FAILED_AT + 1)
+        merged.request.assert().isNull()
+
+        // Fences naming the replaced failure time cannot erase or overwrite the merged earlier entry.
+        ledger.resolve(subscription, ref, 0, parking = FAILED_AT).assert().isNull()
+        ledger.resolveAnywhere(subscription, ref, parking = FAILED_AT).assert().isNull()
+        ledger.repark(entry(6, FAILED_AT + 10), parking = FAILED_AT).assert().isFalse()
+        ledger.amend(subscription, ref, ParkedAmendment.Request(LedgerRequest.SKIP, FAILED_AT)).assert().isNull()
+        parked().assert().isEqualTo(merged)
+    }
+
+    @Test
+    fun `applyRetrySpec racing a resolve and new park at revision 0 should never overwrite the new parking (#8969)`():
+        Unit = runBlocking {
+        repeat(RACES) { race ->
+            val first = FAILED_AT + race * 100
+            val second = first + 1
+            ledger.park(entry(1, first, reason = "first"))
+            coroutineScope {
+                val replace = async(Dispatchers.Default) {
+                    ledger.resolveAnywhere(subscription, ref, parking = first)
+                    ledger.park(entry(2, second, reason = "second"))
+                }
+                val amend = async(Dispatchers.Default) {
+                    ledger.amend(subscription, ref, ParkedAmendment.ApplyRetrySpec(SPEC, failedAt = first))
+                }
+                replace.await()
+                amend.await()
+            }
+            // Regardless of interleaving, F2 must keep its version, reason, failedAt, and must not receive F1's spec.
+            val final = parked()
+            final.fromVersion.assert().isEqualTo(2)
+            final.reason.assert().isEqualTo("second")
+            final.failedAt.assert().isEqualTo(second)
+            final.retrySpec.assert().isNull()
+            ledger.resolveAnywhere(subscription, ref)
+        }
+    }
+
     private companion object {
         const val INCARNATION = "5b6f1e0c-7a2e-4c1a-9d8e-2f4b6c8a0e1d"
         const val CONTEXT = "ledger-parking"

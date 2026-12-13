@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -110,8 +111,27 @@ class MaintenanceSkips(
      * rewrite resolves the entry), or failed again in a way that skips the aggregate: its entry stays as it was
      * parked. Any other failure is thrown.
      */
+    suspend fun retry(ref: AggregateRef, work: suspend () -> Boolean): Boolean =
+        retry(ref, failedAt = null, work) == RetryOutcome.RESOLVED
+
+    /**
+     * Like [retry], fenced to the parking at [failedAt] when given (#8996): returns [RetryOutcome.STALE] when the
+     * ledger holds another parking, [RetryOutcome.NOT_PARKED] when none stands, [RetryOutcome.PARKED] when [work] did
+     * not complete or another parking arrived while it ran, and [RetryOutcome.RESOLVED] once resolved.
+     */
     @Suppress("TooGenericExceptionCaught") // Only a failure of the aggregate's own data leaves the entry as it is.
-    suspend fun retry(ref: AggregateRef, work: suspend () -> Boolean): Boolean {
+    internal suspend fun retry(
+        ref: AggregateRef,
+        failedAt: Long?,
+        work: suspend () -> Boolean,
+    ): RetryOutcome {
+        val ledger = ledgers(ref.type)?.ledger
+        if (failedAt != null && ledger != null) {
+            val held = ledger.parked(subscription, ref) ?: return RetryOutcome.NOT_PARKED
+            if (held.failedAt != failedAt) {
+                return RetryOutcome.STALE
+            }
+        }
         val done = try {
             work()
         } catch (cancelled: CancellationException) {
@@ -123,10 +143,18 @@ class MaintenanceSkips(
             logger.warn(failure) { "The retry of $ref under ${subscription.name} failed again; it stays parked." }
             false
         }
-        if (done) {
-            ledgers(ref.type)?.ledger?.let { resolved(it, ref) }
+        if (!done) {
+            return RetryOutcome.PARKED
         }
-        return done
+        if (ledger != null) {
+            val removed = ledger.resolveAnywhere(subscription, ref, failedAt)
+            if (removed != null || failedAt == null) {
+                parked[ledger]?.remove(ref)
+            } else {
+                return if (ledger.parked(subscription, ref) != null) RetryOutcome.PARKED else RetryOutcome.NOT_PARKED
+            }
+        }
+        return RetryOutcome.RESOLVED
     }
 
     /**
@@ -140,18 +168,18 @@ class MaintenanceSkips(
     }
 
     /**
-     * An operator's skip of [ref]: its entry is resolved, and what the work could not do stays undone. One that names
-     * the parking at [failedAt] resolves nothing unless the entry is that parking (#7422), resolved since or resolved
-     * and parked again by the work: false then. The entry is read just before the resolve, with no lock across the
-     * nodes.
+     * An operator's skip of [ref]: its entry is resolved in one conditional ledger write (#8949), and what the work
+     * could not do stays undone. One that names the parking at [failedAt] resolves nothing unless the entry is that
+     * parking (#7422), resolved since or resolved and parked again by the work: false then.
      */
     suspend fun skip(ref: AggregateRef, failedAt: Long? = null): Boolean {
         val ledger = ledgers(ref.type)?.ledger ?: return true
-        if (failedAt != null && ledger.parked(subscription, ref)?.failedAt != failedAt) {
-            return false
+        val removed = ledger.resolveAnywhere(subscription, ref, failedAt)
+        if (removed != null || failedAt == null) {
+            parked[ledger]?.remove(ref)
+            return true
         }
-        resolved(ledger, ref)
-        return true
+        return false
     }
 
     /** Resolves [ref]'s entry in [ledger], and forgets it from the listing, so [parked] answers as the ledger does. */

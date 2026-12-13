@@ -67,6 +67,10 @@ class MaintenanceSkipStaleTest {
     private val readHeld = CompletableDeferred<Unit>()
     private val proceed = CompletableDeferred<Unit>()
 
+    /** Once set, the next resolveAnywhere of [ref]'s walk entry runs [beforeResolve] before deleting. */
+    @Volatile
+    private var beforeResolve: (suspend () -> Unit)? = null
+
     private val gated = object : FailureLedger by ledger {
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             val found = ledger.parked(subscription, ref)
@@ -77,6 +81,20 @@ class MaintenanceSkipStaleTest {
                 proceed.await()
             }
             return found
+        }
+
+        override suspend fun resolveAnywhere(
+            subscription: SubscriptionId,
+            ref: AggregateRef,
+            parking: Long?,
+        ): ParkedAggregate? {
+            if (subscription == walk && ref == this@MaintenanceSkipStaleTest.ref) {
+                beforeResolve?.let { hook ->
+                    beforeResolve = null
+                    hook()
+                }
+            }
+            return ledger.resolveAnywhere(subscription, ref, parking)
         }
     }
 
@@ -156,6 +174,68 @@ class MaintenanceSkipStaleTest {
             skipping.await().assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
             ledger.isParked(walk, ref).assert().isFalse()
         }
+
+    @Test
+    fun `a skip whose conditional resolve races a repark leaves the new parking standing (#8949)`(): Unit =
+        runBlocking {
+            node.start()
+            val f1 = parked(at = 1L)
+            beforeResolve = {
+                ledger.resolveAnywhere(walk, ref)
+                parked(at = 2L)
+            }
+
+            node.parked.skip(walk, ref, f1.failedAt).assert().isEqualTo(ParkedOps.Outcome.STALE)
+            ledger.parked(walk, ref)!!.failedAt.assert().isEqualTo(2L)
+        }
+
+    @Test
+    fun `a fenced maintenance retry is stale when replaced before running and keeps a new parking arriving during it (#8996)`():
+        Unit = runBlocking {
+        node.start()
+        val f1 = parked(at = 1L)
+
+        // Replaced between locate and MaintenanceSkips.retry: STALE.
+        armed.set(true)
+        val retrying = async(OperatorSkip()) { node.parked.retry(walk, ref, f1.failedAt) }
+        withTimeout(10.seconds) { readHeld.await() }
+        ledger.resolveAnywhere(walk, ref)
+        parked(at = 2L)
+        proceed.complete(Unit)
+        retrying.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
+        ledger.parked(walk, ref)!!.failedAt.assert().isEqualTo(2L)
+
+        // Replaced while work runs, right before resolveAnywhere: PARKED, leaving F3 standing.
+        beforeResolve = {
+            ledger.resolveAnywhere(walk, ref)
+            parked(at = 3L)
+        }
+        node.parked.retry(walk, ref, 2L).assert().isEqualTo(ParkedOps.Outcome.PARKED)
+        ledger.parked(walk, ref)!!.failedAt.assert().isEqualTo(3L)
+
+        // Resolved right before resolveAnywhere, nothing parked after: NOT_PARKED.
+        beforeResolve = {
+            ledger.resolveAnywhere(walk, ref)
+        }
+        node.parked.retry(walk, ref, 3L).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+        ledger.isParked(walk, ref).assert().isFalse()
+    }
+
+    @Test
+    fun `a fenced maintenance retry whose parking resolves between locate and retry answers NOT_PARKED (#8996)`():
+        Unit = runBlocking {
+        node.start()
+        val f1 = parked(at = 1L)
+
+        armed.set(true)
+        val retrying = async(OperatorSkip()) { node.parked.retry(walk, ref, f1.failedAt) }
+        withTimeout(10.seconds) { readHeld.await() }
+        ledger.resolveAnywhere(walk, ref)
+        proceed.complete(Unit)
+
+        retrying.await().assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+        ledger.isParked(walk, ref).assert().isFalse()
+    }
 
     private companion object {
         const val PARTITIONS = 4

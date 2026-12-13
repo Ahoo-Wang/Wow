@@ -44,11 +44,7 @@ internal class ParkedRetryRun(
     internal suspend fun runRetry(ref: AggregateRef, item: LaneItem.Retry, lane: AttemptSlot) {
         var parked = item.parked
         try {
-            // A lower entry may have failed and been parked while this retry waited in the lane, or the aggregate been
-            // parked anew in its place (#8834): this run answers that parking, which it reads now.
-            ledger.parked(subscription.id, ref)?.takeIf { parkedSince(it, parked) }?.let {
-                parked = it
-            }
+            parked = currentEntry(ref, item) ?: return
             // At every version, the entries stream on from where they are expected, unless an operator accepts a gap.
             val walk = RetryWalk(parked, source, gaps != null, item.acceptGaps, subscription.name)
             // After an unrecorded entry (nothing written to the log), move the parked position past it before running
@@ -77,7 +73,7 @@ internal class ParkedRetryRun(
                     return
                 }
                 restoreParked(ref, item, writes.unrecoverable(parked, gone))
-                item.result.complete(false)
+                item.result.complete(RetryOutcome.PARKED)
                 return
             }
             val last = walk.last
@@ -91,14 +87,14 @@ internal class ParkedRetryRun(
             val standing = writes.resolve(parked)
             if (standing != null) {
                 restoreParked(ref, item, standing.inPartitionOf(parked))
-                item.result.complete(false)
+                item.result.complete(RetryOutcome.PARKED)
                 return
             }
             synchronized(lock) {
                 parking.resolved(ref)
                 parking.retried(ref, last)
             }
-            item.result.complete(true)
+            item.result.complete(RetryOutcome.RESOLVED)
         } catch (cancelled: CancellationException) {
             restoreParked(ref, item, parked)
             item.result.cancel(cancelled)
@@ -107,6 +103,32 @@ internal class ParkedRetryRun(
             restoreParked(ref, item, parked)
             item.result.completeExceptionally(failure)
         }
+    }
+
+    /**
+     * Confirms the entry [item] is about to run against before invoking the handler. When [item] names a parking
+     * ([LaneItem.Retry.failedAt]), a disappeared or replaced entry finishes the item with [RetryOutcome.NOT_PARKED] or
+     * [RetryOutcome.STALE] (#8996). An unnamed run picks up any newer parking landed while it waited in the lane
+     * (#8834).
+     */
+    private suspend fun currentEntry(ref: AggregateRef, item: LaneItem.Retry): ParkedAggregate? {
+        val named = item.failedAt
+        val current = ledger.parked(subscription.id, ref)
+        if (named != null) {
+            if (current == null) {
+                synchronized(lock) { parking.resolved(ref) }
+                item.result.complete(RetryOutcome.NOT_PARKED)
+                return null
+            }
+            if (current.failedAt != named) {
+                restoreParked(ref, item, current.inPartitionOf(item.parked))
+                item.result.complete(RetryOutcome.STALE)
+                return null
+            }
+        } else if (current != null && parkedSince(current, item.parked)) {
+            return current
+        }
+        return item.parked
     }
 
     /**
@@ -131,7 +153,7 @@ internal class ParkedRetryRun(
         }
         val (reparked, notify) = parkedAgain(item, stopped, parked, from)
         restoreParked(ref, item, reparked)
-        item.result.complete(false)
+        item.result.complete(RetryOutcome.PARKED)
         if (notify) {
             tellParked(reparked)
         }
@@ -164,7 +186,7 @@ internal class ParkedRetryRun(
             "Subscription ${subscription.name} has no ledger entry of $ref any more: resolved elsewhere. It is not " +
                 "replayed, since it cannot be read again (${gone.message}): the entries it held back are not handled."
         }
-        item.result.complete(false)
+        item.result.complete(RetryOutcome.PARKED)
     }
 
     /**

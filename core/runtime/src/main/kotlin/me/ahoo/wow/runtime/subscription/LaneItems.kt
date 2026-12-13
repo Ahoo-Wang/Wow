@@ -36,18 +36,20 @@ internal sealed interface LaneItem {
 
     /** An operator's action on the aggregate, answered with [result]. */
     sealed interface Action : LaneItem {
-        val result: CompletableDeferred<Boolean>
+        val result: CompletableDeferred<*>
     }
 
     /**
      * A retry of [parked]; [acceptGaps] for an operator's, which goes on past a version the source did not deliver; a
-     * [replay] of a parking whose ledger entry is gone, which ends otherwise ([ParkedRetryRun]).
+     * [replay] of a parking whose ledger entry is gone, which ends otherwise ([ParkedRetryRun]); [failedAt] when an
+     * operator named the parking to retry (#8996).
      */
     class Retry(
         val parked: ParkedAggregate,
-        override val result: CompletableDeferred<Boolean>,
+        override val result: CompletableDeferred<RetryOutcome>,
         val acceptGaps: Boolean,
         val replay: Boolean = false,
+        val failedAt: Long? = null,
     ) : Action
 
     /** A skip of the parking at [failedAt] ([ParkedSkipRun]), or of whichever is there when null. */
