@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.ledger.LedgerRequest
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 
@@ -29,9 +30,9 @@ class AmendByRevisionTest {
         SubscriptionId("shop", "Projector.on"),
         AggregateType("shop", "cart").ref("tenant", "x"),
         0,
-        1,
-        "failed",
-        100,
+        8,
+        "first failure",
+        1_100L,
     )
 
     @Test
@@ -46,7 +47,9 @@ class AmendByRevisionTest {
                     // Another writer, between this read and its write.
                     if (reads == 1) stored = checkNotNull(stored.amended(ParkedAmendment.Request(LedgerRequest.RETRY)))
                 }
-            }) { next, revision -> (stored.revision == revision).also { if (it) stored = next } }
+            }) { next, revision, parking ->
+                (stored.revision == revision && stored.failedAt == parking).also { if (it) stored = next }
+            }
             reads.assert().isEqualTo(2)
             amended.assert().isEqualTo(stored)
             stored.revision.assert().isEqualTo(2)
@@ -55,9 +58,75 @@ class AmendByRevisionTest {
         }
 
     @Test
+    fun `a named amendment whose parking is resolved and parked anew at revision 0 does not overwrite the new parking`():
+        Unit = runBlocking {
+        var stored = entry
+        val replacement = ParkedAggregate.of(entry.subscription, entry.ref, 0, 5, "second failure", 1_200L)
+        var reads = 0
+        val spec = ParkedRetrySpec.of(maxRetries = 2)
+        val amended = amendByRevision(ParkedAmendment.ApplyRetrySpec(spec, failedAt = entry.failedAt), {
+            reads++
+            stored.also {
+                // Between read and replace: F1 is resolved and F2 is parked anew at revision 0 (#8969).
+                if (reads == 1) stored = replacement
+            }
+        }) { next, revision, parking ->
+            (stored.revision == revision && stored.failedAt == parking).also { if (it) stored = next }
+        }
+        reads.assert().isEqualTo(2)
+        amended.assert().isNull()
+        stored.assert().isEqualTo(replacement)
+    }
+
+    @Test
+    fun `an unnamed amendment whose parking is resolved and parked anew at revision 0 applies to the new parking`():
+        Unit = runBlocking {
+        var stored = entry
+        val replacement = ParkedAggregate.of(entry.subscription, entry.ref, 0, 5, "second failure", 1_200L)
+        var reads = 0
+        val spec = ParkedRetrySpec.of(maxRetries = 2)
+        val amended = amendByRevision(ParkedAmendment.ApplyRetrySpec(spec, failedAt = null), {
+            reads++
+            stored.also {
+                if (reads == 1) stored = replacement
+            }
+        }) { next, revision, parking ->
+            (stored.revision == revision && stored.failedAt == parking).also { if (it) stored = next }
+        }
+        reads.assert().isEqualTo(2)
+        amended.assert().isEqualTo(stored)
+        stored.fromVersion.assert().isEqualTo(5)
+        stored.failedAt.assert().isEqualTo(1_200L)
+        stored.reason.assert().isEqualTo("second failure")
+        stored.retrySpec.assert().isEqualTo(spec)
+        stored.revision.assert().isEqualTo(1L)
+    }
+
+    @Test
+    fun `a restate changing failedAt conditions on the read failure time and succeeds while unchanged`(): Unit =
+        runBlocking {
+            var stored = entry
+            val restate = ParkedAmendment.Restate(
+                revision = 0,
+                reason = "restated",
+                failedAt = 1_500L,
+                retries = 2,
+                lastRetryAt = 1_400L,
+                retrySpec = null,
+                recoverable = Recoverable.UNRECOVERABLE,
+            )
+            val amended = amendByRevision(restate, { stored }) { next, revision, parking ->
+                (stored.revision == revision && stored.failedAt == parking).also { if (it) stored = next }
+            }
+            amended.assert().isEqualTo(stored)
+            stored.failedAt.assert().isEqualTo(1_500L)
+            stored.revision.assert().isEqualTo(1L)
+        }
+
+    @Test
     fun `nothing is written for an entry not parked, nor for an amendment naming a revision the entry left`(): Unit =
         runBlocking {
-            val written: suspend (ParkedAggregate, Long) -> Boolean = { _, _ -> error("Nothing is written.") }
+            val written: suspend (ParkedAggregate, Long, Long) -> Boolean = { _, _, _ -> error("Nothing is written.") }
             amendByRevision(ParkedAmendment.Request(LedgerRequest.SKIP), { null }, written).assert().isNull()
             amendByRevision(ParkedAmendment.ClaimRetry(3, 200), { entry }, written).assert().isNull()
         }

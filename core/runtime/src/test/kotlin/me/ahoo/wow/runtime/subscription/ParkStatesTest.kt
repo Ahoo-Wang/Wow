@@ -62,7 +62,7 @@ class ParkStatesTest {
         parking.holds(x, 5)
         parking.heldBack().map { it.ref }.assert().containsExactly(x)
         // A retry running keeps its turn, which comes once it fails and the aggregate is parked again.
-        val retry = CompletableDeferred<Boolean>()
+        val retry = CompletableDeferred<RetryOutcome>()
         parking.retrying(x, retry)
         repeat(ParkStates.RECHECK.toInt()) { parking.heldBack().assert().isEmpty() }
         parking.parkedAgain(x, retry, 3, entry(x, 3))
@@ -79,7 +79,7 @@ class ParkStatesTest {
         runBlocking {
             val parking = parking(x to 3L)
             parking.running(x).assert().isNull()
-            val result = CompletableDeferred<Boolean>()
+            val result = CompletableDeferred<RetryOutcome>()
             parking.retrying(x, result)
             parking.running(x).assert().isSameAs(result)
             // New entries queue behind the retry instead of being skipped; a park meanwhile is the retry's to settle.
@@ -126,7 +126,7 @@ class ParkStatesTest {
         parking.skipping(x).assert().isTrue()
         // The parked entries stay skipped while it runs; a retry meanwhile answers false, a second skip is refused.
         parking.holds(x, 3).assert().isTrue()
-        parking.running(x)!!.await().assert().isFalse()
+        parking.running(x)!!.await().assert().isEqualTo(RetryOutcome.PARKED)
         parking.skipping(x).assert().isFalse()
         // A parking while it runs is kept for its end (#7412): from the earlier ordinal, 1, the entries stay skipped.
         parking.park(x, 1, entry(x, 1))
@@ -173,7 +173,7 @@ class ParkStatesTest {
     @Test
     fun `retrying and replaying keep holding already-popped lane items from the parked ordinal while admission queues behind them`() {
         val parking = parking(x to 3L)
-        val result = CompletableDeferred<Boolean>()
+        val result = CompletableDeferred<RetryOutcome>()
         parking.retrying(x, result, fromOrdinal = 3L)
         // Admission sees holds == false so newly admitted entries queue behind the retry.
         parking.holds(x, 3).assert().isFalse()

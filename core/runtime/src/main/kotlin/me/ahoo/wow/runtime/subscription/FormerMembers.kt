@@ -46,8 +46,9 @@ internal class FormerMemberEntries(
      *
      * Where a worker of [subscription] already runs an entry's partition ([workerOf]), an entry of an aggregate it
      * retries now is left to a later scan, without waiting, so that a retry whose handler does not return holds no
-     * scan. A retry that starts after that check does not erase what the park merged: its resolve names the parking it
-     * ran from, which the merge replaced. A skip that names no parking still can (#8988). The worker is told of every
+     * scan. A retry or skip that starts after that check does not erase what the park merged: its resolve names the
+     * parking it ran from, and the ledger gives a merged earlier parking a failure time distinct from the one it
+     * replaced while clearing any standing request (#8988). The worker is told of every
      * entry taken, so it holds the aggregate's later commits at once, as a rejection receipt's park does (#7456).
      */
     suspend fun adopt(

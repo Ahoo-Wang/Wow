@@ -140,7 +140,7 @@ internal class ParkWrites(
             ledger.parked(subscription, ref)
         }?.takeIf { source.ofAnotherIncarnation(it) } ?: return
         retryForever(readRetry, { "resolve the earlier incarnation's entry of $ref for $subscription" }) {
-            ledger.resolve(subscription, ref, earlier.partition)
+            ledger.resolve(subscription, ref, earlier.partition, earlier.failedAt)
         }
         workerLogger.warn {
             "Subscription $subscription parks $ref again, in incarnation ${source.incarnation} of ${source.name}: " +
@@ -180,7 +180,7 @@ internal class ParkWrites(
             partition,
             fromVersion,
             classification.reasonOf(failure),
-            clock.millis(),
+            distinctFailedAt(clock.millis(), parking),
             fromPosition,
             fromIncarnation = source.incarnation,
         ).let { standing(it, from, parking) }
@@ -208,7 +208,11 @@ internal class ParkWrites(
         logger.error {
             "Subscription $subscription cannot retry ${parked.ref}: ${gone.message} It can only be skipped."
         }
-        val skipOnly = parked.copyWith(reason = gone.message.orEmpty(), failedAt = clock.millis(), skipOnly = true)
+        val skipOnly = parked.copyWith(
+            reason = gone.message.orEmpty(),
+            failedAt = distinctFailedAt(clock.millis(), parked.failedAt),
+            skipOnly = true,
+        )
         return standing(skipOnly, parked.partition, parked.failedAt)
     }
 
@@ -246,6 +250,13 @@ internal class ParkWrites(
     private companion object {
         /** Named as before the rename, so that the lines a retry writes keep their log category. */
         private val logger = KotlinLogging.logger("me.ahoo.wow.runtime.subscription.RetryWrites")
+
+        /** A failure time distinct from [previous], so a retry that parks anew always clears requests and fences old writes. */
+        private fun distinctFailedAt(now: Long, previous: Long): Long = when {
+            now > previous -> now
+            previous == Long.MAX_VALUE -> previous - 1
+            else -> previous + 1
+        }
     }
 }
 

@@ -27,7 +27,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
 import org.junit.jupiter.api.Test
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.seconds
@@ -46,16 +46,16 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
         companion object Key : CoroutineContext.Key<OperatorSkip>
     }
 
-    /** Once set, the skip's next read of the target's entry is held at [readHeld] until [proceed]: `locate`'s. */
-    private val armed = AtomicBoolean(false)
+    /** How many reads of the target's entry pass before holding at [readHeld] until [proceed]; -1 for none. */
+    private val holdAt = AtomicInteger(-1)
     private val readHeld = CompletableDeferred<Unit>()
     private val proceed = CompletableDeferred<Unit>()
 
     private val gated = object : FailureLedger by ledger {
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             val found = ledger.parked(subscription, ref)
-            val skips = currentCoroutineContext()[OperatorSkip] != null
-            if (ref == order("o-1") && skips && armed.compareAndSet(true, false)) {
+            val ours = ref == order("o-1") && currentCoroutineContext()[OperatorSkip] != null
+            if (ours && holdAt.get() >= 0 && holdAt.getAndDecrement() == 0) {
                 readHeld.complete(Unit)
                 proceed.await()
             }
@@ -76,7 +76,7 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
             val f1 = parkedAt()!!
 
             // The operator's skip of F1, held once `locate` has read the entry.
-            armed.set(true)
+            holdAt.set(0)
             val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
             val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), f1) }
             withTimeout(10.seconds) { readHeld.await() }
@@ -106,7 +106,7 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
         awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
         val f1 = parkedAt()!!
 
-        armed.set(true)
+        holdAt.set(0)
         val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
         val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), f1) }
         withTimeout(10.seconds) { readHeld.await() }
@@ -120,5 +120,62 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
         skipping.await().assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
         status("pay").outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
         parkedAt().assert().isNull()
+    }
+
+    @Test
+    fun `a skip held after TimerRunner's own ledger read while a retry parks anew cancels nothing and is stale`():
+        Unit = runTimerTest {
+        answers["pay"] = IllegalStateException("down")
+        store.put(timer("pay"))
+        val runner = TimerRunner(SHOP, store, gated, firer, loop(maxAttempts = 1)).also { runners += it }
+        runner.startPartition(0)
+        awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
+        val f1 = parkedAt()!!
+
+        // Read 0 is ParkedOps.locate; read 1 is TimerRunner.skip's own ledger check (#8949).
+        holdAt.set(1)
+        val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
+        val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), f1) }
+        withTimeout(10.seconds) { readHeld.await() }
+
+        // While skip is paused after its ledger check, a retry resolves F1 and parks pay anew at F2.
+        clock.advance(1.seconds)
+        runner.retry(order("o-1")).assert().isEqualTo(1)
+        awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
+        val f2 = parkedAt()!!
+        (f2 != f1).assert().isTrue()
+
+        proceed.complete(Unit)
+        skipping.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
+        status("pay").status.assert().isEqualTo(TimerStatus.PARKED)
+        parkedAt().assert().isEqualTo(f2)
+    }
+
+    @Test
+    fun `a retry naming F1 held after locate while a retry parks anew is stale and leaves the new parking intact`():
+        Unit = runTimerTest {
+        answers["pay"] = IllegalStateException("down")
+        store.put(timer("pay"))
+        val runner = TimerRunner(SHOP, store, gated, firer, loop(maxAttempts = 1)).also { runners += it }
+        runner.startPartition(0)
+        awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
+        val f1 = parkedAt()!!
+
+        // Read 1 is TimerRunner.retry's own ledger check (#8996).
+        holdAt.set(1)
+        val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
+        val retrying = async(OperatorSkip()) { ops.retry(id, order("o-1"), f1) }
+        withTimeout(10.seconds) { readHeld.await() }
+
+        clock.advance(1.seconds)
+        runner.retry(order("o-1")).assert().isEqualTo(1)
+        awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
+        val f2 = parkedAt()!!
+        (f2 != f1).assert().isTrue()
+
+        proceed.complete(Unit)
+        retrying.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
+        status("pay").status.assert().isEqualTo(TimerStatus.PARKED)
+        parkedAt().assert().isEqualTo(f2)
     }
 }

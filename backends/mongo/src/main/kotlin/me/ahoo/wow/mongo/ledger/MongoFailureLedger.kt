@@ -118,11 +118,26 @@ class MongoFailureLedger(
         val inserting = Document("\$eq", listOf(Document("\$type", "\$$RECOVERABLE"), "missing"))
         fun either(onInsert: Any?, onReplace: Any?) = Document("\$cond", listOf(inserting, onInsert, onReplace))
         fun kept(field: String, onInsert: Any?) = either(literal(onInsert), "\$$field")
+        val mergedFailedAt = Document(
+            "\$cond",
+            listOf(
+                Document("\$eq", listOf("\$$FAILED_AT", entry.failedAt)),
+                Document(
+                    "\$cond",
+                    listOf(
+                        Document("\$eq", listOf("\$$FAILED_AT", Long.MAX_VALUE)),
+                        Document("\$subtract", listOf("\$$FAILED_AT", 1L)),
+                        Document("\$add", listOf("\$$FAILED_AT", 1L)),
+                    ),
+                ),
+                literal(entry.failedAt),
+            ),
+        )
         val placed = Document()
             .append(PARTITION, literal(entry.partition))
             .append(FROM_VERSION, literal(entry.fromVersion))
             .append(REASON, literal(entry.reason))
-            .append(FAILED_AT, literal(entry.failedAt))
+            .append(FAILED_AT, either(literal(entry.failedAt), mergedFailedAt))
             .append(FROM_POSITION, literal(entry.fromPosition))
             .append(SKIP_ONLY, literal(entry.skipOnly))
             .append(FROM_INCARNATION, incarnationOf(entry))
@@ -130,12 +145,12 @@ class MongoFailureLedger(
             .append(LAST_RETRY_AT, kept(LAST_RETRY_AT, entry.lastRetryAt))
             .append(RETRY_SPEC, kept(RETRY_SPEC, specOf(entry.retrySpec)))
             .append(RECOVERABLE, kept(RECOVERABLE, WireNames.of(entry.recoverable)))
-            // A request belongs to the parking it was made for: kept while the failure time is.
+            // An earlier park replaces the standing parking, so any request left for the replaced parking is cleared.
             .append(
                 REQUEST,
                 either(
                     literal(entry.request?.let(WireNames::of) ?: entry.unknownRequest),
-                    sameParking(entry.failedAt, "\$$REQUEST"),
+                    null,
                 ),
             )
             .append(NEXT_ATTEMPT_AT, either(literal(entry.nextAttemptAt), null))
@@ -230,8 +245,13 @@ class MongoFailureLedger(
         }
     }
 
-    override suspend fun resolveAnywhere(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-        dispatcher.mongo { ledger.findOneAndDelete(keyFilter(subscription, ref))?.let { entryOf(it) } }
+    override suspend fun resolveAnywhere(
+        subscription: SubscriptionId,
+        ref: AggregateRef,
+        parking: Long?,
+    ): ParkedAggregate? = dispatcher.mongo {
+        ledger.findOneAndDelete(ofParking(keyFilter(subscription, ref), parking))?.let { entryOf(it) }
+    }
 
     override suspend fun resolve(
         subscription: SubscriptionId,
@@ -276,7 +296,18 @@ class MongoFailureLedger(
                 Updates.set(RECOVERABLE, WireNames.of(amendment.recoverable)),
                 UNSCHEDULED,
             )
-            // An operator's retry spec, sent for one entry at a time, and any amendment a later version adds.
+            is ParkedAmendment.ApplyRetrySpec -> return dispatcher.mongo {
+                val updated = Document()
+                    .append(RETRY_SPEC, keptRetrySpec(specOf(amendment.spec)))
+                    .append(NEXT_ATTEMPT_AT, null)
+                    .append(REVISION, Document("\$add", listOf(STORED_REVISION, 1L)))
+                ledger.findOneAndUpdate(
+                    ofParking(key, amendment.failedAt),
+                    listOf(Document("\$set", updated)),
+                    FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
+                )?.let { entryOf(it) }
+            }
+            // Any amendment a later version adds.
             else -> return amendByRevision(amendment, { parked(subscription, ref) }, ::replace)
         }
         return dispatcher.mongo {
@@ -289,11 +320,12 @@ class MongoFailureLedger(
     }
 
     /**
-     * Stores [amended] whole while the stored entry is at [revision]: the generic path's write. One pipeline update, so
-     * that a `recoverable` or a `request` a later version stored, which this one read as `unknown` or as an unknown
-     * request, and any extra fields inside `retry_spec`, are kept ([keptRecoverable], [keptRequest], [keptRetrySpec]).
+     * Stores [amended] whole while the stored entry is at [revision] and failed at [parking]: the generic path's
+     * write (#8969). One pipeline update, so that a `recoverable` or a `request` a later version stored, which this one
+     * read as `unknown` or as an unknown request, and any extra fields inside `retry_spec`, are kept
+     * ([keptRecoverable], [keptRequest], [keptRetrySpec]).
      */
-    private suspend fun replace(amended: ParkedAggregate, revision: Long): Boolean = dispatcher.mongo {
+    internal suspend fun replace(amended: ParkedAggregate, revision: Long, parking: Long): Boolean = dispatcher.mongo {
         val replaced = Document()
             .append(PARTITION, literal(amended.partition))
             .append(FROM_VERSION, literal(amended.fromVersion))
@@ -309,7 +341,7 @@ class MongoFailureLedger(
             .append(REQUEST, keptRequest(amended.request?.let(WireNames::of) ?: amended.unknownRequest))
             .append(NEXT_ATTEMPT_AT, literal(amended.nextAttemptAt))
             .append(REVISION, literal(amended.revision))
-        val filter = at(keyFilter(amended.subscription, amended.ref), revision)
+        val filter = ofParking(at(keyFilter(amended.subscription, amended.ref), revision), parking)
         ledger.updateOne(filter, listOf(Document("\$set", replaced))).matchedCount > 0
     }
 

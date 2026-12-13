@@ -452,16 +452,17 @@ class SubscriptionRuntime internal constructor(
     /**
      * Handles [subscription]'s parked aggregate [ref] again from its parked version, then resolves its ledger
      * entry; the aggregate's new entries are handled after it, in version order (see [SubscriptionWorker.retry]).
+     * When [failedAt] is given, only the parking at that failure time is retried ([RetryOutcome.STALE] otherwise).
      *
      * @return what it came to; [RetryOutcome.NOT_HERE] when the runtime does not run the aggregate's partition here
      * (now), whose owner retries it on a request.
      */
-    suspend fun retry(subscription: String, ref: AggregateRef): RetryOutcome {
+    suspend fun retry(subscription: String, ref: AggregateRef, failedAt: Long? = null): RetryOutcome {
         // An operator's retry: on a state topic, it accepts a version the topic did not deliver and goes on past it.
         return when (val place = placeOf(subscription, ref)) {
             null -> RetryOutcome.NOT_HERE
             Place.NotParked -> RetryOutcome.NOT_PARKED
-            is Place.Run -> place.worker.retry(ref, acceptGaps = true)
+            is Place.Run -> place.worker.retry(ref, acceptGaps = true, failedAt = failedAt)
         }
     }
 

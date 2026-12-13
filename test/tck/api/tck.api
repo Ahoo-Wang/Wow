@@ -105,6 +105,7 @@ protected final class me/ahoo/wow/tck/ledger/FailureLedgerContextsSpec$Companion
 public abstract class me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
 	public fun <init> ()V
 	public final fun a claimed request should stay on its entry, which a due read passes over until the claim lapses ()V
+	public final fun a park merging an earlier version at the same failure time should take a distinct time and clear requests ()V
 	public final fun a request should be cleared by a park or repark of another failure time, and kept by a re-home ()V
 	public final fun a retry's resolve or repark naming its parking should act only while the entry is that parking ()V
 	public final fun a retry's resolve racing a park anew of its parking should never remove the new one ()V
@@ -112,8 +113,10 @@ public abstract class me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
 	public final fun a skip racing a repark should never be left on the parking the repark made ()V
 	public final fun an entry should keep the incarnation of the topic it was parked in, and one parked without it reads none ()V
 	public final fun an operator's mark, retry spec or request should apply only to the parking it names ()V
+	public final fun applying a retry spec racing resolve and park anew at revision 0 should never overwrite the new parking ()V
 	protected abstract fun createLedger ()Lme/ahoo/wow/spi/ledger/FailureLedger;
 	public final fun of two owners' claims of a request read at one revision, one should apply ()V
+	public final fun resolveAnywhere naming a parking should remove that parking alone ()V
 	public final fun what a claimed request asks should settle it, and a repark of another failure time clear it ()V
 }
 

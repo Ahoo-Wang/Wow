@@ -141,17 +141,17 @@ class MaintenanceSkips(
 
     /**
      * An operator's skip of [ref]: its entry is resolved, and what the work could not do stays undone. One that names
-     * the parking at [failedAt] resolves nothing unless the entry is that parking (#7422), resolved since or resolved
-     * and parked again by the work: false then. The entry is read just before the resolve, with no lock across the
-     * nodes.
+     * the parking at [failedAt] resolves that parking alone in one conditional ledger write (#7422, #8949): false when
+     * the entry is gone or was parked at another time since.
      */
     suspend fun skip(ref: AggregateRef, failedAt: Long? = null): Boolean {
         val ledger = ledgers(ref.type)?.ledger ?: return true
-        if (failedAt != null && ledger.parked(subscription, ref)?.failedAt != failedAt) {
-            return false
+        val removed = ledger.resolveAnywhere(subscription, ref, failedAt)
+        if (removed != null || failedAt == null) {
+            parked[ledger]?.remove(ref)
+            return true
         }
-        resolved(ledger, ref)
-        return true
+        return false
     }
 
     /** Resolves [ref]'s entry in [ledger], and forgets it from the listing, so [parked] answers as the ledger does. */

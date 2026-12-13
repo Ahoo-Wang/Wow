@@ -583,9 +583,39 @@
           "$literal" : "downstream timeout"
         },
         "failed_at" : {
-          "$literal" : {
-            "$numberLong" : "1760950800000"
-          }
+          "$cond" : [ {
+            "$eq" : [ {
+              "$type" : "$recoverable"
+            }, "missing" ]
+          }, {
+            "$literal" : {
+              "$numberLong" : "1760950800000"
+            }
+          }, {
+            "$cond" : [ {
+              "$eq" : [ "$failed_at", {
+                "$numberLong" : "1760950800000"
+              } ]
+            }, {
+              "$cond" : [ {
+                "$eq" : [ "$failed_at", {
+                  "$numberLong" : "9223372036854775807"
+                } ]
+              }, {
+                "$subtract" : [ "$failed_at", {
+                  "$numberLong" : "1"
+                } ]
+              }, {
+                "$add" : [ "$failed_at", {
+                  "$numberLong" : "1"
+                } ]
+              } ]
+            }, {
+              "$literal" : {
+                "$numberLong" : "1760950800000"
+              }
+            } ]
+          } ]
         },
         "from_position" : {
           "$literal" : {
@@ -655,13 +685,7 @@
             }, "missing" ]
           }, {
             "$literal" : "retry"
-          }, {
-            "$cond" : [ {
-              "$eq" : [ "$failed_at", {
-                "$numberLong" : "1760950800000"
-              } ]
-            }, "$request", null ]
-          } ]
+          }, null ]
         },
         "next_attempt_at" : {
           "$cond" : [ {

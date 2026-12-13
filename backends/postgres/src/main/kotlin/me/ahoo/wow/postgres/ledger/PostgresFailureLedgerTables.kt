@@ -64,18 +64,25 @@ internal class PostgresFailureLedgerTables(val name: String) {
 
     /**
      * Inserts the entry (at revision 0, the column's default), or replaces where the parked one is parked and why
-     * only when this entry's from version is earlier, at the next revision and unscheduled, clearing an operator's
-     * request left for a parking of another failure time. The conflict update locks the row and re-checks its condition against the latest committed row, so
-     * concurrent parks keep the earliest. Returns a row only when the ledger changed.
+     * only when this entry's from version is earlier, at the next revision and unscheduled, clearing any operator's
+     * request left for the replaced parking and giving the merged entry a failure time distinct from the replaced
+     * entry's (advancing by 1 ms on a tie, #8988). The conflict update locks the row and re-checks its condition
+     * against the latest committed row, so concurrent parks keep the earliest. Returns a row only when the ledger
+     * changed.
      */
     val park = """
         INSERT INTO $table AS parked ($KEY, $PLACE, $RETRY_STATE)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT ($KEY) DO UPDATE
         SET partition = excluded.partition, from_version = excluded.from_version, reason = excluded.reason,
-            failed_at = excluded.failed_at, from_position = excluded.from_position, skip_only = excluded.skip_only,
+            failed_at = CASE
+                WHEN parked.failed_at = excluded.failed_at
+                THEN CASE WHEN parked.failed_at = ${Long.MAX_VALUE} THEN parked.failed_at - 1 ELSE parked.failed_at + 1 END
+                ELSE excluded.failed_at
+            END,
+            from_position = excluded.from_position, skip_only = excluded.skip_only,
             from_incarnation = excluded.from_incarnation,
-            request = CASE WHEN parked.failed_at = excluded.failed_at THEN parked.request END,
+            request = NULL,
             $UNSCHEDULED, revision = parked.revision + 1
         WHERE excluded.from_version < parked.from_version
         RETURNING from_version
@@ -116,7 +123,11 @@ internal class PostgresFailureLedgerTables(val name: String) {
     /** Counts up to a bound: the service, the subscription's context and name, the bound. */
     val count = "SELECT count(*) FROM (SELECT 1 FROM $table WHERE $OF_SUBSCRIPTION LIMIT ?) AS parked"
 
-    val resolve = "DELETE FROM $table WHERE $MATCH RETURNING *"
+    /**
+     * Resolves an entry wherever it is parked, while it is the parking of a failure time (any, when null): the key,
+     * then the parking's failure time.
+     */
+    val resolve = "DELETE FROM $table WHERE $MATCH AND $OF_PARKING RETURNING *"
 
     /**
      * Resolves an entry while it is parked in a partition and is the parking of a failure time (any, when null): the
@@ -131,6 +142,10 @@ internal class PostgresFailureLedgerTables(val name: String) {
     /** Marks the entry: the mark, the key, then the parking's failure time, or null for whichever is there. */
     val markRecoverable = "UPDATE $table SET recoverable = ?, $UNSCHEDULED, $NEXT_REVISION " +
         "WHERE $MATCH AND $OF_PARKING RETURNING *"
+
+    /** Applies a retry spec: the spec's three columns, the key, then the parking's failure time, or null for any. */
+    val applyRetrySpec = "UPDATE $table SET retry_max_retries = ?, retry_initial_backoff_millis = ?, " +
+        "retry_claim_ttl_millis = ?, $UNSCHEDULED, $NEXT_REVISION WHERE $MATCH AND $OF_PARKING RETURNING *"
 
     /** Leaves a request: the request, the key, then the parking's failure time, or null for whichever is there. */
     val request = "UPDATE $table SET request = ?, $UNSCHEDULED, $NEXT_REVISION WHERE $MATCH AND $OF_PARKING RETURNING *"
@@ -150,12 +165,14 @@ internal class PostgresFailureLedgerTables(val name: String) {
     """.trimIndent()
 
     /**
-     * Replaces the whole entry while it is at the revision read, an amendment's generic path: where it is parked and
-     * why, its retry state and its revision, then the key, then the revision read. A `recoverable` or a `request` a
-     * later version stored, which this one read as `unknown` or as none, is kept ([KEPT_RECOVERABLE], [KEPT_REQUEST]).
+     * Replaces the whole entry while it is the same parking at the revision read, an amendment's generic path: where
+     * it is parked and why, its retry state and its revision, then the key, then the revision and failure time read
+     * (#8969). A `recoverable` or a `request` a later version stored, which this one read as `unknown` or as none, is
+     * kept ([KEPT_RECOVERABLE], [KEPT_REQUEST]).
      */
     val replace = "UPDATE $table SET ($PLACE, $RETRY_STATE, revision) = " +
-        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, $KEPT_RECOVERABLE, $KEPT_REQUEST, ?, ?) WHERE $MATCH AND revision = ?"
+        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, $KEPT_RECOVERABLE, $KEPT_REQUEST, ?, ?) " +
+        "WHERE $MATCH AND revision = ? AND failed_at = ?"
 
     /** Takes a request: the key, then the revision read. */
     val takeRequest = "UPDATE $table SET request = NULL, $NEXT_REVISION WHERE $MATCH AND revision = ? RETURNING *"

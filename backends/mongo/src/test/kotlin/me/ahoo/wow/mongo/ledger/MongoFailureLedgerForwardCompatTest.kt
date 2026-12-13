@@ -17,6 +17,7 @@ import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
+import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.result.UpdateResult
 import io.mockk.every
 import io.mockk.mockk
@@ -25,11 +26,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.amended
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -92,58 +93,81 @@ class MongoFailureLedgerForwardCompatTest {
     }
 
     @Test
-    fun `parked keeps an unknown request distinct from absent and replace merges retry_spec`(): Unit = runBlocking {
+    fun `parked keeps an unknown request distinct from absent and ApplyRetrySpec merges retry_spec atomically`(): Unit =
+        runBlocking {
+            val storedSpec = Document(MongoFailureLedger.MAX_RETRIES, 3)
+                .append(MongoFailureLedger.INITIAL_BACKOFF, 1_000L)
+                .append(MongoFailureLedger.CLAIM_TTL, 5_000L)
+                .append("max_backoff_millis", 60_000L)
+            val document = storedDocument(request = "later-request", retrySpec = storedSpec)
+            val updatedDocument = Document(document).append(MongoFailureLedger.REVISION, 2L)
+            val filter = slot<Bson>()
+            val pipeline = slot<List<Document>>()
+            val collection: MongoCollection<Document> = mockk {
+                val found: FindIterable<Document> = mockk { every { first() } returns document }
+                every { find(any<Bson>()) } returns found
+                every {
+                    findOneAndUpdate(capture(filter), capture(pipeline), any<FindOneAndUpdateOptions>())
+                } returns updatedDocument
+            }
+
+            val store = ledger(collection)
+            val read = store.parked(subscription, ref)!!
+            read.request.assert().isNull()
+            read.unknownRequest.assert().isEqualTo("later-request")
+            read.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+
+            val amended = store.amend(
+                subscription,
+                ref,
+                ParkedAmendment.ApplyRetrySpec(ParkedRetrySpec(5, 2.seconds, 10.seconds), failedAt = 100L),
+            )!!
+            amended.unknownRequest.assert().isEqualTo("later-request")
+            val setStage = pipeline.captured.single().get("\$set", Document::class.java)
+            val retrySpecExpr = setStage.get(MongoFailureLedger.RETRY_SPEC, Document::class.java).toJson()
+            retrySpecExpr.assert().contains("\$mergeObjects", "\$retry_spec")
+            // Direct update touches only retry_spec, next_attempt_at and revision; never overwrites where/why parked.
+            setStage.containsKey(MongoFailureLedger.FROM_VERSION).assert().isFalse()
+            setStage.containsKey(MongoFailureLedger.REQUEST).assert().isFalse()
+            filter.captured.toBsonDocument().toJson().assert().contains("failed_at", "100")
+        }
+
+    @Test
+    fun `replace preserves known and unknown requests and conditions on revision and failed_at`(): Unit = runBlocking {
         val storedSpec = Document(MongoFailureLedger.MAX_RETRIES, 3)
             .append(MongoFailureLedger.INITIAL_BACKOFF, 1_000L)
             .append(MongoFailureLedger.CLAIM_TTL, 5_000L)
             .append("max_backoff_millis", 60_000L)
-        val document = storedDocument(request = "later-request", retrySpec = storedSpec)
+        val unknownDoc = storedDocument(request = "later-request", retrySpec = storedSpec)
+        val knownDoc = storedDocument(request = "retry")
+        val filter = slot<Bson>()
         val pipeline = slot<List<Document>>()
         val collection: MongoCollection<Document> = mockk {
-            val found: FindIterable<Document> = mockk { every { first() } returns document }
+            val found: FindIterable<Document> = mockk {
+                every { first() } returnsMany listOf(unknownDoc, knownDoc)
+            }
             every { find(any<Bson>()) } returns found
-            every { updateOne(any<Bson>(), capture(pipeline)) } returns UpdateResult.acknowledged(1L, 1L, null)
+            every { updateOne(capture(filter), capture(pipeline)) } returns UpdateResult.acknowledged(1L, 1L, null)
         }
 
         val store = ledger(collection)
-        val read = store.parked(subscription, ref)!!
-        read.request.assert().isNull()
-        read.unknownRequest.assert().isEqualTo("later-request")
-        read.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+        val spec = ParkedRetrySpec(5, 2.seconds, 10.seconds)
 
-        val amended = store.amend(
-            subscription,
-            ref,
-            ParkedAmendment.ApplyRetrySpec(ParkedRetrySpec(5, 2.seconds, 10.seconds)),
-        )!!
-        amended.unknownRequest.assert().isEqualTo("later-request")
-        val setStage = pipeline.captured.single().get("\$set", Document::class.java)
-        val retrySpecExpr = setStage.get(MongoFailureLedger.RETRY_SPEC, Document::class.java).toJson()
-        retrySpecExpr.assert().contains("\$mergeObjects", "\$retry_spec")
-        val requestExpr = setStage.get(MongoFailureLedger.REQUEST, Document::class.java).toJson()
-        requestExpr.assert().contains("\$in", "\$request", "later-request")
-    }
+        val unknownRead = store.parked(subscription, ref)!!
+        val unknownAmended = unknownRead.amended(ParkedAmendment.ApplyRetrySpec(spec))!!
+        store.replace(unknownAmended, unknownRead.revision, unknownRead.failedAt).assert().isTrue()
+        val unknownSet = pipeline.captured.single().get("\$set", Document::class.java)
+        unknownSet.get(MongoFailureLedger.RETRY_SPEC, Document::class.java).toJson()
+            .assert().contains("\$mergeObjects", "\$retry_spec")
+        unknownSet.get(MongoFailureLedger.REQUEST, Document::class.java).toJson()
+            .assert().contains("\$in", "\$request", "later-request")
+        filter.captured.toBsonDocument().toJson().assert().contains("revision", "failed_at")
 
-    @Test
-    fun `amend preserves a known request wire name on replace`(): Unit = runBlocking {
-        val document = storedDocument(request = "retry")
-        val pipeline = slot<List<Document>>()
-        val collection: MongoCollection<Document> = mockk {
-            val found: FindIterable<Document> = mockk { every { first() } returns document }
-            every { find(any<Bson>()) } returns found
-            every { updateOne(any<Bson>(), capture(pipeline)) } returns UpdateResult.acknowledged(1L, 1L, null)
-        }
-
-        val store = ledger(collection)
-        val amended = store.amend(
-            subscription,
-            ref,
-            ParkedAmendment.ApplyRetrySpec(ParkedRetrySpec(5, 2.seconds, 10.seconds)),
-        )!!
-        amended.request.assert().isEqualTo(LedgerRequest.RETRY)
-        amended.unknownRequest.assert().isNull()
-        val setStage = pipeline.captured.single().get("\$set", Document::class.java)
-        val requestExpr = setStage.get(MongoFailureLedger.REQUEST, Document::class.java).toJson()
-        requestExpr.assert().contains("\$in", "\$request", "\"retry\"")
+        val knownRead = store.parked(subscription, ref)!!
+        val knownAmended = knownRead.amended(ParkedAmendment.ApplyRetrySpec(spec))!!
+        store.replace(knownAmended, knownRead.revision, knownRead.failedAt).assert().isTrue()
+        val knownSet = pipeline.captured.single().get("\$set", Document::class.java)
+        knownSet.get(MongoFailureLedger.REQUEST, Document::class.java).toJson()
+            .assert().contains("\$in", "\$request", "\"retry\"")
     }
 }

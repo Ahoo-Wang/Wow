@@ -67,6 +67,9 @@ class MaintenanceSkipStaleTest {
     private val readHeld = CompletableDeferred<Unit>()
     private val proceed = CompletableDeferred<Unit>()
 
+    /** Once set, the skip's resolveAnywhere is held just before executing until [proceed]. */
+    private val armResolve = AtomicBoolean(false)
+
     private val gated = object : FailureLedger by ledger {
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             val found = ledger.parked(subscription, ref)
@@ -77,6 +80,20 @@ class MaintenanceSkipStaleTest {
                 proceed.await()
             }
             return found
+        }
+
+        override suspend fun resolveAnywhere(
+            subscription: SubscriptionId,
+            ref: AggregateRef,
+            parking: Long?,
+        ): ParkedAggregate? {
+            val ours = subscription == walk && ref == this@MaintenanceSkipStaleTest.ref
+            val skips = currentCoroutineContext()[OperatorSkip] != null
+            if (ours && skips && armResolve.compareAndSet(true, false)) {
+                readHeld.complete(Unit)
+                proceed.await()
+            }
+            return ledger.resolveAnywhere(subscription, ref, parking)
         }
     }
 
@@ -155,6 +172,25 @@ class MaintenanceSkipStaleTest {
             proceed.complete(Unit)
             skipping.await().assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
             ledger.isParked(walk, ref).assert().isFalse()
+        }
+
+    @Test
+    fun `a skip naming F1 resolves conditionally in one write so F2 parked right before resolve stands`(): Unit =
+        runBlocking {
+            node.start()
+            val f1 = parked(at = 1L)
+
+            // Hold right before MaintenanceSkips.skip's conditional resolveAnywhere (#8949).
+            armResolve.set(true)
+            val skipping = async(OperatorSkip()) { node.parked.skip(walk, ref, f1.failedAt) }
+            withTimeout(10.seconds) { readHeld.await() }
+
+            ledger.resolveAnywhere(walk, ref)
+            parked(at = 2L)
+
+            proceed.complete(Unit)
+            skipping.await().assert().isEqualTo(ParkedOps.Outcome.STALE)
+            ledger.parked(walk, ref)!!.failedAt.assert().isEqualTo(2L)
         }
 
     private companion object {

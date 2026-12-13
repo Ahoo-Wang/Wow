@@ -489,7 +489,9 @@ internal class SubscriptionWorker(
     }
 
     /** The active retry of [ref] here, or null: an external park waits for it before it writes the ledger (#7456). */
-    internal fun retrying(ref: AggregateRef): Deferred<Boolean>? = synchronized(this) { parking.retryingResult(ref) }
+    internal fun retrying(
+        ref: AggregateRef
+    ): Deferred<RetryOutcome>? = synchronized(this) { parking.retryingResult(ref) }
 
     /**
      * Handles [ref]'s streams again from its parked version and resolves its ledger entry.
@@ -499,13 +501,20 @@ internal class SubscriptionWorker(
      * The retry reads every stream committed by the time it runs; an entry of one of those streams that the tail
      * delivers later is skipped as a copy, and every newer one is handled after the retry, in version order.
      *
+     * When [failedAt] is given, only the parking at that failure time is retried (#8996): an entry parked at another
+     * time answers [RetryOutcome.STALE] and leaves it untouched.
+     *
      * @return what it came to; [RetryOutcome.NOT_HERE] when the partition stopped here.
      */
-    suspend fun retry(ref: AggregateRef, acceptGaps: Boolean): RetryOutcome {
+    suspend fun retry(ref: AggregateRef, acceptGaps: Boolean, failedAt: Long? = null): RetryOutcome {
         // A read that finds no entry acts on the parking held before it alone, never on a park landed after it: that
         // parking was resolved behind this worker, and is replayed as the check replays it ([replayResolvedElsewhere]).
         val before = synchronized(this) { parking.heldOf(ref) }
         val entry = ledger.parked(subscription.id, ref)
+        if (failedAt != null) {
+            if (entry == null) return RetryOutcome.NOT_PARKED
+            if (entry.failedAt != failedAt) return RetryOutcome.STALE
+        }
         var replayed: ParkStates.Held? = null
         val result = synchronized(this) {
             if (abandoned) return RetryOutcome.NOT_HERE
@@ -518,7 +527,7 @@ internal class SubscriptionWorker(
                 if (entry.skipOnly) {
                     return RetryOutcome.PARKED
                 }
-                val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps)
+                val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps, failedAt = failedAt)
                 parking.retrying(ref, item.result, source.ordinalOf(entry))
                 enqueue(ref, item, first = true)
                 item.result
@@ -526,7 +535,8 @@ internal class SubscriptionWorker(
         }
         replayed?.let(::toldReplayed)
         if (replayed?.entry?.skipOnly == true) return RetryOutcome.NOT_PARKED
-        return if (result.await()) RetryOutcome.RESOLVED else RetryOutcome.PARKED
+        val outcome = result.await()
+        return if (failedAt == null && outcome == RetryOutcome.STALE) RetryOutcome.PARKED else outcome
     }
 
     /**
@@ -588,9 +598,9 @@ internal class SubscriptionWorker(
      * park, a retry or a skip of this worker's since wins), as a retry ([ParkedRetryRun]), marked retrying and queued in
      * one step, so its new entries queue behind it; one that can only be skipped is cleared, its answer false at once.
      */
-    private fun replaying(held: ParkStates.Held): CompletableDeferred<Boolean>? {
+    private fun replaying(held: ParkStates.Held): CompletableDeferred<RetryOutcome>? {
         if (held.entry.skipOnly) {
-            return CompletableDeferred(false).takeIf { parking.cleared(held) }
+            return CompletableDeferred(RetryOutcome.NOT_PARKED).takeIf { parking.cleared(held) }
         }
         val item = LaneItem.Retry(held.entry, CompletableDeferred(), acceptGaps = false, replay = true)
         if (!parking.replaying(held, item.result)) return null

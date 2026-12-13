@@ -187,13 +187,17 @@ class PostgresFailureLedger(
         }
     }
 
-    override suspend fun resolveAnywhere(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-        jdbc { connection ->
-            connection.prepareStatement(tables.resolve).use { delete ->
-                delete.setKey(subscription, ref)
-                delete.executeQuery().use { rows -> if (rows.next()) entryOf(rows) else null }
-            }
+    override suspend fun resolveAnywhere(
+        subscription: SubscriptionId,
+        ref: AggregateRef,
+        parking: Long?,
+    ): ParkedAggregate? = jdbc { connection ->
+        connection.prepareStatement(tables.resolve).use { delete ->
+            delete.setKey(subscription, ref)
+            delete.setNullableLong(KEY_COLUMNS + 1, parking)
+            delete.executeQuery().use { rows -> if (rows.next()) entryOf(rows) else null }
         }
+    }
 
     override suspend fun resolve(
         subscription: SubscriptionId,
@@ -226,9 +230,8 @@ class PostgresFailureLedger(
     }
 
     /**
-     * The statement of [amendment] of [subscription]'s entry of [ref], with what binds its parameters; null for one
-     * that takes the generic path ([amendByRevision]): an operator's retry spec, sent for one entry at a time, and any
-     * amendment a later version adds.
+     * The statement of [amendment] of [subscription]'s entry of [ref], with what binds its parameters; null for any
+     * amendment a later version adds, which takes the generic path ([amendByRevision]).
      */
     private fun statementOf(
         amendment: ParkedAmendment,
@@ -245,6 +248,12 @@ class PostgresFailureLedger(
             setString(1, WireNames.of(amendment.recoverable))
             setKey(subscription, ref, first = 2)
             setNullableLong(KEY_COLUMNS + 2, amendment.failedAt)
+        }
+
+        is ParkedAmendment.ApplyRetrySpec -> tables.applyRetrySpec to {
+            setSpec(1, amendment.spec)
+            setKey(subscription, ref, first = SPEC_COLUMNS + 1)
+            setNullableLong(SPEC_COLUMNS + KEY_COLUMNS + 1, amendment.failedAt)
         }
 
         is ParkedAmendment.Request -> tables.request to {
@@ -285,14 +294,15 @@ class PostgresFailureLedger(
         else -> null
     }
 
-    /** Stores [amended] whole while the stored entry is at [revision]: the generic path's write. */
-    private suspend fun replace(amended: ParkedAggregate, revision: Long): Boolean = jdbc { connection ->
+    /** Stores [amended] whole while the stored entry is at [revision] and failed at [parking]: the generic path's write. */
+    private suspend fun replace(amended: ParkedAggregate, revision: Long, parking: Long): Boolean = jdbc { connection ->
         connection.prepareStatement(tables.replace).use { update ->
             update.setPlace(1, amended)
             update.setRetryState(PLACE_COLUMNS + 1, amended)
             update.setLong(PLACE_COLUMNS + RETRY_STATE_COLUMNS + 1, amended.revision)
             update.setKey(amended.subscription, amended.ref, first = PLACE_COLUMNS + RETRY_STATE_COLUMNS + 2)
             update.setLong(PLACE_COLUMNS + RETRY_STATE_COLUMNS + KEY_COLUMNS + 2, revision)
+            update.setLong(PLACE_COLUMNS + RETRY_STATE_COLUMNS + KEY_COLUMNS + 3, parking)
             update.executeUpdate() > 0
         }
     }

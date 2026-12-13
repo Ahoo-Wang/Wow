@@ -29,4 +29,10 @@ enum class RetryOutcome {
 
     /** This runtime does not run the aggregate's partition here (now): its owner retries it on a request. */
     NOT_HERE,
+
+    /**
+     * The aggregate is parked at another failure time than the retry named ([me.ahoo.wow.spi.ledger.ParkedAggregate.failedAt]):
+     * the retry ran nothing and left the newer parking standing (#8996).
+     */
+    STALE,
 }

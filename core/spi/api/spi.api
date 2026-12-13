@@ -238,7 +238,8 @@ public abstract interface class me/ahoo/wow/spi/ledger/FailureLedger {
 	public static synthetic fun repark$default (Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/ledger/ParkedAggregate;ILjava/lang/Long;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun resolve (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/Long;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun resolve$default (Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/Long;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public abstract fun resolveAnywhere (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun resolveAnywhere (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/Long;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun resolveAnywhere$default (Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/Long;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/spi/ledger/FailureLedger$Companion {
@@ -246,7 +247,7 @@ public final class me/ahoo/wow/spi/ledger/FailureLedger$Companion {
 }
 
 public final class me/ahoo/wow/spi/ledger/FailureLedgerKt {
-	public static final fun amendByRevision (Lme/ahoo/wow/spi/ledger/ParkedAmendment;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun amendByRevision (Lme/ahoo/wow/spi/ledger/ParkedAmendment;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun amended (Lme/ahoo/wow/spi/ledger/ParkedAggregate;Lme/ahoo/wow/spi/ledger/ParkedAmendment;)Lme/ahoo/wow/spi/ledger/ParkedAggregate;
 }
 

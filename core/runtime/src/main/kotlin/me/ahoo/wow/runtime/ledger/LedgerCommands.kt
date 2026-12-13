@@ -115,7 +115,7 @@ internal class LedgerCommands(
             is RetryParked -> {
                 val outcome = parked.retry(subscription, ref, command.failedAt)
                 if (outcome == ParkedOps.Outcome.STALE) {
-                    return stale(command, command.failedAt, current)
+                    return stale(command, command.failedAt, parked.get(subscription, ref) ?: current)
                 }
                 settled(action, outcome, LedgerResolution.RETRIED, command.failedAt ?: held)
             }
@@ -123,7 +123,7 @@ internal class LedgerCommands(
             is SkipParked -> {
                 val outcome = parked.skip(subscription, ref, command.failedAt)
                 if (outcome == ParkedOps.Outcome.STALE) {
-                    return stale(command, command.failedAt, current)
+                    return stale(command, command.failedAt, parked.get(subscription, ref) ?: current)
                 }
                 settled(action, outcome, LedgerResolution.SKIPPED, command.failedAt)
             }
@@ -162,7 +162,7 @@ internal class LedgerCommands(
         view: ParkedView?,
     ): ErrorInfo? {
         if (view == null && parked.missed(action.subscription, action.ref, failedAt) == ParkedOps.Outcome.STALE) {
-            return stale(command, failedAt, current)
+            return stale(command, failedAt, parked.get(action.subscription, action.ref) ?: current)
         }
         amended(action, view, failedAt ?: current?.entry?.failedAt)
         return null

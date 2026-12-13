@@ -22,6 +22,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.amendByRevision
 import me.ahoo.wow.spi.ledger.dueIn
+import me.ahoo.wow.spi.ledger.mergedWith
 import me.ahoo.wow.spi.ledger.placedAs
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.util.TreeMap
@@ -41,7 +42,7 @@ class InMemoryFailureLedger : FailureLedger {
         if (existing != null && existing.fromVersion <= entry.fromVersion) {
             return false
         }
-        parked[entry.ref] = existing?.placedAs(entry) ?: entry.copyWith(revision = 0)
+        parked[entry.ref] = existing?.mergedWith(entry) ?: entry.copyWith(revision = 0)
         true
     }
 
@@ -57,9 +58,11 @@ class InMemoryFailureLedger : FailureLedger {
         subscription: SubscriptionId,
         ref: AggregateRef,
         amendment: ParkedAmendment,
-    ): ParkedAggregate? = amendByRevision(amendment, { parked(subscription, ref) }) { amended, revision ->
+    ): ParkedAggregate? = amendByRevision(amendment, { parked(subscription, ref) }) { amended, revision, parking ->
         lock.withLock {
-            val parked = subscriptions[subscription]?.takeIf { it[ref]?.revision == revision } ?: return@withLock false
+            val parked = subscriptions[subscription]
+                ?.takeIf { existing -> existing[ref]?.let { it.revision == revision && it.failedAt == parking } == true }
+                ?: return@withLock false
             parked[ref] = amended
             true
         }
@@ -103,8 +106,15 @@ class InMemoryFailureLedger : FailureLedger {
         }
     }
 
-    override suspend fun resolveAnywhere(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-        lock.withLock { subscriptions[subscription]?.remove(ref) }
+    override suspend fun resolveAnywhere(
+        subscription: SubscriptionId,
+        ref: AggregateRef,
+        parking: Long?,
+    ): ParkedAggregate? = lock.withLock {
+        val parked = subscriptions[subscription] ?: return null
+        val existing = parked[ref]
+        if (existing != null && existing.isParking(parking)) parked.remove(ref) else null
+    }
 
     override suspend fun resolve(
         subscription: SubscriptionId,

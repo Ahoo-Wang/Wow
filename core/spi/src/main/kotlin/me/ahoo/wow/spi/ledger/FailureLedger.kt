@@ -75,9 +75,11 @@ interface FailureLedger {
     /**
      * Parks [entry]'s aggregate for its subscription. When the aggregate is already parked, the entry with the
      * earlier from version is kept (on a tie, the one already there), its partition, from position and
-     * [ParkedAggregate.skipOnly] with it; an entry replaced this way keeps its retry state, but for a request an
-     * operator left for the parking it replaces ([ParkedAggregate.request], cleared when [entry] fails at another time),
-     * takes the next revision and is no longer scheduled; a new one takes [entry]'s retry state, at revision 0.
+     * [ParkedAggregate.skipOnly] with it; an entry replaced this way keeps its retry state, clears any request an
+     * operator left for the parking it replaces ([ParkedAggregate.request]), takes a failure time distinct from the
+     * replaced entry's ([ParkedAggregate.failedAt], advancing by 1 ms on a same-millisecond tie so a retry or skip
+     * fenced by the earlier parking never erases the merged one), takes the next revision and is no longer scheduled;
+     * a new one takes [entry]'s retry state, at revision 0.
      *
      * @return true when the ledger changed: the aggregate was not parked, or is now parked from an earlier version.
      */
@@ -165,9 +167,18 @@ interface FailureLedger {
      * compensations. A subscription's parked aggregate is resolved by the worker of its partition ([resolve]), an
      * operator's skip included, which another node leaves to that worker as a request.
      *
-     * @return the removed entry, or null when the aggregate was not parked.
+     * When [parking] is given, the ledger removes the entry only while the entry it holds is the parking that failed
+     * at [parking] ([ParkedAggregate.failedAt]), checked in the same write, so a parking made anew since is never
+     * removed. Null removes whichever parking is there.
+     *
+     * @return the removed entry, or null when the aggregate was not parked, or is parked at another time than
+     * [parking].
      */
-    suspend fun resolveAnywhere(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate?
+    suspend fun resolveAnywhere(
+        subscription: SubscriptionId,
+        ref: AggregateRef,
+        parking: Long? = null,
+    ): ParkedAggregate?
 
     /**
      * Resolves the entry parking [ref] for [subscription], as [resolveAnywhere] does, while the aggregate is parked in
@@ -580,25 +591,29 @@ private fun ParkedAggregate.isParking(amendment: ParkedAmendment): Boolean {
 /**
  * [FailureLedger.amend]'s generic path, for an amendment a ledger has no statement of its own for: reads the entry
  * ([read]), applies [amendment] to it ([amended]) and stores the result ([replace]) only while the stored entry is
- * still at the revision read. A write that finds another revision lost to a writer that changed the entry since the
- * read: the entry is read again and the amendment applied to what that writer left, so no write is lost, and the loop
- * ends, each turn it takes being another writer's progress.
+ * still the same parking at the revision read ([ParkedAggregate.revision] and [ParkedAggregate.failedAt]). Conditioning
+ * on both ensures that resolving an entry and parking the aggregate anew at revision 0 never lets an amendment read on
+ * the earlier parking overwrite the newer one (#8969). A write that finds another revision or failure time lost to a
+ * writer that changed the entry since the read: the entry is read again and the amendment applied to what that writer
+ * left (or returns null when the amendment named the earlier parking), so no write is lost, and the loop ends, each
+ * turn it takes being another writer's progress.
  *
- * [replace] stores the amended entry while the stored one is at the revision it is given, and says whether it did.
+ * [replace] stores the amended entry while the stored one is at [revision] and failed at [parking], and says whether
+ * it did.
  *
- * @return the amended entry; null when the aggregate is not parked, or the amendment names a revision read that the
- * entry is no longer at.
+ * @return the amended entry; null when the aggregate is not parked, the amendment names a revision read that the entry
+ * is no longer at, or the amendment names a parking other than the stored entry's.
  */
 @WowSpi
 suspend fun amendByRevision(
     amendment: ParkedAmendment,
     read: suspend () -> ParkedAggregate?,
-    replace: suspend (amended: ParkedAggregate, revision: Long) -> Boolean,
+    replace: suspend (amended: ParkedAggregate, revision: Long, parking: Long) -> Boolean,
 ): ParkedAggregate? {
     while (true) {
         val entry = read() ?: return null
         val amended = entry.amended(amendment) ?: return null
-        if (replace(amended, entry.revision)) {
+        if (replace(amended, entry.revision, entry.failedAt)) {
             return amended
         }
     }
@@ -609,7 +624,7 @@ suspend fun amendByRevision(
  * topic it is of, and whether it can only be skipped) and why (its reason and failure time), with this entry's retry
  * state, at the next revision and no longer scheduled; an operator's request is kept only while the failure time is:
  * one left for another parking is cleared.
- * The reference semantics of a [FailureLedger.repark], and of a [FailureLedger.park] that replaces an entry.
+ * The reference semantics of a [FailureLedger.repark].
  */
 @InternalWowApi
 fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate = copyWith(
@@ -625,6 +640,34 @@ fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate = copyWith
     nextAttemptAt = null,
     revision = revision + 1,
 )
+
+/**
+ * This entry replaced by an earlier [entry] parked in its place ([FailureLedger.park]): keeps this entry's retry state
+ * at the next revision and unscheduled, clears any operator request left for the replaced parking, and gives the merged
+ * entry a [ParkedAggregate.failedAt] distinct from this entry's (advancing by 1 ms on a tie) so a retry or skip fenced
+ * by this entry's failure time never erases the merged parking (#8988).
+ */
+@InternalWowApi
+fun ParkedAggregate.mergedWith(entry: ParkedAggregate): ParkedAggregate {
+    val distinctFailedAt = if (entry.failedAt == failedAt) {
+        if (failedAt == Long.MAX_VALUE) failedAt - 1 else failedAt + 1
+    } else {
+        entry.failedAt
+    }
+    return copyWith(
+        request = null,
+        unknownRequest = null,
+        partition = entry.partition,
+        fromVersion = entry.fromVersion,
+        reason = entry.reason,
+        failedAt = distinctFailedAt,
+        fromPosition = entry.fromPosition,
+        skipOnly = entry.skipOnly,
+        fromIncarnation = entry.fromIncarnation,
+        nextAttemptAt = null,
+        revision = revision + 1,
+    )
+}
 
 /**
  * Whether this entry is due at [now] in one of [partitions] ([FailureLedger.due]): the reference semantics, for a
