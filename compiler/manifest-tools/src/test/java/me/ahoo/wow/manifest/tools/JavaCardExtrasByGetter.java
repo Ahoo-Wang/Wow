@@ -21,7 +21,8 @@ import java.util.Map;
 /** A state whose any-getter is a field's getter, its map's values lists of a class with a sensitive property. */
 public class JavaCardExtrasByGetter {
     private String sku;
-    private Map<String, List<JavaSecretCard>> extras = Map.of();
+    // Final: a field its any-getter writes as entries that nothing reads back is refused when assignable (#9181).
+    private final Map<String, List<JavaSecretCard>> extras = Map.of();
 
     public String getSku() {
         return sku;

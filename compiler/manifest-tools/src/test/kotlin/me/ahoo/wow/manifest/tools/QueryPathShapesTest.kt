@@ -37,7 +37,8 @@ import java.net.URLClassLoader
  * schema: what the compiler cannot tell costs constants, never the build. A row of an issue names it; the rows of
  * #7940, #7871 and #7851 fail before the rule. A row the generation refuses for its own reason ([Row.refusal]) is
  * compiled alone, its constants checked and the refusal named: a state that holds a write-only value among them, which
- * a snapshot would not give back (#9143).
+ * a snapshot would not give back (#9143). A member Wow's JSON leaves out is a `val` (a Java one final, its setter
+ * assigning nothing): a `var` it does not write and read back is in no snapshot, which the build refuses (#9181).
  */
 @OptIn(ExperimentalCompilerApi::class)
 class QueryPathShapesTest {
@@ -546,7 +547,7 @@ class QueryPathShapesTest {
                 "IncludedState",
                 """
                 @JsonIncludeProperties("id")
-                class IncludedState(val id: String) { var department: String = ""; ON_SOURCING }
+                class IncludedState(val id: String) { val department: String = ""; ON_SOURCING }
                 """,
                 emptyList(),
                 "a state whose @JsonIncludeProperties names what is written has no constant of its own (#7939)",
@@ -677,7 +678,7 @@ class QueryPathShapesTest {
                 @JsonIgnoreType(false)
                 class IgnoredTypeShown(val value: String)
                 class IgnoredTypeState(val id: String) {
-                    var secret: IgnoredTypeSecret = IgnoredTypeSecret("")
+                    val secret: IgnoredTypeSecret = IgnoredTypeSecret("")
                     var shown: IgnoredTypeShown = IgnoredTypeShown("")
                     ON_SOURCING
                 }
@@ -689,7 +690,7 @@ class QueryPathShapesTest {
                 "AllowGettersState",
                 """
                 @JsonIgnoreProperties(value = ["seen"], allowGetters = true)
-                class AllowGettersState(val id: String) { var seen: Int = 0; ON_SOURCING }
+                class AllowGettersState(val id: String) { val seen: Int = 0; ON_SOURCING }
                 """,
                 listOf("state.id", "state.seen"),
                 "a name @JsonIgnoreProperties(allowGetters = true) lists is written by Jackson and has a constant (#7717)",
@@ -715,7 +716,7 @@ class QueryPathShapesTest {
                 """
                 class TransientState(val id: String) {
                     @Transient var note: String = ""
-                    @JvmField @Transient var cache: String = ""
+                    @JvmField @Transient val cache: String = ""
                     @JvmField var open: String = ""
                     ON_SOURCING
                 }
@@ -735,8 +736,8 @@ class QueryPathShapesTest {
 
                 public class JavaTransientState {
                     public String id = "";
-                    public transient String cache = "";
-                    private transient String note = "";
+                    public final transient String cache = "";
+                    private final transient String note = "";
 
                     public String getNote() { return note; }
 
@@ -824,7 +825,7 @@ class QueryPathShapesTest {
                 interface IgnoreOrderOther
                 class IgnoreOrderState(val id: String) : IgnoreOrderSeen(), IgnoreOrderOther {
                     var seenCount: Int = 0
-                    var other: Int = 0
+                    val other: Int = 0
                     ON_SOURCING
                 }
                 """,
@@ -1003,7 +1004,7 @@ class QueryPathShapesTest {
                     public String id = "";
                     private String city = "";
                     private String zip = "";
-                    private String secret = "";
+                    private final String secret = "";
                     private String shown = "";
 
                     public String getCity() { return city; }
@@ -1014,7 +1015,7 @@ class QueryPathShapesTest {
                     public void setZip(String zip) { this.zip = zip; }
                     public String getSecret() { return secret; }
                     @JsonIgnore
-                    public void setSecret(String secret) { this.secret = secret; }
+                    public void setSecret(String secret) { }
                     public String getShown() { return shown; }
                     public void setShown(String shown) { this.shown = shown; }
 
@@ -1052,17 +1053,17 @@ class QueryPathShapesTest {
 
                 public class JavaReadOnlyState {
                     public String id = "";
-                    private String kept = "";
+                    private final String kept = "";
                     @JsonProperty
                     private String held = "";
-                    private String shaped = "";
+                    private final String shaped = "";
                     @JsonFormat(shape = JsonFormat.Shape.STRING)
                     private String marked = "";
 
                     @JsonProperty
                     public String getKept() { return kept; }
                     @JsonIgnore
-                    public void setKept(String kept) { this.kept = kept; }
+                    public void setKept(String kept) { }
                     public String getHeld() { return held; }
                     @JsonIgnore
                     public void setHeld(String held) { this.held = held; }
@@ -1073,7 +1074,7 @@ class QueryPathShapesTest {
                     @JsonFormat(shape = JsonFormat.Shape.STRING)
                     public String getShaped() { return shaped; }
                     @JsonIgnore
-                    public void setShaped(String shaped) { this.shaped = shaped; }
+                    public void setShaped(String shaped) { }
                     public String getMarked() { return marked; }
                     @JsonIgnore
                     public void setMarked(String marked) { this.marked = marked; }

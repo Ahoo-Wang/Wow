@@ -396,7 +396,7 @@ class JacksonNamesParityTest {
                 public class JavaInterfaceState implements LocatedView {
                     public String id = "i";
                     private String city = "c";
-                    private String secret = "s";
+                    private final String secret = "s"; // final: an unheld one is refused (#9181)
                     private String restored = "r";
 
                     @Override

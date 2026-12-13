@@ -60,9 +60,10 @@ class TransientAndIgnoredTypeSchemasTest {
         @set:JsonProperty("isActive")
         var isActive: Boolean = true
 
+        // Members Wow's JSON leaves out are vals: a var it leaves out is in no snapshot, which the build refuses (#9181).
         @Transient
         @get:JsonIgnore
-        var ignored: String = "x"
+        val ignored: String = "x"
 
         @Suppress("UnusedPrivateProperty")
         @Transient
@@ -70,24 +71,28 @@ class TransientAndIgnoredTypeSchemasTest {
 
         @JvmField
         @Transient
-        var cache: String = "c"
+        val cache: String = "c"
 
         @JvmField
         var open: String = "o"
     }
 
-    /** Holds its value in a property of its body: a constructor parameter of an ignored type is read, never written. */
+    /**
+     * Holds its value in a property of its body: a constructor parameter of an ignored type is read, never written, and
+     * a var of one is in no snapshot (#9181). Null, which Wow's JSON would write as `null` were the type not ignored.
+     */
     class GenericHolder<T> {
-        var held: T? = null
+        val held: T? = null
     }
 
     class IgnoredTypeSchemaState(val id: String = "i") {
-        var secret: IgnoredSecret = IgnoredSecret()
-        var nullableSecret: IgnoredSecret? = IgnoredSecret()
-        var inherited: InheritedIgnoredSecret = InheritedIgnoredSecret()
-        var bundled: BundledIgnoredSecret = BundledIgnoredSecret()
+        // Of ignored types, so vals: a var Wow's JSON leaves out is in no snapshot, which the build refuses (#9181).
+        val secret: IgnoredSecret = IgnoredSecret()
+        val nullableSecret: IgnoredSecret? = IgnoredSecret()
+        val inherited: InheritedIgnoredSecret = InheritedIgnoredSecret()
+        val bundled: BundledIgnoredSecret = BundledIgnoredSecret()
         val computedSecret: IgnoredSecret get() = IgnoredSecret()
-        var holder: GenericHolder<IgnoredSecret> = GenericHolder<IgnoredSecret>().also { it.held = IgnoredSecret() }
+        var holder: GenericHolder<IgnoredSecret> = GenericHolder()
         var restored: RestoredSecret = RestoredSecret()
         var shown: ExplicitlyShown = ExplicitlyShown()
         var listOfIgnored: List<IgnoredSecret> = listOf(IgnoredSecret())

@@ -132,8 +132,9 @@ object AnyShapeDisabledThenBundleStateProperties : SnapshotProperties() {
 // The two-paths shape below the state, in a property, a list's elements and an Optional's value, beside constants
 // the mark explains, one in the any-getter's class.
 class AnyShapeLine(val sku: String) : AnyShapePlainSku, AnyShapeMarkedSku {
-    @set:JsonIgnore
-    var note: String = "n"
+    // A field's mark, which the compiler does not read: a val, as a var Wow's JSON leaves out is refused (#9181).
+    @field:JsonIgnore
+    val note: String = "n"
 
     override fun sku(): Map<String, Any?> = mapOf("card" to "c-1")
 
@@ -148,8 +149,8 @@ class AnyShapeNestedState(
     val lines: List<AnyShapeLine>,
     val maybe: Optional<AnyShapeLine>,
 ) {
-    @set:JsonIgnore
-    var secret: String = "s"
+    @field:JsonIgnore
+    val secret: String = "s"
 }
 
 object AnyShapeNestedStateProperties : SnapshotProperties() {

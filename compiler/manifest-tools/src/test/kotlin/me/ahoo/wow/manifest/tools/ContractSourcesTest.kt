@@ -68,12 +68,13 @@ class ContractSourcesTest {
         var tags: Set<String> = emptySet()
         var totalURLCount: Int = 0
 
+        // Members Wow's JSON leaves out are vals: a var it leaves out is in no snapshot, which the build refuses (#9181).
         @JsonIgnore
-        var secret: String = ""
-        var draft: String = ""
+        val secret: String = ""
+        val draft: String = ""
 
         @Suppress("unused")
-        private var hidden: Int = 0
+        private val hidden: Int = 0
         val computed: Int get() = 1
     }
 

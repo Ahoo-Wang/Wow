@@ -23,7 +23,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 public class JavaReadOnlyCreator {
     private final int count;
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
-    private int total;
+    private final int total;
 
     @JsonCreator
     public JavaReadOnlyCreator(@JsonProperty("count") int count) {

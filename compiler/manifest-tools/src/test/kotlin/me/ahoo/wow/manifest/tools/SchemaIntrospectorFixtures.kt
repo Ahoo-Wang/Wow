@@ -17,6 +17,7 @@ import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
@@ -68,6 +69,25 @@ internal object SchemaIntrospectorFixtures {
     )
 
     /** A fragment of the one aggregate `plan` of [state]. */
+    /**
+     * A fragment of the one aggregate `plan`, of a plain state, whose event `Noted` is [event]: where a row's member a
+     * snapshot would not hold is held, since an event is not loaded from a snapshot and a state's is refused (#9181).
+     */
+    fun eventFragment(event: Class<*>): Manifest = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "shop",
+                aggregates = listOf(
+                    AggregateManifest(
+                        "plan",
+                        state = StateManifest(schemaRef(PlanState::class.java.name)),
+                        events = listOf(EventManifest("Noted", schema = schemaRef(event.name))),
+                    ),
+                ),
+            ),
+        ),
+    )
+
     fun stateFragment(state: Class<*>): Manifest = Manifest(
         contexts = listOf(
             ContextManifest(

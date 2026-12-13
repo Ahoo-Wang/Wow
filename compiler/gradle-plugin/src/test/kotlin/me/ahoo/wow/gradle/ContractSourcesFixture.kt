@@ -110,9 +110,10 @@ internal class ContractSourcesFixture(val projectDir: File) {
     }
 
     /**
-     * The shapes of state a query field walk meets: nested, nullable, listed, renamed, ignored, mapped, recursive, and
-     * of the types of the api that list their subtypes ([delivery]): one that lists two, held directly, as an element
-     * and nested, and one that lists one.
+     * The shapes of state a query field walk meets: nested, nullable, listed, renamed, ignored (a val: a var Wow's JSON
+     * leaves out is in no snapshot, which the build refuses, #9181), mapped, recursive, and of the types of the api that
+     * list their subtypes ([delivery]): one that lists two, held directly, as an element and nested, and one that lists
+     * one.
      */
     val cartState = """
                 var status: CartStatus = CartStatus.OPEN
@@ -122,7 +123,7 @@ internal class ContractSourcesFixture(val projectDir: File) {
                 var extras: Map<String, Any?> = emptyMap()
                 var totalURLCount: Int = 0
                 @com.fasterxml.jackson.annotation.JsonIgnore
-                var secret: String = ""
+                val secret: String = ""
                 val computed: Int get() = 1
                 var delivery: shopapi.Delivery? = null
                 var deliveries: List<shopapi.Delivery> = emptyList()

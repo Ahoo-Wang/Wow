@@ -146,11 +146,22 @@ class AccessAllowGettersState(val sku: String) {
  */
 class ReadAndWriteOnlyAccessTest {
     /**
-     * The schema of [type]'s property [name], [type] completed as a state, or as a command where it holds a write-only
-     * value, which a command's body carries and a state's snapshot does not (#9143).
+     * The schema of [type]'s property [name], [type] completed as a state; as a command where it holds a write-only
+     * value, which a command's body carries and a state's snapshot does not (#9143); as an event where it holds a
+     * member a sourcing function could assign that Wow's JSON does not read back, which a state's snapshot would not
+     * hold (#9181).
      */
-    private fun propertySchema(type: Class<*>, name: String, command: Boolean = false): Map<*, *> {
-        val fragment = if (command) SchemaIntrospectorFixtures.commandFragment(type) else stateFragment(type)
+    private fun propertySchema(
+        type: Class<*>,
+        name: String,
+        command: Boolean = false,
+        event: Boolean = false,
+    ): Map<*, *> {
+        val fragment = when {
+            command -> SchemaIntrospectorFixtures.commandFragment(type)
+            event -> SchemaIntrospectorFixtures.eventFragment(type)
+            else -> stateFragment(type)
+        }
         val completed = SchemaIntrospector(javaClass.classLoader).complete(fragment)
         val properties = defOf(completed, type)["properties"] as Map<*, *>
         return properties[name] as Map<*, *>
@@ -190,7 +201,8 @@ class ReadAndWriteOnlyAccessTest {
             WowJson.mapper.valueToTree<JsonNode>(read).get("pin").asString().assert().describedAs(type.name)
                 .isEqualTo("fixed")
 
-            val schema = propertySchema(type, "pin")
+            // A READ_ONLY var is one Wow's JSON does not read back, in no snapshot of a state: held on an event (#9181).
+            val schema = propertySchema(type, "pin", event = type != AccessReadOnlyParam::class.java)
             schema["readOnly"].assert().describedAs(type.name).isEqualTo(true)
             schema.containsKey("writeOnly").assert().describedAs(type.name).isFalse()
         }
@@ -302,8 +314,9 @@ class ReadAndWriteOnlyAccessTest {
         tree.has("hidden").assert().isFalse()
         tree.has("internalOnly").assert().isFalse()
 
+        // Its vars Wow's JSON does not read back would be in no snapshot of a state (#9181): held on an event.
         val completed = SchemaIntrospector(javaClass.classLoader)
-            .complete(stateFragment(AccessAllowGettersState::class.java))
+            .complete(SchemaIntrospectorFixtures.eventFragment(AccessAllowGettersState::class.java))
         val properties = defOf(completed, AccessAllowGettersState::class.java)["properties"] as Map<*, *>
         properties.containsKey("draft").assert().isTrue()
         properties.containsKey("hidden").assert().isFalse()
