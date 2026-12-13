@@ -56,7 +56,7 @@ object ConfirmedBeforeTopics {
 }
 
 /**
- * Decision D194 (DX gap G10), with the payment service joining the eShop after the ordering published an order whose
+ * Decision D194 (#4419), with the payment service joining the eShop after the ordering published an order whose
  * stock was confirmed: the order-payment saga reads the ordering's order stream, another context's, from its
  * beginning without any configuration, so the order is not skipped and its payment is requested and charged. Starting
  * at the end, as a subscription of the service's own context does, it would never have seen it.

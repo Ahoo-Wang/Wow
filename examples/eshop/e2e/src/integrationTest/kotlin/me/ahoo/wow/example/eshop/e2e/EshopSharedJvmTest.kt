@@ -35,7 +35,7 @@ import org.springframework.context.annotation.Configuration
 import java.time.Duration
 
 /**
- * eShop services in this one JVM, on one class path that holds every server (decision D169, DX gaps G4 and G21): each
+ * eShop services in this one JVM, on one class path that holds every server (decision D169, #4380, #4385): each
  * selects its own context with `wow.contexts.include`, so each serves that context alone, and none takes another
  * server's copy of its own Manifest for a peer. The basket's and the ordering's sagas send other contexts' commands:
  * each test server keeps its command topics in its JVM.
@@ -70,7 +70,7 @@ class EshopSharedJvmTest {
     }
 
     /**
-     * DX gap G21: the ordering server carries the inventory's Manifest as its peer, and the basket and payment servers
+     * #4385: the ordering server carries the inventory's Manifest as its peer, and the basket and payment servers
      * each carry the ordering's, so on one class path the inventory and ordering nodes find other servers' copies of
      * their own Manifests. They are no peers of the contexts the nodes serve.
      */
