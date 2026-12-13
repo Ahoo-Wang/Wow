@@ -52,6 +52,15 @@ class MongoDroppedLogCollectionTest : MongoLogFixtures() {
     }
 
     @Test
+    fun `a request voided after a drop is voided once`(): Unit = runBlocking {
+        dropAfterFirstAppend(dropped = true)
+        val ref = type.ref("tenant", "voided-${System.nanoTime()}")
+        repeat(VOIDS) { runCatching { log.voidRequest(ref, "voided") } }
+        documents(Filters.eq(MongoEventLog.REQUEST_ID, "voided")).assert().describedAs("voids of the request")
+            .isEqualTo(1L)
+    }
+
+    @Test
     fun `control - with the collection standing one version and one request are stored once`(): Unit = runBlocking {
         holdsOneVersion(dropped = false) { log.append(it) }
         holdsOneRequest(dropped = false) { log.append(it) }
@@ -89,5 +98,6 @@ class MongoDroppedLogCollectionTest : MongoLogFixtures() {
 
     private companion object {
         const val PARTITIONS = 1
+        const val VOIDS = 3
     }
 }
