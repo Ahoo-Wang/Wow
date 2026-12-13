@@ -75,7 +75,7 @@ class LoadBalancedEndpoints private constructor(
 
         /**
          * The endpoints of each context of [services] at the service its `lb://<service>` URI names, through
-         * [loadBalancers]; a URI of another scheme, or with a path, is refused.
+         * [loadBalancers]; a URI of another scheme, or with user info, port, path, query or fragment, is refused.
          */
         @JvmStatic
         fun of(
@@ -85,11 +85,26 @@ class LoadBalancedEndpoints private constructor(
             LoadBalancedEndpoints(
                 loadBalancers,
                 services.mapValues { (context, uri) ->
-                    require(uri.scheme == SCHEME && !uri.authority.isNullOrBlank() && uri.path.isNullOrEmpty()) {
-                        "The service of context $context is lb://<service>: $uri"
+                    val service = serviceIdOf(uri)
+                    require(service != null) {
+                        "The service of context $context must be lb://<service> with no user info, port, path, " +
+                            "query or fragment; the URI is not shown, as a URL may hold a credential."
                     }
-                    uri.authority
+                    service
                 },
             )
+
+        private fun serviceIdOf(uri: URI): String? {
+            if (uri.scheme != SCHEME) return null
+            val raw = uri.rawAuthority
+            val decoded = uri.authority
+            if (raw.isNullOrBlank() || decoded.isNullOrBlank()) return null
+            if (!isPlainServiceName(raw) || !isPlainServiceName(decoded)) return null
+            if (!uri.rawPath.isNullOrEmpty() || uri.rawQuery != null || uri.rawFragment != null) return null
+            return raw
+        }
+
+        private fun isPlainServiceName(name: String): Boolean =
+            '@' !in name && ':' !in name && name.none(Char::isWhitespace)
     }
 }

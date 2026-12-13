@@ -163,10 +163,49 @@ class LoadBalancedEndpointsTest {
     @Test
     fun `a service should be named lb, its name and nothing else`() {
         LoadBalancedEndpoints.of(loadBalancers, mapOf("bank" to URI.create("lb://bank_service")))
-        listOf("http://bank-service", "lb://bank-service/routes", "lb:bank-service").forEach { uri ->
+        listOf(
+            "http://bank-service",
+            "lb://bank-service/routes",
+            "lb://bank-service/",
+            "lb:bank-service",
+            "lb:///routes",
+            "lb://bank-service:8080",
+            "lb://admin@bank-service",
+            "lb://admin@bank_service",
+            "lb://bank-service?token=abc",
+            "lb://bank-service?",
+            "lb://bank-service#frag",
+            "lb://bank-service#",
+            "lb://user%40bank-service",
+            "lb://bank-service%3A8080",
+            "lb://bank%20service",
+        ).forEach { uri ->
             assertThrows<IllegalArgumentException> {
                 LoadBalancedEndpoints.of(loadBalancers, mapOf("bank" to URI.create(uri)))
-            }.message.assert().contains("lb://<service>")
+            }.message.assert().describedAs("refusal for $uri").contains("lb://<service>")
+        }
+    }
+
+    @Test
+    fun `refusal messages should never echo URL credentials (#9316)`() {
+        val secret = "s3cr3t-token"
+        listOf(
+            "http://admin:$secret@bank-service",
+            "lb://admin:$secret@bank-service/routes",
+            "lb://admin:$secret@bank-service",
+            "lb://admin:$secret@bank_service",
+            "lb://bank-service?token=$secret",
+            "lb://bank-service#$secret",
+        ).forEach { raw ->
+            val refusal = assertThrows<IllegalArgumentException> {
+                LoadBalancedEndpoints.of(loadBalancers, mapOf("bank" to URI.create(raw)))
+            }
+            refusal.message!!.assert()
+                .describedAs("refusal for $raw")
+                .contains("bank")
+                .contains("lb://<service>")
+                .doesNotContain(secret)
+                .doesNotContain("admin:")
         }
     }
 
