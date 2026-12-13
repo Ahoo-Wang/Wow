@@ -13,7 +13,16 @@
 
 package me.ahoo.wow.runtime.ledger
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -55,11 +64,14 @@ import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.PartitionedSource
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import tools.jackson.databind.JsonNode
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A service's failure ledger and the ops context end to end on one node (decision D141), over [InMemoryTopics]: the
@@ -320,6 +332,54 @@ class LedgerNodeTest {
             } finally {
                 blind.stop()
             }
+        }
+
+    @Test
+    fun `a start cancelled while checking its ledger topic should rethrow cancellation without warning`(): Unit =
+        runBlocking {
+            val broker = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+            val asked = CompletableDeferred<Unit>()
+            val source = object : PartitionedSource by broker {
+                override suspend fun partitions(topic: String): List<Int> {
+                    if (topic == COMMANDS) {
+                        asked.complete(Unit)
+                        awaitCancellation()
+                    }
+                    return broker.partitions(topic)
+                }
+            }
+            val own = LoopbackClusterChannel()
+            val publisher = ServiceNode(
+                STOCK_SERVICE,
+                "cancel-stock",
+                "cancel-stock.internal:9090",
+                listOf(StockItems().model),
+                stockManifest(),
+                InMemoryBackends(PARTITIONS),
+                own,
+                options = fastNodeOptions().copyWith(ledger = LedgerPublishing(interval = 20.milliseconds)),
+                contracts = ContractDirectory(stockManifest()),
+                topics = SourceTopics(source, PREFIX, broker),
+            ).also { own.bind(it.address, it.forwardHandler) }
+
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            val logger = LoggerFactory.getLogger(ServiceNode::class.java) as Logger
+            logger.addAppender(appender)
+            try {
+                val start = launch { publisher.start() }
+                withTimeout(10.seconds) { asked.await() }
+                start.cancelAndJoin()
+                publisher.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+            } finally {
+                logger.detachAppender(appender)
+                publisher.stop()
+            }
+            appender.list
+                .filter { it.level == Level.WARN }
+                .map { it.formattedMessage }
+                .any { it.contains("takes no ledger command of") }
+                .assert()
+                .isFalse()
         }
 
     private companion object {
