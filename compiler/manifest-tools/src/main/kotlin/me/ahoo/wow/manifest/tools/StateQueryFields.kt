@@ -49,8 +49,9 @@ import tools.jackson.databind.ser.PropertyWriter
  *   below it: the module names the property a query leaf (`<class>#<property>`), which keeps its constant;
  * - a property it writes unwrapped, its properties among its owner's: the owner, a query leaf;
  * - a property it writes under another name: the name, where the compiler reads it, which changes nothing written;
- * - a property it does not write: where Jackson reads it, `@JsonProperty(access = WRITE_ONLY)`, else `@JsonIgnore`,
- *   where the compiler reads the mark, which changes nothing written or read; or the owner, a query leaf;
+ * - a property it does not write: where Jackson reads it, to have Wow's JSON write it, since a snapshot holds no
+ *   other value (#9143), else `@JsonIgnore` where the compiler reads the mark, which changes nothing written or read;
+ *   or the owner, a query leaf;
  * - a name no member of the class goes by, which the compiler read where Jackson does not: the class, a query leaf;
  * - the place of its class's any-getter as Wow's JSON writes it, declared in a shape the compiler reads otherwise
  *   than Jackson (#7779): how to declare it so that the compiler reads it;
@@ -182,9 +183,10 @@ internal object StateQueryFields {
         }
 
         /**
-         * Mark [type]'s property [name], which Wow's JSON does not write, where the compiler reads the mark: as
-         * write-only when Jackson reads it, which it goes on doing, else `@JsonIgnore`; either changes nothing written
-         * or read. Or end the paths at [type].
+         * For [type]'s property [name], which Wow's JSON does not write: when Jackson reads it, have Wow's JSON write
+         * it, since a state's snapshot holds no value it does not write and a decide function would read the default
+         * (#9143); else mark it `@JsonIgnore` where the compiler reads the mark, which changes nothing written or read.
+         * Or end the paths at [type].
          */
         private fun ignoreRemedy(type: JavaType, name: String): String {
             // The description lists a property the class's @JsonIgnoreProperties drops, which Jackson reads no more.
@@ -205,13 +207,9 @@ internal object StateQueryFields {
                 "which changes nothing Wow's JSON writes or reads"
             }
             val mark = if (read) {
-                val places = if (inherited) {
-                    "its getter or its setter"
-                } else {
-                    "its getter, its setter or its primary constructor parameter"
-                }
-                "mark $owner's property $name @JsonProperty(access = WRITE_ONLY) where the compiler reads the mark, " +
-                    "on the property, $places, $applies"
+                "have Wow's JSON write $owner's property $name, which it reads, under that name: a state's snapshot " +
+                    "holds no value Wow's JSON does not write, so a decide function would read its default (a secret " +
+                    "stays written and @Sensitive masks it where it is read)"
             } else {
                 "mark $owner's property $name @JsonIgnore where the compiler reads the mark, on the property or its " +
                     "getter, $applies, as it reads none either"

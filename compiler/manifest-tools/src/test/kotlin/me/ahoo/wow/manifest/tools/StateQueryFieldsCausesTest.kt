@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -136,6 +138,28 @@ class CausesState(val id: String) {
     var kid: CausesKid = CausesKid()
 }
 
+// A property Jackson reads and does not write, whose path the schema does not hold, in a state with an any-getter: the
+// state's own rule cannot tell what such a class writes, so it does not look into it (see #9180).
+@JsonIgnoreProperties(value = ["pin"], allowSetters = true)
+class CausesOpenSecretState(val id: String) {
+    var pin: String = "p"
+
+    private val extras = LinkedHashMap<String, String>()
+
+    @JsonAnyGetter
+    fun extras(): Map<String, String> = extras
+
+    @JsonAnySetter
+    fun put(key: String, value: String) {
+        extras[key] = value
+    }
+}
+
+object CausesOpenSecretStateProperties : SnapshotProperties() {
+    val STATE__ID: QueryField<String> = QueryField.of("state.id")
+    val STATE__PIN: QueryField<String> = QueryField.of("state.pin")
+}
+
 // A state whose explicit schema override omits a property Wow's JSON writes, exercising the root-state fallback.
 class CausesOmittedNoteState(val id: String, val note: String = "n")
 
@@ -174,6 +198,19 @@ object CausesStateProperties : SnapshotProperties() {
  * the schema holds.
  */
 class StateQueryFieldsCausesTest {
+    @Test
+    fun `a property Jackson reads and does not write is named with the way to have it written`(@TempDir dir: File) {
+        val fragment = File(dir, "fragment.json")
+        ManifestJson.write(SchemaIntrospectorFixtures.stateFragment(CausesOpenSecretState::class.java), fragment)
+        assertThrows<IllegalStateException> {
+            ManifestTools.completeFragment(fragment, File(dir, "completed.json"), OVERRIDES)
+        }.message.assert().contains(
+            "names state.pin, a property Wow's JSON does not write",
+            "have Wow's JSON write ${name("OpenSecretState")}'s property pin, which it reads, under that name: a " +
+                "state's snapshot holds no value Wow's JSON does not write",
+        ).doesNotContain("WRITE_ONLY")
+    }
+
     @Test
     fun `each refused constant names its cause and its remedy`(@TempDir dir: File) {
         val fragment = File(dir, "fragment.json")

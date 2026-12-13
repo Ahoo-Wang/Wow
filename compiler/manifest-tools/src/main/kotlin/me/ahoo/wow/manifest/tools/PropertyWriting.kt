@@ -29,10 +29,12 @@ import tools.jackson.databind.deser.impl.SetterlessProperty
 import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedMethod
+import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.std.StdConvertingSerializer
+import java.lang.reflect.Method
 import kotlin.reflect.KMutableProperty
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.javaSetter
@@ -219,6 +221,21 @@ internal fun isKotlinSetterOf(settable: SettableBeanProperty, paired: Set<String
         setter.declaringClass.kotlin.memberProperties.firstOrNull { (it as? KMutableProperty<*>)?.javaSetter == setter }
     } ?: return false
     return property.name in paired
+}
+
+/**
+ * Whether [settable] is a creator's parameter of a Kotlin `var` whose setter is one of [pairedSetters]: Jackson reads
+ * and writes the property again under its setter's name (`region$module` for an `internal var`, a `@JvmName` one), and
+ * sets the value through it once the constructor has run, so the parameter reads nothing the writer leaves out.
+ */
+internal fun isCreatorOfPairedSetter(settable: SettableBeanProperty, pairedSetters: Set<Method>): Boolean {
+    if (settable !is CreatorProperty || pairedSetters.isEmpty()) return false
+    val parameter = settable.member as? AnnotatedParameter ?: return false
+    val name = KotlinCreators.parameterOf(parameter)?.name ?: return false
+    val property = attempt {
+        parameter.owner.declaringClass.kotlin.memberProperties.firstOrNull { it.name == name }
+    } as? KMutableProperty<*> ?: return false
+    return property.javaSetter in pairedSetters
 }
 
 internal fun readKindOf(definition: BeanPropertyDefinition): Node.Read? = when {

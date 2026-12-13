@@ -98,15 +98,16 @@ internal object UnwrittenReads {
             override fun written(owner: Node.Object): Set<String>? = WOW_JSON.written(owner)
 
             // A back reference's reader sets it from the object that holds it, whatever the JSON holds.
-            override fun loses(property: Node.Property): Boolean = Shape.MANAGED_REFERENCE !in property.shapes
+            override fun loses(property: Node.Property): Boolean =
+                super.loses(property) && Shape.MANAGED_REFERENCE !in property.shapes
         },
         ;
 
         /**
-         * Whether a value this writer leaves out, which the class reads as [property], is refused: every one, but a
-         * managed back reference on a state.
+         * Whether a value this writer leaves out, which the class reads as [property], is refused: every one but one
+         * a written property's setter sets again ([Node.Property.setAgain]), and a managed back reference on a state.
          */
-        open fun loses(property: Node.Property): Boolean = true
+        open fun loses(property: Node.Property): Boolean = !property.setAgain
 
         /**
          * The names this writer writes of [owner]: of its class, for the body a node writes; of the object at its

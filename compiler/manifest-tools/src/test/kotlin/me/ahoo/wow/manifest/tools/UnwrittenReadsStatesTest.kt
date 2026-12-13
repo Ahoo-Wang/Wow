@@ -123,6 +123,18 @@ class UnwrittenReadsStatesTest {
         var isOpen: Boolean = false
     }
 
+    /**
+     * An internal `var` constructor property: its creator reads `region`, its setter `region$<module>`, which Wow's
+     * JSON writes, so a snapshot sets it again after the constructor gave it its default.
+     */
+    class InternalVar(val note: String, internal var region: String = "default")
+
+    /** A constructor property whose getter and setter are named apart from it: written and read as `pinCode`. */
+    class JvmNamedVar(
+        val note: String,
+        @get:JvmName("getPinCode") @set:JvmName("setPinCode") var pin: String = "default",
+    )
+
     /** On an event, the same two: read and written under their names, as on a state (#9175). */
     class KotlinSettersEvent(val note: String) {
         var dept: Dept = Dept("d")
@@ -302,6 +314,13 @@ class UnwrittenReadsStatesTest {
     }
 
     @Test
+    fun `an event whose constructor property a written setter sets again should build`() {
+        complete(Plain::class.java, InternalVar::class.java).exceptionOrNull().assert().isNull()
+        complete(Plain::class.java, JvmNamedVar::class.java).exceptionOrNull().assert().isNull()
+        (roundTrip(InternalVar("n", "r")).getOrThrow() as InternalVar).region.assert().isEqualTo("r")
+    }
+
+    @Test
     fun `an event that unwraps a value whose class writes nothing should fail the generation, as a state`() {
         complete(Plain::class.java, HoldsUnwrappedNothingWritten::class.java).exceptionOrNull()?.message.assert()
             .contains("Events whose classes read a value Wow's JSON leaves out", "pin, a setter of")
@@ -443,6 +462,8 @@ class UnwrittenReadsStatesTest {
             accepted(Plain("n", "s")) { (it as Plain).secret },
             accepted(ValueClassVar("n").also { it.dept = Dept("x") }) { (it as ValueClassVar).dept },
             accepted(IsBooleanVar("n").also { it.isOpen = true }) { (it as IsBooleanVar).isOpen },
+            accepted(InternalVar("n", "r")) { (it as InternalVar).region },
+            accepted(JvmNamedVar("n", "p")) { (it as JvmNamedVar).pin },
             accepted(IgnoredComputed("n")) { (it as IgnoredComputed).shout },
             // A managed reference builds only under a declared schema; the back reference is still walked.
             accepted(

@@ -155,7 +155,9 @@ internal sealed interface WrittenNode {
      * write-only one, which nothing places); [ownSerializer] the class of the serializer it is written by when that is
      * not the one its value's type has (a property's `@JsonSerialize` or `@JsonFormat`, a module's choice); [sensitive]
      * whether it carries `@Sensitive`, itself, through an annotation class or on its value's class; [writeOnlyMark]
-     * whether a member Jackson holds for it says `WRITE_ONLY`; [shapes] the shapes its writer's or reader's state
+     * whether a member Jackson holds for it says `WRITE_ONLY`; [setAgain] whether a creator reads it as a Kotlin `var`
+     * whose setter Jackson reads, and Wow's JSON writes, under another name, which sets the value again once the
+     * constructor has run (#9143); [shapes] the shapes its writer's or reader's state
      * shows: a rename, an inclusion, an access, a view, a managed reference.
      */
     data class Property(
@@ -173,6 +175,7 @@ internal sealed interface WrittenNode {
         val sensitive: Boolean,
         val writeOnlyMark: Boolean,
         val shapes: Set<Shape>,
+        val setAgain: Boolean = false,
     ) {
         /** Whether the reader reads it and the writer writes none of it. */
         val writeOnly: Boolean get() = read != null && !written
