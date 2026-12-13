@@ -22,6 +22,7 @@ import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.lang.reflect.Member
 import java.lang.reflect.Modifier
 import kotlin.reflect.KMutableProperty
+import kotlin.reflect.KVisibility
 import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
@@ -205,15 +206,28 @@ internal object UnheldStateMembers {
     /** A member a sourcing function can assign: [accessors] are its field, getter and setter. */
     private class Assignable(val declaring: Class<*>, val name: String, val accessors: List<Member>)
 
-    /** [type]'s members assignable after construction, its own and its supertypes', each level read as it is written. */
-    private fun assignableOf(type: Class<*>): List<Assignable> =
-        generateSequence(type) { it.superclass }.takeWhile { !isPlatform(it) }.flatMap { level ->
-            if (level.isAnnotationPresent(Metadata::class.java)) kotlinAssignable(level) else javaAssignable(level)
+    /**
+     * [type]'s members assignable after construction, its own and its supertypes', each level read as it is written.
+     * A Kotlin property a subclass overrides is not one: its accessors dispatch to the override, so nothing assigns its
+     * field.
+     */
+    private fun assignableOf(type: Class<*>): List<Assignable> {
+        val overridden = HashSet<String>()
+        return generateSequence(type) { it.superclass }.takeWhile { !isPlatform(it) }.flatMap { level ->
+            if (level.isAnnotationPresent(Metadata::class.java)) {
+                val own = kotlinAssignable(level, overridden).toList()
+                overridden += level.kotlin.declaredMemberProperties.map { it.name }
+                own.asSequence()
+            } else {
+                javaAssignable(level)
+            }
         }.toList()
+    }
 
-    private fun kotlinAssignable(level: Class<*>): Sequence<Assignable> =
+    private fun kotlinAssignable(level: Class<*>, overridden: Set<String>): Sequence<Assignable> =
         level.kotlin.declaredMemberProperties.asSequence()
             .filterIsInstance<KMutableProperty<*>>()
+            .filter { it.visibility == KVisibility.PRIVATE || it.name !in overridden }
             .mapNotNull { property ->
                 val field = attempt { property.javaField } ?: return@mapNotNull null
                 val accessors = listOfNotNull(field, attempt { property.javaGetter }, attempt { property.javaSetter })
