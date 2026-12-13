@@ -15,12 +15,16 @@ import { describe, expect, it } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
+  defineView,
   text,
   textKeyOf,
   withText,
+  type Issue,
 } from '../src/index.js';
 import { say } from '../src/model/text.js';
+import { sayDefinition } from '../src/runtime/definitions.js';
 import { ordersDefinition, testSource, resourcesOf } from './fixtures.js';
+import { describedField, ordersDescriptor } from './fixtures/descriptor.js';
 
 /** host-integration.md 3.1: a definition written in keys, said in words. */
 describe('text', () => {
@@ -121,5 +125,142 @@ describe('text', () => {
         severity: 'warning',
       }),
     ]);
+  });
+
+  describe('built-in Wow system field labels in sayDefinition and ViewEngine (#9196)', () => {
+    const systemFields = [
+      'aggregateId',
+      'tenantId',
+      'ownerId',
+      'spaceId',
+      'version',
+      'deleted',
+      'firstEventTime',
+      'lastEventTime',
+      'firstOperator.id',
+      'operator.id',
+    ] as const;
+
+    const systemDefinition = (
+      overrides: {
+        title?: string;
+        extraFields?: Record<string, string>;
+      } = {},
+    ) => {
+      const base = ordersDescriptor();
+      const descriptor = {
+        ...base,
+        fields: [
+          ...base.fields,
+          ...systemFields.map(path => describedField(path)),
+        ],
+      };
+      return defineView(descriptor, {
+        id: 'orders',
+        source: 'orders',
+        title: overrides.title ?? 'Orders',
+        fields: {
+          ...Object.fromEntries(systemFields.map(path => [path, {}])),
+          ...overrides.extraFields,
+        },
+        record: { rowKey: 'aggregateId', paging: 'paged', layouts: ['table'] },
+      });
+    };
+
+    it('treats built-in label.field.* keys as known in sayDefinition without suppressing unknown keys', () => {
+      const definition = systemDefinition();
+      expect(sayDefinition(definition).findings).toEqual([]);
+
+      // Host override takes precedence when provided.
+      const overridden = sayDefinition(definition, key =>
+        key === 'label.field.aggregateId' ? 'Order ID' : undefined,
+      );
+      expect(overridden.findings).toEqual([]);
+      expect(
+        overridden.definition.kind === 'data'
+          ? overridden.definition.fields[0].label
+          : null,
+      ).toBe('Order ID');
+
+      // Unknown custom keys, misspelled label.field.* keys, non-built-in
+      // UI keys, and embedded unknown keys still emit definition.text.unknown.
+      const mixed = systemDefinition({
+        title: `${text('label.field.aggregateId')} · ${text('orders.missing')}`,
+        extraFields: {
+          id: text('label.field.nonexistent'),
+          warehouse: text('label.field.search'),
+        },
+      });
+      expect(sayDefinition(mixed).findings).toEqual([
+        expect.objectContaining({
+          code: 'definition.text.unknown',
+          path: ['title'],
+          params: { key: 'orders.missing' },
+          severity: 'warning',
+        }),
+        expect.objectContaining({
+          code: 'definition.text.unknown',
+          params: { key: 'label.field.nonexistent' },
+          severity: 'warning',
+        }),
+        expect.objectContaining({
+          code: 'definition.text.unknown',
+          params: { key: 'label.field.search' },
+          severity: 'warning',
+        }),
+      ]);
+    });
+
+    it('does not warn on built-in label.field.* keys in ViewEngine registration or setText', () => {
+      const definition = systemDefinition({ title: text('orders.title') });
+      const reported: Issue[] = [];
+      const engine = new ViewEngine({
+        resources: [{ definition, source: testSource() }],
+        text: key => (key === 'orders.title' ? 'Orders' : undefined),
+        store: new MemoryViewStore(),
+        onIssue: found => reported.push(found),
+      });
+
+      expect(reported).toEqual([]);
+      expect(engine.definitionIssues('orders')).toEqual([]);
+
+      // A Provider passing only built-in UI chrome (no host keys) does not
+      // trigger spurious definition.text.fallback on host keys.
+      engine.setText(
+        key => (key === 'label.field.aggregateId' ? 'Aggregate ID' : undefined),
+        'en',
+      );
+      expect(reported).toEqual([]);
+
+      // Switching to host-only words without merging UI catalogues does not
+      // warn on built-in label.field.* keys.
+      engine.setText(
+        key => (key === 'orders.title' ? '订单' : undefined),
+        'zh-CN',
+      );
+      expect(reported).toEqual([]);
+    });
+
+    it('still warns in ViewEngine when a definition uses a non-built-in label.field.* key', () => {
+      const definition = systemDefinition({
+        extraFields: { id: text('label.field.nonexistent') },
+      });
+      const reported: Issue[] = [];
+      const engine = new ViewEngine({
+        resources: [{ definition, source: testSource() }],
+        text: () => undefined,
+        store: new MemoryViewStore(),
+        onIssue: found => reported.push(found),
+      });
+
+      expect(reported).toEqual([
+        expect.objectContaining({
+          code: 'definition.text.unknown',
+          params: { key: 'label.field.nonexistent' },
+          severity: 'warning',
+        }),
+      ]);
+      expect(engine.definitionIssues('orders')).toEqual(reported);
+    });
   });
 });

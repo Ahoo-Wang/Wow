@@ -317,18 +317,28 @@ function kindOf(
  * without emitting `definition.field.unlabelled` when the host and descriptor
  * leave them unnamed.
  */
-const WOW_SYSTEM_FIELD_LABELS: Readonly<Record<string, string>> = {
-  aggregateId: text('label.field.aggregateId'),
-  tenantId: text('label.field.tenantId'),
-  ownerId: text('label.field.ownerId'),
-  spaceId: text('label.field.spaceId'),
-  version: text('label.field.version'),
-  deleted: text('label.field.deleted'),
-  firstEventTime: text('label.field.firstEventTime'),
-  lastEventTime: text('label.field.lastEventTime'),
-  'firstOperator.id': text('label.field.firstOperator.id'),
-  'operator.id': text('label.field.operator.id'),
+const WOW_SYSTEM_FIELD_LABEL_KEYS: Readonly<Record<string, string>> = {
+  aggregateId: 'label.field.aggregateId',
+  tenantId: 'label.field.tenantId',
+  ownerId: 'label.field.ownerId',
+  spaceId: 'label.field.spaceId',
+  version: 'label.field.version',
+  deleted: 'label.field.deleted',
+  firstEventTime: 'label.field.firstEventTime',
+  lastEventTime: 'label.field.lastEventTime',
+  'firstOperator.id': 'label.field.firstOperator.id',
+  'operator.id': 'label.field.operator.id',
 };
+
+/**
+ * Built-in message keys injected by `defineView` for standard Wow snapshot
+ * metadata fields. Bundled in the default UI catalogues (`en` / `zhCN`), so
+ * `sayDefinition` and `admit` recognize them as known without host-supplied
+ * translations.
+ */
+export const BUILTIN_SYSTEM_FIELD_LABEL_KEYS: ReadonlySet<string> = new Set(
+  Object.values(WOW_SYSTEM_FIELD_LABEL_KEYS),
+);
 
 /**
  * The host's word, else the domain's title (the summary the model declares
@@ -358,13 +368,13 @@ function labelOf(
     );
     return title ?? description ?? path;
   }
-  const builtIn = Object.prototype.hasOwnProperty.call(
-    WOW_SYSTEM_FIELD_LABELS,
+  const builtInKey = Object.prototype.hasOwnProperty.call(
+    WOW_SYSTEM_FIELD_LABEL_KEYS,
     path,
   )
-    ? WOW_SYSTEM_FIELD_LABELS[path]
+    ? WOW_SYSTEM_FIELD_LABEL_KEYS[path]
     : undefined;
-  if (builtIn !== undefined) return builtIn;
+  if (builtInKey !== undefined) return text(builtInKey);
   findings.push(found('definition.field.unlabelled', { field: path }, 'note'));
   return path;
 }

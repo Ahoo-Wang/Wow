@@ -14,6 +14,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MemoryViewStore,
+  defineView,
   text,
   ViewEngine,
   type Issue,
@@ -183,5 +184,102 @@ describe('admit', () => {
         found => found.code,
       ),
     ).not.toContain('definition.fieldGroup.invalid');
+  });
+
+  describe('built-in Wow system field labels (#9196)', () => {
+    const systemFields = [
+      'aggregateId',
+      'tenantId',
+      'ownerId',
+      'spaceId',
+      'version',
+      'deleted',
+      'firstEventTime',
+      'lastEventTime',
+      'firstOperator.id',
+      'operator.id',
+    ] as const;
+
+    const systemDescriptor = () => {
+      const base = ordersDescriptor();
+      return {
+        ...base,
+        fields: [
+          ...base.fields,
+          ...systemFields.map(path => describedField(path)),
+        ],
+      };
+    };
+
+    it('admits defineView built-in label.field.* keys without options.text or UI catalogues', () => {
+      const descriptor = systemDescriptor();
+      const orders = defineView(descriptor, {
+        id: 'orders',
+        title: 'Orders',
+        source: 'orders',
+        fields: Object.fromEntries(systemFields.map(path => [path, {}])),
+        record: { rowKey: 'aggregateId', paging: 'paged', layouts: ['table'] },
+      });
+
+      expect(admit([orders], { orders: descriptor })).toEqual([]);
+    });
+
+    it('admits defineView built-in label.field.* keys when options.text supplies only host words', () => {
+      const descriptor = systemDescriptor();
+      const orders = defineView(descriptor, {
+        id: 'orders',
+        title: text('orders.title'),
+        source: 'orders',
+        fields: Object.fromEntries(systemFields.map(path => [path, {}])),
+        record: { rowKey: 'aggregateId', paging: 'paged', layouts: ['table'] },
+      });
+
+      expect(
+        admit(
+          [orders],
+          { orders: descriptor },
+          {
+            text: key => (key === 'orders.title' ? 'Orders' : undefined),
+          },
+        ),
+      ).toEqual([]);
+    });
+
+    it('still reports definition.text.unknown for non-built-in label.field.* and unknown custom keys', () => {
+      const descriptor = systemDescriptor();
+      const orders = defineView(descriptor, {
+        id: 'orders',
+        title: text('orders.unknown'),
+        source: 'orders',
+        fields: {
+          aggregateId: {},
+          id: text('label.field.nonexistent'),
+          warehouse: text('label.field.search'),
+        },
+        record: { rowKey: 'aggregateId', paging: 'paged', layouts: ['table'] },
+      });
+
+      const found = admit([orders], { orders: descriptor });
+      expect(found).toEqual([
+        expect.objectContaining({
+          definitionId: 'orders',
+          code: 'definition.text.unknown',
+          params: { key: 'orders.unknown' },
+          severity: 'warning',
+        }),
+        expect.objectContaining({
+          definitionId: 'orders',
+          code: 'definition.text.unknown',
+          params: { key: 'label.field.nonexistent' },
+          severity: 'warning',
+        }),
+        expect.objectContaining({
+          definitionId: 'orders',
+          code: 'definition.text.unknown',
+          params: { key: 'label.field.search' },
+          severity: 'warning',
+        }),
+      ]);
+    });
   });
 });
