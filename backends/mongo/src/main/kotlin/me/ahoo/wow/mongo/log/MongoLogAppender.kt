@@ -27,6 +27,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.MAX_SEALED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.POSITION_INDEX
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_INDEX
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION_KEY
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -137,7 +138,8 @@ internal class MongoLogAppender(
         document[ID] = positionId(partition, sequence)
         close(collection, allocation, deadline)
         val outcome = try {
-            deadline.of(collection.appends).insertOne(document)
+            val write = MongoLogWrites.stream(document)
+            deadline.of(collection.appends).replaceOne(write.filter, write.replacement, write.replaceOptions)
             sequencer.settle(partition, sequence)
             lastSequences[stream.ref] = LastSequence(stream.version, sequence)
             return AppendOutcome.Committed(LogPosition(partition, sequence))
@@ -145,17 +147,21 @@ internal class MongoLogAppender(
             // The driver refused the document before sending it.
             AppendOutcome.Rejected(tooLarge)
         } catch (failure: MongoException) {
-            if (failure.isDuplicateKey() && isPositionTaken(failure.message.orEmpty())) {
+            if (MongoFailures.isHintRefused(failure)) {
+                // The collection lost its keys under this node: the write wrote nothing, and its type is refused once.
+                AppendOutcome.Unwritable(collections.lost(collection, VERSION_KEY, failure))
+            } else if (failure.isDuplicateKey() && isPositionTaken(failure.message.orEmpty())) {
                 sequencer.abandon(partition, sequence)
                 // Settled once a majority holds what took it, a seal's placeholder that may yet be rolled back (#6745).
                 placeholders.taken(collection, partition, sequence, deadline)
                 return null
-            }
-            try {
-                outcomeOf(failure, collection, stream, deadline)
-            } catch (thrown: MongoException) {
-                placeholders.fill(collection, partition, sequence, GAP_FAILED, deadline)
-                throw thrown
+            } else {
+                try {
+                    outcomeOf(failure, collection, stream, deadline)
+                } catch (thrown: MongoException) {
+                    placeholders.fill(collection, partition, sequence, GAP_FAILED, deadline)
+                    throw thrown
+                }
             }
         } catch (
             // Any other failure out of the insert call, or after it: thrown only when it surely sent nothing (#8079).
@@ -208,7 +214,8 @@ internal class MongoLogAppender(
         deadline: AppendDeadline,
     ) =
         when {
-            MongoFailures.isTooLarge(failure) -> AppendOutcome.Rejected(failure)
+            MongoFailures.isTooLarge(failure) || failure.code == MongoFailures.UPSERT_TOO_LARGE ->
+                AppendOutcome.Rejected(failure)
             !failure.isDuplicateKey() ->
                 if (MongoFailures.wroteNothing(failure)) throw failure else unknown(collection, failure)
             else -> keyRefused(failure, collection, stream, deadline)

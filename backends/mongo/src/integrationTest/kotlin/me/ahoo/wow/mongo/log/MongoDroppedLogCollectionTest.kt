@@ -16,6 +16,9 @@ package me.ahoo.wow.mongo.log
 import com.mongodb.client.model.Filters
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.MongoNoneFixtures
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -61,6 +64,27 @@ class MongoDroppedLogCollectionTest : MongoLogFixtures() {
     }
 
     @Test
+    fun `under ddl none an append after a drop is refused, naming the version key, until the key is made`(): Unit =
+        runBlocking {
+            val database = MongoNoneFixtures.newDatabase()
+            val context = MongoLogFixture.newContext("dropped")
+            MongoNoneFixtures.log(database, context, Ddl.AUTO, listOf(MongoNoneFixtures.ORDER))
+            val log = MongoNoneFixtures.log(database, context, Ddl.NONE)
+            val order = AggregateType(context, MongoNoneFixtures.ORDER)
+            log.append(MongoNoneFixtures.stream(order.ref("t", "a"))).assert()
+                .isInstanceOf(AppendOutcome.Committed::class.java)
+            val collection = MongoLogFixture.client.getDatabase(database)
+                .getCollection(MongoNoneFixtures.logName(context))
+            collection.drop()
+            repeat(ATTEMPTS) {
+                runCatching { log.append(MongoNoneFixtures.stream(order.ref("t", "b"))) }.exceptionOrNull()
+                    .assert().isInstanceOf(IllegalStateException::class.java)
+                    .hasMessageContaining(MongoEventLog.VERSION_KEY)
+            }
+            collection.countDocuments(Filters.exists(MongoEventLog.VERSION)).assert().isEqualTo(0L)
+        }
+
+    @Test
     fun `control - with the collection standing one version and one request are stored once`(): Unit = runBlocking {
         holdsOneVersion(dropped = false) { log.append(it) }
         holdsOneRequest(dropped = false) { log.append(it) }
@@ -69,20 +93,32 @@ class MongoDroppedLogCollectionTest : MongoLogFixtures() {
     private suspend fun holdsOneVersion(dropped: Boolean, append: suspend (EventStreamRecord) -> AppendOutcome) {
         val id = "version-$dropped-${System.nanoTime()}"
         dropAfterFirstAppend(dropped)
-        append(stream(id, 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        append(stream(id, 1)).assert().isNotInstanceOf(AppendOutcome.Committed::class.java)
-        documents(Filters.eq(MongoEventLog.AGGREGATE_ID, id)).assert().describedAs("streams of $id at version 1")
-            .isEqualTo(1L)
+        // Three requests at one version: one commits, the others conflict, or are refused while the key is missing.
+        val outcomes = List(ATTEMPTS) { runCatching { append(stream(id, 1)) } }
+        holds(dropped, outcomes, Filters.eq(MongoEventLog.AGGREGATE_ID, id))
     }
 
     private suspend fun holdsOneRequest(dropped: Boolean, append: suspend (EventStreamRecord) -> AppendOutcome) {
         val id = "request-$dropped-${System.nanoTime()}"
         dropAfterFirstAppend(dropped)
         val stream = stream(id, 1)
-        append(stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        append(stream).assert().isNotInstanceOf(AppendOutcome.Committed::class.java)
-        documents(Filters.eq(MongoEventLog.REQUEST_ID, stream.requestId)).assert()
-            .describedAs("streams of request ${stream.requestId}").isEqualTo(1L)
+        val outcomes = List(ATTEMPTS) { runCatching { append(stream) } }
+        holds(dropped, outcomes, Filters.eq(MongoEventLog.REQUEST_ID, stream.requestId))
+    }
+
+    /**
+     * One of [outcomes] committed and [filter] finds one stream; after a drop, the first was refused, naming the key the
+     * collection lost: thrown alone, [AppendOutcome.Unwritable] in a group.
+     */
+    private fun holds(dropped: Boolean, outcomes: List<Result<AppendOutcome>>, filter: Bson) {
+        if (dropped) {
+            val first = outcomes.first()
+            val refusal = first.exceptionOrNull() ?: (first.getOrNull() as? AppendOutcome.Unwritable)?.cause
+            refusal.assert().describedAs("the first append after the drop")
+                .isInstanceOf(IllegalStateException::class.java).hasMessageContaining(MongoEventLog.VERSION_KEY)
+        }
+        outcomes.count { it.getOrNull() is AppendOutcome.Committed }.assert().describedAs("commits").isEqualTo(1)
+        documents(filter).assert().describedAs("streams stored").isEqualTo(1L)
     }
 
     /** One append makes sure of the collection in this log; [dropped] then drops it, as an operator would. */
@@ -99,5 +135,6 @@ class MongoDroppedLogCollectionTest : MongoLogFixtures() {
     private companion object {
         const val PARTITIONS = 1
         const val VOIDS = 3
+        const val ATTEMPTS = 3
     }
 }

@@ -283,9 +283,11 @@ class MongoTimerStore(
             setOrUnset(OWNER_ID, timer.scope.ownerId),
             setOrUnset(SPACE_ID, timer.scope.spaceId),
         )
-        conditionalUpsert { upsert ->
-            val result = timers.updateOne(replaceable, write, UpdateOptions().upsert(upsert))
-            result.upsertedId != null || result.matchedCount == 1L
+        keys.hinted(timers) {
+            conditionalUpsert { upsert ->
+                val result = timers.updateOne(replaceable, write, UpdateOptions().upsert(upsert).hintString(keys.hint))
+                result.upsertedId != null || result.matchedCount == 1L
+            }
         }
     }
 

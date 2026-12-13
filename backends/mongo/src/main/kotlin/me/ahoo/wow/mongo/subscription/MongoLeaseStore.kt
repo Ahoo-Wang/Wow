@@ -132,8 +132,10 @@ class MongoLeaseStore(
                         .append(EXPIRES_AT, deadline.expiresAt),
                 ),
             )
-            conditionalUpsert { upsert ->
-                deadline.of(leases).findOneAndUpdate(takeable, take, returnAfter(upsert))?.let { leaseOf(it) }
+            leaseKeys.hinted(leases) {
+                conditionalUpsert { upsert ->
+                    deadline.of(leases).findOneAndUpdate(takeable, take, returnAfter(upsert))?.let { leaseOf(it) }
+                }
             }
         }
 
@@ -196,18 +198,20 @@ class MongoLeaseStore(
         memberKeys.beforeWrite(deadline.of(members), deadline.left())
         val expiresAt = deadline.expiresAt
         val sorted = groups.toSortedSet()
-        conditionalUpsert { upsert ->
-            deadline.of(members).updateOne(
-                memberFilter(service, membership, node),
-                Updates.combine(
-                    Updates.set(ADDRESS, address),
-                    Updates.set(EXPIRES_AT, expiresAt),
-                    Updates.set(GROUPS, sorted.toList()),
-                    // A null is left out, as everywhere in Wow's documents.
-                    wowVersion?.let { Updates.set(WOW_VERSION, it) } ?: Updates.unset(WOW_VERSION),
-                ),
-                UpdateOptions().upsert(upsert)
-            )
+        memberKeys.hinted(members) {
+            conditionalUpsert { upsert ->
+                deadline.of(members).updateOne(
+                    memberFilter(service, membership, node),
+                    Updates.combine(
+                        Updates.set(ADDRESS, address),
+                        Updates.set(EXPIRES_AT, expiresAt),
+                        Updates.set(GROUPS, sorted.toList()),
+                        // A null is left out, as everywhere in Wow's documents.
+                        wowVersion?.let { Updates.set(WOW_VERSION, it) } ?: Updates.unset(WOW_VERSION),
+                    ),
+                    UpdateOptions().upsert(upsert).hintString(MEMBER_KEY),
+                )
+            }
         }
         expired.due(service, membership, ttl)?.let { before ->
             deleteExpired(service, membership, before, deadline.of(members, expired.deleteBound(ttl)))
@@ -316,7 +320,7 @@ class MongoLeaseStore(
         Filters.and(membershipFilter(service, membership), Filters.eq(NODE, node))
 
     private fun returnAfter(upsert: Boolean) =
-        FindOneAndUpdateOptions().upsert(upsert).returnDocument(ReturnDocument.AFTER)
+        FindOneAndUpdateOptions().upsert(upsert).returnDocument(ReturnDocument.AFTER).hintString(LEASE_KEY)
 
     private fun leaseOf(document: Document) = Lease(
         group = LeaseGroup(document.getString(SERVICE), document.getString(GROUP)),

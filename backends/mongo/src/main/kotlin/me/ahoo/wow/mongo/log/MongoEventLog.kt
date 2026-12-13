@@ -305,7 +305,10 @@ class MongoEventLog(
                 if (!grouped) throw refused
                 return@mongo AppendOutcome.Unwritable(refused)
             }
-            appender.appendNow(stream, transport, exact, AppendDeadline(appendMillis))
+            appender.appendNow(stream, transport, exact, AppendDeadline(appendMillis)).also { outcome ->
+                // A collection found without its keys: thrown, as a collection the store cannot make sure of is.
+                if (!grouped && outcome is AppendOutcome.Unwritable) throw outcome.cause
+            }
         }.also { outcome ->
             if (outcome is AppendOutcome.Committed) pacer.committed(outcome.position.partition)
         }
@@ -459,7 +462,10 @@ class MongoEventLog(
      * request in that partition meets it.
      */
     override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = dispatcher.mongo {
-        lookups.voidIn(collections.writable(ref.type), ref, requestId, AppendDeadline(appendMillis))
+        val collection = collections.writable(ref.type)
+        collections.hinted(collection, REQUEST_KEY) {
+            lookups.voidIn(collection, ref, requestId, AppendDeadline(appendMillis))
+        }
     }
 
     /** The request key is unique within a partition: a creation's id is claimed ([MongoCreationClaims]). */

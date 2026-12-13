@@ -18,7 +18,7 @@ import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoException
 import com.mongodb.WriteError
 import com.mongodb.client.model.Filters
-import com.mongodb.client.model.InsertManyOptions
+import com.mongodb.client.model.BulkWriteOptions
 import com.mongodb.client.model.Projections
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.mongo.MongoFailures
@@ -28,6 +28,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION_KEY
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -266,7 +267,7 @@ internal class MongoLogGroupAppender(
     ): List<Pair<Member, AppendOutcome?>> {
         val failures: Map<Int, WriteError> = try {
             deadline.of(collection.appends)
-                .insertMany(members.map { it.document }, InsertManyOptions().ordered(ordered))
+                .bulkWrite(members.map { MongoLogWrites.stream(it.document) }, BulkWriteOptions().ordered(ordered))
             emptyMap()
         } catch (bulk: MongoBulkWriteException) {
             if (bulk.writeConcernError != null) {
@@ -436,7 +437,12 @@ internal class MongoLogGroupAppender(
         deadline: AppendDeadline,
     ) =
         when {
-            error.code == MongoFailures.BSON_OBJECT_TOO_LARGE -> AppendOutcome.Rejected(
+            // The collection lost its keys under this node: the write wrote nothing, and its type is refused once.
+            MongoFailures.isHintRefused(error) -> AppendOutcome.Unwritable(
+                collections.lost(collection, VERSION_KEY, MongoException(error.code, error.message)),
+            )
+            error.code == MongoFailures.BSON_OBJECT_TOO_LARGE || error.code == MongoFailures.UPSERT_TOO_LARGE ->
+                AppendOutcome.Rejected(
                 MongoException(error.code, error.message)
             )
             error.category != ErrorCategory.DUPLICATE_KEY -> AppendOutcome.Unknown(

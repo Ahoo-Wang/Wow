@@ -118,7 +118,7 @@ internal class MongoLogCollections(
     private val ensured = EnsuredOnce<String, AggregateCollection>()
 
     /** The unique keys an append stands on, looked for under `ddl: none` before a collection's first write. */
-    private val keys = MongoUniqueKeys(INDEXES, ddl)
+    private val keys = MongoUniqueKeys(INDEXES, ddl, held = "entries")
 
     /** The access schema the node serves for each aggregate, recorded as its walk when its collection is registered. */
     @Volatile
@@ -160,6 +160,18 @@ internal class MongoLogCollections(
             )
         }
     }
+
+    /**
+     * The refusal of a write into [collection] that found it without its unique key [key] ([failure], the server's
+     * refusal of the write's hint): it wrote nothing, and the collection is made sure of again at its next write
+     * ([writable], [MongoUniqueKeys.refusal]).
+     */
+    fun lost(collection: AggregateCollection, key: String, failure: MongoException): IllegalStateException =
+        keys.refusal(collection.name, key, failure)
+
+    /** Runs [write] of [collection], which names its unique key [key] as its hint ([MongoUniqueKeys.hinted]). */
+    fun <T> hinted(collection: AggregateCollection, key: String, write: () -> T): T =
+        keys.hinted(collection.log, key, write)
 
     /**
      * The command MongoDB refused in [denied], as its error message names it (`... to execute command { createIndexes:

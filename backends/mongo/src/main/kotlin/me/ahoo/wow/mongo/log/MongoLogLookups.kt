@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import org.bson.Document
 import org.bson.conversions.Bson
+import org.bson.types.ObjectId
 
 /**
  * Where an aggregate's streams are in its log collection: its partition, the filter of its streams (over the version
@@ -96,12 +97,13 @@ internal class MongoLogLookups(private val partitions: Int, private val document
         requestId: String,
         deadline: AppendDeadline,
     ): RequestLookup {
-        val void = Document(PARTITION, partitionOf(ref))
+        val void = Document(ID, ObjectId()).append(PARTITION, partitionOf(ref))
             .append(TENANT_ID, ref.tenantId)
             .append(REQUEST_ID, requestId)
             .append(VOID, true)
         try {
-            deadline.of(collection.appends).insertOne(void)
+            val write = MongoLogWrites.void(void)
+            deadline.of(collection.appends).replaceOne(write.filter, write.replacement, write.replaceOptions)
             return RequestLookup.Voided
         } catch (failure: MongoException) {
             if (!failure.isDuplicateKey()) throw failure
