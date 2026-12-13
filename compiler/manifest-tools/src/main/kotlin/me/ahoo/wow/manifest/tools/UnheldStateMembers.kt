@@ -127,20 +127,23 @@ internal object UnheldStateMembers {
         // An any-setter reads back what an any-getter writes, from members the build cannot tell.
         val entriesHeld = owner.open?.anyGetter != null && owner.anySetter != null
         val members = assignableOf(type.rawClass)
-        val bridging = bridgingOf(writes, reads, written, read, members)
+        // A setter or a creator's parameter of no field of its own anywhere in the object's class may set any member.
+        val bridging = isBridging(writes, reads, written, read, members)
         return members.mapNotNull { member ->
-            val name = internalNameOf(member, writes, reads)
+            val names = internalNamesOf(member, members, writes, reads)
+            val isWritten = names.any { it in written }
+            val isRead = names.any { it in read }
             when {
                 // Written as entries under other names, which no any-setter reads back.
-                anyGetter != null && (anyGetter in member.accessors || name == anyGetterName) ->
+                anyGetter != null && (anyGetter in member.accessors || anyGetterName in names) ->
                     Triple(member.declaring, member.name, Why.UNREAD).takeIf { owner.anySetter == null }
-                name in written && name in read -> null
+                isWritten && isRead -> null
                 // A setter or a creator's parameter of no field of its own, or an any-setter, may set it: no telling.
-                bridging.any { member.declaring.isAssignableFrom(it) } || entriesHeld -> null
+                bridging || entriesHeld -> null
                 // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference;
                 // in an object with an any-getter neither check refuses it (#9180).
-                name in read -> null
-                name in written -> Triple(member.declaring, member.name, Why.UNREAD)
+                isRead -> null
+                isWritten -> Triple(member.declaring, member.name, Why.UNREAD)
                 isIgnored(writes, reads, member) -> Triple(member.declaring, member.name, Why.IGNORED)
                 else -> Triple(member.declaring, member.name, Why.UNSEEN)
             }
@@ -148,42 +151,55 @@ internal object UnheldStateMembers {
     }
 
     /**
-     * The internal name of the property Jackson makes of [member]: of the definition, in the writer's description or
-     * the reader's, one of whose members is the member's field, getter or setter; else the member's own name, by
-     * which Jackson joins a field it does not use (a transient one) to the accessors it does.
+     * The internal names of every property Jackson makes of [member]: of each definition, in the writer's description
+     * or the reader's, one of whose members is the member's field, getter or setter (a Boolean `isActive`'s field and
+     * getter are `isActive`'s, its setter `active`'s); with none, the member's own name, by which Jackson joins a field
+     * it does not use (a transient one) to the accessors it does, unless a member of a subclass of [members] goes by
+     * that name and hides it.
      */
-    private fun internalNameOf(member: Assignable, writes: BeanDescription, reads: BeanDescription): String =
-        (writes.findProperties() + reads.findProperties()).firstOrNull { definition ->
+    private fun internalNamesOf(
+        member: Assignable,
+        members: List<Assignable>,
+        writes: BeanDescription,
+        reads: BeanDescription,
+    ): Set<String> {
+        val names = (writes.findProperties() + reads.findProperties()).filter { definition ->
             membersOf(definition).any { it.member in member.accessors }
-        }?.internalName ?: member.name
+        }.mapTo(HashSet()) { it.internalName }
+        if (names.isNotEmpty()) return names
+        val hidden = members.any {
+            it.name == member.name && it.declaring != member.declaring && member.declaring.isAssignableFrom(it.declaring)
+        }
+        return if (hidden) emptySet() else setOf(member.name)
+    }
 
     /**
-     * The classes declaring a property Wow's JSON writes and reads back with no field of its own: a computed getter
-     * beside a setter, or beside a creator's parameter (`class Account(balance: Long) { private var current = balance;
-     * val balance get() = current }`). The setter or the creator may set any member of its class or of a superclass
-     * (a private backing one), so the build cannot tell which member it holds, and refuses none of them. A property
-     * one of [members] is behind has a field of its own: its field (one Jackson does not use, a transient one, joins
-     * it by name), or its accessors, which name it apart from its field (an `internal` one's `region$module`, a
-     * `@JvmName` one's).
+     * Whether the object's class, at any level, has a property Wow's JSON writes and reads back with no field of its
+     * own: a computed getter beside a setter, or beside a creator's parameter (`class Account(balance: Long) { private
+     * var current = balance; val balance get() = current }`), declared by the class or inherited (an abstract base's
+     * accessor pair over a subclass's member). The setter or the creator may set any member of the object (a private
+     * backing one), so the build cannot tell which member it holds, and refuses none of them. A property one of
+     * [members] is behind has a field of its own: its field (one Jackson does not use, a transient one, joins it by
+     * name), or its accessors, which name it apart from its field (an `internal` one's `region$module`, a `@JvmName`
+     * one's).
      */
-    private fun bridgingOf(
+    private fun isBridging(
         writes: BeanDescription,
         reads: BeanDescription,
         written: Set<String>,
         read: Set<String>,
         members: List<Assignable>,
-    ): Set<Class<*>> {
+    ): Boolean {
         val accessors = members.flatMapTo(HashSet()) { it.accessors }
         val names = members.mapTo(HashSet()) { it.name }
         fun fieldless(definition: BeanPropertyDefinition): Boolean = !definition.hasField() &&
             definition.internalName !in names && membersOf(definition).none { it.member in accessors }
         val writtenNames = writes.findProperties().filter { it.internalName in written && fieldless(it) }
             .mapTo(HashSet()) { it.internalName }
-        return reads.findProperties().filter { it.internalName in writtenNames && it.internalName in read && fieldless(it) }
-            .mapNotNullTo(HashSet()) { definition ->
-                (attempt { definition.setter } ?: definition.constructorParameters.asSequence().firstOrNull())
-                    ?.declaringClass
-            }
+        return reads.findProperties().any {
+            it.internalName in writtenNames && it.internalName in read && fieldless(it) &&
+                (attempt { it.setter } != null || it.constructorParameters.hasNext())
+        }
     }
 
     /** A member a sourcing function can assign: [accessors] are its field, getter and setter. */
