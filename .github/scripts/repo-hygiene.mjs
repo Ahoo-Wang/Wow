@@ -10,9 +10,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // Keeps the repository free of leftovers that nothing reads: version catalog
 // entries no build script uses, ignore and labeler entries that name paths no
-// longer in the tree, CI scripts nothing calls, and paths under the retired
-// `example` directory (the examples live in `examples/`). It reads only the
-// tracked files (no Gradle, no dependencies). Dead `main` source links are checked by
+// longer in the tree, CI scripts nothing calls, unreferenced files under
+// `documentation/docs/public/`, paths under the retired `example` directory
+// (the examples live in `examples/`), and tracked Kotlin/Java sources under
+// `src/` missing the Apache 2.0 license header. It reads only the tracked files
+// (no Gradle, no dependencies). Dead `main` source links are checked by
 // documentation/test/source-links.test.mjs. A workflow trigger names only this
 // line's branch, `main`, the site's `gh-pages`, or a pattern (`bench-run/**`):
 // after a branch is renamed, a trigger still naming the old one never fires.
@@ -307,6 +309,65 @@ export function codecovComponentProblems(codecovYaml, settingsText, files) {
   return problems;
 }
 
+const PUBLIC_ASSETS_ROOT = 'documentation/docs/public/';
+
+/** Site verification and root metadata files kept in `documentation/docs/public/` by name. */
+export const KEPT_PUBLIC_ASSETS = new Set([
+  '289dd3dc778031f7affbd9d6080ee689.txt',
+  'baidu_verify_codeva-ufKazSOGJx.html',
+  'favicon.ico',
+  'manifest.webmanifest',
+]);
+
+/**
+ * Files under `documentation/docs/public/` that no tracked Markdown, Vue,
+ * TypeScript, JavaScript, CSS or webmanifest file under `documentation/` (or a
+ * root README) names by its public path, `KEPT_PUBLIC_ASSETS` aside.
+ */
+export function unreferencedPublicAssets(
+  files,
+  read,
+  kept = KEPT_PUBLIC_ASSETS,
+) {
+  const assets = files.filter(file => file.startsWith(PUBLIC_ASSETS_ROOT));
+  if (assets.length === 0) return [];
+  const referencers = files.filter(
+    file =>
+      /^documentation\/.*\.(?:md|vue|m?[jt]s|css|webmanifest)$/.test(file) ||
+      /^README(?:\.zh-CN)?\.md$/.test(file),
+  );
+  const texts = referencers.map(file => [file, read(file)]);
+  return assets.filter(asset => {
+    const relative = asset.slice(PUBLIC_ASSETS_ROOT.length);
+    if (kept.has(relative)) return false;
+    return !texts.some(
+      ([file, text]) => file !== asset && text.includes(relative),
+    );
+  });
+}
+
+/** Trees exempt from the Kotlin/Java Apache 2.0 header check (frozen eval inputs). */
+const LICENSE_HEADER_EXEMPT = ['skills/'];
+
+const LICENSE_MARKER = 'Licensed under the Apache License, Version 2.0';
+
+/**
+ * Tracked Kotlin and Java source files under `src/` whose opening block comment
+ * does not carry the Apache 2.0 license header (frozen `skills/` eval fixtures
+ * aside; Gradle build scripts and TypeScript sources do not enforce one header
+ * convention yet).
+ */
+export function missingLicenseHeaders(files, read) {
+  const missing = [];
+  for (const file of files) {
+    if (!/(?:^|\/)src\/.*\.(?:kt|java)$/.test(file)) continue;
+    if (LICENSE_HEADER_EXEMPT.some(prefix => file.startsWith(prefix))) continue;
+    const match = /^\s*\/\*([\s\S]*?)\*\//.exec(read(file));
+    if (!match || !match[1].includes(LICENSE_MARKER)) missing.push(file);
+  }
+  return missing;
+}
+
 export function hygieneProblems(cwd = ROOT, allowed = ALLOWED) {
   const files = trackedFiles(cwd);
   const read = file => readFileSync(join(cwd, file), 'utf8');
@@ -366,6 +427,20 @@ export function hygieneProblems(cwd = ROOT, allowed = ALLOWED) {
       script,
       basename(script),
       'no workflow, package.json script or other script runs it',
+    );
+  }
+  for (const asset of unreferencedPublicAssets(files, read)) {
+    report(
+      asset,
+      asset.slice(PUBLIC_ASSETS_ROOT.length),
+      'no file under documentation/ or README references this public asset',
+    );
+  }
+  for (const source of missingLicenseHeaders(files, read)) {
+    report(
+      source,
+      'license-header',
+      'Kotlin/Java source under src/ must open with the Apache 2.0 license header',
     );
   }
   for (const { file, line } of retiredExamplePaths(files, read)) {
