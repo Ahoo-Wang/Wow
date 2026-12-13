@@ -16,6 +16,8 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAlias
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonUnwrapped
@@ -249,3 +251,38 @@ class MxEntry {
 }
 
 class MxListing(val entries: List<MxEntry> = listOf(MxEntry()))
+
+// Explicitly marked members a snapshot holds all the same.
+/** An ignored field whose getter and setter are named: Jackson writes and reads it through them. */
+class MxMarkedButHeld {
+    @field:JsonIgnore
+    @get:JsonProperty
+    @set:JsonProperty
+    var kept: Int = 0
+}
+
+/** An ignored backing var behind a computed property with a setter, which sets it. */
+class MxIgnoredBacking {
+    @JsonIgnore
+    private var backing: Int = 0
+
+    var exposed: Int
+        get() = backing
+        set(value) {
+            backing = value
+        }
+}
+
+/** An ignored map behind an any-getter and an any-setter, which write and read its entries. */
+class MxIgnoredEntries {
+    @JsonIgnore
+    private var entries: MutableMap<String, Int> = linkedMapOf()
+
+    @JsonAnyGetter
+    fun any(): Map<String, Int> = entries
+
+    @JsonAnySetter
+    fun set(key: String, value: Int) {
+        entries[key] = value
+    }
+}

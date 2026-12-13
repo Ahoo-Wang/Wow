@@ -214,6 +214,9 @@ class UnheldMatrixTest {
             row("a held value object") { MxBox() },
             row("an unwrapped member") { MxUnwrapping() },
             row("a list's element") { MxListing() },
+            row("an ignored field whose named getter and setter hold it") { MxMarkedButHeld() },
+            row("an ignored backing var behind a setter") { MxIgnoredBacking() },
+            row("an ignored map behind an any-getter and an any-setter") { MxIgnoredEntries() },
             row("a Java bean") { JavaMxBean() },
             row("Java: a getter alone, an m-prefixed field, an is-getter, a public field") { JavaMxShapes() },
         )
