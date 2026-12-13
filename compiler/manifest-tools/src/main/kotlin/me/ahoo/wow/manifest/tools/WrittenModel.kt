@@ -263,8 +263,16 @@ internal sealed interface WrittenNode {
         val readType: Class<*>? = null,
     ) : WrittenNode
 
-    /** How a union writes its type id: where ([inclusion]), under which [property], and of which kind ([id]). */
-    data class TypeId(val inclusion: TypeIdInclusion, val property: String?, val id: TypeIdKind)
+    /**
+     * How a union writes its type id: where ([inclusion]), under which [property], of which kind ([id]), and whether
+     * Jackson's type deserializer leaves the id property visible to the branch's reader ([visible]).
+     */
+    data class TypeId(
+        val inclusion: TypeIdInclusion,
+        val property: String?,
+        val id: TypeIdKind,
+        val visible: Boolean = false,
+    )
 
     /** Where a type id is written, as `@JsonTypeInfo`'s `include` names the places. */
     enum class TypeIdInclusion { PROPERTY, WRAPPER_OBJECT, WRAPPER_ARRAY, EXTERNAL_PROPERTY, EXISTING_PROPERTY }

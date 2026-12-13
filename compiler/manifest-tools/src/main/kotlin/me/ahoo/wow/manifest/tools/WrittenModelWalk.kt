@@ -332,14 +332,14 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         val own = serializer?.takeUnless { !static && isPlain(it, type) }
         val member = owner?.member
         val resolver = typed.typeIdResolver
-        // An existing property's serializer names none: the property is the one `@JsonTypeInfo` names.
-        val property = typed.propertyName ?: attempt {
+        val typeInfo = attempt {
             val annotated = config.classIntrospectorInstance().introspectClassAnnotations(type)
-            (
-                member?.let { introspector.findPolymorphicTypeInfo(config, it) }
-                    ?: introspector.findPolymorphicTypeInfo(config, annotated)
-                )?.propertyName
+            member?.let { introspector.findPolymorphicTypeInfo(config, it) }
+                ?: introspector.findPolymorphicTypeInfo(config, annotated)
         }
+        // An existing property's serializer names none: the property is the one `@JsonTypeInfo` names.
+        val property = typed.propertyName ?: typeInfo?.propertyName
+        val visible = typeInfo?.idVisible == true
         val kind = resolver?.mechanism ?: JsonTypeInfo.Id.DEDUCTION
         val branchSerializer = own ?: if (static) lookups.found(type, owner, content = true) else null
         val branches = branchesOf(type, hierarchies.leavesOf(type.rawClass, owner), typed, owner, branchSerializer)
@@ -348,8 +348,12 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             (it == JsonTypeInfo.As.PROPERTY || it == JsonTypeInfo.As.EXISTING_PROPERTY) &&
                 own != null && branches.all { branch -> branch.node is Node.Scalar }
         } ?: JsonTypeInfo.As.WRAPPER_ARRAY
-        val typeId =
-            Node.TypeId(Node.TypeIdInclusion.valueOf(inclusion.name), property, Node.TypeIdKind.valueOf(kind.name))
+        val typeId = Node.TypeId(
+            Node.TypeIdInclusion.valueOf(inclusion.name),
+            property,
+            Node.TypeIdKind.valueOf(kind.name),
+            visible,
+        )
         return Node.Union(type, typeId, branches, hierarchies.listedOf(type.rawClass, owner))
     }
 
