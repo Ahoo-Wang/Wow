@@ -106,7 +106,8 @@ internal class LeaseRenewals(
     /**
      * Renews every held lease once, all with one [LeaseStore.renew]. A partition the call does not
      * give back is lost, unless this node released it meanwhile ([PartitionGate.released]) or handed it off; a call that
-     * throws leaves every lease to the next round, each lost only once it is overdue. A released lease is not asked.
+     * throws leaves every lease to the next round, each lost only once it is overdue: one this node held current that is
+     * overdue by then holds the node's acquisitions back, as [loseOverdue] does. A released lease is not asked.
      */
     @Suppress("TooGenericExceptionCaught") // A failed renewal is retried on the next round.
     suspend fun renew() {
@@ -134,8 +135,14 @@ internal class LeaseRenewals(
                 null
             }
             var woke = false
+            var lapsed = 0
             held.forEach { (partition, gate) ->
                 when (renewalOf(partition, gate, asked, renewed)) {
+                    Renewal.LAPSED -> {
+                        lost++
+                        woke = true
+                        lapsed++
+                    }
                     Renewal.NEWLY_LOST -> {
                         lost++
                         woke = true
@@ -145,6 +152,11 @@ internal class LeaseRenewals(
                     Renewal.RENEWED -> Unit
                 }
             }
+            // Renewals stopped succeeding: hold acquisitions before waking the reconciler, so it never asks the store
+            // before the gate is HOLDING ([loseOverdue]).
+            if (lapsed > 0) {
+                acquisitions?.failed("renewing $lapsed leases of ${group.display} for $unrenewedLimit", hold = true)
+            }
             if (woke) {
                 wake()
             }
@@ -152,10 +164,18 @@ internal class LeaseRenewals(
         report(RenewalRound(group, node, held.size + overdue, lost, failed, started.elapsedNow()))
     }
 
-    /** How [partition]'s lease fared in a round asked at [asked]: [renewed] the partitions renewed, null on a failure. */
+    /**
+     * How [partition]'s lease fared in a round asked at [asked]: [renewed] the partitions renewed, null on a failure, in
+     * which a lease overdue by the answer is [Renewal.LAPSED] when this node held it current, else lost as any other.
+     */
     private fun renewalOf(partition: Int, gate: PartitionGate, asked: TimeMark, renewed: Set<Int>?): Renewal {
         if (renewed == null) {
-            return if (loseIfOverdue(partition, gate)) Renewal.NEWLY_LOST else Renewal.FAILED
+            if (!loseIfOverdue(partition, gate)) {
+                return Renewal.FAILED
+            }
+            // Overdue while the failing call ran: a lease held current lapsed, renewals having stopped succeeding;
+            // one overdue from the start came from a slow acquisition that the store did answer.
+            return if (gate.current) Renewal.LAPSED else Renewal.NEWLY_LOST
         }
         if (gate.lost) {
             // Taken as lost while the round ran, overdue: the round reports it.
@@ -233,7 +253,8 @@ internal class LeaseRenewals(
         return true
     }
 
-    private enum class Renewal { RENEWED, LOST, NEWLY_LOST, FAILED }
+    /** [LAPSED]: a lease this node held current, overdue by the answer of a renewal that failed. */
+    private enum class Renewal { RENEWED, LOST, NEWLY_LOST, LAPSED, FAILED }
 
     private companion object {
         // The lines moved from the ownership keep its logger's name.
