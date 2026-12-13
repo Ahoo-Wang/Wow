@@ -14,6 +14,11 @@
 package me.ahoo.wow.http.ops
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
@@ -31,13 +36,24 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpTimeoutException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** The webhook of parked entries (roadmap P.1), against a stub server on the loopback interface. */
 class WebhookNotifierTest {
@@ -254,8 +270,119 @@ class WebhookNotifierTest {
         }
     }
 
+    @Test
+    fun `a webhook that answers nothing fails by the timeout and closes promptly`(): Unit = runBlocking {
+        StallingWebhook(sendPartialBody = false).use { webhook ->
+            val notifier = WebhookNotifier(webhook.uri, timeout = 200.milliseconds)
+            val started = TimeSource.Monotonic.markNow()
+            assertThrownBy<HttpTimeoutException> { runBlocking { notifier.notify(parked) } }
+                .message().doesNotContain(WEBHOOK_SECRET)
+            (started.elapsedNow() < 5.seconds).assert().isTrue()
+            assertClosesPromptly { notifier.close() }
+        }
+    }
+
+    @Test
+    fun `a stalled response body fails by the timeout without leaking the exchange or blocking close`(): Unit =
+        runBlocking {
+            StallingWebhook(sendPartialBody = true).use { webhook ->
+                val shared = HttpClient.newHttpClient()
+                val notifier = WebhookNotifier(webhook.uri, timeout = 200.milliseconds, client = shared)
+                val started = TimeSource.Monotonic.markNow()
+                assertThrownBy<HttpTimeoutException> { runBlocking { notifier.notify(parked) } }
+                    .message().doesNotContain(WEBHOOK_SECRET)
+                (started.elapsedNow() < 5.seconds).assert().isTrue()
+                // Plain HttpClient.close() proves notify() cancelled the abandoned body exchange itself.
+                assertClosesPromptly { shared.close() }
+            }
+        }
+
+    @Test
+    fun `cancelling a stalled notification releases the exchange so close returns promptly`(): Unit = runBlocking {
+        StallingWebhook(sendPartialBody = true).use { webhook ->
+            val shared = HttpClient.newHttpClient()
+            val notifier = WebhookNotifier(webhook.uri, timeout = 30.seconds, client = shared)
+            val caller = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                notifier.notify(parked)
+            }
+            webhook.stalled.await(5, TimeUnit.SECONDS).assert().isTrue()
+            caller.cancelAndJoin()
+            caller.isCancelled.assert().isTrue()
+            assertClosesPromptly { shared.close() }
+        }
+    }
+
+    @Test
+    fun `closing an owned notifier while a stalled response body is in flight returns promptly`(): Unit = runBlocking {
+        StallingWebhook(sendPartialBody = true).use { webhook ->
+            val notifier = WebhookNotifier(webhook.uri, timeout = 30.seconds)
+            val caller = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                runCatching { notifier.notify(parked) }.exceptionOrNull()
+            }
+            webhook.stalled.await(5, TimeUnit.SECONDS).assert().isTrue()
+            assertClosesPromptly { notifier.close() }
+            val failure = caller.await()
+            failure.assert().isNotNull()
+            (failure is CancellationException).assert().isFalse()
+        }
+    }
+
+    private fun assertClosesPromptly(close: () -> Unit) {
+        val closed = AtomicBoolean(false)
+        val closer = thread(isDaemon = true, name = "webhook-close-check") {
+            close()
+            closed.set(true)
+        }
+        closer.join(5_000)
+        closed.get().assert().describedAs("close() returned within 5 s").isTrue()
+    }
+
+    /** A loopback webhook that reads the request, optionally sends 2xx headers plus 1 byte, and holds the socket. */
+    private class StallingWebhook(private val sendPartialBody: Boolean) : AutoCloseable {
+        private val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        private val sockets = CopyOnWriteArrayList<Socket>()
+        val stalled = CountDownLatch(1)
+        val uri: URI = URI.create("http://127.0.0.1:${server.localPort}/hook/$WEBHOOK_SECRET?key=$WEBHOOK_SECRET")
+        private val thread = thread(isDaemon = true, name = "stalling-webhook") {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                sockets += socket
+                runCatching {
+                    val input = socket.getInputStream()
+                    val buffer = ByteArray(8 * 1024)
+                    var read = 0
+                    while (read < buffer.size) {
+                        val n = input.read(buffer, read, buffer.size - read)
+                        if (n < 0 || String(buffer, 0, read + n, Charsets.US_ASCII).contains("\r\n\r\n")) {
+                            break
+                        }
+                        read += n
+                    }
+                    if (sendPartialBody) {
+                        socket.getOutputStream().apply {
+                            write(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 64\r\n\r\n"
+                                    .toByteArray(Charsets.US_ASCII),
+                            )
+                            write('x'.code)
+                            flush()
+                        }
+                    }
+                    stalled.countDown()
+                }
+            }
+        }
+
+        override fun close() {
+            sockets.forEach { runCatching { it.close() } }
+            runCatching { server.close() }
+            thread.join(5_000)
+        }
+    }
+
     private companion object {
         const val FAILED_AT = 1_700_000_000_000L
+        const val WEBHOOK_SECRET = "s3cret"
         const val NUMBER = "4111 1111 1111 1111"
         const val ADDRESS = "alice.smith@example.com"
         const val CARD = """{"holder":"Alice Smith","digits":"$NUMBER"}"""

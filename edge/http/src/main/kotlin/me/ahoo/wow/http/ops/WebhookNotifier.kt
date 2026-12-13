@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.http.ops
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
@@ -25,11 +27,14 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.nio.ByteBuffer
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.Flow
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
@@ -77,7 +82,7 @@ class WebhookNotifier(
             .apply { headers.forEach { (name, value) -> setHeader(name, value) } }
             .POST(HttpRequest.BodyPublishers.ofByteArray(HttpJson.write(bodyOf(notice))))
             .build()
-        val response = httpClient.sendAsync(request, boundedStringHandler(MAX_RESPONSE_BYTES)).await()
+        val response = post(request)
         check(response.statusCode() in SUCCESS) {
             "The webhook answered ${response.statusCode()}: ${response.body().take(MAX_ANSWER)}"
         }
@@ -89,8 +94,39 @@ class WebhookNotifier(
         }
     }
 
+    /**
+     * Posts [request] and reads its bounded response body within [timeout]: the JDK's request timeout ends once the
+     * response's headers arrive (#9203), so the coroutine bound caps the body read as well and cancels any abandoned
+     * exchange and body subscription on timeout or cancellation.
+     */
+    private suspend fun post(request: HttpRequest): HttpResponse<String> {
+        val aborted = AtomicBoolean(false)
+        val subscriber = AtomicReference<BoundedStringSubscriber?>()
+        val exchange = httpClient.sendAsync(request) {
+            val next = BoundedStringSubscriber(MAX_RESPONSE_BYTES)
+            subscriber.getAndSet(next)?.cancel()
+            if (aborted.get()) {
+                next.cancel()
+            }
+            next
+        }
+        var completed = false
+        try {
+            val outcome = withTimeoutOrNull(timeout) { outcomeOf { exchange.await() } }
+                ?: throw HttpTimeoutException("The webhook ${targetOf(uri)} did not answer within $timeout.")
+            return outcome.getOrThrow().also { completed = true }
+        } finally {
+            if (!completed) {
+                aborted.set(true)
+                subscriber.get()?.cancel()
+                exchange.cancel(true)
+            }
+        }
+    }
+
     override fun close() {
         if (ownsClient) {
+            httpClient.shutdownNow()
             httpClient.close()
         }
     }
@@ -156,23 +192,40 @@ class WebhookNotifier(
         private const val MAX_REASON = 1_000
         private const val MAX_RESPONSE_BYTES = 64 * 1024
 
-        /** Reads at most [maxBytes] UTF-8 bytes of a webhook response, cancelling the rest once the cap is reached. */
-        private fun boundedStringHandler(maxBytes: Int): HttpResponse.BodyHandler<String> =
-            HttpResponse.BodyHandler { BoundedStringSubscriber(maxBytes) }
+        @Suppress("TooGenericExceptionCaught") // Every failure is rethrown, as itself, once out of the timeout scope.
+        private inline fun <T> outcomeOf(block: () -> T): Result<T> = try {
+            Result.success(block())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Result.failure(failure)
+        }
 
+        /** Reads at most [maxBytes] UTF-8 bytes of a webhook response, cancelling the rest once the cap is reached. */
         private class BoundedStringSubscriber(private val maxBytes: Int) : HttpResponse.BodySubscriber<String> {
             private val result = CompletableFuture<String>()
             private val out = ByteArrayOutputStream()
-            private lateinit var subscription: Flow.Subscription
+
+            @Volatile
+            private var subscription: Flow.Subscription? = null
+            private val cancelled = AtomicBoolean(false)
 
             override fun getBody(): CompletionStage<String> = result
 
             override fun onSubscribe(subscription: Flow.Subscription) {
                 this.subscription = subscription
-                subscription.request(1)
+                if (cancelled.get()) {
+                    subscription.cancel()
+                } else {
+                    subscription.request(1)
+                }
             }
 
             override fun onNext(items: List<ByteBuffer>) {
+                if (cancelled.get()) {
+                    subscription?.cancel()
+                    return
+                }
                 val iterator = items.iterator()
                 while (iterator.hasNext() && out.size() < maxBytes) {
                     val buffer = iterator.next()
@@ -182,9 +235,9 @@ class WebhookNotifier(
                 }
                 if (out.size() >= maxBytes) {
                     result.complete(out.toString(Charsets.UTF_8))
-                    subscription.cancel()
+                    subscription?.cancel()
                 } else {
-                    subscription.request(1)
+                    subscription?.request(1)
                 }
             }
 
@@ -194,6 +247,13 @@ class WebhookNotifier(
 
             override fun onComplete() {
                 result.complete(out.toString(Charsets.UTF_8))
+            }
+
+            fun cancel() {
+                if (cancelled.compareAndSet(false, true)) {
+                    subscription?.cancel()
+                    result.cancel(true)
+                }
             }
         }
 
