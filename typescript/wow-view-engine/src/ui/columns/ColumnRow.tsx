@@ -233,11 +233,10 @@ export function ColumnRow({
     row.summaryOnly ? 'label.columns.keep-summary' : 'label.columns.show',
     { field: label },
   );
-  // Why the pin and the summary on this row are refused, when they are —
-  // the one reason both share, since both want a column that is shown and
-  // can render. The handle takes it too when it is refused, which is when
-  // the row has no place in the order at all: a column switched off keeps
-  // one, so it is dragged like any other and says nothing about it.
+  // Why the handle, width, pin and summary on this row are refused, when
+  // they are — all four want a column that is shown and can render. Hidden
+  // rows sit under `Not shown` (keeping any config slot intact under D17-8)
+  // with their controls disabled and described by `label.columns.hidden`.
   const refused: NoteKind | null = row.broken
     ? row.summaryOnly
       ? 'summary-unknown'
@@ -354,11 +353,11 @@ export function ColumnRow({
           column the table does not draw is held nowhere: the area it would
           move to shows nothing of it, and `config.summaries` has no cell to
           fill under a column that is not there either. Showing it first is
-          the move, so both controls say they cannot rather than writing
-          something no reader can see. The handle is not like them any more —
-          a switched-off column keeps its place in the order, so it has an
-          order to drag. A broken column answers none of the three: its one
-          control is the checkbox that takes it out. */}
+          the move, so pin, summary, width and handle all say they cannot
+          while the column is hidden (even though a switched-off config
+          column keeps its slot and remembered pin under D17-8). A broken
+          column answers none of them either: its one control is the
+          checkbox that takes it out. */}
         {/* Two states, so the state is `aria-pressed` and the name is the
             plain "Pin Amount" a toggle button wears (D12 Ⅳ). It used to
             carry the state instead — "Pinning of Amount: Pinned left" —

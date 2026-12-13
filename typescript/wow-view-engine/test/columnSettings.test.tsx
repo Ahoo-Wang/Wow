@@ -176,13 +176,13 @@ describe('the column settings model', () => {
    * row at all (D19): it is a render slot rather than something the config
    * names, and a row whose four controls nobody can press is noise.
    */
-  it('holds the row key in the held area, and lists no action row', () => {
+  it('holds the row key in the held area, and lists unplaced fields as hidden', () => {
     const rows = columnSettingRows(input);
 
     expect(rows.map(row => row.region)).toEqual([
       'scrolling',
       'pinned',
-      'scrolling',
+      'hidden',
     ]);
     expect(rows[0]).toMatchObject({
       field: 'amount',
@@ -194,6 +194,13 @@ describe('the column settings model', () => {
       field: 'id',
       pinned: true,
       primary: true,
+      movable: false,
+    });
+    expect(rows[2]).toMatchObject({
+      field: 'warehouse',
+      pinned: false,
+      placed: false,
+      visible: false,
       movable: false,
     });
   });
@@ -238,11 +245,11 @@ describe('the column settings model', () => {
   });
 
   /**
-   * A column switched off keeps its entry in the config, so it keeps its
-   * place in the list — the point of the whole member (D17-8). It is listed
-   * where it sits rather than at the end with the fields that were never
-   * columns, it may be dragged there, and it is not counted among the
-   * columns the table has to keep one of.
+   * A column switched off keeps its entry in the config — its slot, width
+   * and remembered pinning stay intact (D17-8) — while the panel lists it
+   * under `hidden` (`Not shown`) with `movable: false` so the visible
+   * regions stay 1:1 with the drawn table. When visible columns reorder, the
+   * hidden placed column keeps its exact config slot.
    */
   describe('a column switched off', () => {
     const withHidden = {
@@ -252,7 +259,7 @@ describe('the column settings model', () => {
       hiddenOf: (field: string) => field === 'amount',
     };
 
-    it('keeps its place, its handle and its region', () => {
+    it('keeps its config slot while sitting in the hidden region', () => {
       const rows = columnSettingRows(withHidden);
 
       expect(rows.map(row => row.field)).toEqual([
@@ -262,45 +269,51 @@ describe('the column settings model', () => {
         'note',
       ]);
       expect(rows.map(row => row.visible)).toEqual([true, false, true, true]);
-      // It is in the config, so it has a place — which is what `placed`
-      // says and `visible` no longer does.
+      // It is in the config, so it keeps its slot — which is what `placed`
+      // says while `region: 'hidden'` keeps it out of the visible order.
       expect(rows.map(row => row.placed)).toEqual([true, true, true, true]);
       expect(rows[1]).toMatchObject({
         field: 'amount',
-        region: 'scrolling',
-        movable: true,
+        region: 'hidden',
+        movable: false,
       });
-      expect(movableFields(rows)).toEqual(['amount', 'warehouse', 'note']);
+      expect(movableFields(rows)).toEqual(['warehouse', 'note']);
+      expect(reorderColumns(rows, 'amount', 0)).toBeNull();
     });
 
     /**
-     * Hiding a column clears nothing, so it is listed in the area it will
-     * come back to. Listed among the scrolling ones instead, it would jump
-     * sideways the moment it was switched on again — and the order the
-     * panel commits would have written it into the wrong area first.
+     * Hiding a column clears nothing: its remembered `pinned` stays `true`
+     * on the row while it sits in `hidden`, so reordering keeps it in the
+     * pinned config area and switching it back on restores its pin.
      */
-    it('is listed in the area its pinning asks for', () => {
+    it('remembers its pinning while listed under hidden', () => {
       const rows = columnSettingRows({
         ...withHidden,
         pinnedOf: (field: string) => field === 'amount',
       });
 
-      expect(rows[1]).toMatchObject({ field: 'amount', region: 'pinned' });
+      expect(rows[1]).toMatchObject({
+        field: 'amount',
+        region: 'hidden',
+        pinned: true,
+        placed: true,
+        movable: false,
+      });
     });
 
     /**
      * The committed order covers the whole config, the switched-off column
-     * among them: it is the order it will be shown in again, so leaving it
-     * out would write a list that has lost the place being kept for it.
+     * among them: visible movable columns permute around it while it keeps
+     * its exact config slot for when it is shown again.
      */
-    it('is part of the order a move commits', () => {
+    it('keeps its config slot when visible columns reorder around it', () => {
       const rows = columnSettingRows(withHidden);
 
-      expect(reorderColumns(rows, 'warehouse', 0)).toEqual([
+      expect(reorderColumns(rows, 'note', 0)).toEqual([
         'id',
-        'warehouse',
         'amount',
         'note',
+        'warehouse',
       ]);
     });
   });
@@ -349,9 +362,14 @@ describe('the column settings popover', () => {
     expect(headings.map(heading => heading.textContent)).toEqual([
       'Pinned left',
       'Not pinned',
+      'Not shown',
     ]);
     // Drawn as a heading, not as a grey line that only looks like one.
-    expect(headings.map(heading => heading.tagName)).toEqual(['H3', 'H3']);
+    expect(headings.map(heading => heading.tagName)).toEqual([
+      'H3',
+      'H3',
+      'H3',
+    ]);
     // And the list takes its name from that heading rather than repeating
     // the word in an attribute nobody can check against what is drawn.
     expect(
@@ -363,6 +381,7 @@ describe('the column settings popover', () => {
     expect(regions.map(region => region.dataset.region)).toEqual([
       'pinned',
       'scrolling',
+      'hidden',
     ]);
   });
 
@@ -841,12 +860,10 @@ describe('the area a column is listed in', () => {
 
   /**
    * A field the config has never mentioned has no place in the table and no
-   * pinning either — the scrolling area is where it joins when it is
-   * switched on, whatever a stale `pinned` says about it. (A column that
-   * *is* in the config keeps the area it was pinned to while it is switched
-   * off; see "a column switched off" above.)
+   * pinning either — it sits under `hidden` (`Not shown`), whatever a stale
+   * `pinned` says about it.
    */
-  it('lists a field that is not a column among the scrolling ones', async () => {
+  it('lists a field that is not a column under hidden', async () => {
     const user = userEvent.setup();
     const table = tableController({
       columnFields: ['id', 'amount'],
@@ -860,7 +877,7 @@ describe('the area a column is listed in', () => {
       document
         .querySelector('[data-field="warehouse"]')!
         .getAttribute('data-region'),
-    ).toBe('scrolling');
+    ).toBe('hidden');
   });
 
   /**
@@ -932,36 +949,38 @@ describe('a column the user switched off', () => {
     return table;
   }
 
-  it('is listed in its own place, unticked, with a handle that works', async () => {
+  it('is listed under Not shown, unticked, with its handle disabled', async () => {
     const user = userEvent.setup();
     const table = openHidden('amount');
 
     await user.click(screen.getByRole('button', { name: /Columns/ }));
-    // In place — not at the end with `Search`, which is a field the config
-    // has never named.
-    expect(listed()).toEqual(['id', 'amount', 'warehouse', 'note']);
+    // Visible columns stay 1:1 with the table, while the switched-off column
+    // sits under `hidden` (`Not shown`) with its handle disabled.
+    expect(listed()).toEqual(['id', 'warehouse', 'note', 'amount']);
+    expect(
+      document
+        .querySelector('[data-field="amount"]')!
+        .getAttribute('data-region'),
+    ).toBe('hidden');
     expect(
       screen.getByRole('checkbox', { name: 'Show Amount' }).dataset.checked,
     ).toBeUndefined();
 
     const handle = screen.getByRole('button', { name: 'Reorder Amount' });
-    expect(handle.hasAttribute('disabled')).toBe(false);
-    // And it says nothing about being switched off: that sentence is about
-    // the two controls that are refused, and this one is not one of them.
-    // (The library puts its own keyboard instructions on every handle, so
-    // what is checked is which description it is not.)
-    expect(handle.getAttribute('aria-describedby')).not.toBe(
-      document.querySelector('[data-field="amount"] [data-slot="column-note"]')!
-        .id,
+    expect(handle.hasAttribute('disabled')).toBe(true);
+    expect(describing(handle).textContent).toContain(
+      defaultMessages['label.columns.hidden'],
     );
 
-    handle.focus();
-    await user.keyboard('{ArrowDown}');
+    // Moving visible columns around it preserves its hidden config slot.
+    const noteHandle = screen.getByRole('button', { name: 'Reorder Note' });
+    noteHandle.focus();
+    await user.keyboard('{ArrowUp}');
     expect(table.setColumnOrder).toHaveBeenCalledWith([
       'id',
-      'warehouse',
       'amount',
       'note',
+      'warehouse',
     ]);
   });
 
@@ -1510,36 +1529,43 @@ describe('finding a column in a wide list', () => {
   });
 
   /**
-   * The areas stay the primary split and the catalogue is a second level
-   * inside the scrolling one: the held area is short by construction, and a
-   * heading over a single row is a heading that says nothing.
+   * Visible areas stay flat in exact table order even when `fieldGroups` is
+   * declared, while hidden columns are organized under `Not shown` using
+   * `fieldGroups` (ungrouped first, then declared groups in catalogue order).
    */
-  it('lists the scrolling area under the catalogue, ungrouped first', async () => {
+  it('keeps visible areas flat in table order and groups hidden columns under Not shown', async () => {
     const user = userEvent.setup();
-    openWide({ fieldGroups: GROUPS });
+    openWide(
+      { fieldGroups: GROUPS },
+      {
+        hiddenOf: (field: string) =>
+          field === 'warehouse' || field === 'carrier' || field === 'weight',
+      },
+    );
 
     await user.click(screen.getByRole('button', { name: /Columns/ }));
 
     expect(headings()).toEqual([
       'Pinned left',
       'Not pinned',
+      'Not shown',
       'Shipping',
-      'Money',
     ]);
-    // `Weight` and `Note` belong to no group, so they are in front and under
-    // no heading of their own; inside a group the rows are in the order the
-    // table draws them, not the order the group declares them in.
+    // Visible scrolling (`amount`, `note`) stays flat in table order; under
+    // `Not shown`, ungrouped (`weight`) comes first with no `h4`, then
+    // `Shipping` in catalogue order (`carrier`, `warehouse`); empty `Money`
+    // is omitted.
     expect(listed()).toEqual([
       'id',
-      'weight',
-      'note',
-      'warehouse',
-      'carrier',
       'amount',
+      'note',
+      'weight',
+      'carrier',
+      'warehouse',
     ]);
   });
 
-  it('leaves the held area ungrouped, and a flat definition flat', async () => {
+  it('omits Not shown when every column is visible, and leaves a flat definition flat', async () => {
     const user = userEvent.setup();
     openWide({ fieldGroups: GROUPS });
 
@@ -1551,14 +1577,13 @@ describe('finding a column in a wide list', () => {
       list.getAttribute('data-group'),
     ]);
 
-    // Each section is a list of its own, so it can be a sortable group of
-    // its own: a column is never carried out of the group it belongs to.
+    // When all fields are visible, only `pinned` and `scrolling` render —
+    // each a single flat list matching the drawn table.
     expect(grouped).toEqual([
       ['pinned', null],
       ['scrolling', null],
-      ['scrolling', 'ship'],
-      ['scrolling', 'money'],
     ]);
+    expect(headings()).toEqual(['Pinned left', 'Not pinned']);
 
     cleanup();
     openWide();

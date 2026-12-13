@@ -17,7 +17,7 @@ Record 工作台的结果区组件。三种视图共用的骨架、状态条、�
 
 - 列设置是一个 popover：**列显示什么、什么顺序、固定与否、汇总什么**是同一个问题——"一行长什么样"。一行一列：手柄 · 显隐勾选框 · 列名 · （声明了 `summary` 时）汇总下拉 · 固定开关（固定时图标实心）；
 - **规矩挂在它管的那一行上**：说明写在控件旁（`data-slot="column-note"`，由该行的 `aria-describedby` 指到），顶部的 `label.columns.hint` 只说这份列表就是表格的列序。手柄靠可及名字（"调整 {列名} 的顺序"）与 `label.columns.instructions` 说用法；失效列与"仅剩一列"的说明画出来，隐藏列那句只给读屏（`sr-only`，五行同一句就又成散文）（test/columnSettings.test.tsx「a column the definition dropped」）；
-- **区域就是固定方式**：`projectRecord` 按「固定（左） → 可滚动」排布列，列设置照同一口径分区——`sticky` 只把元素钉在它本来的位置，固定在中间的列照样滚走。一行靠**被固定**换区域而不靠拖（`columns/drag.ts` 的 `columnDrop` 挡掉跨区），每区一个拖放组。没有第三个区域（[decisions.md#D19](../decisions.md#d19-固定只有左侧右边那一列是操作列)）。区域标题看得见，就是可及名字，用的正是开关的两个词（`label.columns.pin.left`／`pin.none`），`h3`、侧栏分组标签那一档；`<ul>` 用 `aria-labelledby` 指它而不另写 `aria-label`——同一个词写两处，总有一天只改一处（test/columnSettings.test.tsx）；
+- **三个区域**：`projectRecord` 按「固定（左，主键在首） → 可滚动」排布可见列，列设置用三个区域承接——**固定在左侧**（`label.columns.pin.left`）、**不固定**（`label.columns.pin.none`）、**未显示**（`label.columns.not-shown`）。两个可见区与 `<table>` 表头严格 1:1 对应；每区单列平铺、各成一个拖放组，列靠**被固定**在可见两区之间移动而不靠拖（`columns/drag.ts` 的 `columnDrop` 挡掉跨区与 `hidden`）。所有列均可见时「未显示」区不画。没有右侧固定区（[decisions.md#D19](../decisions.md#d19-固定只有左侧右边那一列是操作列)）。区域标题看得见，就是可及名字，`h3`、侧栏分组标签那一档；`<ul>` 用 `aria-labelledby` 指它而不另写 `aria-label`——同一个词写两处，总有一天只改一处（test/columnSettings.test.tsx、test/columnSettingsOrder.test.tsx）；
 - **首尾两列固定，由投影说了算**（[decisions.md#D13](../decisions.md#d13-首尾两列固定阴影常在)）：`projectRecord` 给主键列发 `pinned: 'left'` 并排在最前，给**真正画在最后**的那一列发 `pinned: 'right'`——首列说明是哪条记录，末列是眼睛回到的界线。末列不算删掉的、关掉的（`hidden`）列；只剩主键时不算；每列都固定时也不算。有行操作时 `ui/record/columns.ts` 的 `heldColumns` 让末列放手，操作列接替——右侧永远只有一格冻结、偏移为 0，`ACTION_CELL` 不必问；
 - **主键的位置是定义的性质**：无论配置怎么写，`RecordTable` 都把它冻在第一格，不让用户改；固定在左却画在第二位的列会盖住前一列，所以排序与固定写在投影同一处。主键那一行的固定开关与手柄照常显示、一律禁用；勾选框也禁用，并在那一行画出 `label.columns.primary-required`——横滚出去不带「这是哪一单」的行谁也读不懂，也因此「至少一列」不必另守。**宿主的操作列不在列表里**（D19）：它是 render 槽位，永远最后、冻在右边；
 - **读不出的值当作默认**：配置不可信，`pinned` 可能是 `'left'`、`'top'` 或数字，而固定是布尔（D19）。`model/record.ts` 的 `columnPinned()` 是唯一读法（只有 `true` 算固定），投影、控制器的 `pinnedOf` 与草稿都走它；`validateColumns` 另报 `record.column.pin-invalid`——下一次改动会把它写成能读的形状（`recordColumns`）。`hidden` 同理（`columnHidden()`，`record.column.hidden-invalid`）。渲染从不拿读不出的值去索引文案表；
@@ -27,9 +27,9 @@ Record 工作台的结果区组件。三种视图共用的骨架、状态条、�
   - 字段丢了汇总能力时，下拉仍列出当前函数，好让"不汇总"够得着；
   - 保存的布局已不被允许时，布局切换照常显示、无一项按下；
   - **汇总落在不是列的字段上时自占一行**（D17-9，`validateSummaries` 报 `record.field.unknown`）：按 broken 行画（`summaryOnly`），句子 `label.columns.summary-unknown`，勾选框 `label.columns.keep-summary`，**取消只调 `setSummary(field, null)`**——否则残留汇总会被写回成一列用户从没加过的列；
-- **关掉的列留在原处（D17-8）**：`table.columns[]` 带 `hidden?: true`，勾回来回到原来那一格；照常有一行、可拖，列在它固定到的区域里（宽度与固定都留着）；`projectRecord` 不画、导出不写。它**不能固定、也不能加汇总**（写不出看得见的东西），两个控件禁用、`aria-describedby` 指 `sr-only` 的 `label.columns.hidden`（先显示，再固定或汇总）。失效字段与重复项没有可回来的位置，取消即删除——否则挡着查询与保存的正是刚按下的控件。旧配置没有这个成员，读作显示；
+- **关掉的列在配置里留在原处（D17-8），在面板里归入「未显示」区（#9210）**：`table.columns[]` 保留带 `hidden?: true` 的原位条目（宽度与固定记忆均保留），`projectRecord` 不画、导出不写；在列设置里该行归到 `hidden`（「未显示」）区，手柄、宽度、汇总与固定按钮一律禁用并由 `sr-only` 的 `label.columns.hidden` 说明，只留勾选框与标题用于重新打开。可见列重排时，已关掉的配置列在各自配置区（固定或可滚动）中原位不动，重新勾选即回到原来那一格（连同原固定状态）。失效字段与重复项没有可回来的位置，留在可滚动区供修复，取消即删除——否则挡着查询与保存的正是刚按下的控件。旧配置没有这个成员，读作显示；
 - **关掉一列，汇总跟着走**：汇总属于列，留着会让运行时要一次没格子可画的聚合。`setColumns` 在**同一次** `edit` 里一并删掉；
-- **拖动覆盖配置里的每一列**；配置从未提到的字段没有位置，手柄禁用、列在可滚动区末尾，勾上接在末尾。提交的是两个区域按绘制顺序拼出的完整列序，与 `projectRecord` 是同一份列表；区内不可拖的行（主键、失效列）留在原位；
+- **拖动覆盖可见两区并保留整份配置列序**；未显示列（无论是否已在配置中）不参与拖拽，配置从未提到的字段勾上接在末尾。提交的是两个配置区（固定，主键在首；再可滚动）按绘制顺序拼出的完整已配置列序，与 `projectRecord` 同一份列表；不可拖的已配置行（主键、失效列、隐藏列）留在原位，可见可拖列绕过它们换位；
 - 汇总下拉的选项是"不汇总"加字段声明的函数，写入 `config.summaries`；配置可一字段多函数（表格照画），控件一列只给一个，选中即替换；
 - 固定开关写入 `table.columns[].pinned`；取消时**删掉**那个键而不是置 `undefined`——`dequal` 会把 `{ pinned: undefined }` 读成改动，视图一直"未保存"；
 - **拖放用现成的库**（`@dnd-kit/react` + `@dnd-kit/dom`，走 catalog）。只有可拖的行注册成 sortable item。`OptimisticSortingPlugin` 关掉（2026-09-13 交互原语的设计）——它在指针移动时重排 DOM，让落点下标失效；落点由 drop 报出的 source／target 两个 id 算出。真指针链路只能在浏览器里跑（jsdom 里盒子都是 0×0），是 `stories/view-engine/RecordWorkbenchTableSettings.test.stories.tsx` 的一条故事，断言表头列序与保存后的 `table.columns`；
@@ -42,8 +42,7 @@ Record 工作台的结果区组件。三种视图共用的骨架、状态条、�
 - **滚的是列表，不是整个弹层**：`ui/kit/popupLayer.ts` 的 Popover 类带 `max-h-(--available-height)` 与 `overflow-y-auto`（[README.md](README.md#主题弹层与明暗)）；列设置再写 `overflow-y-hidden`、列表 `min-h-0 flex-1 overflow-y-auto`，搜索框不随行滚走；
 - **顶上一个搜索框**，与字段选择器同一控件同一套词（`label.field.search`；无匹配 `label.field.none` 走 `Empty`），按**行上那个词**匹配（操作列用 `label.toolbar.actions`），不分大小写。**它只少显示几行**：区域、顺序、关掉的列都照旧，面板要数的东西仍按整份列表数。弹层一关就清空；
 - **筛选时不能拖，也不能用方向键挪**：移动是相对邻居说的，而搜索拿走了邻居。过滤期间手柄禁用，输入框的 `aria-describedby` 指 `label.columns.filtered`「清空搜索即可调整列的顺序。」；
-- **目录只嵌在中间区**：左右两区按构造就短。定义的 `fieldGroups`（由 `ResultToolbar` 透下来）是中间区的第二层：未分组字段在最前、不带标题，其后各组一个 `h4` 标题，空组不画；
-- **组内按表格画的顺序，不按组的 `fields` 顺序**——与另外两个选择器唯一的分歧（[README.md#字段目录与选择器分组](README.md#字段目录与选择器分组)），因为这份列表就是列序。落点按整区顺序算（`movableIndex`），每节是它的子序列，其余各节不动；每节一个拖放组（`columns-<区域>:<组 id>`），列拖不出它的分组（test/columnSettings.test.tsx「finding a column in a wide list」；浏览器故事 `WideTableColumnSettings`／`NarrowHostColumnSettings` 量 1280 与 420 两屏的几何）。
+- **目录只嵌在「未显示」区（#9210）**：两个可见区（`pinned`、`scrolling`）永不按 `fieldGroups` 切分，始终按表格绘制顺序单列平铺，整区共用一个拖放组（`columns-pinned` / `columns-scrolling`），因此显示顺序与 `<thead>` 严格一致，拖拽、方向键与手柄菜单都可以跨分组自由排序。定义的 `fieldGroups`（由 `ResultToolbar` 透下来）只用于组织 `hidden`（「未显示」）区，与另外两个字段选择器口径完全一致（[README.md#字段目录与选择器分组](README.md#字段目录与选择器分组)）：未分组字段在最前、不带标题，其后各组按定义顺序带 `h4` 标题、组内按 `group.fields` 顺序，空组不画（test/columnSettings.test.tsx「finding a column in a wide list」、test/columnSettingsOrder.test.tsx；浏览器故事 `WideTableColumnSettings`／`NarrowHostColumnSettings` 验证几何、1:1 列序与跨分组拖拽）。
 
 ## 导出
 

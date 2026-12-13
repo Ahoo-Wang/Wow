@@ -47,7 +47,12 @@ export function columnDrop(
   const drop = dropped(operation, canceled);
   if (!drop) return null;
   const region = regionOf(drop.source);
-  if (region === null || region !== regionOf(drop.target)) return null;
+  if (
+    region === null ||
+    region === 'hidden' ||
+    region !== regionOf(drop.target)
+  )
+    return null;
   return drop;
 }
 

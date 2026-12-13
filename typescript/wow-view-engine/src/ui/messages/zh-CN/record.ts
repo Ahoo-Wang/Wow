@@ -188,6 +188,7 @@ export const recordZhCN = {
   'label.columns.pin': '固定 {field}',
   'label.columns.pin.none': '不固定',
   'label.columns.pin.left': '固定在左侧',
+  'label.columns.not-shown': '未显示',
   'label.columns.pin-released': '栏太窄，暂时未冻结',
   'label.columns.pinned.none': '{field} 已取消固定',
   'label.columns.pinned.left': '{field} 已固定到左侧',

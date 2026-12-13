@@ -12,10 +12,12 @@
  */
 
 /**
- * The column settings' area lists: what is held against the left edge and
- * what scrolls, each under its heading (`Region`), and inside each the
- * catalogue group's blocks (`Section`), every row a pin, a width, a summary
- * and a place in the order. `ColumnSettings` draws one `Region` per area.
+ * The column settings' region lists: what is held against the left edge
+ * (`pinned`), what scrolls (`scrolling`), and what is hidden (`hidden`),
+ * each under its heading (`Region`). Visible regions render a single flat
+ * list matching `<table>` order; `hidden` renders catalogue group blocks
+ * (`Section`) when the definition declares `fieldGroups`. `ColumnSettings`
+ * draws one `Region` per region.
  */
 
 import { useId } from 'react';
@@ -38,31 +40,30 @@ import { useSay, useViewMessages } from '../kit/MessagesProvider.js';
 import type { ColumnSettingsTable } from './ColumnSettings.js';
 
 /**
- * One sortable group per area, so a drag cannot cross one: what is held
- * against the left edge and what scrolls are two lists, and a column joins
- * the other one by being pinned rather than by being dragged there — which
- * is also what makes a drop into the other area a pinning (D19).
+ * One sortable group per region, so a drag stays inside the visible area it
+ * belongs to: what is held against the left edge and what scrolls are two
+ * flat lists, and a column joins the other one by being pinned rather than
+ * by being dragged there (D19). `hidden` rows are never movable, so its
+ * group key is never registered as a sortable item.
  */
 const GROUP: Record<ColumnRegion, string> = {
   pinned: 'columns-pinned',
   scrolling: 'columns-scrolling',
+  hidden: 'columns-hidden',
 };
 
 /**
- * Each area's heading — which is also its accessible name, because they are
- * the same node.
+ * Each region's heading — which is also its accessible name, because they
+ * are the same node.
  *
- * The two words are the two pin states, the same ones a row's own pin
- * toggle switches between: an area *is* a pinning, so naming it with that
- * word makes the list and the control say the same thing. The scrolling one
- * used to be `label.columns.title` — the popover's own name — and as an
- * invisible `aria-label` that only went unnoticed; said out loud under a
- * heading already reading "Column settings" it would be the title twice and
- * the area not at all.
+ * The two visible areas use the two pin states (`Pinned left` / `Not
+ * pinned`), matching the row's own pin toggle; the third holds columns the
+ * table is not currently drawing (`Not shown`).
  */
 const REGION_LABEL = {
   pinned: 'label.columns.pin.left',
   scrolling: 'label.columns.pin.none',
+  hidden: 'label.columns.not-shown',
 } as const;
 
 /** What one area and one section inside it are both drawn from. */
@@ -121,15 +122,14 @@ export function Region({
 }
 
 /**
- * One block of an area: the catalogue group's rows under its label, or the
- * whole area's under none.
+ * One block of a region: a single flat list for `pinned` / `scrolling`, or
+ * one catalogue group's block under its `h4` heading inside `hidden`.
  *
- * Each block is a list of its own — named by its group where it has one and
- * by the area where it does not — and a sortable group of its own, so a
- * column cannot be carried out of the group the definition put it in. What
- * a drop *means* is still read off the whole list: `movableIndex` answers
- * over the area, so a column lands where the row it was dropped on sits,
- * and the sections the reader is not looking at keep their columns.
+ * Visible regions each render a single flat `<ul>` with one sortable group
+ * (`GROUP[row.region]`), so `movable.indexOf(row)` matches
+ * `movableIndex(all, row.field)` and cross-group DnD works freely across
+ * the whole area. `hidden` rows all have `movable: false`, so they render
+ * plain `<ColumnRow />` items only.
  */
 function Section({
   region,
@@ -149,16 +149,14 @@ function Section({
 }) {
   const say = useSay();
   const labelId = useId();
-  // Counted inside the block, because that is the list the library is
-  // sorting; what the move *commits* is counted over the area instead.
   const movable = rows.filter(row => row.movable);
 
   return (
     <>
       {group !== undefined && (
-        // A level under the area's heading and drawn as one: quieter weight
-        // and indented, so the catalogue reads as nested inside the pinning
-        // rather than as a fourth area.
+        // A level under the `Not shown` (`hidden`) region heading and drawn as
+        // one: quieter weight and indented, so catalogue groups read as nested
+        // inside `Not shown` rather than as peer regions.
         <h4
           id={labelId}
           data-slot="column-group-heading"
@@ -215,7 +213,7 @@ function Section({
               key={row.field}
               {...shared}
               index={movable.indexOf(row)}
-              group={`${GROUP[row.region]}:${group?.id ?? ''}`}
+              group={GROUP[row.region]}
             />
           ) : (
             <ColumnRow key={row.field} {...shared} />

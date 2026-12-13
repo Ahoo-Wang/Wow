@@ -135,7 +135,7 @@
   5. **首次打开就被拒的宿主收窄**：与「后来被拒」说同一句话（`label.scope.refused`），并保留没收窄的那份结果；被拒的收窄不再进第一次准入当配置级 error。
   6. **「改过、没应用」的凭据（D2 扩展）**：凭据从「两棵筛选树之差」改为**草稿与已应用配置的整体比较**（`draft` ≠ `applied`）；筛选托盘的开关、Apply、分析编辑器的 Run 都带那个点，被拒的 apply 同样算「没应用」。
   7. **仪表盘编排的键盘可达**：纳入本轮，按可达性缺陷处理——移动与缩放各有键盘等价物，手柄有名字。
-  8. **隐藏字段的位置进配置**：`table.columns[]` 增加 `hidden?: true`，`projectRecord` 跳过隐藏列但保留其顺序，列设置对隐藏行照常开放拖拽；旧配置没有 `hidden` 的列一律视为显示。
+  8. **隐藏字段的位置进配置**：`table.columns[]` 增加 `hidden?: true`，`projectRecord` 跳过隐藏列但保留其顺序；旧配置没有 `hidden` 的列一律视为显示。（**#9210 修订**：列设置改为「固定在左侧／不固定／未显示」三区——可见两区平铺并与 `<thead>` 严格 1:1 对应、允许跨分组拖拽；已隐藏的配置列连同未配置字段归入「未显示」区并按 `fieldGroups` 组织、手柄禁用，同时在 `table.columns[]` 中仍原位保留位置、宽度与固定记忆，可见列重排时绕过它们换位，重新勾选即回到原位。）
   9. **不是列的字段上的汇总**：归列设置——`columnSettingRows` 的 broken 行也覆盖只被 `summaries` 提到的字段，取消它只删汇总、不动列。
   10. **宿主用本包原语画 chrome**：提供一个**不带 theme 语义的样式边界类** `fve-tokens`（只挂 token 与 utility 作用域，不带 `data-theme`、不是 surface），宿主用它包自己的 chrome；`.fve-root` 不支持嵌套，文档明写。
   11. **Q9 `FieldDefinition.editor`**：**删除**这个无人读的成员；将来需要按形态选控件时再按明确的可选值加回。
@@ -162,7 +162,7 @@
 ## D19 固定只有左侧，右边那一列是操作列
 
 - **日期**：2026-09-22
-- **决定**：**固定不再有"侧"**。配置里 `RecordTableColumn.pinned` 变成一个布尔（`pinned?: boolean`，`true` 即固定在左侧），`RecordColumnPin`／`RECORD_COLUMN_PINS`／`columnPin` 一并删掉；不可信配置的读法与 `hidden` 同一套（`columnPinned()`，只有 `true` 算固定），读不出的值照旧当作"不固定"，`validateColumns` 报 `record.column.pin-invalid`——**两端也报**：能不能读懂这个成员是关于成员本身的问题，而值本身由谁决定是另一回事，而且草稿对任何一列的下一次改动都会顺手修好它（`recordColumns`）。**右边固定的那一列只有一个，而且不是设置**：有行操作时是宿主的操作列，没有时是投影画在最后的那一列（D13）。列设置因此只画**两个区域**（固定／可滚动，区域标题仍是那两个固定态的词 `label.columns.pin.left`／`pin.none`），**操作列那一行整行删掉**，行上的固定控件变成一枚两态开关（`aria-pressed`，名字只说"固定 {列}"，状态交给平台）。行内 `fixed` 与 `primary` 合并成一个：行键是唯一一列由引擎而非用户决定位置的列；**末列不再显示为"钉住且不可改"**，它在列设置里就是一列普通列，钉它到左侧是一次真的移动（它随之离开末位，另一列接替成为末端）。
+- **决定**：**固定不再有"侧"**。配置里 `RecordTableColumn.pinned` 变成一个布尔（`pinned?: boolean`，`true` 即固定在左侧），`RecordColumnPin`／`RECORD_COLUMN_PINS`／`columnPin` 一并删掉；不可信配置的读法与 `hidden` 同一套（`columnPinned()`，只有 `true` 算固定），读不出的值照旧当作"不固定"，`validateColumns` 报 `record.column.pin-invalid`——**两端也报**：能不能读懂这个成员是关于成员本身的问题，而值本身由谁决定是另一回事，而且草稿对任何一列的下一次改动都会顺手修好它（`recordColumns`）。**右边固定的那一列只有一个，而且不是设置**：有行操作时是宿主的操作列，没有时是投影画在最后的那一列（D13）。列设置对可见列只画**两个固定区**（固定／可滚动，区域标题仍是那两个固定态的词 `label.columns.pin.left`／`pin.none`），另以「未显示」（`label.columns.not-shown`）区承接隐藏与未配置字段（#9210；全部可见时不画），**操作列那一行整行删掉**，行上的固定控件变成一枚两态开关（`aria-pressed`，名字只说"固定 {列}"，状态交给平台）。行内 `fixed` 与 `primary` 合并成一个：行键是唯一一列由引擎而非用户决定位置的列；**末列不再显示为"钉住且不可改"**，它在列设置里就是一列普通列，钉它到左侧是一次真的移动（它随之离开末位，另一列接替成为末端）。
 - **依据**：用户 2026-09-22 的裁定。把一个数据列钉到右边没有真实用途——用户想一直看着的那个关键数字，要的是它挨着主键待在**左边**，而不是漂到表格最右侧一道谁也不看的边上；而这个区域实际上从来只装着一样东西：那一行谁也改不动的操作列。既然如此，"侧"就是模型里一个没有第二个取值的维度：它让 `columnOrder` 多一个区、让 `projectRecord` 多一个 `end` 标记去区分"因为在最后而钉"与"配置钉的"、让 `tablePins` 多一条右侧偏移链（含 `--fve-record-actions-width` 这个只为它存在的回退）、让 `pinCap` 多一条释放分支、让列设置多一个区域与一行不可操作的行——五处复杂度换一个没人要的选项。**操作列不属于「怎样观察」**（[purpose](README.md)）：它是宿主给的 render 槽位，位置与冻结都是引擎的事，所以它不该在一份"我这次想怎么看"的设置里占一行，何况那一行的四个控件一个也按不动——一行谁也改不了的行是噪音，不是解释。
 - **落点**：`src/model/record.ts`、`src/record/project.ts`（`ColumnEdge`，`end` 删除）、`src/record/validate.ts`、`src/react/{recordColumns,recordDraft,useRecordTable}.ts`、`src/ui/columns/{rows,drag}.ts`、`src/ui/{ColumnSettings,columns/ColumnRow}.tsx`、`src/ui/record/columns.ts`；文案删掉 `label.columns.pin.right`／`pinned.right`，`label.columns.pin` 改为"固定 {field}"。D13 的"用户配置的 `pinned` 只对中间的列有效"由本条取代。
 

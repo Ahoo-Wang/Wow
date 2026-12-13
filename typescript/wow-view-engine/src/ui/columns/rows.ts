@@ -20,27 +20,36 @@ import {
 } from '../../model/index.js';
 
 /**
- * The two areas a table draws its columns in, and the settings list them
- * in: what is held against the left edge, and what scrolls.
+ * The three regions the column settings list columns under: what is held
+ * against the left edge (`pinned`), what scrolls (`scrolling`), and what is
+ * currently hidden (`hidden`).
  *
- * An area *is* the pinning, and a pinning is one yes-or-no (D19).
- * `projectRecord` lays the columns out this way, because `sticky` fixes an
- * element where it already is — a column pinned in the middle of the table
- * scrolls away like any other, and the pinning is not a promise a
- * stylesheet can keep on its own. A row moves between the areas by being
- * pinned, and is dragged only inside the one it is in: an order that
- * crossed an area would be written to the config and then laid out
- * differently by the table.
+ * The two visible areas mirror the table's layout (`projectRecord`, D19)
+ * 1:1 — `pinned` (with the row key first) followed by `scrolling` — so the
+ * displayed list is always the exact order `<table>` draws and cross-group
+ * drag-and-drop works freely across the whole scrolling area. Hidden
+ * columns (both switched-off config columns that keep their slot under
+ * D17-8 and unplaced fields the config has never named) live in `hidden`,
+ * where `fieldGroups` organizes them as a picker catalogue without
+ * disturbing the table's column order.
  *
- * There is no third area, because the table's right edge is not a pinning
- * anybody chose: it holds the host's action column, or — where there is
- * none — whichever column happens to be drawn last (D13). Neither of those
- * is a row in this list.
+ * There is no right-pinned area, because the table's right edge is not a
+ * pinning anybody chose: it holds the host's action column, or — where
+ * there is none — whichever column happens to be drawn last (D13). Neither
+ * of those is a row in this list.
  */
-export type ColumnRegion = 'pinned' | 'scrolling';
+export type ColumnRegion = 'pinned' | 'scrolling' | 'hidden';
 
-/** The areas in the order a table draws them. */
-export const REGIONS: readonly ColumnRegion[] = ['pinned', 'scrolling'];
+/** The regions in the order the column settings panel lists them. */
+export const REGIONS: readonly ColumnRegion[] = [
+  'pinned',
+  'scrolling',
+  'hidden',
+];
+
+/** The two table areas in the order `projectRecord` draws them. */
+const TABLE_AREAS = ['pinned', 'scrolling'] as const;
+type TableArea = (typeof TABLE_AREAS)[number];
 
 /** One line of the column settings, with everything its controls need. */
 export interface ColumnSettingRow {
@@ -54,12 +63,13 @@ export interface ColumnSettingRow {
    * Whether the config knows this column, and it therefore has a place in
    * the table's order.
    *
-   * It is not `visible`: a column switched off keeps its entry, so it keeps
-   * its place and can be dragged while it is off, and a summary-only row
-   * (D17-9) is shown and is in no column list at all. What else has no
-   * place is a field the definition offers that the config has never
-   * mentioned — it joins the end of the list when it is switched on, and
-   * until then there is nothing to drag it between.
+   * It is not `visible`: a column switched off keeps its entry in
+   * `table.columns` (D17-8), so its config slot, width and remembered
+   * pinning survive while it is listed under `hidden`, and switching it
+   * back on restores it in place. A summary-only row (D17-9) is shown and
+   * is in no column list at all. What else has no place is a field the
+   * definition offers that the config has never mentioned — it joins the
+   * end of the list when it is switched on.
    */
   placed: boolean;
   /** Whether the config holds this column against the left edge. */
@@ -128,19 +138,19 @@ interface ColumnSettingInput {
 }
 
 /**
- * Every column the settings can offer, in the order they are listed.
+ * Every column the settings can offer, preserving config order for placed
+ * columns and definition order for unplaced fields.
  *
- * The config's columns come first, in the order the table lays them out,
- * **switched off ones among them**: a column the user hid keeps its entry
- * and therefore its place, so it is listed where it sits and dragged like
- * any other, and switching it back on shows it there rather than at the
- * end. After them come the summaries that are not columns at all (D17-9),
+ * The config's columns come first, **switched-off ones among them**: a
+ * column the user hid keeps its entry and therefore its config slot and
+ * remembered pinning (D17-8), while `region` routes it to `'hidden'` so the
+ * visible `'pinned'` and `'scrolling'` regions match the drawn `<table>`
+ * 1:1. After them come the summaries that are not columns at all (D17-9),
  * and then the fields that could be columns and are not — neither has a
- * place in `table.columns`, so neither has an order to drag, and a field
- * joins the end of the list when it is switched on. Field-less kinds (a
- * search box, a tenant handle) are left out entirely: their name addresses an editor, not
- * something a row holds, so a column on one would be empty for every record
- * ever shown.
+ * place in `table.columns`, and a field joins the end of the list when it
+ * is switched on. Field-less kinds (a search box, a tenant handle) are left
+ * out entirely: their name addresses an editor, not something a row holds,
+ * so a column on one would be empty for every record ever shown.
  */
 export function columnSettingRows(
   input: ColumnSettingInput,
@@ -236,16 +246,19 @@ function row(
   // question.
   const pinned =
     placed && (primary || columnPinned(input.pinnedOf(field.name)));
+  // Visible columns sit in the table area their pinning asks for so the
+  // visible lists match `<table>` 1:1; every switched-off or unplaced
+  // field sits in `hidden`, keeping its remembered `pinned` and config
+  // slot intact for when it is switched back on (D17-8).
+  const region: ColumnRegion = !visible
+    ? 'hidden'
+    : pinned
+      ? 'pinned'
+      : 'scrolling';
   return {
     field: field.name,
     label: field.label,
-    // An area is a pinning, and a column switched off keeps the one it
-    // had: hiding a column clears nothing, so it is listed in the area it
-    // will come back to rather than falling in among the scrolling ones and
-    // then jumping sideways the moment it is switched on again. A field with
-    // no place in the config has no pinning either, so it is listed among
-    // the scrolling ones, which is where it joins the table.
-    region: pinned ? 'pinned' : 'scrolling',
+    region,
     visible,
     placed,
     pinned,
@@ -253,21 +266,31 @@ function row(
     functions: summaryFunctionsOf(field),
     cell: field.cell ?? field.kind,
     summary: input.summaryOf(field.name),
-    // A place in the order is what there is to drag, and a switched-off
-    // column has one — which is the whole of "a hidden field cannot be
-    // ordered" going away.
-    movable: placed && !primary,
+    // Only visible non-primary columns can be reordered: hidden rows sit
+    // outside the table order under `Not shown`, and the row key always
+    // leads the pinned area.
+    movable: visible && !primary,
     broken: false,
     summaryOnly: false,
   };
 }
 
-/** The rows of one area, in the order they are shown. */
+/**
+ * The rows of one region, in the order they are shown.
+ *
+ * Inside `pinned`, the row key always leads so the displayed order matches
+ * `projectRecord` 1:1 even when a config lists another pinned column first.
+ */
 export function regionRows(
   rows: readonly ColumnSettingRow[],
   region: ColumnRegion,
 ): ColumnSettingRow[] {
-  return rows.filter(entry => entry.region === region);
+  const own = rows.filter(entry => entry.region === region);
+  if (region !== 'pinned') return own;
+  return [
+    ...own.filter(entry => entry.primary),
+    ...own.filter(entry => !entry.primary),
+  ];
 }
 
 /** The fields that may be dragged in one area, in their current order. */
@@ -293,7 +316,10 @@ export function regionOf(
 
 /** The columns the table actually draws, in the order it draws them. */
 function rendered(rows: readonly ColumnSettingRow[]): ColumnSettingRow[] {
-  return rows.filter(entry => entry.visible && !entry.broken);
+  return [
+    ...regionRows(rows, 'pinned'),
+    ...regionRows(rows, 'scrolling'),
+  ].filter(entry => entry.visible && !entry.broken);
 }
 
 /**
@@ -316,18 +342,19 @@ export function renderedIndex(
 
 /**
  * The whole table's column order after one move, or `null` when the move
- * changes nothing — the end of an area, an unknown field, a drop on the row
- * it started from.
+ * changes nothing — the end of an area, a hidden row, an unknown field, a
+ * drop on the row it started from.
  *
- * The move happens inside the row's own area — a column joins the other one
- * by being pinned, never by being carried there (`columnDrop`) — and the
- * answer covers every column the config knows, the switched-off ones among
- * them, with the areas in the order the table draws them. That is the order
- * `projectRecord` lays out, so what is saved and what is drawn are the same
- * list rather than two that agree by luck, and a hidden column comes out of
- * it with the place it will come back to. A row that cannot be dragged —
- * the row key, a broken column — keeps its slot while the movable ones move
- * around it.
+ * The move happens inside the row's own visible table area — a column joins
+ * the other one by being pinned, never by being carried there
+ * (`columnDrop`) — and the answer covers every column the config knows, the
+ * switched-off ones among them, partitioned by the two config table areas
+ * (pinned with the row key first, then scrolling). Non-movable placed rows
+ * — the row key, broken columns, and switched-off placed columns — keep
+ * their exact config slots while the visible movable columns permute around
+ * them, so what is saved and what `projectRecord` draws stay aligned and
+ * hidden columns keep the slots and remembered pins they will come back to
+ * (D17-8). Unplaced fields and summary-only rows are never emitted.
  */
 export function reorderColumns(
   rows: readonly ColumnSettingRow[],
@@ -335,7 +362,7 @@ export function reorderColumns(
   toIndex: number,
 ): string[] | null {
   const region = regionOf(rows, field);
-  if (region === null) return null;
+  if (region === null || region === 'hidden') return null;
   const movable = movableFields(rows, region);
   const from = movable.indexOf(field);
   if (from < 0 || toIndex < 0 || toIndex >= movable.length || toIndex === from)
@@ -343,7 +370,7 @@ export function reorderColumns(
   const rest = movable.filter((_name, index) => index !== from);
   const moved = [...rest.slice(0, toIndex), field, ...rest.slice(toIndex)];
   let at = 0;
-  return REGIONS.flatMap(area => {
+  return TABLE_AREAS.flatMap(area => {
     const placed = placedOf(rows, area);
     return area === region
       ? placed.map(name => (movable.includes(name) ? moved[at++] : name))
@@ -352,9 +379,11 @@ export function reorderColumns(
 }
 
 /**
- * The config columns of one area, in the order they are listed — the
- * switched-off ones among them, because a hidden column has a place in
- * `table.columns` and the order written back has to keep it there.
+ * The config columns belonging to one table area (pinned or scrolling), in
+ * config order with the row key leading `pinned` — switched-off placed
+ * columns included, because a hidden column keeps its slot and remembered
+ * pinning in `table.columns` (D17-8) and the order written back preserves
+ * them in place.
  *
  * What is *not* one of them is a row that is in no column list: a
  * summary-only row (D17-9) and a field the config has never mentioned are
@@ -364,11 +393,19 @@ export function reorderColumns(
  */
 function placedOf(
   rows: readonly ColumnSettingRow[],
-  region: ColumnRegion,
+  area: TableArea,
 ): string[] {
-  return rows
-    .filter(entry => entry.region === region && entry.placed)
-    .map(entry => entry.field);
+  const own = rows.filter(
+    entry => entry.placed && (area === 'pinned' ? entry.pinned : !entry.pinned),
+  );
+  const ordered =
+    area === 'pinned'
+      ? [
+          ...own.filter(entry => entry.primary),
+          ...own.filter(entry => !entry.primary),
+        ]
+      : own;
+  return ordered.map(entry => entry.field);
 }
 
 /** Where a field sits among the movable rows of its own area, or -1. */
