@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoAccess
+import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.log.MongoEventLog
@@ -67,7 +68,7 @@ class MongoEventQueryStorage @JvmOverloads constructor(
     /** The partition count of the context's log, when this node has it open; without it no query is given partitions. */
     private val partitions: () -> Int? = { null },
 ) : CachedQueryBindings<AggregateType>({ it }) {
-    private val database = client.getDatabase(databaseName)
+    private val database = MongoDatabases.plainDocuments(client.getDatabase(databaseName))
 
     /** The log collection of [aggregateName]. */
     fun collection(aggregateName: String): String = MongoNames.of(MongoEventLog.PREFIX, context, aggregateName)

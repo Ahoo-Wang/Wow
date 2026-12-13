@@ -15,6 +15,7 @@ package me.ahoo.wow.mongo.query
 
 import com.mongodb.ReadPreference
 import com.mongodb.client.MongoClient
+import com.mongodb.client.MongoCollection
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -27,6 +28,7 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
+import org.bson.Document
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 
@@ -62,7 +64,7 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
      */
     operationTimeout: Duration = MongoTimeouts.OPERATION,
 ) : CachedQueryBindings<AggregateType>({ it }) {
-    private val database = client.getDatabase(databaseName)
+    private val database = MongoDatabases.plainDocuments(client.getDatabase(databaseName))
 
     /**
      * The database as the stores read and write it: primary reads, majority writes, each call within the store's
@@ -81,13 +83,15 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
     /** The snapshot collection of [aggregateName]. */
     fun collection(aggregateName: String): String = MongoSnapshotStore.collectionName(context, aggregateName)
 
+    internal fun collectionOf(type: AggregateType): MongoCollection<Document> =
+        database.getCollection(collection(type.name))
+            .let { documents -> readPreference?.let(documents::withReadPreference) ?: documents }
+
     override fun createBinding(key: AggregateType): QueryBackendBinding<MongoSnapshotQueryBackend> {
         require(key.context == context) { "$key is not in context $context." }
         val collection = collection(key.name)
-        val documents = database.getCollection(collection)
-        val read = readPreference?.let(documents::withReadPreference) ?: documents
         return QueryBackendBinding(
-            MongoSnapshotQueryBackend(key, read, options, dispatcher),
+            MongoSnapshotQueryBackend(key, collectionOf(key), options, dispatcher),
             MongoQuerySchemaAdapter(database, collection, dispatcher),
         )
     }

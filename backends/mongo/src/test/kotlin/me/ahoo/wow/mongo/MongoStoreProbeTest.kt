@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo
 
+import com.mongodb.MongoClientSettings
 import com.mongodb.MongoSocketReadTimeoutException
 import com.mongodb.ReadPreference
 import com.mongodb.ServerAddress
@@ -49,6 +50,8 @@ class MongoStoreProbeTest {
     private fun boundedDatabase(client: MongoClient, bounded: MongoDatabase): MongoDatabase {
         val raw = mockk<MongoDatabase>()
         every { client.getDatabase("wow") } returns raw
+        every { raw.codecRegistry } returns MongoClientSettings.getDefaultCodecRegistry()
+        every { raw.withCodecRegistry(any()) } returns raw
         every { raw.withWriteConcern(WriteConcern.MAJORITY) } returns raw
         every { raw.withReadPreference(ReadPreference.primary()) } returns raw
         every { raw.withTimeout(any(), TimeUnit.MILLISECONDS) } returns bounded

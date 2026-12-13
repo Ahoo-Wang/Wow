@@ -41,6 +41,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.BsonTimestamp
 import org.bson.Document
+import org.bson.codecs.configuration.CodecRegistry
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -315,6 +316,9 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
         private val real: MongoDatabase,
         private val hide: (Document) -> Boolean,
     ) : MongoDatabase by real {
+        override fun withCodecRegistry(codecRegistry: CodecRegistry): MongoDatabase =
+            HidingDatabase(real.withCodecRegistry(codecRegistry), hide)
+
         override fun withTimeout(timeout: Long, timeUnit: TimeUnit): MongoDatabase =
             HidingDatabase(real.withTimeout(timeout, timeUnit), hide)
 
