@@ -277,6 +277,15 @@ class MongoEventLog(
     }
 
     /**
+     * Refuses, writing nothing, an account that may not write the streams of [aggregates], this log's types, into their
+     * log collections ([MongoLogAccess.verifyAppendGrant]): what a tool that appends and walks none of them, such as
+     * `migrate-data`, checks before its first append. A node checks the types it walks as it starts ([createSchema]).
+     */
+    fun verifyAppendGrant(aggregates: Collection<String>) {
+        logAccess.verifyAppendGrant(context, aggregates)
+    }
+
+    /**
      * Creates the indexes of [aggregateName]'s log collection and registers it when missing, once per log; refuses a
      * collection recorded in another format version ([MongoFormat]), and an aggregate whose collection name another
      * aggregate has.

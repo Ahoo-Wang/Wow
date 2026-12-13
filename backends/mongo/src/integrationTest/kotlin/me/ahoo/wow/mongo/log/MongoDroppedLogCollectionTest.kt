@@ -13,17 +13,23 @@
 
 package me.ahoo.wow.mongo.log
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.mongodb.client.model.Filters
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoNoneFixtures
+import me.ahoo.wow.mongo.MongoUniqueKeys
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 
 /**
  * A log collection dropped under a running log (#8171): MongoDB creates it again on the next write, and an append into
@@ -62,6 +68,25 @@ class MongoDroppedLogCollectionTest : MongoLogFixtures() {
         documents(Filters.eq(MongoEventLog.REQUEST_ID, "voided")).assert().describedAs("voids of the request")
             .isEqualTo(1L)
     }
+
+    @Test
+    fun `a drop is logged once as an error naming the collection and the key, and again after the next drop`(): Unit =
+        runBlocking {
+            val logger = LoggerFactory.getLogger(MongoUniqueKeys::class.java) as Logger
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(appender)
+            try {
+                repeat(2) { drop ->
+                    dropAfterFirstAppend(dropped = true)
+                    repeat(ATTEMPTS) { runCatching { log.append(stream("logged-$drop-$it", 1)) } }
+                }
+            } finally {
+                logger.detachAppender(appender)
+            }
+            appender.list.filter { it.level == Level.ERROR }.map { it.formattedMessage }
+                .filter { collection(context, type.name) in it && MongoEventLog.VERSION_KEY in it }
+                .assert().hasSize(2)
+        }
 
     @Test
     fun `under ddl none an append after a drop is refused, naming the version key, until the key is made`(): Unit =

@@ -540,6 +540,8 @@ internal class ConfiguredConnections(
                 ).also { log ->
                     log.createSchema()
                     typesOf(context).forEach(log::createCollection)
+                    // An append is an upsert (#8171): an account without update is refused here, not at each append.
+                    log.verifyAppendGrant(typesOf(context))
                 }
             } else {
                 PostgresEventLog(dataSource.value, context, partitions).also { it.createSchema() }

@@ -89,7 +89,7 @@ class MongoLogInsertGrantTest {
 
                 withTimeout(WAIT) { log.tail(0, granted.last).take(2).toList() }.map { it.stream.ref.id }
                     .assert().containsExactly("o-2", "o-3")
-                logged().any { "may not insert into the log collection ${collectionOf(REFUND)}" in it }
+                logged().any { "may not write into the log collection ${collectionOf(REFUND)}" in it }
                     .assert().isTrue()
             }
         }
@@ -120,6 +120,20 @@ class MongoLogInsertGrantTest {
             }
             granted.grantInsert(REFUND)
             runBlocking { log.append(stream(REFUND, "r-2")) }.assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        }
+
+    @Test
+    fun `an account that may not update a log collection is refused before its first append, naming the grant`(): Unit =
+        withAccount(handOff = false) { granted ->
+            granted.revoke(REFUND, "update")
+            val log = granted.log()
+            log.verifyAppendGrant(listOf(ORDER))
+            runCatching { log.verifyAppendGrant(listOf(ORDER, REFUND)) }.exceptionOrNull()
+                .assert().isInstanceOf(IllegalStateException::class.java)
+                .hasMessageContaining(collectionOf(REFUND)).hasMessageContaining("update and insert")
+            // An append is an upsert (#8171): without update, none is written.
+            runBlocking { log.append(stream(REFUND, "r-2")) }.assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+            granted.documents(REFUND).map { it.getString(MongoEventLog.AGGREGATE_ID) }.assert().doesNotContain("r-2")
         }
 
     @Test
@@ -310,10 +324,13 @@ class MongoLogInsertGrantTest {
         }
 
         /** Takes `insert` on [aggregate]'s log collection away from the account. */
-        fun revokeInsert(aggregate: String) {
+        fun revokeInsert(aggregate: String) = revoke(aggregate, "insert")
+
+        /** Takes [action] on [aggregate]'s log collection away from the account. */
+        fun revoke(aggregate: String, action: String) {
             admin.getDatabase(database).runCommand(
                 Document("revokePrivilegesFromRole", WRITER)
-                    .append("privileges", listOf(privilege(database, collectionOf(aggregate), listOf("insert")))),
+                    .append("privileges", listOf(privilege(database, collectionOf(aggregate), listOf(action)))),
             )
         }
     }

@@ -184,13 +184,45 @@ internal class MongoLogAccess(
             walks.updateOne(Filters.eq(ID, GRANT_PROBE), Updates.set(ACCESS_WALK, null))
         }
         aggregates.forEach { aggregate ->
-            try {
-                collections.unensuredLogOf(aggregate)
-                    .updateOne(Filters.eq(ID, GRANT_PROBE), Updates.set(ACCESS_VERSION, null))
-            } catch (failure: MongoException) {
-                if (failure.code != MongoFailures.UNAUTHORIZED) throw failure
-                throw logRefusal(AggregateType(context, aggregate), collections.logNameOf(aggregate), failure)
+            probeUpdate(aggregate) { failure ->
+                logRefusal(AggregateType(context, aggregate), collections.logNameOf(aggregate), failure)
             }
+        }
+    }
+
+    /**
+     * Verifies, writing nothing, that this store's account may write the streams of [aggregates], types of [context]:
+     * an append's write is an upsert ([MongoLogWrites]), which MongoDB authorizes as an update, so one update of each
+     * type's log collection is sent as [verifyWalkGrant] sends it. Refused, it fails naming the collection and the
+     * grant. What a tool that appends and walks no type, such as `migrate-data`, checks before its first append; a node
+     * checks the types it walks as it starts.
+     */
+    fun verifyAppendGrant(context: String, aggregates: Collection<String>) {
+        aggregates.forEach { aggregate ->
+            probeUpdate(aggregate) { failure ->
+                val collection = collections.logNameOf(aggregate)
+                IllegalStateException(
+                    "This store's account may not update the log collection $collection " +
+                        "(${MongoFailures.summaryOf(failure)}), and the appends of ${AggregateType(context, aggregate)} " +
+                        "are written as upserts, which need update and insert. Grant the store's account update and " +
+                        "insert on $collection, as on every log collection of the context.",
+                    failure,
+                )
+            }
+        }
+    }
+
+    /**
+     * One update of [aggregate]'s log collection that matches no document and creates none; its `Unauthorized` refusal
+     * thrown as [refusal] makes it.
+     */
+    private fun probeUpdate(aggregate: String, refusal: (MongoException) -> IllegalStateException) {
+        try {
+            collections.unensuredLogOf(aggregate)
+                .updateOne(Filters.eq(ID, GRANT_PROBE), Updates.set(ACCESS_VERSION, null))
+        } catch (failure: MongoException) {
+            if (failure.code != MongoFailures.UNAUTHORIZED) throw failure
+            throw refusal(failure)
         }
     }
 
