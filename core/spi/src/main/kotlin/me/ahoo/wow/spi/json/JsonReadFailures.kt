@@ -99,11 +99,14 @@ class JsonReadFailure(val path: String, val reason: Reason, val message: String)
 class JsonReadFailures(private val mapper: JsonMapper) {
     private val located: JsonMapper by lazy { mapper.rebuild().addModule(LOCATED_NUMBERS).build() }
 
+    /** [mapper] capped at Jackson's default 1,000-digit number limit, for external request bodies. */
+    private val requestMapper: JsonMapper = WowJson.withRequestReadConstraints(mapper)
+
     /**
-     * The reader of a request's body: [mapper]'s, refusing a property given more than once in one object, which
-     * Jackson would read as its last value ([duplicateIn] names it).
+     * The reader of a request's body: [mapper]'s, keeping Jackson's default 1,000-digit number limit and refusing a
+     * property given more than once in one object, which Jackson would read as its last value ([duplicateIn] names it).
      */
-    val requestReader: ObjectReader = mapper.reader().with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+    val requestReader: ObjectReader = requestMapper.reader().with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
 
     /**
      * Why [json] did not read as [type], given the [failure] of reading it; null when [failure] is not about a value,
@@ -151,7 +154,7 @@ class JsonReadFailures(private val mapper: JsonMapper) {
      * JSON. The [requestReader] refuses one, and the reader that caught it asks this where it is.
      */
     fun duplicateIn(json: ByteArray): JsonReadFailure? {
-        if (runCatching { mapper.readTree(json) }.isFailure) {
+        if (runCatching { requestMapper.readTree(json) }.isFailure) {
             return null
         }
         val parser = requestReader.createParser(json)
