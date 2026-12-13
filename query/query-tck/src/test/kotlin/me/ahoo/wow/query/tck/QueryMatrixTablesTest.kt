@@ -24,9 +24,14 @@ class QueryMatrixTablesTest {
     @Test
     fun `every known difference should name one of Wow's columns`() {
         val entries = SnapshotMatrixKnown.ENTRIES + EventMatrixCases.KNOWN + DatasetMatrixCases.KNOWN
-        entries.assert().isNotEmpty()
         entries.forEach { entry ->
             entry.column.assert().describedAs("${entry.row} × ${entry.column} (#${entry.issue})").isIn(WowColumns.ALL)
         }
+    }
+
+    @Test
+    fun `the converged backend matrix should have no open known differences`() {
+        val entries = SnapshotMatrixKnown.ENTRIES + EventMatrixCases.KNOWN + DatasetMatrixCases.KNOWN
+        entries.assert().isEmpty()
     }
 }

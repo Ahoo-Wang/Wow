@@ -27,8 +27,10 @@ import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_UNIT
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_START
+import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.ELEMENT_RECORD_KEY_UNORDERED
 import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.LONG_LIST_REFUSED
 import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.MANY_LONG_LIST_REFUSED
+import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.OVERLONG_KEYWORD_SKIPPED
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 
 /**
@@ -75,6 +77,10 @@ class ElasticsearchSnapshotQueryBackendTest : QueryBackendSpec() {
         MANY_LONG_LIST_REFUSED,
         // A state number is mapped as a double: a plain field's aggregation is in doubles.
         EXACT_PLAIN_AGGREGATE,
+        // Nested documents hold only their element's fields: no sort reaches the record's key (#8007).
+        ELEMENT_RECORD_KEY_UNORDERED,
+        // State keyword fields cap doc values at ignore_above = 8,191 characters (#8015).
+        OVERLONG_KEYWORD_SKIPPED,
     )
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> = queries.binding(type)
