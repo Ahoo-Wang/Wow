@@ -198,6 +198,28 @@ class UnheldStateMembersTest {
         }
     }
 
+    /** An internal var, whose accessors Kotlin names `region$module`: its own field, so no other member escapes. */
+    class InternalBeside(val id: String = "i") {
+        internal var region: String = ""
+
+        @JsonIgnore
+        var seen: Int = 0
+    }
+
+    class InternalAlone(val id: String = "i") {
+        internal var region: String = ""
+    }
+
+    /** A var whose accessors `@JvmName` renames: its own field, so no other member escapes. */
+    class JvmNamedBeside(val id: String = "i") {
+        @get:JvmName("getPinCode")
+        @set:JvmName("setPinCode")
+        var pin: String = ""
+
+        @JsonIgnore
+        var seen: Int = 0
+    }
+
     /** A transient var Jackson writes and reads through its accessors: its own field, so no other member escapes. */
     class TransientBeside(val id: String = "i") {
         @Transient
@@ -249,7 +271,23 @@ class UnheldStateMembersTest {
         }
     }
 
-    /** A constructor parameter behind a computed getter: no setter, so the class's ignored var is refused. */
+    /**
+     * A private var a constructor parameter fills, written through a computed getter: the creator may set any member of
+     * the class, so none is refused.
+     */
+    class Account(balance: Long = 0) {
+        private var current: Long = balance
+        val balance: Long get() = current
+
+        fun deposit(amount: Long) {
+            current += amount
+        }
+    }
+
+    /**
+     * The known miss of that exemption: the class's ignored var is taken too, though its snapshot loses it, since the
+     * build cannot tell which member the creator sets.
+     */
     class Cart(items: List<String> = emptyList()) {
         private val lines: List<String> = items
         val items: List<String> get() = lines
@@ -451,6 +489,13 @@ class UnheldStateMembersTest {
     }
 
     @Test
+    fun `a class whose creator reads a property of no field of its own should take its ignored var, a known miss`() {
+        complete(Cart::class.java).exceptionOrNull().assert().isNull()
+        val state = Cart(listOf("x")).also { it.checkouts = 3 }
+        (roundTrip(state) as Cart).checkouts.assert().isEqualTo(0)
+    }
+
+    @Test
     fun `a state whose class the run does not hold should be passed over`() {
         val fragment = fragment(Vault::class.java)
         UnheldStateMembers.problems(fragment, emptyMap(), WrittenModels()).assert().isEmpty()
@@ -524,7 +569,7 @@ class UnheldStateMembersTest {
 
         /**
          * Members of the objects a state holds: a value, an unwrapped member's class, a list's element, a polymorphic
-         * value's branch; an any-getter's map; a class a constructor parameter reads into a computed getter.
+         * value's branch; an any-getter's map; a class beside an internal or a renamed var.
          */
         private fun held(): List<Arguments> = listOf(
             row(HoldsFigure().also { (it.figure as Circle).seen = 3 }, "seen", Why.IGNORED, Circle::class.java) {
@@ -534,7 +579,8 @@ class UnheldStateMembersTest {
                 (it as AnyGetterOnly).extras
             },
             row(JavaAnyGetterOnly().also { it.put("a", 1) }, "extras", Why.UNREAD) { (it as JavaAnyGetterOnly).extras },
-            row(Cart(listOf("x")).also { it.checkouts = 3 }, "checkouts", Why.IGNORED) { (it as Cart).checkouts },
+            row(InternalBeside().also { it.seen = 3 }, "seen", Why.IGNORED) { (it as InternalBeside).seen },
+            row(JvmNamedBeside().also { it.seen = 3 }, "seen", Why.IGNORED) { (it as JvmNamedBeside).seen },
             row(TransientBeside().also { it.seen = 3 }, "seen", Why.IGNORED) { (it as TransientBeside).seen },
             row(BackedList().also { it.add(Line("a")) }, "backing", Why.UNSEEN) { (it as BackedList).items.toList() },
             row(BackedCount().also { it.bump() }, "backing", Why.UNSEEN) { (it as BackedCount).count },
@@ -554,7 +600,10 @@ class UnheldStateMembersTest {
             Arguments.of(state.javaClass.simpleName, state, valueOf)
 
         @JvmStatic
-        fun accepted(): List<Arguments> = listOf(
+        fun accepted(): List<Arguments> = ownMembers() + throughAccessors()
+
+        /** Members Wow's JSON writes and reads back through their own field, getter, setter or parameter. */
+        private fun ownMembers(): List<Arguments> = listOf(
             accepted(PrivateSet().also { it.bump(3) }) { (it as PrivateSet).seen },
             accepted(InternalSet().also { it.seen = 3 }) { (it as InternalSet).seen },
             accepted(CreatorVar().also { it.seen = 3 }) { (it as CreatorVar).seen },
@@ -571,10 +620,18 @@ class UnheldStateMembersTest {
             ) {
                 (it as JavaHeldState).let { held -> held.owner to held.label }
             },
+            accepted(PrivateSetList().also { it.add(Line("a")) }) { (it as PrivateSetList).items },
+            accepted(InternalAlone().also { it.region = "eu" }) { (it as InternalAlone).region },
+        )
+
+        /** Members a setter, a creator, an any-setter or a builder of no field of their own reads back. */
+        private fun throughAccessors(): List<Arguments> = listOf(
             accepted(BackingProperty().also { it.seen = 3 }) { (it as BackingProperty).seen },
             accepted(AnyEntries().also { it.set("a", 1) }) { (it as AnyEntries).any() },
             accepted(BuiltVar("i").also { it.seen = 3 }) { (it as BuiltVar).seen },
-            accepted(PrivateSetList().also { it.add(Line("a")) }) { (it as PrivateSetList).items },
+            accepted(Account().also { it.deposit(3) }) { (it as Account).balance },
+            accepted(JavaWallet(0).also { it.credit(3) }) { (it as JavaWallet).balance },
+            accepted(JavaCountState().also { it.count = 3 }) { (it as JavaCountState).count },
         )
     }
 }
