@@ -20,7 +20,9 @@ import me.ahoo.wow.spring.boot.config.ConfigurationKeys
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.core.env.Environment
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.PropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.mock.env.MockEnvironment
@@ -129,6 +131,79 @@ class CosIdMetadataTest {
             )
         }
         WowCosIdAutoConfiguration.aggregateGeneratorOf(blankOverride).assert()
+            .isEqualTo(WowCosIdProperties().aggregateGenerator)
+    }
+
+    @Test
+    fun `non-configurable environments, non-enumerable sources, dotted env keys and non-string values should resolve`() {
+        // Non-ConfigurableEnvironment falls back to direct kebab, camelCase and snake_case lookups.
+        fun plainEnv(values: Map<String, String>): Environment = object : Environment by MockEnvironment() {
+            override fun getProperty(key: String): String? = values[key]
+        }
+        WowCosIdAutoConfiguration.aggregateGeneratorOf(plainEnv(mapOf("wow.cosid.aggregate-generator" to "kebab")))
+            .assert().isEqualTo("kebab")
+        WowCosIdAutoConfiguration.aggregateGeneratorOf(plainEnv(mapOf("wow.cosid.aggregateGenerator" to "camel")))
+            .assert().isEqualTo("camel")
+        WowCosIdAutoConfiguration.aggregateGeneratorOf(plainEnv(mapOf("wow.cosid.aggregate_generator" to "snake")))
+            .assert().isEqualTo("snake")
+        WowCosIdAutoConfiguration.aggregateGeneratorOf(plainEnv(emptyMap())).assert()
+            .isEqualTo(WowCosIdProperties().aggregateGenerator)
+
+        // Non-EnumerablePropertySource inside a ConfigurableEnvironment resolves all three standard spellings.
+        fun customSource(values: Map<String, Any>): PropertySource<Map<String, Any>> =
+            object : PropertySource<Map<String, Any>>("custom", values) {
+                override fun getProperty(name: String): Any? = source[name]
+            }
+        for ((key, expected) in listOf(
+            "wow.cosid.aggregate-generator" to "from-kebab",
+            "wow.cosid.aggregateGenerator" to "from-camel",
+            "wow.cosid.aggregate_generator" to "from-snake",
+        )) {
+            val env = StandardEnvironment().apply { propertySources.addFirst(customSource(mapOf(key to expected))) }
+            WowCosIdAutoConfiguration.aggregateGeneratorOf(env).assert().describedAs(key).isEqualTo(expected)
+        }
+
+        // Non-String values are converted through the environment's conversion service (or toString when unconverted).
+        val intEnv = StandardEnvironment().apply {
+            propertySources.addFirst(MapPropertySource("typed", mapOf("wow.cosid.aggregateGenerator" to 42)))
+        }
+        WowCosIdAutoConfiguration.aggregateGeneratorOf(intEnv).assert().isEqualTo("42")
+
+        // Dotted keys in SystemEnvironmentPropertySource (non-matching skipped, matching accepted) and canonical vs legacy.
+        val dottedEnv = StandardEnvironment().apply {
+            propertySources.addFirst(
+                SystemEnvironmentPropertySource(
+                    "systemEnvironment",
+                    linkedMapOf<String, Any>(
+                        "other.dotted.key" to "ignored",
+                        "wow.cosid.aggregateGenerator" to "dotted-env",
+                    ),
+                ),
+            )
+        }
+        WowCosIdAutoConfiguration.aggregateGeneratorOf(dottedEnv).assert().isEqualTo("dotted-env")
+
+        val canonicalOverLegacy = StandardEnvironment().apply {
+            propertySources.addFirst(
+                SystemEnvironmentPropertySource(
+                    "systemEnvironment",
+                    linkedMapOf<String, Any>(
+                        "WOW_COSID_AGGREGATE_GENERATOR" to "legacy-1",
+                        "wow_cosid_aggregate_generator" to "legacy-2",
+                        "WOW_COSID_AGGREGATEGENERATOR" to "canonical",
+                    ),
+                ),
+            )
+        }
+        WowCosIdAutoConfiguration.aggregateGeneratorOf(canonicalOverLegacy).assert().isEqualTo("canonical")
+
+        // Property names containing characters outside letters, digits, '-' and '_' do not match.
+        val invalidCharEnv = StandardEnvironment().apply {
+            propertySources.addFirst(
+                MapPropertySource("invalid", mapOf("wow.cosid.aggregate!generator" to "wrong")),
+            )
+        }
+        WowCosIdAutoConfiguration.aggregateGeneratorOf(invalidCharEnv).assert()
             .isEqualTo(WowCosIdProperties().aggregateGenerator)
     }
 

@@ -255,5 +255,12 @@ class JsonReadFailuresTest {
             .isEqualTo(BigInteger(digits1001))
         assertThrows<StreamConstraintsException> { customFailures.requestReader.readTree("""{"value":$digits1001}""") }
         customFailures.duplicateIn("""{"value":$digits1001}""".toByteArray()).assert().isNull()
+
+        // A mapper already capped at or below Jackson's default 1,000-digit limit is reused as-is.
+        val alreadyCapped = WowJson.withRequestReadConstraints(WowJson.mapper)
+        WowJson.withRequestReadConstraints(alreadyCapped).assert().isSameAs(alreadyCapped)
+        assertThrows<StreamConstraintsException> {
+            JsonReadFailures(alreadyCapped).requestReader.readTree("""{"value":$digits1001}""")
+        }
     }
 }
