@@ -54,7 +54,10 @@ class UnmaskableNamesTest {
 
     @Test
     fun `a writeOnly property is not looked into, as no read answers it`() {
-        val pin = (schemaOf(WrittenOnly::class.java)["properties"] as Map<*, *>)["pin code"] as Map<*, *>
+        // On a command, whose body carries a write-only value; a state's snapshot does not (#9143).
+        val command = SchemaIntrospector(javaClass.classLoader)
+            .complete(SchemaIntrospectorFixtures.commandFragment(WrittenOnly::class.java))
+        val pin = (defOf(command, WrittenOnly::class.java)["properties"] as Map<*, *>)["pin code"] as Map<*, *>
         pin["writeOnly"].assert().isEqualTo(true)
         pin["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
     }

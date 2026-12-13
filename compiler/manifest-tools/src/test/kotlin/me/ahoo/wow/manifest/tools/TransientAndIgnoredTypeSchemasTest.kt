@@ -55,7 +55,9 @@ class TransientAndIgnoredTypeSchemasTest {
         @get:JsonProperty("memo")
         var renamed: String = "m"
 
+        // Read under the name its getter writes, as Kotlin's setter `setActive` is not (#9143).
         @Transient
+        @set:JsonProperty("isActive")
         var isActive: Boolean = true
 
         @Transient
@@ -74,7 +76,10 @@ class TransientAndIgnoredTypeSchemasTest {
         var open: String = "o"
     }
 
-    class GenericHolder<T>(val held: T? = null)
+    /** Holds its value in a property of its body: a constructor parameter of an ignored type is read, never written. */
+    class GenericHolder<T> {
+        var held: T? = null
+    }
 
     class IgnoredTypeSchemaState(val id: String = "i") {
         var secret: IgnoredSecret = IgnoredSecret()
@@ -82,7 +87,7 @@ class TransientAndIgnoredTypeSchemasTest {
         var inherited: InheritedIgnoredSecret = InheritedIgnoredSecret()
         var bundled: BundledIgnoredSecret = BundledIgnoredSecret()
         val computedSecret: IgnoredSecret get() = IgnoredSecret()
-        var holder: GenericHolder<IgnoredSecret> = GenericHolder(IgnoredSecret())
+        var holder: GenericHolder<IgnoredSecret> = GenericHolder<IgnoredSecret>().also { it.held = IgnoredSecret() }
         var restored: RestoredSecret = RestoredSecret()
         var shown: ExplicitlyShown = ExplicitlyShown()
         var listOfIgnored: List<IgnoredSecret> = listOf(IgnoredSecret())

@@ -185,7 +185,9 @@ class TwiceNamedCode(override val code: String = "c") : AttrFarNaming(), AttrNea
  * An `@Access` member whose value Wow's JSON reads and writes under none of its properties' names is refused by
  * generating the Manifest (#7849), as Jackson reads the state's class, whatever the marks: the shapes of #7849's table
  * and of the reads of #7859, each run first, a body read into the state and the state written back by Wow's JSON,
- * then generated. The table's 7, 7b and 8, which Wow's JSON writes, the generation takes, and the model processor
+ * then generated. The state is refused before its attributes are asked of, for a value it reads and Wow's JSON writes
+ * under no name it reads it by (#9143), which also refuses one written under another name (`internal`, a renamed
+ * getter). The table's 7, 7b and 8, which Wow's JSON writes, the generation takes, and the model processor
  * refuses by their write-only marks at compile time ([AccessAttributeLayersTest] runs both).
  */
 class WriteOnlyAttributesTest {
@@ -202,8 +204,8 @@ class WriteOnlyAttributesTest {
         written.assert().describedAs("${row.state.simpleName}: written").isEqualTo(row.written)
         val refusal = accessRefusal(row.state, row.attribute)
         when {
-            row.refused -> refusal.assert().describedAs(row.state.simpleName)
-                .contains(REFUSED, named(row.state, "property ${row.attribute}", row.attribute), WAY_OUT)
+            row.unwritten -> refusal.assert().describedAs(row.state.simpleName)
+                .contains(AccessFragments.unwritten(row.state.name, row.property))
             row.untakenMark -> refusal.assert().describedAs(row.state.simpleName)
                 .contains("Write-only marks Wow's JSON does not take:")
                 .doesNotContain(REFUSED)
@@ -213,7 +215,8 @@ class WriteOnlyAttributesTest {
 
     /**
      * A row: the [state] holding the [attribute], whether Wow's JSON reads its [value] from a body and writes the value
-     * back under any name; the generation refuses it when it reads and does not write.
+     * back under any name, and under another name than the [property] it reads it as ([renamed]); the generation
+     * refuses the state when it reads and does not write under that name (#9143).
      */
     data class Row(
         val state: Class<*>,
@@ -222,8 +225,10 @@ class WriteOnlyAttributesTest {
         val attribute: String = "region",
         val value: String = "\"zz-7849\"",
         val untakenMark: Boolean = false,
+        val renamed: Boolean = false,
+        val property: String = attribute,
     ) {
-        val refused: Boolean get() = read && !written
+        val unwritten: Boolean get() = read && (!written || renamed)
 
         override fun toString(): String =
             "${state.simpleName}: read ${if (read) "yes" else "no"}, written ${if (written) "yes" else "no"}"
@@ -231,7 +236,8 @@ class WriteOnlyAttributesTest {
 
     @Test
     fun `every write-only member of a generation is named in one failure, with the way out once`() {
-        val refusal = accessRefusal(
+        // Asked of the check alone: the generation refuses these states first, for their unwritten values (#9143).
+        val refusal = attributeRefusal(
             TwoWriteOnly::class.java.name to listOf("region", "zone", "pin"),
             IgnoredGetterRegion::class.java.name to listOf("region"),
             PlainRegion::class.java.name to listOf("region"),
@@ -266,7 +272,7 @@ class WriteOnlyAttributesTest {
             Row(IgnoredGetterRegion::class.java, read = true, written = false),
             Row(UndetectedGetterRegion::class.java, read = true, written = false),
             // Written as region$<module>: answered under the mangled name.
-            Row(InternalRegion::class.java, read = true, written = true),
+            Row(InternalRegion::class.java, read = true, written = true, renamed = true),
             Row(IgnoredGetterNamedParameterRegion::class.java, read = true, written = false),
             Row(SecondaryCreatorRegion::class.java, read = true, written = false),
             Row(FactoryCreatorRegion::class.java, read = true, written = false),
@@ -279,7 +285,7 @@ class WriteOnlyAttributesTest {
             Row(IgnoredCreatorRegion::class.java, read = false, written = false),
             Row(ExcludedRegion::class.java, read = false, written = false),
             Row(ExcludedHiddenRegion::class.java, read = false, written = false),
-            Row(GetterRenamedPin::class.java, read = true, written = true, "pin"),
+            Row(GetterRenamedPin::class.java, read = true, written = true, "pin", renamed = true),
             Row(GetterUnnamedPin::class.java, read = true, written = false, "pin"),
         )
     }

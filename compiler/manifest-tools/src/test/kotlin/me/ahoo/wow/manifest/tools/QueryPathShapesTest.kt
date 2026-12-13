@@ -36,7 +36,8 @@ import java.net.URLClassLoader
  * too, and one they hide or rename as the compiler cannot tell has none. Every constant names a path of the state's
  * schema: what the compiler cannot tell costs constants, never the build. A row of an issue names it; the rows of
  * #7940, #7871 and #7851 fail before the rule. A row the generation refuses for its own reason ([Row.refusal]) is
- * compiled alone, its constants checked and the refusal named.
+ * compiled alone, its constants checked and the refusal named: a state that holds a write-only value among them, which
+ * a snapshot would not give back (#9143).
  */
 @OptIn(ExperimentalCompilerApi::class)
 class QueryPathShapesTest {
@@ -919,6 +920,7 @@ class QueryPathShapesTest {
                 listOf("state.id", "state.shown"),
                 "a property Jackson reads and does not write, @JsonProperty(access = WRITE_ONLY) on its field, its " +
                     "getter or in a bundle, has no constant (#7828)",
+                refusal = "state (sample.WriteOnlyState): pinHash, ",
             ),
             Row(
                 "JavaWriteOnlyState",
@@ -943,13 +945,14 @@ class QueryPathShapesTest {
                     public void onSourcing(JavaWriteOnlyStateDone event) { }
                 }
                 """,
+                refusal = "state (sample.JavaWriteOnlyState): pin, ",
             ),
             Row(
                 "CreatorNamedState",
                 """
                 class CreatorNamedLine(val city: String) {
                     val zip: String = ""
-                    @JsonCreator constructor(@JsonProperty("town") city: String, n: Int = 0) : this(city)
+                    @JsonCreator constructor(@JsonProperty("town") city: CharSequence) : this(city.toString())
                 }
                 class CreatorNamedFactory(val city: String) {
                     val zip: String = ""
@@ -1146,6 +1149,7 @@ class QueryPathShapesTest {
                 """,
                 listOf("state.id", "state.shown"),
                 "WRITE_ONLY on a bean setter function leaves the property no constant, a getter saying nothing",
+                refusal = "state (sample.SetterWriteOnlyState): pin, ",
             ),
             Row(
                 "JavaSetterWriteOnlyState",
@@ -1173,6 +1177,7 @@ class QueryPathShapesTest {
                     public void onSourcing(JavaSetterWriteOnlyStateDone event) { }
                 }
                 """,
+                refusal = "state (sample.JavaSetterWriteOnlyState): pin, ",
             ),
             Row(
                 "CreatorWriteOnlyState",
@@ -1189,6 +1194,7 @@ class QueryPathShapesTest {
                 """,
                 listOf("state.id", "state.line", "state.line.zip"),
                 "WRITE_ONLY on another constructor's parameter leaves the property no constant",
+                refusal = "state (sample.CreatorWriteOnlyState): line.city, ",
             ),
             Row(
                 "HiddenNameState",
@@ -1198,7 +1204,9 @@ class QueryPathShapesTest {
                 open class HiddenFieldBase(@JsonProperty("town") open val city: String)
                 class HiddenFieldLine(override val city: String) : HiddenFieldBase(city)
                 class HiddenCreatorLine(@param:JsonProperty("town") val city: String, val zip: String) {
-                    @JsonCreator constructor(zip: String, n: Int = 0) : this("c", zip)
+                    // Written, as the creator reads it, so that a snapshot reads back what the line holds.
+                    var n: Int = 0
+                    @JsonCreator constructor(zip: String, n: Int) : this("c", zip) { this.n = n }
                 }
                 class HiddenNameState(val id: String) {
                     var param: HiddenParamLine = HiddenParamLine("p")
@@ -1214,6 +1222,7 @@ class QueryPathShapesTest {
                     "state.field.city",
                     "state.creator",
                     "state.creator.zip",
+                    "state.creator.n",
                 ),
                 "a @param: name on a superclass's parameter, a name on one whose field a subclass declares anew, or " +
                     "a @param: name on the primary constructor's beside another @JsonCreator, is one Jackson may not " +
@@ -1254,6 +1263,7 @@ class QueryPathShapesTest {
                 listOf("state.id", "state.sub", "state.sub.shown"),
                 "WRITE_ONLY on a superclass's constructor parameter leaves the property no constant where a subclass " +
                     "is written",
+                refusal = "state (sample.InheritedWriteOnlyState): sub.pin, ",
             ),
             Row(
                 "LeafKeyState",

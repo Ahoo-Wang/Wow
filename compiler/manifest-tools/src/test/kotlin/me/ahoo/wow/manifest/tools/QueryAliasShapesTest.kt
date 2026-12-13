@@ -149,10 +149,11 @@ class QueryAliasShapesTest {
         val refused: Boolean,
         val access: List<String> = emptyList(),
         val aggregatePerRoot: Boolean = false,
+        val unwritten: Boolean = false,
     )
 
-    private fun state(root: Class<*>, refused: Boolean, access: List<String> = emptyList()) =
-        Shape(STATE, listOf(root), refused, access)
+    private fun state(root: Class<*>, refused: Boolean, access: List<String> = emptyList(), unwritten: Boolean = false) =
+        Shape(STATE, listOf(root), refused, access, unwritten = unwritten)
 
     private fun events(vararg roots: Class<*>, refused: Boolean) = Shape(EVENTS, roots.toList(), refused)
 
@@ -173,7 +174,7 @@ class QueryAliasShapesTest {
         "a wrapper-object type id" to state(AliasedWrapperObject::class.java, false),
         "a recursive class" to state(AliasedBranch::class.java, false),
         "a map" to state(AddressBookState::class.java, true),
-        "a writeOnly second place" to state(AliasedWriteOnly::class.java, false),
+        "a writeOnly second place" to state(AliasedWriteOnly::class.java, false, unwritten = true),
         "a dotted second place" to state(AliasedDotted::class.java, false),
         "another field's path" to state(TakenNameState::class.java, true),
         "its own path" to state(OwnPathState::class.java, true),
@@ -222,9 +223,15 @@ class QueryAliasShapesTest {
             }
             else -> listOf(eventsAggregate("plan", shape.roots, access))
         }
-        val failure = runCatching {
-            introspector().complete(Manifest(contexts = listOf(ContextManifest("shop", aggregates = aggregates))))
-        }.exceptionOrNull() ?: return false
+        val contexts = listOf(ContextManifest("shop", aggregates = aggregates))
+        val failure = runCatching { introspector().complete(Manifest(contexts = contexts)) }.exceptionOrNull()
+        if (shape.unwritten) {
+            // The build refuses a state class that reads a value Wow's JSON does not write first (#9143); a declared
+            // schema that marks a written property write-only still reaches the aliases' check, asked alone.
+            failure?.message.assert().contains("States whose classes read a value Wow's JSON leaves out")
+            return QueryAliasPlaces.problems(contexts, defsOf(shape)).isNotEmpty()
+        }
+        failure ?: return false
         failure.message.orEmpty().assert().contains("Query aliases a query model would refuse")
         return true
     }

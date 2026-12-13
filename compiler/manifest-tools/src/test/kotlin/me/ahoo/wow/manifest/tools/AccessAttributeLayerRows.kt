@@ -18,6 +18,7 @@ import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.BUILDS
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.MARKS
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.PROCESSOR
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.QUERY_FIELDS
+import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.UNWRITTEN
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Row
 
 // The rows of [AccessAttributeLayersTest]: one source each, and who refuses it first.
@@ -36,28 +37,28 @@ private const val DEPT_ID = "@JvmInline value class DeptId(val value: String)"
 private fun table() = listOf(
     Row(
         "#7849 1",
-        ATTRIBUTE,
+        UNWRITTEN,
         "region",
         members = "@Access @get:J.JsonIgnore @set:JsonProperty var region = \"\""
     ),
     Row(
         "#7849 2",
-        ATTRIBUTE,
+        UNWRITTEN,
         "region",
         supertypes = "(@Access val region: String = \"\")",
         annotations = "@J.JsonAutoDetect(getterVisibility = J.JsonAutoDetect.Visibility.NONE)",
     ),
     // Written as region$main: answered under the mangled name.
-    Row("#7849 3", BUILDS, "region", supertypes = "(@Access internal val region: String = \"\")"),
+    Row("#7849 3", UNWRITTEN, "region", supertypes = "(@Access internal val region: String = \"\")"),
     Row(
         "#7849 4",
-        ATTRIBUTE,
+        UNWRITTEN,
         "region",
         supertypes = "(@Access @get:J.JsonIgnore @param:JsonProperty(\"region\") val region: String = \"\")",
     ),
     Row(
         "#7849 5",
-        ATTRIBUTE,
+        UNWRITTEN,
         "region",
         supertypes = "(@Access val region: String = \"\", val shelf: Int = 0)",
         members = "@J.JsonCreator constructor(@JsonProperty(\"region\", access = JsonProperty.Access.WRITE_ONLY) " +
@@ -65,7 +66,7 @@ private fun table() = listOf(
     ),
     Row(
         "#7849 6",
-        ATTRIBUTE,
+        UNWRITTEN,
         "region",
         supertypes = "(@Access val region: String = \"\", val shelf: Int = 0)",
         members = "companion object { @JvmStatic @J.JsonCreator fun of(@JsonProperty(\"region\", access = " +
@@ -236,10 +237,11 @@ private fun bundledAndRenamed2() = listOf(
     // matching Jackson 3's FirstCharBasedValidator so it builds, #7862), and a synthetic `getVault`.
     Row(
         "gettable",
-        BUILDS,
+        UNWRITTEN,
         "gettable",
         "function gettable",
         "@field:WO private var table: String = \"\"\n@Access fun gettable(): String = table",
+        property = "table",
     ),
     Row(
         "synthetic getVault",
@@ -359,7 +361,7 @@ private fun overridden2() = listOf(
 private fun generated() = listOf(
     Row(
         "S10",
-        ATTRIBUTE,
+        UNWRITTEN,
         "vaultCode",
         property = "vault",
         members = "@field:WO private var vault: String = \"\"\n" +
@@ -367,7 +369,7 @@ private fun generated() = listOf(
     ),
     Row(
         "S26",
-        ATTRIBUTE,
+        UNWRITTEN,
         "vaultValue",
         "function vaultValue",
         property = "vault",
@@ -376,7 +378,7 @@ private fun generated() = listOf(
     ),
     Row(
         "S36",
-        ATTRIBUTE,
+        UNWRITTEN,
         "getTag",
         "function getTag",
         property = "tag",
@@ -385,7 +387,7 @@ private fun generated() = listOf(
     ),
     Row(
         "S45",
-        ATTRIBUTE,
+        UNWRITTEN,
         "pin",
         property = "hidden",
         members = "@field:WO private var hidden: String = \"\"\n" +
@@ -403,28 +405,28 @@ private fun generated() = listOf(
 
 /** A member's names apart from its Kotlin one: written under one of them, or under none (#7859's second read). */
 private fun names() = listOf(
-    Row("F01", BUILDS, "pin", members = "@Access @get:JvmName(\"getPinCode\") var pin: String = \"PIN\""),
+    Row("F01", UNWRITTEN, "pin", members = "@Access @get:JvmName(\"getPinCode\") var pin: String = \"PIN\""),
     Row(
         "F30",
-        ATTRIBUTE,
+        UNWRITTEN,
         "pin",
         members = "@Access @get:JvmName(\"fetchPin\") var pin: String = \"PIN\"",
     ),
     Row(
         "X5",
-        ATTRIBUTE,
+        UNWRITTEN,
         "xCoord",
         supertypes = "(@Access @get:J.JsonIgnore @param:JsonProperty(\"xCoord\") val xCoord: String = \"X\")",
     ),
     Row(
         "X6",
-        ATTRIBUTE,
+        UNWRITTEN,
         "xCoord",
         members = "@Access @get:J.JsonIgnore @set:JsonProperty var xCoord: String = \"X\""
     ),
     Row(
         "X7",
-        ATTRIBUTE,
+        UNWRITTEN,
         "xCoord",
         property = "XCoord",
         members = "@Access var xCoord: String @J.JsonIgnore get() = department; " +
@@ -432,13 +434,13 @@ private fun names() = listOf(
     ),
     Row(
         "X8",
-        ATTRIBUTE,
+        UNWRITTEN,
         "eTag",
         members = "@Access @get:J.JsonIgnore @set:JsonProperty var eTag: String = \"E\""
     ),
     Row(
         "X9",
-        ATTRIBUTE,
+        UNWRITTEN,
         "url",
         "property URL",
         property = "URL",
@@ -450,21 +452,21 @@ private fun names() = listOf(
 private fun ignorals() = listOf(
     Row(
         "Q2i",
-        ATTRIBUTE,
+        UNWRITTEN,
         "region",
         members = "@Access var region: String = \"REG\"",
         annotations = "@J.JsonIgnoreProperties(value = [\"region\"], allowSetters = true)",
     ),
     Row(
         "Q2i2",
-        ATTRIBUTE,
+        UNWRITTEN,
         "region",
         supertypes = "(@Access val region: String = \"REG\")",
         annotations = "@J.JsonIgnoreProperties(value = [\"region\"], allowSetters = true)",
     ),
     Row(
         "Q2i3",
-        ATTRIBUTE,
+        UNWRITTEN,
         "region",
         supertypes = "(@Access val region: String = \"REG\") : Hiding()",
         extra = "@J.JsonIgnoreProperties(value = [\"region\"], allowSetters = true) abstract class Hiding",
@@ -519,7 +521,7 @@ private fun members() = listOf(
     // A supertype's private `@Access` member, which the state's own member of its name does not override.
     Row(
         "S27w",
-        BUILDS,
+        UNWRITTEN,
         "code",
         supertypes = " : Coded()",
         members = "@get:J.JsonIgnore @set:JsonProperty var code: String = \"x\"",
@@ -561,10 +563,11 @@ private fun accepted() = listOf(
     ),
     Row(
         "S25",
-        BUILDS,
+        UNWRITTEN,
         "getOpen",
         "function getOpen",
         "@field:WO private val isOpen: Boolean = true\n@Access fun getOpen(): Boolean = isOpen",
+        property = "isOpen",
     ),
     Row(
         "S27",

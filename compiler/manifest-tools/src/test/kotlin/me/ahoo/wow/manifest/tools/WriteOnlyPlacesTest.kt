@@ -35,13 +35,13 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.JsonNode
 
-/** A state holding a class with a write-only PIN as a property. */
+/** A command holding a class with a write-only PIN as a property. */
 class PinProperty(val sku: String, val inner: FieldPin)
 
 /** A state holding a class whose PIN's mark Wow's JSON does not take, as a property. */
 class MixedPinProperty(val sku: String, val inner: ReadWriteGetterPin)
 
-/** A state holding a class with a write-only PIN as a list's elements. */
+/** A command holding a class with a write-only PIN as a list's elements. */
 class PinElements(val sku: String, val items: List<FieldPin>)
 
 /** A state holding a class whose PIN's mark Wow's JSON does not take, as a list's elements. */
@@ -60,7 +60,7 @@ class UnwrappedMixedBody {
     var pin: String = ""
 }
 
-/** A state unwrapping a member with a write-only PIN. */
+/** A command unwrapping a member with a write-only PIN. */
 class PinUnwrapped(val sku: String) {
     @field:JsonUnwrapped
     var body: UnwrappedPinBody = UnwrappedPinBody()
@@ -109,8 +109,8 @@ class PayMixedPin(val sku: String, val method: MixedPinMethod)
 
 /**
  * The PIN of [WriteOnlySitesTest] reached otherwise than as a payload's own property (#7835): a property's type and a
- * list's element of a state, a member a state unwraps, a polymorphic subtype a command holds, and an any-getter's
- * value. A write-only PIN is
+ * list's element, a member the payload unwraps, a polymorphic subtype a command holds, and an any-getter's value. A
+ * write-only PIN is held by a command, whose body carries it, a mark Wow's JSON does not take by a state (#9143). A write-only PIN is
  * `writeOnly` where its class is described, and one whose mark Wow's JSON does not take stops the generation, naming
  * the class that holds it. What Wow's JSON does is run: a body read in, the object written back.
  */
@@ -202,7 +202,7 @@ class WriteOnlyPlacesTest {
                 Place(
                     "a property's type, $marked",
                     if (mixed) MixedPinProperty::class.java else PinProperty::class.java,
-                    command = false,
+                    command = !mixed,
                     body = """{"sku":"s","inner":$INNER}""",
                     owner = { (it as? PinProperty)?.inner ?: (it as MixedPinProperty).inner },
                     written = { it["inner"] },
@@ -212,7 +212,7 @@ class WriteOnlyPlacesTest {
                 Place(
                     "a list's element, $marked",
                     if (mixed) MixedPinElements::class.java else PinElements::class.java,
-                    command = false,
+                    command = !mixed,
                     body = """{"sku":"s","items":[$INNER]}""",
                     owner = { (it as? PinElements)?.items?.single() ?: (it as MixedPinElements).items.single() },
                     written = { it["items"][0] },
@@ -222,7 +222,7 @@ class WriteOnlyPlacesTest {
                 Place(
                     "a member it unwraps, $marked",
                     if (mixed) MixedPinUnwrapped::class.java else PinUnwrapped::class.java,
-                    command = false,
+                    command = !mixed,
                     body = """{"sku":"s","pin":"p"}""",
                     owner = { (it as? PinUnwrapped)?.body ?: (it as MixedPinUnwrapped).body },
                     written = { it },

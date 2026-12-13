@@ -159,7 +159,8 @@ class RecursiveSensitivesTest {
     @Test
     fun `a recursion only through a writeOnly property, which no read answers, is generated`() {
         val loop = SchemaIntrospectorFixtures.defOf(
-            complete(stateFragment(InboxLoop::class.java)),
+            // On a command, whose body carries a write-only value; a state's snapshot does not (#9143).
+            complete(SchemaIntrospectorFixtures.commandFragment(InboxLoop::class.java)),
             InboxLoop::class.java
         )
         ((loop["properties"] as Map<*, *>)["previous"] as Map<*, *>)["writeOnly"].assert().isEqualTo(true)

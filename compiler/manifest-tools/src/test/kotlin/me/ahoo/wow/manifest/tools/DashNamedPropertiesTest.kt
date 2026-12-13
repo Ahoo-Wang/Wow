@@ -264,12 +264,17 @@ class DashNamedPropertiesTest {
     }
 
     @Test
-    fun `a getter Jackson does not write is not this check's, answered as the same property without a dash`() {
+    fun `a getter Jackson does not write is not this check's, the state's own rule answering what is still read`() {
         fun answer(type: Class<*>) = runCatching { complete(state = type) }.exceptionOrNull()?.message
-        answer(IgnoredGetter::class.java).orEmpty().assert().doesNotContain("Kotlin properties named with a dash")
-        val dashed = answer(IgnoredGetter::class.java)?.replace("IgnoredGetter", "X")?.replace("card-id", "p")
-        val plain = answer(IgnoredGetterPlain::class.java)?.replace("IgnoredGetterPlain", "X")?.replace("cardId", "p")
-        dashed.assert().isEqualTo(plain)
+        // The ignored getter is `card`, so the creator still reads `card-id`, which Wow's JSON writes under no name: a
+        // snapshot loses it (#9143). Without a dash the property is ignored whole, read by none.
+        answer(IgnoredGetter::class.java).orEmpty().assert()
+            .doesNotContain("Kotlin properties named with a dash")
+            .contains(
+                "States whose classes read a value Wow's JSON leaves out",
+                "card-id, a constructor parameter of ${IgnoredGetter::class.java.name}",
+            )
+        answer(IgnoredGetterPlain::class.java).assert().isNull()
     }
 
     @Test

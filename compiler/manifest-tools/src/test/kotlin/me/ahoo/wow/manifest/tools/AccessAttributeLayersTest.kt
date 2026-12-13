@@ -24,6 +24,7 @@ import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.BUILDS
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.MARKS
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.PROCESSOR
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.QUERY_FIELDS
+import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.UNWRITTEN
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
@@ -33,9 +34,10 @@ import java.net.URLClassLoader
 /**
  * Who refuses an access attribute that is a write-only value (#7849), as a build meets it: the model processor at
  * compile time, by a mark on the member or on what it overrides ([PROCESSOR]); then generating the Manifest, over the
- * processor's own fragment and classes, by Jackson's reading of the state, for a member whose value Wow's JSON reads
- * and writes under none of its names ([ATTRIBUTE]), or for a write-only mark Wow's JSON does not take ([MARKS],
- * #7835). Every row is one source
+ * processor's own fragment and classes, by Jackson's reading of the state: for a value the state reads and Wow's JSON
+ * writes under no name the class reads it by, attribute or not, whatever its default ([UNWRITTEN], #9143), for a
+ * member whose value Wow's JSON reads and writes under none of its names ([ATTRIBUTE]), or for a write-only mark Wow's
+ * JSON does not take ([MARKS], #7835). Every row is one source
  * run through both, as a domain module's build runs them; a row that is refused is refused by one of them, and a row
  * that [BUILDS] is one Wow's JSON writes.
  *
@@ -59,6 +61,7 @@ class AccessAttributeLayersTest {
                 "$state's @Access ${row.member}, which Wow's JSON reads as ${row.property} and writes under none of " +
                     "its names",
             )
+            UNWRITTEN -> words.assert().contains(AccessFragments.unwritten(state, row.property))
             MARKS -> words.assert().contains("Write-only marks Wow's JSON does not take: $state.${row.property}")
             QUERY_FIELDS -> words.assert().contains("DocumentStateProperties.${row.property}")
             BUILDS -> words.assert().isEmpty()
@@ -66,11 +69,11 @@ class AccessAttributeLayersTest {
     }
 
     /**
-     * Who refuses a row first, as a build runs them: the processor, then the generation, by an access attribute that
-     * is a write-only value, by a write-only mark it does not take, or by a query field the state's schema does not
+     * Who refuses a row first, as a build runs them: the processor, then the generation, by a value the state reads
+     * and Wow's JSON does not write under that name, by an access attribute that is a write-only value, by a write-only mark it does not take, or by a query field the state's schema does not
      * hold ([QUERY_FIELDS], no refusal of an access attribute: a check the worker runs after); or none.
      */
-    enum class Layer { PROCESSOR, ATTRIBUTE, MARKS, QUERY_FIELDS, BUILDS }
+    enum class Layer { PROCESSOR, UNWRITTEN, ATTRIBUTE, MARKS, QUERY_FIELDS, BUILDS }
 
     /**
      * A row: the state's [members], its [supertypes] (a primary constructor, a supertype list), Kotlin beside it
@@ -121,6 +124,7 @@ class AccessAttributeLayersTest {
         } catch (refused: IllegalStateException) {
             val words = refused.message.orEmpty()
             when {
+                words.startsWith("States whose classes read a value Wow's JSON leaves out:") -> UNWRITTEN to words
                 words.startsWith(AccessFragments.REFUSED) -> ATTRIBUTE to words
                 words.startsWith("Write-only marks Wow's JSON does not take:") -> MARKS to words
                 words.startsWith("Query fields of states that name paths") -> QUERY_FIELDS to words

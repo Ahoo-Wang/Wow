@@ -102,6 +102,11 @@ class ExplicitNameNonCreatorParam(
     @get:JsonProperty("pin")
     val pin: String
         get() = secretValue
+
+    /** Written, as its creator reads it, so that the class reads nothing its writers leave out. */
+    @get:JsonProperty("extra")
+    val extra: String?
+        get() = null
 }
 
 open class SuperWriteOnlyFieldNeither {
@@ -204,9 +209,10 @@ class WriteOnlyDroppedMarksAndBuilderTest {
             SubOverWriteOnlyFieldNeither::class.java to
                 "field ${SuperWriteOnlyFieldNeither::class.java.name}.pin",
         )
+        // As commands: a state that reads a value Wow's JSON does not write is refused before its marks (#9143).
         cases.forEach { (type, expectedWhere) ->
             assertThrownBy<IllegalStateException> {
-                SchemaIntrospector(javaClass.classLoader).complete(stateFragment(type))
+                SchemaIntrospector(javaClass.classLoader).complete(SchemaIntrospectorFixtures.commandFragment(type))
             }.hasMessageContaining("Write-only marks Wow's JSON does not take:", expectedWhere)
         }
     }

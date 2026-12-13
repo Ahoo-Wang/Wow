@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.manifest.tools
 
-import com.fasterxml.jackson.annotation.JsonProperty
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
 import me.ahoo.test.asserts.assert
@@ -30,34 +29,26 @@ import java.net.URLClassLoader
 /**
  * The contract's view of a state with a write-only property ([StateViewSources]), and its query fields: no read
  * answers such a property and no published stream carries it (`guide/manifest`), so a view cannot require it, and no
- * query takes its path.
+ * query takes its path. A state's class holds no property Wow's JSON does not write (#9143): a property is write-only
+ * in a state's schema where a declared schema marks it so ([DECLARED]), the class writing it, or in a schema written by
+ * hand ([probe]).
  */
 @OptIn(ExperimentalCompilerApi::class)
 class StateViewWriteOnlyTest {
-    /** A state whose secret no read answers: a write-only property the class marks. */
-    data class VaultState(
-        val id: String,
-        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String = "",
-    )
-
-    /** A state whose hidden value is a Kotlin `private val` constructor property, write-only as Jackson reads it. */
-    data class HiddenState(val id: String, private val hidden: String = "")
+    /** A state whose secret no read answers: a write-only property its declared schema marks. */
+    data class VaultState(val id: String, val secret: String = "")
 
     /** A state whose every property is write-only. */
-    data class PinState(
-        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "",
-    )
+    data class PinState(val pin: String = "")
 
     /** A class of the domain a view copies, whose every property is write-only. */
-    data class SealedCard(
-        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val cvv: String = "",
-    )
+    data class SealedCard(val cvv: String = "")
 
     /** A state that holds a [SealedCard]. */
     data class CardState(val id: String, val card: SealedCard)
 
     /** A tag whose one property is write-only and optional: a view on main read it, a data class of a null field. */
-    data class Tag(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val code: String? = null)
+    data class Tag(val code: String? = null)
 
     /** A state that holds a [Tag]. */
     data class TaggedState(val id: String, val tag: Tag)
@@ -66,11 +57,7 @@ class StateViewWriteOnlyTest {
     data class LedgerEntry(val secret: String)
 
     /** A state whose own `secret` is write-only, beside an entry whose `secret` is not. */
-    data class LedgerState(
-        val id: String,
-        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String = "",
-        val entry: LedgerEntry,
-    )
+    data class LedgerState(val id: String, val secret: String = "", val entry: LedgerEntry)
 
     /**
      * The context `shop` of the aggregate `probe`, whose state `shop.ProbeState` has the [properties] a test writes
@@ -93,13 +80,16 @@ class StateViewWriteOnlyTest {
         return Manifest(contexts = listOf(context), defs = defs + ("shop.ProbeState" to state))
     }
 
-    /** The context `shop` of the aggregate [name] of [state], its schema introspected as the plugin does. */
+    /**
+     * The context `shop` of the aggregate [name] of [state], its schema introspected as the plugin does, with the
+     * declared schemas of [DECLARED].
+     */
     private fun contract(state: Class<*>, name: String): Manifest {
         val context = ContextManifest(
             "shop",
             aggregates = listOf(AggregateManifest(name = name, state = StateManifest(Manifest.schemaRef(state.name)))),
         )
-        return SchemaIntrospector(javaClass.classLoader).complete(Manifest(contexts = listOf(context)))
+        return SchemaIntrospector(javaClass.classLoader, DECLARED).complete(Manifest(contexts = listOf(context)))
     }
 
     /** The context's views, no class of the domain on the api's class path: a view copies what it holds. */
@@ -138,24 +128,10 @@ class StateViewWriteOnlyTest {
     }
 
     @Test
-    fun `a view should not require a private constructor property, which no read answers either`() {
-        views(contract(HiddenState::class.java, "hidden")).single().text.assert()
-            .contains("val id: kotlin.String,")
-            .doesNotContain("hidden:")
-    }
-
-    @Test
     fun `the generated view should read the state as Wow's JSON stores it, without its secret`() {
         val source = views(contract(VaultState::class.java, "vault")).single()
         read(source, "shop.contract.VaultStateView", VaultState("v-1", "s3cr3t")).toString().assert()
             .isEqualTo("VaultStateView(id=v-1)")
-    }
-
-    @Test
-    fun `the generated view should read the state as Wow's JSON stores it, without its private property`() {
-        val source = views(contract(HiddenState::class.java, "hidden")).single()
-        read(source, "shop.contract.HiddenStateView", HiddenState("h-1", "kept")).toString().assert()
-            .isEqualTo("HiddenStateView(id=h-1)")
     }
 
     @Test
@@ -188,7 +164,6 @@ class StateViewWriteOnlyTest {
     @Test
     fun `the contract should name no query field of a write-only property, which no query takes`() {
         queryPaths(contract(VaultState::class.java, "vault")).assert().containsExactly("state.id")
-        queryPaths(contract(HiddenState::class.java, "hidden")).assert().containsExactly("state.id")
     }
 
     @Test
@@ -274,5 +249,35 @@ class StateViewWriteOnlyTest {
             views(manifest).single().text.assert().contains("val id: kotlin.String,").doesNotContain("secret")
             queryPaths(manifest).assert().containsExactly("state.id")
         }
+    }
+
+    private companion object {
+        /** An object schema of [properties], [required] of them, each a string or as given. */
+        fun declared(required: List<String>, vararg properties: Pair<String, String>): String =
+            properties.joinToString(",", """{"type":"object","properties":{""", "},") { (name, schema) ->
+                "\"$name\":$schema"
+            } + """"required":[${required.joinToString(",") { "\"$it\"" }}]}"""
+
+        const val STRING = """{"type":"string"}"""
+        const val WRITE_ONLY_STRING = """{"type":"string","writeOnly":true}"""
+
+        /**
+         * The declared schemas of classes whose property is write-only, which the class writes (`wow { schemaOverrides }`,
+         * a class's schema the author declares whole).
+         */
+        val DECLARED: Map<String, String> = mapOf(
+            VaultState::class.java.name to declared(listOf("id"), "id" to STRING, "secret" to WRITE_ONLY_STRING),
+            PinState::class.java.name to declared(emptyList(), "pin" to WRITE_ONLY_STRING),
+            SealedCard::class.java.name to declared(emptyList(), "cvv" to WRITE_ONLY_STRING),
+            Tag::class.java.name to declared(emptyList(), "code" to """{"type":["string","null"],"writeOnly":true}"""),
+            // In the order the build sorts a class's properties.
+            LedgerState::class.java.name to declared(
+                listOf("entry", "id"),
+                "entry" to """{"type":"object","properties":{"secret":$STRING},"required":["secret"],""" +
+                    """"x-wow-class":"${LedgerEntry::class.java.name}"}""",
+                "id" to STRING,
+                "secret" to WRITE_ONLY_STRING,
+            ),
+        )
     }
 }

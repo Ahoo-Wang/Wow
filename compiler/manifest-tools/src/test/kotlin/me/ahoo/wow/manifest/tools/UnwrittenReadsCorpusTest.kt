@@ -38,7 +38,8 @@ class UnwrittenReadsCorpusTest {
             // An unwrapped value's `@JsonAnySetter`: Jackson hands it what its owner does not read, and neither check
             // holds it (for step 4).
             UcHoldsUnwrappedBag::class.java,
-            // An unwrapped value's write-only member, which the model holds no name in place for (`WriteOnlyMarks`).
+            // An unwrapped value's write-only member, which the model holds no name in place for (`WriteOnlyMarks`): the
+            // walk holds it now on an event, its class writing nothing in its owner's place (#9143).
             UcHoldsUnwrappedMarked::class.java,
             // A write-only value unwrapped in an unwrapped value's place (`WoUnwrappedWriteOnly`): Wow's JSON writes
             // none of it, so an event fails every read (`Knock`'s `note`), and the walk of a command's body-only values
@@ -47,6 +48,8 @@ class UnwrittenReadsCorpusTest {
             // A platform class is walked at its holder's path and not held itself: `Random` reads a `seed` its writer
             // writes none of.
             UcHoldsRandom::class.java,
+            // Nor where its holder unwraps it, its properties written in the holder's place.
+            UcUnwrapsRandom::class.java,
             // So is a Jackson class: `TokenStreamLocation`'s instantiator reads a `sourceRef` no member holds.
             UcHoldsLocation::class.java,
         )
@@ -189,6 +192,13 @@ class UnwrittenReadsCorpusTest {
                 WOW_JSON,
                 emptyList(),
                 listOf("knock, a constructor parameter of WoUnwrappedWriteOnly"),
+            ),
+            // Its class writes nothing in its owner's place, so nothing placed it there to be walked (#9143).
+            Row(
+                UcHoldsUnwrappedMarked::class.java,
+                WOW_JSON,
+                emptyList(),
+                listOf("pin, a setter of UcUnwrappedMarkedSub"),
             ),
         )
 

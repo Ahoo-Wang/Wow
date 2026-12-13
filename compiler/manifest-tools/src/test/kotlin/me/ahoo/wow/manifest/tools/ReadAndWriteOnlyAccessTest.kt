@@ -145,8 +145,13 @@ class AccessAllowGettersState(val sku: String) {
  * and untaken `WRITE_ONLY` marks on split Kotlin getters and computed properties stop the generation.
  */
 class ReadAndWriteOnlyAccessTest {
-    private fun propertySchema(type: Class<*>, name: String): Map<*, *> {
-        val completed = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(type))
+    /**
+     * The schema of [type]'s property [name], [type] completed as a state, or as a command where it holds a write-only
+     * value, which a command's body carries and a state's snapshot does not (#9143).
+     */
+    private fun propertySchema(type: Class<*>, name: String, command: Boolean = false): Map<*, *> {
+        val fragment = if (command) SchemaIntrospectorFixtures.commandFragment(type) else stateFragment(type)
+        val completed = SchemaIntrospector(javaClass.classLoader).complete(fragment)
         val properties = defOf(completed, type)["properties"] as Map<*, *>
         return properties[name] as Map<*, *>
     }
@@ -158,7 +163,7 @@ class ReadAndWriteOnlyAccessTest {
         read.pin.assert().isEqualTo("p")
         WowJson.mapper.valueToTree<JsonNode>(read).has("pin").assert().isFalse()
 
-        val schema = propertySchema(AccessReadFieldWriteGetterReadWriteSetter::class.java, "pin")
+        val schema = propertySchema(AccessReadFieldWriteGetterReadWriteSetter::class.java, "pin", command = true)
         schema["writeOnly"].assert().isEqualTo(true)
         schema.containsKey("readOnly").assert().isFalse()
     }
@@ -194,23 +199,25 @@ class ReadAndWriteOnlyAccessTest {
     @Test
     fun `WRITE_ONLY field written under another wire name through a split Kotlin getter stops the generation`() {
         assertThrownBy<IllegalStateException> {
-            SchemaIntrospector(javaClass.classLoader).complete(stateFragment(AccessJvmNameSplitWriteOnly::class.java))
+            SchemaIntrospector(javaClass.classLoader)
+                .complete(SchemaIntrospectorFixtures.commandFragment(AccessJvmNameSplitWriteOnly::class.java))
         }.hasMessageContaining(
             "Write-only marks Wow's JSON does not take:",
             "${AccessJvmNameSplitWriteOnly::class.java.name}.secret",
             "while Wow's JSON writes it as 'pin'",
         )
 
-        val ignoredSplit = propertySchema(AccessJvmNameSplitIgnoredWriteOnly::class.java, "secret")
+        val ignoredSplit = propertySchema(AccessJvmNameSplitIgnoredWriteOnly::class.java, "secret", command = true)
         ignoredSplit["writeOnly"].assert().isEqualTo(true)
         ignoredSplit.containsKey("readOnly").assert().isFalse()
 
-        val writeOnlySplit = propertySchema(AccessJvmNameSplitWriteOnlyGetter::class.java, "secret")
+        val writeOnlySplit = propertySchema(AccessJvmNameSplitWriteOnlyGetter::class.java, "secret", command = true)
         writeOnlySplit["writeOnly"].assert().isEqualTo(true)
         writeOnlySplit.containsKey("readOnly").assert().isFalse()
 
         assertThrownBy<IllegalStateException> {
-            SchemaIntrospector(javaClass.classLoader).complete(stateFragment(AccessInternalWriteOnly::class.java))
+            SchemaIntrospector(javaClass.classLoader)
+                .complete(SchemaIntrospectorFixtures.commandFragment(AccessInternalWriteOnly::class.java))
         }.hasMessageContaining(
             "Write-only marks Wow's JSON does not take:",
             "${AccessInternalWriteOnly::class.java.name}.pin",

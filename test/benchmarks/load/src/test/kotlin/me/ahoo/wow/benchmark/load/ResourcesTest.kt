@@ -47,7 +47,7 @@ class ResourcesTest {
             listOf("id1", "id2")
         ).assert().isEqualTo(
             listOf(
-                "docker", "run", "--rm", "--name", "wow-e2e-bench-mongo-edge", "--cgroupns=host",
+                "docker", "run", "--rm", "--init", "--name", "wow-e2e-bench-mongo-edge", "--cgroupns=host",
                 "--network", "container:wow-e2e-bench-mongo", "--cpuset-cpus", "0,3",
                 "-e", "WOW_READ=R", "--entrypoint", "sh", "sha256:m", "-c", "S", "sh", "id1", "id2",
             ),

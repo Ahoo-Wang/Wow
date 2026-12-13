@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -65,12 +67,6 @@ class CausesLine(val code: String) {
     var memo: String = "m"
 }
 
-// A property Jackson reads and does not write, whose path the schema does not hold.
-@JsonIgnoreProperties(value = ["pin"], allowSetters = true)
-class CausesSecret(val code: String) {
-    var pin: String = "p"
-}
-
 // A nested class, whose binary name holds a `$`, written as a string.
 class CausesOuter {
     class Code(private val raw: String) {
@@ -115,8 +111,6 @@ class CausesState(val id: String) {
     @get:JsonProperty("label")
     var title: String = "t"
 
-    var secret: CausesSecret = CausesSecret("c")
-
     @JsonIgnore
     var hidden: String = "h"
 
@@ -144,6 +138,28 @@ class CausesState(val id: String) {
     var kid: CausesKid = CausesKid()
 }
 
+// A property Jackson reads and does not write, whose path the schema does not hold, in a state with an any-getter: the
+// state's own rule cannot tell what such a class writes, so it does not look into it (see #9180).
+@JsonIgnoreProperties(value = ["pin"], allowSetters = true)
+class CausesOpenSecretState(val id: String) {
+    var pin: String = "p"
+
+    private val extras = LinkedHashMap<String, String>()
+
+    @JsonAnyGetter
+    fun extras(): Map<String, String> = extras
+
+    @JsonAnySetter
+    fun put(key: String, value: String) {
+        extras[key] = value
+    }
+}
+
+object CausesOpenSecretStateProperties : SnapshotProperties() {
+    val STATE__ID: QueryField<String> = QueryField.of("state.id")
+    val STATE__PIN: QueryField<String> = QueryField.of("state.pin")
+}
+
 // A state whose explicit schema override omits a property Wow's JSON writes, exercising the root-state fallback.
 class CausesOmittedNoteState(val id: String, val note: String = "n")
 
@@ -163,7 +179,6 @@ object CausesStateProperties : SnapshotProperties() {
     val STATE__TREE__X: QueryField<String> = QueryField.of("state.tree.x")
     val STATE__LINES__MEMO: QueryField<String> = QueryField.of("state.lines.memo")
     val STATE__TITLE: QueryField<String> = QueryField.of("state.title")
-    val STATE__SECRET__PIN: QueryField<String> = QueryField.of("state.secret.pin")
     val STATE__HIDDEN: QueryField<String> = QueryField.of("state.hidden")
     val STATE__LINES__GHOST: QueryField<String> = QueryField.of("state.lines.ghost")
     val STATE__CODE__RAW: QueryField<String> = QueryField.of("state.code.raw")
@@ -183,6 +198,19 @@ object CausesStateProperties : SnapshotProperties() {
  * the schema holds.
  */
 class StateQueryFieldsCausesTest {
+    @Test
+    fun `a property Jackson reads and does not write is named with the way to have it written`(@TempDir dir: File) {
+        val fragment = File(dir, "fragment.json")
+        ManifestJson.write(SchemaIntrospectorFixtures.stateFragment(CausesOpenSecretState::class.java), fragment)
+        assertThrows<IllegalStateException> {
+            ManifestTools.completeFragment(fragment, File(dir, "completed.json"), OVERRIDES)
+        }.message.assert().contains(
+            "names state.pin, a property Wow's JSON does not write",
+            "have Wow's JSON write ${name("OpenSecretState")}'s property pin, which it reads, under that name: a " +
+                "state's snapshot holds no value Wow's JSON does not write",
+        ).doesNotContain("WRITE_ONLY")
+    }
+
     @Test
     fun `each refused constant names its cause and its remedy`(@TempDir dir: File) {
         val fragment = File(dir, "fragment.json")
@@ -211,10 +239,6 @@ class StateQueryFieldsCausesTest {
             "names state.title, a property Wow's JSON writes as label",
             "name $state's property title @JsonProperty(\"label\") where the compiler reads a name, on the " +
                 "property, its getter or its constructor parameter, which changes nothing Wow's JSON writes or reads",
-            "names state.secret.pin, a property Wow's JSON does not write",
-            "mark ${name("Secret")}'s property pin @JsonProperty(access = WRITE_ONLY) where the compiler reads " +
-                "the mark, on the property, its getter, its setter or its primary constructor parameter, which " +
-                "changes nothing Wow's JSON writes or reads",
             "names state.hidden, a property Wow's JSON does not write",
             "mark $state's property hidden @JsonIgnore where the compiler reads the mark, on the property or its " +
                 "getter, which changes nothing Wow's JSON writes or reads, as it reads none either",

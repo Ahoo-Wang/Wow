@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CLASS_KEYWORD
+import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
@@ -43,6 +44,28 @@ internal object SchemaIntrospectorFixtures {
         manifest: Manifest,
         type: Class<*>,
     ): String = manifest.defs.entries.first { (_, v) -> (v as? Map<*, *>)?.get(CLASS_KEYWORD) == type.name }.key
+
+    /** The state of [commandFragment]'s aggregate: a plain one. */
+    data class PlanState(val id: String = "")
+
+    /**
+     * A fragment of the one aggregate `plan`, of a plain state, whose command `Note` is [command]: where a row's
+     * write-only value is held, since a command's body carries it and a state's snapshot does not (#9143).
+     */
+    fun commandFragment(command: Class<*>): Manifest = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "shop",
+                aggregates = listOf(
+                    AggregateManifest(
+                        "plan",
+                        state = StateManifest(schemaRef(PlanState::class.java.name)),
+                        commands = listOf(CommandManifest("Note", schema = schemaRef(command.name))),
+                    ),
+                ),
+            ),
+        ),
+    )
 
     /** A fragment of the one aggregate `plan` of [state]. */
     fun stateFragment(state: Class<*>): Manifest = Manifest(
