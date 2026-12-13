@@ -126,8 +126,8 @@ aggregateSpec(model, id = "legacy-1", start = START) {
 ## 下游的旧时间 {#old-times-downstream}
 
 - **投影和数据集** 若要显示导入的订单，除新订单的事件外也要处理 `OrderImported`。
-- **导入设置的定时** 用 `after` 时，在导入写入之后那么久到期，而不是下单之后。用 `at` 且时刻已过的，立即到期。
-- **带 TTL 的仓库历史**（`wow.aggregates.<context>.<aggregate>.clickhouse.history.ttl`）从提交时间算起。比 TTL 更旧的导入提交，写入后不久就离开仓库的历史。日志保留它：日志从不过期。
+- **导入设置的定时** 用 `after` 时，在导入写入之后那么久到期，而不是下单之后。用 `at` 且时刻已过的，立即到期；但如果它比 `wow.timers.expires-after` 更旧，则会在首次尝试时以 `EXPIRED` 结果被取消，其命令不会发送。
+- **带 TTL 的仓库历史**（`wow.aggregates.[<context>.<aggregate>].clickhouse.history.ttl`）从提交时间算起。比 TTL 更旧的导入提交，写入后不久就离开仓库的历史。日志保留它：日志从不过期。
 
 ## 10.0 不做的 {#not-in-10-0}
 
