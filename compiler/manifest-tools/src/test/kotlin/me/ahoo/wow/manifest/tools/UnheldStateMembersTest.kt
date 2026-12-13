@@ -302,6 +302,59 @@ class UnheldStateMembersTest {
 
     class HoldsWholeTag(val tag: WholeTag = WholeTag())
 
+    data class Line(val sku: String = "")
+
+    /**
+     * Backing properties: a private member behind a getter-only val. Wow's JSON (Jackson 3) uses no getter as a setter
+     * (`USE_GETTERS_AS_SETTERS` is off), so it writes the val and reads none of it back, a collection's no more than a
+     * scalar's: the var is refused, the val is not (the build cannot tell an evolve fills it) and loses as much.
+     */
+    class BackedList(val id: String = "i") {
+        private var backing: MutableList<Line> = mutableListOf()
+        val items: List<Line> get() = backing
+
+        fun add(item: Line) {
+            backing.add(item)
+        }
+    }
+
+    class BackedValList(val id: String = "i") {
+        private val backing: MutableList<Line> = mutableListOf()
+        val items: List<Line> get() = backing
+
+        fun add(item: Line) {
+            backing.add(item)
+        }
+    }
+
+    class BackedCount(val id: String = "i") {
+        private var backing: Int = 0
+        val count: Int get() = backing
+
+        fun bump() {
+            backing += 1
+        }
+    }
+
+    class BackedMap(val id: String = "i") {
+        private var backing: MutableMap<String, Int> = linkedMapOf()
+        val tags: Map<String, Int> get() = backing
+
+        fun put(key: String, value: Int) {
+            backing[key] = value
+        }
+    }
+
+    /** The way out: the property's own setter, private, which Jackson takes. */
+    class PrivateSetList(val id: String = "i") {
+        var items: List<Line> = emptyList()
+            private set
+
+        fun add(item: Line) {
+            items = items + item
+        }
+    }
+
     /** A val holding a mutable list Wow's JSON ignores: an evolve may fill it, and the build cannot tell. */
     class IgnoredMutableList(val id: String = "i") {
         @JsonIgnore
@@ -353,6 +406,20 @@ class UnheldStateMembersTest {
     ) {
         complete(state.javaClass).exceptionOrNull().assert().describedAs(name).isNull()
         valueOf(roundTrip(state)).assert().describedAs("$name: its snapshot reads back").isEqualTo(valueOf(state))
+    }
+
+    @Test
+    fun `a private val list behind a getter-only val should build, though its snapshot loses what an evolve adds`() {
+        complete(BackedValList::class.java).exceptionOrNull().assert().isNull()
+        val state = BackedValList().also { it.add(Line("a")) }
+        StateJson.mapper.writeValueAsString(state).assert().contains("\"items\":[{\"sku\":\"a\"}]")
+        (roundTrip(state) as BackedValList).items.assert().isEmpty()
+    }
+
+    @Test
+    fun `a backing var's refusal should name the way out, a setter or a constructor parameter Jackson takes`() {
+        complete(BackedList::class.java).exceptionOrNull()?.message.assert()
+            .contains("give it, or the property that exposes it, a setter or a constructor parameter Jackson takes")
     }
 
     @Test
@@ -469,6 +536,9 @@ class UnheldStateMembersTest {
             row(JavaAnyGetterOnly().also { it.put("a", 1) }, "extras", Why.UNREAD) { (it as JavaAnyGetterOnly).extras },
             row(Cart(listOf("x")).also { it.checkouts = 3 }, "checkouts", Why.IGNORED) { (it as Cart).checkouts },
             row(TransientBeside().also { it.seen = 3 }, "seen", Why.IGNORED) { (it as TransientBeside).seen },
+            row(BackedList().also { it.add(Line("a")) }, "backing", Why.UNSEEN) { (it as BackedList).items.toList() },
+            row(BackedCount().also { it.bump() }, "backing", Why.UNSEEN) { (it as BackedCount).count },
+            row(BackedMap().also { it.put("a", 1) }, "backing", Why.UNSEEN) { (it as BackedMap).tags.toMap() },
             row(HoldsBox().also { it.box.seen = 3 }, "seen", Why.IGNORED, Box::class.java) {
                 (it as HoldsBox).box.seen
             },
@@ -504,6 +574,7 @@ class UnheldStateMembersTest {
             accepted(BackingProperty().also { it.seen = 3 }) { (it as BackingProperty).seen },
             accepted(AnyEntries().also { it.set("a", 1) }) { (it as AnyEntries).any() },
             accepted(BuiltVar("i").also { it.seen = 3 }) { (it as BuiltVar).seen },
+            accepted(PrivateSetList().also { it.add(Line("a")) }) { (it as PrivateSetList).items },
         )
     }
 }

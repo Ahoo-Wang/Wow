@@ -93,8 +93,10 @@ internal object UnheldStateMembers {
             } + ". A snapshot, the state a node shares and a state event's state hold what Wow's JSON writes and " +
             "reads back, so a state loaded from one holds the value such a member's class gives on construction, " +
             "not the one its events set, and a decide function reads that. Have Wow's JSON write it and read it " +
-            "back (remove what ignores it, give it an accessor Jackson takes), or make it a val, a by lazy val or " +
-            "a computed getter derived from the members Wow's JSON writes."
+            "back (remove what ignores it; give it, or the property that exposes it, a setter or a constructor " +
+            "parameter Jackson takes: Wow's JSON uses no getter as a setter, so a private var behind a getter-only " +
+            "val is written and never read back), or make it a val, a by lazy val or a computed getter derived " +
+            "from the members Wow's JSON writes."
 
     /**
      * The members of [owner]'s class that [owner], as the model holds it at its position, does not hold: what Wow's
