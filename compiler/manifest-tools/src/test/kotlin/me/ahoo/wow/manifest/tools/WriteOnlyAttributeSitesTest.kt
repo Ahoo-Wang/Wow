@@ -25,6 +25,7 @@ import me.ahoo.wow.manifest.tools.AccessFragments.named
 import me.ahoo.wow.manifest.tools.WriteOnlyAttributeSitesTest.Here.BUILDS
 import me.ahoo.wow.manifest.tools.WriteOnlyAttributeSitesTest.Here.MARKS
 import me.ahoo.wow.manifest.tools.WriteOnlyAttributeSitesTest.Here.READ
+import me.ahoo.wow.manifest.tools.WriteOnlyAttributeSitesTest.Here.UNWRITTEN
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 
@@ -278,12 +279,15 @@ class AttrJavaNonBooleanIs : JavaAccessSites.NonBooleanIs()
 /**
  * The shapes of the model processor's rows of write-only access attributes (`AccessWriteOnlyTest`, and `AccessTest`'s
  * Java access methods), run through the generation alone (#7849), as Jackson reads each state: a member Wow's JSON
- * reads and writes none of ([READ]), which the generation refuses whatever the marks; a member Wow's JSON writes,
+ * reads and writes none of, which the generation refuses whatever the marks: as a value the state reads and Wow's JSON
+ * writes under no name it reads it by, before its attributes are asked of ([UNWRITTEN], #9143), or, where the state's
+ * model says no names (a class of its own reader's, `JavaAccessSites.Direct`), as a write-only attribute ([READ]); a
+ * member Wow's JSON writes,
  * under a mark it does not take, which the write-only marks refuse ([MARKS], #7835); and one the generation builds
  * ([BUILDS]), `@JsonIgnore` and a plain function among them. Of those, a getter-only member marked `WRITE_ONLY`, which
- * Wow's JSON neither reads nor writes, and a function returning a write-only field's value that Jackson makes no getter
- * of (`gettable`, a synthetic `getVault`) the processor refuses by their marks ([AccessAttributeLayersTest] runs both
- * over one source, the processor's verdicts its own).
+ * Wow's JSON neither reads nor writes, the processor refuses by its marks; so it does a function returning a write-only
+ * field's value that Jackson makes no getter of (`gettable`, a synthetic `getVault`), whose field the generation
+ * refuses ([AccessAttributeLayersTest] runs both over one source, the processor's verdicts its own).
  *
  * Two of the processor's rows are none here: `@field:JsonProperty(access = Marks.access)`, a non-constant argument KSP
  * read no value of, is no Kotlin that compiles; and a field marked with a bundle that bundles itself, whose
@@ -300,15 +304,18 @@ class WriteOnlyAttributeSitesTest {
                 .contains("Write-only marks Wow's JSON does not take:", "${row.state.name}.${row.property}")
             READ -> refusal.assert().describedAs(row.toString())
                 .contains(REFUSED, named(row.state, row.member, row.property))
+            UNWRITTEN -> refusal.assert().describedAs(row.toString())
+                .contains(AccessFragments.unwritten(row.state.name, row.property))
         }
     }
 
     /** What the generation alone does with a row. */
-    enum class Here { READ, MARKS, BUILDS }
+    enum class Here { UNWRITTEN, READ, MARKS, BUILDS }
 
     /**
      * A row: the [state], its [attribute] and [member] (`property region`, `function getVault`), and what the generation
-     * alone does with it; [property] is the property, by Jackson's internal name, a [READ] or a [MARKS] row names.
+     * alone does with it; [property] is the property, by Jackson's internal name, a [READ], an [UNWRITTEN] or a [MARKS] row
+     * names.
      */
     data class Row(
         val state: Class<*>,
@@ -321,6 +328,13 @@ class WriteOnlyAttributeSitesTest {
     }
 
     companion object {
+        private fun unwritten(
+            state: Class<*>,
+            attribute: String,
+            member: String = "property $attribute",
+            property: String = attribute,
+        ) = Row(state, attribute, member, here = UNWRITTEN, property = property)
+
         private fun refused(
             state: Class<*>,
             attribute: String,
@@ -337,46 +351,46 @@ class WriteOnlyAttributeSitesTest {
 
         @JvmStatic
         fun rows(): List<Row> = listOf(
-            refused(AttrField::class.java, "region"),
+            unwritten(AttrField::class.java, "region"),
             marked(AttrComputedGetter::class.java, "phone"),
-            refused(AttrSetter::class.java, "token"),
-            refused(AttrUntargeted::class.java, "plain"),
-            refused(AttrBundled::class.java, "hidden"),
-            refused(AttrBundledTwice::class.java, "deep"),
-            refused(AttrRenamedThenBundled::class.java, "code"),
-            refused(AttrGetterOfField::class.java, "getVault", "function getVault", "vault"),
-            refused(AttrGetterOfShortField::class.java, "getX", "function getX", "x"),
-            refused(AttrRenamedGetterMarkedSetter::class.java, "cipher"),
+            unwritten(AttrSetter::class.java, "token"),
+            unwritten(AttrUntargeted::class.java, "plain"),
+            unwritten(AttrBundled::class.java, "hidden"),
+            unwritten(AttrBundledTwice::class.java, "deep"),
+            unwritten(AttrRenamedThenBundled::class.java, "code"),
+            unwritten(AttrGetterOfField::class.java, "getVault", "function getVault", "vault"),
+            unwritten(AttrGetterOfShortField::class.java, "getX", "function getX", "x"),
+            unwritten(AttrRenamedGetterMarkedSetter::class.java, "cipher"),
             marked(AttrOverridesInterfaceGetter::class.java, "key"),
             marked(AttrOverridesInterfaceFunction::class.java, "code", "function code"),
             marked(AttrOverridesAbstractGetter::class.java, "pin"),
             marked(AttrMarkedFunction::class.java, "secret", "function secret"),
-            refused(AttrParameter::class.java, "given"),
-            refused(AttrUntargetedParameter::class.java, "held"),
-            refused(AttrOwnParameterOfInherited::class.java, "located"),
-            refused(AttrInheritsField::class.java, "kept"),
-            refused(AttrInheritsGetterOfField::class.java, "getSealed", "function getSealed", "sealed"),
-            refused(AttrJavaField::class.java, "getCode", "function getCode", "code"),
-            refused(AttrJavaSetter::class.java, "getToken", "function getToken", "token"),
-            refused(AttrJavaBooleanField::class.java, "isOpen", "function isOpen", "open"),
+            unwritten(AttrParameter::class.java, "given"),
+            unwritten(AttrUntargetedParameter::class.java, "held"),
+            unwritten(AttrOwnParameterOfInherited::class.java, "located"),
+            unwritten(AttrInheritsField::class.java, "kept"),
+            unwritten(AttrInheritsGetterOfField::class.java, "getSealed", "function getSealed", "sealed"),
+            unwritten(AttrJavaField::class.java, "getCode", "function getCode", "code"),
+            unwritten(AttrJavaSetter::class.java, "getToken", "function getToken", "token"),
+            unwritten(AttrJavaBooleanField::class.java, "isOpen", "function isOpen", "open"),
             refused(JavaAccessSites.Direct::class.java, "getCode", "function getCode", "code"),
-            refused(AttrJvmField::class.java, "pin"),
+            unwritten(AttrJvmField::class.java, "pin"),
             accepted(AttrReadWriteGetterMarkedSetter::class.java, "shown", MARKS),
             accepted(AttrReadWriteGetterMarkedField::class.java, "mixed", MARKS),
             accepted(AttrRedeclaresField::class.java, "moved", MARKS),
             accepted(AttrValueClassOfMarkedMember::class.java, "badge"),
             accepted(AttrReadWriteFunction::class.java, "shared"),
             accepted(AttrBundledThenRenamed::class.java, "shownCode"),
-            accepted(AttrNoGetterOfField::class.java, "keptOf"),
-            accepted(AttrKotlinIsOfField::class.java, "isFlagged"),
-            accepted(AttrUpperGetterOfField::class.java, "getURL"),
+            unwritten(AttrNoGetterOfField::class.java, "keptOf", property = "kept"),
+            unwritten(AttrKotlinIsOfField::class.java, "isFlagged", property = "flagged"),
+            unwritten(AttrUpperGetterOfField::class.java, "getURL", property = "url"),
             // The processor takes `gettable` as the getter of `table`, as a bean name; Jackson takes it as none.
-            marked(AttrLowerGetterOfField::class.java, "gettable", "function gettable"),
+            unwritten(AttrLowerGetterOfField::class.java, "gettable", "function gettable", "table"),
             // And a synthetic `getVault` as the getter of `vault`, which Jackson holds no member of.
-            marked(AttrSyntheticGetterOfField::class.java, "getVault", "function getVault"),
+            unwritten(AttrSyntheticGetterOfField::class.java, "getVault", "function getVault", "vault"),
             accepted(AttrInheritsMarkedSuperParameter::class.java, "placed", MARKS),
             accepted(AttrMarkedParameterReadWriteField::class.java, "listed", MARKS),
-            accepted(AttrJavaNonBooleanIs::class.java, "isNamed"),
+            unwritten(AttrJavaNonBooleanIs::class.java, "isNamed", property = "named"),
             accepted(JavaAccessSites.DirectShown::class.java, "getShown"),
             accepted(AttrIgnored::class.java, "region"),
             accepted(AttrIgnoredComputed::class.java, "orgPath"),

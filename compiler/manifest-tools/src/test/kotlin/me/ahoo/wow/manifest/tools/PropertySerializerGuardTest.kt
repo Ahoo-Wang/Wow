@@ -144,9 +144,10 @@ class PropertySerializerGuardTest {
     @Test
     fun `a key serializer, a value class and a plain property should pass as before`() {
         defOf(introspector.complete(stateFragment(KeyState::class.java)), KeyState::class.java).assert().isNotNull()
-        // A platform class's properties, @JsonRawValue(false) and a property Jackson only reads pass.
-        defOf(introspector.complete(stateFragment(PlatformState::class.java)), PlatformState::class.java)
-            .assert().isNotNull()
+        // A platform class's properties, @JsonRawValue(false) and a property Jackson only reads pass: on a command,
+        // whose body carries a write-only value, which a state's snapshot does not (#9143).
+        val platform = introspector.complete(SchemaIntrospectorFixtures.commandFragment(PlatformState::class.java))
+        defOf(platform, PlatformState::class.java).assert().isNotNull()
         val plain = defOf(introspector.complete(stateFragment(PlainState::class.java)), PlainState::class.java)
         (plain["properties"] as Map<*, *>).keys.assert()
             .containsExactlyInAnyOrder("id", "sku", "total", "price", "note")

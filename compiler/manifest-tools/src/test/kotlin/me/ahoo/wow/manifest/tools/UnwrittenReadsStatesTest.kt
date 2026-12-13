@@ -14,12 +14,15 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonBackReference
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonManagedReference
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
@@ -32,11 +35,12 @@ import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
 
 /**
- * A state's class reads only what Wow's JSON writes of it, the writer of its snapshot, of the state a node shares and of
- * a state event's state (#9078): a value it reads with no default of its own, which Wow's JSON leaves out, fails the
- * generation, as on an event; one its class gives a default of is kept by the class and builds (see #9143). Each row
- * holds the build's answer to the snapshot's own round trip: a refused state's value does not come back, an accepted
- * state reads back.
+ * A state's class reads only what Wow's JSON writes of it, under the name it reads it by, the writer of its snapshot, of
+ * the state a node shares and of a state event's state (#9078, #9143): a value Wow's JSON leaves out fails the
+ * generation whatever default the class gives it, as on an event, since a decide function on a state loaded from a
+ * snapshot would read the default; only a managed back reference, which its reader sets from its holder, builds. Each
+ * row holds the build's answer to the snapshot's own round trip: a refused state's value does not come back, an
+ * accepted state's does.
  */
 class UnwrittenReadsStatesTest {
     /** The issue's state: a write-only creator parameter of no default. */
@@ -60,7 +64,7 @@ class UnwrittenReadsStatesTest {
 
     data class ListsWriteOnly(val note: String, val items: List<WriteOnlyState>)
 
-    /** A write-only creator parameter with a default: the class gives it back (see #9143). */
+    /** A write-only creator parameter with a default: its snapshot reads the default back (#9143). */
     data class DefaultedWriteOnly(
         val note: String,
         @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String = "default",
@@ -71,12 +75,90 @@ class UnwrittenReadsStatesTest {
         @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String? = null,
     )
 
+    /** A write-only `var` of a default. */
     class WriteOnlyVar(val note: String) {
         @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
         var secret: String = "default"
     }
 
     data class Plain(val note: String, val secret: String)
+
+    /** The issue's state: a write-only `var` its events set, of a default. */
+    class Vault {
+        var opened: Boolean = false
+
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var pin: String = "DEFAULT"
+    }
+
+    /** A private constructor property of a default. */
+    data class PrivateDefaulted(val note: String, private val secret: String = "default") {
+        fun secretOf(): String = secret
+    }
+
+    /** An internal constructor property: Kotlin writes it under a mangled name (`region$<module>`), reads `region`. */
+    class InternalValue(val note: String, internal val region: String = "default")
+
+    /** A value only a setter reads: no getter writes it. */
+    class SetterOnly(val note: String) {
+        private var kept: String = "default"
+
+        fun setSecret(value: String) {
+            kept = value
+        }
+
+        fun secretOf(): String = kept
+    }
+
+    @JvmInline
+    value class Dept(val value: String)
+
+    /** A body `var` of a value class's type: Kotlin mangles its setter, and its value is read under its name (#9175). */
+    class ValueClassVar(val note: String) {
+        var dept: Dept = Dept("d")
+    }
+
+    /** A Boolean `var isOpen`: Kotlin's setter is `setOpen`, and its value is read under `isOpen` (#9175). */
+    class IsBooleanVar(val note: String) {
+        var isOpen: Boolean = false
+    }
+
+    /** On an event, the same two: read and written under their names, as on a state (#9175). */
+    class KotlinSettersEvent(val note: String) {
+        var dept: Dept = Dept("d")
+        var isOpen: Boolean = false
+    }
+
+    /** A state whose every value is write-only: Wow's JSON writes it as `{}`. */
+    data class AllWriteOnly(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String = "default")
+
+    /** A state whose one value is a write-only field: Jackson writes it by its empty bean's serializer, `{}`. */
+    class OnlyWriteOnlyField {
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        private var code: String = "default"
+
+        fun codeOf(): String = code
+    }
+
+    /** A value whose every property is write-only, held by a state. */
+    data class HoldsAllWriteOnly(val note: String, val inner: AllWriteOnly)
+
+    /** A computed getter Wow's JSON does not write: not read either, so no value is lost. */
+    data class IgnoredComputed(val note: String) {
+        @get:JsonIgnore
+        val shout: String get() = note.uppercase()
+    }
+
+    /** A back reference: its reader sets it from the object that holds it, whatever the JSON holds. */
+    class Child(val name: String) {
+        @JsonBackReference
+        var parent: Parent? = null
+    }
+
+    class Parent(val note: String) {
+        @JsonManagedReference
+        var child: Child? = null
+    }
 
     data class UnwrappedWriteOnly(
         val shown: String = "",
@@ -87,6 +169,17 @@ class UnwrittenReadsStatesTest {
     class HoldsUnwrapped(val note: String) {
         @JsonUnwrapped
         var inner: UnwrappedWriteOnly = UnwrappedWriteOnly(secret = "s")
+    }
+
+    /** A value written in its owner's place whose class writes nothing: its one value is write-only. */
+    class OnlyWriteOnlyBody {
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var pin: String = "default"
+    }
+
+    class HoldsUnwrappedNothingWritten(val note: String) {
+        @field:JsonUnwrapped
+        var body: OnlyWriteOnlyBody = OnlyWriteOnlyBody()
     }
 
     data class UnwrappedDefaulted(
@@ -123,6 +216,8 @@ class UnwrittenReadsStatesTest {
         fun put(key: String, value: Any?) {
             entries[key] = value
         }
+
+        fun entriesOf(): Map<String, Any?> = entries
     }
 
     /**
@@ -133,17 +228,28 @@ class UnwrittenReadsStatesTest {
     @Suppress("ConstructorParameterNaming")
     data class DashState(val `card-id`: String)
 
-    private fun fragment(state: Class<*>) = Manifest(
+    private fun fragment(state: Class<*>, event: Class<*>? = null) = Manifest(
         contexts = listOf(
             ContextManifest(
                 "shop",
-                aggregates = listOf(AggregateManifest("plan", state = StateManifest(schemaRef(state.name)))),
+                aggregates = listOf(
+                    AggregateManifest(
+                        "plan",
+                        state = StateManifest(schemaRef(state.name)),
+                        events = listOfNotNull(event?.let { EventManifest("noted", schema = schemaRef(it.name)) }),
+                    ),
+                ),
             ),
         ),
     )
 
-    private fun complete(state: Class<*>): Result<Manifest> =
-        runCatching { SchemaIntrospector(javaClass.classLoader, models = WrittenModels()).complete(fragment(state)) }
+    private fun complete(
+        state: Class<*>,
+        event: Class<*>? = null,
+        overrides: Map<String, String> = emptyMap(),
+    ): Result<Manifest> = runCatching {
+        SchemaIntrospector(javaClass.classLoader, overrides, WrittenModels()).complete(fragment(state, event))
+    }
 
     /** What the snapshot's writer writes of [value], read back by its reader; the failure when it does not read. */
     private fun roundTrip(value: Any): Result<Any> = runCatching {
@@ -162,8 +268,9 @@ class UnwrittenReadsStatesTest {
         refusal.assert().describedAs(name).isInstanceOf(IllegalStateException::class.java)
         refusal!!.message.assert().contains(
             "States whose classes read a value Wow's JSON leaves out: shop.plan state (${state.javaClass.name}): $site",
-            "the snapshot is never used and every load replays the log, and a handler of the state event fails",
-        ).doesNotContain("@JsonAnySetter")
+            "whatever default the class gives it: a decide function on a state loaded from a snapshot reads the default",
+            "a secret stays stored and is masked where it is read: mark it @Sensitive",
+        )
         val back = roundTrip(state)
         (back.isFailure || secretOf(back.getOrThrow()) != secretOf(state)).assert()
             .describedAs("$name: the snapshot of $state reads back as $back")
@@ -172,9 +279,41 @@ class UnwrittenReadsStatesTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("accepted")
-    fun `a state whose snapshot reads back should build`(name: String, state: Any) {
-        complete(state.javaClass).exceptionOrNull().assert().describedAs(name).isNull()
-        roundTrip(state).exceptionOrNull().assert().describedAs("$name: its snapshot reads back").isNull()
+    fun `a state whose snapshot reads back should build`(
+        name: String,
+        state: Any,
+        secretOf: (Any) -> Any?,
+        overrides: Map<String, String>,
+    ) {
+        complete(state.javaClass, overrides = overrides).exceptionOrNull().assert().describedAs(name).isNull()
+        secretOf(roundTrip(state).getOrThrow()).assert().describedAs("$name: its snapshot reads back")
+            .isEqualTo(secretOf(state))
+    }
+
+    @Test
+    fun `an event whose Kotlin setters Jackson names apart should build, its values read back under their names`() {
+        complete(Plain::class.java, KotlinSettersEvent::class.java).exceptionOrNull().assert().isNull()
+        val event = KotlinSettersEvent("n").also {
+            it.dept = Dept("x")
+            it.isOpen = true
+        }
+        val back = roundTrip(event).getOrThrow() as KotlinSettersEvent
+        (back.dept to back.isOpen).assert().isEqualTo(Dept("x") to true)
+    }
+
+    @Test
+    fun `an event that unwraps a value whose class writes nothing should fail the generation, as a state`() {
+        complete(Plain::class.java, HoldsUnwrappedNothingWritten::class.java).exceptionOrNull()?.message.assert()
+            .contains("Events whose classes read a value Wow's JSON leaves out", "pin, a setter of")
+    }
+
+    @Test
+    fun `an internal value's refusal should say it is written under another name`() {
+        complete(InternalValue::class.java).exceptionOrNull()?.message.assert().contains(
+            "region, a constructor parameter of ${InternalValue::class.java.name}",
+            "an internal one, which Kotlin writes under a mangled name",
+        )
+        StateJson.mapper.writeValueAsString(InternalValue("n", "r")).assert().doesNotContain("\"region\"")
     }
 
     @Test
@@ -193,11 +332,17 @@ class UnwrittenReadsStatesTest {
     companion object {
         private val writeOnly = WriteOnlyState("n", "s")
 
+        private fun codeOf(state: Any) =
+            state.javaClass.getDeclaredField("code").apply { isAccessible = true }
+
         private fun row(state: Any, site: String, secretOf: (Any) -> Any?): Arguments =
             Arguments.of(state.javaClass.simpleName, state, secretOf, site)
 
         @JvmStatic
-        fun refused(): List<Arguments> = listOf(
+        fun refused(): List<Arguments> = ofNoDefault() + defaulted()
+
+        /** The rows of a value its class gives no default of: it fails to read, or reads back `null` (#9078). */
+        private fun ofNoDefault(): List<Arguments> = listOf(
             row(writeOnly, "secret, a constructor parameter of ${WriteOnlyState::class.java.name}") {
                 (it as WriteOnlyState).secret
             },
@@ -232,14 +377,78 @@ class UnwrittenReadsStatesTest {
             },
         )
 
+        /** The rows main took, a value its class keeps a default of, or what it does not look into (#9143). */
+        private fun defaulted(): List<Arguments> = listOf(
+            row(
+                Vault().also {
+                    it.opened = true
+                    it.pin = "1234"
+                },
+                "pin, a setter of ${Vault::class.java.name}",
+            ) { (it as Vault).pin },
+            row(
+                DefaultedWriteOnly("n", "s"),
+                "secret, a constructor parameter of ${DefaultedWriteOnly::class.java.name}",
+            ) { (it as DefaultedWriteOnly).secret },
+            row(
+                NullDefaultedWriteOnly("n", "s"),
+                "secret, a constructor parameter of ${NullDefaultedWriteOnly::class.java.name}",
+            ) { (it as NullDefaultedWriteOnly).secret },
+            row(WriteOnlyVar("n").also { it.secret = "s" }, "secret, a setter of ${WriteOnlyVar::class.java.name}") {
+                (it as WriteOnlyVar).secret
+            },
+            row(
+                HoldsUnwrappedDefaulted("n").also { it.inner = UnwrappedDefaulted(secret = "s") },
+                "secret, a constructor parameter of ${UnwrappedDefaulted::class.java.name}",
+            ) { (it as HoldsUnwrappedDefaulted).inner.secret },
+            row(
+                PrivateDefaulted("n", "s"),
+                "secret, a constructor parameter of ${PrivateDefaulted::class.java.name}",
+            ) { (it as PrivateDefaulted).secretOf() },
+            row(InternalValue("n", "s"), "region, a constructor parameter of ${InternalValue::class.java.name}") {
+                (it as InternalValue).region
+            },
+            row(SetterOnly("n").also { it.setSecret("s") }, "secret, a setter of ${SetterOnly::class.java.name}") {
+                (it as SetterOnly).secretOf()
+            },
+            row(AllWriteOnly("s"), "pin, a constructor parameter of ${AllWriteOnly::class.java.name}") {
+                (it as AllWriteOnly).pin
+            },
+            row(
+                HoldsAllWriteOnly("n", AllWriteOnly("s")),
+                "inner.pin, a constructor parameter of ${AllWriteOnly::class.java.name}",
+            ) { (it as HoldsAllWriteOnly).inner.pin },
+            row(
+                HoldsUnwrappedNothingWritten("n").also { it.body.pin = "s" },
+                "pin, a setter of ${OnlyWriteOnlyBody::class.java.name}",
+            ) { (it as HoldsUnwrappedNothingWritten).body.pin },
+            row(
+                OnlyWriteOnlyField().also { codeOf(it).set(it, "s") },
+                "code, a field of ${OnlyWriteOnlyField::class.java.name}",
+            ) { codeOf(it).get(it) },
+            row(
+                AnySetterState("n").also { it.put("k", "v") },
+                "the entries the @JsonAnySetter of ${AnySetterState::class.java.name} reads",
+            ) { (it as AnySetterState).entriesOf() },
+        )
+
+        private fun accepted(
+            state: Any,
+            overrides: Map<String, String> = emptyMap(),
+            secretOf: (Any) -> Any?,
+        ): Arguments = Arguments.of(state.javaClass.simpleName, state, secretOf, overrides)
+
         @JvmStatic
         fun accepted(): List<Arguments> = listOf(
-            DefaultedWriteOnly("n", "s"),
-            NullDefaultedWriteOnly("n", "s"),
-            WriteOnlyVar("n").also { it.secret = "s" },
-            Plain("n", "s"),
-            HoldsUnwrappedDefaulted("n"),
-            AnySetterState("n").also { it.put("k", "v") },
-        ).map { Arguments.of(it.javaClass.simpleName, it) }
+            accepted(Plain("n", "s")) { (it as Plain).secret },
+            accepted(ValueClassVar("n").also { it.dept = Dept("x") }) { (it as ValueClassVar).dept },
+            accepted(IsBooleanVar("n").also { it.isOpen = true }) { (it as IsBooleanVar).isOpen },
+            accepted(IgnoredComputed("n")) { (it as IgnoredComputed).shout },
+            // A managed reference builds only under a declared schema; the back reference is still walked.
+            accepted(
+                Parent("n").also { parent -> parent.child = Child("c").also { it.parent = parent } },
+                overrides = mapOf(Parent::class.java.name to """{"type":"object"}"""),
+            ) { state -> (state as Parent).child?.parent === state },
+        )
     }
 }

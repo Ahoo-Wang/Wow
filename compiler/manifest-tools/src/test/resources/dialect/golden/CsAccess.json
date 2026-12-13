@@ -1,5 +1,14 @@
 {
-  "shop.order" : {
+  "shop.plan" : {
+    "type" : "object",
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      }
+    },
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures$PlanState"
+  },
+  "shop.plan.Note" : {
     "type" : "object",
     "properties" : {
       "r" : {

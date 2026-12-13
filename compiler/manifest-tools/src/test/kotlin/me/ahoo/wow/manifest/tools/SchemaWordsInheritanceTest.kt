@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import io.swagger.v3.oas.annotations.media.Schema
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.Description
@@ -294,9 +295,10 @@ class SchemaWordsInheritanceTest {
         val isActive: Boolean
     }
 
+    /** Read under the names its getters write, so that its snapshot reads back (#9143). */
     class KotlinImplementingJava(
-        private val rawCode: String = "",
-        private val rawActive: Boolean = false,
+        @param:JsonProperty("code") private val rawCode: String = "",
+        @param:JsonProperty("isActive") private val rawActive: Boolean = false,
     ) : JavaWordedContracts.DirectCoded {
         override fun getCode(): String = rawCode
 

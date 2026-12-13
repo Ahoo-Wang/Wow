@@ -154,10 +154,7 @@ internal sealed interface WrittenNode {
      * the names written there ([WrittenModel.writtenOf] places them), or, for a value only read, read there (a
      * write-only one, which nothing places); [ownSerializer] the class of the serializer it is written by when that is
      * not the one its value's type has (a property's `@JsonSerialize` or `@JsonFormat`, a module's choice); [sensitive]
-     * whether it carries `@Sensitive`, itself, through an annotation class or on its value's class; [defaulted] whether
-     * the reader gives it a value of the class's own where the JSON leaves it out (a Kotlin creator's parameter with a
-     * default, a setter's or a field's property, which keeps the value the class gave it), not a creator's parameter
-     * read as `null` or refused, nor a builder's property; [writeOnlyMark]
+     * whether it carries `@Sensitive`, itself, through an annotation class or on its value's class; [writeOnlyMark]
      * whether a member Jackson holds for it says `WRITE_ONLY`; [shapes] the shapes its writer's or reader's state
      * shows: a rename, an inclusion, an access, a view, a managed reference.
      */
@@ -174,7 +171,6 @@ internal sealed interface WrittenNode {
         val unwrapped: Unwrapping?,
         val ownSerializer: String?,
         val sensitive: Boolean,
-        val defaulted: Boolean,
         val writeOnlyMark: Boolean,
         val shapes: Set<Shape>,
     ) {

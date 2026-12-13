@@ -123,13 +123,20 @@ class SchemaDialectTest {
         QueryKeywordsTest.OrderState::class.java,
     )
 
-    /** The definitions the writer writes for [type]'s fragment, keyed as in `$defs`. */
-    private fun written(type: Class<*>): Map<String, Any?> =
-        mapper.readValue(
-            mapper.writeValueAsString(
-                SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(type)).defs
-            )
+    /** The fixtures whose write-only property a command's body carries and a state's snapshot does not (#9143). */
+    private val commands = setOf(CsAccess::class.java)
+
+    /** The definitions the writer writes for [type]'s fragment, keyed as in `$defs`: a state's, or a command's. */
+    private fun written(type: Class<*>): Map<String, Any?> {
+        val fragment = if (type in commands) {
+            SchemaIntrospectorFixtures.commandFragment(type)
+        } else {
+            QueryKeywordsTest.fragment(type)
+        }
+        return mapper.readValue(
+            mapper.writeValueAsString(SchemaIntrospector(javaClass.classLoader).complete(fragment).defs)
         )
+    }
 
     @TestFactory
     fun `each golden fragment is what the writer writes, and satisfies the meta-schema`(): List<DynamicTest> =

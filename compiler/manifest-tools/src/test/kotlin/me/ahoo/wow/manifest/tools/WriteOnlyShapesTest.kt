@@ -161,16 +161,23 @@ class WriteOnlyShapesTest {
             SchemaIntrospector(javaClass.classLoader, overrides).complete(stateFragment(type))
         }.message.orEmpty()
 
+    /**
+     * The refusal of [type] as a state for a value Wow's JSON does not write (#9143), before its shape is asked of: a
+     * write-only member of a state's class is no more; the shape's refusals hold for a declared schema (below).
+     */
+    private fun unwritten(type: Class<*>, place: String) = refusal(type).assert().describedAs(type.name)
+        .contains("States whose classes read a value Wow's JSON leaves out: shop.plan state (${type.name}): $place")
+
     @Test
     fun `an ordinary class with a write-only property is taken, its schema saying so`() {
-        val completed = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Account::class.java))
+        val completed = SchemaIntrospector(javaClass.classLoader).complete(commandFragment(Account::class.java))
         val properties = SchemaIntrospectorFixtures.defOf(completed, Account::class.java)["properties"] as Map<*, *>
         (properties["password"] as Map<*, *>)["writeOnly"].assert().isEqualTo(true)
     }
 
     @Test
     fun `a sealed hierarchy whose subtypes disagree on a name should fail the generation`() {
-        refusal(Door::class.java).assert().contains("shop.plan state: state.credential", "write-only", "code")
+        unwritten(Door::class.java, "credential<Pin>.code")
     }
 
     @Test
@@ -185,21 +192,18 @@ class WriteOnlyShapesTest {
 
     @Test
     fun `subtypes that agree on a name and disagree on a name inside it should fail the generation`() {
-        refusal(Till::class.java).assert().contains("shop.plan state", "write-only", "card.number")
+        unwritten(Till::class.java, "tender<ByCard>.card.number")
     }
 
     @Test
     fun `the same disagreement written as a type id's tuple should fail the generation`() {
-        refusal(Turnstile::class.java).assert().contains("shop.plan state", "write-only", "code")
+        unwritten(Turnstile::class.java, "credential")
     }
 
     @Test
     fun `a polymorphic value of a state holding a write-only name is refused, naming the way out, a sibling no recursion`() {
-        listOf(Login::class.java to "state.auth", Safe::class.java to "state.lock").forEach { (type, place) ->
-            refusal(type).assert().describedAs(type.name)
-                .contains("shop.plan state: $place", "write-only", "below a union", "outside the polymorphic value")
-                .doesNotContain("recursive")
-        }
+        unwritten(Login::class.java, "auth<Mfa>.primary.secret")
+        unwritten(Safe::class.java, "lock")
     }
 
     @Test
@@ -239,7 +243,7 @@ class WriteOnlyShapesTest {
 
     @Test
     fun `a recursive type that holds a write-only property should fail the generation`() {
-        refusal(Drive::class.java).assert().contains("shop.plan state", "write-only", "key", "shop.plan.Folder")
+        unwritten(Drive::class.java, "root.key")
     }
 
     @Test

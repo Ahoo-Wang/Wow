@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.annotation.Mask
 import me.ahoo.wow.api.query.annotation.QueryAlias
@@ -70,7 +71,11 @@ class QueryKeywordsInheritanceTest {
             .isEqualTo(mapOf("unit" to "seconds"))
     }
 
-    class JavaReadModelState(private val secret: String = "", private val created: Long = 0) : JavaReadModel {
+    /** Read under the names its getters write, so that its snapshot reads back (#9143). */
+    class JavaReadModelState(
+        @param:JsonProperty("accessKeySecret") private val secret: String = "",
+        @param:JsonProperty("createdAt") private val created: Long = 0,
+    ) : JavaReadModel {
         override fun getAccessKeySecret(): String = secret
 
         override fun getCreatedAt(): Long = created

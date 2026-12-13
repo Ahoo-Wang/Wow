@@ -58,9 +58,9 @@ import java.lang.reflect.Modifier
  * `WRITE_ONLY`. What Wow's JSON does is run, not read from the marks: a body holding the PIN is read into the class,
  * and the object written back, by Wow's JSON and by the writer of a command's body ([CommandBodyJson]).
  *
- * An event that reads a value Wow's JSON leaves out, a state that reads one with no default of its own (a Java
- * creator's parameter; a Kotlin one is given a default here), and a command that reads one the body a node writes
- * leaves out, stop the generation ([UnwrittenReads]): those rows are refused, naming the PIN. So does a write-only mark Wow's JSON
+ * An event or a state that reads a value Wow's JSON leaves out, whatever default its class gives it (#9143), and a command
+ * that reads one the body a node writes leaves out, stop the generation ([UnwrittenReads]): those rows are refused,
+ * naming the PIN. So does a write-only mark Wow's JSON
  * does not take, of a PIN it writes ([WriteOnlyMarks]), as a state, an event and a command alike.
  */
 class WriteOnlySitesTest {
@@ -75,8 +75,7 @@ class WriteOnlySitesTest {
             .isEqualTo(site.written)
         CommandBodyJson.tree(instance).holdsPin().assert().describedAs("$site: carried").isEqualTo(site.carried)
         val unwritten = when (payload) {
-            Payload.STATE -> site.stateRefused
-            Payload.EVENT -> site.eventRefused
+            Payload.STATE, Payload.EVENT -> site.lostByWowJson
             Payload.COMMAND -> site.read && !site.carried
         }
         when {
@@ -94,7 +93,7 @@ class WriteOnlySitesTest {
 
     /**
      * A class whose PIN's mark stands at a site: whether Wow's JSON reads it and writes it, whether the body a node
-     * writes of a command carries it, whether an event of the class, and a state of it, are refused for reading what
+     * writes of a command carries it, whether an event or a state of the class is refused for reading what
      * Wow's JSON does not write ([UnwrittenReads]), and whether a write-only mark Wow's JSON does not take refuses it ([WriteOnlyMarks]).
      */
     class Site(
@@ -102,8 +101,7 @@ class WriteOnlySitesTest {
         val type: Class<*>,
         json: Json,
         val carried: Boolean = json.read,
-        val eventRefused: Boolean = json == READS,
-        val stateRefused: Boolean = false,
+        val lostByWowJson: Boolean = json == READS,
         val untaken: Boolean = false,
         val markedOn: String = "",
     ) {
@@ -188,7 +186,7 @@ class WriteOnlySitesTest {
             Site("$KOTLIN a write-only bundle, then a rename", BundleBeforeRenamePin::class.java, BOTH),
             // The getter and the setter named apart: written as `pinCode`, read as `pin`, so an event of it reads back
             // no value of it, and is refused.
-            Site("$KOTLIN split names", SplitNamesPin::class.java, BOTH, carried = false, eventRefused = true),
+            Site("$KOTLIN split names", SplitNamesPin::class.java, BOTH, carried = false, lostByWowJson = true),
             Site("$KOTLIN an interface's getter it overrides", InterfaceGetterPin::class.java, READS),
             Site("$KOTLIN an abstract class's getter it overrides", SuperclassGetterPin::class.java, READS),
             Site("$KOTLIN a superclass's field it inherits", InheritedFieldPin::class.java, READS),
@@ -250,13 +248,13 @@ class WriteOnlySitesTest {
             Site("$JAVA the getter", OnGetter::class.java, READS),
             Site("$JAVA the setter", OnSetter::class.java, READS),
             Site("$JAVA a setter overriding the superclass's", OnOverridingSetter::class.java, READS),
-            Site("$JAVA the creator's parameter", OnCreator::class.java, READS, stateRefused = true),
+            Site("$JAVA the creator's parameter", OnCreator::class.java, READS),
             untaken("$JAVA a factory's parameter", OnFactory::class.java, { "the parameter 1 of ${it.name}.of" }),
             untaken("$JAVA getter READ_WRITE, field WRITE_ONLY", ReadWriteGetter::class.java, ::field),
             Site("$JAVA an interface's getter it overrides", InterfaceGetter::class.java, READS),
             Site("$JAVA an abstract class's getter it overrides", SuperclassGetter::class.java, READS),
             Site("$JAVA a setter and no getter", SetterOnly::class.java, READS, carried = false),
-            Site("$JAVA inherited, its own creator's parameter", OwnCreator::class.java, READS, stateRefused = true),
+            Site("$JAVA inherited, its own creator's parameter", OwnCreator::class.java, READS),
             untaken(
                 "$JAVA inherited, the declaring class's parameter",
                 DeclaringCreator::class.java,

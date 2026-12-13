@@ -65,12 +65,6 @@ class CausesLine(val code: String) {
     var memo: String = "m"
 }
 
-// A property Jackson reads and does not write, whose path the schema does not hold.
-@JsonIgnoreProperties(value = ["pin"], allowSetters = true)
-class CausesSecret(val code: String) {
-    var pin: String = "p"
-}
-
 // A nested class, whose binary name holds a `$`, written as a string.
 class CausesOuter {
     class Code(private val raw: String) {
@@ -114,8 +108,6 @@ class CausesState(val id: String) {
 
     @get:JsonProperty("label")
     var title: String = "t"
-
-    var secret: CausesSecret = CausesSecret("c")
 
     @JsonIgnore
     var hidden: String = "h"
@@ -163,7 +155,6 @@ object CausesStateProperties : SnapshotProperties() {
     val STATE__TREE__X: QueryField<String> = QueryField.of("state.tree.x")
     val STATE__LINES__MEMO: QueryField<String> = QueryField.of("state.lines.memo")
     val STATE__TITLE: QueryField<String> = QueryField.of("state.title")
-    val STATE__SECRET__PIN: QueryField<String> = QueryField.of("state.secret.pin")
     val STATE__HIDDEN: QueryField<String> = QueryField.of("state.hidden")
     val STATE__LINES__GHOST: QueryField<String> = QueryField.of("state.lines.ghost")
     val STATE__CODE__RAW: QueryField<String> = QueryField.of("state.code.raw")
@@ -211,10 +202,6 @@ class StateQueryFieldsCausesTest {
             "names state.title, a property Wow's JSON writes as label",
             "name $state's property title @JsonProperty(\"label\") where the compiler reads a name, on the " +
                 "property, its getter or its constructor parameter, which changes nothing Wow's JSON writes or reads",
-            "names state.secret.pin, a property Wow's JSON does not write",
-            "mark ${name("Secret")}'s property pin @JsonProperty(access = WRITE_ONLY) where the compiler reads " +
-                "the mark, on the property, its getter, its setter or its primary constructor parameter, which " +
-                "changes nothing Wow's JSON writes or reads",
             "names state.hidden, a property Wow's JSON does not write",
             "mark $state's property hidden @JsonIgnore where the compiler reads the mark, on the property or its " +
                 "getter, which changes nothing Wow's JSON writes or reads, as it reads none either",
