@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.transport.TransportConfig
 import me.ahoo.wow.spi.transport.TransportProvider
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.config.DevelopmentMode
+import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.context.annotation.ConditionContext
 import org.springframework.core.env.Environment
 
@@ -118,12 +119,16 @@ object TransportNeeds {
 
     /**
      * The keys that switch the command intake on in [environment]: `wow.<type>.command-intake.enabled` of each
-     * transport type of [types] it sets to `true` ([TopicTransportOptions.COMMAND_INTAKE]).
+     * transport type of [types] it sets to `true` ([TopicTransportOptions.COMMAND_INTAKE]), read through Spring's
+     * relaxed binding as [PortProviders.bound] reads the transport's options.
      */
-    fun intake(environment: Environment, types: Collection<String>): List<String> =
-        types.map { "wow.$it.${TopicTransportOptions.COMMAND_INTAKE.key}" }.filter { key ->
-            environment.getProperty(key)?.let { TopicTransportOptions.COMMAND_INTAKE.parse(it, key) } == true
+    fun intake(environment: Environment, types: Collection<String>): List<String> {
+        val binder = Binder.get(environment)
+        return types.map { "wow.$it.${TopicTransportOptions.COMMAND_INTAKE.key}" }.filter { key ->
+            binder.bind(key, String::class.java).orElse(null)
+                ?.let { TopicTransportOptions.COMMAND_INTAKE.parse(it, key) } == true
         }
+    }
 
     /** The streams the contexts of [manifest] among [contexts] publish, `context.aggregate`, in the Manifest's order. */
     fun unpublished(manifest: Manifest, contexts: Set<String>): List<String> =

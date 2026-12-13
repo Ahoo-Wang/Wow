@@ -30,6 +30,7 @@ import org.springframework.boot.context.properties.source.ConfigurationPropertyS
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
+import org.springframework.mock.env.MockEnvironment
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -100,9 +101,38 @@ class ProviderSettingsTest {
 
     @Test
     fun `the node's needs and the transport's settings should read the command intake alike`() {
-        val environment = environment(mapOf("WOW_KAFKA_COMMANDINTAKE_ENABLED" to "true"))
-        TransportNeeds.intake(environment, listOf("kafka")).assert().containsExactly("wow.kafka.command-intake.enabled")
-        transport(environment).option(TopicTransportOptions.COMMAND_INTAKE).assert().isTrue()
+        val environments = listOf(
+            environment(mapOf("WOW_KAFKA_COMMANDINTAKE_ENABLED" to "true")),
+            environment(emptyMap(), mapOf("wow.kafka.commandIntake.enabled" to "true")),
+            environment(emptyMap(), mapOf("wow.kafka.command-intake.enabled" to "true")),
+        )
+        environments.forEach { env ->
+            TransportNeeds.intake(env, listOf("kafka")).assert().containsExactly("wow.kafka.command-intake.enabled")
+            transport(env).option(TopicTransportOptions.COMMAND_INTAKE).assert().isTrue()
+        }
+
+        val overridden = environment(
+            mapOf("WOW_KAFKA_COMMANDINTAKE_ENABLED" to "false"),
+            mapOf("wow.kafka.commandIntake.enabled" to "true"),
+        )
+        TransportNeeds.intake(overridden, listOf("kafka")).assert().isEmpty()
+        transport(overridden).option(TopicTransportOptions.COMMAND_INTAKE).assert().isFalse()
+
+        val camelInMock = MockEnvironment().apply {
+            val source = MapPropertySource(
+                "application.yaml",
+                mapOf("wow.kafka.commandIntake.enabled" to "true"),
+            )
+            propertySources.addLast(source)
+        }
+        val intake = TransportNeeds.intake(camelInMock, listOf("kafka"))
+        assertThrows<WowConfigurationException> {
+            TransportNeeds.check(
+                TransportNeeds.of(emptySet(), ledger = false, intake = intake),
+                transport = "none",
+                unpublished = emptyList(),
+            )
+        }.message.assert().contains("command topics", "wow.kafka.command-intake.enabled")
     }
 
     @Test
