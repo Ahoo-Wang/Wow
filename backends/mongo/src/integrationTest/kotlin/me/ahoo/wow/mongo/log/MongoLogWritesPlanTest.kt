@@ -39,10 +39,12 @@ class MongoLogWritesPlanTest : MongoLogFixtures() {
                 .append(MongoEventLog.PARTITION, 0).append(MongoEventLog.SEQUENCE, STREAMS + 1L)
                 .append(MongoEventLog.TENANT_ID, "tenant").append(MongoEventLog.AGGREGATE_ID, "plan-0")
                 .append(MongoEventLog.VERSION, 2)
-            val void = Document(MongoEventLog.ID, ObjectId()).append(MongoEventLog.PARTITION, 0)
+            val void = Document(MongoEventLog.PARTITION, 0)
                 .append(MongoEventLog.TENANT_ID, "tenant").append(MongoEventLog.REQUEST_ID, "plan-void")
             keysExamined(MongoLogWrites.stream(stream)).assert().describedAs("a stream's write").isLessThanOrEqualTo(1)
-            keysExamined(MongoLogWrites.void(void)).assert().describedAs("a void's write").isLessThanOrEqualTo(1)
+            keysExamined(
+                MongoLogWrites.void(ObjectId(), void)
+            ).assert().describedAs("a void's write").isLessThanOrEqualTo(1)
         }
 
     /** The keys the server's plan of [write] reads, as `explain` reports them. */

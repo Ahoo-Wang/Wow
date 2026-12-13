@@ -17,6 +17,7 @@ import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.FindOneAndUpdateOptions
+import com.mongodb.client.model.ReplaceOptions
 import com.mongodb.client.model.UpdateOptions
 import com.mongodb.client.result.InsertOneResult
 import com.mongodb.client.result.UpdateResult
@@ -278,9 +279,9 @@ class MongoFrozenShapeGuardTest {
         var inserted: Document? = null
         val appends = mockk<MongoCollection<Document>>(relaxed = true)
         every { appends.withTimeout(any(), any()) } returns appends
-        every { appends.insertOne(any<Document>()) } answers {
-            inserted = firstArg()
-            mockk<InsertOneResult>(relaxed = true)
+        every { appends.replaceOne(any<Bson>(), any<Document>(), any<ReplaceOptions>()) } answers {
+            inserted = secondArg()
+            mockk<UpdateResult>(relaxed = true)
         }
         val collection = mockk<AggregateCollection>(relaxed = true) {
             every { this@mockk.appends } returns appends

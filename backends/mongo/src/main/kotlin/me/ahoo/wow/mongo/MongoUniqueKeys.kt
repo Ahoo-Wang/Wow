@@ -27,9 +27,10 @@ import kotlin.time.Duration
 
 /**
  * The unique keys the writes of a store's collections stand on, made sure of under `ddl: none` before a collection's
- * first write in this process that may insert into it (#7545): the unique ones of [indexes], the definitions the store
- * creates under `ddl: auto` ([MongoFormat.index]), so that what is looked for is what is created. One per store and
- * kind of collection, keyed by the collection's name (the log's and the timers' are one per aggregate type).
+ * first write in this process that may insert into it (#7545): the unique ones of the indexes it is given, the
+ * definitions the store creates under `ddl: auto` ([MongoFormat.index]), so that what is looked for is what is
+ * created. One per store and kind of collection, keyed by the collection's name (the log's and the timers' are one per
+ * aggregate type).
  *
  * Under `none` the store creates and checks nothing as it starts ([Ddl.NONE]), and MongoDB creates a collection that
  * does not exist on its first insert with the `_id` index alone: a write would then stand on no key, and two appends at
@@ -137,8 +138,8 @@ internal class MongoUniqueKeys(
     }
 
     /**
-     * Makes sure again of [collection], which a write found without its keys: under `ddl: auto` its [indexes] are made
-     * as at its first use, under `validate` and `none` it is refused unless it has its keys ([verify]).
+     * Makes sure again of [collection], which a write found without its keys: under `ddl: auto` the store's indexes of
+     * it are made as at its first use, under `validate` and `none` it is refused unless it has its keys ([verify]).
      */
     private fun remake(collection: MongoCollection<Document>) {
         if (ddl.creates) {

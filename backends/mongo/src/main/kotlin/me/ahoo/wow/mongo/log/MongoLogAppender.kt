@@ -27,8 +27,8 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.MAX_SEALED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.POSITION_INDEX
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_INDEX
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION_KEY
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION_KEY
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord

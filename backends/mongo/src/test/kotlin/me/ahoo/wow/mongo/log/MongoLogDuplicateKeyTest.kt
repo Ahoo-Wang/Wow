@@ -20,7 +20,9 @@ import com.mongodb.WriteError
 import com.mongodb.bulk.BulkWriteError
 import com.mongodb.bulk.BulkWriteResult
 import com.mongodb.client.MongoCollection
-import com.mongodb.client.model.InsertManyOptions
+import com.mongodb.client.model.BulkWriteOptions
+import com.mongodb.client.model.ReplaceOneModel
+import com.mongodb.client.model.ReplaceOptions
 import io.mockk.every
 import io.mockk.mockk
 import me.ahoo.test.asserts.assert
@@ -32,6 +34,7 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.bson.BsonDocument
 import org.bson.Document
+import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 
 /**
@@ -74,7 +77,7 @@ class MongoLogDuplicateKeyTest {
         val errorMessage =
             "E11000 duplicate key error collection: wow.wow_log__shop__order index: version_key " +
                 "dup key: { partition: 0, aggregate_id: \"order-request_key-1\", tenant_id: \"t\", version: 1 }"
-        every { appends.insertOne(any<Document>()) } throws MongoWriteException(
+        every { appends.replaceOne(any<Bson>(), any<Document>(), any<ReplaceOptions>()) } throws MongoWriteException(
             WriteError(DUPLICATE_KEY, errorMessage, BsonDocument()),
             ServerAddress(),
             emptySet(),
@@ -100,7 +103,9 @@ class MongoLogDuplicateKeyTest {
         val errorMessage =
             "E11000 duplicate key error collection: wow.wow_log__shop__order index: version_key " +
                 "dup key: { partition: 0, aggregate_id: \"order-request_key-1\", tenant_id: \"t\", version: 1 }"
-        every { appends.insertMany(any<List<Document>>(), any<InsertManyOptions>()) } throws MongoBulkWriteException(
+        every {
+            appends.bulkWrite(any<List<ReplaceOneModel<Document>>>(), any<BulkWriteOptions>())
+        } throws MongoBulkWriteException(
             BulkWriteResult.unacknowledged(),
             listOf(BulkWriteError(DUPLICATE_KEY, errorMessage, BsonDocument(), 0)),
             null,
@@ -129,12 +134,14 @@ class MongoLogDuplicateKeyTest {
                 "dup key: { partition: 0, tenant_id: \"t\", request_id: \"req-1\" }"
         val appends = mockk<MongoCollection<Document>>()
         every { appends.withTimeout(any(), any()) } returns appends
-        every { appends.insertOne(any<Document>()) } throws MongoWriteException(
+        every { appends.replaceOne(any<Bson>(), any<Document>(), any<ReplaceOptions>()) } throws MongoWriteException(
             WriteError(DUPLICATE_KEY, errorMessage, BsonDocument()),
             ServerAddress(),
             emptySet(),
         )
-        every { appends.insertMany(any<List<Document>>(), any<InsertManyOptions>()) } throws MongoBulkWriteException(
+        every {
+            appends.bulkWrite(any<List<ReplaceOneModel<Document>>>(), any<BulkWriteOptions>())
+        } throws MongoBulkWriteException(
             BulkWriteResult.unacknowledged(),
             listOf(BulkWriteError(DUPLICATE_KEY, errorMessage, BsonDocument(), 0)),
             null,

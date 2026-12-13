@@ -17,8 +17,8 @@ import com.mongodb.ErrorCategory
 import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoException
 import com.mongodb.WriteError
-import com.mongodb.client.model.Filters
 import com.mongodb.client.model.BulkWriteOptions
+import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Projections
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.mongo.MongoFailures
@@ -449,8 +449,8 @@ internal class MongoLogGroupAppender(
             )
             error.code == MongoFailures.BSON_OBJECT_TOO_LARGE || error.code == MongoFailures.UPSERT_TOO_LARGE ->
                 AppendOutcome.Rejected(
-                MongoException(error.code, error.message)
-            )
+                    MongoException(error.code, error.message)
+                )
             error.category != ErrorCategory.DUPLICATE_KEY -> AppendOutcome.Unknown(
                 MongoException(error.code, error.message)
             )

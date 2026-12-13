@@ -26,6 +26,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION_KEY
 import org.bson.Document
+import org.bson.types.ObjectId
 
 /**
  * The writes of a stream and of a void, which stand on a log collection's unique keys: each the insert of its document,
@@ -57,10 +58,13 @@ internal object MongoLogWrites {
         STREAM,
     )
 
-    /** A void's write, [document] holding its drawn `_id`, partition, tenant and request. */
-    fun void(document: Document): ReplaceOneModel<Document> = ReplaceOneModel(
+    /**
+     * A void's write at [id], drawn for it, [document] holding its partition, tenant and request: the `_id` is the
+     * filter's, which MongoDB stores first, as the `_id` the driver drew for an insert.
+     */
+    fun void(id: ObjectId, document: Document): ReplaceOneModel<Document> = ReplaceOneModel(
         Filters.and(
-            Filters.eq(ID, document[ID]),
+            Filters.eq(ID, id),
             Filters.eq(PARTITION, document[PARTITION]),
             Filters.eq(TENANT_ID, document[TENANT_ID]),
             Filters.eq(REQUEST_ID, document[REQUEST_ID]),

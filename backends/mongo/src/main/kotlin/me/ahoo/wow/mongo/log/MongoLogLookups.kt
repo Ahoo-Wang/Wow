@@ -98,12 +98,12 @@ internal class MongoLogLookups(private val partitions: Int, private val document
         requestId: String,
         deadline: AppendDeadline,
     ): RequestLookup {
-        val void = Document(ID, ObjectId()).append(PARTITION, partitionOf(ref))
+        val void = Document(PARTITION, partitionOf(ref))
             .append(TENANT_ID, ref.tenantId)
             .append(REQUEST_ID, requestId)
             .append(VOID, true)
         try {
-            val write = MongoLogWrites.void(void)
+            val write = MongoLogWrites.void(ObjectId(), void)
             deadline.of(collection.appends).replaceOne(write.filter, write.replacement, write.replaceOptions)
             return RequestLookup.Voided
         } catch (failure: MongoException) {
