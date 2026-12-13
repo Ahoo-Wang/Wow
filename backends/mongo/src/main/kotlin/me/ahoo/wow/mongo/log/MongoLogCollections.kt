@@ -118,7 +118,7 @@ internal class MongoLogCollections(
     private val ensured = EnsuredOnce<String, AggregateCollection>()
 
     /** The unique keys an append stands on, looked for under `ddl: none` before a collection's first write. */
-    private val keys = MongoUniqueKeys(INDEXES, ddl, held = "entries")
+    private val keys = MongoUniqueKeys(INDEXES, ddl, held = "entries", last = VERSION_KEY)
 
     /** The access schema the node serves for each aggregate, recorded as its walk when its collection is registered. */
     @Volatile
@@ -146,8 +146,8 @@ internal class MongoLogCollections(
     fun writable(type: AggregateType): AggregateCollection {
         require(type.context == context) { "$type is not in context $context." }
         val name = logNameOf(type.name)
-        keys.beforeWrite(unensuredLogOf(type.name))
         return try {
+            keys.beforeWrite(unensuredLogOf(type.name))
             of(type.name)
         } catch (denied: MongoException) {
             if (denied.code != MongoFailures.UNAUTHORIZED) throw denied

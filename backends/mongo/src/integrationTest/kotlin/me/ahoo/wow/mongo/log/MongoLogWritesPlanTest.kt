@@ -47,7 +47,7 @@ class MongoLogWritesPlanTest : MongoLogFixtures() {
             ).assert().describedAs("a void's write").isLessThanOrEqualTo(1)
         }
 
-    /** The keys the server's plan of [write] reads, as `explain` reports them. */
+    /** The keys, and the documents, the server's plan of [write] reads, as `explain` reports them: the larger. */
     private fun keysExamined(write: ReplaceOneModel<Document>): Int {
         val update = Document("q", write.filter.toBsonDocument()).append("u", write.replacement)
             .append("upsert", true).append("hint", write.replaceOptions.hintString)
@@ -57,7 +57,8 @@ class MongoLogWritesPlanTest : MongoLogFixtures() {
                 Document("update", collection(context, type.name)).append("updates", listOf(update)),
             ).append("verbosity", "executionStats"),
         )
-        return explained.get("executionStats", Document::class.java).getInteger("totalKeysExamined")
+        val stats = explained.get("executionStats", Document::class.java)
+        return maxOf(stats.getInteger("totalKeysExamined"), stats.getInteger("totalDocsExamined"))
     }
 
     private companion object {

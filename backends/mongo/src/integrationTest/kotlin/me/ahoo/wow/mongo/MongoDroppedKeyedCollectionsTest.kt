@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.mongo
 
+import com.mongodb.client.model.IndexOptions
+import com.mongodb.client.model.Indexes
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -108,18 +110,32 @@ class MongoDroppedKeyedCollectionsTest {
     }
 
     @Test
-    fun `under ddl none a write after a drop is refused, naming the key, until the key is made`(): Unit = runBlocking {
-        MongoCheckpointStore(client, database).createSchema()
-        val store = MongoCheckpointStore(client, database, ddl = Ddl.NONE)
-        val checkpoints = CheckpointGroup.of(group)
-        store.save(checkpoints, "s", 0, 7)
-        collection("wow_checkpoint").drop()
-        repeat(2) {
-            runCatching { store.save(checkpoints, "s", 0, 8) }.exceptionOrNull()
-                .assert().isInstanceOf(IllegalStateException::class.java).hasMessageContaining("checkpoint_key")
+    fun `under ddl none and validate a write after a drop is refused, naming the key, until the key is made`(): Unit =
+        runBlocking {
+            for (ddl in listOf(Ddl.NONE, Ddl.VALIDATE)) {
+                val database = MongoNoneFixtures.newDatabase()
+                MongoCheckpointStore(client, database).createSchema()
+                val store = MongoCheckpointStore(client, database, ddl = ddl)
+                val checkpoints = CheckpointGroup.of(group)
+                store.save(checkpoints, "s", 0, 7)
+                val saved = client.getDatabase(database).getCollection("wow_checkpoint")
+                saved.drop()
+                repeat(2) {
+                    runCatching { store.save(checkpoints, "s", 0, 8) }.exceptionOrNull()
+                        .assert().describedAs("$ddl").isInstanceOf(IllegalStateException::class.java)
+                        .hasMessageContaining("checkpoint_key")
+                }
+                saved.countDocuments().assert().isEqualTo(0L)
+                // An operator makes the key as the refusal writes it: the next save goes on, without a restart.
+                saved.createIndex(
+                    Indexes.ascending("service", "lease_group", "incarnation", "subscription", "partition"),
+                    IndexOptions().unique(true).name("checkpoint_key"),
+                )
+                store.save(checkpoints, "s", 0, 8)
+                store.save(checkpoints, "s", 0, 3)
+                saved.countDocuments().assert().describedAs("$ddl").isEqualTo(1L)
+            }
         }
-        collection("wow_checkpoint").countDocuments().assert().isEqualTo(0L)
-    }
 
     /**
      * [first] writes, [name] is dropped, and [after] writes three times over, as many times as the rows need, each
@@ -128,6 +144,9 @@ class MongoDroppedKeyedCollectionsTest {
     private suspend fun holds(name: String, key: String, first: suspend () -> Unit, after: suspend () -> Unit) {
         first()
         collection(name).drop()
+        // The first write after the drop is refused, naming the key; the next ones make sure of the collection again.
+        runCatching { after() }.exceptionOrNull().assert().describedAs("the first write after the drop")
+            .isInstanceOf(IllegalStateException::class.java).hasMessageContaining(key)
         repeat(AFTER) { runCatching { after() } }
         collection(name).countDocuments().assert().describedAs("documents of $name").isEqualTo(1L)
         collection(name).listIndexes().map { it.getString("name") }.toList()

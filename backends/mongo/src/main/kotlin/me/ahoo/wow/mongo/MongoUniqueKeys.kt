@@ -62,8 +62,16 @@ internal class MongoUniqueKeys(
     private val ddl: Ddl,
     /** What the store's collections hold, as the refusal of one found without its keys names it. */
     private val held: String = "documents",
+    /**
+     * The key whose index a write's hint proves the others stand beside, where a store's writes name one of several
+     * (the log's streams name its version key): made last and listed last, so that a write that finds it finds them.
+     */
+    last: String? = null,
 ) {
-    private val keys: List<MongoIndexDefinition> = indexes.filter { it.unique }
+    /** The store's indexes in the order they are made again: [last] after every other. */
+    private val ordered: List<MongoIndexDefinition> = indexes.sortedBy { it.name == last }
+
+    private val keys: List<MongoIndexDefinition> = ordered.filter { it.unique }
 
     /** The collections whose keys were made sure of, by name. */
     private val checked: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -121,15 +129,15 @@ internal class MongoUniqueKeys(
 
     /**
      * The refusal of a write of the collection [name] that the server refused ([failure]) because its hinted unique
-     * key [key] does not exist: the write wrote nothing, and the collection is made sure of again at its next write
-     * ([beforeWrite]). The first refusal since it was last made sure of is logged as an error.
+     * key [key] does not exist: what it refused wrote nothing, and the collection is made sure of again at its next
+     * write ([beforeWrite]). The first refusal since it was last made sure of is logged as an error.
      */
     fun refusal(name: String, key: String, failure: MongoException): IllegalStateException {
         val message = "The collection $name has no unique key $key, which this store's writes stand on, though this " +
             "node made sure of it: it was dropped, or the key removed, under the running node, and the $held it " +
-            "held before are gone. The write was refused and wrote nothing; the next write makes sure of the " +
-            "collection again (ddl auto makes its keys; validate and none refuse until it has them). Stop every " +
-            "node and restore the collection if its $held matter (Operate › MongoDB)."
+            "held before are gone. The write was refused, and what it refused wrote nothing; the next write makes " +
+            "sure of the collection again (ddl auto makes its keys; validate and none refuse until it has them). " +
+            "Stop every node and restore the collection if its $held matter (Operate › MongoDB)."
         if (lost.add(name)) {
             checked -= name
             logger.error(failure) { message }
@@ -143,7 +151,7 @@ internal class MongoUniqueKeys(
      */
     private fun remake(collection: MongoCollection<Document>) {
         if (ddl.creates) {
-            indexes.forEach { MongoFormat.index(collection, it, ddl) }
+            ordered.forEach { MongoFormat.index(collection, it, ddl) }
         } else {
             verify(collection)
         }
@@ -162,7 +170,8 @@ internal class MongoUniqueKeys(
             if (refused.code != MongoFailures.UNAUTHORIZED) throw refused
             throw IllegalStateException(
                 "This store's account may not list the indexes of the collection $name " +
-                    "(${MongoFailures.summaryOf(refused)}): under ddl none the store lists a collection's indexes " +
+                    "(${MongoFailures.summaryOf(refused)}): under ddl ${ddl.name.lowercase()} the store lists a " +
+                    "collection's indexes " +
                     "before its first write, to refuse one without the unique keys its writes stand on. Grant the " +
                     "store's account listIndexes on $name.",
                 refused,

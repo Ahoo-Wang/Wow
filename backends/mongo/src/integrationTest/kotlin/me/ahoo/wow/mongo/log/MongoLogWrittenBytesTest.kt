@@ -14,6 +14,7 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.client.model.Filters
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
@@ -53,6 +54,27 @@ class MongoLogWrittenBytesTest : MongoLogFixtures() {
 
         written.assert().isEqualTo(recorded())
     }
+
+    @Test
+    fun `a stream whose events hold dollar-prefixed and dotted keys is stored and read back as written`(): Unit =
+        runBlocking {
+            // A `$ref` beside an `$id` is read back as a DBRef, which a read refuses as on main: see #9194.
+            val body = """{"ref":{"${'$'}ref":"x"},"${'$'}op":1,"a.b":{"c.d":2}}"""
+            val stream = golden("keys-a", "keys-r1").let {
+                EventStreamRecord(
+                    it.ref,
+                    it.version,
+                    it.commandId,
+                    it.requestId,
+                    it.commandType,
+                    it.commitTime,
+                    listOf(EventRecord("golden.Keyed", 1, body)),
+                    it.scope,
+                )
+            }
+            log.append(stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            log.read(stream.ref).toList().single().events.single().body.assert().isEqualTo(body)
+        }
 
     private fun golden(id: String, requestId: String) = EventStreamRecord(
         ref = type.ref(TENANT, id),

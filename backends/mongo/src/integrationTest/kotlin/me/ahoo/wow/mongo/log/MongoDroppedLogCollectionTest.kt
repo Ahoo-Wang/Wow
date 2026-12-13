@@ -17,7 +17,14 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.mongodb.ConnectionString
+import com.mongodb.MongoClientSettings
+import com.mongodb.client.MongoClients
 import com.mongodb.client.model.Filters
+import com.mongodb.client.model.IndexOptions
+import com.mongodb.client.model.Indexes
+import com.mongodb.event.CommandListener
+import com.mongodb.event.CommandStartedEvent
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -27,9 +34,11 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A log collection dropped under a running log (#8171): MongoDB creates it again on the next write, and an append into
@@ -102,24 +111,67 @@ class MongoDroppedLogCollectionTest : MongoLogFixtures() {
         }
 
     @Test
-    fun `under ddl none an append after a drop is refused, naming the version key, until the key is made`(): Unit =
+    fun `under ddl none and validate an append after a drop is refused, naming the version key, until the keys are made`(): Unit =
         runBlocking {
-            val database = MongoNoneFixtures.newDatabase()
-            val context = MongoLogFixture.newContext("dropped")
-            MongoNoneFixtures.log(database, context, Ddl.AUTO, listOf(MongoNoneFixtures.ORDER))
-            val log = MongoNoneFixtures.log(database, context, Ddl.NONE)
-            val order = AggregateType(context, MongoNoneFixtures.ORDER)
-            log.append(MongoNoneFixtures.stream(order.ref("t", "a"))).assert()
-                .isInstanceOf(AppendOutcome.Committed::class.java)
-            val collection = MongoLogFixture.client.getDatabase(database)
-                .getCollection(MongoNoneFixtures.logName(context))
-            collection.drop()
-            repeat(ATTEMPTS) {
-                runCatching { log.append(MongoNoneFixtures.stream(order.ref("t", "b"))) }.exceptionOrNull()
-                    .assert().isInstanceOf(IllegalStateException::class.java)
-                    .hasMessageContaining(MongoEventLog.VERSION_KEY)
+            for (ddl in listOf(Ddl.NONE, Ddl.VALIDATE)) {
+                val database = MongoNoneFixtures.newDatabase()
+                val context = MongoLogFixture.newContext("dropped")
+                MongoNoneFixtures.log(database, context, Ddl.AUTO, listOf(MongoNoneFixtures.ORDER))
+                val log = MongoNoneFixtures.log(database, context, ddl)
+                val order = AggregateType(context, MongoNoneFixtures.ORDER)
+                log.append(MongoNoneFixtures.stream(order.ref("t", "a"))).assert()
+                    .isInstanceOf(AppendOutcome.Committed::class.java)
+                val collection = MongoLogFixture.client.getDatabase(database)
+                    .getCollection(MongoNoneFixtures.logName(context))
+                collection.drop()
+                repeat(ATTEMPTS) {
+                    runCatching { log.append(MongoNoneFixtures.stream(order.ref("t", "b"))) }.exceptionOrNull()
+                        .assert().describedAs("$ddl").isInstanceOf(IllegalStateException::class.java)
+                        .hasMessageContaining(MongoNoneFixtures.logName(context))
+                        .hasMessageMatching("(?s).*(${MongoEventLog.VERSION_KEY}|${MongoEventLog.REQUEST_KEY}).*")
+                }
+                collection.countDocuments(Filters.exists(MongoEventLog.VERSION)).assert().isEqualTo(0L)
+                // An operator makes the keys as the refusal lists them: the next append goes on, without a restart.
+                makeKeys(collection)
+                log.append(MongoNoneFixtures.stream(order.ref("t", "b"))).assert().describedAs("$ddl")
+                    .isInstanceOf(AppendOutcome.Committed::class.java)
             }
-            collection.countDocuments(Filters.exists(MongoEventLog.VERSION)).assert().isEqualTo(0L)
+        }
+
+    @Test
+    fun `a collection made again after a drop takes the request key before the version key its streams name`(): Unit =
+        runBlocking {
+            val created = CopyOnWriteArrayList<String>()
+            val listening = MongoClients.create(
+                MongoClientSettings.builder().applyConnectionString(ConnectionString(WowContainers.mongoUrl))
+                    .addCommandListener(object : CommandListener {
+                        override fun commandStarted(event: CommandStartedEvent) {
+                            if (event.commandName != "createIndexes") return
+                            event.command.getArray("indexes").forEach {
+                                created += it.asDocument().getString("name").value
+                            }
+                        }
+                    }).build(),
+            )
+            listening.use { client ->
+                val context = MongoLogFixture.newContext("order")
+                val log = MongoEventLog(
+                    client,
+                    MongoLogFixture.DATABASE,
+                    context,
+                    PARTITIONS
+                ).also { it.createSchema() }
+                log.append(stream("a", 1, aggregate = AggregateType(context, type.name)))
+                client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection(context, type.name)).drop()
+                created.clear()
+                repeat(ATTEMPTS) {
+                    runCatching { log.append(stream("b-$it", 1, aggregate = AggregateType(context, type.name))) }
+                }
+                // A stream's write that finds the version key finds the request key beside it, as another node's may
+                // while this one makes them.
+                created.filter { it in setOf(MongoEventLog.VERSION_KEY, MongoEventLog.REQUEST_KEY) }.assert()
+                    .containsExactly(MongoEventLog.REQUEST_KEY, MongoEventLog.VERSION_KEY)
+            }
         }
 
     @Test
@@ -157,6 +209,29 @@ class MongoDroppedLogCollectionTest : MongoLogFixtures() {
         }
         outcomes.count { it.getOrNull() is AppendOutcome.Committed }.assert().describedAs("commits").isEqualTo(1)
         documents(filter).assert().describedAs("streams stored").isEqualTo(1L)
+    }
+
+    /** Makes the log collection's two keys by hand, as the refusal under `none` or `validate` lists them. */
+    private fun makeKeys(collection: com.mongodb.client.MongoCollection<org.bson.Document>) {
+        collection.createIndex(
+            Indexes.ascending(
+                MongoEventLog.PARTITION,
+                MongoEventLog.TENANT_ID,
+                MongoEventLog.REQUEST_ID,
+            ),
+            IndexOptions().unique(true).name(MongoEventLog.REQUEST_KEY)
+                .partialFilterExpression(Filters.exists(MongoEventLog.REQUEST_ID)),
+        )
+        collection.createIndex(
+            Indexes.ascending(
+                MongoEventLog.PARTITION,
+                MongoEventLog.AGGREGATE_ID,
+                MongoEventLog.TENANT_ID,
+                MongoEventLog.VERSION,
+            ),
+            IndexOptions().unique(true).name(MongoEventLog.VERSION_KEY)
+                .partialFilterExpression(Filters.exists(MongoEventLog.VERSION)),
+        )
     }
 
     /** One append makes sure of the collection in this log; [dropped] then drops it, as an operator would. */
