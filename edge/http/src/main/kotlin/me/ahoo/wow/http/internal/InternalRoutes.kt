@@ -149,7 +149,7 @@ private fun org.springframework.web.reactive.function.server.CoRouterFunctionDsl
     }
     POST(InternalHttp.ACTIVATE_PATH) { request ->
         request.refusal(service, anyService = false)?.let { return@POST it.respond() }
-        val body = request.decode { HttpJson.mapper.readTree(it) }
+        val body = request.decode { HttpJson.failures.requestReader.readTree(it) }
         val by = body?.get("by")?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
             ?: return@POST Problem(
                 HttpStatus.BAD_REQUEST.value(),

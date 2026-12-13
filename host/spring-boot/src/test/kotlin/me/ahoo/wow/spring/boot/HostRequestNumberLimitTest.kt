@@ -67,10 +67,28 @@ class HostRequestNumberLimitTest {
     }
 
     @Test
-    fun `HTTP command bodies should reject 1001-digit numbers as malformed`() {
+    fun `HTTP command bodies should reject 1001-digit numbers as malformed without parsing them on the error path`() {
         val digits1001 = "1" + "0".repeat(1000)
+
         val rejected = host.post("/bank/account/$accountId/deposit", """{"amount":$digits1001}""", caller)
         rejected.status.assert().isEqualTo(400)
-        rejected.body!!["code"].asString().assert().isEqualTo("wow.command.malformed")
+        val rejectedBody = checkNotNull(rejected.body)
+        rejectedBody["code"].asString().assert().isEqualTo("wow.command.malformed")
+        rejectedBody.path("violations").isEmpty.assert().isTrue()
+
+        // Even when an earlier field fails first, the error path keeps the 1,000-digit cap instead of parsing
+        // the wide number with the unconstrained mapper and reporting unknown-property.
+        val mixed = host.post("/bank/account/$accountId/deposit", """{"unknown":1,"amount":$digits1001}""", caller)
+        mixed.status.assert().isEqualTo(400)
+        val mixedBody = checkNotNull(mixed.body)
+        mixedBody["code"].asString().assert().isEqualTo("wow.command.malformed")
+        mixedBody.path("violations").isEmpty.assert().isTrue()
+
+        // Contrast: with a normal number, the error path locates and reports the unknown property.
+        val unknownOnly = host.post("/bank/account/$accountId/deposit", """{"unknown":1,"amount":5}""", caller)
+        unknownOnly.status.assert().isEqualTo(400)
+        val unknownBody = checkNotNull(unknownOnly.body)
+        unknownBody["code"].asString().assert().isEqualTo("wow.command.malformed")
+        unknownBody["violations"][0]["code"].asString().assert().isEqualTo("unknown-property")
     }
 }

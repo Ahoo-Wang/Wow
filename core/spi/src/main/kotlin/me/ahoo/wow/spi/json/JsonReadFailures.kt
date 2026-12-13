@@ -150,11 +150,21 @@ class JsonReadFailures(private val mapper: JsonMapper) {
     }
 
     /**
+     * [json] read as a tree under the request reader's 1,000-digit limit (lenient on duplicate properties so error
+     * diagnostics can still locate failures), or null when it is not valid request JSON.
+     */
+    fun readRequestTree(json: ByteArray): JsonNode? = try {
+        requestMapper.readTree(json)
+    } catch (_: JacksonException) {
+        null
+    }
+
+    /**
      * The first property [json] gives more than once in one object, by its path; null when it gives none, or is not
      * JSON. The [requestReader] refuses one, and the reader that caught it asks this where it is.
      */
     fun duplicateIn(json: ByteArray): JsonReadFailure? {
-        if (runCatching { requestMapper.readTree(json) }.isFailure) {
+        if (readRequestTree(json) == null) {
             return null
         }
         val parser = requestReader.createParser(json)

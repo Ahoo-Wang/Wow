@@ -21,6 +21,7 @@ import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.FrameworkErrors
+import me.ahoo.wow.spi.json.JsonReadFailures
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.json.JsonMapper
 
@@ -201,6 +202,9 @@ internal object WowPaths {
  */
 internal object HttpJson {
     val mapper: JsonMapper = WowJson.builder().build()
+
+    /** Request-body reader and failure diagnostics keeping Jackson's default 1,000-digit limit. */
+    val failures: JsonReadFailures = JsonReadFailures(mapper)
 
     fun write(value: Any): ByteArray = mapper.writeValueAsBytes(value)
 

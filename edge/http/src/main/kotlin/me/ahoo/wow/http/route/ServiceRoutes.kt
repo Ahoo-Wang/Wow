@@ -53,7 +53,6 @@ import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.call.RouteCallRequests
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.id.GlobalIdGenerator
-import me.ahoo.wow.spi.json.JsonReadFailures
 import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -460,17 +459,13 @@ internal class ServiceRouteHandling(
         const val BODY = "body"
 
         /** Why a body does not read, by its property's path and in Wow's words. */
-        val FAILURES = JsonReadFailures(HttpJson.mapper)
+        val FAILURES = HttpJson.failures
 
         /** The reader of a route's body: duplicates and unknown properties refused, as a command's. */
         val STRICT: ObjectReader = FAILURES.requestReader.with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
 
-        /** [bytes] as a tree, or null when they are not JSON. */
-        fun treeOf(bytes: ByteArray): JsonNode? = try {
-            HttpJson.mapper.readTree(bytes)
-        } catch (_: tools.jackson.core.JacksonException) {
-            null
-        }
+        /** [bytes] as a tree under the request reader's limits, or null when they are not valid request JSON. */
+        fun treeOf(bytes: ByteArray): JsonNode? = FAILURES.readRequestTree(bytes)
 
         /** A whole number as JSON writes it. */
         val INTEGER = Regex("-?(0|[1-9][0-9]*)")

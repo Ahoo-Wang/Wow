@@ -241,8 +241,10 @@ class JsonReadFailuresTest {
         // External request bodies stay bound by Jackson's default 1,000-digit limit.
         val reader = failures.requestReader.forType(Amount::class.java)
         reader.readValue<Amount>("""{"value":$digits1000}""").value.assert().isEqualTo(BigDecimal(digits1000))
+        failures.readRequestTree("""{"value":$digits1000}""".toByteArray()).assert().isNotNull()
         assertThrows<StreamConstraintsException> { reader.readValue<Amount>("""{"value":$digits1001}""") }
         assertThrows<StreamConstraintsException> { failures.requestReader.readTree("""{"value":$digits1001}""") }
+        failures.readRequestTree("""{"value":$digits1001}""".toByteArray()).assert().isNull()
         // duplicateIn must not throw when a request body exceeds the 1,000-digit constraint.
         failures.duplicateIn("""{"value":$digits1001}""".toByteArray()).assert().isNull()
 
