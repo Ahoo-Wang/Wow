@@ -369,6 +369,9 @@ internal class SchemaIntrospector(
         // A state's member a sourcing function can assign that Wow's JSON does not write and read back (#9181).
         val unheld = UnheldStateMembers.problems(fragment, types, models)
         check(unheld.isEmpty()) { UnheldStateMembers.problem(unheld) }
+        // An event's member given at construction or assigned after it that Wow's JSON neither writes nor reads (#9188).
+        val unheldEvents = UnheldEventMembers.problems(fragment, types, models)
+        check(unheldEvents.isEmpty()) { UnheldEventMembers.problem(unheldEvents) }
         val unknowable = PolymorphicTypes.problems(all, declaredOverrides)
         check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }
         val reshaped = FormatShapes.problems(all, declaredOverrides)

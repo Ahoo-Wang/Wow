@@ -170,9 +170,9 @@ class CreatorMethodPropertiesTest {
         (setterProps["length"] as Map<*, *>)["readOnly"].assert().isEqualTo(true)
         (setterDef["required"] as List<*>).assert().containsExactly("length")
 
-        // An event: the backing member Wow's JSON does not read back would be in no snapshot of a state (#9181).
+        // A command: the ignored member is refused on states (#9181) and events (#9188).
         val ignoredCompleted = SchemaIntrospector(javaClass.classLoader)
-            .complete(SchemaIntrospectorFixtures.eventFragment(GetterOnlyIgnoredHolder::class.java))
+            .complete(SchemaIntrospectorFixtures.commandFragment(GetterOnlyIgnoredHolder::class.java))
         val ignoredDef = Polymorphs.property(ignoredCompleted.defs, GetterOnlyIgnoredHolder::class.java, "item")
         val ignoredProps = ignoredDef["properties"] as Map<*, *>
         (ignoredProps["note"] as Map<*, *>)["readOnly"].assert().isEqualTo(true)

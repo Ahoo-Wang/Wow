@@ -261,12 +261,24 @@ class UnwrittenReadsTest {
         listOf(
             Entries::class.java,
             Coded::class.java,
-            Ignored::class.java,
-            Listed::class.java,
             Computed::class.java,
         ).forEach { type ->
             complete(fragment(command = type, event = type)).defs.assert().describedAs(type.name)
                 .containsKeys("shop.stock.Reserve", "shop.stock.Reserved")
+        }
+        // Ignored constructor parameters with defaults pass on commands, while on events #9188 refuses them.
+        listOf(
+            Ignored::class.java,
+            Listed::class.java,
+        ).forEach { type ->
+            complete(fragment(command = type)).defs.assert().describedAs("${type.name} command")
+                .containsKey("shop.stock.Reserve")
+            UnwrittenReads.problems("x", type, UnwrittenReads.Writer.WOW_JSON, WrittenModels()).assert().isEmpty()
+            refusal(fragment(event = type)).assert().describedAs("${type.name} event")
+                .contains(
+                    "Events whose classes hold a value given at construction or assigned after it that Wow's JSON " +
+                        "neither writes nor reads",
+                )
         }
         // Delegated is read whole so UnwrittenReads accepts it, while #7959 refuses it end-to-end on round-tripped payloads.
         UnwrittenReads.problems(

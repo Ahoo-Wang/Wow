@@ -75,7 +75,7 @@ internal object UnwrittenReads {
             "The log holds what Wow's JSON writes of an event, and a write-only value is in none of it, so such a " +
                 "value is lost at the append: one that may be null reads back as null, and a required one stops the " +
                 "aggregate from loading and its consumers from reading the event. Keep the value in a property Wow's " +
-                "JSON writes (a val, not write-only), or @JsonIgnore it with a default its class gives",
+                "JSON writes (a val, not write-only), or derive it as a computed getter",
         ) {
             override fun written(owner: Node.Object): Set<String>? {
                 if (owner.open?.anyGetter != null) return null
