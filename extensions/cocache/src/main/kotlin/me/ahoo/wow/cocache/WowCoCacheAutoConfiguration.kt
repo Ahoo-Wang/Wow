@@ -33,7 +33,11 @@ import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.ConfigurationCondition
 import org.springframework.context.annotation.Lazy
+import org.springframework.core.env.CompositePropertySource
+import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.Environment
+import org.springframework.core.env.PropertySource
+import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.core.type.AnnotatedTypeMetadata
 import org.springframework.format.datetime.standard.DurationFormatterUtils
 import java.time.Duration
@@ -142,19 +146,82 @@ class WowCoCacheAutoConfiguration {
 
         /**
          * The aggregate types whose states the service writes: `wow.cocache.publish`, read from the environment since
-         * the module imports no Spring Boot, as a YAML list (`publish[0]`, ...) or a comma-separated value, else
-         * [WowCoCacheProperties]' default, its one default.
+         * the module imports no Spring Boot, from the highest-precedence property source that defines it (as a YAML
+         * list `publish[0]`, ... or a comma-separated value), else [WowCoCacheProperties]' default, its one default.
          */
         internal fun publishOf(environment: Environment): List<String> {
+            val configured = if (environment is ConfigurableEnvironment) {
+                leafSourcesOf(environment.propertySources).firstNotNullOfOrNull { source ->
+                    publishFrom(source, environment)
+                }
+            } else {
+                publishFromEnvironment(environment)
+            }
+            return configured ?: WowCoCacheProperties().publish
+        }
+
+        private fun leafSourcesOf(sources: Iterable<PropertySource<*>>): Sequence<PropertySource<*>> =
+            sources.asSequence().flatMap { source ->
+                when {
+                    // Spring Boot attaches a facade source named `configurationProperties` that aggregates all
+                    // underlying sources; skip it so each real source is inspected in precedence order.
+                    source.javaClass.simpleName == CONFIGURATION_PROPERTIES_SOURCE -> emptySequence()
+                    source is CompositePropertySource -> leafSourcesOf(source.propertySources)
+                    else -> sequenceOf(source)
+                }
+            }
+
+        private fun publishFrom(source: PropertySource<*>, environment: Environment): List<String>? {
+            val raw = source.getProperty(WowCoCacheProperties.PUBLISH)
+            if (raw != null) {
+                return normalizePublish(splitRawValue(environment, raw))
+            }
+            val listed = generateSequence(0) { it + 1 }
+                .map { index -> indexedPublishFrom(source, index) }
+                .takeWhile { it != null }
+                .mapNotNull { it?.let { value -> resolveValue(environment, value) } }
+                .toList()
+            return if (listed.isNotEmpty()) normalizePublish(listed) else null
+        }
+
+        private fun indexedPublishFrom(source: PropertySource<*>, index: Int): Any? =
+            source.getProperty("${WowCoCacheProperties.PUBLISH}[$index]")
+                ?: if (source is SystemEnvironmentPropertySource) {
+                    source.getProperty("${WowCoCacheProperties.PUBLISH}_$index")
+                } else {
+                    null
+                }
+
+        private fun publishFromEnvironment(environment: Environment): List<String>? {
+            val joined = environment.getProperty(WowCoCacheProperties.PUBLISH)
+            if (joined != null) {
+                return normalizePublish(joined.split(','))
+            }
             val listed = generateSequence(0) { it + 1 }
                 .map { environment.getProperty("${WowCoCacheProperties.PUBLISH}[$it]") }
                 .takeWhile { it != null }
                 .filterNotNull()
                 .toList()
-            val joined = environment.getProperty(WowCoCacheProperties.PUBLISH)?.split(',').orEmpty()
-            return (listed + joined).map(String::trim).filter(String::isNotEmpty).distinct()
-                .ifEmpty { WowCoCacheProperties().publish }
+            return if (listed.isNotEmpty()) normalizePublish(listed) else null
         }
+
+        private fun splitRawValue(environment: Environment, raw: Any): List<String> =
+            when (raw) {
+                is Collection<*> -> raw.mapNotNull { it?.let { item -> resolveValue(environment, item) } }
+                is Array<*> -> raw.mapNotNull { it?.let { item -> resolveValue(environment, item) } }
+                else -> resolveValue(environment, raw).split(',')
+            }
+
+        private fun resolveValue(environment: Environment, raw: Any): String =
+            when (raw) {
+                is String -> environment.resolvePlaceholders(raw)
+                else -> raw.toString()
+            }
+
+        private fun normalizePublish(values: List<String>): List<String> =
+            values.map(String::trim).filter(String::isNotEmpty).distinct()
+
+        private const val CONFIGURATION_PROPERTIES_SOURCE = "ConfigurationPropertySourcesPropertySource"
 
         /**
          * How long the written states live: `wow.cocache.ttl`, as Spring reads a duration (`10m`, `PT10M`), else

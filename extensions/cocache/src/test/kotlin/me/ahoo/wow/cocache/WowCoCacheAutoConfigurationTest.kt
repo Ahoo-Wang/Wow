@@ -38,8 +38,14 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.boot.LazyInitializationBeanFactoryPostProcessor
 import org.springframework.boot.autoconfigure.AutoConfigurations
+import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.core.ResolvableType
+import org.springframework.core.env.CompositePropertySource
+import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.StandardEnvironment
+import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.mock.env.MockEnvironment
 import java.time.Duration
 
@@ -259,6 +265,118 @@ class WowCoCacheAutoConfigurationTest {
         val joined = MockEnvironment().withProperty("wow.cocache.publish", "shop.order,shop.order, ,shop.cart")
         WowCoCacheAutoConfiguration.publishOf(joined).assert().containsExactly("shop.order", "shop.cart")
         WowCoCacheAutoConfiguration.publishOf(MockEnvironment()).assert().isEmpty()
+    }
+
+    @Test
+    fun `higher-precedence env var should override or disable lower-precedence YAML publish list (#9315)`() {
+        val overrideWithCsv = StandardEnvironment().apply {
+            propertySources.addLast(
+                MapPropertySource(
+                    "application.yaml",
+                    mapOf("wow.cocache.publish[0]" to "shop.order", "wow.cocache.publish[1]" to "shop.cart"),
+                ),
+            )
+            propertySources.replace(
+                StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                SystemEnvironmentPropertySource(
+                    StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                    mapOf("WOW_COCACHE_PUBLISH" to "shop.payment"),
+                ),
+            )
+            ConfigurationPropertySources.attach(this)
+        }
+        val boundCsv = Binder.get(overrideWithCsv)
+            .bind(WowCoCacheProperties.PREFIX, WowCoCacheProperties::class.java).get().publish
+        boundCsv.assert().containsExactly("shop.payment")
+        WowCoCacheAutoConfiguration.publishOf(overrideWithCsv).assert()
+            .describedAs("WOW_COCACHE_PUBLISH should override application.yaml list")
+            .isEqualTo(boundCsv)
+
+        val overrideEmpty = StandardEnvironment().apply {
+            propertySources.addLast(
+                MapPropertySource("application.yaml", mapOf("wow.cocache.publish[0]" to "shop.order")),
+            )
+            propertySources.replace(
+                StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                SystemEnvironmentPropertySource(
+                    StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                    mapOf("WOW_COCACHE_PUBLISH" to ""),
+                ),
+            )
+            ConfigurationPropertySources.attach(this)
+        }
+        val boundEmpty = Binder.get(overrideEmpty)
+            .bind(WowCoCacheProperties.PREFIX, WowCoCacheProperties::class.java).get().publish
+        boundEmpty.assert().isEmpty()
+        WowCoCacheAutoConfiguration.publishOf(overrideEmpty).assert()
+            .describedAs("WOW_COCACHE_PUBLISH=\"\" should disable application.yaml list")
+            .isEqualTo(boundEmpty)
+    }
+
+    @Test
+    fun `higher-precedence shorter list or indexed env var should replace lower-precedence YAML list (#9315)`() {
+        val overrideShorterList = StandardEnvironment().apply {
+            propertySources.addFirst(
+                MapPropertySource(
+                    "application.yaml",
+                    mapOf("wow.cocache.publish[0]" to "shop.order", "wow.cocache.publish[1]" to "shop.cart"),
+                ),
+            )
+            propertySources.addFirst(
+                MapPropertySource("application-prod.yaml", mapOf("wow.cocache.publish[0]" to "shop.payment")),
+            )
+            ConfigurationPropertySources.attach(this)
+        }
+        val boundList = Binder.get(overrideShorterList)
+            .bind(WowCoCacheProperties.PREFIX, WowCoCacheProperties::class.java).get().publish
+        boundList.assert().containsExactly("shop.payment")
+        WowCoCacheAutoConfiguration.publishOf(overrideShorterList).assert()
+            .describedAs("application-prod.yaml shorter list should replace application.yaml list")
+            .isEqualTo(boundList)
+
+        val overrideIndexedEnv = StandardEnvironment().apply {
+            propertySources.addLast(
+                MapPropertySource(
+                    "application.yaml",
+                    mapOf("wow.cocache.publish[0]" to "shop.order", "wow.cocache.publish[1]" to "shop.cart"),
+                ),
+            )
+            propertySources.replace(
+                StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                SystemEnvironmentPropertySource(
+                    StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                    mapOf("WOW_COCACHE_PUBLISH_0" to "shop.payment"),
+                ),
+            )
+            ConfigurationPropertySources.attach(this)
+        }
+        val boundIndexedEnv = Binder.get(overrideIndexedEnv)
+            .bind(WowCoCacheProperties.PREFIX, WowCoCacheProperties::class.java).get().publish
+        boundIndexedEnv.assert().containsExactly("shop.payment")
+        WowCoCacheAutoConfiguration.publishOf(overrideIndexedEnv).assert()
+            .describedAs("WOW_COCACHE_PUBLISH_0 should override application.yaml list")
+            .isEqualTo(boundIndexedEnv)
+    }
+
+    @Test
+    fun `CompositePropertySource should preserve child source precedence and resolve placeholders (#9315)`() {
+        val composite = CompositePropertySource("composite").apply {
+            addPropertySource(
+                MapPropertySource("override", mapOf("wow.cocache.publish" to "\${target.publish:shop.payment}")),
+            )
+            addPropertySource(
+                MapPropertySource(
+                    "base",
+                    mapOf("wow.cocache.publish[0]" to "shop.order", "wow.cocache.publish[1]" to "shop.cart"),
+                ),
+            )
+        }
+        val withComposite = StandardEnvironment().apply {
+            propertySources.addFirst(composite)
+            propertySources.addFirst(MapPropertySource("vars", mapOf("target.publish" to "shop.invoice")))
+            ConfigurationPropertySources.attach(this)
+        }
+        WowCoCacheAutoConfiguration.publishOf(withComposite).assert().containsExactly("shop.invoice")
     }
 
     @Test
