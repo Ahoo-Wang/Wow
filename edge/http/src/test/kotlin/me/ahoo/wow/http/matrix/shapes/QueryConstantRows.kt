@@ -19,6 +19,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SnapshotProperties
 import me.ahoo.wow.http.matrix.shapes.ShapeAnswer.Accepted
+import me.ahoo.wow.http.matrix.shapes.ShapeAnswer.NotStarted
+import me.ahoo.wow.http.matrix.shapes.ShapeAnswer.Refused
 import me.ahoo.wow.spi.json.WowJson
 
 // The states of the query constants' shapes (#7704, #7716): the compiler's reading of Jackson's marks, each beside the
@@ -43,7 +45,7 @@ annotation class QHidden
 
 class QBundleState(val id: String, val note: String) {
     @get:QHidden
-    var code: String = "q-bundle-code"
+    val code: String = "q-bundle-code"
 }
 
 object QBundleStateProperties : SnapshotProperties() {
@@ -90,7 +92,7 @@ object QAnewStateProperties : SnapshotProperties() {
 
 @JsonIgnoreProperties("draft")
 open class QDrafted {
-    var draft: String = "q-drafted-draft"
+    val draft: String = "q-drafted-draft"
 }
 
 class QDraftedState(val id: String, val note: String) : QDrafted()
@@ -102,7 +104,7 @@ object QDraftedStateProperties : SnapshotProperties() {
 
 @JsonIgnoreProperties(value = ["draft"], allowGetters = true)
 class QAllowGettersState(val id: String, val note: String) {
-    var draft: String = "q-allow-getters-draft"
+    val draft: String = "q-allow-getters-draft"
 }
 
 object QAllowGettersStateProperties : SnapshotProperties() {
@@ -152,7 +154,11 @@ object QueryConstantRows {
         )
     }
 
-    /** Q1: a setter's `@JsonIgnore` drops the property: no constant, not written. */
+    /**
+     * Q1: a setter's `@JsonIgnore` drops the property: no constant, not written. Its `var` a sourcing function can
+     * assign is then in no snapshot, so the build refuses the state (#9181); the compiler's constants for the mark are
+     * `:compiler`'s QueryPropertiesJacksonTest's.
+     */
     val SETTER_IGNORED = row(
         "constants-setter-ignored",
         QSetterState(ID, Shapes.PLAIN),
@@ -160,7 +166,19 @@ object QueryConstantRows {
         "q-setter-secret",
         written = false,
         QSetterStateProperties,
-    )
+    ).let { case ->
+        ShapeCase(
+            case.key,
+            declaration = case.declaration,
+            fragment = null,
+            stored = case.stored,
+            expected = mapOf(
+                ShapeColumn.BUILD to Refused(ShapePhrases.UNHELD_MEMBER),
+                ShapeColumn.START to NotStarted,
+            ) + ShapeColumn.READS.associateWith { NotStarted },
+            paths = case.paths,
+        )
+    }
 
     /** Q2: a `@JsonIgnore` an annotation bundles. */
     val BUNDLED = row(

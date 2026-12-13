@@ -1,0 +1,509 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonBackReference
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonIgnoreType
+import com.fasterxml.jackson.annotation.JsonManagedReference
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonUnwrapped
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.tools.UnheldStateMembers.Why
+import me.ahoo.wow.spi.json.StateJson
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonPOJOBuilder
+import kotlin.properties.Delegates
+
+/**
+ * A state's member a sourcing function can assign is held by its snapshot only when Wow's JSON writes it and reads it
+ * back (#9181): one Jackson ignores, does not see, or writes and does not read fails the generation, since a state
+ * loaded from a snapshot would hold its construction value. Each row holds the build's answer to the snapshot's own
+ * round trip, on a state whose member was assigned after construction, as its events would: a refused state's value
+ * does not come back, an accepted state's does.
+ */
+class UnheldStateMembersTest {
+    /** The issue's state: a counter its events set, which Wow's JSON ignores. */
+    class Vault {
+        var opened: Boolean = false
+
+        @JsonIgnore
+        var attempts: Int = 0
+    }
+
+    class GetterIgnored(val id: String = "i") {
+        @get:JsonIgnore
+        var seen: Int = 0
+    }
+
+    /** An ignored setter: Jackson ignores the whole property, its getter included. */
+    class SetterIgnored(val id: String = "i") {
+        @set:JsonIgnore
+        var seen: Int = 0
+    }
+
+    class FieldIgnored(val id: String = "i") {
+        @field:JsonIgnore
+        var seen: Int = 0
+    }
+
+    @JsonIgnoreProperties("seen")
+    class ClassIgnored(val id: String = "i") {
+        var seen: Int = 0
+    }
+
+    @JsonIgnoreProperties("seen")
+    open class IgnoringBase(val id: String = "i")
+
+    class SupertypeIgnored : IgnoringBase() {
+        var seen: Int = 0
+    }
+
+    @JsonIgnoreType
+    class Hidden(val value: String = "h")
+
+    class IgnoredTypeVar(val id: String = "i") {
+        var hidden: Hidden = Hidden()
+    }
+
+    class IgnoredLateinit(val id: String = "i") {
+        @JsonIgnore
+        lateinit var seen: String
+
+        fun seenOrNull(): String? = if (this::seen.isInitialized) seen else null
+    }
+
+    class IgnoredDelegated(val id: String = "i") {
+        @get:JsonIgnore
+        var seen: Int by Delegates.observable(0) { _, _, _ -> }
+    }
+
+    class JvmFieldTransient(val id: String = "i") {
+        @JvmField
+        @Transient
+        var seen: Int = 0
+    }
+
+    class PrivateVar(val id: String = "i") {
+        private var seen: Int = 0
+
+        fun bump(by: Int) {
+            seen += by
+        }
+
+        fun seenOf(): Int = seen
+    }
+
+    class ReadOnlyVar(val id: String = "i") {
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        var seen: Int = 0
+    }
+
+    @JsonIgnoreProperties(value = ["seen"], allowGetters = true)
+    class GettersAllowed(val id: String = "i") {
+        var seen: Int = 0
+    }
+
+    class Box(val label: String = "b") {
+        @JsonIgnore
+        var seen: Int = 0
+    }
+
+    class HoldsBox(val box: Box = Box())
+
+    class Inner(val label: String = "b") {
+        @JsonIgnore
+        var seen: Int = 0
+    }
+
+    class UnwrapsInner(@field:JsonUnwrapped val inner: Inner = Inner())
+
+    class Item(val label: String = "b") {
+        @JsonIgnore
+        var seen: Int = 0
+    }
+
+    class ListsItems(val items: List<Item> = listOf(Item()))
+
+    class PrivateSet(val id: String = "i") {
+        var seen: Int = 0
+            private set
+
+        fun bump(by: Int) {
+            seen += by
+        }
+    }
+
+    class InternalSet(val id: String = "i") {
+        var seen: Int = 0
+            internal set
+    }
+
+    class CreatorVar(var seen: Int = 0)
+
+    class Plain(var seen: Int = 0)
+
+    /** An unwrapped var: its reader reads it from its owner's names, by a handler of its own. */
+    class UnwrappedVar(val id: String = "i") {
+        @field:JsonUnwrapped
+        var plain: Plain = Plain()
+    }
+
+    class WrittenLateinit(val id: String = "i") {
+        lateinit var seen: String
+    }
+
+    class Derived(val seen: Int = 0) {
+        val initialized: Int = 7
+        val doubled: Int by lazy { seen * 2 }
+        val shout: String get() = "x$seen"
+
+        companion object {
+            const val LIMIT: Int = 3
+
+            @JvmStatic
+            var created: Int = 0
+
+            @JvmField
+            var built: Int = 0
+        }
+    }
+
+    /** A transient var Jackson writes and reads through its accessors: its own field, so no other member escapes. */
+    class TransientBeside(val id: String = "i") {
+        @Transient
+        var note: String = ""
+
+        @JsonIgnore
+        var seen: Int = 0
+    }
+
+    class TransientVar(val id: String = "i") {
+        @Transient
+        var seen: Int = 0
+    }
+
+    class WrittenDelegated(val id: String = "i") {
+        var seen: Int by Delegates.observable(0) { _, _, _ -> }
+    }
+
+    /**
+     * A private backing member behind a computed property Wow's JSON writes and reads back: its setter may set any
+     * member of its class, and the build cannot tell which, so none of the class's own is refused.
+     */
+    class BackingProperty(val id: String = "i") {
+        private var backing: Int = 0
+
+        var seen: Int
+            get() = backing
+            set(value) {
+                backing = value
+            }
+    }
+
+    /** An any-getter's map, written as entries under their own names, which no any-setter reads back. */
+    class AnyGetterOnly(val id: String = "i") {
+        @get:JsonAnyGetter
+        var extras: Map<String, Any?> = emptyMap()
+    }
+
+    /** An any-getter and an any-setter of a private map: the entries come back, through members the build cannot tell. */
+    class AnyEntries(val id: String = "i") {
+        private var entries: MutableMap<String, Any?> = linkedMapOf()
+
+        @JsonAnyGetter
+        fun any(): Map<String, Any?> = entries
+
+        @JsonAnySetter
+        fun set(key: String, value: Any?) {
+            entries[key] = value
+        }
+    }
+
+    /** A constructor parameter behind a computed getter: no setter, so the class's ignored var is refused. */
+    class Cart(items: List<String> = emptyList()) {
+        private val lines: List<String> = items
+        val items: List<String> get() = lines
+
+        @JsonIgnore
+        var checkouts: Int = 0
+    }
+
+    /** A builder's state: the builder reads each value back, the built class's vars among them. */
+    @JsonDeserialize(builder = BuiltVar.Builder::class)
+    class BuiltVar(val id: String) {
+        var seen: Int = 0
+
+        @JsonPOJOBuilder(withPrefix = "with")
+        class Builder {
+            private var id: String = ""
+            private var seen: Int = 0
+
+            fun withId(value: String): Builder = apply { id = value }
+
+            fun withSeen(value: Int): Builder = apply { seen = value }
+
+            fun build(): BuiltVar = BuiltVar(id).also { it.seen = seen }
+        }
+    }
+
+    /** A polymorphic value whose branch holds an ignored var. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(Circle::class, name = "circle"))
+    sealed interface Figure
+
+    class Circle(val radius: Int = 1) : Figure {
+        @JsonIgnore
+        var seen: Int = 0
+    }
+
+    class HoldsFigure(val figure: Figure = Circle())
+
+    /** A value its own deserializer reads whole: not looked into, though it loses its ignored var. */
+    @JsonDeserialize(using = WholeTagReader::class)
+    class WholeTag(val label: String = "t") {
+        @JsonIgnore
+        var seen: Int = 0
+    }
+
+    class WholeTagReader : ValueDeserializer<WholeTag>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): WholeTag =
+            WholeTag(p.readValueAsTree<JsonNode>().get("label").asString())
+    }
+
+    class HoldsWholeTag(val tag: WholeTag = WholeTag())
+
+    /** A val holding a mutable list Wow's JSON ignores: an evolve may fill it, and the build cannot tell. */
+    class IgnoredMutableList(val id: String = "i") {
+        @JsonIgnore
+        val seen: MutableList<Int> = mutableListOf()
+    }
+
+    private fun fragment(state: Class<*>) = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "shop",
+                aggregates = listOf(AggregateManifest("plan", state = StateManifest(schemaRef(state.name)))),
+            ),
+        ),
+    )
+
+    private fun complete(state: Class<*>, overrides: Map<String, String> = emptyMap()): Result<Manifest> = runCatching {
+        SchemaIntrospector(javaClass.classLoader, overrides, WrittenModels()).complete(fragment(state))
+    }
+
+    private fun roundTrip(value: Any): Any =
+        StateJson.mapper.readValue(StateJson.mapper.writeValueAsString(value), value.javaClass)
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("refused")
+    fun `a state member a snapshot does not hold should fail the generation`(
+        name: String,
+        state: Any,
+        valueOf: (Any) -> Any?,
+        site: String,
+    ) {
+        val refusal = complete(state.javaClass).exceptionOrNull()
+        refusal.assert().describedAs(name).isInstanceOf(IllegalStateException::class.java)
+        refusal!!.message.assert().contains(
+            "States whose classes hold a value a sourcing function can assign that Wow's JSON does not write and " +
+                "read back: shop.plan state (${state.javaClass.name}): $site",
+            "a state loaded from one holds the value such a member's class gives on construction",
+            "or make it a val, a by lazy val or a computed getter derived from the members Wow's JSON writes",
+        )
+        valueOf(roundTrip(state)).assert().describedAs("$name: its snapshot does not hold the value")
+            .isNotEqualTo(valueOf(state))
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("accepted")
+    fun `a state whose assigned members its snapshot holds should build`(
+        name: String,
+        state: Any,
+        valueOf: (Any) -> Any?,
+    ) {
+        complete(state.javaClass).exceptionOrNull().assert().describedAs(name).isNull()
+        valueOf(roundTrip(state)).assert().describedAs("$name: its snapshot reads back").isEqualTo(valueOf(state))
+    }
+
+    @Test
+    fun `a val holding a mutable list Wow's JSON ignores should build, though its snapshot loses what an evolve adds`() {
+        complete(IgnoredMutableList::class.java).exceptionOrNull().assert().isNull()
+        val state = IgnoredMutableList().also { it.seen += 1 }
+        (roundTrip(state) as IgnoredMutableList).seen.assert().isEmpty()
+    }
+
+    /** A back reference, which its reader sets from its holder: a forward one, a managed reference, is written and read. */
+    class Child(val name: String = "c") {
+        @JsonBackReference
+        var parent: Parent? = null
+    }
+
+    class Parent(val note: String = "n") {
+        @JsonManagedReference
+        var child: Child? = null
+    }
+
+    @Test
+    fun `a back reference its reader sets from its holder should build, its snapshot giving the holder back`() {
+        // A managed reference builds only under a declared schema; the back reference is still walked.
+        complete(Parent::class.java, mapOf(Parent::class.java.name to """{"type":"object"}"""))
+            .exceptionOrNull().assert().isNull()
+        val parent = Parent().also { parent -> parent.child = Child().also { it.parent = parent } }
+        val back = roundTrip(parent) as Parent
+        (back.child?.parent === back).assert().isTrue()
+    }
+
+    @Test
+    fun `a state whose class the run does not hold should be passed over`() {
+        val fragment = fragment(Vault::class.java)
+        UnheldStateMembers.problems(fragment, emptyMap(), WrittenModels()).assert().isEmpty()
+        val key = Manifest.schemaKey(fragment.contexts.single().aggregates.single().state.schema)
+        UnheldStateMembers.problems(fragment, mapOf(key to Vault::class.java), WrittenModels()).map { it.name }
+            .assert().containsExactly("attempts")
+    }
+
+    @Test
+    fun `a value its own deserializer reads whole should not be looked into, though it loses its ignored var`() {
+        complete(HoldsWholeTag::class.java).exceptionOrNull().assert().isNull()
+        val state = HoldsWholeTag().also { it.tag.seen = 3 }
+        (roundTrip(state) as HoldsWholeTag).tag.seen.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `every member of a state a snapshot does not hold should be named in one message`() {
+        val refusal = complete(TwoUnheld::class.java).exceptionOrNull()
+        refusal?.message.assert().contains(
+            "${TwoUnheld::class.java.name}#first (${Why.IGNORED.text}), " +
+                "${TwoUnheld::class.java.name}#second (${Why.UNSEEN.text})",
+        )
+    }
+
+    class TwoUnheld(val id: String = "i") {
+        @JsonIgnore
+        var first: Int = 0
+        private var second: Int = 0
+
+        fun secondOf(): Int = second
+    }
+
+    companion object {
+        private fun row(
+            state: Any,
+            member: String,
+            why: Why,
+            owner: Class<*> = state.javaClass,
+            valueOf: (Any) -> Any?,
+        ) = Arguments.of(state.javaClass.simpleName, state, valueOf, "${owner.name}#$member (${why.text})")
+
+        @JvmStatic
+        fun refused(): List<Arguments> = ignored() + unseenOrUnread() + held()
+
+        /** Members Jackson ignores, by each mark. */
+        private fun ignored(): List<Arguments> = listOf(
+            row(Vault().also { it.attempts = 3 }, "attempts", Why.IGNORED) { (it as Vault).attempts },
+            row(GetterIgnored().also { it.seen = 3 }, "seen", Why.IGNORED) { (it as GetterIgnored).seen },
+            row(SetterIgnored().also { it.seen = 3 }, "seen", Why.IGNORED) { (it as SetterIgnored).seen },
+            row(FieldIgnored().also { it.seen = 3 }, "seen", Why.IGNORED) { (it as FieldIgnored).seen },
+            row(ClassIgnored().also { it.seen = 3 }, "seen", Why.IGNORED) { (it as ClassIgnored).seen },
+            row(SupertypeIgnored().also { it.seen = 3 }, "seen", Why.IGNORED) { (it as SupertypeIgnored).seen },
+            row(IgnoredTypeVar().also { it.hidden = Hidden("set") }, "hidden", Why.IGNORED) {
+                (it as IgnoredTypeVar).hidden.value
+            },
+            row(IgnoredLateinit().also { it.seen = "set" }, "seen", Why.IGNORED) {
+                (it as IgnoredLateinit).seenOrNull()
+            },
+            row(IgnoredDelegated().also { it.seen = 3 }, "seen", Why.IGNORED) { (it as IgnoredDelegated).seen },
+        )
+
+        /** Members Jackson does not see, and members it writes and does not read back. */
+        private fun unseenOrUnread(): List<Arguments> = listOf(
+            row(JvmFieldTransient().also { it.seen = 3 }, "seen", Why.UNSEEN) { (it as JvmFieldTransient).seen },
+            row(PrivateVar().also { it.bump(3) }, "seen", Why.UNSEEN) { (it as PrivateVar).seenOf() },
+            row(ReadOnlyVar().also { it.seen = 3 }, "seen", Why.UNREAD) { (it as ReadOnlyVar).seen },
+            row(GettersAllowed().also { it.seen = 3 }, "seen", Why.UNREAD) { (it as GettersAllowed).seen },
+            row(JavaUnheldState().also { it.bump(3) }, "count", Why.UNSEEN) { (it as JavaUnheldState).countOf() },
+            row(JavaUnreadState().also { it.note("set") }, "note", Why.UNREAD) { (it as JavaUnreadState).note },
+        )
+
+        /**
+         * Members of the objects a state holds: a value, an unwrapped member's class, a list's element, a polymorphic
+         * value's branch; an any-getter's map; a class a constructor parameter reads into a computed getter.
+         */
+        private fun held(): List<Arguments> = listOf(
+            row(HoldsFigure().also { (it.figure as Circle).seen = 3 }, "seen", Why.IGNORED, Circle::class.java) {
+                ((it as HoldsFigure).figure as Circle).seen
+            },
+            row(AnyGetterOnly().also { it.extras = mapOf("a" to 1) }, "extras", Why.UNREAD) {
+                (it as AnyGetterOnly).extras
+            },
+            row(JavaAnyGetterOnly().also { it.put("a", 1) }, "extras", Why.UNREAD) { (it as JavaAnyGetterOnly).extras },
+            row(Cart(listOf("x")).also { it.checkouts = 3 }, "checkouts", Why.IGNORED) { (it as Cart).checkouts },
+            row(TransientBeside().also { it.seen = 3 }, "seen", Why.IGNORED) { (it as TransientBeside).seen },
+            row(HoldsBox().also { it.box.seen = 3 }, "seen", Why.IGNORED, Box::class.java) {
+                (it as HoldsBox).box.seen
+            },
+            row(UnwrapsInner().also { it.inner.seen = 3 }, "seen", Why.IGNORED, Inner::class.java) {
+                (it as UnwrapsInner).inner.seen
+            },
+            row(ListsItems().also { it.items.single().seen = 3 }, "seen", Why.IGNORED, Item::class.java) {
+                (it as ListsItems).items.single().seen
+            },
+        )
+
+        private fun accepted(state: Any, valueOf: (Any) -> Any?): Arguments =
+            Arguments.of(state.javaClass.simpleName, state, valueOf)
+
+        @JvmStatic
+        fun accepted(): List<Arguments> = listOf(
+            accepted(PrivateSet().also { it.bump(3) }) { (it as PrivateSet).seen },
+            accepted(InternalSet().also { it.seen = 3 }) { (it as InternalSet).seen },
+            accepted(CreatorVar().also { it.seen = 3 }) { (it as CreatorVar).seen },
+            accepted(UnwrappedVar().also { it.plain = Plain(3) }) { (it as UnwrappedVar).plain.seen },
+            accepted(WrittenLateinit().also { it.seen = "set" }) { (it as WrittenLateinit).seen },
+            accepted(Derived(3)) { listOf((it as Derived).initialized, it.doubled, it.shout) },
+            accepted(TransientVar().also { it.seen = 3 }) { (it as TransientVar).seen },
+            accepted(WrittenDelegated().also { it.seen = 3 }) { (it as WrittenDelegated).seen },
+            accepted(
+                JavaHeldState().apply {
+                    rename("set")
+                    label = "set"
+                },
+            ) {
+                (it as JavaHeldState).let { held -> held.owner to held.label }
+            },
+            accepted(BackingProperty().also { it.seen = 3 }) { (it as BackingProperty).seen },
+            accepted(AnyEntries().also { it.set("a", 1) }) { (it as AnyEntries).any() },
+            accepted(BuiltVar("i").also { it.seen = 3 }) { (it as BuiltVar).seen },
+        )
+    }
+}

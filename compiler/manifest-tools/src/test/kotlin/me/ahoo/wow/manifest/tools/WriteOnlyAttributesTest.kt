@@ -103,6 +103,13 @@ class ExcludedRegion {
     var shelf: Int = 0
 }
 
+/** As [ExcludedRegion], a val: a var Wow's JSON neither reads nor writes is in no snapshot, refused (#9181). */
+@JsonIncludeProperties("shelf")
+class ExcludedValRegion {
+    @Access val region: String = ""
+    var shelf: Int = 0
+}
+
 /** Left out by the inclusions, though its own accessors would be read and not written: Wow's JSON does neither. */
 @JsonIncludeProperties("shelf")
 class ExcludedHiddenRegion {
@@ -206,6 +213,9 @@ class WriteOnlyAttributesTest {
         when {
             row.unwritten -> refusal.assert().describedAs(row.state.simpleName)
                 .contains(AccessFragments.unwritten(row.state.name, row.property))
+            row.unheld -> refusal.assert().describedAs(row.state.simpleName)
+                .contains("States whose classes hold a value a sourcing function can assign")
+                .contains("${row.state.name}#${row.property}")
             row.untakenMark -> refusal.assert().describedAs(row.state.simpleName)
                 .contains("Write-only marks Wow's JSON does not take:")
                 .doesNotContain(REFUSED)
@@ -216,7 +226,8 @@ class WriteOnlyAttributesTest {
     /**
      * A row: the [state] holding the [attribute], whether Wow's JSON reads its [value] from a body and writes the value
      * back under any name, and under another name than the [property] it reads it as ([renamed]); the generation
-     * refuses the state when it reads and does not write under that name (#9143).
+     * refuses the state when it reads and does not write under that name (#9143), and when the attribute is a var
+     * Wow's JSON neither reads nor writes, which no snapshot holds ([unheld], #9181).
      */
     data class Row(
         val state: Class<*>,
@@ -227,6 +238,7 @@ class WriteOnlyAttributesTest {
         val untakenMark: Boolean = false,
         val renamed: Boolean = false,
         val property: String = attribute,
+        val unheld: Boolean = false,
     ) {
         val unwritten: Boolean get() = read && (!written || renamed)
 
@@ -283,8 +295,10 @@ class WriteOnlyAttributesTest {
             Row(SettersAllowedCreatorRegion::class.java, read = true, written = false),
             Row(SettersAllowedBySuperclassRegion::class.java, read = true, written = false),
             Row(IgnoredCreatorRegion::class.java, read = false, written = false),
-            Row(ExcludedRegion::class.java, read = false, written = false),
-            Row(ExcludedHiddenRegion::class.java, read = false, written = false),
+            Row(ExcludedValRegion::class.java, read = false, written = false),
+            // A var Wow's JSON neither reads nor writes: in no snapshot, refused before its attribute (#9181).
+            Row(ExcludedRegion::class.java, read = false, written = false, unheld = true),
+            Row(ExcludedHiddenRegion::class.java, read = false, written = false, unheld = true),
             Row(GetterRenamedPin::class.java, read = true, written = true, "pin", renamed = true),
             Row(GetterUnnamedPin::class.java, read = true, written = false, "pin"),
         )

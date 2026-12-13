@@ -98,6 +98,7 @@ object ShapePhrases {
     const val BELOW_UNION = "below-union"
     const val ANY_GETTER_VALUES = "any-getter-values"
     const val SCHEMA_PARITY = "schema-parity"
+    const val UNHELD_MEMBER = "unheld-member"
 
     /** Any refusal: what a row expects of a column where the rule refuses and names no wording yet. */
     const val ANY = "any"
@@ -114,6 +115,7 @@ object ShapePhrases {
         BELOW_UNION to listOf("below a union of alternatives"),
         ANY_GETTER_VALUES to listOf("Sensitive values among the entries of an any-getter"),
         SCHEMA_PARITY to listOf("Generated schemas disagree with what Wow's JSON writes"),
+        UNHELD_MEMBER to listOf("that Wow's JSON does not write and read back"),
     )
 
     /** The slug of the phrase [message] holds, else the whole message. */

@@ -60,9 +60,10 @@ interface JacksonCoded {
 
 open class JacksonNoted(@JsonIgnore open val note: String)
 
+// The members Wow's JSON leaves out are vals: a var it leaves out is in no snapshot, which the build refuses (#9181).
 @JsonIgnoreProperties("draft")
 open class JacksonDrafted {
-    var draft: String = "d"
+    val draft: String = "d"
 }
 
 class JacksonSetterState(val id: String) {
@@ -73,7 +74,7 @@ class JacksonSetterState(val id: String) {
 
 class JacksonBundleState(val id: String) {
     @get:JacksonHidden
-    var code: String = "c"
+    val code: String = "c"
     var seen: Int = 0
 }
 
@@ -99,7 +100,7 @@ class JacksonDraftedState(val id: String) : JacksonDrafted() {
 
 class JacksonNestedState(val id: String) {
     @get:JacksonConcealed
-    var code: String = "c"
+    val code: String = "c"
     var seen: Int = 0
 }
 
@@ -137,7 +138,7 @@ class JacksonDisabledAnyState(val id: String) {
 }
 
 class JacksonNamedAnyState(val id: String) {
-    var seen: Int = 0
+    val seen: Int = 0
 
     @JsonAnyGetter
     fun seen(): Map<String, Any?> = mapOf("count" to 1)
@@ -147,10 +148,10 @@ class JacksonNamedAnyState(val id: String) {
     fun put(key: String, value: Any?) = Unit
 }
 
-// A state and the constants the compiler would have generated for it by a reading that lets an ignored setter through.
+// A state and the constants the compiler would have generated for it by a reading that lets a field's mark through.
 class LeakyState(val id: String) {
-    @set:JsonIgnore
-    var secret: String = "s"
+    @field:JsonIgnore
+    val secret: String = "s"
     var seen: Int = 0
 }
 
@@ -186,20 +187,18 @@ object StateQueryFieldsTestNestedStateProperties : SnapshotProperties() {
 class StateQueryFieldsTest {
     /** A nested state: its constants are `StateQueryFieldsTestNestedStateProperties`, its simple names joined. */
     class NestedState(val id: String) {
-        @set:JsonIgnore
-        var secret: String = "s"
+        @field:JsonIgnore
+        val secret: String = "s"
     }
 
     @Test
     fun `the state schema of each shape the compiler reads as Jackson does holds the paths of its constants`() {
         mapOf(
-            JacksonSetterState::class.java to listOf("state.id", "state.seen"),
             JacksonBundleState::class.java to listOf("state.id", "state.seen"),
             JacksonInheritedState::class.java to listOf("state.id", "state.seen"),
             JacksonSetBackState::class.java to listOf("state.id", "state.code", "state.seen"),
             JacksonAnewState::class.java to listOf("state.id", "state.note", "state.seen"),
             JacksonDraftedState::class.java to listOf("state.id", "state.seen"),
-            JacksonShownState::class.java to listOf("state.id", "state.shown"),
             JacksonNestedState::class.java to listOf("state.id", "state.seen"),
             JacksonLenientState::class.java to listOf("state.id", "state.maybe"),
             JacksonAnyGetterState::class.java to listOf("state.id", "state.seen"),
@@ -221,6 +220,21 @@ class StateQueryFieldsTest {
             StateFields.of(completed.contexts.single().aggregates.single().state.schema, completed.defs).map { it.path }
                 .assert().describedAs(state.name).containsExactlyInAnyOrderElementsOf(paths)
         }
+    }
+
+    @Test
+    fun `a shape whose setter Jackson ignores leaves a var no snapshot holds, and the state is refused`() {
+        // A setter's mark needs a var; its constants are :compiler's QueryPropertiesJacksonTest's (#9181).
+        listOf(JacksonSetterState::class.java to "secret", JacksonShownState::class.java to "hidden")
+            .forEach { (state, member) ->
+                assertThrows<IllegalStateException> {
+                    SchemaIntrospector(javaClass.classLoader).complete(SchemaIntrospectorFixtures.stateFragment(state))
+                }.message.assert().describedAs(state.name)
+                    .contains(
+                        "States whose classes hold a value a sourcing function can assign",
+                        "${state.name}#$member",
+                    )
+            }
     }
 
     @Test

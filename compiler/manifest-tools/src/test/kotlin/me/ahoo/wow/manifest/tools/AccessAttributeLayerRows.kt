@@ -475,14 +475,15 @@ private fun ignorals() = listOf(
         "Q2q",
         BUILDS,
         "region",
-        members = "@Access var region: String = \"REG\"",
+        // A val: a var Wow's JSON neither reads nor writes is in no snapshot, which the build refuses (#9181).
+        members = "@Access val region: String = \"REG\"",
         annotations = "@J.JsonIncludeProperties(value = [\"department\"])",
     ),
     Row(
         "D01",
         BUILDS,
         "region",
-        members = "@Access @get:J.JsonIgnore var region: String = \"REG\"",
+        members = "@Access @get:J.JsonIgnore val region: String = \"REG\"",
         annotations = "@J.JsonIgnoreProperties(value = [\"region\"], allowSetters = true)",
     ),
 )

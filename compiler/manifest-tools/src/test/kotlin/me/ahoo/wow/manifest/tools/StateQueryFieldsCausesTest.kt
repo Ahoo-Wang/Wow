@@ -64,7 +64,7 @@ class CausesList(private val raw: List<String>) {
 // A property Jackson writes through its getter while @JsonIgnoreProperties drops it from the schema.
 @JsonIgnoreProperties(value = ["memo"], allowGetters = true)
 class CausesLine(val code: String) {
-    var memo: String = "m"
+    val memo: String = "m"
 }
 
 // A nested class, whose binary name holds a `$`, written as a string.
@@ -91,7 +91,7 @@ class CausesPlace(val city: String)
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
 open class CausesParent {
     var fullName: String = "f"
-    var gone: String = "g"
+    val gone: String = "g"
 }
 
 @JsonIgnoreProperties("gone")
@@ -112,7 +112,7 @@ class CausesState(val id: String) {
     var title: String = "t"
 
     @JsonIgnore
-    var hidden: String = "h"
+    val hidden: String = "h"
 
     var code: CausesOuter.Code = CausesOuter.Code("c")
 

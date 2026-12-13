@@ -15,8 +15,9 @@ package me.ahoo.wow.manifest.tools;
 
 public class JavaTransientSchemaState {
     public String id = "i";
-    public transient String cache = "c";
-    private transient String note = "n";
+    // Final: a field a sourcing function sets that Wow's JSON does not read back is in no snapshot (#9181).
+    public final transient String cache = "c";
+    private final transient String note = "n";
 
     public String getNote() {
         return note;

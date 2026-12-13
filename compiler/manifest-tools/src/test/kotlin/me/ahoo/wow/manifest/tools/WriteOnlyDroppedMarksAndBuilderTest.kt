@@ -258,8 +258,9 @@ class WriteOnlyDroppedMarksAndBuilderTest {
     fun `JsonIncludeProperties excludes unmarked and WRITE_ONLY properties from both schema and CommandBodyJson`() {
         val instance = IncludedOnlyWriteOnlyGetter("s").apply { pin = "secret" }
         CommandBodyJson.tree(instance).has("pin").assert().isFalse()
+        // A command: a state's var Wow's JSON leaves out would be in no snapshot, which the build refuses (#9181).
         val completed = SchemaIntrospector(javaClass.classLoader)
-            .complete(stateFragment(IncludedOnlyWriteOnlyGetter::class.java))
+            .complete(SchemaIntrospectorFixtures.commandFragment(IncludedOnlyWriteOnlyGetter::class.java))
         val props = defOf(completed, IncludedOnlyWriteOnlyGetter::class.java)["properties"] as Map<*, *>
         props.keys.assert().containsExactly("sku")
     }

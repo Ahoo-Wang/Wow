@@ -79,6 +79,10 @@ class WriteOnlySitesTest {
             Payload.COMMAND -> site.read && !site.carried
         }
         when {
+            payload == Payload.STATE && site.unheld -> assertThrownBy<IllegalStateException> {
+                writeOnly(site.type, payload)
+            }.hasMessageContaining("States whose classes hold a value a sourcing function can assign")
+                .hasMessageContaining("${site.type.name}#pin")
             unwritten -> assertThrownBy<IllegalStateException> { writeOnly(site.type, payload) }
                 .hasMessageContaining("${payload.label} whose classes read a value")
                 .hasMessageContaining("(${site.type.name}): pin")
@@ -94,7 +98,9 @@ class WriteOnlySitesTest {
     /**
      * A class whose PIN's mark stands at a site: whether Wow's JSON reads it and writes it, whether the body a node
      * writes of a command carries it, whether an event or a state of the class is refused for reading what
-     * Wow's JSON does not write ([UnwrittenReads]), and whether a write-only mark Wow's JSON does not take refuses it ([WriteOnlyMarks]).
+     * Wow's JSON does not write ([UnwrittenReads]), whether a write-only mark Wow's JSON does not take refuses it
+     * ([WriteOnlyMarks]), and whether a state of the class is refused for a `var` Wow's JSON does not read back, which
+     * no snapshot holds ([UnheldStateMembers], #9181).
      */
     class Site(
         private val name: String,
@@ -104,6 +110,7 @@ class WriteOnlySitesTest {
         val lostByWowJson: Boolean = json == READS,
         val untaken: Boolean = false,
         val markedOn: String = "",
+        val unheld: Boolean = false,
     ) {
         val read: Boolean = json.read
         val written: Boolean = json.written
@@ -233,12 +240,13 @@ class WriteOnlySitesTest {
             untaken("$KOTLIN field READ_WRITE, parameter WRITE_ONLY", ReadWriteFieldPin::class.java, parameter(1)),
             untaken("$KOTLIN getter READ_ONLY, field WRITE_ONLY", ReadOnlyGetterPin::class.java, ::field, false),
             Site("$KOTLIN getter AUTO, field WRITE_ONLY", AutoGetterPin::class.java, READS),
-            Site("$KOTLIN getter WRITE_ONLY, field READ_ONLY", ReadOnlyFieldPin::class.java, NEITHER),
-            Site("$KOTLIN field READ_ONLY", ReadOnlyPin::class.java, WRITES),
+            Site("$KOTLIN getter WRITE_ONLY, field READ_ONLY", ReadOnlyFieldPin::class.java, NEITHER, unheld = true),
+            Site("$KOTLIN field READ_ONLY", ReadOnlyPin::class.java, WRITES, unheld = true),
             Site(
                 "$KOTLIN field WRITE_ONLY, setter READ_ONLY",
                 WriteOnlyFieldReadOnlySetterPin::class.java,
                 NEITHER,
+                unheld = true,
             ),
             Site("$KOTLIN an ignored getter, a named setter", SplitIgnoredPin::class.java, READS, carried = false),
             Site("$KOTLIN a private constructor property", PrivatePin::class.java, READS, carried = false),
