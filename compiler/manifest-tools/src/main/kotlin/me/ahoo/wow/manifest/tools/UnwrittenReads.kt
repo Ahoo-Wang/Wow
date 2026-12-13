@@ -19,6 +19,7 @@ import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.json.JsonMapper
+import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
 import me.ahoo.wow.manifest.tools.WrittenNode as Node
@@ -74,7 +75,7 @@ internal object UnwrittenReads {
             "The log holds what Wow's JSON writes of an event, and a write-only value is in none of it, so such a " +
                 "value is lost at the append: one that may be null reads back as null, and a required one stops the " +
                 "aggregate from loading and its consumers from reading the event. Keep the value in a property Wow's " +
-                "JSON writes (a val, not write-only), or @JsonIgnore it with a default its class gives",
+                "JSON writes (a val, not write-only), or derive it as a computed getter",
         ) {
             override fun written(owner: Node.Object): Set<String>? {
                 if (owner.open?.anyGetter != null) return null
@@ -170,6 +171,8 @@ internal object UnwrittenReads {
 
         private val walked = HashSet<Pair<WrittenModel, Int>>()
         private val checked = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+        private val unwrappedWalked = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+        private val checkedHiddenIds = IdentityHashMap<Node.Object, MutableSet<String>>()
 
         fun walk(model: WrittenModel, path: String) = walk(model, model.root, path)
 
@@ -190,11 +193,70 @@ internal object UnwrittenReads {
 
         private fun unionAt(model: WrittenModel, union: Node.Union, path: String) {
             val readAs = union.readAs
+            val hiddenId = hiddenTypeId(union.typeId)
             union.branches.forEach { branch ->
                 val leaf = branch.node.type.rawClass
                 val unnamed = leaf == union.type.rawClass || readAs
-                walk(model, branch.node, if (unnamed) path else "$path<${leaf.simpleName}>")
+                val branchPath = if (unnamed) path else "$path<${leaf.simpleName}>"
+                if (hiddenId != null) {
+                    model.objectOf(branch.node)?.let { owner ->
+                        if (checkedHiddenIds.getOrPut(owner) { HashSet() }.add(hiddenId)) {
+                            found += hiddenTypeIdReads(model, owner, hiddenId, branchPath)
+                        }
+                    }
+                }
+                walk(model, branch.node, branchPath)
             }
+        }
+
+        private fun hiddenTypeId(typeId: Node.TypeId?): String? {
+            if (typeId == null || typeId.visible) return null
+            if (typeId.inclusion != Node.TypeIdInclusion.EXISTING_PROPERTY &&
+                typeId.inclusion != Node.TypeIdInclusion.PROPERTY
+            ) {
+                return null
+            }
+            return typeId.property
+        }
+
+        /**
+         * A property a polymorphic branch reads under the type id's name when `@JsonTypeInfo` does not pass it through
+         * (`visible = false`, #9193): Jackson's type deserializer consumes the property before the branch's reader
+         * runs, so the class never receives what was written.
+         */
+        private fun hiddenTypeIdReads(
+            model: WrittenModel,
+            owner: Node.Object,
+            typeIdName: String,
+            path: String,
+        ): List<String> {
+            if (!owner.readsProperties || isPlatform(owner.type.rawClass)) return emptyList()
+            val note = "(consumed by @JsonTypeInfo as its type id; set visible = true on @JsonTypeInfo)"
+            val direct = owner.properties
+                .filter {
+                    it.written && it.read != null && it.name == typeIdName &&
+                        !isFinalField(owner.type.rawClass, it) && writer.loses(it)
+                }
+                .map { "${at(path, it.name)}, ${siteOf(owner, it)} $note" }
+            val unwrapped = model.writtenOf(owner)
+                .filter { it.kind == Node.Placed.Kind.PROPERTY && it.owner !== owner && it.name == typeIdName }
+                .mapNotNull { placed ->
+                    val inner = placed.owner
+                    val property = checkNotNull(placed.property)
+                    if (!inner.readsProperties || isPlatform(inner.type.rawClass)) return@mapNotNull null
+                    if (property.read == null || isFinalField(inner.type.rawClass, property) || !writer.loses(property)) {
+                        return@mapNotNull null
+                    }
+                    "${at(path, placed.name)}, ${siteOf(inner, property)} $note"
+                }
+            return (direct + unwrapped).distinct()
+        }
+
+        private fun isFinalField(owner: Class<*>, property: Node.Property): Boolean {
+            if (property.read != Node.Read.FIELD) return false
+            val declaring = property.reading ?: property.declaring ?: owner
+            val field = attempt { declaring.getDeclaredField(property.internalName) } ?: return false
+            return Modifier.isFinal(field.modifiers)
         }
 
         private fun objectAt(model: WrittenModel, owner: Node.Object, path: String) {
@@ -217,12 +279,19 @@ internal object UnwrittenReads {
                 }
                 walk(model, property.node, if (platform) path else at(path, placed.name))
             }
-            // A member written in its owner's place whose class writes nothing is placed nowhere: what it reads is lost.
+            // A member written in its owner's place whose class writes nothing is placed nowhere: what it reads is lost
+            // at any unwrapping depth (#9192).
+            unwrappedAt(model, owner, path)
+        }
+
+        private fun unwrappedAt(model: WrittenModel, owner: Node.Object, path: String) {
+            if (!unwrappedWalked.add(owner)) return
             owner.properties.filter { it.unwrapped != null && it.written }.forEach { property ->
-                val inner = (property.node as? Node.Bean)?.let(model::objectOf) ?: return@forEach
+                val inner = model.objectOf(property.node) ?: return@forEach
                 if (!isPlatform(inner.type.rawClass) && checked.add(inner)) {
                     found += unwrittenInPlace(inner, path)
                 }
+                unwrappedAt(model, inner, path)
             }
         }
 

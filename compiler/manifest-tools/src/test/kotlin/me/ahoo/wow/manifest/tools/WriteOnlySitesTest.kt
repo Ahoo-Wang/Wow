@@ -83,6 +83,12 @@ class WriteOnlySitesTest {
                 writeOnly(site.type, payload)
             }.hasMessageContaining("States whose classes hold a value a sourcing function can assign")
                 .hasMessageContaining("${site.type.name}#pin")
+            payload == Payload.EVENT && site.unheldEvent -> assertThrownBy<IllegalStateException> {
+                writeOnly(site.type, payload)
+            }.hasMessageContaining(
+                "Events whose classes hold a value given at construction or assigned after it that Wow's JSON " +
+                    "neither writes nor reads"
+            ).hasMessageContaining("${site.type.name}#pin")
             unwritten -> assertThrownBy<IllegalStateException> { writeOnly(site.type, payload) }
                 .hasMessageContaining("${payload.label} whose classes read a value")
                 .hasMessageContaining("(${site.type.name}): pin")
@@ -114,6 +120,7 @@ class WriteOnlySitesTest {
     ) {
         val read: Boolean = json.read
         val written: Boolean = json.written
+        val unheldEvent: Boolean = unheld && !written && !read
 
         override fun toString(): String = name
     }

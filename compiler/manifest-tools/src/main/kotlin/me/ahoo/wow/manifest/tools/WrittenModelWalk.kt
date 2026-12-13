@@ -23,6 +23,7 @@ import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.deser.AbstractDeserializer
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer
@@ -332,14 +333,14 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         val own = serializer?.takeUnless { !static && isPlain(it, type) }
         val member = owner?.member
         val resolver = typed.typeIdResolver
-        // An existing property's serializer names none: the property is the one `@JsonTypeInfo` names.
-        val property = typed.propertyName ?: attempt {
+        val typeInfo = attempt {
             val annotated = config.classIntrospectorInstance().introspectClassAnnotations(type)
-            (
-                member?.let { introspector.findPolymorphicTypeInfo(config, it) }
-                    ?: introspector.findPolymorphicTypeInfo(config, annotated)
-                )?.propertyName
+            member?.let { introspector.findPolymorphicTypeInfo(config, it) }
+                ?: introspector.findPolymorphicTypeInfo(config, annotated)
         }
+        // An existing property's serializer names none: the property is the one `@JsonTypeInfo` names.
+        val property = typed.propertyName ?: typeInfo?.propertyName
+        val visible = typeInfo?.idVisible == true
         val kind = resolver?.mechanism ?: JsonTypeInfo.Id.DEDUCTION
         val branchSerializer = own ?: if (static) lookups.found(type, owner, content = true) else null
         val branches = branchesOf(type, hierarchies.leavesOf(type.rawClass, owner), typed, owner, branchSerializer)
@@ -348,8 +349,12 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             (it == JsonTypeInfo.As.PROPERTY || it == JsonTypeInfo.As.EXISTING_PROPERTY) &&
                 own != null && branches.all { branch -> branch.node is Node.Scalar }
         } ?: JsonTypeInfo.As.WRAPPER_ARRAY
-        val typeId =
-            Node.TypeId(Node.TypeIdInclusion.valueOf(inclusion.name), property, Node.TypeIdKind.valueOf(kind.name))
+        val typeId = Node.TypeId(
+            Node.TypeIdInclusion.valueOf(inclusion.name),
+            property,
+            Node.TypeIdKind.valueOf(kind.name),
+            visible,
+        )
         return Node.Union(type, typeId, branches, hierarchies.listedOf(type.rawClass, owner))
     }
 
@@ -441,11 +446,15 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     }
 
     private fun readerKindOf(raw: ValueDeserializer<*>?, bean: BeanDeserializerBase?): Node.ReaderKind = when {
-        raw == null -> Node.ReaderKind.UNREADABLE
+        raw == null || raw is AbstractDeserializer -> Node.ReaderKind.UNREADABLE
         bean == null -> Node.ReaderKind.CUSTOM
         readsProperties(bean) -> Node.ReaderKind.PROPERTIES
         else -> Node.ReaderKind.DELEGATING
     }
+
+    /** Whether [settable] reads its value through Jackson's placeholder [AbstractDeserializer] with no type id. */
+    private fun hasAbstractDeserializer(settable: SettableBeanProperty?): Boolean =
+        settable != null && !settable.hasValueTypeDeserializer() && settable.valueDeserializer is AbstractDeserializer
 
     /**
      * Whether [deserializer] reads an object property by property, as Jackson does with no delegating creator and a
@@ -519,6 +528,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             sensitive = isSensitive(member, written.type),
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),
             shapes = writtenShapesOf(written, definition, internalName, suppressed, read),
+            unreadableValue = hasAbstractDeserializer(settable),
         )
     }
 
@@ -648,6 +658,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),
             shapes = shapes,
             setAgain = setAgain,
+            unreadableValue = hasAbstractDeserializer(settable),
         )
     }
 

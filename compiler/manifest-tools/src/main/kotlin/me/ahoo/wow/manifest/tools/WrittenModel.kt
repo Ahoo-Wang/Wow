@@ -138,7 +138,7 @@ internal sealed interface WrittenNode {
     /**
      * How the reader reads a bean written as an [Object]: property by property ([PROPERTIES]), via a delegating or
      * scalar-only creator ([DELEGATING]), via a custom deserializer or converter ([CUSTOM]), or not at all because
-     * Jackson refuses to build a deserializer for it ([UNREADABLE]).
+     * Jackson refuses to build a deserializer for it or returns its placeholder `AbstractDeserializer` ([UNREADABLE]).
      */
     enum class ReaderKind { PROPERTIES, DELEGATING, CUSTOM, UNREADABLE }
 
@@ -176,6 +176,7 @@ internal sealed interface WrittenNode {
         val writeOnlyMark: Boolean,
         val shapes: Set<Shape>,
         val setAgain: Boolean = false,
+        val unreadableValue: Boolean = false,
     ) {
         /** Whether the reader reads it and the writer writes none of it. */
         val writeOnly: Boolean get() = read != null && !written
@@ -263,8 +264,16 @@ internal sealed interface WrittenNode {
         val readType: Class<*>? = null,
     ) : WrittenNode
 
-    /** How a union writes its type id: where ([inclusion]), under which [property], and of which kind ([id]). */
-    data class TypeId(val inclusion: TypeIdInclusion, val property: String?, val id: TypeIdKind)
+    /**
+     * How a union writes its type id: where ([inclusion]), under which [property], of which kind ([id]), and whether
+     * Jackson's type deserializer leaves the id property visible to the branch's reader ([visible]).
+     */
+    data class TypeId(
+        val inclusion: TypeIdInclusion,
+        val property: String?,
+        val id: TypeIdKind,
+        val visible: Boolean = false,
+    )
 
     /** Where a type id is written, as `@JsonTypeInfo`'s `include` names the places. */
     enum class TypeIdInclusion { PROPERTY, WRAPPER_OBJECT, WRAPPER_ARRAY, EXTERNAL_PROPERTY, EXISTING_PROPERTY }

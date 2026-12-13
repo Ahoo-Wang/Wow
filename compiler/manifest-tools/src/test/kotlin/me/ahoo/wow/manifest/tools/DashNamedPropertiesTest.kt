@@ -34,6 +34,15 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import tools.jackson.core.JsonGenerator
+import tools.jackson.core.JsonParser
+import tools.jackson.core.JsonToken
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonSerialize
 
 /**
  * A Kotlin property named with a dash (#9077): jackson-module-kotlin names its getter `getCard-id` by the name cut at
@@ -132,6 +141,59 @@ class DashNamedPropertiesTest {
     /** A state that holds a dash-named class: the refusal names the held class. */
     data class Holder(val id: String, val card: CtorVal)
 
+    /** Written by a serializer of its own, read by its creator (#9179). */
+    @JsonSerialize(using = OwnSerializedSerializer::class)
+    data class OwnSerialized(val `card-id`: String)
+
+    class OwnSerializedSerializer : ValueSerializer<OwnSerialized>() {
+        override fun serialize(value: OwnSerialized, generator: JsonGenerator, context: SerializationContext) {
+            generator.writeStartObject()
+            generator.writeStringProperty("card-id", value.`card-id`)
+            generator.writeEndObject()
+        }
+    }
+
+    /** Written and read by a serializer and a deserializer of its own (#9179). */
+    @JsonSerialize(using = OwnBothSerializer::class)
+    @JsonDeserialize(using = OwnBothDeserializer::class)
+    data class OwnBoth(val `card-id`: String)
+
+    class OwnBothSerializer : ValueSerializer<OwnBoth>() {
+        override fun serialize(value: OwnBoth, generator: JsonGenerator, context: SerializationContext) {
+            generator.writeStartObject()
+            generator.writeStringProperty("card-id", value.`card-id`)
+            generator.writeEndObject()
+        }
+    }
+
+    class OwnBothDeserializer : ValueDeserializer<OwnBoth>() {
+        override fun deserialize(parser: JsonParser, context: DeserializationContext): OwnBoth {
+            var card = ""
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() == JsonToken.VALUE_STRING && parser.currentName() == "card-id") {
+                    card = parser.string
+                }
+            }
+            return OwnBoth(card)
+        }
+    }
+
+    /** Written by its getters, read by a deserializer of its own: Wow's JSON still writes `card` (#9179). */
+    @JsonDeserialize(using = OwnDeserializedDeserializer::class)
+    data class OwnDeserialized(val `card-id`: String)
+
+    class OwnDeserializedDeserializer : ValueDeserializer<OwnDeserialized>() {
+        override fun deserialize(parser: JsonParser, context: DeserializationContext): OwnDeserialized {
+            var card = ""
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() == JsonToken.VALUE_STRING && parser.currentName() == "card-id") {
+                    card = parser.string
+                }
+            }
+            return OwnDeserialized(card)
+        }
+    }
+
     private fun fragment(
         state: Class<*> = Plain::class.java,
         command: Class<*>? = null,
@@ -168,7 +230,8 @@ class DashNamedPropertiesTest {
         event: Class<*>? = null,
         response: Class<*>? = null,
         request: Class<*>? = null,
-    ): Manifest = SchemaIntrospector(javaClass.classLoader, emptyMap(), WrittenModels())
+        overrides: Map<String, String> = emptyMap(),
+    ): Manifest = SchemaIntrospector(javaClass.classLoader, overrides, WrittenModels())
         .complete(fragment(state, command, event, response, request))
 
     private fun refusal(
@@ -275,6 +338,38 @@ class DashNamedPropertiesTest {
                 "card-id, a constructor parameter of ${IgnoredGetter::class.java.name}",
             )
         answer(IgnoredGetterPlain::class.java).assert().isNull()
+    }
+
+    @Test
+    fun `a class written by a serializer of its own is not refused for its dash-named property, while a deserializer alone still is`() {
+        val ownSchema =
+            """{"type":"object","properties":{"card-id":{"type":"string"}},"required":["card-id"],"additionalProperties":false}"""
+        listOf(OwnSerialized("k"), OwnBoth("k")).forEach { value ->
+            val type = value.javaClass
+            roundTrips(value, setOf("card-id")).assert().describedAs(type.simpleName).isTrue()
+            refusal(state = type).assert().describedAs("${type.simpleName} without declared schema")
+                .doesNotContain("Kotlin properties named with a dash")
+                .startsWith("Jackson does not write ${type.name} as an object")
+            complete(state = type, overrides = mapOf(type.name to ownSchema)).defs.values
+                .filterIsInstance<Map<*, *>>()
+                .any { (it["properties"] as? Map<*, *>)?.containsKey("card-id") == true }
+                .assert().describedAs("${type.simpleName} with declared schema").isTrue()
+        }
+        roundTrips(OwnDeserialized("k"), setOf("card-id")).assert().isFalse()
+        refusal(state = OwnDeserialized::class.java).assert()
+            .startsWith("Kotlin properties named with a dash")
+            .contains("${OwnDeserialized::class.java.name}#card-id (written as 'card')")
+    }
+
+    @Test
+    fun `non-Kotlin classes and classes whose serializer cannot be resolved are skipped for other checks`() {
+        DashNamedProperties.problems(listOf(JavaUnheldEvent::class.java)).assert().isEmpty()
+        assertThrows<tools.jackson.databind.DatabindException> {
+            DashNamedProperties.problems(listOf(WoConflicting::class.java))
+        }.message.assert().contains("Conflicting getter")
+        assertThrows<StackOverflowError> {
+            DashNamedProperties.problems(listOf(WmDeep::class.java))
+        }
     }
 
     @Test

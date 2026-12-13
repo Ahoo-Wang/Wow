@@ -390,6 +390,25 @@ class UnwrittenReadsModelTest {
             Row(UrPaid::class.java, WOW_JSON, emptyList(), listOf("card<UrVisa>.cvv, a constructor parameter of UrVisa")),
         ) + CORPUS_WRITERS.flatMap {
             listOf(
+                // #9193: EXISTING_PROPERTY with visible = false consumes `kind` before CsByExisting's creator runs.
+                Row(
+                    CsByExisting::class.java,
+                    it,
+                    emptyList(),
+                    listOf(
+                        "kind, a constructor parameter of CsByExisting " +
+                            "(consumed by @JsonTypeInfo as its type id; set visible = true on @JsonTypeInfo)"
+                    ),
+                ),
+                Row(
+                    CsUnion::class.java,
+                    it,
+                    emptyList(),
+                    listOf(
+                        "existing.kind, a constructor parameter of CsByExisting " +
+                            "(consumed by @JsonTypeInfo as its type id; set visible = true on @JsonTypeInfo)"
+                    ),
+                ),
                 Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
                 Row(UrHoldsValued::class.java, it, listOf("valued.knock.pin, $KNOCK"), emptyList()),
                 Row(UrHoldsConverted::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),

@@ -155,27 +155,13 @@ internal class SchemaIntrospector(
         val rewritten = NeutralSchemaKeys.rewrite(fragment, generated, ::loadOrNull)
         val normalized = rewritten.manifest
         val defs = normalized.defs
-        // A sensitive value is under names a query path can take, or every masked read of its payload would refuse it.
-        val unmaskable = UnmaskableSensitives.problems(normalized.contexts, defs)
-        check(unmaskable.isEmpty()) { UnmaskableSensitives.problem(unmaskable) }
-        // Nor below a recursive reference, which no path reaches.
-        val recursive = UnmaskableSensitives.recursions(normalized.contexts, defs)
-        check(recursive.isEmpty()) { UnmaskableSensitives.recursionProblem(recursive) }
-        // A walk follows a $ref of #/$defs/<key> alone: any other reference, wherever it sits, is refused (#7691).
-        requireFollowed(defs)
-        // A write-only property is removed by its name: where that would not be decided, refused (#7711).
-        UnmaskableSensitives.requireRemovable(normalized.contexts, defs)
-        // Nor in a shape no read masks as strings ([me.ahoo.wow.manifest.SensitiveSchemas], which the reader asks too).
-        val unmasked = UnmaskableSensitives.unmasked(normalized.contexts, defs)
-        check(unmasked.isEmpty()) { UnmaskableSensitives.unmaskedProblem(unmasked) }
-        // An alias names one field of each payload, or the reader refuses the payload's schema.
-        val aliases = QueryAliasPlaces.problems(normalized.contexts, defs)
-        check(aliases.isEmpty()) { QueryAliasPlaces.problem(aliases) }
+        verifyGeneratedDefs(normalized, defs)
         // Closed-world refusal of unclassed shapes, #7959 round-trip checks, and schema-vs-WrittenModel parity (#7812).
         WrittenModelRefusals.requireSupported(
             all = types.values + states,
             statesAndEvents = states + events,
             commands = commands,
+            responses = responses,
             declared = declaredOverrides.keys,
             models = models,
         )
@@ -194,6 +180,25 @@ internal class SchemaIntrospector(
                 )
             },
         ).copyWith(defs = (defs + queryIndexes(normalized, queryKeywords, defs)).toSortedMap())
+    }
+
+    private fun verifyGeneratedDefs(normalized: Manifest, defs: Map<String, Any?>) {
+        // A sensitive value is under names a query path can take, or every masked read of its payload would refuse it.
+        val unmaskable = UnmaskableSensitives.problems(normalized.contexts, defs)
+        check(unmaskable.isEmpty()) { UnmaskableSensitives.problem(unmaskable) }
+        // Nor below a recursive reference, which no path reaches.
+        val recursive = UnmaskableSensitives.recursions(normalized.contexts, defs)
+        check(recursive.isEmpty()) { UnmaskableSensitives.recursionProblem(recursive) }
+        // A walk follows a $ref of #/$defs/<key> alone: any other reference, wherever it sits, is refused (#7691).
+        requireFollowed(defs)
+        // A write-only property is removed by its name: where that would not be decided, refused (#7711).
+        UnmaskableSensitives.requireRemovable(normalized.contexts, defs)
+        // Nor in a shape no read masks as strings ([me.ahoo.wow.manifest.SensitiveSchemas], which the reader asks too).
+        val unmasked = UnmaskableSensitives.unmasked(normalized.contexts, defs)
+        check(unmasked.isEmpty()) { UnmaskableSensitives.unmaskedProblem(unmasked) }
+        // An alias names one field of each payload, or the reader refuses the payload's schema.
+        val aliases = QueryAliasPlaces.problems(normalized.contexts, defs)
+        check(aliases.isEmpty()) { QueryAliasPlaces.problem(aliases) }
     }
 
     /** Neutral `$defs` key to JVM class for every state, event, command and route response in [manifest]. */
@@ -364,6 +369,9 @@ internal class SchemaIntrospector(
         // A state's member a sourcing function can assign that Wow's JSON does not write and read back (#9181).
         val unheld = UnheldStateMembers.problems(fragment, types, models)
         check(unheld.isEmpty()) { UnheldStateMembers.problem(unheld) }
+        // An event's member given at construction or assigned after it that Wow's JSON neither writes nor reads (#9188).
+        val unheldEvents = UnheldEventMembers.problems(fragment, types, models)
+        check(unheldEvents.isEmpty()) { UnheldEventMembers.problem(unheldEvents) }
         val unknowable = PolymorphicTypes.problems(all, declaredOverrides)
         check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }
         val reshaped = FormatShapes.problems(all, declaredOverrides)

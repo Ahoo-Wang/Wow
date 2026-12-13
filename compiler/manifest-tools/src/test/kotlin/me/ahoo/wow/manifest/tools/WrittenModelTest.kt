@@ -450,12 +450,12 @@ class WrittenModelTest {
             property.name to "${node.typeId} ${node.branches.map { it.name }}"
         }.assert().isEqualTo(
             mapOf(
-                "property" to "TypeId(inclusion=PROPERTY, property=kind, id=NAME) [CsByProperty]",
-                "existing" to "TypeId(inclusion=EXISTING_PROPERTY, property=kind, id=NAME) [CsByExisting]",
-                "wrapper" to "TypeId(inclusion=WRAPPER_OBJECT, property=@type, id=NAME) [CsByWrapper]",
-                "array" to "TypeId(inclusion=WRAPPER_ARRAY, property=@type, id=NAME) [CsByArray]",
-                "deduction" to "TypeId(inclusion=EXISTING_PROPERTY, property=null, id=DEDUCTION) [null]",
-                "external" to "TypeId(inclusion=EXTERNAL_PROPERTY, property=kind, id=NAME) [CsBean]",
+                "property" to "TypeId(inclusion=PROPERTY, property=kind, id=NAME, visible=false) [CsByProperty]",
+                "existing" to "TypeId(inclusion=EXISTING_PROPERTY, property=kind, id=NAME, visible=false) [CsByExisting]",
+                "wrapper" to "TypeId(inclusion=WRAPPER_OBJECT, property=@type, id=NAME, visible=false) [CsByWrapper]",
+                "array" to "TypeId(inclusion=WRAPPER_ARRAY, property=@type, id=NAME, visible=false) [CsByArray]",
+                "deduction" to "TypeId(inclusion=EXISTING_PROPERTY, property=null, id=DEDUCTION, visible=false) [null]",
+                "external" to "TypeId(inclusion=EXTERNAL_PROPERTY, property=kind, id=NAME, visible=false) [CsBean]",
             ),
         )
         val sealed = WrittenModel.of(CsSealedUnion::class.java).let { it.objectOf(it.root)!!.property("shape")!!.node }
@@ -670,6 +670,8 @@ class WrittenModelTest {
         mismatches.assert().isEmpty()
         val access: CsAccess = WowJson.mapper.readValue("""{"r":"r","w":"read"}""")
         access.w.assert().isEqualTo("read")
+        WrittenNode.TypeId(WrittenNode.TypeIdInclusion.PROPERTY, "kind", WrittenNode.TypeIdKind.NAME)
+            .visible.assert().isFalse()
     }
 
     /**

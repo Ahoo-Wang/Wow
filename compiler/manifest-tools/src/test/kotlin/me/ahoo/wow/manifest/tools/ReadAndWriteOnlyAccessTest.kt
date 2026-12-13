@@ -314,9 +314,9 @@ class ReadAndWriteOnlyAccessTest {
         tree.has("hidden").assert().isFalse()
         tree.has("internalOnly").assert().isFalse()
 
-        // Its vars Wow's JSON does not read back would be in no snapshot of a state (#9181): held on an event.
+        // Its ignored vars are refused on states (#9181) and events (#9188): held on a command.
         val completed = SchemaIntrospector(javaClass.classLoader)
-            .complete(SchemaIntrospectorFixtures.eventFragment(AccessAllowGettersState::class.java))
+            .complete(SchemaIntrospectorFixtures.commandFragment(AccessAllowGettersState::class.java))
         val properties = defOf(completed, AccessAllowGettersState::class.java)["properties"] as Map<*, *>
         properties.containsKey("draft").assert().isTrue()
         properties.containsKey("hidden").assert().isFalse()

@@ -1,0 +1,212 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.BeanDescription
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.introspect.BeanPropertyDefinition
+import java.lang.reflect.Member
+import java.lang.reflect.Modifier
+import kotlin.reflect.KMutableProperty
+import kotlin.reflect.KVisibility
+import kotlin.reflect.full.declaredMemberProperties
+import kotlin.reflect.jvm.javaField
+import kotlin.reflect.jvm.javaGetter
+import kotlin.reflect.jvm.javaSetter
+import me.ahoo.wow.manifest.tools.WrittenNode as Node
+
+/**
+ * The build's check that an event holds nothing its JSON does not hold (#9188): the committing node evolves from
+ * the decided event object, while every replay reads the event back from the log, where an ignored member is not, so
+ * the same command can decide one way on the committing node and another after a replay or on another node.
+ *
+ * Such a member carries a value given at construction or assigned after it: a Kotlin `var` with a backing field, a
+ * Kotlin `val` with a backing field whose name is a parameter of a constructor of its class, or a Java non-static field
+ * (non-final, or final in a class with a parameterized constructor), on the event's class or any object its JSON holds
+ * (a value object, an unwrapped member's class, a container's element, a polymorphic value's branch: the event's
+ * [WrittenModel]). It is refused when Wow's JSON neither writes nor reads any property Jackson makes of it and the
+ * member itself is explicitly ignored (`@JsonIgnore` on its field or accessors, in a bundle or mix-in as well; its name
+ * in the class's `@JsonIgnoreProperties`; or a `@JvmField @Transient` field). Computed getters, `by lazy` properties
+ * and non-constructor body `val`s are derived and accepted; a member read and not written is [UnwrittenReads]'.
+ */
+internal object UnheldEventMembers {
+    /** Why a member is not held: what Wow's JSON does with it. */
+    enum class Why(val text: String) {
+        IGNORED("ignored explicitly: by its own @JsonIgnore or access marks, or the class's @JsonIgnoreProperties"),
+        TRANSIENT("a @JvmField @Transient field, which Jackson does not see"),
+    }
+
+    /** A member [name] of [type] in the event [label] that the log does not hold, and [why]. */
+    data class Found(val label: String, val type: Class<*>, val name: String, val why: Why) {
+        override fun toString(): String = "${type.name}#$name (${why.text})"
+    }
+
+    /** The members of the events of [fragment], of the classes [types] holds by schema key, that the log does not hold. */
+    fun problems(fragment: Manifest, types: Map<String, Class<*>>, models: WrittenModels): List<Found> = buildList {
+        fragment.contexts.forEach { context ->
+            context.aggregates.forEach { aggregate ->
+                aggregate.events.forEach { event ->
+                    val type = types[Manifest.schemaKey(event.schema)] ?: return@forEach
+                    val label = "${context.name}.${aggregate.name} event ${event.name} (${type.name})"
+                    addAll(problems(label, type, models))
+                }
+            }
+        }
+    }.distinctBy { listOf(it.label, it.type, it.name) }
+
+    /** The members of [event], labelled [label], and of each object its JSON holds, that the log does not hold. */
+    fun problems(label: String, event: Class<*>, models: WrittenModels): List<Found> {
+        val model = models.of(event, StateJson.mapper, StateJson.mapper)
+        val writing = StateJson.mapper._serializationContext()
+        val reading = StateJson.mapper._deserializationContext()
+        return model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
+            .flatMap { owner -> unheld(writing, reading, owner) }
+            .map { (type, name, why) -> Found(label, type, name, why) }
+            .distinct()
+    }
+
+    /** The failure of [problems]: each event's members, the cause and the ways out. */
+    fun problem(found: List<Found>): String =
+        "Events whose classes hold a value given at construction or assigned after it that Wow's JSON neither writes " +
+            "nor reads: " + found.groupBy { it.label }.entries.joinToString("; ") { (label, members) ->
+                "$label: ${members.joinToString(", ")}"
+            } + ". The committing node evolves from the decided event object, while every replay reads the event " +
+            "back from the log, where such a member is not, so the same command can decide one way on the committing " +
+            "node and another after a replay. Have Wow's JSON write it (remove what ignores it), or derive it as a " +
+            "computed getter."
+
+    private fun unheld(
+        writing: SerializationContext,
+        reading: DeserializationContext,
+        owner: Node.Object,
+    ): List<Triple<Class<*>, String, Why>> {
+        val type = owner.type
+        val writes = writing.introspectBeanDescription(type)
+        val reads = reading.introspectBeanDescription(type)
+        val written = owner.properties.filter { it.written }.mapTo(HashSet()) { it.internalName }
+        val read = owner.properties.filter { it.read != null }.mapTo(HashSet()) { it.internalName }
+        val entriesHeld = owner.open?.anyGetter != null && owner.anySetter != null
+        val members = carriedOf(type.rawClass)
+        val bridging = isBridging(writes, reads, written, read, members)
+        val ignoredNames = reads.ignoredPropertyNames + attempt {
+            reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
+        }.orEmpty()
+        val marked = ignoreMarked(reading, reads, writes)
+        return members.mapNotNull { member ->
+            val names = internalNamesOf(member, members, writes, reads)
+            val writtenOrRead = names.any { it in written } || names.any { it in read }
+            when {
+                writtenOrRead || bridging || entriesHeld -> null
+                member.accessors.any { it in marked } || member.name in ignoredNames || names.any { it in ignoredNames } ->
+                    Triple(member.declaring, member.name, Why.IGNORED)
+                member.transientField -> Triple(member.declaring, member.name, Why.TRANSIENT)
+                else -> null
+            }
+        }
+    }
+
+    private fun ignoreMarked(reading: DeserializationContext, vararg described: BeanDescription): Set<Member> {
+        val introspector = reading.annotationIntrospector
+        return described.flatMap { description ->
+            description.classInfo.fields() + description.classInfo.memberMethods()
+        }.filter { member -> attempt { introspector.hasIgnoreMarker(reading.config, member) } == true }
+            .mapNotNullTo(HashSet()) { it.member }
+    }
+
+    private fun internalNamesOf(
+        member: Carried,
+        members: List<Carried>,
+        writes: BeanDescription,
+        reads: BeanDescription,
+    ): Set<String> {
+        val names = (writes.findProperties() + reads.findProperties()).filter { definition ->
+            membersOf(definition).any { it.member in member.accessors }
+        }.mapTo(HashSet()) { it.internalName }
+        if (names.isNotEmpty()) return names
+        val hidden = members.any {
+            it.name == member.name && it.declaring != member.declaring && member.declaring.isAssignableFrom(it.declaring)
+        }
+        return if (hidden) emptySet() else setOf(member.name)
+    }
+
+    private fun isBridging(
+        writes: BeanDescription,
+        reads: BeanDescription,
+        written: Set<String>,
+        read: Set<String>,
+        members: List<Carried>,
+    ): Boolean {
+        val accessors = members.flatMapTo(HashSet()) { it.accessors }
+        val names = members.mapTo(HashSet()) { it.name }
+        fun fieldless(definition: BeanPropertyDefinition): Boolean = !definition.hasField() &&
+            definition.internalName !in names && membersOf(definition).none { it.member in accessors }
+        val writtenNames = writes.findProperties().filter { it.internalName in written && fieldless(it) }
+            .mapTo(HashSet()) { it.internalName }
+        return reads.findProperties().any {
+            it.internalName in writtenNames && it.internalName in read && fieldless(it) &&
+                (attempt { it.setter } != null || it.constructorParameters.hasNext())
+        }
+    }
+
+    /** A member carrying a value given at construction or assigned after it. */
+    private class Carried(
+        val declaring: Class<*>,
+        val name: String,
+        val accessors: List<Member>,
+        val transientField: Boolean = false,
+    )
+
+    private fun carriedOf(type: Class<*>): List<Carried> {
+        val overridden = HashSet<String>()
+        return generateSequence(type) { it.superclass }.takeWhile { !isPlatform(it) }.flatMap { level ->
+            if (level.isAnnotationPresent(Metadata::class.java)) {
+                val own = kotlinCarried(level, overridden).toList()
+                overridden += level.kotlin.declaredMemberProperties.map { it.name }
+                own.asSequence()
+            } else {
+                javaCarried(level)
+            }
+        }.toList()
+    }
+
+    private fun kotlinCarried(level: Class<*>, overridden: Set<String>): Sequence<Carried> {
+        val ctorParams = attempt {
+            level.kotlin.constructors.flatMap { it.parameters }.mapNotNullTo(HashSet()) { it.name }
+        }.orEmpty()
+        return level.kotlin.declaredMemberProperties.asSequence()
+            .filter { it is KMutableProperty<*> || it.name in ctorParams }
+            .filter { it.visibility == KVisibility.PRIVATE || it.name !in overridden }
+            .mapNotNull { property ->
+                val field = attempt { property.javaField } ?: return@mapNotNull null
+                val getter = attempt { property.javaGetter }
+                val setter = (property as? KMutableProperty<*>)?.let { attempt { it.javaSetter } }
+                val accessors = listOfNotNull(field, getter, setter)
+                val jvmFieldTransient = getter == null && Modifier.isTransient(field.modifiers)
+                Carried(level, property.name, accessors, jvmFieldTransient)
+            }
+    }
+
+    private fun javaCarried(level: Class<*>): Sequence<Carried> {
+        val hasParameterizedCtor = level.declaredConstructors.any { it.parameterCount > 0 }
+        return level.declaredFields.asSequence()
+            .filter { !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
+            .filter { !Modifier.isFinal(it.modifiers) || hasParameterizedCtor }
+            .map { Carried(level, it.name, listOf(it)) }
+    }
+
+    private fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }
+}

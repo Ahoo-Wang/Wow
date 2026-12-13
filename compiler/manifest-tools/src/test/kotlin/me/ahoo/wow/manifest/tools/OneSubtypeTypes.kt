@@ -71,7 +71,12 @@ sealed interface GrowPropertyDefaultTwo {
 
 data class GrowPropertyDefaultTwoHolder(val payment: GrowPropertyDefaultTwo)
 
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+@JsonTypeInfo(
+    use = JsonTypeInfo.Id.NAME,
+    include = JsonTypeInfo.As.EXISTING_PROPERTY,
+    property = "kind",
+    visible = true,
+)
 sealed interface GrowExistingOne {
     @JsonTypeName("card")
     data class Card(val number: String, val kind: String = "card") : GrowExistingOne
@@ -79,7 +84,12 @@ sealed interface GrowExistingOne {
 
 data class GrowExistingOneHolder(val payment: GrowExistingOne)
 
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+@JsonTypeInfo(
+    use = JsonTypeInfo.Id.NAME,
+    include = JsonTypeInfo.As.EXISTING_PROPERTY,
+    property = "kind",
+    visible = true,
+)
 sealed interface GrowExistingTwo {
     @JsonTypeName("card")
     data class Card(val number: String, val kind: String = "card") : GrowExistingTwo
@@ -94,6 +104,7 @@ data class GrowExistingTwoHolder(val payment: GrowExistingTwo)
     use = JsonTypeInfo.Id.NAME,
     include = JsonTypeInfo.As.EXISTING_PROPERTY,
     property = "kind",
+    visible = true,
     defaultImpl = GrowExistingDefaultOne.Card::class
 )
 sealed interface GrowExistingDefaultOne {
@@ -107,6 +118,7 @@ data class GrowExistingDefaultOneHolder(val payment: GrowExistingDefaultOne)
     use = JsonTypeInfo.Id.NAME,
     include = JsonTypeInfo.As.EXISTING_PROPERTY,
     property = "kind",
+    visible = true,
     defaultImpl = GrowExistingDefaultTwo.Card::class
 )
 sealed interface GrowExistingDefaultTwo {
