@@ -309,10 +309,14 @@ export const RecordWorkbench: Story = {
     await dragHandleOnto(handles[0]!, handles[1]!);
     await expectNoViolations('a column dragged');
     // And a summary picked from a select, whose list Base UI hides the
-    // scrollbar of with a rule of its own.
-    const summary = within(document.body).getAllByRole('combobox', {
-      name: /的汇总$/,
-    })[0]!;
+    // scrollbar of with a rule of its own. Address the numeric column
+    // explicitly: `firstEventTime` leads the scrolling columns in table order
+    // and labels MAX as 「最晚」 rather than 「最大」.
+    const summary = within(
+      document.querySelector<HTMLElement>(
+        '[data-slot="column-setting"][data-field="state.amounts.paidAmount"]',
+      )!,
+    ).getByRole('combobox');
     await pickOption(
       summary,
       zhCN[`label.summary.fn.${AggregationFunction.MAX}`],

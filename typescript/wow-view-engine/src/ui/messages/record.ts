@@ -328,10 +328,11 @@ export const recordMessages = {
   // The pin toggle's name — what it holds, not whether it is on, which is
   // `aria-pressed` now that there are two states rather than three (D19).
   'label.columns.pin': 'Pin {field}',
-  // The two areas' headings, which are the two pin states said as the words
-  // the toggle's announcement uses.
+  // The three regions' headings: the two pin states for visible columns,
+  // and `Not shown` for hidden/unplaced columns.
   'label.columns.pin.none': 'Not pinned',
   'label.columns.pin.left': 'Pinned left',
+  'label.columns.not-shown': 'Not shown',
   // Said after the toggle's name while the cap has let this pin go (D17-4).
   'label.columns.pin-released': 'let go while the area is too narrow',
   // What the press did, said out loud after it: "pressed" names neither the

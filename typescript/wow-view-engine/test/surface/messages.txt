@@ -1,4 +1,4 @@
-# Message keys — 2262.
+# Message keys — 2263.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -1071,6 +1071,7 @@ label.columns.hidden
 label.columns.hint
 label.columns.keep-summary
 label.columns.moved
+label.columns.not-shown
 label.columns.picked
 label.columns.pin
 label.columns.pin-released

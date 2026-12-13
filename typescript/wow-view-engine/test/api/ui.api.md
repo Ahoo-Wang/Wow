@@ -3865,6 +3865,7 @@ const enCatalogue: {
     'label.columns.pin': string;
     'label.columns.pin.none': string;
     'label.columns.pin.left': string;
+    'label.columns.not-shown': string;
     'label.columns.pin-released': string;
     'label.columns.pinned.none': string;
     'label.columns.pinned.left': string;
