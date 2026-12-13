@@ -61,6 +61,19 @@ class MongoDroppedLogCollectionTest : MongoLogFixtures() {
     }
 
     @Test
+    fun `a group of several streams after a drop is answered unwritable, writes nothing, and the next one commits`(): Unit =
+        runBlocking {
+            dropAfterFirstAppend(dropped = true)
+            fun group(round: Int) = listOf("a", "b").map { Append.of(stream("group-$round-$it", 1)) }
+            log.appendAll(group(1)).forEach { outcome ->
+                outcome.assert().isInstanceOf(AppendOutcome.Unwritable::class.java)
+                (outcome as AppendOutcome.Unwritable).cause.message.assert().contains(MongoEventLog.VERSION_KEY)
+            }
+            documents(Filters.regex(MongoEventLog.AGGREGATE_ID, "^group-1-")).assert().isEqualTo(0L)
+            log.appendAll(group(2)).forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+        }
+
+    @Test
     fun `a request voided after a drop is voided once`(): Unit = runBlocking {
         dropAfterFirstAppend(dropped = true)
         val ref = type.ref("tenant", "voided-${System.nanoTime()}")
