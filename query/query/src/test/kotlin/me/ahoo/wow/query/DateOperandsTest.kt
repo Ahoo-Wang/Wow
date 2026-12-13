@@ -190,13 +190,16 @@ class DateOperandsTest {
         runBlocking {
             val nodes = JsonNodeFactory.instance
             val storage = InMemoryDatasetStorage()
-            val row = nodes.objectNode().put("id", "one").put("tenant", "t").apply {
+            val one = nodes.objectNode().put("id", "one").put("tenant", "t").apply {
+                putArray("dates").add("2026-01-01T00:00:00Z")
+            }
+            val two = nodes.objectNode().put("id", "two").put("tenant", "t").apply {
                 putArray("dates").add("2026-01-01T00:00:00Z").add("2026-01-02T00:00:00Z")
             }
             val dataset = QueryDataset.of(AggregateType("memory", "contains-all-dates")) {
                 tenant("tenant")
                 identity("id")
-                storage(storage.put("contains-all-dates", listOf(row)))
+                storage(storage.put("contains-all-dates", listOf(one, two)))
                 field("id") { types(QueryValueType.STRING) }
                 field("tenant") { types(QueryValueType.STRING) }
                 field("dates") {
@@ -219,11 +222,13 @@ class DateOperandsTest {
                 backend.stream(QueryAdmission.Trusted.list(ListQuery(filter), schema)).toList()
                     .map { it.path("id").stringValue() }
 
-            ids(ContainsAllFilter(dates, listOf("2026-01-01T00:00:00Z"))).assert().containsExactly("one")
-            ids(ContainsAllFilter(dates, listOf("2026-01-01T00:00:00.0005Z"))).assert().containsExactly("one")
-            ids(ContainsAllFilter(dates, listOf("2026-01-01t00:00:00z"))).assert().containsExactly("one")
+            ids(ContainsAllFilter(dates, listOf("2026-01-01T00:00:00Z"))).assert().containsExactly("one", "two")
+            ids(ContainsAllFilter(dates, listOf("2026-01-01T00:00:00.0005Z"))).assert().containsExactly("one", "two")
+            ids(ContainsAllFilter(dates, listOf("2026-01-01t00:00:00z"))).assert().containsExactly("one", "two")
             ids(ContainsAllFilter(dates, listOf("2026-01-01T08:00:00+08:00", "2026-01-02"))).assert()
-                .containsExactly("one")
-            ids(ContainsAllFilter(dates, listOf("2026-01-01T00:00:00.001Z"))).assert().isEmpty()
+                .containsExactly("two")
+            // Outside the millisecond of `one`, and outside the range of `two`.
+            ids(ContainsAllFilter(dates, listOf("2026-01-01T00:00:00.001Z"))).assert().containsExactly("two")
+            ids(ContainsAllFilter(dates, listOf("2026-01-02T00:00:00.001Z"))).assert().isEmpty()
         }
 }
