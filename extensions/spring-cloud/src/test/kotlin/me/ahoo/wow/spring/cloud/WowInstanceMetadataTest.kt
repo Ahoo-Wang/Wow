@@ -49,6 +49,31 @@ class WowInstanceMetadataTest {
     }
 
     @Test
+    fun `WowInstanceMetadata of should refuse empty, blank or malformed hosts and ports (#9318)`() {
+        listOf(
+            "[]:9090",
+            "   :9090",
+            "[   ]:9090",
+            ":9090",
+            "bad host:9090",
+            "bad[host]:9090",
+            "[10.0.0.5]:9090",
+            "fd00::5:9090",
+            "user@10.0.0.5:9090",
+            "10.0.0.5:9090/path",
+            "10.0.0.5:9090?q=1",
+            "10.0.0.5:9090#frag",
+            "10.0.0.5:0",
+            "10.0.0.5:65536",
+            "10.0.0.5:",
+        ).forEach { bad ->
+            assertThrows<IllegalArgumentException> {
+                WowInstanceMetadata.of("bank-service", bad)
+            }.message.assert().describedAs("refusal for $bad").contains("host:port")
+        }
+    }
+
+    @Test
     fun `an instance's internal port should be at the host and port its metadata names`() {
         WowInstanceMetadata.internalUrlOf(instance("10.0.0.9", WowInstanceMetadata.of("bank-service", "10.0.0.5:9090")))
             .assert().isEqualTo(URI.create("http://10.0.0.5:9090"))
