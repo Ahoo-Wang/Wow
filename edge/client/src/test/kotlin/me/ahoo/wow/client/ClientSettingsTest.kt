@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.client
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
@@ -23,10 +24,20 @@ import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandIndex
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.ContractException
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.StateManifest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.net.URI
+import java.net.URL
+import java.net.URLConnection
+import java.net.URLStreamHandler
+import java.util.Collections
+import java.util.Enumeration
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -45,6 +56,94 @@ class ClientSettingsTest {
         given.isTerminated.assert().isFalse()
         given.close()
         WowClient.openService("basket-service", EndpointResolver.NONE, contracts = emptyList()).close()
+    }
+
+    @Test
+    fun `a client should not leak an owned HttpClient when contract loading fails (#9304)`() {
+        val emptyLoader = object : ClassLoader(null) {
+            override fun getResources(name: String): Enumeration<URL> = Collections.emptyEnumeration()
+        }
+        val controlBefore = selectorManagerThreads()
+        WowClient.service("orders", EndpointResolver.NONE, WowClientOptions(classLoader = emptyLoader)).close()
+        awaitSelectorManagersCleared(controlBefore)
+
+        val brokenLoader = object : ClassLoader(null) {
+            override fun getResources(name: String): Enumeration<URL> {
+                if (name != PeerContracts.RESOURCE) return Collections.emptyEnumeration()
+                val url = URL.of(
+                    URI.create("mem:///broken-contract.json"),
+                    object : URLStreamHandler() {
+                        override fun openConnection(u: URL): URLConnection = object : URLConnection(u) {
+                            override fun connect() = Unit
+                            override fun getInputStream(): InputStream =
+                                ByteArrayInputStream("{not-json".toByteArray())
+                        }
+                    },
+                )
+                return Collections.enumeration(listOf(url))
+            }
+        }
+        val before = selectorManagerThreads()
+        assertThrows<ContractException> {
+            WowClient.service("orders", EndpointResolver.NONE, WowClientOptions(classLoader = brokenLoader))
+        }
+        (selectorManagerThreads() - before).assert()
+            .describedAs("owned HttpClient SelectorManager threads must not leak on ContractException")
+            .isEmpty()
+
+        val fatal = AssertionError("class loader error")
+        val errorLoader = object : ClassLoader(null) {
+            override fun getResources(name: String): Enumeration<URL> = throw fatal
+        }
+        val thrownError = assertThrows<AssertionError> {
+            WowClient.service("orders", EndpointResolver.NONE, WowClientOptions(classLoader = errorLoader))
+        }
+        thrownError.assert().isSameAs(fatal)
+        (selectorManagerThreads() - before).assert()
+            .describedAs("owned HttpClient SelectorManager threads must not leak on Error")
+            .isEmpty()
+
+        val cancelled = CancellationException("cancelled")
+        val cancellingLoader = object : ClassLoader(null) {
+            override fun getResources(name: String): Enumeration<URL> = throw cancelled
+        }
+        val thrownCancelled = assertThrows<CancellationException> {
+            WowClient.service("orders", EndpointResolver.NONE, WowClientOptions(classLoader = cancellingLoader))
+        }
+        thrownCancelled.assert().isSameAs(cancelled)
+        (selectorManagerThreads() - before).assert()
+            .describedAs("owned HttpClient SelectorManager threads must not leak on CancellationException")
+            .isEmpty()
+
+        // A caller-supplied HttpClient remains open when contract loading fails.
+        val given = HttpCommandCaller.client()
+        try {
+            assertThrows<ContractException> {
+                WowClient.service(
+                    "orders",
+                    EndpointResolver.NONE,
+                    WowClientOptions(httpClient = given, classLoader = brokenLoader),
+                )
+            }
+            given.isTerminated.assert().isFalse()
+        } finally {
+            given.close()
+        }
+    }
+
+    private fun selectorManagerThreads(): Set<String> = Thread.getAllStackTraces().keys
+        .filter { it.isAlive && it.name.startsWith("HttpClient-") && it.name.endsWith("-SelectorManager") }
+        .map { it.name }
+        .toSet()
+
+    private fun awaitSelectorManagersCleared(baseline: Set<String>) {
+        val deadline = System.nanoTime() + 2_000_000_000L
+        while (System.nanoTime() < deadline && (selectorManagerThreads() - baseline).isNotEmpty()) {
+            Thread.sleep(20)
+        }
+        (selectorManagerThreads() - baseline).assert()
+            .describedAs("control: closed WowClient leaves no SelectorManager thread")
+            .isEmpty()
     }
 
     @Test

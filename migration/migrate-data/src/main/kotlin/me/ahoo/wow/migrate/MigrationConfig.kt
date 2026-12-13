@@ -483,12 +483,19 @@ internal class ConfiguredConnections(
     private val compensationClient: MongoClient? = Closing.onFailure(listOfNotNull(sourceClient, targetClient)) {
         config.compensation?.uri?.let(mongoClient)
     }
-    override val source: MongoNineXEventSource =
-        MongoNineXEventSource(sourceClient.getDatabase(config.source.database))
-    override val snapshots: NineXSnapshotSource =
-        MongoNineXSnapshotSource(sourceClient.getDatabase(config.source.database))
-    override val nineXTarget: NineXEventTarget =
-        MongoNineXEventTarget(sourceClient.getDatabase(config.source.database))
+    private val openedClients: List<MongoClient> = listOfNotNull(sourceClient, targetClient, compensationClient)
+    private val sourceDatabase = Closing.onFailure(openedClients) {
+        sourceClient.getDatabase(config.source.database)
+    }
+    override val source: MongoNineXEventSource = Closing.onFailure(openedClients) {
+        MongoNineXEventSource(sourceDatabase)
+    }
+    override val snapshots: NineXSnapshotSource = Closing.onFailure(openedClients) {
+        MongoNineXSnapshotSource(sourceDatabase)
+    }
+    override val nineXTarget: NineXEventTarget = Closing.onFailure(openedClients) {
+        MongoNineXEventTarget(sourceDatabase)
+    }
     private val dataSource = lazy {
         HikariDataSource().apply {
             jdbcUrl = config.target.jdbcUrl
@@ -565,8 +572,9 @@ internal class ConfiguredConnections(
     override suspend fun snapshotStoreOf(context: String): SnapshotStore =
         snapshotStores[context] ?: blocking { openSnapshotStore(context) }
 
-    override val reservations: NineXReservationSource =
-        MongoNineXReservationSource(sourceClient.getDatabase(config.source.database))
+    override val reservations: NineXReservationSource = Closing.onFailure(openedClients) {
+        MongoNineXReservationSource(sourceDatabase)
+    }
 
     private val reservationStore: Lazy<ReservationStore> = lazy {
         opened {
@@ -617,8 +625,10 @@ internal class ConfiguredConnections(
 
     override suspend fun leaseStore(): LeaseStore = openedOnce(leaseStore)
 
-    override val compensation: NineXCompensationSource? = config.compensation?.let {
-        MongoNineXCompensationSource((compensationClient ?: sourceClient).getDatabase(it.database))
+    override val compensation: NineXCompensationSource? = Closing.onFailure(openedClients) {
+        config.compensation?.let {
+            MongoNineXCompensationSource((compensationClient ?: sourceClient).getDatabase(it.database))
+        }
     }
 
     private val failureLedger: Lazy<FailureLedger> = lazy {

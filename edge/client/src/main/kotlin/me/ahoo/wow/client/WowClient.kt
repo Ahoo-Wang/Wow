@@ -22,6 +22,7 @@ import me.ahoo.wow.manifest.ClassPathContracts
 import me.ahoo.wow.manifest.CommandIndex
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
+import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.WowJson
 import java.net.http.HttpClient
@@ -173,19 +174,6 @@ class WowClient private constructor(
             require(maxResponseBytes > 0) { "A response's maximum size is positive." }
             require(maxEventLineBytes > 0) { "An event stream line's maximum size is positive." }
             require(streamIdleTimeout.isPositive()) { "A stream's idle timeout is positive." }
-            val client = options.httpClient ?: HttpCommandCaller.client(options.connectTimeout)
-            val transport = HttpTransport(
-                endpoints,
-                mode,
-                client,
-                options.timeout,
-                options.retry,
-                options.timeouts,
-                silent ?: SilentPeers(),
-                maxResponseBytes,
-                maxEventLineBytes,
-                streamIdleTimeout,
-            )
             // The class path's contracts through :manifest's one reader, named by its one rule.
             val loaded = contracts ?: ClassPathContracts.load(
                 options.classLoader ?: Thread.currentThread().contextClassLoader,
@@ -193,17 +181,35 @@ class WowClient private constructor(
             ) { bytes -> WowJson.mapper.readValue(bytes, Map::class.java) }
             val manifests = loaded.map { it.manifest }
             val names = CommandIndex(manifests)
-            return WowClient(
-                HttpCommandClient(
-                    transport,
-                    names,
-                    ids,
-                    described = options.manifestPeers.takeIf { it.isNotEmpty() }?.let { ManifestPeers(it, transport) },
-                ),
-                HttpQueryApi(transport, PeerModels.of(manifests), ids),
-                // Closed with the client when this client built it.
-                client.takeIf { options.httpClient == null },
-            )
+            val models = PeerModels.of(manifests)
+            val client = options.httpClient ?: HttpCommandCaller.client(options.connectTimeout)
+            // Closed with the client when this client built it.
+            val owned = client.takeIf { options.httpClient == null }
+            return Closing.onFailure(listOfNotNull(owned)) {
+                val transport = HttpTransport(
+                    endpoints,
+                    mode,
+                    client,
+                    options.timeout,
+                    options.retry,
+                    options.timeouts,
+                    silent ?: SilentPeers(),
+                    maxResponseBytes,
+                    maxEventLineBytes,
+                    streamIdleTimeout,
+                )
+                WowClient(
+                    HttpCommandClient(
+                        transport,
+                        names,
+                        ids,
+                        described = options.manifestPeers.takeIf { it.isNotEmpty() }
+                            ?.let { ManifestPeers(it, transport) },
+                    ),
+                    HttpQueryApi(transport, models, ids),
+                    owned,
+                )
+            }
         }
     }
 }

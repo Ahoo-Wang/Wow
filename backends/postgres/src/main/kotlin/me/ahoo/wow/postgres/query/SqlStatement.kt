@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres.query
 
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.spi.Closing
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -67,7 +68,9 @@ internal sealed interface SqlParameter {
 /** A compiled statement: its text and the values of its `?`s, in order. */
 internal class SqlStatement(val sql: String, val parameters: List<SqlParameter>) {
     fun prepare(connection: Connection): PreparedStatement = connection.prepareStatement(sql).also { statement ->
-        parameters.forEachIndexed { index, parameter -> parameter.bind(statement, index + 1) }
+        Closing.onFailure(listOf(statement)) {
+            parameters.forEachIndexed { index, parameter -> parameter.bind(statement, index + 1) }
+        }
     }
 
     override fun toString(): String = sql

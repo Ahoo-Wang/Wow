@@ -17,6 +17,7 @@ import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.PeerMode
 import me.ahoo.wow.client.Port
 import me.ahoo.wow.runtime.cluster.NodeAddress
+import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.config.peerContextKey
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
@@ -38,8 +39,8 @@ internal class PeerEndpoints(
     private val targets: PeerTargets,
     private val discovers: Boolean,
     private val serviceUrls: Map<String, URI> = emptyMap(),
+    private val checked: EndpointResolver = EndpointResolver.of(publicUrls, internalUrls),
 ) : EndpointResolver, AutoCloseable {
-    private val checked = EndpointResolver.of(publicUrls, internalUrls)
 
     /** Static internal URLs keyed by service name: explicit `wow.peer.services`, then contract-mapped `wow.peers`. */
     private val seedsByService: Map<String, List<URI>> = buildMap<String, MutableSet<URI>> {
@@ -125,18 +126,29 @@ internal class PeerEndpoints(
                 }
             }
             properties.peer.services.forEach(::checkServiceUrl)
+            val publicUrls = properties.peers.mapNotNull { (context, target) ->
+                target.publicUrl?.let { context to it }
+            }.toMap()
+            val internalUrls = properties.peers.mapNotNull { (context, target) ->
+                target.url?.let { context to it }
+            }.toMap()
+            val checked = EndpointResolver.of(publicUrls, internalUrls)
             val config = PeerDiscoveryConfig.of(
                 type,
                 settings.options("wow.${PeerDiscoveries.PREFIX}.$type", discovery.options)
             )
-            return PeerEndpoints(
-                properties.peers.mapNotNull { (context, target) -> target.publicUrl?.let { context to it } }.toMap(),
-                properties.peers.mapNotNull { (context, target) -> target.url?.let { context to it } }.toMap(),
-                serviceOf,
-                PortProviders.configured(config.key) { discovery.open(config) },
-                discovers,
-                properties.peer.services.toMap(),
-            )
+            val opened = PortProviders.configured(config.key) { discovery.open(config) }
+            return Closing.onFailure(listOf(opened)) {
+                PeerEndpoints(
+                    publicUrls,
+                    internalUrls,
+                    serviceOf,
+                    opened,
+                    discovers,
+                    properties.peer.services.toMap(),
+                    checked,
+                )
+            }
         }
     }
 }
