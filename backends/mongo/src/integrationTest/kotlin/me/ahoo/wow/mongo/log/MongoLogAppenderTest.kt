@@ -336,7 +336,6 @@ class MongoLogAppenderTest : MongoLogFixtures() {
         log.append(stream("a", 1, aggregate = type)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
         val (outcome, sent) = CountedMongo.commandsOf { runBlocking { log.append(stream("a", 2, aggregate = type)) } }
         outcome.assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        // The stream's write is an upsert that names the version key (#8171): one command, as its insert was.
         sent.assert().containsExactly(CountedMongo.Sent("update", collection(context, "order")))
     }
 
@@ -517,11 +516,8 @@ class MongoLogAppenderTest : MongoLogFixtures() {
         listOf(0, 2, 3).forEach { outcomes[it].assert().isInstanceOf(AppendOutcome.Committed::class.java) }
         // The group's ordered insert, which stops at the conflict, one insert of the two streams it did not reach,
         // and the conflicting stream's placeholder: no member was inserted again alone.
-        sent.filter { it.name in WRITES }.map { it.name to it.collection }.assert().containsExactly(
-            "update" to collection(context, "order"),
-            "update" to collection(context, "order"),
-            "insert" to collection(context, "order"),
-        )
+        sent.filter { it.name in LOG_WRITES }.map { it.name }.assert().containsExactly("update", "update", "insert")
+        sent.filter { it.name in LOG_WRITES }.all { it.collection == collection(context, "order") }.assert().isTrue()
         tailed(owner, 8).map { it.stream.ref.id to it.stream.version }.assert()
             .containsExactlyInAnyOrderElementsOf(ids.map { it to 1 } + ids.map { it to 2 })
     }
@@ -555,7 +551,7 @@ class MongoLogAppenderTest : MongoLogFixtures() {
         outcomes[2].assert().isInstanceOf(AppendOutcome.Committed::class.java)
         // The group's ordered insert, which stops at the conflict, the other aggregate's stream it did not reach, then
         // one write of both placeholders; the conflicting aggregate's next stream was never inserted.
-        sent.filter { it.name in WRITES }.map { it.name }.assert().containsExactly("update", "update", "insert")
+        sent.filter { it.name in LOG_WRITES }.map { it.name }.assert().containsExactly("update", "update", "insert")
         owner.read(type.ref("tenant", "hot")).toList().map { it.requestId }.last().assert().isEqualTo("elsewhere")
         tailed(owner, 4).map { it.stream.ref.id to it.stream.version }.assert()
             .containsExactlyInAnyOrder("hot" to 1, "cold" to 1, "hot" to 2, "cold" to 2)
@@ -575,7 +571,7 @@ class MongoLogAppenderTest : MongoLogFixtures() {
         val (outcomes, sent) = CountedMongo.commandsOf { runBlocking { log.appendAll(chains) } }
 
         outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
-        sent.filter { it.name in WRITES }.assert()
+        sent.filter { it.name in LOG_WRITES }.assert()
             .containsExactly(CountedMongo.Sent("update", collection(context, "order")))
         tailed(log, 11).map { it.stream.ref.id to it.stream.version }.assert()
             .containsExactlyElementsOf(
@@ -744,9 +740,6 @@ class MongoLogAppenderTest : MongoLogFixtures() {
     private fun Document.label() = "${getString(MongoEventLog.AGGREGATE_ID)}@${getInteger(MongoEventLog.VERSION)}"
 
     private companion object {
-        /** The commands that write a log collection: a stream's upsert (`update`, #8171) and a placeholder's insert. */
-        val WRITES = setOf("update", "insert")
-
         /** A server error the driver does not take as a write of unknown outcome. */
         const val QUOTA_EXCEEDED = 12_501
 
@@ -759,3 +752,6 @@ class MongoLogAppenderTest : MongoLogFixtures() {
         const val CLIENT_CLOSED = "state should be: open"
     }
 }
+
+/** The commands that write a log collection: a stream's upsert (`update`, #8171) and a placeholder's insert. */
+private val LOG_WRITES = setOf("update", "insert")
