@@ -15,6 +15,8 @@ package me.ahoo.wow.migrate
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.json.WowJson
+import org.bson.Document
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -82,5 +84,31 @@ class MongoNineXSnapshotSourceTest {
         // After an id, whatever its tenant: a snapshot is keyed by its id alone.
         source.ids(order, first.copy(tenantId = "acme"), 10).assert().containsExactly(second)
         source.ids(order, NineXAggregateId("z-order", "(0)"), 10).assert().isEmpty()
+    }
+
+    @Test
+    fun `snapshots decode DBRef-shaped state sub-documents intact from MongoDB (#9297)`() {
+        val stateJson = """{"ref":{"${'$'}ref":"x","${'$'}id":1,"extra":"kept"},"bad":{"${'$'}ref":123,"${'$'}id":null}}"""
+        val bsonState = NineXBson.bsonOf(WowJson.mapper.readTree(stateJson)) as Document
+        val doc = Document("_id", "dbref-order")
+            .append("contextName", order.context)
+            .append("aggregateName", order.name)
+            .append("tenantId", "(0)")
+            .append("version", 1)
+            .append("eventId", "dbref-evt")
+            .append("firstOperator", "")
+            .append("operator", "")
+            .append("firstEventTime", 1_000L)
+            .append("eventTime", 1_000L)
+            .append("snapshotTime", 1_000L)
+            .append("deleted", false)
+            .append("state", bsonState)
+        database.getCollection("order${MongoNineXSnapshotSource.SUFFIX}").insertOne(doc)
+
+        val read = source.snapshot(order, "dbref-order")!!
+        WowJson.mapper.writeValueAsString(read.state).assert().isEqualTo(stateJson)
+
+        val paged = source.snapshots(order, after = null, limit = 10).single { it.aggregateId.id == "dbref-order" }
+        WowJson.mapper.writeValueAsString(paged.state).assert().isEqualTo(stateJson)
     }
 }

@@ -21,6 +21,7 @@ import me.ahoo.wow.migrate.NineXMongoFields.CONTEXT_NAME
 import me.ahoo.wow.migrate.NineXMongoFields.ID
 import me.ahoo.wow.migrate.NineXMongoFields.TENANT_ID
 import me.ahoo.wow.migrate.NineXMongoFields.VERSION
+import me.ahoo.wow.mongo.MongoDatabases
 import org.bson.Document
 
 /**
@@ -28,7 +29,8 @@ import org.bson.Document
  * collection per aggregate, `<aggregateName>_snapshot`, one document per instance, its aggregate id as `_id` and its
  * decimals as `Decimal128` (read exact, [NineXBson.toNode]). The tool only reads it.
  */
-internal class MongoNineXSnapshotSource(private val database: MongoDatabase) : NineXSnapshotSource {
+internal class MongoNineXSnapshotSource(database: MongoDatabase) : NineXSnapshotSource {
+    private val database: MongoDatabase = MongoDatabases.plainDocuments(database)
     override fun snapshots(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXSnapshot> {
         val filters = listOfNotNull(Filters.eq(CONTEXT_NAME, aggregate.context), after?.let { Filters.gt(ID, it.id) })
         return database.getCollection(aggregate.name + SUFFIX)

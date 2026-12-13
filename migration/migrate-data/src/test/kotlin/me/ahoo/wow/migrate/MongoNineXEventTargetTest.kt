@@ -14,6 +14,7 @@
 package me.ahoo.wow.migrate
 
 import com.mongodb.MongoBulkWriteException
+import com.mongodb.MongoClientSettings
 import com.mongodb.ServerAddress
 import com.mongodb.bulk.BulkWriteError
 import com.mongodb.bulk.BulkWriteResult
@@ -52,6 +53,8 @@ class MongoNineXEventTargetTest {
     private fun targetWith(insertThrows: MongoBulkWriteException): MongoNineXEventTarget {
         val collection = mockk<MongoCollection<Document>>()
         val database = mockk<MongoDatabase>()
+        every { database.codecRegistry } returns MongoClientSettings.getDefaultCodecRegistry()
+        every { database.withCodecRegistry(any()) } returns database
         every { database.getCollection("order_event_stream") } returns collection
 
         val indexDoc = Document("unique", true).append("key", Document("aggregateId", 1).append("version", 1))

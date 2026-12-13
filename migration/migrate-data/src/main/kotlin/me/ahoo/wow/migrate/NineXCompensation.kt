@@ -18,6 +18,7 @@ import com.mongodb.client.model.Accumulators
 import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Sorts
+import me.ahoo.wow.mongo.MongoDatabases
 import org.bson.Document
 import org.bson.conversions.Bson
 import tools.jackson.databind.JsonNode
@@ -169,7 +170,8 @@ internal interface NineXCompensationSource {
  * distribution, not the application's): the snapshots of its `execution_failed` aggregate, which the 9.x service
  * keeps at every version and reads itself to find the executions due for a retry. The tool only reads it.
  */
-internal class MongoNineXCompensationSource(private val database: MongoDatabase) : NineXCompensationSource {
+internal class MongoNineXCompensationSource(database: MongoDatabase) : NineXCompensationSource {
+    private val database: MongoDatabase = MongoDatabases.plainDocuments(database)
     private val collection get() = database.getCollection(COLLECTION)
 
     override fun inventory(): NineXCompensationInventory {
