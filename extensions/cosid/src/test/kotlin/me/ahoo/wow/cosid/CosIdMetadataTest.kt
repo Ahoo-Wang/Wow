@@ -19,6 +19,10 @@ import me.ahoo.wow.spring.boot.ConfigurationMetadata
 import me.ahoo.wow.spring.boot.config.ConfigurationKeys
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.StandardEnvironment
+import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.mock.env.MockEnvironment
 import java.net.URL
 import java.util.Collections
@@ -64,6 +68,67 @@ class CosIdMetadataTest {
     fun `the aggregate generator should be the key, else the properties' default`() {
         WowCosIdAutoConfiguration.aggregateGeneratorOf(environment).assert().isEqualTo("snowflake")
         WowCosIdAutoConfiguration.aggregateGeneratorOf(MockEnvironment()).assert()
+            .isEqualTo(WowCosIdProperties().aggregateGenerator)
+    }
+
+    @Test
+    fun `every relaxed spelling Spring binds should be accepted by the key check and read alike`() {
+        val dottedSpellings = listOf(
+            "wow.cosid.aggregate-generator",
+            "wow.cosid.aggregateGenerator",
+            "wow.cosid.aggregate_generator",
+            "wow.cosid.aggregategenerator",
+            "Wow.CosId.AggregateGenerator",
+        )
+        for (key in dottedSpellings) {
+            val env = StandardEnvironment().apply {
+                propertySources.addFirst(MapPropertySource("application.yaml", mapOf(key to "custom")))
+            }
+            ConfigurationKeys.of(javaClass.classLoader).check(env)
+            val bound = Binder.get(env).bindOrCreate(WowCosIdProperties.PREFIX, WowCosIdProperties::class.java)
+            bound.aggregateGenerator.assert().describedAs(key).isEqualTo("custom")
+            WowCosIdAutoConfiguration.aggregateGeneratorOf(env).assert().describedAs(key).isEqualTo("custom")
+        }
+
+        val envVarSpellings = listOf(
+            "WOW_COSID_AGGREGATEGENERATOR",
+            "WOW_COSID_AGGREGATE_GENERATOR",
+            "wow_cosid_aggregategenerator",
+        )
+        for (variable in envVarSpellings) {
+            val env = StandardEnvironment().apply {
+                propertySources.addFirst(SystemEnvironmentPropertySource("systemEnvironment", mapOf(variable to "env")))
+            }
+            ConfigurationKeys.of(javaClass.classLoader).check(env)
+            val bound = Binder.get(env).bindOrCreate(WowCosIdProperties.PREFIX, WowCosIdProperties::class.java)
+            bound.aggregateGenerator.assert().describedAs(variable).isEqualTo("env")
+            WowCosIdAutoConfiguration.aggregateGeneratorOf(env).assert().describedAs(variable).isEqualTo("env")
+        }
+
+        // Higher-precedence camelCase source overrides lower-precedence kebab-case source, with placeholders resolved.
+        val precedence = StandardEnvironment().apply {
+            propertySources.addFirst(
+                MapPropertySource("application.yaml", mapOf("wow.cosid.aggregate-generator" to "lower")),
+            )
+            propertySources.addFirst(
+                MapPropertySource(
+                    "application-prod.yaml",
+                    mapOf("wow.cosid.aggregateGenerator" to "\${CUSTOM_GEN}", "CUSTOM_GEN" to "higher"),
+                ),
+            )
+        }
+        WowCosIdAutoConfiguration.aggregateGeneratorOf(precedence).assert().isEqualTo("higher")
+
+        // Higher-precedence blank value falls back to the default instead of reading a lower-precedence source.
+        val blankOverride = StandardEnvironment().apply {
+            propertySources.addFirst(
+                MapPropertySource("application.yaml", mapOf("wow.cosid.aggregate-generator" to "lower")),
+            )
+            propertySources.addFirst(
+                MapPropertySource("override", mapOf("wow.cosid.aggregateGenerator" to "   ")),
+            )
+        }
+        WowCosIdAutoConfiguration.aggregateGeneratorOf(blankOverride).assert()
             .isEqualTo(WowCosIdProperties().aggregateGenerator)
     }
 

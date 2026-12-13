@@ -15,12 +15,17 @@ package me.ahoo.wow.cosid
 
 import me.ahoo.cosid.runtime.CosIdRuntime
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.config.bindingForm
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Condition
 import org.springframework.context.annotation.ConditionContext
 import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.ConfigurableEnvironment
+import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.env.Environment
+import org.springframework.core.env.PropertySource
+import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.core.type.AnnotatedTypeMetadata
 
 /**
@@ -61,11 +66,77 @@ class WowCosIdAutoConfiguration {
 
         /**
          * The CosId generator of the aggregate types that have none of their own: `wow.cosid.aggregate-generator`,
-         * read from the environment since the module imports no Spring Boot, else [WowCosIdProperties]' default.
+         * read from the environment under Spring's relaxed binding rules (kebab-case, camelCase, snake_case and
+         * environment variables, in property-source precedence order) since the module imports no Spring Boot,
+         * else [WowCosIdProperties]' default.
          */
-        internal fun aggregateGeneratorOf(environment: Environment): String =
-            environment.getProperty(WowCosIdProperties.AGGREGATE_GENERATOR)?.takeIf { it.isNotBlank() }
-                ?: WowCosIdProperties().aggregateGenerator
+        internal fun aggregateGeneratorOf(environment: Environment): String {
+            val configured = if (environment is ConfigurableEnvironment) {
+                relaxedValueOf(environment)
+            } else {
+                environment.getProperty(WowCosIdProperties.AGGREGATE_GENERATOR)
+                    ?: environment.getProperty(AGGREGATE_GENERATOR_CAMEL)
+                    ?: environment.getProperty(AGGREGATE_GENERATOR_SNAKE)
+            }
+            return configured?.takeIf { it.isNotBlank() } ?: WowCosIdProperties().aggregateGenerator
+        }
+
+        private fun relaxedValueOf(environment: ConfigurableEnvironment): String? {
+            for (source in environment.propertySources) {
+                val raw = rawValueIn(source) ?: continue
+                val text = raw as? String
+                    ?: environment.conversionService.convert(raw, String::class.java)
+                    ?: raw.toString()
+                return environment.resolvePlaceholders(text)
+            }
+            return null
+        }
+
+        private fun rawValueIn(source: PropertySource<*>): Any? = when (source) {
+            is SystemEnvironmentPropertySource -> rawInSystemEnvironment(source)
+            is EnumerablePropertySource<*> -> source.getProperty(WowCosIdProperties.AGGREGATE_GENERATOR)
+                ?: source.propertyNames.firstOrNull(::matchesPropertyName)?.let(source::getProperty)
+            else -> source.getProperty(WowCosIdProperties.AGGREGATE_GENERATOR)
+                ?: source.getProperty(AGGREGATE_GENERATOR_CAMEL)
+                ?: source.getProperty(AGGREGATE_GENERATOR_SNAKE)
+        }
+
+        private fun rawInSystemEnvironment(source: SystemEnvironmentPropertySource): Any? {
+            var legacy: Any? = null
+            for (name in source.propertyNames) {
+                if ('.' in name) {
+                    if (matchesPropertyName(name)) {
+                        return source.getProperty(name)
+                    }
+                    continue
+                }
+                val parts = name.split('_').filter(String::isNotEmpty).map(::bindingForm)
+                if (parts == CANONICAL_SEGMENTS) {
+                    return source.getProperty(name)
+                }
+                if (legacy == null && parts == LEGACY_ENV_SEGMENTS) {
+                    legacy = source.getProperty(name)
+                }
+            }
+            return legacy
+        }
+
+        private fun matchesPropertyName(name: String): Boolean {
+            val segments = name.split('.')
+            if (segments.size != CANONICAL_SEGMENTS.size) {
+                return false
+            }
+            return segments.indices.all { index ->
+                val segment = segments[index]
+                segment.all { it.isLetterOrDigit() || it == '-' || it == '_' } &&
+                    bindingForm(segment) == CANONICAL_SEGMENTS[index]
+            }
+        }
+
+        private const val AGGREGATE_GENERATOR_CAMEL: String = "wow.cosid.aggregateGenerator"
+        private const val AGGREGATE_GENERATOR_SNAKE: String = "wow.cosid.aggregate_generator"
+        private val CANONICAL_SEGMENTS: List<String> = listOf("wow", "cosid", "aggregategenerator")
+        private val LEGACY_ENV_SEGMENTS: List<String> = listOf("wow", "cosid", "aggregate", "generator")
 
         private fun runsCosId(context: ConditionContext): Boolean =
             context.beanFactory?.getBeanNamesForType(CosIdRuntime::class.java, true, false)
