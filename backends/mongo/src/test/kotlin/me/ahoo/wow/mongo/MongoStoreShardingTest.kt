@@ -48,6 +48,7 @@ class MongoStoreShardingTest {
         }
     }
     private val database: MongoDatabase = mockk(relaxed = true) {
+        every { withCodecRegistry(any()) } answers { self as MongoDatabase }
         every { withWriteConcern(any()) } answers { self as MongoDatabase }
         every { withTimeout(any(), any()) } answers { self as MongoDatabase }
     }

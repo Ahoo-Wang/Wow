@@ -37,6 +37,9 @@ class ExactBsonTest {
             """{"scale":2.50,"zero":0.0,"exponent":1e3,"small":-1.5E-7,"digits":1.234567890123456789012345678901234}""",
             """{"unicode":"é中文\uD83D\uDE00","escaped":"a\"b\\c\n"}""",
             """{"twice":1,"other":2,"twice":3}""",
+            """{"ref":{"${'$'}ref":"x","${'$'}id":1}}""",
+            """{"${'$'}ref":"x","${'$'}id":1,"${'$'}db":"d","extra":2.50}""",
+            """{"items":[{"${'$'}ref":"x","${'$'}id":1,"extra":true}]}""",
         ],
     )
     fun `the streamed BSON is the one the tree gives, byte for byte`(text: String) {

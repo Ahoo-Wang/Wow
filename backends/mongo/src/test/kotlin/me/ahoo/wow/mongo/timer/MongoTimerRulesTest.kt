@@ -156,6 +156,7 @@ class MongoTimerRulesTest {
             every { namespace } returns MongoNamespace("wow", "wow_timer__shop__order")
         }
         val database = mockk<MongoDatabase>(relaxed = true) {
+            every { withCodecRegistry(any()) } returns this
             every { withReadConcern(any()) } returns this
             every { withWriteConcern(any()) } returns this
             every { withReadPreference(any()) } returns this
@@ -262,6 +263,7 @@ class MongoTimerRulesTest {
             every { find(any<Bson>()) } returns timerFind
         }
         val database = mockk<MongoDatabase>(relaxed = true) {
+            every { withCodecRegistry(any()) } returns this
             every { withReadConcern(any()) } returns this
             every { withWriteConcern(any()) } returns this
             every { withReadPreference(any()) } returns this

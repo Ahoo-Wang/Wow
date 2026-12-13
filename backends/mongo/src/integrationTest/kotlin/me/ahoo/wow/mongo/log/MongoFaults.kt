@@ -29,6 +29,7 @@ import com.mongodb.client.result.InsertManyResult
 import com.mongodb.client.result.InsertOneResult
 import me.ahoo.wow.mongo.MongoFailures
 import org.bson.Document
+import org.bson.codecs.configuration.CodecRegistry
 import org.bson.conversions.Bson
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -75,6 +76,9 @@ private class Faults(
  * it is given a timeout, a write concern or a read preference (`MongoDatabases.of` gives all three).
  */
 private class FaultyDatabase(private val real: MongoDatabase, private val faults: Faults) : MongoDatabase by real {
+    override fun withCodecRegistry(codecRegistry: CodecRegistry): MongoDatabase =
+        FaultyDatabase(real.withCodecRegistry(codecRegistry), faults)
+
     override fun withTimeout(timeout: Long, timeUnit: TimeUnit): MongoDatabase =
         FaultyDatabase(real.withTimeout(timeout, timeUnit), faults)
 

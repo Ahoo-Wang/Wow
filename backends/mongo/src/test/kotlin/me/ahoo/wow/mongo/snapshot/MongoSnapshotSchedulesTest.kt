@@ -83,6 +83,7 @@ class MongoSnapshotSchedulesTest {
             every { find(any<Bson>()) } returns iterableOf(emptyList())
         }
         val database = mockk<MongoDatabase>(relaxed = true) {
+            every { withCodecRegistry(any()) } returns this
             every { withReadConcern(any()) } returns this
             every { withWriteConcern(any()) } returns this
             every { withReadPreference(any()) } returns this

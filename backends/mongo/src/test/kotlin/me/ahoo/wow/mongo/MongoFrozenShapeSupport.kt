@@ -78,6 +78,7 @@ internal object MongoFrozenShapeSupport {
 
     private fun configureRecordingDatabase(database: MongoDatabase, existing: MutableSet<String>) {
         every { database.name } returns DB
+        every { database.withCodecRegistry(any()) } returns database
         every { database.withWriteConcern(any()) } returns database
         every { database.withReadConcern(any()) } returns database
         every { database.withReadPreference(any()) } returns database
@@ -156,6 +157,7 @@ internal object MongoFrozenShapeSupport {
     ): Pair<MongoClient, MongoDatabase> {
         val database = mockk<MongoDatabase>(relaxed = true) {
             every { name } returns DB
+            every { withCodecRegistry(any()) } returns this
             every { withWriteConcern(any()) } returns this
             every { withReadConcern(any()) } returns this
             every { withReadPreference(any()) } returns this
