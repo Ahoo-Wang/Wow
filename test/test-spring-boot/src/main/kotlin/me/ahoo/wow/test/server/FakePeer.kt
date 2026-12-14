@@ -15,6 +15,7 @@ package me.ahoo.wow.test.server
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.result.CommandResult
@@ -25,6 +26,8 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.api.wire.ScopeHeader
+import me.ahoo.wow.api.wire.WaitHeader
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.DeclaredServices
@@ -39,12 +42,15 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.BodyAggregateIds
 import me.ahoo.wow.spi.json.WowJson
 import org.slf4j.LoggerFactory
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
+import org.springframework.http.InvalidMediaTypeException
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
@@ -93,10 +99,14 @@ fun fakePeer(context: String, callers: Map<String, List<String>> = emptyMap()): 
  * node would decode it, and answers it as [answer] says, a success by default. It refuses a request that names no
  * service (`Wow-Service`) or no root command (`Wow-Call`) with 403 `wow.auth.forbidden`, and a command the calling
  * service may not call with 403 `wow.call.command-forbidden` ([CallPermits]): as a peer whose configuration lists no
- * `wow.callers`, every system command (`wow.*`, the lifecycle's restore among them). It records neither, as a peer's
- * internal port does. A `Wow-Call` that does not parse, or a body that is not JSON or does not read as its command's
- * class, is 400 `wow.command.malformed`, as the peer answers it; a body its command's constraints refuse is accepted by
- * the fake and refused by the real peer (`wow.command.invalid`). Closing it stops its port.
+ * `wow.callers`, every system command (`wow.*`, the lifecycle's restore among them). It mirrors the internal port's
+ * malformed-request refusals without recording the call: a query parameter, a malformed `Wow-Scope` or `If-Match` is
+ * 400 `wow.request.malformed` (`If-Match: *` on a creation command is 412 `wow.aggregate.version-mismatch`), a
+ * malformed `Wow-Wait` or `Wow-Wait-Timeout` is 400 `wow.wait.invalid`, a non-JSON or missing `Content-Type` on a
+ * body or `POST` is 415, and a blank or unparseable `Wow-Call`, a blank `Wow-Request-Id`, a `Wow-Scope` on a call, or
+ * a body that is not JSON or does not read as its command's class is 400 `wow.command.malformed`. A body its
+ * command's constraints refuse is accepted by the fake and refused by the real peer (`wow.command.invalid`). Closing
+ * it stops its port.
  */
 class FakePeer internal constructor(
     val context: String,
@@ -183,7 +193,7 @@ class FakePeer internal constructor(
         val headers = request.headers()
         // The service a request names, read as the peer's internal port reads it.
         val service = DeclaredServices.nameOf(request)
-        val callHeader = headers.firstHeader(WowHeaders.CALL)?.takeIf { it.isNotBlank() }
+        val callHeader = headers.firstHeader(WowHeaders.CALL)?.trim()
         if (service == null || callHeader == null) {
             val detail = "A call names its service (${WowHeaders.SERVICE}) and its root command (${WowHeaders.CALL})."
             return statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, detail).respond()
@@ -196,17 +206,8 @@ class FakePeer internal constructor(
                 invalid.message ?: "${WowHeaders.CALL} does not parse.",
             ).respond()
         }
-        val aggregate = command.aggregate
-        permits.refusal(DeclaredServices.callerOf(service), aggregate.context, aggregate.name, command.manifest.name)
-            ?.let { refusal ->
-                // As the peer's CommandHandler refuses it, before the body is read; the call is not recorded.
-                return Problem(
-                    HttpStatus.FORBIDDEN.value(),
-                    "The service may not call this command.",
-                    refusal,
-                    CallPermits.COMMAND_FORBIDDEN,
-                ).respond()
-            }
+        checkRequest(request, command, service)?.let { return it.respond() }
+        val requestId = headers.firstHeader(WowHeaders.REQUEST_ID)?.trim()
         val body = request.awaitBodyOrNull<ByteArray>()?.takeIf { it.isNotEmpty() }
         // Read as the peer reads a body: refused when it is not JSON, gives a property twice, or does not read as its
         // command's class (a property the class lacks among the reasons). The command's constraints are not checked.
@@ -234,7 +235,7 @@ class FakePeer internal constructor(
             ref = aggregateId?.let { command.aggregate.ref(root.tenantId, it) }
                 ?: command.aggregate.unassigned(root.tenantId),
             service = service,
-            requestId = headers.firstHeader(WowHeaders.REQUEST_ID),
+            requestId = requestId,
             call = root,
         )
         lock.withLock {
@@ -242,6 +243,145 @@ class FakePeer internal constructor(
             received.signalAll()
         }
         return rule(call).respond(call, command, statuses)
+    }
+
+    private fun checkRequest(request: ServerRequest, command: PeerCommand, service: String): Problem? {
+        refuseQueryParameters(request)?.let { return it }
+        val aggregate = command.aggregate
+        permits.refusal(DeclaredServices.callerOf(service), aggregate.context, aggregate.name, command.manifest.name)
+            ?.let { refusal ->
+                // As the peer's CommandHandler refuses it, before the body is read; the call is not recorded.
+                return Problem(
+                    HttpStatus.FORBIDDEN.value(),
+                    "The service may not call this command.",
+                    refusal,
+                    CallPermits.COMMAND_FORBIDDEN,
+                )
+            }
+        checkJsonBody(request)?.let { return it }
+        checkIfMatch(request, command)?.let { return it }
+        val headers = request.headers()
+        val scopeHeader = headers.header(WowHeaders.SCOPE).takeIf { it.isNotEmpty() }?.joinToString(", ") { it.trim() }
+        if (scopeHeader != null) {
+            try {
+                ScopeHeader.parse(scopeHeader)
+            } catch (invalid: IllegalArgumentException) {
+                return statuses.problemOf(FrameworkCodes.REQUEST_MALFORMED, invalid.message!!)
+            }
+        }
+        checkWait(request)?.let { return it }
+        if (headers.firstHeader(WowHeaders.REQUEST_ID)?.isBlank() == true) {
+            return statuses.problemOf(FrameworkCodes.COMMAND_MALFORMED, "A request id, when given, is not blank.")
+        }
+        if (scopeHeader != null) {
+            return statuses.problemOf(
+                FrameworkCodes.COMMAND_MALFORMED,
+                "A call names its scope in the call, not in ${WowHeaders.SCOPE}.",
+            )
+        }
+        return null
+    }
+
+    private fun refuseQueryParameters(request: ServerRequest): Problem? {
+        val name = request.queryParams().keys.firstOrNull() ?: return null
+        val detail = "'$name' is a query parameter, which no command route takes: a command reads its body and its " +
+            "headers alone."
+        return statuses.problemOf(FrameworkCodes.REQUEST_MALFORMED, detail)
+            .copyWith(violations = listOf(Violation(name, FrameworkCodes.REQUEST_MALFORMED, detail)))
+    }
+
+    private fun checkJsonBody(request: ServerRequest): Problem? {
+        val type = try {
+            request.headers().contentType().orElse(null)
+        } catch (_: InvalidMediaTypeException) {
+            return Problem.ofStatus(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Content-Type does not parse.")
+        }
+        if (type == null) {
+            val headers = request.headers()
+            val length = headers.contentLength()
+            val hasBody = (length.isPresent && length.asLong > 0) ||
+                headers.header(HttpHeaders.TRANSFER_ENCODING).isNotEmpty()
+            return if (request.method() == HttpMethod.POST || hasBody) {
+                Problem.ofStatus(
+                    HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                    "A command is sent with Content-Type application/json or application/*+json; none was given.",
+                )
+            } else {
+                null
+            }
+        }
+        val json = type.type == MediaType.APPLICATION_JSON.type &&
+            (type.subtype == MediaType.APPLICATION_JSON.subtype || type.subtype.endsWith("+json"))
+        return if (json) {
+            null
+        } else {
+            Problem.ofStatus(
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                "A command is sent as application/json or application/*+json, not $type.",
+            )
+        }
+    }
+
+    private fun checkIfMatch(request: ServerRequest, command: PeerCommand): Problem? {
+        val lines = request.headers().header(WowHeaders.IF_MATCH)
+        if (lines.isEmpty()) {
+            return null
+        }
+        if (command.manifest.name in SystemCommandGroups.OPERATIONAL) {
+            return statuses.problemOf(
+                FrameworkCodes.REQUEST_MALFORMED,
+                "${command.manifest.name} takes no ${WowHeaders.IF_MATCH}: it acts on Wow's built-in " +
+                    "${command.aggregate.name} aggregate, whose version no state read shows.",
+            )
+        }
+        val value = lines.joinToString(", ") { it.trim() }
+        val tags = parseEntityTags(value)
+            ?: return statuses.problemOf(
+                FrameworkCodes.REQUEST_MALFORMED,
+                "If-Match is * or a list of entity tags, such as \"3\": '$value'.",
+            )
+        if (tags.isEmpty()) {
+            return if (command.manifest.creation == Creation.REQUIRED) {
+                val code = FrameworkCodes.AGGREGATE_VERSION_MISMATCH
+                val status = statuses.status(code, command.aggregate.context, ifMatch = true)
+                Problem(
+                    status,
+                    statuses.title(code, command.aggregate.context, status),
+                    "If-Match: * names an aggregate that exists; this command creates one.",
+                    code,
+                )
+            } else {
+                null
+            }
+        }
+        val versions = tags.mapNotNull { VERSION_TAG.matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }.toSet()
+        return when (versions.size) {
+            1 -> null
+            0 -> statuses.problemOf(
+                FrameworkCodes.REQUEST_MALFORMED,
+                "If-Match names no version of the aggregate, as a strong tag such as \"3\" does: '$value'.",
+            )
+            else -> statuses.problemOf(
+                FrameworkCodes.REQUEST_MALFORMED,
+                "A command takes one expected version; If-Match names ${versions.sorted().joinToString()}.",
+            )
+        }
+    }
+
+    private fun checkWait(request: ServerRequest): Problem? {
+        val headers = request.headers()
+        val plan = headers.firstHeader(WowHeaders.WAIT)?.trim()
+        val timeout = headers.firstHeader(WowHeaders.WAIT_TIMEOUT)?.trim()
+        if (plan == null && timeout == null) {
+            return null
+        }
+        return try {
+            plan?.let(WaitHeader::parse)
+            timeout?.let(WaitHeader::parseTimeout)
+            null
+        } catch (invalid: IllegalArgumentException) {
+            statuses.problemOf(FrameworkCodes.WAIT_INVALID, invalid.message ?: "The wait does not parse.")
+        }
     }
 
     /**
@@ -266,6 +406,30 @@ class FakePeer internal constructor(
 
         /** Wow's JSON, refusing a property given twice in one object, as the peer's reader of a request does. */
         val STRICT: ObjectReader = WowJson.mapper.reader().with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+
+        private const val TAG_SEPARATORS = " \t,"
+        private val ENTITY_TAG = Regex("""(?:(W)/)?"([\x21\x23-\x7E\x80-\xFF]*)"[ \t]*""")
+        private val VERSION_TAG = Regex("""(0|[1-9][0-9]{0,9})(-[0-9a-f]{16})?""")
+
+        /**
+         * Parses an RFC 9110 `If-Match` header: empty list for `*`, a non-empty list of strong tag values (with `""`
+         * for weak tags, which name no version), or null when the header does not parse.
+         */
+        fun parseEntityTags(value: String): List<String>? {
+            val trimmed = value.trim()
+            if (trimmed == "*") return emptyList()
+            val tags = ArrayList<String>()
+            var i = 0
+            while (i < trimmed.length) {
+                while (i < trimmed.length && trimmed[i] in TAG_SEPARATORS) i++
+                if (i >= trimmed.length) break
+                val match = ENTITY_TAG.matchAt(trimmed, i) ?: return null
+                tags += if (match.groupValues[1].isEmpty()) match.groupValues[2] else ""
+                i = match.range.last + 1
+                if (i < trimmed.length && trimmed[i] != ',') return null
+            }
+            return tags.takeIf { it.isNotEmpty() }
+        }
 
         /** The contract on [classLoader] that declares [context]; refused when none does. */
         fun contractOf(context: String, classLoader: ClassLoader): Manifest {
