@@ -358,7 +358,6 @@ describe('a sort naming a shown array of objects', () => {
         name: 'body',
         label: 'Events',
         kind: 'elementMatch',
-        sortable: true,
         elementTitle: 'name',
         elements: [
           { name: 'name', label: 'Event', kind: 'string' },
@@ -433,7 +432,13 @@ describe('a sort naming a shown array of objects', () => {
             title: 'Stream',
             scope: 'personal',
             revision: '1',
-            config: sorted('body'),
+            config: recordConfig({
+              sort: [{ field: 'aggregateId', direction: SortDirection.ASC }],
+              table: {
+                columns: [{ field: 'aggregateId' }, { field: 'body' }],
+              },
+              card: { title: 'aggregateId', fields: [] },
+            }),
           },
         ],
       }),

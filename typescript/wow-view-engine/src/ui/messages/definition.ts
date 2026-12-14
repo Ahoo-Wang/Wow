@@ -46,6 +46,8 @@ export const definitionMessages = {
     'The analysis capability offers no metric to start from.',
   'definition.field.cell-invalid':
     '{field} declares an unknown cell renderer: {value}.',
+  'definition.field.element-match-unsortable':
+    '{field} holds an array of objects, which cannot be sorted.',
   'definition.field.element-title-unknown':
     '{field} titles its elements by {title}, which its elements do not declare.',
   'definition.field.element-title-not-a-value':

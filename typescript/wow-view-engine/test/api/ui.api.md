@@ -1820,6 +1820,7 @@ const enCatalogue: {
     'definition.analysis.limit-invalid': string;
     'definition.analysis.no-metric': string;
     'definition.field.cell-invalid': string;
+    'definition.field.element-match-unsortable': string;
     'definition.field.element-title-unknown': string;
     'definition.field.element-title-not-a-value': string;
     'definition.field.editor-removed': string;

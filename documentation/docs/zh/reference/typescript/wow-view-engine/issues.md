@@ -368,6 +368,7 @@ export type IssuePath = (string | number)[];
 | `definition.field.deprecated` | {field} 已被数据源弃用（{message}），保留它请写明理由。 |
 | `definition.field.duplicate` | 字段 {field} 声明了两次。 |
 | `definition.field.editor-removed` | {field} 声明了 editor，这个成员已经没有了，删掉即可。 |
+| `definition.field.element-match-unsortable` | {field} 存放的是对象数组，不能排序。 |
 | `definition.field.element-search-fields-required` | {field} 在条目里搜索，要写明它搜条目的哪些字段。 |
 | `definition.field.element-title-not-a-value` | {field} 以 {title} 作为元素的标题，但它不持有可读的值。 |
 | `definition.field.element-title-unknown` | {field} 以 {title} 作为元素的标题，但它的元素没有声明这个字段。 |

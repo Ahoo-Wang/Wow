@@ -128,8 +128,10 @@ function buildField(
   const comparable = described.comparable !== false;
 
   // An entry's field is read inside its record, not what records are
-  // ordered by: offered as a sort only where the host asks.
+  // ordered by: offered as a sort only where the host asks. An array of
+  // objects (`elementMatch`) cannot be sorted, whatever a descriptor says (#9147).
   const sorts =
+    kind !== 'elementMatch' &&
     comparable &&
     (build.paging === 'cursor' ? described.sort.cursor : described.sort.paged);
   // A reference read as names sorts by its stored id, which no reader

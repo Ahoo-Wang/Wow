@@ -368,6 +368,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `definition.field.deprecated` | {field} is deprecated by its source ({message}); say why it is kept. |
 | `definition.field.duplicate` | The field {field} is declared twice. |
 | `definition.field.editor-removed` | {field} declares an editor, which no longer exists; delete the member. |
+| `definition.field.element-match-unsortable` | {field} holds an array of objects, which cannot be sorted. |
 | `definition.field.element-search-fields-required` | {field} searches inside an entry, so it has to name the entry fields it looks in. |
 | `definition.field.element-title-not-a-value` | {field} titles its elements by {title}, which holds no value of its own to read. |
 | `definition.field.element-title-unknown` | {field} titles its elements by {title}, which its elements do not declare. |

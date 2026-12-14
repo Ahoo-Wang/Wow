@@ -1218,6 +1218,101 @@ describe('ViewEngine and an unusable definition', () => {
       ]);
   });
 
+  /**
+   * An array of objects (`elementMatch`) has no single value to order by,
+   * and no Wow storage sorts it (#9147).
+   */
+  it('refuses sortable: true on elementMatch fields, at root or nested (#9147)', () => {
+    const admit = (field: FieldDefinition) =>
+      validateDefinition(
+        ordersDefinition({
+          id: 'events',
+          title: 'Events',
+          source: 'events',
+          fields: [
+            {
+              name: 'aggregateId',
+              label: 'Aggregate',
+              kind: 'string',
+              sortable: true,
+            },
+            field,
+          ],
+          record: {
+            rowKey: 'aggregateId',
+            paging: 'paged',
+            layouts: ['table'],
+          },
+          analysis: undefined,
+          views: [],
+        }),
+        builtinFieldKindRegistry,
+      );
+
+    const rootIssues = admit({
+      name: 'body',
+      label: 'Events',
+      kind: 'elementMatch',
+      sortable: true,
+      elementTitle: 'name',
+      elements: [{ name: 'name', label: 'Event', kind: 'string' }],
+    });
+    expect(rootIssues).toEqual([
+      {
+        code: 'definition.field.element-match-unsortable',
+        severity: 'error',
+        path: ['fields', 1, 'sortable'],
+        params: { field: 'body' },
+      },
+    ]);
+
+    const nestedIssues = admit({
+      name: 'body',
+      label: 'Events',
+      kind: 'elementMatch',
+      elements: [
+        {
+          name: 'steps',
+          label: 'Steps',
+          kind: 'elementMatch',
+          sortable: true,
+          elements: [{ name: 'name', label: 'Step', kind: 'string' }],
+        },
+      ],
+    });
+    expect(nestedIssues).toEqual([
+      {
+        code: 'definition.field.element-match-unsortable',
+        severity: 'error',
+        path: ['fields', 1, 'elements', 0, 'sortable'],
+        params: { field: 'steps' },
+      },
+    ]);
+
+    // Unsortable or explicitly false `elementMatch`, scalar arrays, and
+    // sortable scalar children inside `elements` remain admitted.
+    expect(
+      admit({
+        name: 'body',
+        label: 'Events',
+        kind: 'elementMatch',
+        sortable: false,
+        elementTitle: 'name',
+        elements: [
+          { name: 'name', label: 'Event', kind: 'string', sortable: true },
+        ],
+      }),
+    ).toEqual([]);
+    expect(
+      admit({
+        name: 'tags',
+        label: 'Tags',
+        kind: 'array',
+        sortable: true,
+      }),
+    ).toEqual([]);
+  });
+
   it('admits every reading and every tone it can draw', () => {
     for (const cell of FIELD_CELL_IDS) {
       expect(
