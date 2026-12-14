@@ -21,28 +21,33 @@ export const RUNNER_PROFILES = {
     maxRunSeconds: 7200,
     testMaxParallelForks: 4,
     gradlePluginTestMaxParallelForks: 4,
+    integrationTestMaxParallelForks: 3,
   },
   'gcp-c3d-16-cache-writer': {
     machineType: 'c3d-standard-16',
     fallbackMachineTypes: ['c2d-standard-16', 'n2-standard-16'],
     spot: true,
     cacheWriterOnly: true,
+    maxActive: 1,
     diskType: 'pd-ssd',
     diskSizeGb: 100,
     maxRunSeconds: 7200,
     testMaxParallelForks: 4,
     gradlePluginTestMaxParallelForks: 4,
+    integrationTestMaxParallelForks: 3,
   },
   'gcp-c3d-16-nocache': {
     machineType: 'c3d-standard-16',
     fallbackMachineTypes: ['c2d-standard-16', 'n2-standard-16'],
     spot: true,
     noCache: true,
+    maxActive: 1,
     diskType: 'pd-ssd',
     diskSizeGb: 100,
     maxRunSeconds: 7200,
     testMaxParallelForks: 4,
     gradlePluginTestMaxParallelForks: 4,
+    integrationTestMaxParallelForks: 3,
   },
   'gcp-c3d-8': {
     machineType: 'c3d-standard-8',
@@ -53,6 +58,7 @@ export const RUNNER_PROFILES = {
     maxRunSeconds: 5400,
     testMaxParallelForks: 3,
     gradlePluginTestMaxParallelForks: 2,
+    integrationTestMaxParallelForks: 1,
   },
   'gcp-c3d-8-ondemand': {
     machineType: 'c3d-standard-8',
@@ -63,6 +69,7 @@ export const RUNNER_PROFILES = {
     maxRunSeconds: 12600,
     testMaxParallelForks: 3,
     gradlePluginTestMaxParallelForks: 2,
+    integrationTestMaxParallelForks: 1,
   },
 };
 
@@ -330,6 +337,7 @@ export function buildStartupScript({
     `ACTIONS_RUNNER_HOOK_JOB_STARTED=${JOB_GUARD_HOOK_PATH}`,
     `WOW_TEST_MAX_PARALLEL_FORKS=${profile.testMaxParallelForks}`,
     `WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=${profile.gradlePluginTestMaxParallelForks}`,
+    `WOW_INTEGRATION_TEST_MAX_PARALLEL_FORKS=${profile.integrationTestMaxParallelForks ?? 1}`,
   ];
   if (internalCacheUrl) {
     envLines.push(`WOW_GRADLE_CACHE_INTERNAL_URL=${internalCacheUrl}`);
@@ -511,6 +519,8 @@ async function listActiveRunners(config, gcpToken) {
         runners.set(vm.name, {
           name: vm.name,
           label: vm.labels?.['wow-ci-profile'] || '',
+          status: vm.status || '',
+          createdAtMs: Date.parse(vm.creationTimestamp || '') || 0,
           zone,
         });
       }
@@ -519,10 +529,172 @@ async function listActiveRunners(config, gcpToken) {
   return runners;
 }
 
+/** Count unique active + in-flight VMs carrying a specific profile label. */
+export function countActiveForLabel(activeRunners, pendingVms, label) {
+  const names = new Set();
+  for (const vm of activeRunners.values()) {
+    if (vm.label === label) names.add(vm.name);
+  }
+  for (const [vmName, vmLabel] of pendingVms.entries()) {
+    if (vmLabel === label) names.add(vmName);
+  }
+  return names.size;
+}
+
+const LIVE_VM_STATUSES = new Set(['PROVISIONING', 'STAGING', 'RUNNING']);
+
+/**
+ * Count VMs per profile label that are still booting or idle-listening and can claim a
+ * queued job. Excludes VMs already running an `in_progress` job and VMs in `STOPPING` /
+ * `SUSPENDING` / `TERMINATED` states (which still hold GCE quota briefly after job
+ * completion but will never pick up a new job).
+ */
+export function countBootingByLabel(
+  activeRunners,
+  pendingVms,
+  inProgressRunnerNames,
+) {
+  const bootingByLabel = new Map();
+  const counted = new Set();
+  for (const vm of activeRunners.values()) {
+    if (
+      LIVE_VM_STATUSES.has(vm.status) &&
+      !inProgressRunnerNames.has(vm.name) &&
+      vm.label
+    ) {
+      counted.add(vm.name);
+      bootingByLabel.set(vm.label, (bootingByLabel.get(vm.label) || 0) + 1);
+    }
+  }
+  for (const [vmName, label] of pendingVms.entries()) {
+    if (!inProgressRunnerNames.has(vmName) && !counted.has(vmName)) {
+      bootingByLabel.set(label, (bootingByLabel.get(label) || 0) + 1);
+    }
+  }
+  return bootingByLabel;
+}
+
+/**
+ * Select RUNNING VMs older than `minAgeMs` as candidates for idle-orphan reaping.
+ * Excludes any VM currently assigned to an `in_progress` GitHub job; callers MUST
+ * still verify via `isGitHubRunnerBusy` (fail-closed) before deleting.
+ */
+export function selectIdleOrphanCandidates(
+  activeRunners,
+  {
+    nowMs = Date.now(),
+    minAgeMs = 480_000,
+    inProgressRunnerNames = new Set(),
+  } = {},
+) {
+  const candidates = [];
+  for (const vm of activeRunners.values()) {
+    if (
+      vm.status === 'RUNNING' &&
+      vm.createdAtMs > 0 &&
+      nowMs - vm.createdAtMs >= minAgeMs &&
+      !inProgressRunnerNames.has(vm.name)
+    ) {
+      candidates.push(vm);
+    }
+  }
+  return candidates;
+}
+
+/** List runner names currently assigned to `in_progress` GitHub jobs; returns null on API error (fail-closed). */
+async function listInProgressRunnerNames(config, ghToken) {
+  const ghHeaders = {
+    Authorization: `Bearer ${ghToken}`,
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'wow-gcp-ci-dispatcher',
+  };
+  try {
+    const runsRes = await fetch(
+      `https://api.github.com/repos/${config.allowedRepository}/actions/runs?status=in_progress&per_page=20`,
+      { headers: ghHeaders },
+    );
+    if (!runsRes.ok) return null;
+    const { workflow_runs: runs = [] } = await runsRes.json();
+    const names = new Set();
+    for (const run of runs) {
+      const jobsRes = await fetch(
+        `https://api.github.com/repos/${config.allowedRepository}/actions/runs/${run.id}/jobs?per_page=100`,
+        { headers: ghHeaders },
+      );
+      if (!jobsRes.ok) return null;
+      const { jobs = [] } = await jobsRes.json();
+      for (const job of jobs) {
+        if (job.status === 'in_progress' && job.runner_name) {
+          names.add(job.runner_name);
+        }
+      }
+    }
+    return names;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reap idle orphan VMs (e.g. VMs booted for a job that was cancelled before the runner
+ * registered, which would otherwise sit idle until `maxRunSeconds`). Fails closed via
+ * both `listInProgressRunnerNames` and `isGitHubRunnerBusy` so an active runner is
+ * never deleted.
+ */
+async function reapIdleOrphanVms(config, gcpToken, ghToken) {
+  const activeRunners = await listActiveRunners(config, gcpToken);
+  const minAgeMs = config.idleOrphanAgeMs || 480_000;
+  const preliminary = selectIdleOrphanCandidates(activeRunners, { minAgeMs });
+  if (preliminary.length === 0) return 0;
+
+  const inProgressRunnerNames = await listInProgressRunnerNames(
+    config,
+    ghToken,
+  );
+  if (!inProgressRunnerNames) return 0;
+
+  const candidates = selectIdleOrphanCandidates(activeRunners, {
+    minAgeMs,
+    inProgressRunnerNames,
+  });
+  if (candidates.length === 0) return 0;
+
+  const toDelete = [];
+  await Promise.all(
+    candidates.map(async vm => {
+      const busy = await isGitHubRunnerBusy(config, ghToken, vm.name);
+      if (!busy) {
+        toDelete.push(vm.name);
+      }
+    }),
+  );
+  if (toDelete.length === 0) return 0;
+
+  await deleteRunnerVmIfPresent(config, gcpToken, toDelete);
+  console.warn(
+    `Reaped ${toDelete.length} idle orphan runner VM(s): ${toDelete.join(', ')}`,
+  );
+  return toDelete.length;
+}
+
 /** Extract the vCPU count of a profile's primary GCE machineType (e.g. `c3d-standard-16` -> 16). */
 function profileVcpuCount(profile) {
   const match = /-(\d+)$/.exec(profile?.machineType || '');
   return match ? Number(match[1]) : 8;
+}
+
+/**
+ * Whether a GCE error string reflects a global or project/region-wide quota limit where
+ * trying fallback machine families or zones in the same region cannot succeed.
+ */
+export function isGlobalOrRegionQuotaError(detail) {
+  if (!detail || !detail.includes('QUOTA_EXCEEDED')) return false;
+  return (
+    detail.includes('CPUS_ALL_REGIONS') ||
+    detail.includes('INSTANCES') ||
+    detail.includes('IN_USE_ADDRESSES') ||
+    detail.includes('SSD_TOTAL_GB')
+  );
 }
 
 /**
@@ -630,20 +802,12 @@ async function drainQueuedJobs(
 
   const prioritized = prioritizeQueuedJobs(queuedJobs);
 
-  // Count active + in-flight VMs per label that have not yet claimed an in_progress job.
-  const bootingByLabel = new Map();
-  const countedBooting = new Set();
-  for (const vm of initialActive.values()) {
-    if (!inProgressRunnerNames.has(vm.name) && vm.label) {
-      countedBooting.add(vm.name);
-      bootingByLabel.set(vm.label, (bootingByLabel.get(vm.label) || 0) + 1);
-    }
-  }
-  for (const [vmName, label] of pendingVms.entries()) {
-    if (!inProgressRunnerNames.has(vmName) && !countedBooting.has(vmName)) {
-      bootingByLabel.set(label, (bootingByLabel.get(label) || 0) + 1);
-    }
-  }
+  // Count live booting/idle VMs per label (excluding STOPPING/TERMINATED VMs and busy runners).
+  const bootingByLabel = countBootingByLabel(
+    initialActive,
+    pendingVms,
+    inProgressRunnerNames,
+  );
 
   let launched = 0;
   const maxDrainPerCall = Math.min(
@@ -688,14 +852,28 @@ async function drainQueuedJobs(
           ...pendingVms.keys(),
         ]).size;
         if (effectiveSize >= config.maxConcurrentRunners) {
-          return false;
+          return 'cap';
+        }
+        const profileLimit = candidate.selected.profile.maxActive;
+        if (
+          profileLimit &&
+          countActiveForLabel(
+            currentActive,
+            pendingVms,
+            candidate.selected.label,
+          ) >= profileLimit
+        ) {
+          return 'profile_cap';
         }
         pendingVms.set(name, candidate.selected.label);
-        return true;
+        return 'ok';
       });
-      if (!reserved) {
+      if (reserved === 'cap') {
         instanceQuotaExhausted = true;
         break;
+      }
+      if (reserved === 'profile_cap') {
+        continue;
       }
       batch.push({ ...candidate, name, vcpus });
     }
@@ -726,11 +904,7 @@ async function drainQueuedJobs(
           const detail = String(err.message || err);
           console.error(`Drain failed for ${name} (job ${job.id}):`, detail);
           if (detail.includes('QUOTA_EXCEEDED')) {
-            if (
-              detail.includes('INSTANCES') ||
-              detail.includes('IN_USE_ADDRESSES') ||
-              detail.includes('SSD_TOTAL_GB')
-            ) {
+            if (isGlobalOrRegionQuotaError(detail)) {
               instanceQuotaExhausted = true;
             } else {
               quotaExhaustedVcpus.add(vcpus);
@@ -782,6 +956,12 @@ async function createRunnerVm(
     gradlePluginTestMaxParallelForks:
       config.gradlePluginTestMaxParallelForks ||
       profile.gradlePluginTestMaxParallelForks,
+    integrationTestMaxParallelForks:
+      (profileVcpuCount(profile) >= 16
+        ? config.integrationTestMaxParallelForks16
+        : config.integrationTestMaxParallelForks8) ||
+      profile.integrationTestMaxParallelForks ||
+      1,
   };
   const startupScript = buildStartupScript({
     jitConfig,
@@ -882,6 +1062,10 @@ async function createRunnerVm(
         return { zone, machineType, created: true };
       }
       lastError = `${machineType}@${zone}: ${outcome.detail}`;
+      // Global/region-wide quota limits cannot succeed on any other family or zone in this region.
+      if (isGlobalOrRegionQuotaError(outcome.detail)) {
+        throw new Error(`All zones/families failed for ${name}: ${lastError}`);
+      }
       // On family-level quota exhaustion, skip remaining zones for this machineType.
       if (outcome.detail.includes('QUOTA_EXCEEDED')) {
         break;
@@ -1023,10 +1207,17 @@ function loadConfig(env = process.env) {
     drainMaxPerCall: Number(env.DRAIN_MAX_PER_CALL || 12),
     drainBatchSize: Number(env.DRAIN_BATCH_SIZE || 6),
     drainDeadlineMs: Number(env.DRAIN_DEADLINE_MS || 45_000),
+    idleOrphanAgeMs: Number(env.IDLE_ORPHAN_AGE_MS || 480_000),
     testMaxParallelForks16: Number(env.TEST_MAX_PARALLEL_FORKS_16 || 0),
     testMaxParallelForks8: Number(env.TEST_MAX_PARALLEL_FORKS_8 || 0),
     gradlePluginTestMaxParallelForks: Number(
       env.GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS || 0,
+    ),
+    integrationTestMaxParallelForks16: Number(
+      env.INTEGRATION_TEST_MAX_PARALLEL_FORKS_16 || 0,
+    ),
+    integrationTestMaxParallelForks8: Number(
+      env.INTEGRATION_TEST_MAX_PARALLEL_FORKS_8 || 0,
     ),
     budgetDisableThreshold: Number(env.BUDGET_DISABLE_THRESHOLD || 0.9),
     budgetInvokerSaEmail: env.BUDGET_INVOKER_SA_EMAIL || '',
@@ -1144,12 +1335,31 @@ export function createServer(config = loadConfig()) {
               ...pendingVms.keys(),
             ]).size;
             if (effectiveSize >= config.maxConcurrentRunners) {
-              return { reserved: false, effectiveSize };
+              return { reserved: false, reason: 'cap', effectiveSize };
+            }
+            const profileLimit = selected.profile.maxActive;
+            if (
+              profileLimit &&
+              countActiveForLabel(activeRunners, pendingVms, selected.label) >=
+                profileLimit
+            ) {
+              return {
+                reserved: false,
+                reason: 'profile_cap',
+                effectiveSize,
+              };
             }
             pendingVms.set(name, selected.label);
             return { reserved: true, effectiveSize: effectiveSize + 1 };
           });
           if (!reservation.reserved) {
+            if (reservation.reason === 'profile_cap') {
+              console.log(
+                `Profile cap (${selected.profile.maxActive}) already active for ${selected.label}; deferring ${name}`,
+              );
+              res.writeHead(202).end('profile already active');
+              return;
+            }
             console.warn(
               `Concurrency cap reached (${reservation.effectiveSize}/${config.maxConcurrentRunners}) for ${name}; will drain on next completion`,
             );
@@ -1237,10 +1447,11 @@ export function createServer(config = loadConfig()) {
         }
         const gcpToken = await getGcpAccessToken();
         const ghToken = await getGitHubInstallationToken(config);
+        const reaped = await reapIdleOrphanVms(config, gcpToken, ghToken);
         await deleteRunnerVmIfPresent(config, gcpToken, []);
         const drained = await triggerCoalescedDrain(gcpToken, ghToken);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ reconciled: true, drained }));
+        res.end(JSON.stringify({ reconciled: true, reaped, drained }));
         return;
       }
 
