@@ -456,7 +456,7 @@ class LateSharedMemberTakeoverTest {
         val refs = (1..FailureLedger.DEFAULT_PAGE + 1).map { orderType.ref("t-1", "p-$it") }
         refs.forEach { ledger.park(parking(onCId, it)) }
 
-        val adopted = FormerMemberEntries({ group }, ledger).adopt(shared(), listOf(0))
+        val adopted = FormerMemberEntries({ group }, LogSource(log), ledger).adopt(shared(), listOf(0))
 
         adopted.assert().isEqualTo(mapOf(ON_C to refs.size))
         refs.filter { ledger.parked(sharedId, it) == null }.assert().isEmpty()
@@ -468,7 +468,7 @@ class LateSharedMemberTakeoverTest {
         ledger.park(parking(onCId, orderType.ref("t-1", "o-1")))
         refusingMemberReads.set(true)
 
-        FormerMemberEntries({ group }, watched).adopt(shared(), emptyList()).assert().isEmpty()
+        FormerMemberEntries({ group }, LogSource(log), watched).adopt(shared(), emptyList()).assert().isEmpty()
         ledger.list(sharedId).assert().isEmpty()
     }
 
@@ -484,7 +484,9 @@ class LateSharedMemberTakeoverTest {
             ): List<ParkedAggregate> = throw CancellationException("The scan is stopped.")
         }
 
-        val thrown = runCatching { FormerMemberEntries({ group }, stopping).adoptQuietly(shared(), listOf(0)) { null } }
+        val thrown = runCatching {
+            FormerMemberEntries({ group }, LogSource(log), stopping).adoptQuietly(shared(), listOf(0)) { null }
+        }
 
         thrown.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
     }
@@ -519,7 +521,7 @@ class LateSharedMemberTakeoverTest {
         val merged = CompletableDeferred<Unit>()
         beforeSharedResolve.set {
             ledger.park(parking(onCId, refs[1], fromVersion = 1, failedAt = sameTime))
-            FormerMemberEntries({ group }, ledger).adopt(shared(), listOf(0))
+            FormerMemberEntries({ group }, LogSource(log), ledger).adopt(shared(), listOf(0))
             merged.complete(Unit)
         }
 

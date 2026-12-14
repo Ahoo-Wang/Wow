@@ -53,7 +53,7 @@ internal class ParkedAtStart(
     /** Per subscription, its entries parked in another partition than its key's now, with that partition. */
     private val moved = ConcurrentHashMap<SubscriptionId, Deferred<List<Moved>>>()
 
-    private class Moved(val entry: ParkedAggregate, val now: Int)
+    private class Moved(val entry: ParkedAggregate, val now: Int, val member: SubscriptionId? = null)
 
     /**
      * [subscription]'s parked aggregates in [partitions], by partition, with the entry each is parked by. An entry
@@ -88,12 +88,32 @@ internal class ParkedAtStart(
             }
         }
         if (source.partitionsGrow) {
-            movedOf(subscription.id).filter { it.now in partitions }.forEach { moved ->
-                val entry = rehomed(checkNotNull(source.topic), moved.entry, moved.now)
-                // A false repark: resolved, or re-homed by another start, since the listing.
-                if (ledger.repark(entry, from = moved.entry.partition)) {
-                    logger.warn { "${subscription.name} re-homes ${entry.ref} to partition ${moved.now}: ${entry.reason}" }
-                    parked.getOrPut(moved.now) { HashMap() }[entry.ref] = entry
+            movedOf(subscription).filter { it.now in partitions }.forEach { moved ->
+                if (moved.member == null) {
+                    val entry = rehomed(checkNotNull(source.topic), moved.entry, moved.now)
+                    // A false repark: resolved, or re-homed by another start, since the listing.
+                    if (ledger.repark(entry, from = moved.entry.partition)) {
+                        logger.warn {
+                            "${subscription.name} re-homes ${entry.ref} to partition ${moved.now}: ${entry.reason}"
+                        }
+                        parked.getOrPut(moved.now) { HashMap() }[entry.ref] = entry
+                    }
+                } else {
+                    val current = ledger.parked(moved.member, moved.entry.ref)
+                        ?.takeIf { it.partition == moved.entry.partition && it.failedAt == moved.entry.failedAt }
+                    if (current != null) {
+                        val entry = rehomed(checkNotNull(source.topic), current, moved.now)
+                            .copyWith(subscription = subscription.id, nextAttemptAt = null, revision = 0)
+                        ledger.park(entry)
+                        ledger.resolve(moved.member, current.ref, current.partition, current.failedAt)
+                        logger.warn {
+                            "${subscription.name} re-homes adopted ${entry.ref} to partition ${moved.now}: " +
+                                entry.reason
+                        }
+                        ledger.parked(subscription.id, entry.ref)?.let {
+                            parked.getOrPut(moved.now) { HashMap() }[entry.ref] = it
+                        }
+                    }
                 }
             }
         }
@@ -101,24 +121,32 @@ internal class ParkedAtStart(
     }
 
     /** [subscription]'s moved entries, listed once for this run; a listing that fails is listed again by the next start. */
-    private suspend fun movedOf(subscription: SubscriptionId): List<Moved> {
-        val listing = moved.computeIfAbsent(subscription) { name ->
-            scope.async(start = CoroutineStart.LAZY) { listMoved(name) }
+    private suspend fun movedOf(subscription: Subscription): List<Moved> {
+        val listing = moved.computeIfAbsent(subscription.id) {
+            scope.async(start = CoroutineStart.LAZY) { listMoved(subscription) }
         }
         // Registered before the wait starts the listing: a failed one is always taken out.
-        listing.invokeOnCompletion { failure -> if (failure != null) moved.remove(subscription, listing) }
+        listing.invokeOnCompletion { failure -> if (failure != null) moved.remove(subscription.id, listing) }
         return listing.await()
     }
 
-    private suspend fun listMoved(subscription: SubscriptionId): List<Moved> = buildList {
+    private suspend fun listMoved(subscription: Subscription): List<Moved> = buildList {
+        collectMoved(subscription.id, member = null)
+        subscription.memberNames.forEach { member ->
+            val memberId = SubscriptionId(subscription.context, member)
+            collectMoved(memberId, member = memberId)
+        }
+    }
+
+    private suspend fun MutableList<Moved>.collectMoved(id: SubscriptionId, member: SubscriptionId?) {
         var after: AggregateRef? = null
         do {
-            val page = ledger.list(subscription, after)
+            val page = ledger.list(id, after)
             // An entry of another incarnation is not read again: its position names other records.
             val own = page.filterNot { source.ofAnotherIncarnation(it) }
             own.zip(source.partitionsOf(own)).forEach { (entry, now) ->
                 if (now != entry.partition) {
-                    add(Moved(entry, now))
+                    add(Moved(entry, now, member))
                 }
             }
             after = page.lastOrNull()?.ref
