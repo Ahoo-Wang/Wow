@@ -15,7 +15,6 @@ package me.ahoo.wow.http.internal
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.future.await
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -27,7 +26,6 @@ import me.ahoo.wow.spi.wait.Origin
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
@@ -214,7 +212,12 @@ class NodeOriginResolver(
             .header(WowHeaders.SERVICE, service)
             .GET()
             .build()
-        val response = client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()).await()
+        val response = BoundedHttpExchange.sendBytes(
+            client = client,
+            request = request,
+            timeout = lookupTimeout,
+            maxBytes = MAX_MEMBERS_RESPONSE_BYTES,
+        ) { "Seed $seedAddress did not finish ${InternalHttp.MEMBERS_PATH} within $lookupTimeout." }
         if (response.statusCode() != OK) {
             logger.debug {
                 "Seed $seedAddress answered HTTP ${response.statusCode()} on ${InternalHttp.MEMBERS_PATH} " +
@@ -243,6 +246,7 @@ class NodeOriginResolver(
         private const val OK = 200
         private const val HTTP_DEFAULT_PORT = 80
         private const val MAX_PORT = 65_535
+        internal const val MAX_MEMBERS_RESPONSE_BYTES = 1024 * 1024
 
         /** How long a peer service's member table stays cached. */
         val DEFAULT_CACHE_TTL: Duration = 30.seconds

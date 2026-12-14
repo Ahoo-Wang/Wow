@@ -21,7 +21,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
@@ -41,7 +40,6 @@ import java.net.UnknownHostException
 import java.net.http.HttpClient
 import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.channels.UnresolvedAddressException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -375,12 +373,19 @@ class HttpSignalSender(
     /** The answer from [address] to [body], given [timeoutMillis], or the failure of the request. */
     @Suppress("TooGenericExceptionCaught") // Whatever fails a request is retried or drops its signals.
     private suspend fun post(address: String, body: ByteArray, timeoutMillis: Long): Sent = try {
+        val timeout = timeoutMillis.milliseconds
         val builder = HttpRequest.newBuilder(InternalHttp.uri(address, InternalHttp.SIGNALS_PATH))
-            .timeout(timeoutMillis.milliseconds.toJavaDuration())
+            .timeout(timeout.toJavaDuration())
             .header("Content-Type", InternalHttp.JSON)
         service?.let { builder.header(WowHeaders.SERVICE, it) }
         val request = builder.POST(HttpRequest.BodyPublishers.ofByteArray(body)).build()
-        Sent.Answered(client.sendAsync(request, HttpResponse.BodyHandlers.discarding()).await().statusCode())
+        val response = BoundedHttpExchange.sendDiscarding(
+            client = client,
+            request = request,
+            timeout = timeout,
+            maxBytes = MAX_RESPONSE_BYTES,
+        ) { "Signal delivery to $address timed out after $timeout." }
+        Sent.Answered(response.statusCode())
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
@@ -401,6 +406,7 @@ class HttpSignalSender(
 
         private const val BAD_REQUEST = 400
         private const val CONTENT_TOO_LARGE = 413
+        private const val MAX_RESPONSE_BYTES = 64 * 1024
         private val SUCCESS = 200..299
         private val logger = KotlinLogging.logger {}
     }

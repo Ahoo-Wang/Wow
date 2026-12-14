@@ -13,9 +13,16 @@
 
 package me.ahoo.wow.http.internal
 
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.WaitSignal
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterMembers
 import me.ahoo.wow.runtime.cluster.ForwardReply
@@ -25,10 +32,19 @@ import org.junit.jupiter.api.Test
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.buildAndAwait
 import org.springframework.web.reactive.function.server.coRouter
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.net.URI
+import java.net.http.HttpRequest
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -316,6 +332,150 @@ class NodeOriginResolverTest {
             "http://bad_host:9090",
         ).forEach { invalid ->
             NodeOriginResolver.addressOf(URI.create(invalid)).assert().isNull()
+        }
+    }
+
+    @Test
+    fun `a seed that stalls or overflows its response body fails over to the next healthy seed without hanging close`(): Unit =
+        runBlocking {
+            val oversized = ByteArray(NodeOriginResolver.MAX_MEMBERS_RESPONSE_BYTES + 128) { ' '.code.toByte() }
+            val oversizedServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+                createContext(InternalHttp.MEMBERS_PATH) { exchange ->
+                    exchange.sendResponseHeaders(200, oversized.size.toLong())
+                    runCatching { exchange.responseBody.use { it.write(oversized) } }
+                }
+                start()
+            }
+            val client = InternalHttp.client()
+            try {
+                membersServer("peer-service") {
+                    ClusterMembers(
+                        service = "peer-service",
+                        members = listOf(ClusterMembers.NodeEndpoint("peer-1", "10.0.0.5:9091")),
+                    )
+                }.use { healthy ->
+                    StallingSeed().use { stalling ->
+                        val oversizedUri = URI.create("http://127.0.0.1:${oversizedServer.address.port}")
+                        val healthyUri = URI.create("http://${healthy.address}")
+                        // Warm up the Reactor Netty + WebFlux server once so cold classloading cannot trip lookupTimeout.
+                        BoundedHttpExchange.sendBytes(
+                            client = client,
+                            request = HttpRequest.newBuilder(
+                                InternalHttp.uri(healthy.address, InternalHttp.MEMBERS_PATH),
+                            ).header(WowHeaders.SERVICE, "caller-service").GET().build(),
+                            timeout = 10.seconds,
+                            maxBytes = NodeOriginResolver.MAX_MEMBERS_RESPONSE_BYTES,
+                        ) { "warmup timed out" }.statusCode().assert().isEqualTo(200)
+
+                        val resolver = NodeOriginResolver(
+                            service = "caller-service",
+                            localMember = { _, _ -> null },
+                            serviceSeeds = { listOf(stalling.uri, oversizedUri, healthyUri) },
+                            client = client,
+                            lookupTimeout = 500.milliseconds,
+                        )
+                        val resolved = withTimeoutOrNull(10.seconds) {
+                            resolver.resolve(Origin("peer-service", "peer-1"))
+                        }
+                        resolved.assert().isEqualTo("10.0.0.5:9091")
+                        assertClientClosesPromptly(client)
+                    }
+                }
+            } finally {
+                oversizedServer.stop(0)
+                client.shutdownNow()
+                client.close()
+            }
+        }
+
+    @Test
+    fun `cancelling a stalled origin lookup releases peer lock and cancels the exchange so client close returns`(): Unit =
+        runBlocking {
+            val client = InternalHttp.client()
+            try {
+                membersServer("peer-service") {
+                    ClusterMembers(
+                        service = "peer-service",
+                        members = listOf(ClusterMembers.NodeEndpoint("peer-1", "10.0.0.8:9091")),
+                    )
+                }.use { healthy ->
+                    StallingSeed().use { stalling ->
+                        val seeds = AtomicReference(listOf(stalling.uri))
+                        val resolver = NodeOriginResolver(
+                            service = "caller-service",
+                            localMember = { _, _ -> null },
+                            serviceSeeds = { seeds.get() },
+                            client = client,
+                            lookupTimeout = 30.seconds,
+                            refreshCooldown = 0.milliseconds,
+                        )
+                        val stalledLookup = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                            resolver.resolve(Origin("peer-service", "peer-1"))
+                        }
+                        stalling.stalled.await(5, TimeUnit.SECONDS).assert().isTrue()
+                        stalledLookup.cancelAndJoin()
+                        stalledLookup.isCancelled.assert().isTrue()
+
+                        // peer.lock was released on cancellation, so a subsequent lookup succeeds immediately.
+                        seeds.set(listOf(URI.create("http://${healthy.address}")))
+                        withTimeoutOrNull(2.seconds) {
+                            resolver.resolve(Origin("peer-service", "peer-1"))
+                        }.assert().isEqualTo("10.0.0.8:9091")
+
+                        assertClientClosesPromptly(client)
+                    }
+                }
+            } finally {
+                client.shutdownNow()
+                client.close()
+            }
+        }
+
+    private fun assertClientClosesPromptly(client: java.net.http.HttpClient) {
+        val closed = AtomicBoolean(false)
+        val closer = thread(isDaemon = true, name = "origin-resolver-client-close") {
+            client.close()
+            closed.set(true)
+        }
+        closer.join(5_000)
+        closed.get().assert().describedAs("HttpClient.close() returned within 5s").isTrue()
+    }
+
+    private class StallingSeed : AutoCloseable {
+        private val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        private val sockets = CopyOnWriteArrayList<Socket>()
+        val stalled = CountDownLatch(1)
+        val uri: URI = URI.create("http://127.0.0.1:${server.localPort}")
+        private val thread = thread(isDaemon = true, name = "stalling-members-seed") {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                sockets += socket
+                runCatching {
+                    val input = socket.getInputStream()
+                    val buffer = ByteArray(8 * 1024)
+                    var read = 0
+                    while (read < buffer.size) {
+                        val n = input.read(buffer, read, buffer.size - read)
+                        if (n < 0 || String(buffer, 0, read + n, Charsets.US_ASCII).contains("\r\n\r\n")) break
+                        read += n
+                    }
+                    socket.getOutputStream().apply {
+                        write(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 128\r\n\r\n"
+                                .toByteArray(Charsets.US_ASCII),
+                        )
+                        write('{'.code)
+                        flush()
+                    }
+                    stalled.countDown()
+                }
+            }
+        }
+
+        override fun close() {
+            sockets.forEach { runCatching { it.close() } }
+            runCatching { server.close() }
+            thread.join(5_000)
         }
     }
 }

@@ -13,9 +13,11 @@
 
 package me.ahoo.wow.http.internal
 
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
@@ -38,9 +40,17 @@ import org.springframework.web.reactive.function.server.buildAndAwait
 import org.springframework.web.reactive.function.server.coRouter
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.system.measureTimeMillis
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -505,6 +515,152 @@ class HttpSignalSenderTest {
         sender.send(origin(), signal(1), deadline())
         sender.dropped.assert().isEqualTo(1)
         received.assert().isEmpty()
+    }
+
+    @Test
+    fun `a stalled response body past the wait deadline times out, drops the signal, releases the permit, and does not hang close`(): Unit =
+        runBlocking {
+            val client = InternalHttp.client()
+            try {
+                StallingSignalOrigin().use { stalling ->
+                    val target = AtomicReference(stalling.address)
+                    val sender = HttpSignalSender(
+                        client = client,
+                        options = HttpSignalSenderOptions(concurrency = 1, maxAttempts = 1),
+                        origins = OriginResolver { target.get() },
+                    ).also { senders += it }
+
+                    sender.send(origin(), signal(1), deadline(200.milliseconds))
+                    stalling.stalled.await(5, TimeUnit.SECONDS).assert().isTrue()
+                    val dropped = withTimeoutOrNull(3.seconds) {
+                        while (sender.dropped == 0L) {
+                            delay(25)
+                        }
+                        sender.dropped
+                    }
+                    dropped.assert().isEqualTo(1L)
+
+                    // The single concurrency permit was released, so the next signal to a healthy target succeeds.
+                    target.set(server.address)
+                    sender.send(origin(), signal(2), deadline())
+                    eventually(3.seconds) { received.size == 1 }
+                    received.single().waitId.assert().isEqualTo("w-2")
+
+                    sender.close()
+                    assertClientClosesPromptly(client)
+                }
+            } finally {
+                client.shutdownNow()
+                client.close()
+            }
+        }
+
+    @Test
+    fun `closing HttpSignalSender while a response body stalls cancels the exchange so shared client close returns`(): Unit =
+        runBlocking {
+            val client = InternalHttp.client()
+            try {
+                StallingSignalOrigin().use { stalling ->
+                    val sender = HttpSignalSender(
+                        client = client,
+                        options = HttpSignalSenderOptions(concurrency = 1, maxAttempts = 1),
+                        origins = OriginResolver { stalling.address },
+                    ).also { senders += it }
+
+                    sender.send(origin(), signal(1), deadline(30.seconds))
+                    stalling.stalled.await(5, TimeUnit.SECONDS).assert().isTrue()
+                    sender.close()
+                    assertClientClosesPromptly(client)
+                }
+            } finally {
+                client.shutdownNow()
+                client.close()
+            }
+        }
+
+    @Test
+    fun `an oversized 503 response body is bounded and still retries to completion`(): Unit = runBlocking {
+        val hugeError = "e".repeat(128 * 1024).toByteArray()
+        val attempts = AtomicInteger(0)
+        val originServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext(InternalHttp.SIGNALS_PATH) { exchange ->
+                exchange.requestBody.readBytes()
+                if (attempts.incrementAndGet() == 1) {
+                    exchange.sendResponseHeaders(503, hugeError.size.toLong())
+                    runCatching { exchange.responseBody.use { it.write(hugeError) } }
+                } else {
+                    exchange.sendResponseHeaders(204, -1)
+                    exchange.close()
+                }
+            }
+            start()
+        }
+        val client = InternalHttp.client()
+        try {
+            val sender = HttpSignalSender(
+                client = client,
+                options = HttpSignalSenderOptions(retryBackoff = 20.milliseconds, maxAttempts = 3),
+                origins = OriginResolver { "127.0.0.1:${originServer.address.port}" },
+            ).also { senders += it }
+            sender.send(origin(), signal(1), deadline())
+            eventually(3.seconds) { attempts.get() == 2 }
+            delay(100)
+            sender.dropped.assert().isZero()
+            sender.close()
+            assertClientClosesPromptly(client)
+        } finally {
+            originServer.stop(0)
+            client.shutdownNow()
+            client.close()
+        }
+    }
+
+    private fun assertClientClosesPromptly(client: java.net.http.HttpClient) {
+        val closed = AtomicBoolean(false)
+        val closer = thread(isDaemon = true, name = "signal-sender-client-close") {
+            client.close()
+            closed.set(true)
+        }
+        closer.join(5_000)
+        closed.get().assert().describedAs("HttpClient.close() returned within 5s").isTrue()
+    }
+
+    private class StallingSignalOrigin : AutoCloseable {
+        private val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        private val sockets = CopyOnWriteArrayList<Socket>()
+        val stalled = CountDownLatch(1)
+        val address: String = "127.0.0.1:${server.localPort}"
+        private val thread = thread(isDaemon = true, name = "stalling-signal-origin") {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                sockets += socket
+                runCatching {
+                    val input = socket.getInputStream()
+                    val buffer = ByteArray(8 * 1024)
+                    var read = 0
+                    while (read < buffer.size) {
+                        val n = input.read(buffer, read, buffer.size - read)
+                        if (n < 0 || String(buffer, 0, read + n, Charsets.US_ASCII).contains("\r\n\r\n")) break
+                        read += n
+                    }
+                    socket.getOutputStream().apply {
+                        write(
+                            "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nContent-Length: 64\r\n\r\n"
+                                .toByteArray(Charsets.US_ASCII),
+                        )
+                        write('e'.code)
+                        flush()
+                    }
+                    stalled.countDown()
+                }
+            }
+        }
+
+        override fun close() {
+            sockets.forEach { runCatching { it.close() } }
+            runCatching { server.close() }
+            thread.join(5_000)
+        }
     }
 }
 

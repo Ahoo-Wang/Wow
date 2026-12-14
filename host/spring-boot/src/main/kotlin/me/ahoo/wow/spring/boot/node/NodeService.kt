@@ -313,7 +313,7 @@ internal class NodeService {
         // Validate eagerly at bean creation so misconfigurations fail fast on startup; the node's own internal
         // address is bound later at INTERNAL_SERVER_PHASE, before TopologySyncer starts.
         val active = topology.isActive(selfHosted = selfHosted, discoverable = discoverable)
-        val explicitUrl = topology.url
+        val explicitUrl = topology.url?.let(TopologySyncer::stripUserInfo)
         val resolveTargets: suspend () -> List<URI> = when {
             explicitUrl != null -> {
                 { listOf(explicitUrl) }

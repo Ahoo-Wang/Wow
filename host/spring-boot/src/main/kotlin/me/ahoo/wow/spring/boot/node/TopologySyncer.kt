@@ -20,7 +20,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
@@ -28,6 +27,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.wire.CallHeader
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.internal.BoundedHttpExchange
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.WowJson
@@ -35,9 +35,9 @@ import org.springframework.context.SmartLifecycle
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.time.Clock
 import java.time.Duration
+import kotlin.time.toKotlinDuration
 
 /**
  * Syncs each context of this node's [Manifest] to the ops service over its internal HTTP port on startup,
@@ -147,25 +147,26 @@ class TopologySyncer(
         for (baseUrl in targets) {
             if (!running) return Attempt.Done
             val endpoint = endpointOf(baseUrl, opsContext, payload.contextName)
+            val shown = shownEndpoint(endpoint)
             when (val outcome = sendOnce(endpoint, payload, requestId)) {
                 Outcome.Synced -> {
                     logger.info {
                         "Synced static topology of context '${payload.contextName}' " +
-                            "(digest=${payload.digest.take(12)}) to $endpoint."
+                            "(digest=${payload.digest.take(12)}) to $shown."
                     }
                     return Attempt.Done
                 }
 
                 is Outcome.Rejected -> {
                     logger.warn {
-                        "Ops rejected static topology sync of context '${payload.contextName}' at $endpoint " +
+                        "Ops rejected static topology sync of context '${payload.contextName}' at $shown " +
                             "(status=${outcome.status}): ${outcome.body}"
                     }
                     return Attempt.Done
                 }
 
                 is Outcome.Retryable -> {
-                    lastReason = "$endpoint (${outcome.reason})"
+                    lastReason = "$shown (${outcome.reason})"
                 }
             }
         }
@@ -191,7 +192,12 @@ class TopologySyncer(
             .header(WowHeaders.WAIT, "snapshot")
             .POST(HttpRequest.BodyPublishers.ofByteArray(payload.body))
             .build()
-        val response = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString()).await()
+        val response = BoundedHttpExchange.sendString(
+            client = httpClient,
+            request = request,
+            timeout = timeout.toKotlinDuration(),
+            maxBytes = MAX_RESPONSE_BYTES,
+        ) { "Ops topology sync to ${shownEndpoint(endpoint)} timed out after $timeout." }
         val status = response.statusCode()
         when {
             status in HTTP_OK_MIN..HTTP_OK_MAX -> Outcome.Synced
@@ -231,10 +237,42 @@ class TopologySyncer(
         private const val HTTP_TOO_MANY_REQUESTS = 429
         private const val HTTP_SERVER_ERROR = 500
         private const val MAX_ERROR_BODY = 256
+        private const val MAX_RESPONSE_BYTES = 4 * 1024
         private val logger = KotlinLogging.logger {}
 
+        /**
+         * [uri] without any user info in its authority: the JDK HTTP client ignores user info, so requests on the wire
+         * are unchanged while runtime logs never carry credentials written into `wow.ops.topology.url` (#9298).
+         * Inspects [URI.getRawAuthority] for `@` rather than [URI.getRawUserInfo] alone, because a registry-style
+         * authority (such as a host with an underscore) leaves `rawUserInfo` null while keeping `user:pass@` in
+         * `rawAuthority`.
+         */
+        internal fun stripUserInfo(uri: URI): URI {
+            val authority = uri.rawAuthority ?: return uri
+            if ('@' !in authority) return uri
+            val stripped = buildString {
+                uri.scheme?.let { append(it).append(':') }
+                append("//").append(authority.substringAfterLast('@'))
+                uri.rawPath?.let(::append)
+                uri.rawQuery?.let { append('?').append(it) }
+                uri.rawFragment?.let { append('#').append(it) }
+            }
+            return URI.create(stripped)
+        }
+
+        /** [uri] as text without any user info, query or fragment, safe for runtime logs (#9298). */
+        internal fun shownEndpoint(uri: URI): String {
+            val authority = uri.rawAuthority
+                ?: return uri.toString().substringBefore('?').substringBefore('#')
+            return buildString {
+                uri.scheme?.let { append(it).append(':') }
+                append("//").append(authority.substringAfterLast('@'))
+                uri.rawPath?.let(::append)
+            }
+        }
+
         internal fun endpointOf(baseUrl: URI, opsContext: String, contextName: String): URI {
-            val base = baseUrl.toString().trimEnd('/')
+            val base = shownEndpoint(baseUrl).trimEnd('/')
             return URI.create("$base/$opsContext/topology/$contextName/sync-topology")
         }
     }
