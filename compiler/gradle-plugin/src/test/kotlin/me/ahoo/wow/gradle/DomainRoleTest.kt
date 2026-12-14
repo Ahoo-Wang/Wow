@@ -40,6 +40,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /** The domain role's wiring ([DomainRole]): the Kotlin it needs, KSP and the compiler, the context argument, the contract variant. */
 class DomainRoleTest {
@@ -197,16 +199,66 @@ class DomainRoleTest {
     }
 
     @Test
-    fun `the query leaves argument should list the module's leaves and declared schemas, only when it names one`() {
+    fun `the query leaves task should collect the module's leaves, declared schemas, and classpath overrides`() {
         val project = project()
         val extension = project.extensions.getByType(WowExtension::class.java)
-        val argument = DomainRole.QueryLeavesArgument(extension.queryLeaves, extension.schemaOverrides.keySet())
-        argument.asArguments().toList().assert().isEmpty()
+        val resourcesDir = File(directory, "api-resources").apply { mkdirs() }
+        val emptyDir = File(directory, "empty-resources").apply { mkdirs() }
+        val plainJar = File(directory, "plain.jar").also { jar ->
+            ZipOutputStream(jar.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("META-INF/MANIFEST.MF"))
+                zip.write("Manifest-Version: 1.0\n".toByteArray())
+                zip.closeEntry()
+            }
+        }
+        val overridesJar = File(directory, "overrides.jar").also { jar ->
+            ZipOutputStream(jar.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry(ApiRole.SCHEMA_OVERRIDES_RESOURCE))
+                zip.write(
+                    """{"format":1,"overrides":{"shared.Currency":{"type":"string"}}}""".toByteArray(Charsets.UTF_8),
+                )
+                zip.closeEntry()
+            }
+        }
+        val ignoredFile = File(directory, "notes.txt").apply { writeText("ignored") }
+        val missingFile = File(directory, "missing.jar")
+
+        val output = File(directory, "build/probe/query-leaves.txt")
+        val task = project.tasks.register("collectLeavesProbe", DomainRole.CollectQueryLeaves::class.java).get()
+        task.queryLeaves.set(extension.queryLeaves)
+        task.schemaOverrides.set(extension.schemaOverrides.keySet())
+        task.classpathResources.from(emptyDir, plainJar, ignoredFile, missingFile)
+        task.outputFile.set(output)
+        task.collect()
+        output.readText().assert().isEmpty()
+
+        File(resourcesDir, ApiRole.SCHEMA_OVERRIDES_RESOURCE).apply { parentFile.mkdirs() }
+            .writeText("""{"format":1,"overrides":{"shared.Amount":{"type":"string"}}}""")
         extension.queryLeaves.addAll("sample.Order#extra", "sample.Audience")
         extension.schemaOverrides.put("sample.Money", """{"type":"string"}""")
         extension.schemaOverrides.put("sample.Audience", """{"type":"object"}""")
-        argument.asArguments().toList().assert()
-            .containsExactly("wow.query.leaves=sample.Audience,sample.Money,sample.Order#extra")
+        task.classpathResources.from(resourcesDir, overridesJar)
+        task.collect()
+        output.readText().assert()
+            .isEqualTo("sample.Audience,sample.Money,sample.Order#extra,shared.Amount,shared.Currency")
+
+        // Binding a non-KSP task is a no-op; binding a KspAATask makes it depend on collectWowQueryLeaves.
+        DomainRole.bindQueryLeaves(task, task.outputFile, project.provider { "shared.Money" })
+        (project as ProjectInternal).evaluate()
+        project.tasks.withType(KspAATask::class.java).toList().assert().isNotEmpty().allSatisfy { kspTask ->
+            kspTask.taskDependencies.getDependencies(kspTask).map { it.name }.assert()
+                .contains(DomainRole.COLLECT_QUERY_LEAVES_TASK)
+        }
+    }
+
+    @Test
+    fun `parseSchemaOverrideKeys should ignore malformed or unexpected JSON documents`() {
+        DomainRole.parseSchemaOverrideKeys("""{"format":1,"overrides":{"a.B":{"type":"string"}}}""")
+            .assert().containsExactly("a.B")
+        DomainRole.parseSchemaOverrideKeys("{not valid json").assert().isEmpty()
+        DomainRole.parseSchemaOverrideKeys("[]").assert().isEmpty()
+        DomainRole.parseSchemaOverrideKeys("""{"format":1}""").assert().isEmpty()
+        DomainRole.parseSchemaOverrideKeys("""{"format":1,"overrides":[]}""").assert().isEmpty()
     }
 
     @Test
