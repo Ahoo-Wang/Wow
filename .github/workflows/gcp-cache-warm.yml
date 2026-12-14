@@ -62,7 +62,7 @@ jobs:
     name: Warm shared Gradle Build Cache
     if: github.repository == 'Ahoo-Wang/Wow' && github.ref == 'refs/heads/main' && vars.WOW_GCP_CACHE_WARM_ENABLED == 'true' && vars.WOW_GCP_RUNNER_HEAVY != ''
     timeout-minutes: 30
-    runs-on: ${{ vars.WOW_GCP_RUNNER_HEAVY || 'ubuntu-latest' }}
+    runs-on: ${{ vars.WOW_GCP_CACHE_WARM_ENABLED == 'true' && vars.WOW_GCP_RUNNER_HEAVY != '' && 'gcp-c3d-16-cache-writer' || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
