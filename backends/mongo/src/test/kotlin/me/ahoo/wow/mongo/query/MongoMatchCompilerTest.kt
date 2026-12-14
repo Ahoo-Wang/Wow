@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.mongo.query
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregateIdsFilter
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
@@ -54,10 +56,19 @@ import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.EventsQuerySchemas
+import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
 import org.bson.BsonDocument
@@ -306,6 +317,136 @@ class MongoMatchCompilerTest {
             .assert().isEqualTo(
                 """{"${'$'}and": [{"access.region": {"${'$'}exists": true}}, {"access.region": null}]}"""
             )
+    }
+
+    private fun declaredEventsSchema(): QueryModelSchema {
+        val type = AggregateType("shop", "order")
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "shop",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            "order",
+                            state = StateManifest(Manifest.schemaRef("shop.OrderState")),
+                            access = listOf(
+                                AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING),
+                                AccessAttributeManifest("tier", AccessAttributeManifest.Type.INTEGER),
+                                AccessAttributeManifest("active", AccessAttributeManifest.Type.BOOLEAN),
+                                AccessAttributeManifest("teams", AccessAttributeManifest.Type.STRING, multiple = true),
+                                AccessAttributeManifest(
+                                    "levels",
+                                    AccessAttributeManifest.Type.INTEGER,
+                                    multiple = true
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            defs = mapOf("shop.OrderState" to mapOf("type" to "object")),
+        )
+        return runBlocking {
+            QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
+                .compile(QuerySchemaContext(type, QueryModel.EVENTS), MongoEventStorageAdapter)
+                .schema()
+        }
+    }
+
+    @Test
+    fun `events queries compile declared and built-in access filters to tenant-scoped access_key (#8919)`() {
+        val eventsSchema = declaredEventsSchema()
+        fun eventsJson(filter: FilterExpression, tenants: List<String>? = listOf("t1")): String {
+            val tenantFilter = tenants?.map(::TenantIdFilter)?.let { it.singleOrNull() ?: OrFilter(it) }
+            return compile(AndFilter(listOfNotNull(tenantFilter, filter)), eventsSchema).toJson()
+        }
+
+        val region = QueryField("access.region")
+        val tier = QueryField("access.tier")
+        val active = QueryField("access.active")
+        val teams = QueryField("access.teams")
+
+        // Equal / In over String, Long/Int, Boolean compile to access_key.<attr>
+        eventsJson(EqualFilter(region, "eu")).assert().contains(""""access_key.region": "2:t1eu"""")
+        eventsJson(EqualFilter(tier, 3)).assert().contains(""""access_key.tier": "L2:t13"""")
+        eventsJson(EqualFilter(active, true)).assert().contains(""""access_key.active": "B2:t1true"""")
+        eventsJson(InFilter(region, listOf("eu", "us"))).assert()
+            .contains(""""access_key.region": {"${'$'}in": ["2:t1eu", "2:t1us"]}""")
+        eventsJson(EqualFilter(region, "eu"), tenants = listOf("t1", "t2")).assert()
+            .contains(""""access_key.region": {"${'$'}in": ["2:t1eu", "2:t2eu"]}""")
+
+        // ContainsAllFilter: single value delegates to eq/$in, multiple values use $all (per-tenant OR for multi-tenant)
+        eventsJson(ContainsAllFilter(teams, listOf("vip"))).assert().contains(""""access_key.teams": "2:t1vip"""")
+        eventsJson(ContainsAllFilter(teams, listOf("vip", "gold"))).assert()
+            .contains(""""access_key.teams": {"${'$'}all": ["2:t1vip", "2:t1gold"]}""")
+        eventsJson(ContainsAllFilter(teams, listOf("vip", "gold")), tenants = listOf("t1", "t2")).assert()
+            .contains(
+                """"${'$'}or": [{"access_key.teams": {"${'$'}all": ["2:t1vip", "2:t1gold"]}}, """ +
+                    """{"access_key.teams": {"${'$'}all": ["2:t2vip", "2:t2gold"]}}]""",
+            )
+
+        // StartsWithFilter compiles to rooted tenant-prefixed regex on access_key.<attr> (escapes tenant regex chars)
+        eventsJson(StartsWithFilter(region, "eu-"), tenants = listOf("t.1")).assert()
+            .contains(""""access_key.region": {"${'$'}regularExpression": {"pattern": "^3:t\\.1eu-", "options": ""}}""")
+        eventsJson(StartsWithFilter(region, "a", StringComparison.CASE_INSENSITIVE)).assert()
+            .contains(""""access_key.region": {"${'$'}regularExpression": {"pattern": "^2:t1[Aa]", "options": ""}}""")
+        eventsJson(StartsWithFilter(region, "eu"), tenants = listOf("t1", "t2")).assert()
+            .contains(""""${'$'}or": [{"access_key.region": {"${'$'}regularExpression": {"pattern": "^2:t1eu"""")
+    }
+
+    @Test
+    fun `events access filters fall back to access field for null, empty, wildcard tenant, and snapshot queries (#8919)`() {
+        val eventsSchema = declaredEventsSchema()
+        fun eventsJson(filter: FilterExpression, tenants: List<String>? = listOf("t1")): String {
+            val tenantFilter = tenants?.map(::TenantIdFilter)?.let { it.singleOrNull() ?: OrFilter(it) }
+            return compile(AndFilter(listOfNotNull(tenantFilter, filter)), eventsSchema).toJson()
+        }
+
+        val region = QueryField("access.region")
+        val teams = QueryField("access.teams")
+
+        // Unsupported operands (BigInteger beyond Long) fall back to access.<attr>.
+        val huge = java.math.BigInteger.TWO.pow(70)
+        eventsJson(EqualFilter(QueryField("access.tier"), huge)).assert()
+            .contains(""""access.tier": {"${'$'}numberDecimal": "1180591620717411303424"}""")
+            .doesNotContain("access_key")
+        eventsJson(ContainsAllFilter(QueryField("access.levels"), listOf(1L, huge))).assert()
+            .contains(""""access.levels": {"${'$'}all": [1, {"${'$'}numberDecimal": "1180591620717411303424"}]}""")
+        // Non-access events fields and element-scoped predicates never rewrite to access_key.
+        eventsJson(EqualFilter(QueryField("commandType"), "shop.order.Pay")).assert()
+            .contains(""""command_type": "shop.order.Pay"""").doesNotContain("access_key")
+        eventsJson(StartsWithFilter(QueryField("commandType"), "shop.")).assert()
+            .contains(""""command_type": {"${'$'}regularExpression"""").doesNotContain("access_key")
+        eventsJson(ElementMatchFilter(QueryField("events"), EqualFilter(QueryField("name"), "Paid"))).assert()
+            .contains(""""events": {"${'$'}elemMatch": {"name": "Paid"}}""").doesNotContain("access_key")
+
+        // Contradictory required tenants (t1 AND t2 -> empty set): eq/$in -> empty $in, multi-$all & startsWith -> MATCH_NONE,
+        // and non-keyable operand (huge BigInteger) still falls back to access.<attr>.
+        val contradictory = AndFilter(listOf(TenantIdFilter("t1"), TenantIdFilter("t2")))
+        compile(AndFilter(listOf(contradictory, EqualFilter(region, "eu"))), eventsSchema).toJson().assert()
+            .contains(""""access_key.region": {"${'$'}in": []}""")
+        compile(AndFilter(listOf(contradictory, EqualFilter(QueryField("access.tier"), huge))), eventsSchema)
+            .toJson().assert().contains(""""access.tier": {"${'$'}numberDecimal": "1180591620717411303424"}""")
+        compile(AndFilter(listOf(contradictory, ContainsAllFilter(teams, listOf("vip", "gold")))), eventsSchema)
+            .toJson().assert().contains(""""_id": {"${'$'}in": []}""")
+        compile(AndFilter(listOf(contradictory, StartsWithFilter(region, "eu"))), eventsSchema).toJson().assert()
+            .contains(""""_id": {"${'$'}in": []}""")
+
+        // tenant=* (no required tenant), IS_NULL (EXISTS+IS_NULL), IS_EMPTY stay on access.<attr>.
+        eventsJson(EqualFilter(region, "eu"), tenants = null).assert()
+            .contains(""""access.region": "eu"""").doesNotContain("access_key")
+        eventsJson(StartsWithFilter(region, "eu"), tenants = null).assert()
+            .contains(""""access.region": {"${'$'}regularExpression"""").doesNotContain("access_key")
+        eventsJson(ContainsAllFilter(teams, listOf("vip", "gold")), tenants = null).assert()
+            .contains(""""access.teams": {"${'$'}all": ["vip", "gold"]}""").doesNotContain("access_key")
+        eventsJson(AndFilter(listOf(ExistsFilter(region), IsNullFilter(region)))).assert()
+            .contains(""""access.region": {"${'$'}exists": true}""", """"access.region": null""")
+            .doesNotContain("access_key")
+        eventsJson(IsEmptyFilter(teams)).assert()
+            .contains(""""access.teams": {"${'$'}size": 0}""").doesNotContain("access_key")
+        // Snapshot model never rewrites access.<attr> to access_key.<attr>.
+        json(AndFilter(listOf(TenantIdFilter("t1"), EqualFilter(region, "eu")))).assert()
+            .contains(""""access.region": "eu"""").doesNotContain("access_key")
     }
 
     private fun violation(block: () -> Unit): QueryViolation = when (val error = runCatching(block).exceptionOrNull()) {

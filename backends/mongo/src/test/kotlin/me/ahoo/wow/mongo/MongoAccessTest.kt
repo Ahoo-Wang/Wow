@@ -38,14 +38,51 @@ class MongoAccessTest {
     }
 
     @Test
-    fun `a stream leaves a built-in attribute without a value out, keys the others by tenant, and reads them back`() {
-        val access =
-            linkedMapOf<String, Any?>("owner" to "alice", "space" to null, "region" to null, "teams" to listOf("a"))
+    fun `a stream leaves a built-in attribute without a value out, keys all non-empty attributes by tenant, and reads them back (#8919)`() {
+        val access = linkedMapOf<String, Any?>(
+            "owner" to "alice",
+            "space" to null,
+            "region" to null,
+            "tier" to 3L,
+            "active" to true,
+            "teams" to listOf("a", "b", "a"),
+            "emptyTeams" to emptyList<String>(),
+        )
         val stored = MongoAccess.log(access)
-        stored.keys.assert().containsExactly("owner", "region", "teams")
-        MongoAccess.keys("acme", access).assert().isEqualTo(Document("owner", MongoAccess.key("acme", "alice")))
-        MongoAccess.keys("acme", mapOf("owner" to null, "space" to null)).isEmpty().assert().isTrue()
-        MongoAccess.ofLog(stored).assert().isEqualTo(access)
+        stored.keys.assert().containsExactly("owner", "region", "tier", "active", "teams", "emptyTeams")
+        MongoAccess.keys("acme", access).assert().isEqualTo(
+            Document("owner", MongoAccess.key("acme", "alice"))
+                .append("tier", MongoAccess.keyOrNull("acme", 3L))
+                .append("active", MongoAccess.keyOrNull("acme", true))
+                .append("teams", listOf(MongoAccess.key("acme", "a"), MongoAccess.key("acme", "b"))),
+        )
+        MongoAccess.keys(
+            "acme",
+            mapOf("owner" to null, "space" to null, "region" to null, "emptyTeams" to emptyList<String>()),
+        ).isEmpty().assert().isTrue()
+        // All integral types encode identically to Long, and typed tags prevent cross-type collisions with strings.
+        MongoAccess.keyOrNull("acme", 3).assert().isEqualTo("L4:acme3")
+        MongoAccess.keyOrNull("acme", 3.toShort()).assert().isEqualTo("L4:acme3")
+        MongoAccess.keyOrNull("acme", 3.toByte()).assert().isEqualTo("L4:acme3")
+        MongoAccess.keyOrNull("acme", 3L).assert().isEqualTo("L4:acme3")
+        MongoAccess.keyOrNull("acme", true).assert().isEqualTo("B4:acmetrue")
+        MongoAccess.keyOrNull("acme", "3").assert().isEqualTo("4:acme3")
+        MongoAccess.keyOrNull("acme", "true").assert().isEqualTo("4:acmetrue")
+        MongoAccess.keyOrNull("acme", null).assert().isNull()
+        MongoAccess.keyOrNull("acme", 0.5).assert().isNull()
+        MongoAccess.keys("acme", mapOf("unsupported" to 0.5, "listWithUnsupported" to listOf(null, 0.5)))
+            .isEmpty().assert().isTrue()
+
+        val expectedNormalized = linkedMapOf<String, Any?>(
+            "owner" to "alice",
+            "space" to null,
+            "region" to null,
+            "tier" to 3L,
+            "active" to true,
+            "teams" to listOf("a", "b"),
+            "emptyTeams" to emptyList<String>(),
+        )
+        MongoAccess.ofLog(stored).assert().isEqualTo(expectedNormalized)
         MongoAccess.ofLog(stored)!!.keys.assert().startsWith("owner", "space")
         // A stream with both built-ins non-null keeps both keys and takes the fast path without copying.
         val both = linkedMapOf<String, Any?>("owner" to "alice", "space" to "team-1", "region" to "eu")
