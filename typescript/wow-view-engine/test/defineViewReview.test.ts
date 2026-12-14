@@ -351,4 +351,70 @@ describe('defineView, as reviewed', () => {
     ).toEqual([AggregationGroupType.TERMS]);
     expect(codes(findings)).toContain('capability.analysis.field-narrowed');
   });
+
+  it('reads an aliased array, its elements entry and its element fields under the canonical path (#9161)', () => {
+    const descriptor = ordersDescriptor({
+      fields: [
+        describedField('id'),
+        describedField('lines', {
+          aliases: ['items'],
+          filter: { operators: [FilterOperator.IS_NULL] },
+          sort: { paged: false, cursor: false },
+        }),
+        describedField('lines.price', {
+          scope: 'lines',
+          types: [QueryValueTypes.DECIMAL],
+        }),
+      ],
+      elements: [
+        {
+          path: 'lines',
+          filter: true,
+          aggregate: true,
+        },
+      ],
+    });
+
+    const definition = defineView(
+      descriptor,
+      spec({
+        id: 'Order',
+        items: {
+          label: 'I',
+          operators: [FilterOperator.ELEMENT_MATCH],
+          elements: { price: 'P' },
+        },
+      }),
+    );
+
+    expect(definition.described?.findings).toEqual([]);
+    const items = definition.fields.find(field => field.name === 'items');
+    expect(items?.kind).toBe('elementMatch');
+    expect(items?.operators).toEqual([FilterOperator.ELEMENT_MATCH]);
+    expect(items?.elements).toEqual([
+      expect.objectContaining({ name: 'price', label: 'P', kind: 'number' }),
+    ]);
+    expect(definition.analysis?.elements).toEqual([
+      expect.objectContaining({
+        path: 'items',
+        aggregations: [expect.objectContaining({ field: 'price' })],
+      }),
+    ]);
+
+    const { definition: narrowed, findings } = narrowDefinition(
+      definition,
+      descriptor,
+      builtinFieldKindRegistry,
+    );
+    expect(findings.filter(found => found.severity !== 'note')).toEqual([]);
+    expect(
+      narrowed.fields.find(field => field.name === 'lines')?.elements,
+    ).toEqual([expect.objectContaining({ name: 'price', kind: 'number' })]);
+    expect(narrowed.analysis?.elements).toEqual([
+      expect.objectContaining({
+        path: 'lines',
+        aggregations: [expect.objectContaining({ field: 'price' })],
+      }),
+    ]);
+  });
 });
