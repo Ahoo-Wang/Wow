@@ -251,6 +251,8 @@ object DatasetCompiler {
             "${expression(expression.operand, dataset)} ${if (expression.negated) "IS NOT NULL" else "IS NULL"}"
     }
 
+    private const val NULLABLE = "Nullable("
+    private const val LOW_CARDINALITY = "LowCardinality("
     private val JSON_TYPE = Regex("^(Nullable\\()?(JSON|Object\\()")
 
     /** The text types: `String` and `FixedString`, maybe `Nullable` or `LowCardinality`. */
@@ -273,28 +275,67 @@ object DatasetCompiler {
     }
 
     /**
-     * A comparison as the query protocol means it (`FilterExpression`): `= null` is `IS NULL`, `!= null` is
-     * `IS NOT NULL`, and `!=` keeps the rows whose value is null.
+     * A comparison as the query protocol means it (`FilterExpression`): `= null` / `null =` is `IS NULL`,
+     * `!= null` / `null !=` is `IS NOT NULL`, and `!=` keeps the rows where either operand is null (but not both).
      */
     private fun binary(expression: DatasetExpression.Binary, dataset: BoundDataset): String {
         val operator = expression.operator
-        val nothing = (expression.right as? DatasetExpression.Literal)?.kind == DatasetExpression.Literal.Kind.NULL
-        if (nothing && operator == "=") return "${expression(expression.left, dataset)} IS NULL"
-        if (nothing && operator == "!=") return "${expression(expression.left, dataset)} IS NOT NULL"
-        val sql = "(${expression(expression.left, dataset)} $operator ${expression(expression.right, dataset)})"
-        return if (operator == "!=") keepingNull(expression.left, sql, dataset) else sql
+        nullComparison(operator, expression.left, expression.right, dataset)?.let { return it }
+        val left = expression(expression.left, dataset)
+        val right = expression(expression.right, dataset)
+        val sql = "($left $operator $right)"
+        return if (operator == "!=") keepingNotEqual(expression, left, right, sql, dataset) else sql
     }
 
+    private fun nullComparison(
+        operator: String,
+        left: DatasetExpression,
+        right: DatasetExpression,
+        dataset: BoundDataset,
+    ): String? {
+        if (operator != "=" && operator != "!=") return null
+        val target = when {
+            isNullLiteral(right) -> left
+            isNullLiteral(left) -> right
+            else -> return null
+        }
+        return "${expression(target, dataset)} ${if (operator == "=") "IS NULL" else "IS NOT NULL"}"
+    }
+
+    private fun keepingNotEqual(
+        expression: DatasetExpression.Binary,
+        left: String,
+        right: String,
+        predicate: String,
+        dataset: BoundDataset,
+    ): String {
+        val leftNullable = isNullable(expression.left, dataset)
+        val rightNullable = isNullable(expression.right, dataset)
+        return when {
+            leftNullable && rightNullable -> "ifNull($predicate, (isNull($left) != isNull($right)))"
+            leftNullable -> "($predicate OR isNull($left))"
+            rightNullable -> "($predicate OR isNull($right))"
+            else -> predicate
+        }
+    }
+
+    private fun isNullLiteral(expression: DatasetExpression): Boolean =
+        (expression as? DatasetExpression.Literal)?.kind == DatasetExpression.Literal.Kind.NULL
+
     /**
-     * [predicate] of [operand], also true where [operand] is null, as `NE` and `NOT_IN` are: a nullable column, a value
-     * inside a `JSON` column, or any value of a source a left join brings in (`join_use_nulls`).
+     * [predicate] of [operand], also true where [operand] is null, as `NE` and `NOT_IN` are: a nullable column
+     * (including `LowCardinality(Nullable(...))`), a value inside a `JSON` column, or any value of a source a left
+     * join brings in (`join_use_nulls`).
      */
-    private fun keepingNull(operand: DatasetExpression, predicate: String, dataset: BoundDataset): String {
-        val ref = operand as? DatasetExpression.Ref ?: return predicate
+    private fun keepingNull(operand: DatasetExpression, predicate: String, dataset: BoundDataset): String =
+        if (isNullable(operand, dataset)) "($predicate OR isNull(${expression(operand, dataset)}))" else predicate
+
+    private fun isNullable(operand: DatasetExpression, dataset: BoundDataset): Boolean {
+        val ref = operand as? DatasetExpression.Ref ?: return false
         val type = dataset.sources.first { it.alias == ref.alias }.state.columns.first { it.name == ref.column }.type
         val joinedLeft = dataset.joins.any { it.kind == DatasetJoinKind.LEFT && it.source.alias == ref.alias }
-        val nullable = joinedLeft || type.startsWith("Nullable(") || ref.path.isNotEmpty() && JSON_TYPE.containsMatchIn(type)
-        return if (nullable) "($predicate OR isNull(${expression(ref, dataset)}))" else predicate
+        return joinedLeft || type.removePrefix(LOW_CARDINALITY).startsWith(NULLABLE) ||
+            ref.path.isNotEmpty() && JSON_TYPE.containsMatchIn(type)
     }
 
     /**
