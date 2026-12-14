@@ -98,6 +98,14 @@ class SourceState {
         private set
 
     /**
+     * Whole-column names whose sensitivity in [sensitivity] was explicitly decided by [SourceSensitivityReviewed]
+     * (including before an analyst source was adopted as Wow), rather than synthesized as a raw JSON column rollup
+     * ([SourceSensitivity.claimed]).
+     */
+    var reviewedColumns: List<String> = emptyList()
+        private set
+
+    /**
      * The sub-paths a Wow source's schema declares inside its JSON document columns (`state.customer.phone`,
      * `state.wallets.{key}.label`, `body.sku`), adopted from `wow_catalog.declared_paths` (#7829).
      */
@@ -109,6 +117,17 @@ class SourceState {
 
     /** The protection of [key], or null when it has none. */
     fun sensitivityOf(key: String): FieldSensitivity? = sensitivity.firstOrNull { it.keyOf() == key }
+
+    /**
+     * Whether [mark] is a synthetic column-level rollup from [SourceSensitivity.claimed] rather than an explicit
+     * whole-column review ([reviewedColumns]).
+     */
+    internal fun isSyntheticRollup(mark: FieldSensitivity): Boolean =
+        kind == SourceKind.WOW &&
+            mark.event.isEmpty() &&
+            '.' !in mark.path &&
+            mark.path !in reviewedColumns &&
+            sensitivity.any { it.level != null && it.path.startsWith("${mark.path}.") }
 
     fun onSourcing(event: SourceDrafted) {
         connection = event.connection
@@ -135,6 +154,12 @@ class SourceState {
     fun onSourcing(event: SourceSensitivityReviewed) {
         val keys = event.fields.mapTo(HashSet()) { it.keyOf() }
         sensitivity = sensitivity.filter { it.keyOf() !in keys } + event.fields
+        val whole = event.fields.filter { '.' !in it.path && it.event.isEmpty() }
+        if (whole.isNotEmpty()) {
+            val cleared = whole.filter { it.level == null }.mapTo(HashSet()) { it.path }
+            val marked = whole.filter { it.level != null }.map { it.path }
+            reviewedColumns = (reviewedColumns.filter { it !in cleared } + marked).distinct()
+        }
         if (event.reopened) {
             status = SourceStatus.DRAFT
             approved = false
@@ -198,7 +223,9 @@ class SourceState {
 
     fun onSourcing(event: SensitivityChangeApproved) {
         sensitivity = event.sensitivity
-        pending = pending - event.keys.toSet()
+        val approvedKeys = event.keys.toSet()
+        pending = pending - approvedKeys
+        reviewedColumns = reviewedColumns.filter { it !in approvedKeys }
     }
 
     fun onSourcing(@Suppress("UNUSED_PARAMETER") event: SourceApproved) {
