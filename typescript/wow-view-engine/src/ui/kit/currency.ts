@@ -11,11 +11,12 @@
  * limitations under the License.
  */
 
-import type {
-  CurrencyReading,
-  FieldNumeric,
-  NumberFormat,
-  RecordData,
+import {
+  isExactNumberText,
+  type CurrencyReading,
+  type FieldNumeric,
+  type NumberFormat,
+  type RecordData,
 } from '../../model/index.js';
 import { inCurrency, isCurrencyCode } from '../../model/currency.js';
 import { recordValue } from '../../record/index.js';
@@ -58,7 +59,10 @@ export function currencyText(
     return messages.label('label.value.mixed-currencies', {
       count: reading.count,
     });
-  if (reading?.type === 'one' && typeof value === 'number')
+  if (
+    reading?.type === 'one' &&
+    (typeof value === 'number' || isExactNumberText(value))
+  )
     return formatNumber(value, inCurrency(format, reading.code), locale);
   return undefined;
 }

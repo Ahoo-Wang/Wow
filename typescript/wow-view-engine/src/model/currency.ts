@@ -13,6 +13,7 @@
 
 import { CURRENCY_CODE_PATTERN, type NumberFormat } from './fieldNumeric.js';
 import type { RecordData } from './record.js';
+import { isExactNumberText } from './values.js';
 
 /**
  * What currency an amount — one record's, or an aggregate over several —
@@ -62,7 +63,8 @@ export function currencyOfRows(
   const codes = new Set<string>();
   let unknown = false;
   for (const row of rows) {
-    if (typeof amount(row) !== 'number') continue;
+    const value = amount(row);
+    if (typeof value !== 'number' && !isExactNumberText(value)) continue;
     const code = currency(row);
     if (!isCurrencyCode(code)) unknown = true;
     else codes.add(code.toUpperCase());
