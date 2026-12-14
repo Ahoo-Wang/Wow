@@ -26,6 +26,7 @@ import {
 import { issue, type FieldKindRegistry } from '../filter/index.js';
 import {
   filtersOf,
+  panelsOf,
   referencedInstance,
   type DataPanelSource,
   type PanelTime,
@@ -226,7 +227,7 @@ export class DashboardViewRuntime
       state: () => this.state,
       setState: patch => this.store.setState(patch),
       admit: (config, scope) => this.admit(config, scope),
-      viewOf: panel => this.viewOf(panel),
+      viewOf: (panel, scope) => this.viewOf(panel, scope),
       values: () => this.values,
       children: () => this.children,
       references: () => this.references,
@@ -395,20 +396,34 @@ export class DashboardViewRuntime
    */
   retryReferences(): void {
     if (this.disposed) return;
-    if (this.references.retryFailed()) this.store.setState({ resolving: true });
+    if (this.references.retryFailed(this.neededReferences()))
+      this.store.setState({ resolving: true });
   }
 
   /** `refresh`, leaving out the panels `skip` names. */
   private rerun(skip?: (panel: DataViewRuntime) => boolean): void {
     if (this.disposed) return;
-    // A view a panel could not read just now is asked for again.
-    if (this.references.retryFailed()) this.store.setState({ resolving: true });
+    // A view a panel still on the board could not read just now is asked for
+    // again; views of removed panels are skipped (#9134).
+    if (this.references.retryFailed(this.neededReferences()))
+      this.store.setState({ resolving: true });
     // An anchored card's window was read off the clock at the last sync
     // (D39): 「昨日」 read again after midnight is another day, so the board
     // is brought in line first, as every other panel reads its relative
     // dates again when it runs.
     if (this.panelSync.anchored) this.sync();
     this.children.refresh(this.onTab(), skip);
+  }
+
+  /** The saved view ids the current draft or applied board still names. */
+  private neededReferences(): ReadonlySet<string> {
+    const ids = new Set<string>();
+    for (const config of [this.state.draft, this.state.applied])
+      for (const panel of panelsOf(config)) {
+        const id = referencedInstance(panel);
+        if (id !== undefined) ids.add(id);
+      }
+    return ids;
   }
 
   /** Whether a panel is on the tab shown. */
@@ -542,14 +557,17 @@ export class DashboardViewRuntime
     const instance = canonicalSaved(stored, this.canonical) ?? stored;
     // A board moved to the other audience (设为共享／设为个人) is judged at
     // the audience it is in now: whether a panel's view is visible where
-    // the board is depends on it (`coversScope`).
-    const moved = instance.scope !== this.state.scope;
-    this.store.setState({
-      ...this.store.baseline(instance),
-      ...(moved
-        ? { issues: this.admit(this.state.draft, instance.scope) }
-        : {}),
-    });
+    // the board is depends on it (`coversScope`). Bring the panels in line
+    // in the same change so their findings and children agree with the
+    // board's own (#9132).
+    const baseline = this.store.baseline(instance);
+    if (instance.scope !== this.state.scope) {
+      const issues = this.admit(this.state.draft, instance.scope);
+      if (this.panelSync.started) this.sync({ ...baseline, issues });
+      else this.store.setState({ ...baseline, issues });
+      return;
+    }
+    this.store.setState(baseline);
   }
 
   /**
@@ -568,6 +586,9 @@ export class DashboardViewRuntime
     if (this.disposed) return;
     const instance = canonicalSaved(stored, this.canonical) ?? stored;
     const draft = instance.config as DashboardViewConfig;
+    // Leave `write` alone: `WriteLedger.settle` clears the resolved write on
+    // reload, while an adopt from 放进仪表盘 must not wipe an unrelated
+    // pending outcome the ledger still holds (#9133).
     this.sync({
       saved: instance,
       title: instance.title,
@@ -576,7 +597,6 @@ export class DashboardViewRuntime
       applied: draft,
       issues: this.admit(draft, instance.scope),
       dirty: false,
-      write: null,
       history: this.edits.forget(),
     });
     this.load(draft);
@@ -646,13 +666,14 @@ export class DashboardViewRuntime
   }
 
   /** The view a data panel shows, once there is one; see `panelView`. */
-  private viewOf(panel: DataPanelSource): PanelView | null {
+  private viewOf(panel: DataPanelSource, scope?: ViewScope): PanelView | null {
     return panelView(
       panel,
       id => this.references.get(id),
       this.options.definitions,
-      // The board is read once before its store is made, at its own scope.
-      (this.store as typeof this.store | undefined)?.getSnapshot().scope ??
+      scope ??
+        // The board is read once before its store is made, at its own scope.
+        (this.store as typeof this.store | undefined)?.getSnapshot().scope ??
         this.options.scope,
     );
   }

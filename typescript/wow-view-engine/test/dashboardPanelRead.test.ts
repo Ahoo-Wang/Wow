@@ -175,4 +175,48 @@ describe('a panel whose view could not be read', () => {
       'dashboard.panel.unavailable',
     ]);
   });
+
+  it('does not retry a failed reference once its panel is removed while building (#9134)', async () => {
+    const { runtime, panelReads } = await openBoard(
+      new ViewStoreError('UNAVAILABLE', 'offline'),
+    );
+    expect(panelReads()).toBe(1);
+
+    runtime.setBuilding(true);
+    runtime.removePanel('orders');
+    expect(runtime.getSnapshot().panels).toEqual([]);
+
+    runtime.refresh();
+    runtime.retryReferences();
+    expect(runtime.getSnapshot().resolving).toBe(false);
+    await nextTask();
+    expect(panelReads()).toBe(1);
+
+    // Undoing the removal brings the panel back so the next refresh retries it.
+    runtime.undo();
+    runtime.refresh();
+    expect(runtime.getSnapshot().resolving).toBe(true);
+    await nextTask();
+    expect(panelReads()).toBe(2);
+    expect(runtime.getSnapshot().panels[0].runtime).not.toBeNull();
+  });
+
+  it('does not retry a failed reference once an adopted board drops its panel (#9134)', async () => {
+    const { runtime, panelReads } = await openBoard(
+      new ViewStoreError('UNAVAILABLE', 'offline'),
+    );
+    expect(panelReads()).toBe(1);
+
+    const saved = runtime.getSnapshot().saved!;
+    runtime.adoptSaved({
+      ...saved,
+      revision: '2',
+      config: { ...runtime.getSnapshot().draft, panels: [] },
+    });
+
+    runtime.refresh();
+    expect(runtime.getSnapshot().resolving).toBe(false);
+    await nextTask();
+    expect(panelReads()).toBe(1);
+  });
 });

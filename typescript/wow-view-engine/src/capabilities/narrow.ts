@@ -75,14 +75,17 @@ function renamedDefinition(
       })),
       ...(definition.analysis.elements
         ? {
-            elements: definition.analysis.elements.map(element => ({
-              ...element,
-              path: name(element.path),
-              aggregations: element.aggregations.map(entry => ({
-                ...entry,
-                field: within(element.path, entry.field),
-              })),
-            })),
+            elements: definition.analysis.elements.map(element => {
+              const path = name(element.path);
+              return {
+                ...element,
+                path,
+                aggregations: element.aggregations.map(entry => ({
+                  ...entry,
+                  field: within(path, entry.field),
+                })),
+              };
+            }),
           }
         : {}),
     };

@@ -178,6 +178,40 @@ describe('projectSummaries', () => {
     expect(ends.cells.map(cell => cell.value)).toEqual(['10.50', '20.25']);
   });
 
+  it('picks exact MIN and MAX for integers past 2^53 regardless of row order (#9031)', () => {
+    const minMax = config({
+      summaries: [
+        { field: 'amount', function: AggregationFunction.MIN },
+        { field: 'amount', function: AggregationFunction.MAX },
+      ],
+    });
+    const ask = (rows: readonly Record<string, unknown>[]) =>
+      projectSummaries(definition(), minMax, { scope: 'page', rows }).cells.map(
+        cell => cell.value,
+      );
+
+    // Two integers one double cannot distinguish, in both orders.
+    expect(
+      ask([{ amount: '9007199254740992' }, { amount: '9007199254740993' }]),
+    ).toEqual(['9007199254740992', '9007199254740993']);
+    expect(
+      ask([{ amount: '9007199254740993' }, { amount: '9007199254740992' }]),
+    ).toEqual(['9007199254740992', '9007199254740993']);
+
+    // Mixed column of numbers and exact texts.
+    expect(
+      ask([{ amount: 9007199254740992 }, { amount: '9007199254740993' }]),
+    ).toEqual([9007199254740992, '9007199254740993']);
+    expect(
+      ask([{ amount: '9007199254740993' }, { amount: 9007199254740992 }]),
+    ).toEqual([9007199254740992, '9007199254740993']);
+
+    // Decimal texts stay exact and keep their text form.
+    expect(
+      ask([{ amount: '1.0000000000000000' }, { amount: '1.0000000000000001' }]),
+    ).toEqual(['1.0000000000000000', '1.0000000000000001']);
+  });
+
   it('returns an empty row when the config asks for no summary', () => {
     expect(
       projectSummaries(definition(), config(), { scope: 'page', rows: [] })

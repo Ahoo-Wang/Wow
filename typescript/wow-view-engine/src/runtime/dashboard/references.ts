@@ -117,14 +117,17 @@ export class PanelReferenceLoads {
   }
 
   /**
-   * Asks again for every reference whose load failed (`failure`), and says
-   * whether there was one: a board's refresh, which a reader presses
-   * because something on it looks wrong.
+   * Asks again for every reference whose load failed (`failure`) — narrowed to
+   * `only` when given so panels already removed from the board are not retried
+   * on every refresh (#9134) — and says whether any retry was started.
    */
-  retryFailed(): boolean {
-    const failed = [...this.failures.keys()];
-    for (const id of failed) this.retry(id);
-    return failed.length > 0;
+  retryFailed(only?: ReadonlySet<string>): boolean {
+    const failed = [...this.failures.keys()].filter(
+      id => only === undefined || only.has(id),
+    );
+    let retried = false;
+    for (const id of failed) if (this.retry(id)) retried = true;
+    return retried;
   }
 
   /**

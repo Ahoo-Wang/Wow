@@ -114,7 +114,8 @@ export function describedAnalysis(
   };
   const elements = Object.entries(plan.elements).flatMap(
     ([path, entries]): AnalysisElementCapability[] => {
-      const element = descriptor.elements.find(one => one.path === path);
+      const canonical = describedField(descriptor, path)?.canonical ?? path;
+      const element = descriptor.elements.find(one => one.path === canonical);
       if (!element?.aggregate) return [];
       const within = fields.find(field => field.name === path)?.elements ?? [];
       const aggregations = Object.entries(entries).flatMap(
@@ -125,7 +126,7 @@ export function describedAnalysis(
             narrowed,
             descriptor,
             wider,
-            path,
+            canonical,
           );
           return one ? [one] : [];
         },

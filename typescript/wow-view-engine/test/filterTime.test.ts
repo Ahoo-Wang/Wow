@@ -320,6 +320,115 @@ describe('relative windows and named periods', () => {
     ).toBe('2026-03-10T23:00:00.000Z');
   });
 
+  it('ignores the host process zone when that zone skips midnight (#8439)', () => {
+    const previous = process.env.TZ;
+    process.env.TZ = 'America/Santiago';
+    try {
+      // Chile skips 2026-09-06 00:00:00 local time. Pinning UTC or Shanghai
+      // must resolve exclusively in the engine's zone.
+      const utcNow = new Date('2026-09-06T15:00:00.000Z');
+      expect(
+        resolveDateTimeRange(
+          { type: 'relative', amount: 7, unit: 'day' },
+          utcNow,
+          'UTC',
+        ),
+      ).toEqual({
+        from: '2026-08-31T00:00:00.000Z',
+        to: '2026-09-06T23:59:59.999Z',
+      });
+      expect(
+        resolveDateTimeRange(
+          { type: 'relative', amount: 7, unit: 'day', direction: 'future' },
+          utcNow,
+          'UTC',
+        ),
+      ).toEqual({
+        from: '2026-09-06T00:00:00.000Z',
+        to: '2026-09-12T23:59:59.999Z',
+      });
+      expect(
+        resolveDateTimeRange(
+          { type: 'preset', preset: 'today' },
+          utcNow,
+          'UTC',
+        ),
+      ).toEqual({
+        from: '2026-09-06T00:00:00.000Z',
+        to: '2026-09-06T23:59:59.999Z',
+      });
+      expect(
+        resolveDateTimeRange(
+          { type: 'preset', preset: 'thisWeek' },
+          utcNow,
+          'UTC',
+        ),
+      ).toEqual({
+        from: '2026-08-31T00:00:00.000Z',
+        to: '2026-09-06T23:59:59.999Z',
+      });
+      expect(
+        resolveDateTimeRange(
+          { type: 'preset', preset: 'thisQuarter' },
+          utcNow,
+          'UTC',
+        ),
+      ).toEqual({
+        from: '2026-07-01T00:00:00.000Z',
+        to: '2026-09-30T23:59:59.999Z',
+      });
+      expect(
+        resolveDateTimeRange(
+          { type: 'preset', preset: 'weekToDate' },
+          utcNow,
+          'UTC',
+        ),
+      ).toEqual({
+        from: '2026-08-31T00:00:00.000Z',
+        to: '2026-09-06T15:00:00.000Z',
+      });
+
+      // 2026-09-05T16:30:00Z is 2026-09-06 00:30 in Asia/Shanghai, a wall
+      // clock that America/Santiago skips.
+      const shanghaiNow = new Date('2026-09-05T16:30:00.000Z');
+      expect(
+        resolveDateTimeRange(
+          { type: 'preset', preset: 'today' },
+          shanghaiNow,
+          'Asia/Shanghai',
+        ),
+      ).toEqual({
+        from: '2026-09-05T16:00:00.000Z',
+        to: '2026-09-06T15:59:59.999Z',
+      });
+      expect(
+        resolveDateTimeRange(
+          { type: 'relative', amount: 7, unit: 'day' },
+          shanghaiNow,
+          'Asia/Shanghai',
+        ),
+      ).toEqual({
+        from: '2026-08-30T16:00:00.000Z',
+        to: '2026-09-06T15:59:59.999Z',
+      });
+
+      // When the target zone itself skips midnight, the day begins at 01:00 -03:00.
+      expect(
+        resolveDateTimeRange(
+          { type: 'preset', preset: 'today' },
+          utcNow,
+          'America/Santiago',
+        ),
+      ).toEqual({
+        from: '2026-09-06T04:00:00.000Z',
+        to: '2026-09-07T02:59:59.999Z',
+      });
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+  });
+
   it('refuses a direction it does not know', () => {
     expect(
       errors(

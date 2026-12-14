@@ -295,6 +295,49 @@ describe('a field the definition names by an alias', () => {
     expect(state.saved?.config).toEqual(state.draft);
   });
 
+  it('keeps an open aliased view clean when its baseline moves elsewhere (#9131)', async () => {
+    const byAlias: ViewInstance = {
+      id: 'by-amount',
+      definitionId: 'orders',
+      title: 'By amount',
+      scope: 'personal',
+      revision: '1',
+      config: recordConfig({
+        sort: [{ field: 'amount', direction: SortDirection.DESC }],
+      }),
+    };
+    const descriptor = renamedDescriptor();
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () =>
+        testSource({ describe: () => Promise.resolve(read(descriptor)) }),
+      ),
+      store: new MemoryViewStore({ instances: [byAlias] }),
+    });
+    const runtime = await engine.open('by-amount');
+    await nextTask();
+    expect(runtime.getSnapshot().dirty).toBe(false);
+
+    // Renaming from the list moves the baseline while the stored config still
+    // holds the alias: reading it through `readSaved` keeps the view clean.
+    await engine.rename('by-amount', 'Renamed');
+    const renamed = runtime.getSnapshot();
+    expect(renamed.title).toBe('Renamed');
+    expect(renamed.dirty).toBe(false);
+    expect(renamed.saved?.config).toMatchObject({
+      sort: [{ field: 'total', direction: SortDirection.DESC }],
+    });
+
+    // Reverting after an edit puts back the canonical config, which admits.
+    runtime.edit({ pageSize: 50 });
+    expect(runtime.getSnapshot().dirty).toBe(true);
+    runtime.revert();
+    expect(runtime.getSnapshot().dirty).toBe(false);
+    expect(runtime.getSnapshot().issues).toEqual([]);
+    expect(runtime.getSnapshot().draft).toMatchObject({
+      sort: [{ field: 'total', direction: SortDirection.DESC }],
+    });
+  });
+
   it('renames an open view when a new version starts naming a field by its path', async () => {
     const saved: ViewInstance = {
       id: 'by-amount',

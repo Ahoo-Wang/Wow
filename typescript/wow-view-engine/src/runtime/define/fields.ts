@@ -114,7 +114,8 @@ function buildField(
     findings.push(found('definition.field.undescribed', { field: path }));
     return null;
   }
-  const raw = fieldDescriptor(descriptor, described.canonical ?? path, scope);
+  const canonical = described.canonical ?? path;
+  const raw = fieldDescriptor(descriptor, canonical, scope);
   const kind = spec.kind ?? kindOf(described, spec);
   if (kind === null) {
     findings.push(found('definition.field.kind-unknown', { field: path }));
@@ -145,7 +146,7 @@ function buildField(
   if (sorts && (spec.sortable ?? sortsByDefault)) field.sortable = true;
 
   if (spec.operators) {
-    const offered = operatorsOffered(descriptor, described, path);
+    const offered = operatorsOffered(descriptor, described, canonical);
     for (const operator of spec.operators)
       if (!offered.has(operator))
         findings.push(
@@ -197,9 +198,9 @@ function buildField(
 
   let children: BuiltField[] | undefined;
   if (spec.elements) {
-    if (!descriptor.elements.some(element => element.path === path))
+    if (!descriptor.elements.some(element => element.path === canonical))
       findings.push(found('definition.field.not-elements', { field: path }));
-    children = buildFields(spec.elements, path, build);
+    children = buildFields(spec.elements, canonical, build);
     field.elements = children.map(entry => entry.field);
   }
   if (spec.elementTitle !== undefined) field.elementTitle = spec.elementTitle;

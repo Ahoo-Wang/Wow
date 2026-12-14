@@ -24,6 +24,7 @@
 import type { AggregationFunction } from '@ahoo-wang/wow-client/dsl';
 import { readPath } from './path.js';
 import {
+  compareNumbers,
   isDateCell,
   isExactNumberText,
   currencyPathOf,
@@ -168,7 +169,7 @@ function reduceRows(
   // A number a source sent as its exact text (a `Long`, a `BigDecimal`) is
   // the number it is (#6904): added as a double, so a sum past fifteen
   // significant digits rounds as any sum of doubles does; the least and the
-  // most are the values as they came, compared as doubles.
+  // most are the values as they came, compared as exact decimals (#9031).
   const values = rows
     .map(row => recordValue(row, field))
     .filter(
@@ -176,18 +177,22 @@ function reduceRows(
         typeof value === 'number' || isExactNumberText(value),
     );
   if (values.length === 0) return null;
-  const numbers = values.map(Number);
   switch (fn) {
     case AggregationFunctions.SUM:
-      return numbers.reduce((total, value) => total + value, 0);
+      return values.reduce<number>((total, value) => total + Number(value), 0);
     case AggregationFunctions.AVG:
       return (
-        numbers.reduce((total, value) => total + value, 0) / numbers.length
+        values.reduce<number>((total, value) => total + Number(value), 0) /
+        values.length
       );
     case AggregationFunctions.MIN:
-      return values[numbers.indexOf(Math.min(...numbers))];
+      return values.reduce((best, value) =>
+        compareNumbers(value, best) < 0 ? value : best,
+      );
     case AggregationFunctions.MAX:
-      return values[numbers.indexOf(Math.max(...numbers))];
+      return values.reduce((best, value) =>
+        compareNumbers(value, best) > 0 ? value : best,
+      );
   }
 }
 
