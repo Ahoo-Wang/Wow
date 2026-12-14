@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.timer.TimerFirer
 import me.ahoo.wow.runtime.timer.TimerLoop
 import me.ahoo.wow.runtime.timer.TimerOptions
 import me.ahoo.wow.runtime.timer.TimerRunner
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -43,6 +44,7 @@ import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
@@ -506,4 +508,48 @@ class TimerRunnerFireNowTest {
                 loop.close()
             }
         }
+
+    @Test
+    fun `fireNow should list the sent command when post-send settle fails (#9427)`(): Unit = runBlocking {
+        val backing = InMemoryTimerStore()
+        val loop = TimerLoop(
+            options = TimerOptions(pollInterval = 60.seconds, claimTtl = 5.seconds),
+            clock = Clock.fixed(baseNow, ZoneOffset.UTC),
+        )
+        try {
+            val settleFailures = AtomicInteger(0)
+            val store = object : TimerStore by backing {
+                override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+                    val change = changes.single()
+                    if (change.loaded.status == TimerStatus.FIRING && settleFailures.incrementAndGet() == 1) {
+                        throw StorageUnavailableException("the settle write of the fired state is down once")
+                    }
+                    return backing.settle(changes)
+                }
+            }
+            val runner = TimerRunner(
+                "shop",
+                store,
+                InMemoryFailureLedger(),
+                TimerFirer { TimerOutcomes.COMMITTED },
+                loop,
+            )
+            val oneShot = newTimer("once-post-send-settle-fail").also { backing.put(it) }
+            val result = runner.fireNow(oneShot.owner, "k")
+
+            result.status.assert().isEqualTo(TriggerStatus.FAILED)
+            result.reason.assert().isNotNull().contains("StorageUnavailableException")
+            val command = result.commands.single()
+            command.commandId.assert().isEqualTo(oneShot.requestId)
+            command.commandType.assert().isEqualTo(oneShot.commandType)
+            command.ref.assert().isEqualTo(oneShot.target)
+            command.status.assert().isEqualTo(CommandOutcomeStatus.COMMITTED)
+
+            val stored = backing.find(oneShot.owner, "k")!!
+            stored.status.assert().isEqualTo(TimerStatus.PENDING)
+            stored.outcome.assert().isNotNull().contains("StorageUnavailableException")
+        } finally {
+            loop.close()
+        }
+    }
 }

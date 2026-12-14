@@ -237,17 +237,15 @@ class TimerRunner(
         effectiveInstant: Instant,
     ): TimerTriggerResult {
         var claimed: Timer? = null
+        var sent: TimerFireResult? = null
         val restored = restoredPending(loaded)
         try {
-            val claim = loaded.copyWith(
-                status = TimerStatus.FIRING,
-                dueAt = realNow + options.claimTtl.inWholeMilliseconds,
-            )
+            val claim = claimOf(loaded, realNow)
             if (!store.settle(listOf(TimerChange(loaded, claim))).single()) {
                 return raceLostResult(owner, key, effectiveInstant, store.find(owner, key), realNow)
             }
             claimed = claim
-            val firedResult = fireDetailed(claim, now?.toEpochMilli(), realNow)
+            val firedResult = fireDetailed(claim, now?.toEpochMilli(), realNow).also { sent = it }
             if (firedResult.failed != null) {
                 val failed = putBack(claim, restored, reasonOf(firedResult))
                 claimed = null
@@ -288,12 +286,18 @@ class TimerRunner(
                 now = effectiveInstant,
                 timerId = loaded.id,
                 timerStatus = restored.status,
+                commands = sent?.let { listOf(it.command) }.orEmpty(),
                 reason = classification.reasonOf(failure),
             )
         } finally {
             part?.sending?.remove(loaded.id)
         }
     }
+
+    private fun claimOf(loaded: Timer, realNow: Long): Timer = loaded.copyWith(
+        status = TimerStatus.FIRING,
+        dueAt = realNow + options.claimTtl.inWholeMilliseconds,
+    )
 
     /**
      * Puts [claimed] back as [restored] after a fire that failed for [reason], which it records: the send's outcome may
