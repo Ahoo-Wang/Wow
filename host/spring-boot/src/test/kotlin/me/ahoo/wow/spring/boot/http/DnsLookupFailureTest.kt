@@ -247,6 +247,55 @@ class DnsLookupFailureTest {
     }
 
     @Test
+    fun `a timeout warns once per outage and warns again after the resolver answers`() {
+        val releaseFirst = CountDownLatch(1)
+        val releaseSecond = CountDownLatch(1)
+        val lookups = AtomicInteger()
+        val lookup = SrvLookup {
+            when (lookups.incrementAndGet()) {
+                1 -> {
+                    releaseFirst.await(HANG.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                    listOf(NODE)
+                }
+                else -> {
+                    releaseSecond.await(HANG.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                    emptyList()
+                }
+            }
+        }
+        val clock = TestTimeSource()
+        val targets = DnsPeerTargets("{service}", lookup, clock = clock, lookupTimeout = LOOKUP_BOUND)
+        val logged = try {
+            warningsOf {
+                // Outage #1: first timeout warns SLOW, second refresh on same hanging lookup does not spam.
+                runBlocking { targets.targetsOf(SERVICE, SERVICE) }.assert().isEmpty()
+                clock += DnsPeerTargets.REFRESH
+                runBlocking { targets.targetsOf(SERVICE, SERVICE) }.assert().isEmpty()
+                // Recovery: lookup #1 finishes and populates the cache, ending the outage.
+                releaseFirst.countDown()
+                val deadline = TimeSource.Monotonic.markNow() + BOUND
+                while (deadline.hasNotPassedNow()) {
+                    if (runBlocking { targets.targetsOf(SERVICE, SERVICE) }.toList() == listOf(NODE_URI)) break
+                    Thread.sleep(10)
+                }
+                runBlocking { targets.targetsOf(SERVICE, SERVICE) }.assert().containsExactly(NODE_URI)
+                // Outage #2: after REFRESH, lookup #2 times out -> warns SLOW again, keeping NODE_URI.
+                clock += DnsPeerTargets.REFRESH
+                runBlocking { targets.targetsOf(SERVICE, SERVICE) }.assert().containsExactly(NODE_URI)
+                clock += DnsPeerTargets.REFRESH
+                runBlocking { targets.targetsOf(SERVICE, SERVICE) }.assert().containsExactly(NODE_URI)
+            }
+        } finally {
+            releaseFirst.countDown()
+            releaseSecond.countDown()
+            targets.close()
+        }
+        lookups.get().assert().isEqualTo(2)
+        logged.map { message -> Warning.entries.single { message.contains(it.says) } }.assert()
+            .describedAs("the warnings: %s", logged).containsExactly(Warning.SLOW, Warning.SLOW)
+    }
+
+    @Test
     fun `the JDK's provider should fail apart by kind, and answer no record only when the resolver says so`() {
         fun records(url: String) = JndiSrvLookup.records("_internal._tcp.x.example.", settingsOf(url))
         resolver.rcode = SERVFAIL
