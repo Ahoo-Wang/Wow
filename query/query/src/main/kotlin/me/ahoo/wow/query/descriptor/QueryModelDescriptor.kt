@@ -279,8 +279,11 @@ data class DynamicFieldDescriptor(
     val sort: FieldSortDescriptor,
     /** How a concrete key is aggregated, as admission grants it; `null` when it cannot be aggregated at all. */
     val aggregate: FieldAggregateDescriptor?,
-    /** Keys that are declared separately and therefore excluded from this pattern. */
-    val excludedKeys: List<String>?,
+    /**
+     * Keys that are declared separately and therefore excluded from this pattern, one sorted list per `{key}` slot
+     * in [pattern] order; `null` when no slot excludes any key (#9162).
+     */
+    val excludedKeys: List<List<String>>?,
 )
 
 /** A combination rule that per-field listings cannot express. */

@@ -88,7 +88,7 @@ function descriptor(
         nullable: false,
         filter: { operators: [FilterOperator.EQ, FilterOperator.GT] },
         ...granted,
-        excludedKeys: ['color'],
+        excludedKeys: [['color']],
       },
     ],
   });

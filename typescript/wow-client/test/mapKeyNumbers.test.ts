@@ -441,7 +441,7 @@ describe('queries over map keys through QueryModelClient and DatasetClient (#903
           types: [QueryValueTypes.INTEGER],
           kind: QueryValueKind.SCALAR,
           nullable: true,
-          excludedKeys: ['color', 'count'],
+          excludedKeys: [['color', 'count']],
         },
         {
           pattern: 'ratios.{key}',
@@ -454,21 +454,21 @@ describe('queries over map keys through QueryModelClient and DatasetClient (#903
           types: [QueryValueTypes.INTEGER],
           kind: QueryValueKind.SCALAR,
           nullable: true,
-          excludedKeys: ['name'],
+          excludedKeys: [['name']],
         },
         {
           pattern: 'm.{key}.{key}',
           types: [QueryValueTypes.INTEGER],
           kind: QueryValueKind.SCALAR,
           nullable: true,
-          excludedKeys: ['name'],
+          excludedKeys: [[], ['name']],
         },
         {
           pattern: 'two.{key}.n.{key}',
           types: [QueryValueTypes.INTEGER],
           kind: QueryValueKind.SCALAR,
           nullable: true,
-          excludedKeys: ['x'],
+          excludedKeys: [['first'], ['second']],
         },
         // Non-exact dynamic pattern with excludedKeys does not pollute marks.
         {
@@ -476,7 +476,7 @@ describe('queries over map keys through QueryModelClient and DatasetClient (#903
           types: [QueryValueTypes.STRING],
           kind: QueryValueKind.SCALAR,
           nullable: true,
-          excludedKeys: ['ignored'],
+          excludedKeys: [['ignored']],
         },
         // Pattern with no {key} placeholder is skipped safely.
         {
@@ -484,7 +484,7 @@ describe('queries over map keys through QueryModelClient and DatasetClient (#903
           types: [QueryValueTypes.INTEGER],
           kind: QueryValueKind.SCALAR,
           nullable: true,
-          excludedKeys: ['ignored'],
+          excludedKeys: [['ignored']],
         },
       ],
     } as unknown as QueryModelDescriptor;
@@ -513,10 +513,13 @@ describe('queries over map keys through QueryModelClient and DatasetClient (#903
     // D7 / R5-4: element under a map key
     expect(ds.readsNumberExactly('m.k.weight')).toBe(true);
     expect(ds.readsNumberExactly('m.k.name')).toBe(false);
-    // Two-{key} pattern excludes at the last {key}
+    // Two-{key} pattern isolates exclusions per slot (#9162):
+    // slot 0 excludes 'first' only; slot 1 excludes 'second' only.
     expect(ds.readsNumberExactly('two.a.n.k')).toBe(true);
-    expect(ds.readsNumberExactly('two.a.n.x')).toBe(false);
-    expect(ds.readsNumberExactly('two.x.n.k')).toBe(true);
+    expect(ds.readsNumberExactly('two.first.n.k')).toBe(false);
+    expect(ds.readsNumberExactly('two.a.n.first')).toBe(true);
+    expect(ds.readsNumberExactly('two.second.n.k')).toBe(true);
+    expect(ds.readsNumberExactly('two.a.n.second')).toBe(false);
     expect(ds.readsNumberExactly('tags.foo')).toBe(false);
 
     const agg = await ds.aggregate({

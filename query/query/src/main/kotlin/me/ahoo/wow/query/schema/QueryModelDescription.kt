@@ -193,12 +193,15 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
      * decide a concrete key's.
      */
     private fun dynamic(path: QueryPathTemplate): DynamicFieldDescriptor? {
-        val excluded = schema.definition.keyExclusions(path).values.flatten().toSet()
+        val exclusions = schema.definition.keyExclusions(path)
+        val excluded = exclusions.values.flatten().toSet()
         val probe = generateSequence(PROBE_KEY) { "_$it" }.first { it !in excluded }
         val field = schema.field(path.field(List(path.keyCount) { probe })) ?: return null
         if (field.capabilities.isEmpty()) return null
         val value = field.value
         val effective = field.effective
+        val excludedKeys = List(path.keyCount) { slot -> exclusions[slot].orEmpty().sorted() }
+            .takeIf { slots -> slots.any { it.isNotEmpty() } }
         return DynamicFieldDescriptor(
             pattern = path.logicalPath(),
             types = value.typesInOrder(),
@@ -208,8 +211,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
             filter = FieldFilterDescriptor(effective.operators(allowExpensive)),
             sort = sortOf(field, keyset),
             aggregate = aggregate(effective),
-            excludedKeys = schema.definition.keyExclusions(path).values.flatten().distinct().sorted()
-                .takeIf { it.isNotEmpty() },
+            excludedKeys = excludedKeys,
         )
     }
 

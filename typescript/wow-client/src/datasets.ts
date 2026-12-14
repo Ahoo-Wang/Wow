@@ -196,6 +196,7 @@ function markable(descriptor: unknown): boolean {
   const { fields, dynamic, elements } = descriptor as Record<string, unknown>;
   const text = (value: unknown) => typeof value === 'string';
   const texts = (value: unknown) => Array.isArray(value) && value.every(text);
+  const slots = (value: unknown) => Array.isArray(value) && value.every(texts);
   // An absent member may be left out or written `null`: neither fails it.
   const optional = (value: unknown, check: (value: unknown) => boolean) =>
     value === undefined || value === null || check(value);
@@ -222,7 +223,7 @@ function markable(descriptor: unknown): boolean {
         entry =>
           text(entry.pattern) &&
           texts(entry.types) &&
-          optional(entry.excludedKeys, texts),
+          optional(entry.excludedKeys, slots),
       ),
     ) &&
     optional(elements, value => each(value, element => text(element.path)))
@@ -291,16 +292,21 @@ export function descriptorNumbers(
   const exact = (types: readonly string[]) =>
     (types.includes('integer') || types.includes('decimal')) &&
     !types.includes('string');
-  // A map key a pattern excludes is a field of its own, whose marks are its
-  // own: none unless it is declared a number, never the pattern's.
+  // A map key a pattern excludes at one `{key}` slot is a field of its own,
+  // whose marks are its own: none unless it is declared a number, never the
+  // pattern's (#9162).
   for (const entry of descriptor.dynamic ?? []) {
-    if (!exact(entry.types)) continue;
-    const at = entry.pattern.lastIndexOf('{key}');
-    if (at < 0) continue;
-    for (const key of entry.excludedKeys ?? []) {
-      nodeAt(
-        `${entry.pattern.slice(0, at)}${key}${entry.pattern.slice(at + 5)}`,
-      );
+    if (!exact(entry.types) || !entry.excludedKeys?.length) continue;
+    const segments = entry.pattern.split('.');
+    let slot = 0;
+    for (let index = 0; index < segments.length; index++) {
+      if (segments[index] !== '{key}') continue;
+      const keys = entry.excludedKeys[slot++];
+      if (!keys?.length) continue;
+      const prefix = segments.slice(0, index);
+      for (const key of keys) {
+        nodeAt([...prefix, key].join('.'));
+      }
     }
   }
   for (const field of descriptor.fields) {

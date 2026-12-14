@@ -268,6 +268,9 @@ describe('QueryModelDescriptor parity with Kotlin', () => {
     expectTypeOf<DynamicFieldDescriptor['semantic']>().toEqualTypeOf<
       FieldDescriptor['semantic']
     >();
+    expectTypeOf<DynamicFieldDescriptor['excludedKeys']>().toEqualTypeOf<
+      string[][] | undefined
+    >();
   });
 });
 

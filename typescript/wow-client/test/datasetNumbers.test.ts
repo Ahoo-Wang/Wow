@@ -403,6 +403,11 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
         fields: [],
         dynamic: [{ pattern: 'a.{key}', types: [], excludedKeys: 'count' }],
       },
+      {
+        model: 'dataset',
+        fields: [],
+        dynamic: [{ pattern: 'a.{key}', types: [], excludedKeys: ['count'] }],
+      },
       { model: 'dataset', fields: [null] },
     ]) {
       service(
@@ -432,7 +437,7 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
             types: [QueryValueTypes.INTEGER],
             kind: QueryValueKind.SCALAR,
             nullable: true,
-            excludedKeys: ['count', 'ratio'],
+            excludedKeys: [['count', 'ratio']],
           },
         ],
       } as unknown as Partial<QueryModelDescriptor>,

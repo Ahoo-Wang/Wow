@@ -768,7 +768,7 @@ interface DurationSemantic {
 // @public
 interface DynamicFieldDescriptor {
     aggregate?: FieldAggregateDescriptor;
-    excludedKeys?: string[];
+    excludedKeys?: string[][];
     filter: FieldFilterDescriptor;
     kind: QueryValueKind | (string & {});
     nullable: boolean;

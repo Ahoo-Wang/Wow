@@ -37,7 +37,7 @@ import { describedField, ordersDescriptor } from './fixtures/descriptor.js';
 function pattern(
   path: string,
   types: string[],
-  excludedKeys: string[] = [],
+  excludedKeys: string[][] = [],
 ): DynamicFieldDescriptor {
   return {
     pattern: path,
@@ -93,10 +93,43 @@ describe('a map key defineView builds', () => {
 
   it('is undescribed where the pattern excludes its key', () => {
     const definition = define([
-      pattern('attributes.{key}', [QueryValueTypes.INTEGER], ['weight']),
+      pattern('attributes.{key}', [QueryValueTypes.INTEGER], [['weight']]),
     ]);
     expect(weight(definition)).toBeUndefined();
     expect(codes(definition)).toContain('definition.field.undescribed');
+  });
+
+  it('isolates excludedKeys per slot in two-slot patterns (#9162)', () => {
+    const dynamic = [
+      pattern(
+        'state.a.{key}.b.{key}',
+        [QueryValueTypes.INTEGER],
+        [['x'], ['y']],
+      ),
+    ];
+    const definition = defineView(
+      ordersDescriptor({ fields: [describedField('id')], dynamic }),
+      {
+        id: 'orders',
+        source: 'orders',
+        title: 'Orders',
+        fields: {
+          id: 'Order',
+          'state.a.y.b.x': 'Second slot uses first slot excluded key',
+          'state.a.x.b.z': 'First slot excluded',
+          'state.a.z.b.y': 'Second slot excluded',
+        },
+      },
+    );
+    expect(
+      definition.fields.find(f => f.name === 'state.a.y.b.x'),
+    ).toMatchObject({ kind: 'number' });
+    expect(
+      definition.fields.find(f => f.name === 'state.a.x.b.z'),
+    ).toBeUndefined();
+    expect(
+      definition.fields.find(f => f.name === 'state.a.z.b.y'),
+    ).toBeUndefined();
   });
 });
 
