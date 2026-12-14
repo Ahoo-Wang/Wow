@@ -43,6 +43,7 @@ import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.coRouter
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The operator's read of the node's subscriptions, `GET /wow/ops/subscriptions` ([OpsPaths.SUBSCRIPTIONS]), served
@@ -51,7 +52,8 @@ import org.springframework.web.reactive.function.server.coRouter
  * parts ([putGroup]: `service`, `group`, and `incarnation` when it reads a topic's), its `source`
  * (`log` or `topic`), its `parked` entries as the node's [sampler] last counted them (up to its
  * [NodeSampler.maxParked]; null when it has not), and its `partitions`, each with its `position` and, in one this node
- * runs, `runs`, the `head` and `lag` the sample read, and whether it is `paused` or `throttled`; and the checkpoints its
+ * runs, `runs`, the `head` and `lag` the sample read, and whether it is `paused`, `throttled`, or stalled (`stalledFor`,
+ * ISO-8601 duration, carrying no aggregate id); and the checkpoints its
  * groups hold under names they no longer have (`orphans`: `service`, `group`, `incarnation`, `name`, `partitions`,
  * `parked`).
  * [ServiceNode.subscriptionsView][me.ahoo.wow.runtime.node.subscriptionsView] says what each holds.
@@ -149,6 +151,7 @@ private fun viewOf(view: PartitionView): Map<String, Any?> = buildMap {
     view.lag?.let { put("lag", it) }
     view.paused?.let { put("paused", mapOf("since" to it.since, "reason" to it.reason)) }
     view.throttled?.let { put("throttled", mapOf("limit" to it.limit, "since" to it.since)) }
+    view.stalledFor?.let { put("stalledFor", it.inWholeMilliseconds.milliseconds.toIsoString()) }
 }
 
 private fun viewOf(orphan: OrphanCheckpoints): Map<String, Any?> = linkedMapOf<String, Any?>().apply {

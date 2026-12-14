@@ -110,7 +110,7 @@ wow:
 
 线上的取值都是小写，与 Wow 的其他地方一样：结果，以及条目的 `status`、`request` 和 `recoverable`。
 
-同一个开关还提供 `GET /wow/ops/subscriptions`，节点各订阅的只读视图：每个订阅按它的键，带有它运行的组、来源（`log` 或 `topic`）、停放数，以及每个分区的位置；在本节点运行的分区还有头部位置、滞后，以及是否暂停或限流。它还列出各组在已没有订阅的名字下保存的检查点（`orphans`），也就是改名留下的东西（[改名与回卷](#rename-and-rewind)）。组按它的各部分给出，与存储保存它们的方式一样：`service`；`group`，它在服务内的名字（上下文的日志为 `<context>`，另一个上下文的主题为 `topic:<topic>`，上下文的命令摄入为 `intake:<context>`）；`incarnation`，它所读主题的 id，不读任何主题的代时省略。停放路由和 webhook 也这样给出条目的组。这个视图属于整个服务，所以调用者必须能到达每个租户（否则 403）；再由路由授权器按保留上下文 `wow` 的路由 `ops.subscriptions` 判定（CoSec 中为 `wow:ops.subscriptions`），没有授权器时，每个这样的调用者都能读取。
+同一个开关还提供 `GET /wow/ops/subscriptions`，节点各订阅的只读视图：每个订阅按它的键，带有它运行的组、来源（`log` 或 `topic`）、停放数，以及每个分区的位置；在本节点运行的分区还有头部位置、滞后，以及是否暂停、限流或停滞（`stalledFor`，ISO-8601 时长且不包含聚合 ID；主题订阅也会把停滞分区与暂停、限流分区一同列出）。它还列出各组在已没有订阅的名字下保存的检查点（`orphans`），也就是改名留下的东西（[改名与回卷](#rename-and-rewind)）。组按它的各部分给出，与存储保存它们的方式一样：`service`；`group`，它在服务内的名字（上下文的日志为 `<context>`，另一个上下文的主题为 `topic:<topic>`，上下文的命令摄入为 `intake:<context>`）；`incarnation`，它所读主题的 id，不读任何主题的代时省略。停放路由和 webhook 也这样给出条目的组。这个视图属于整个服务，所以调用者必须能到达每个租户（否则 403）；再由路由授权器按保留上下文 `wow` 的路由 `ops.subscriptions` 判定（CoSec 中为 `wow:ops.subscriptions`），没有授权器时，每个这样的调用者都能读取。
 
 ## 改名与回卷 {#rename-and-rewind}
 

@@ -53,6 +53,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.seconds
 
 /** The operator's read of a node's subscriptions (decision D372 S7): who may read it, and what it writes. */
 class SubscriptionRoutesTest {
@@ -187,6 +188,7 @@ class SubscriptionRoutesTest {
                 "me.ahoo.wow.spi.StorageUnavailableException",
             ),
             throttled = ThrottledPartition(GROUP, "Board.onAdded", 0, 2, 2_000),
+            stalledFor = 45.seconds,
         )
         val view = SubscriptionsView(
             "node-1",
@@ -203,7 +205,7 @@ class SubscriptionRoutesTest {
                     INTAKE,
                     SubscriptionView.Source.TOPIC,
                     0,
-                    emptyList()
+                    listOf(PartitionView(2, 10, runs = true, stalledFor = 30.seconds))
                 ),
             ),
             listOf(OrphanCheckpoints(GROUP, "Old.onAdded", listOf(Checkpoint.of("Old.onAdded", 1, 2)), 3)),
@@ -213,9 +215,9 @@ class SubscriptionRoutesTest {
                 """{"subscription":"shop.Board.onAdded","service":"shop-service","group":"shop","source":"log",""" +
                 """"parked":7,"partitions":[""" +
                 """{"partition":0,"position":4,"runs":true,"head":9,"lag":5,""" +
-                """"paused":{"since":1000,"reason":"StorageUnavailableException"},"throttled":{"limit":2,"since":2000}}]},""" +
+                """"paused":{"since":1000,"reason":"StorageUnavailableException"},"throttled":{"limit":2,"since":2000},"stalledFor":"PT45S"}]},""" +
                 """{"subscription":"shop.wow.commands","service":"shop-service","group":"intake:shop",""" +
-                """"incarnation":"inc-1","source":"topic","parked":0,"partitions":[]}],""" +
+                """"incarnation":"inc-1","source":"topic","parked":0,"partitions":[{"partition":2,"position":10,"runs":true,"stalledFor":"PT30S"}]}],""" +
                 """"orphans":[{"service":"shop-service","group":"shop","name":"Old.onAdded",""" +
                 """"partitions":[{"partition":1,"position":2}],"parked":3}]}""",
         )
