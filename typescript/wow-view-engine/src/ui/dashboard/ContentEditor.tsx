@@ -133,6 +133,8 @@ export function ContentEditor({
 }
 
 interface LinkDraft {
+  /** Stable row identity so removing a row above does not shift DOM focus (#9104). */
+  id: number;
   label: string;
   href: string;
   description: string;
@@ -164,7 +166,8 @@ function draftOf(target: ContentTarget, say: (value: string) => string) {
   const panel = target.mode === 'edit' ? target.panel : undefined;
   const links: LinkDraft[] =
     panel?.kind === 'links'
-      ? panel.items.map(item => ({
+      ? panel.items.map((item, index) => ({
+          id: index,
           label: say(item.label),
           href: item.href,
           description: say(item.description ?? ''),
@@ -173,7 +176,7 @@ function draftOf(target: ContentTarget, say: (value: string) => string) {
             description: opened(item.description ?? '', say),
           },
         }))
-      : [{ label: '', href: '', description: '' }];
+      : [{ id: 0, label: '', href: '', description: '' }];
   return {
     title: say(panel?.title ?? ''),
     content: say(panel?.kind === 'markdown' ? panel.content : ''),
@@ -214,6 +217,7 @@ function ContentForm({
   const ids = useId();
   const kind = target.mode === 'add' ? target.kind : target.panel.kind;
   const [draft, setDraft] = useState(() => draftOf(target, messages.say));
+  const nextLinkId = useRef(draft.links.length);
   // What the panel held, keys and all: words left as they were shown go
   // back as the keys they were said from (`keptKey`).
   const [held] = useState(() => heldOf(target, messages.say));
@@ -224,12 +228,13 @@ function ContentForm({
   const [tried, setTried] = useState(false);
   const set = (patch: Partial<typeof draft>) =>
     setDraft(current => ({ ...current, ...patch }));
-  const setLink = (index: number, patch: Partial<LinkDraft>) =>
-    set({
-      links: draft.links.map((link, at) =>
-        at === index ? { ...link, ...patch } : link,
+  const setLink = (id: number, patch: Partial<LinkDraft>) =>
+    setDraft(current => ({
+      ...current,
+      links: current.links.map(link =>
+        link.id === id ? { ...link, ...patch } : link,
       ),
-    });
+    }));
 
   const problems = {
     content: draft.content.trim() === '',
@@ -393,7 +398,7 @@ function ContentForm({
         )}
         {kind === 'links' &&
           draft.links.map((link, index) => (
-            <FieldSet key={index} data-slot="content-link">
+            <FieldSet key={link.id} data-slot="content-link">
               <div className="fve:flex fve:items-center fve:justify-between fve:gap-2">
                 <FieldLegend variant="label">
                   {messages.label('label.content.links.item', { n: index + 1 })}
@@ -407,9 +412,12 @@ function ContentForm({
                       n: index + 1,
                     })}
                     onClick={() =>
-                      set({
-                        links: draft.links.filter((_, at) => at !== index),
-                      })
+                      setDraft(current => ({
+                        ...current,
+                        links: current.links.filter(
+                          entry => entry.id !== link.id,
+                        ),
+                      }))
                     }
                   >
                     <Trash2Icon />
@@ -417,20 +425,20 @@ function ContentForm({
                 )}
               </div>
               {text(
-                `label-${index}`,
+                `label-${link.id}`,
                 'label.content.links.label',
                 link.label,
-                label => setLink(index, { label }),
+                label => setLink(link.id, { label }),
                 {
                   invalid:
                     problems.links[index].label && 'dashboard.link.label-empty',
                 },
               )}
               {text(
-                `href-${index}`,
+                `href-${link.id}`,
                 'label.content.links.href',
                 link.href,
-                href => setLink(index, { href }),
+                href => setLink(link.id, { href }),
                 {
                   invalid:
                     link.href.trim() === ''
@@ -439,10 +447,10 @@ function ContentForm({
                 },
               )}
               {text(
-                `description-${index}`,
+                `description-${link.id}`,
                 'label.content.links.description',
                 link.description,
-                description => setLink(index, { description }),
+                description => setLink(link.id, { description }),
               )}
             </FieldSet>
           ))}
@@ -452,14 +460,17 @@ function ContentForm({
             variant="outline"
             size="sm"
             className="fve:self-start"
-            onClick={() =>
-              set({
+            onClick={() => {
+              const id = nextLinkId.current;
+              nextLinkId.current += 1;
+              setDraft(current => ({
+                ...current,
                 links: [
-                  ...draft.links,
-                  { label: '', href: '', description: '' },
+                  ...current.links,
+                  { id, label: '', href: '', description: '' },
                 ],
-              })
-            }
+              }));
+            }}
           >
             <PlusIcon data-icon="inline-start" />
             {messages.label('label.content.links.more')}

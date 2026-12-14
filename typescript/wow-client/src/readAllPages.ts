@@ -66,8 +66,12 @@ export interface ReadAllPagesOptions extends RequestOptions {
   readonly pageSize?: number;
   /**
    * Maximum number of pages to request before failing with a `RangeError`.
-   * Defaults to `100` (10,000 rows at default `pageSize`, matching Wow's
-   * default `maxPageWindow`). Must be a positive integer.
+   * Defaults to `100` (reads up to 9,999 rows at the default `pageSize` of
+   * `100`, staying within Wow's default `maxPageWindow` of 10,000). Because
+   * `total: 'none'` needs one trailing short or empty page to confirm the end
+   * of a full page, a result set of `maxPages * pageSize` rows or more fails
+   * with `RangeError` unless `maxPages` allows that confirming page. Must be a
+   * positive integer.
    */
   readonly maxPages?: number;
   /**
@@ -132,9 +136,12 @@ export function iterateAll<
  * Iterates all records matching `query` page by page using `total: 'none'` and
  * a deterministic tie-breaker sort (`aggregateId` ascending by default).
  *
- * Throws `RangeError` if the result set exceeds `maxPages` or `maxItems`,
- * avoiding silently truncated collections. Honors `options.signal` before each
- * page request and stops fetching when the caller breaks out of iteration.
+ * Throws `RangeError` if the result set exceeds `maxItems` or does not end with
+ * a short page within `maxPages` requests (reading up to
+ * `maxPages * pageSize - 1` rows — 9,999 at the defaults — because a full page
+ * needs one more page to confirm the end), avoiding silently truncated
+ * collections. Honors `options.signal` before each page request and stops
+ * fetching when the caller breaks out of iteration.
  */
 export function iterateAll<R, FIELDS extends string = string>(
   source: PagedSource<R, FIELDS>,

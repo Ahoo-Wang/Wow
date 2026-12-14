@@ -165,6 +165,7 @@ export function AnalysisChart({
     hidden,
     onToggleSeries: toggle,
     zoomGestures,
+    zoomFor: given,
   };
   return (
     <ChartMenuOpen.Provider value={menuOpen}>

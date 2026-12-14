@@ -182,7 +182,10 @@ export function DashboardBoard({
     ...(dashboard.tab === null ? {} : { tab: dashboard.tab }),
   });
   const added = (id: string | null, fallback: string) => {
-    if (id === null) return;
+    if (id === null) {
+      say(messages.label('label.panel.new-analysis.full'));
+      return;
+    }
     say(messages.label('label.dashboard.added', { title: fallback }));
     // Seen as well as heard: a full board puts it below the fold.
     reveal.reveal(id);
@@ -254,6 +257,7 @@ export function DashboardBoard({
     },
     duplicated: name =>
       say(messages.label('label.dashboard.duplicated', { title: name })),
+    boardFull: () => say(messages.label('label.panel.new-analysis.full')),
     moved: (name, tab) =>
       say(messages.label('label.panel.moved-to-tab', { title: name, tab })),
     click: panelId => setClicking({ what: panelId, open: true }),

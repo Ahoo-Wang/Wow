@@ -95,10 +95,13 @@ const TYPE_ICONS: Record<DashboardFilterType, LucideIcon> = {
 export function AddFilterMenu({
   dashboard,
   onAdded,
+  onFull,
 }: {
   dashboard: DashboardController;
   /** The new filter's name: its settings open on it. */
   onAdded(name: string): void;
+  /** Told when the bar already holds as many filters as it may (#8734). */
+  onFull(): void;
 }) {
   const messages = useViewMessages();
   const edit = dashboard.edit;
@@ -151,6 +154,7 @@ export function AddFilterMenu({
                 onClick={() => {
                   const name = edit.addFilter({ type, label });
                   if (name !== null) onAdded(name);
+                  else onFull();
                 }}
               >
                 <Icon />

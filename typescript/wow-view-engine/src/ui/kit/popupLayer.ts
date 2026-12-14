@@ -25,9 +25,53 @@
  * `popups.tsx`.
  */
 
-import type * as React from 'react';
+import * as React from 'react';
+import { flushSync } from 'react-dom';
 import { cn } from 'cn';
 import { useSurfaceFont, useSurfaceHostTokens } from './surfaceContext.js';
+
+type PageListener = (hidden: boolean) => void;
+const pageListeners = new Set<PageListener>();
+
+function onPageHide() {
+  // Commit synchronously before a removed iframe's browsing context is torn
+  // down, so Floating UI's `autoUpdate` cleanups detach their parent-window
+  // `scroll`/`resize` listeners before the iframe disappears (#8917).
+  flushSync(() => {
+    for (const listener of [...pageListeners]) listener(true);
+  });
+}
+
+function onPageShow() {
+  for (const listener of [...pageListeners]) listener(false);
+}
+
+/**
+ * Whether the page is currently hidden (`pagehide`), cleared again on
+ * `pageshow` (bfcache restore). Positioned floating portals unmount while
+ * hidden so Floating UI releases any `scroll`/`resize` listeners attached to a
+ * same-origin parent window when a host removes an iframe without unmounting
+ * React (#8917).
+ */
+export function usePageHidden(): boolean {
+  const [hidden, setHidden] = React.useState(false);
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (pageListeners.size === 0) {
+      window.addEventListener('pagehide', onPageHide);
+      window.addEventListener('pageshow', onPageShow);
+    }
+    pageListeners.add(setHidden);
+    return () => {
+      pageListeners.delete(setHidden);
+      if (pageListeners.size === 0) {
+        window.removeEventListener('pagehide', onPageHide);
+        window.removeEventListener('pageshow', onPageShow);
+      }
+    };
+  }, []);
+  return hidden;
+}
 
 type ClassName<S> = string | ((state: S) => string | undefined) | undefined;
 

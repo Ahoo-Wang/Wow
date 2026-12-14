@@ -57,6 +57,8 @@ export interface BoardBuilding {
   removed(name: string): void;
   /** A panel was copied, and the copy is called this. */
   duplicated(name: string): void;
+  /** The board already holds as many panels as it may (#8734). */
+  boardFull(): void;
   /** A panel went to another tab, called this on the bar. */
   moved(name: string, tab: string): void;
   /** Opens 「点击时…」 for an analysis panel (D22 I). */
@@ -302,6 +304,7 @@ function editingCommands(input: PanelCommandInput): EditingCommands {
     commands.editContent = () => building.editContent(id);
   commands.duplicate = () => {
     if (edit.duplicatePanel(id) !== null) building.duplicated(name);
+    else building.boardFull();
   };
   const moveTo = moveToTab(input, building, edit);
   if (moveTo) commands.moveTo = moveTo;
