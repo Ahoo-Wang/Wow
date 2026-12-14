@@ -48,4 +48,26 @@ class SnapshotPropertiesTest {
             "A snapshot load's timeout of PT0S is not between zero and a command's default wait of PT10S.",
         )
     }
+
+    @Test
+    fun `a log read timeout should be between zero and a command's default wait (#8923)`() {
+        LogProperties().readTimeout().assert().isEqualTo(KernelOptions.DEFAULT_LOG_READ_TIMEOUT)
+        LogProperties().readTimeout(Duration.ofSeconds(3)).inWholeMilliseconds.assert().isEqualTo(1_500L)
+        LogProperties().apply { readTimeout = Duration.ofSeconds(4) }
+            .readTimeout(Duration.ofSeconds(5)).inWholeSeconds.assert().isEqualTo(4)
+
+        val late = assertThrows<WowConfigurationException> {
+            LogProperties().apply { readTimeout = Duration.ofSeconds(10) }.readTimeout(Duration.ofSeconds(10))
+        }
+        late.key.assert().isEqualTo("wow.log.read-timeout")
+        late.message.assert().contains("PT10S", "wow.wait.default-timeout")
+
+        val none = assertThrows<WowConfigurationException> {
+            LogProperties().apply { readTimeout = Duration.ZERO }.readTimeout()
+        }
+        none.key.assert().isEqualTo("wow.log.read-timeout")
+        none.message.assert().startsWith(
+            "A log read's timeout of PT0S is not between zero and a command's default wait of PT10S.",
+        )
+    }
 }

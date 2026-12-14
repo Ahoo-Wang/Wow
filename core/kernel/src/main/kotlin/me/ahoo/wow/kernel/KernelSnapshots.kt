@@ -56,12 +56,26 @@ internal class SnapshotTailReads(
 
     suspend fun read(ref: AggregateRef, snapshots: SnapshotStore, earlier: Int): SnapshotTail {
         val reader = readers(ref.type) ?: return log.readSnapshotTailApart(ref, snapshots, earlier)
+        val started = System.nanoTime()
         try {
             // Null only when this read's own deadline passed: a caller's cancellation is thrown on.
             withTimeoutOrNull(timeout) { reader.readWithSnapshot(ref, earlier) }?.let {
                 warnings.answered()
+                val outcome = if (it.snapshot != null) {
+                    ObservedEvent.SnapshotLoaded.Outcome.HIT
+                } else {
+                    ObservedEvent.SnapshotLoaded.Outcome.MISS
+                }
+                observer.observed(ObservedEvent.SnapshotLoaded(ref.type, outcome, System.nanoTime() - started))
                 return it
             }
+            observer.observed(
+                ObservedEvent.SnapshotLoaded(
+                    ref.type,
+                    ObservedEvent.SnapshotLoaded.Outcome.TIMED_OUT,
+                    System.nanoTime() - started,
+                ),
+            )
             fellBack(ref, ObservedEvent.StoreFellBack.Reason.TIMED_OUT)
             warnings.failed(null) {
                 "Reading the snapshot of $ref with its tail in one round trip gave no answer within $timeout: " +
@@ -74,6 +88,13 @@ internal class SnapshotTailReads(
             @Suppress("TooGenericExceptionCaught") // Whatever the one read throws, the reads apart decide the outcome.
             failure: Exception,
         ) {
+            observer.observed(
+                ObservedEvent.SnapshotLoaded(
+                    ref.type,
+                    ObservedEvent.SnapshotLoaded.Outcome.FAILED,
+                    System.nanoTime() - started,
+                ),
+            )
             fellBack(ref, ObservedEvent.StoreFellBack.Reason.FAILED)
             warnings.failed(failure) {
                 "Reading the snapshot of $ref with its tail in one round trip failed: reading them apart."
@@ -109,55 +130,109 @@ internal class TolerantSnapshots(
 ) : SnapshotStore by store {
     private val warnings = OutageWarnings("a load succeeds")
 
-    override suspend fun load(ref: AggregateRef): SnapshotRecord? = try {
-        // Null only when this load's own deadline passed: a caller's cancellation is thrown on.
-        val loaded = withTimeoutOrNull(timeout) { Loaded(store.load(ref)) }
-        if (loaded == null) {
-            fellBack(ref, ObservedEvent.StoreFellBack.Reason.TIMED_OUT, null) {
-                "Loading the snapshot of $ref gave no answer within $timeout; replaying its log."
+    override suspend fun load(ref: AggregateRef): SnapshotRecord? {
+        val started = System.nanoTime()
+        return try {
+            // Null only when this load's own deadline passed: a caller's cancellation is thrown on.
+            val loaded = withTimeoutOrNull(timeout) { Loaded(store.load(ref)) }
+            val elapsed = System.nanoTime() - started
+            if (loaded == null) {
+                observer.observed(
+                    ObservedEvent.SnapshotLoaded(ref.type, ObservedEvent.SnapshotLoaded.Outcome.TIMED_OUT, elapsed),
+                )
+                fellBack(ref, ObservedEvent.StoreFellBack.Reason.TIMED_OUT, null) {
+                    "Loading the snapshot of $ref gave no answer within $timeout; replaying its log."
+                }
+            } else {
+                warnings.answered()
+                val outcome = if (loaded.snapshot != null) {
+                    ObservedEvent.SnapshotLoaded.Outcome.HIT
+                } else {
+                    ObservedEvent.SnapshotLoaded.Outcome.MISS
+                }
+                observer.observed(ObservedEvent.SnapshotLoaded(ref.type, outcome, elapsed))
+                loaded.snapshot
             }
-        } else {
-            warnings.answered()
-            loaded.snapshot
-        }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (skipped: SnapshotLoadSkippedException) {
-        fellBack(ref, ObservedEvent.StoreFellBack.Reason.SKIPPED, null) {
-            "Loading the snapshot of $ref was skipped (${skipped.message}); replaying its log."
-        }
-    } catch (
-        @Suppress("TooGenericExceptionCaught") // Whatever the store throws, the log still holds the state.
-        failure: Exception,
-    ) {
-        fellBack(ref, ObservedEvent.StoreFellBack.Reason.FAILED, failure) {
-            "Loading the snapshot of $ref failed; replaying its log."
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (skipped: SnapshotLoadSkippedException) {
+            observer.observed(
+                ObservedEvent.SnapshotLoaded(
+                    ref.type,
+                    ObservedEvent.SnapshotLoaded.Outcome.SKIPPED,
+                    System.nanoTime() - started,
+                ),
+            )
+            fellBack(ref, ObservedEvent.StoreFellBack.Reason.SKIPPED, null) {
+                "Loading the snapshot of $ref was skipped (${skipped.message}); replaying its log."
+            }
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever the store throws, the log still holds the state.
+            failure: Exception,
+        ) {
+            observer.observed(
+                ObservedEvent.SnapshotLoaded(
+                    ref.type,
+                    ObservedEvent.SnapshotLoaded.Outcome.FAILED,
+                    System.nanoTime() - started,
+                ),
+            )
+            fellBack(ref, ObservedEvent.StoreFellBack.Reason.FAILED, failure) {
+                "Loading the snapshot of $ref failed; replaying its log."
+            }
         }
     }
 
-    override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> = try {
-        // Null only when this call's own deadline passed: a caller's cancellation is thrown on.
-        val loaded = withTimeoutOrNull(timeout) { LoadedAll(store.loadAll(refs)) }
-        if (loaded == null) {
-            fellBack(refs, ObservedEvent.StoreFellBack.Reason.TIMED_OUT, null) {
-                "Loading the snapshots of ${refs.size} aggregates gave no answer within $timeout; replaying their logs."
+    override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> {
+        val started = System.nanoTime()
+        return try {
+            // Null only when this call's own deadline passed: a caller's cancellation is thrown on.
+            val loaded = withTimeoutOrNull(timeout) { LoadedAll(store.loadAll(refs)) }
+            val elapsed = System.nanoTime() - started
+            if (loaded == null) {
+                recordLoaded(refs, ObservedEvent.SnapshotLoaded.Outcome.TIMED_OUT, elapsed)
+                fellBack(refs, ObservedEvent.StoreFellBack.Reason.TIMED_OUT, null) {
+                    "Loading the snapshots of ${refs.size} aggregates gave no answer within $timeout; " +
+                        "replaying their logs."
+                }
+            } else {
+                warnings.answered()
+                refs.distinct().forEach { ref ->
+                    val outcome = if (ref in loaded.snapshots) {
+                        ObservedEvent.SnapshotLoaded.Outcome.HIT
+                    } else {
+                        ObservedEvent.SnapshotLoaded.Outcome.MISS
+                    }
+                    observer.observed(ObservedEvent.SnapshotLoaded(ref.type, outcome, elapsed))
+                }
+                loaded.snapshots
             }
-        } else {
-            warnings.answered()
-            loaded.snapshots
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (skipped: SnapshotLoadSkippedException) {
+            recordLoaded(refs, ObservedEvent.SnapshotLoaded.Outcome.SKIPPED, System.nanoTime() - started)
+            fellBack(refs, ObservedEvent.StoreFellBack.Reason.SKIPPED, null) {
+                "Loading the snapshots of ${refs.size} aggregates was skipped (${skipped.message}); " +
+                    "replaying their logs."
+            }
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever the store throws, the log still holds the states.
+            failure: Exception,
+        ) {
+            recordLoaded(refs, ObservedEvent.SnapshotLoaded.Outcome.FAILED, System.nanoTime() - started)
+            fellBack(refs, ObservedEvent.StoreFellBack.Reason.FAILED, failure) {
+                "Loading the snapshots of ${refs.size} aggregates failed; replaying their logs."
+            }
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (skipped: SnapshotLoadSkippedException) {
-        fellBack(refs, ObservedEvent.StoreFellBack.Reason.SKIPPED, null) {
-            "Loading the snapshots of ${refs.size} aggregates was skipped (${skipped.message}); replaying their logs."
-        }
-    } catch (
-        @Suppress("TooGenericExceptionCaught") // Whatever the store throws, the log still holds the states.
-        failure: Exception,
+    }
+
+    private fun recordLoaded(
+        refs: Collection<AggregateRef>,
+        outcome: ObservedEvent.SnapshotLoaded.Outcome,
+        elapsed: Long,
     ) {
-        fellBack(refs, ObservedEvent.StoreFellBack.Reason.FAILED, failure) {
-            "Loading the snapshots of ${refs.size} aggregates failed; replaying their logs."
+        refs.distinct().forEach { ref ->
+            observer.observed(ObservedEvent.SnapshotLoaded(ref.type, outcome, elapsed))
         }
     }
 

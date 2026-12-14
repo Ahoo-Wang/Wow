@@ -19,6 +19,5 @@ import me.ahoo.wow.tck.values.ValueSemanticsSpec
 class KernelValueSemanticsTest : ValueSemanticsSpec() {
     override val packages: List<String> = listOf("me.ahoo.wow")
 
-    override val excluded: Map<String, String> = listOf("seconds", "minutes", "hours", "days", "months", "weekdays")
-        .associate { "me.ahoo.wow.kernel.schedule.CronExpression#$it" to "parsed from the expression, which equals compares" }
+    override val excluded: Map<String, String> = emptyMap()
 }

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.admission
 
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -24,13 +25,16 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.voidedMessage
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
+import kotlin.time.Duration
 
 /**
  * The streams already committed for a request, and the claims of creations not committed yet: what admission reads
@@ -74,16 +78,26 @@ interface CommittedRequests {
 
         /** The streams [log] holds ([EventLog.findByRequestId]) and the claims it keeps ([EventLog.claimCreation]). */
         @JvmStatic
-        fun of(log: EventLog): CommittedRequests = of { log }
+        fun of(log: EventLog, readTimeout: Duration = KernelOptions.DEFAULT_LOG_READ_TIMEOUT): CommittedRequests =
+            of(readTimeout) { log }
 
         /**
          * The streams and claims of each aggregate type's log, [logOf] it; a type with none (of a context the node
-         * does not serve) has nothing committed or claimed, as [NONE].
+         * does not serve) has nothing committed or claimed, as [NONE]. Lookups are bounded by [readTimeout] (#8923).
          */
         @JvmStatic
-        fun of(logOf: (AggregateType) -> EventLog?): CommittedRequests = object : CommittedRequests {
-            override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
-                logOf(type)?.findByRequestId(type, tenantId, requestId)
+        fun of(
+            readTimeout: Duration = KernelOptions.DEFAULT_LOG_READ_TIMEOUT,
+            logOf: (AggregateType) -> EventLog?,
+        ): CommittedRequests = object : CommittedRequests {
+            override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? {
+                val log = logOf(type) ?: return null
+                val found = withTimeoutOrNull(readTimeout) { Lookup(log.findByRequestId(type, tenantId, requestId)) }
+                    ?: throw StorageUnavailableException(
+                        "Timed out after $readTimeout while looking up request $requestId on $type.",
+                    )
+                return found.value
+            }
 
             override suspend fun claim(
                 type: AggregateType,
@@ -94,6 +108,8 @@ interface CommittedRequests {
 
             override fun partitions(type: AggregateType): Int = logOf(type)?.partitions ?: 1
         }
+
+        private class Lookup(val value: RequestLookup?)
     }
 }
 

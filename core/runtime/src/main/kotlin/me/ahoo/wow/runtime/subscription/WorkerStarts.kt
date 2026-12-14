@@ -112,7 +112,7 @@ internal class WorkerStarts(
             named.map { subscription ->
                 async {
                     val saved = loadCheckpoint(subscription.name, partition)
-                    val takeover = takeOverIfNeeded(subscription, saved, partition)
+                    val takeover = takeOverIfNeeded(subscription, saved, partition, run)
                     val parked = run.parked.parkedIn(subscription, listOf(partition))[partition].orEmpty()
                     Loaded(subscription, saved, takeover, parked)
                 }
@@ -152,7 +152,7 @@ internal class WorkerStarts(
         val partitions = run.partitions.keys
         val loaded = partitions.associateWith { partition ->
             val saved = loadCheckpoint(subscription.name, partition)
-            val takenOver = takeOverIfNeeded(subscription, saved, partition)
+            val takenOver = takeOverIfNeeded(subscription, saved, partition, run)
             saved to takenOver
         }
         val positive = loaded.mapNotNull { (partition, pair) ->
@@ -199,11 +199,16 @@ internal class WorkerStarts(
      * moves forward, so a member that moves in after [subscription] saved one does not take it back; an override says
      * where [subscription] reads from, not what becomes of its members' parked aggregates.
      */
-    private suspend fun takeOverIfNeeded(subscription: Subscription, saved: Checkpoint?, partition: Int): Checkpoint? {
+    private suspend fun takeOverIfNeeded(
+        subscription: Subscription,
+        saved: Checkpoint?,
+        partition: Int,
+        run: Running,
+    ): Checkpoint? {
         if (subscription.memberNames.isEmpty()) {
             return null
         }
-        formerMembers.adopt(subscription, listOf(partition))
+        formerMembers.adopt(subscription, listOf(partition)) { run.workers[subscription.name to it] }
         if (saved != null || options.starts.containsKey(subscription.id)) {
             return null
         }

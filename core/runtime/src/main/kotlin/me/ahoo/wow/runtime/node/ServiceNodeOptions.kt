@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.PlatformRoles
+import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.ExecutorOptions
 import me.ahoo.wow.runtime.StateCacheOptions
@@ -111,7 +112,12 @@ class ServiceNodeOptions @InternalWowApi constructor(
     val snapshots: SnapshotOptions = SnapshotOptions(),
     val handoff: HandoffOptions = HandoffOptions(),
     val access: AccessStampOptions = AccessStampOptions(),
+    val logReadTimeout: Duration = KernelOptions.DEFAULT_LOG_READ_TIMEOUT,
 ) {
+    init {
+        require(logReadTimeout.isPositive()) { "A log read's timeout is positive." }
+    }
+
     /**
      * The longest [ServiceNode.stop] takes with these options, computed from them; nothing enforces it, it is the time
      * a host leaves the stop (Spring Boot's shutdown phase, a pod's grace period). Its steps, in order:
@@ -152,6 +158,7 @@ class ServiceNodeOptions @InternalWowApi constructor(
         snapshots: SnapshotOptions = this.snapshots,
         handoff: HandoffOptions = this.handoff,
         access: AccessStampOptions = this.access,
+        logReadTimeout: Duration = this.logReadTimeout,
     ): ServiceNodeOptions = ServiceNodeOptions(
         cluster,
         routing,
@@ -168,6 +175,7 @@ class ServiceNodeOptions @InternalWowApi constructor(
         snapshots,
         handoff,
         access,
+        logReadTimeout,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -179,11 +187,11 @@ class ServiceNodeOptions @InternalWowApi constructor(
         "ServiceNodeOptions(cluster=$cluster, routing=$routing, wait=$wait, subscription=$subscription, " +
             "appendQueue=$appendQueue, executor=$executor, stateCache=$stateCache, sharedStates=$sharedStates, " +
             "timers=$timers, schedules=$schedules, topicRouted=$topicRouted, ledger=$ledger, snapshots=$snapshots, " +
-            "handoff=$handoff, access=$access)"
+            "handoff=$handoff, access=$access, logReadTimeout=$logReadTimeout)"
 
     private fun valueFields(): List<Any?> = listOf(
         cluster, routing, wait, subscription, appendQueue, executor, stateCache, sharedStates, timers, schedules,
-        topicRouted, ledger, snapshots, handoff, access,
+        topicRouted, ledger, snapshots, handoff, access, logReadTimeout,
     )
 }
 

@@ -109,6 +109,7 @@ class ObserverTest {
                 ObservedEvent.StoreFellBack.Capability.SNAPSHOT_TAIL_READ,
                 ObservedEvent.StoreFellBack.Reason.FAILED,
             ),
+            ObservedEvent.SnapshotLoaded(cart, ObservedEvent.SnapshotLoaded.Outcome.HIT, 1_500L),
             ObservedEvent.PartitionPaused(GROUP, "s", 1, "down"),
             ObservedEvent.PartitionResumed(GROUP, "s", 1, 500),
             ObservedEvent.PartitionThrottled(GROUP, "s", 1, true),
@@ -122,6 +123,8 @@ class ObserverTest {
             event.assert().isEqualTo(same).hasSameHashCodeAs(same).isNotEqualTo(null)
             event.toString().assert().isEqualTo(same.toString()).startsWith(event.javaClass.simpleName + "(")
         }
+        ObservedEvent.SnapshotLoaded.Outcome.entries.map { it.value }.assert()
+            .containsExactly("hit", "miss", "timed-out", "skipped", "failed")
     }
 
     @Test

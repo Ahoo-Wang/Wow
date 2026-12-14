@@ -21,6 +21,7 @@ import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.kernel.ContextQueries
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.access.AccessWalking
@@ -50,6 +51,7 @@ import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.tenant.TenantPolicy
+import kotlin.time.Duration
 
 /**
  * The parts of one bounded context on a node: the log it appends through ([log], the partition
@@ -137,12 +139,14 @@ class ContextNode internal constructor(
     platformRoles: PlatformRoles,
     /** The access policies the node's kernel holds each command to: its intake admits a relayed request by them. */
     policies: WritePolicies,
+    /** Bound on admission's duplicate request lookups against [log] (#8923). */
+    logReadTimeout: Duration = KernelOptions.DEFAULT_LOG_READ_TIMEOUT,
 ) {
     /**
      * The ids of the context's creation commands that name no aggregate: a saga's derived command, one
      * its command topic brings, each looked up by its request in the context's [log] first.
      */
-    val creations: CreationIds = CreationIds(ids, CommittedRequests.of(log))
+    val creations: CreationIds = CreationIds(ids, CommittedRequests.of(log, logReadTimeout))
 
     /**
      * The one admission of the commands no caller sent to the context: those its sagas derive, those its command topic

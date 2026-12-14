@@ -76,7 +76,7 @@ internal class InheritedWaits(
      * Returns the [Settlement]: its [Settlement.outcome] is the kernel's when this node executed it.
      */
     suspend fun forward(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?): Settlement {
-        if (wait == null || wait.expiredAt(clock.millis()) || !arrived(command, wait)) {
+        if (wait == null || wait.deadline <= clock.millis() || !arrived(command, wait)) {
             return router.route(model, command, null) { local.execute(model, command, null) }
         }
         val function = commandFunction(model, command)
@@ -84,6 +84,11 @@ internal class InheritedWaits(
         val leading = wait.remaining.takeWhile { it.stage != Stage.HANDLED }
         leading.firstOrNull { it.stage == Stage.ACCEPTED }?.let { accepted ->
             signal(wait, reachedResult(command, function, accepted, clock.millis()))
+        }
+        // Signalling ACCEPTED suspends: if the wait ended while it was sent, execute without the wait on both held and
+        // forwarded partitions, as a command that arrived past its deadline does (#8945).
+        if (wait.deadline <= clock.millis()) {
+            return router.route(model, command, null) { local.execute(model, command, null) }
         }
         val settlement = router.route(model, command, wait) { local.execute(model, command, wait) }
         if (settlement.failed) {

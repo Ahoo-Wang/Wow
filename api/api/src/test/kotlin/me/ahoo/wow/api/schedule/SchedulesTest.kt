@@ -130,6 +130,27 @@ class SchedulesTest {
     }
 
     @Test
+    fun `ScheduleRule problem checks cron expression, time zone and fireability for domain input (#8922)`() {
+        ScheduleRule.At(5).problem().assert().isNull()
+        ScheduleRule.After(100).problem().assert().isNull()
+        ScheduleRule.cron("0 0 9 * * *").problem().assert().isNull()
+        ScheduleRule.cron("0 0 9 * * MON", "Asia/Shanghai").problem().assert().isNull()
+        ScheduleRule.Cron.problem("0 0 9 * * *").assert().isNull()
+        ScheduleRule.Cron.problem("0 0 9 * * MON", "Asia/Shanghai").assert().isNull()
+
+        ScheduleRule.Cron.problem(" ").assert().isEqualTo("A cron rule needs an expression.")
+        ScheduleRule.Cron.problem("0 0 9 * * *", " ").assert().isEqualTo("A cron rule needs a time zone.")
+        ScheduleRule.Cron.problem("0 0 9 * *").assert().contains("5 fields")
+        ScheduleRule.Cron.of("0 0 9 * *").problem().assert().contains("5 fields")
+        ScheduleRule.Cron.problem("60 * * * * *").assert().contains("\"60\"")
+        ScheduleRule.Cron.problem("0 0 9 * * *", "Mars/Olympus").assert()
+            .contains("\"Mars/Olympus\" is not a time zone")
+        ScheduleRule.Cron.of("0 0 9 * * *", "Mars/Olympus").problem().assert().contains("is not a time zone")
+        ScheduleRule.Cron.problem("0 0 0 30 2 *").assert().contains("names no time that ever comes")
+        ScheduleRule.Cron.of("0 0 0 30 2 *").problem().assert().contains("names no time that ever comes")
+    }
+
+    @Test
     fun `a schedule's text names its command's type, and nothing of its body, which holds its write-only values`() {
         val command = commandOf("pin" to "1234")
 

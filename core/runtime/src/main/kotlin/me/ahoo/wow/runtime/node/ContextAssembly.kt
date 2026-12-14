@@ -448,6 +448,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 recentRequests = options.stateCache.recentRequests,
                 maxEarlyWait = options.timers.maxEarlyWait,
                 snapshotLoadTimeout = options.snapshots.loadTimeout,
+                logReadTimeout = options.logReadTimeout,
             ),
             snapshotTailReaders = backends.snapshotTails::of,
             policies = admission.policies,
@@ -570,8 +571,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 accessWalking,
                 admission.tenants,
                 admission.authorizer ?: CommandAuthorizer.ALLOW_ALL,
-                admission.platformRoles,
-                admission.policies,
+                admission.platformRoles, admission.policies, options.logReadTimeout,
             ).also {
                 firing.firer = ContextTimerFirer(models, coordinator, it.admission, sender, observer)
                 jobs?.forward = { model, command -> coordinator.forward(model, command, null) }

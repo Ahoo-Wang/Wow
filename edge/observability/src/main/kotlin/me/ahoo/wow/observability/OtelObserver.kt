@@ -149,6 +149,7 @@ class OtelObserver(
             is ObservedEvent.OwnershipRecovered ->
                 cached.counter(WowMetrics.FENCE_NOTICES, event.group.name, WowMetrics.RECOVERED_KIND).increment()
             is ObservedEvent.StoreFellBack -> storeFellBack(event.context, event.capability.value, event.reason.value)
+            is ObservedEvent.SnapshotLoaded -> snapshotLoaded(event)
             is ObservedEvent.AccessStamped -> accessStamped(event)
             is ObservedEvent.AccessWalked ->
                 cached.counter(WowMetrics.ACCESS_WALKED, event.type.context, event.type.name)
@@ -249,6 +250,15 @@ class OtelObserver(
 
     private fun storeFellBack(context: String, capability: String, reason: String) {
         cached.counter(WowMetrics.STORE_FALLBACKS, context, capability, reason).increment()
+    }
+
+    private fun snapshotLoaded(event: ObservedEvent.SnapshotLoaded) {
+        cached.timer(
+            WowMetrics.SNAPSHOT_LOAD_DURATION,
+            event.type.context,
+            event.type.name,
+            event.outcome.value,
+        ).record(event.durationNanos, TimeUnit.NANOSECONDS)
     }
 
     private fun accessStamped(event: ObservedEvent.AccessStamped) {

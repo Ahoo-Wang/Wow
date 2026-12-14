@@ -73,6 +73,33 @@ class LogProperties {
         HandoffOptions(probeInterval = maxPollInterval.toKotlinDuration())
 
     /**
+     * How long an event log read in the command or `/state` path (tail, replay, duplicate lookup) waits before failing
+     * as unavailable (`wow.storage.unavailable`): below `wow.wait.default-timeout`, so a slow or hung log store fails
+     * within the caller's wait. When unset, defaults to 5 seconds or half of `wow.wait.default-timeout`, whichever is
+     * shorter.
+     */
+    var readTimeout: Duration? = null
+
+    /** The log read timeout, defaulting below [defaultWaitTimeout] when unset and refused otherwise. */
+    internal fun readTimeout(
+        defaultWaitTimeout: Duration = WaitPlan.DEFAULT_TIMEOUT.toJavaDuration(),
+    ): kotlin.time.Duration {
+        val explicit = readTimeout
+            ?: return minOf(KernelOptions.DEFAULT_LOG_READ_TIMEOUT, defaultWaitTimeout.toKotlinDuration() / 2)
+        configCheck(
+            explicit > Duration.ZERO && explicit < defaultWaitTimeout,
+            "wow.log.read-timeout",
+            explicit,
+            "Set it above zero and below wow.wait.default-timeout ($defaultWaitTimeout), so a slow log read fails " +
+                "as unavailable within the command's wait.",
+        ) {
+            "A log read's timeout of $explicit is not between zero and a command's default wait of " +
+                "$defaultWaitTimeout."
+        }
+        return explicit.toKotlinDuration()
+    }
+
+    /**
      * The store of every aggregate's log that `wow.aggregates.[<context>.<aggregate>].log.store` does not name:
      * one of `wow.stores`, the only one when not set.
      */

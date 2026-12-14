@@ -59,4 +59,5 @@ private fun WowProperties.serviceNodeOptions(
     ledger = configured("wow.ops.publish") { ops.publish.options(transport = transport) },
     snapshots = configured("wow.snapshot") { snapshot.options(wait.defaultTimeout) },
     access = configured("wow.access") { access.options() },
+    logReadTimeout = configured("wow.log") { log.readTimeout(wait.defaultTimeout) },
 )

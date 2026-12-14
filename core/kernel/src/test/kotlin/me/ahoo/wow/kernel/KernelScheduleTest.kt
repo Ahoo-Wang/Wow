@@ -69,6 +69,7 @@ class KernelScheduleTest {
     data class Remind(val at: Long)
     data class Prepare(val at: Long)
     data class Report(val expression: String, val zone: String = ScheduleRule.UTC)
+    data class ValidatedReport(val expression: String, val zone: String = ScheduleRule.UTC)
     data class CancelOrder(val reason: String)
     data class Notify(val text: String)
     data class Charge(val amount: BigDecimal, val rate: Double, val count: Long, val note: String)
@@ -119,6 +120,18 @@ class KernelScheduleTest {
                 ScheduleRule.cron(body.expression, body.zone),
                 Notify("report"),
                 shipment.ref("t", "s-1")
+            )
+            Decision.NoOp
+        }
+        decide<ValidatedReport> { _, body ->
+            ScheduleRule.Cron.problem(body.expression, body.zone)?.let {
+                return@decide Decision.reject("order.schedule.invalid", it)
+            }
+            schedule(
+                "report",
+                ScheduleRule.cron(body.expression, body.zone),
+                Notify("report"),
+                shipment.ref("t", "s-1"),
             )
             Decision.NoOp
         }
@@ -276,6 +289,28 @@ class KernelScheduleTest {
             }
             streams().assert().isEqualTo(before)
             streams().sumOf { it.scheduleSets() }.assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `a decide function checking ScheduleRule Cron problem turns bad input into a domain rejection (#8922)`(): Unit =
+        runTest {
+            send(Place())
+            val before = streams()
+            val badInputs = listOf(
+                "" to ScheduleRule.UTC,
+                "0 0 9 * *" to ScheduleRule.UTC,
+                "0 0 9 * * *" to " ",
+                "0 0 9 * * *" to "Mars/Olympus",
+                "0 0 0 30 2 *" to ScheduleRule.UTC,
+            )
+            badInputs.forEach { (expression, zone) ->
+                val rejected = send(ValidatedReport(expression, zone)) as CommandOutcome.Rejected
+                rejected.rejection.code.assert().isEqualTo("order.schedule.invalid")
+            }
+            streams().assert().isEqualTo(before)
+            val committed = send(ValidatedReport("0 0 9 * * MON")) as CommandOutcome.Committed
+            (committed.stream.decoded().single() as ScheduleSet).rule.assert()
+                .isEqualTo(ScheduleRule.Cron("0 0 9 * * MON"))
         }
 
     @Test

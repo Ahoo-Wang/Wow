@@ -160,7 +160,7 @@ class SubscriptionRuntime internal constructor(
     private val orphanCheckpoints = GroupOrphans(group, ledger, directory)
 
     /** Takes the entries parked under a shared subscription's former member names over, at a start and a scan. */
-    private val formerMembers = FormerMemberEntries(shown, ledger)
+    private val formerMembers = FormerMemberEntries(shown, source, ledger)
 
     /** Where each subscription starts in a partition, and the partition's cut-over. */
     private val workerStarts =

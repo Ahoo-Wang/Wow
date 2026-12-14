@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.subscription
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -32,6 +33,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 internal class FormerMemberEntries(
     /** The group operator-facing messages name it by. */
     private val shown: () -> CheckpointGroup,
+    private val source: EntrySource,
     private val ledger: FailureLedger,
 ) {
     /**
@@ -66,13 +68,30 @@ internal class FormerMemberEntries(
             var after: DueCursor? = null
             do {
                 val page = ledger.due(memberId, partitions, ParkedAggregate.NEVER, after)
+                // On a source whose partitions grow, re-home moved entries to their current partition (#8962).
+                val targets: Map<AggregateRef, Int> = if (source.partitionsGrow) {
+                    val own = page.filterNot { source.ofAnotherIncarnation(it) }
+                    own.zip(source.partitionsOf(own)).associate { (entry, now) -> entry.ref to now }
+                } else {
+                    emptyMap()
+                }
                 page.forEach { entry ->
-                    val worker = workerOf(entry.partition)
+                    val now = targets[entry.ref] ?: entry.partition
+                    val moved = now != entry.partition
+                    val worker = workerOf(now)
                     if (worker?.retrying(entry.ref) != null) {
                         return@forEach
                     }
-                    ledger.park(entry.copyWith(subscription = subscription.id, nextAttemptAt = null, revision = 0))
+                    val adoptedEntry = (if (moved) rehomed(checkNotNull(source.topic), entry, now) else entry)
+                        .copyWith(subscription = subscription.id, nextAttemptAt = null, revision = 0)
+                    ledger.park(adoptedEntry)
                     ledger.resolve(memberId, entry.ref, entry.partition, entry.failedAt)
+                    if (moved) {
+                        logger.warn {
+                            "${subscription.name} re-homes adopted ${entry.ref} to partition $now: " +
+                                adoptedEntry.reason
+                        }
+                    }
                     worker?.let { ledger.parked(subscription.id, entry.ref)?.let(it::parkedExternally) }
                     count++
                 }

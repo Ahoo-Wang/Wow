@@ -1,0 +1,324 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.kernel
+
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.AggregateTail
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.log.SnapshotTail
+import me.ahoo.wow.spi.log.SnapshotTailReader
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.ObservedEvent.SnapshotLoaded.Outcome
+import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotStore
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.time.Instant
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Event log reads in the command and `/state` paths are bounded by [KernelOptions.logReadTimeout], and cache-miss
+ * snapshot loads emit [ObservedEvent.SnapshotLoaded] with their elapsed time and outcome (#8923).
+ */
+class KernelLogReadTimeoutTest {
+    private val backing = InMemoryEventLog()
+    private val codec = EventCodec()
+    private val ref = cartModel.type.ref("tenant", "cart-1")
+    private val ref2 = cartModel.type.ref("tenant", "cart-2")
+    private val loadedEvents = ArrayList<ObservedEvent.SnapshotLoaded>()
+    private val observer = object : Observer {
+        override fun observed(event: ObservedEvent) {
+            if (event is ObservedEvent.SnapshotLoaded) loadedEvents += event
+        }
+    }
+
+    /** An [EventLog] whose selected read operations hang until cancelled, counting cancellations. */
+    private class HungLog(private val delegate: EventLog) : EventLog by delegate {
+        var hangRead = false
+        var hangReadTail = false
+        var hangFindByRef = false
+        var hangFindByType = false
+        var hangPositionOf = false
+        var cancelled = 0
+
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+            if (!hangRead) {
+                delegate.read(ref, fromVersion, toVersion)
+            } else {
+                flow {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled++
+                    }
+                }
+            }
+
+        override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
+            if (!hangReadTail) {
+                delegate.readTail(ref, fromVersion, earlier)
+            } else {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled++
+                }
+            }
+
+        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
+            if (!hangFindByRef) {
+                delegate.findByRequestId(ref, requestId)
+            } else {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled++
+                }
+            }
+
+        override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
+            if (!hangFindByType) {
+                delegate.findByRequestId(type, tenantId, requestId)
+            } else {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled++
+                }
+            }
+
+        override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
+            if (!hangPositionOf) {
+                delegate.positionOf(ref, version)
+            } else {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled++
+                }
+            }
+    }
+
+    private fun kernel(
+        log: EventLog,
+        snapshots: SnapshotStore? = null,
+        readTimeout: Duration = 1.seconds,
+        snapshotTimeout: Duration = 1.seconds,
+        recentRequests: Int = Kernel.DEFAULT_RECENT_REQUESTS,
+        tailReaders: (AggregateType) -> SnapshotTailReader? = { null },
+    ) = Kernel(
+        log,
+        codec,
+        snapshots = snapshots,
+        observer = observer,
+        options = KernelOptions(
+            recentRequests = recentRequests,
+            snapshotLoadTimeout = snapshotTimeout,
+            logReadTimeout = readTimeout,
+        ),
+        snapshotTailReaders = tailReaders,
+    )
+
+    private fun snapshotOf(aggregate: AggregateRef, version: Int = 1): SnapshotRecord = SnapshotRecord(
+        ref = aggregate,
+        version = version,
+        schemaFingerprint = codec.stateSchemaFingerprint(cartModel),
+        state = """{"id":"${aggregate.id}","items":{}}""",
+        firstEventTime = 1L,
+        lastEventTime = 1L,
+    )
+
+    @Test
+    fun `a replay read hanging past logReadTimeout fails as unavailable at the deadline`() = runTest {
+        val log = HungLog(backing).apply { hangRead = true }
+        val failure = assertThrows<StorageUnavailableException> {
+            kernel(log).execute(cartModel, Command("c-1", "r-1", ref, CreateCart("ahoo")))
+        }
+        failure.message.assert().contains("1s", "reading streams")
+        currentTime.assert().isEqualTo(1_000L)
+        log.cancelled.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a tail read hanging past logReadTimeout fails as unavailable at the deadline`() = runTest {
+        val seed = Kernel(backing, codec)
+        seed.execute(cartModel, Command("c-1", "r-1", ref, CreateCart("ahoo")))
+        val snapshots = InMemorySnapshotStore().apply { save(snapshotOf(ref)) }
+        val log = HungLog(backing).apply { hangReadTail = true }
+        val failure = assertThrows<StorageUnavailableException> {
+            kernel(log, snapshots = snapshots).execute(cartModel, Command("c-2", "r-2", ref, AddItem("apple", 1)))
+        }
+        failure.message.assert().contains("1s", "reading the tail")
+        currentTime.assert().isEqualTo(1_000L)
+        log.cancelled.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a duplicate lookup hanging past logReadTimeout fails as unavailable at the deadline`() = runTest {
+        val log = HungLog(backing).apply { hangFindByRef = true }
+        val failure = assertThrows<StorageUnavailableException> {
+            kernel(log, recentRequests = 0).execute(cartModel, Command("c-1", "r-1", ref, CreateCart("ahoo")))
+        }
+        failure.message.assert().contains("1s", "looking up request")
+        currentTime.assert().isEqualTo(1_000L)
+        log.cancelled.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `state reads hanging past logReadTimeout fail as unavailable at the deadline`() = runTest {
+        val log = HungLog(backing).apply { hangRead = true }
+        val k = kernel(log, readTimeout = 1.seconds)
+        assertThrows<StorageUnavailableException> { k.stateAt(cartModel, ref, 1) }
+        currentTime.assert().isEqualTo(1_000L)
+        assertThrows<StorageUnavailableException> { k.stateAt(cartModel, ref, Instant.ofEpochMilli(100)) }
+        currentTime.assert().isEqualTo(2_000L)
+        assertThrows<StorageUnavailableException> { k.trace(cartModel, ref, 1, 1, 10) }
+        currentTime.assert().isEqualTo(3_000L)
+        assertThrows<StorageUnavailableException> { k.streamAt(ref, 1) }
+        currentTime.assert().isEqualTo(4_000L)
+        log.cancelled.assert().isEqualTo(4)
+    }
+
+    @Test
+    fun `BoundedEventLog preserves nullable answers, bounds positionOf and findByRequestId, and propagates caller cancel`() =
+        runTest {
+            val log = HungLog(backing)
+            val bounded = BoundedEventLog(log, 1.seconds)
+            bounded.findByRequestId(cartModel.type, "tenant", "missing").assert().isNull()
+            bounded.positionOf(ref, 1).assert().isNull()
+
+            log.hangFindByType = true
+            assertThrows<StorageUnavailableException> { bounded.findByRequestId(cartModel.type, "tenant", "r-1") }
+            currentTime.assert().isEqualTo(1_000L)
+
+            log.hangPositionOf = true
+            assertThrows<StorageUnavailableException> { bounded.positionOf(ref, 1) }
+            currentTime.assert().isEqualTo(2_000L)
+
+            // Caller cancellation propagates as TimeoutCancellationException, not StorageUnavailableException.
+            log.hangReadTail = true
+            assertThrows<TimeoutCancellationException> {
+                withTimeout(Duration.parse("500ms")) { bounded.readTail(ref, 1, 0) }
+            }
+            currentTime.assert().isEqualTo(2_500L)
+        }
+
+    @Test
+    fun `KernelOptions logReadTimeout defaults to five seconds and requires a positive duration`() {
+        KernelOptions().logReadTimeout.assert().isEqualTo(5.seconds)
+        KernelOptions(logReadTimeout = 3.seconds).toString().assert().contains("logReadTimeout=3s")
+        KernelOptions(logReadTimeout = 3.seconds).assert().isEqualTo(KernelOptions(logReadTimeout = 3.seconds))
+        KernelOptions(logReadTimeout = 3.seconds).assert().isNotEqualTo(KernelOptions())
+        assertThrownBy<IllegalArgumentException> { KernelOptions(logReadTimeout = Duration.ZERO) }
+    }
+
+    @Test
+    fun `snapshot loads observe SnapshotLoaded duration across hit, miss, timed-out, skipped and failed`() = runTest {
+        val store = InMemorySnapshotStore().apply { save(snapshotOf(ref)) }
+        val tolerant = kernel(backing, snapshots = store).tolerant(store)
+        tolerant.load(ref).assert().isNotNull()
+        tolerant.load(ref2).assert().isNull()
+        tolerant.loadAll(listOf(ref, ref2)).keys.assert().containsExactly(ref)
+
+        val failing = object : SnapshotStore by InMemorySnapshotStore() {
+            var mode = "timeout"
+
+            override suspend fun load(ref: AggregateRef): SnapshotRecord? = when (mode) {
+                "timeout" -> awaitCancellation()
+                "skip" -> throw SnapshotLoadSkippedException("skipped")
+                else -> throw IllegalStateException("down")
+            }
+
+            override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
+                when (mode) {
+                    "timeout" -> awaitCancellation()
+                    "skip" -> throw SnapshotLoadSkippedException("skipped")
+                    else -> throw IllegalStateException("down")
+                }
+        }
+        val faultTolerant = kernel(backing, snapshots = failing, snapshotTimeout = 1.seconds).tolerant(failing)
+        faultTolerant.load(ref).assert().isNull()
+        faultTolerant.loadAll(listOf(ref)).assert().isEmpty()
+        failing.mode = "skip"
+        faultTolerant.load(ref).assert().isNull()
+        faultTolerant.loadAll(listOf(ref)).assert().isEmpty()
+        failing.mode = "fail"
+        faultTolerant.load(ref).assert().isNull()
+        faultTolerant.loadAll(listOf(ref)).assert().isEmpty()
+
+        loadedEvents.map { it.outcome }.assert().containsExactly(
+            Outcome.HIT,
+            Outcome.MISS,
+            Outcome.HIT,
+            Outcome.MISS,
+            Outcome.TIMED_OUT,
+            Outcome.TIMED_OUT,
+            Outcome.SKIPPED,
+            Outcome.SKIPPED,
+            Outcome.FAILED,
+            Outcome.FAILED,
+        )
+        loadedEvents.all { it.durationNanos >= 0L && it.type == cartModel.type }.assert().isTrue()
+    }
+
+    @Test
+    fun `one-round-trip snapshot tail reads observe SnapshotLoaded across hit, miss, timed-out and failed`() = runTest {
+        var mode = "hit"
+        val reader = SnapshotTailReader { aggregate, _ ->
+            when (mode) {
+                "hit" -> SnapshotTail.of(snapshotOf(aggregate), AggregateTail.of(emptyList(), emptyList()))
+                "miss" -> SnapshotTail.of(null, AggregateTail.of(emptyList(), emptyList()))
+                "timeout" -> awaitCancellation()
+                else -> throw IllegalStateException("tail reader down")
+            }
+        }
+        val reads = SnapshotTailReads(backing, { reader }, observer, timeout = 1.seconds)
+        val tolerant = kernel(backing).tolerant(InMemorySnapshotStore())
+        reads.read(ref, tolerant, 0).snapshot.assert().isNotNull()
+        mode = "miss"
+        reads.read(ref, tolerant, 0).snapshot.assert().isNull()
+        mode = "timeout"
+        reads.read(ref, tolerant, 0).snapshot.assert().isNull()
+        mode = "fail"
+        // Falls back to apart (tolerant.load records MISS after the reader's FAILED).
+        reads.read(ref, tolerant, 0).snapshot.assert().isNull()
+
+        loadedEvents.map { it.outcome }.assert().containsExactly(
+            Outcome.HIT,
+            Outcome.MISS,
+            Outcome.TIMED_OUT,
+            Outcome.FAILED,
+            Outcome.MISS,
+        )
+    }
+}
