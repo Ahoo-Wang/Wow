@@ -13,22 +13,31 @@
 
 package me.ahoo.wow.compiler.model
 
+import com.google.devtools.ksp.getDeclaredFunctions
 import com.google.devtools.ksp.isOpen
+import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.processing.KSPLogger
 import com.google.devtools.ksp.processing.Resolver
+import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.FileLocation
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
+import com.google.devtools.ksp.symbol.Modifier
 import me.ahoo.wow.api.annotation.AfterCommand
+import me.ahoo.wow.api.annotation.AggregateRoot
 import me.ahoo.wow.api.annotation.OnCommand
 import me.ahoo.wow.api.annotation.OnCommitted
 import me.ahoo.wow.api.annotation.OnEvent
 import me.ahoo.wow.api.annotation.OnRejected
 import me.ahoo.wow.api.annotation.OnSchedule
 import me.ahoo.wow.api.annotation.OnSourcing
+import me.ahoo.wow.api.annotation.WowGenerated
 import me.ahoo.wow.compiler.model.aggregate.RootStateResolver
 import me.ahoo.wow.compiler.model.subscription.ProcessorBases
+import me.ahoo.wow.compiler.model.symbol.ModelNames
+import me.ahoo.wow.compiler.model.symbol.isOf
+import me.ahoo.wow.compiler.model.symbol.suppresses
 import kotlin.reflect.KClass
 
 /**
@@ -49,14 +58,18 @@ internal class UnboundHandlers {
     /** A handler found: the function and its annotation, with the class it belongs in. */
     private class Found(val function: KSFunctionDeclaration, val annotation: String, val owner: String)
 
+    /** An unannotated `onCommand` function declared on a concrete class without `@AggregateRoot` (#8441). */
+    private class Unannotated(val owner: KSClassDeclaration, val ownerName: String)
+
     private val found = LinkedHashMap<String, Found>()
+    private val unannotated = LinkedHashMap<String, Unannotated>()
     private val bound = HashSet<String>()
 
     /**
-     * Collects this round's functions that carry a handler annotation, but those a subclass may bind. Called every
-     * round, a round that waits for its context's name included: a round gives a function once, and the annotations
-     * a waiting round defers do not include those read through their root (`@OnCommand`, `@AfterCommand`,
-     * `@OnSourcing`).
+     * Collects this round's functions that carry a handler annotation, but those a subclass may bind, and unannotated
+     * `onCommand` functions declared on concrete classes without `@AggregateRoot` (#8441). Called every round, a round
+     * that waits for its context's name included: a round gives a function once, and the annotations a waiting round
+     * defers do not include those read through their root (`@OnCommand`, `@AfterCommand`, `@OnSourcing`).
      */
     fun collect(resolver: Resolver) {
         (AGGREGATE + PROCESSOR).forEach { (annotation, owner) ->
@@ -67,7 +80,37 @@ internal class UnboundHandlers {
                 }
                 .forEach { found.putIfAbsent(keyOf(it, annotation), Found(it, annotation.simpleName!!, owner)) }
         }
+        resolver.getNewFiles().forEach { file ->
+            file.declarations.filterIsInstance<KSClassDeclaration>().forEach(::collectOnCommands)
+        }
     }
+
+    private fun collectOnCommands(type: KSClassDeclaration) {
+        if (isUnannotatedCandidate(type) && !type.suppresses(UNBOUND_ON_COMMAND, mutableListOf())) {
+            // Read name and location in the round that created the symbol: KSP2 invalidates its session after new files land.
+            val ownerName = nameOf(type)
+            type.location
+            type.getDeclaredFunctions()
+                .filter { isUnannotatedOnCommand(it) && !it.suppresses(UNBOUND_ON_COMMAND, mutableListOf()) }
+                .forEach { function ->
+                    unannotated.putIfAbsent(keyOf(function, OnCommand::class), Unannotated(type, ownerName))
+                }
+        }
+        type.declarations.filterIsInstance<KSClassDeclaration>().forEach(::collectOnCommands)
+    }
+
+    private fun isUnannotatedCandidate(type: KSClassDeclaration): Boolean =
+        type.classKind == ClassKind.CLASS &&
+            !type.isOpen() &&
+            type.annotations.none { it.isOf(AGGREGATE_ROOT) || it.isOf(WOW_GENERATED) }
+
+    private fun isUnannotatedOnCommand(function: KSFunctionDeclaration): Boolean =
+        function.simpleName.asString() == ModelNames.ON_COMMAND &&
+            function.extensionReceiver == null &&
+            function.parameters.isNotEmpty() &&
+            !function.isPrivate() &&
+            Modifier.OVERRIDE !in function.modifiers &&
+            function.annotations.none { annotation -> HANDLER_ANNOTATIONS.any { annotation.isOf(it) } }
 
     /** Whether a class of another module may extend [type] and bind its functions marked [annotation]. */
     private fun isExtended(type: KSClassDeclaration, annotation: KClass<out Annotation>): Boolean =
@@ -86,7 +129,7 @@ internal class UnboundHandlers {
         type.getAllFunctions().forEach { function -> annotations.forEach { bound += keyOf(function, it) } }
     }
 
-    /** Reports each handler collected that no model bound. */
+    /** Reports each handler collected that no model bound, and warns on unannotated `onCommand` classes (#8441). */
     fun report(logger: KSPLogger) {
         found.filterKeys { it !in bound }.values.forEach { handler ->
             logger.error(
@@ -95,6 +138,17 @@ internal class UnboundHandlers {
                 handler.function,
             )
         }
+        unannotated.filterKeys { it !in bound }.values
+            .groupBy { it.ownerName }
+            .forEach { (ownerName, handlers) ->
+                val count = if (handlers.size > 1) " (${handlers.size} functions)" else ""
+                logger.warn(
+                    "class $ownerName declares onCommand$count without @AggregateRoot: it is not compiled into an " +
+                        "aggregate model. Annotate it @AggregateRoot, or silence with " +
+                        "@Suppress(\"$UNBOUND_ON_COMMAND\") if it is not an aggregate.",
+                    handlers.first().owner,
+                )
+            }
     }
 
     private fun keyOf(function: KSFunctionDeclaration, annotation: KClass<out Annotation>): String {
@@ -107,9 +161,12 @@ internal class UnboundHandlers {
         ?: "${declaration.simpleName.asString()} (local to ${declaration.parentDeclaration?.let(::nameOf)})"
 
     private companion object {
+        const val UNBOUND_ON_COMMAND = "UnboundOnCommand"
         const val PROCESSOR_CLASS = "a @Projection, @Reactor or @Saga class"
         const val SAGA_CLASS = "a @Saga class"
         const val AGGREGATE_CLASS = "its @AggregateRoot class, or the aggregate's state"
+        val AGGREGATE_ROOT: String = AggregateRoot::class.java.name
+        val WOW_GENERATED: String = WowGenerated::class.java.name
 
         /** The aggregate's handler annotations, each with the class a function it marks belongs in. */
         val AGGREGATE: Map<KClass<out Annotation>, String> = mapOf(
@@ -125,5 +182,7 @@ internal class UnboundHandlers {
             OnRejected::class to SAGA_CLASS,
             OnCommitted::class to SAGA_CLASS,
         )
+
+        val HANDLER_ANNOTATIONS: List<String> = (AGGREGATE.keys + PROCESSOR.keys).map { it.java.name }
     }
 }
