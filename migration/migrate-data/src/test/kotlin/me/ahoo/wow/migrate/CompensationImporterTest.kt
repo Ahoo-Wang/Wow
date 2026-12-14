@@ -421,6 +421,150 @@ class CompensationImporterTest {
         CompensationPlan.recoverableOf("SOMETIMES").assert().isEqualTo(Recoverable.UNKNOWN)
     }
 
+    @Test
+    fun `importing an earlier-version execution after a later-version one keeps its retry state and passes compare (#9386)`():
+        Unit = runTest {
+        importStreams()
+        val base = NineXCompensationExample.execution(1)
+        val laterVersionFirst = base.copy(
+            id = "exec-1",
+            version = 3,
+            errorCode = "TransientTimeout",
+            retries = 0,
+            retryAt = base.executeAt,
+            maxRetries = 10,
+            minBackoff = 180,
+            executionTimeout = 120,
+            recoverable = "RECOVERABLE",
+        )
+        val earlierVersionSecond = base.copy(
+            id = "exec-2",
+            version = 1,
+            errorCode = "PermanentBadData",
+            retries = 10,
+            retryAt = base.executeAt + 60_000,
+            maxRetries = 5,
+            minBackoff = 30,
+            executionTimeout = 15,
+            recoverable = "UNRECOVERABLE",
+        )
+        val executions = InMemoryNineXCompensationSource(listOf(laterVersionFirst, earlierVersionSecond))
+        importer(from = executions).importAll().assert().isEqualTo(CompensationProgress(2, 0, 0, 0, true))
+
+        val parked = ledger.parked(cartSaga, ref)!!
+        parked.fromVersion.assert().isEqualTo(1)
+        parked.reason.assert().isEqualTo("PermanentBadData: [9.x execution exec-2]")
+        parked.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+        parked.retries.assert().isEqualTo(10)
+        parked.lastRetryAt.assert().isEqualTo(base.executeAt + 60_000)
+        parked.retrySpec.assert().isEqualTo(ParkedRetrySpec.of(5, 30.seconds, 15.seconds))
+        parked.failedAt.assert().isEqualTo(base.executeAt)
+
+        val compared = CompensationComparison(executions, plan, { log }, { ledger }, 2, { reports += it }).compare()
+        compared.differ.assert().isEqualTo(0L)
+        compared.passed.assert().isTrue()
+    }
+
+    @Test
+    fun `earlier-version merge handles equal retry state with distinct failedAt, concurrent resolve, and concurrent park (#9386)`():
+        Unit = runTest {
+        importStreams()
+        val base = NineXCompensationExample.execution(1)
+
+        // Distinct failedAt with identical retry state: park() already holds the exact state, so no restate is needed.
+        val distinctTime = InMemoryNineXCompensationSource(
+            listOf(
+                base.copy(id = "a", version = 3, executeAt = base.executeAt + 1_000),
+                base.copy(id = "b", version = 1, executeAt = base.executeAt),
+            ),
+        )
+        importer(from = distinctTime).importAll().assert().isEqualTo(CompensationProgress(2, 0, 0, 0, true))
+        val afterDistinct = ledger.parked(cartSaga, ref)!!
+        afterDistinct.fromVersion.assert().isEqualTo(1)
+        afterDistinct.failedAt.assert().isEqualTo(base.executeAt)
+        afterDistinct.revision.assert().isEqualTo(1L)
+        CompensationComparison(distinctTime, plan, { log }, { ledger }, 2).compare().passed.assert().isTrue()
+
+        // Concurrent resolve right after park() merges an earlier version: import completes without failing.
+        ledger.resolveAnywhere(cartSaga, ref)
+        val resolvingAfterPark = object : FailureLedger by ledger {
+            override suspend fun park(entry: ParkedAggregate): Boolean = ledger.park(entry).also { changed ->
+                if (changed && entry.fromVersion == 1) {
+                    ledger.resolveAnywhere(entry.subscription, entry.ref)
+                }
+            }
+        }
+        val pair = InMemoryNineXCompensationSource(
+            listOf(base.copy(id = "c", version = 3), base.copy(id = "d", version = 1)),
+        )
+        CompensationImporter(
+            pair,
+            plan,
+            { log },
+            { resolvingAfterPark },
+            InMemoryCheckpointRepository(checkpoints.load().copy(compensation = null)),
+        ).importAll().assert().isEqualTo(CompensationProgress(2, 0, 0, 0, true))
+        ledger.parked(cartSaga, ref).assert().isNull()
+
+        // Concurrent park of an earlier version between parked() read and park(): returns ALREADY.
+        val racingEarlier = object : FailureLedger by ledger {
+            override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                ledger.parked(subscription, ref).also {
+                    if (it == null) {
+                        ledger.park(
+                            ParkedAggregate.of(subscription, ref, 0, 1, "concurrent", base.executeAt + 5),
+                        )
+                    }
+                }
+        }
+        val laterOnly = InMemoryNineXCompensationSource(listOf(base.copy(id = "e", version = 3)))
+        CompensationImporter(
+            laterOnly,
+            plan,
+            { log },
+            { racingEarlier },
+            InMemoryCheckpointRepository(checkpoints.load().copy(compensation = null)),
+        ).importAll().assert().isEqualTo(CompensationProgress(0, 1, 0, 0, true))
+    }
+
+    @Test
+    fun `stale Restate does not overwrite a resolved and reparked entry at revision 0 (#9385)`(): Unit = runTest {
+        importStreams()
+        val first = NineXCompensationExample.execution(1)
+        val executions = InMemoryNineXCompensationSource(listOf(first))
+        importer(from = executions).importAll()
+        val imported = ledger.parked(cartSaga, ref)!!
+        imported.revision.assert().isEqualTo(0L)
+
+        executions.update(retriedInNineX(first))
+        val reparking = object : FailureLedger by ledger {
+            override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+                ledger.parked(subscription, ref).also { read ->
+                    if (read != null && read.failedAt == imported.failedAt) {
+                        ledger.resolveAnywhere(subscription, ref, read.failedAt)
+                        ledger.park(
+                            ParkedAggregate.of(
+                                subscription,
+                                ref,
+                                read.partition,
+                                2,
+                                "V10 new failure",
+                                imported.failedAt + 99,
+                            ),
+                        )
+                    }
+                }
+        }
+        CompensationImporter(executions, plan, { log }, { reparking }, checkpoints, ImportOptions(restart = true))
+            .importAll().restated.assert().isEqualTo(0)
+        ledger.parked(cartSaga, ref)!!.let {
+            it.fromVersion.assert().isEqualTo(2)
+            it.reason.assert().isEqualTo("V10 new failure")
+            it.failedAt.assert().isEqualTo(imported.failedAt + 99)
+            it.revision.assert().isEqualTo(0L)
+        }
+    }
+
     private companion object {
         /** When the example's executions failed. */
         const val FAILED_AT = 1_792_004_190_000L
