@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.compiler.model.route
 
+import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
@@ -29,6 +30,7 @@ import me.ahoo.wow.compiler.model.symbol.Descriptions
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.classOf
+import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.render
@@ -98,8 +100,10 @@ internal object ServiceRouteResolver {
 
     /**
      * Jackson's object tree, a body or an answer that is a JSON object of any shape, such as a relayed command's.
-     * A bare `JsonNode` may be a scalar or an array, so it is refused as they are.
+     * Every other `JsonNode` subtype (`JsonNode` itself, `ArrayNode`, scalar nodes such as `StringNode`, …) is refused
+     * so no Manifest ever references a Jackson class in `$defs`.
      */
+    private const val JSON_NODE = "tools.jackson.databind.JsonNode"
     private val TREES: Map<String, Map<String, Any?>> =
         mapOf("tools.jackson.databind.node.ObjectNode" to mapOf("type" to "object"))
 
@@ -127,7 +131,6 @@ internal object ServiceRouteResolver {
         "reactor.core.publisher.Flux",
         "reactor.core.publisher.Mono",
         "kotlin.Any",
-        "tools.jackson.databind.JsonNode",
     ) + SCALARS.keys
 
     /**
@@ -152,7 +155,7 @@ internal object ServiceRouteResolver {
         reading.checkPath(path)
         val arguments = function.parameters.map(reading::argument)
         reading.checkBound(arguments)
-        val returnType = function.returnType?.resolve()
+        val returnType = function.returnType?.resolve()?.expandAliases()
         // A null answer is `204 No Content`: no body, so the answer's schema is its value's alone, and a nullable
         // answer's route may answer no body instead.
         val answer = returnType?.takeUnless { it.declaration.qualifiedName?.asString() == "kotlin.Unit" }
@@ -237,7 +240,7 @@ internal object ServiceRouteResolver {
 
         fun argument(parameter: KSValueParameter): RouteArgument {
             val parameterName = parameter.name?.asString() ?: ""
-            val type = parameter.type.resolve()
+            val type = parameter.type.resolve().expandAliases()
             val query = parameter.annotations.firstOrNull { it.isOf(ROUTE_QUERY) }
             val argument = when {
                 type.declaration.qualifiedName?.asString() == ROUTE_CALL -> RouteArgument.Call
@@ -330,7 +333,7 @@ internal object ServiceRouteResolver {
         private fun valueSchema(type: KSType, what: String): Map<String, Any?>? {
             val name = type.declaration.qualifiedName?.asString()
             TREES[name]?.let { return it }
-            val items = type.arguments.singleOrNull()?.type?.resolve()
+            val items = type.arguments.singleOrNull()?.type?.resolve()?.expandAliases()
             if (jackson2(type) || items != null && jackson2(items)) {
                 problems += "service route $where: its $what is a ${type.render()}, a Jackson 2 tree: Wow's JSON is " +
                     "Jackson 3's, which writes it as a bean of its getters, not as the JSON it holds; take a " +
@@ -357,13 +360,20 @@ internal object ServiceRouteResolver {
         /** The binary name of [type]'s class when it has a schema of its own. */
         private fun schemaClassOf(type: KSType): String? {
             val declaration = type.declaration.classOf() ?: return null
-            val own = declaration.qualifiedName?.asString() !in NOT_A_SCHEMA && declaration.classKind != ClassKind.INTERFACE
+            val own = declaration.qualifiedName?.asString() !in NOT_A_SCHEMA &&
+                !isJsonNode(declaration) &&
+                declaration.classKind != ClassKind.INTERFACE
             return declaration.binaryName().takeIf { own && type.arguments.isEmpty() }
         }
 
+        /** Whether [declaration] is Jackson 3's `JsonNode` or any of its subclasses (`ArrayNode`, `StringNode`, …). */
+        private fun isJsonNode(declaration: KSClassDeclaration): Boolean =
+            declaration.qualifiedName?.asString() == JSON_NODE ||
+                declaration.getAllSuperTypes().any { it.declaration.qualifiedName?.asString() == JSON_NODE }
+
         private fun refuse(type: KSType, what: String): Map<String, Any?>? {
-            problems += "service route $where: its $what is a ${type.render()}; it is a class of its own, or a List, " +
-                "a Set or a Collection of one, not a map, a scalar or a stream"
+            problems += "service route $where: its $what is a ${type.render()}; it is a class of its own, a Jackson " +
+                "ObjectNode, or a List, a Set or a Collection of one, not a map, a scalar, another JsonNode or a stream"
             return null
         }
     }

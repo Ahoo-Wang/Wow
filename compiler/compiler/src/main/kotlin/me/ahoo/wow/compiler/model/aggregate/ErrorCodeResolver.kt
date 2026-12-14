@@ -201,12 +201,118 @@ internal object ErrorCodeResolver {
     /** Where the initializer of [name] declared at or after line [line] of [source] starts; null when not found. */
     private fun initializer(source: String, line: Int, name: String, java: Boolean): Int? {
         val start = lineStart(source, line)
-        val pattern = if (java) {
-            """\bString\s+${Regex.escape(name)}\s*=\s*"""
-        } else {
-            """\bval\s+`?${Regex.escape(name)}`?\s*(:\s*[\w.]+\s*)?=\s*"""
+        if (java) {
+            return javaInitializer(source, start, name)
         }
+        val pattern = """\bval\s+`?${Regex.escape(name)}`?\s*(:\s*[\w.]+\s*)?=\s*"""
         return Regex(pattern).find(source, start.coerceAtMost(source.length))?.let { it.range.last + 1 }
+    }
+
+    /**
+     * Where the initializer of the Java field [name] declared at or after [start] of [source] starts; null when not
+     * found. Skips comments, quoted literals and parenthesized expressions (such as `@ErrorCode(description = …)` or
+     * call arguments) so every declarator of a multi-declarator field (`String A = "a", B = "b";`) is located by its
+     * own `name =` without matching inside trivia, literals or calls.
+     */
+    private fun javaInitializer(source: String, start: Int, name: String): Int? {
+        var i = start.coerceAtMost(source.length)
+        var depth = 0
+        while (i < source.length) {
+            i = skipJavaTrivia(source, i) ?: return null
+            if (i >= source.length) return null
+            val ch = source[i]
+            when {
+                isQuote(ch) -> i = skipQuoted(source, i, ch) ?: return null
+                ch == '(' -> {
+                    depth++
+                    i++
+                }
+                ch == ')' -> {
+                    depth = (depth - 1).coerceAtLeast(0)
+                    i++
+                }
+                depth == 0 && Character.isJavaIdentifierStart(ch) -> {
+                    val end = identifierEnd(source, i)
+                    val found = matchDeclarator(source, i, end, name)
+                    if (found != NOT_A_DECLARATOR) return found.takeIf { it >= 0 }
+                    i = end
+                }
+                else -> i++
+            }
+        }
+        return null
+    }
+
+    private fun isQuote(ch: Char): Boolean = ch == '"' || ch == '\''
+
+    /**
+     * Checks whether the Java identifier at `[start, end)` matches [name] as a field declarator: returns the start
+     * index of its initializer after `=`, [NO_INITIALIZER] when the declarator ends without `=` (`;` or `,`) or hits
+     * an unclosed block comment, or [NOT_A_DECLARATOR] to keep scanning.
+     */
+    private fun matchDeclarator(source: String, start: Int, end: Int, name: String): Int {
+        if (end - start != name.length || !source.regionMatches(start, name, 0, name.length)) {
+            return NOT_A_DECLARATOR
+        }
+        val after = skipJavaTrivia(source, end) ?: return NO_INITIALIZER
+        return when (source.getOrNull(after)) {
+            '=' -> skipJavaTrivia(source, after + 1) ?: NO_INITIALIZER
+            ';', ',' -> NO_INITIALIZER
+            else -> NOT_A_DECLARATOR
+        }
+    }
+
+    private fun identifierEnd(source: String, start: Int): Int {
+        var i = start + 1
+        while (i < source.length && Character.isJavaIdentifierPart(source[i])) {
+            i++
+        }
+        return i
+    }
+
+    /** Advances past a Java string literal, text block or char literal starting at [start]; null when unclosed. */
+    private fun skipQuoted(source: String, start: Int, quote: Char): Int? {
+        if (quote == '"' && source.startsWith("\"\"\"", start)) {
+            var i = start + 3
+            while (i < source.length) {
+                when {
+                    source[i] == '\\' -> i += 2
+                    source.startsWith("\"\"\"", i) -> return i + 3
+                    else -> i++
+                }
+            }
+            return null
+        }
+        var i = start + 1
+        while (i < source.length) {
+            when (source[i]) {
+                '\\' -> i += 2
+                quote -> return i + 1
+                else -> i++
+            }
+        }
+        return null
+    }
+
+    /**
+     * Advances [from] past Java trivia (whitespace, `//` line comments and `/* ... */` block comments); null when a
+     * block comment is unclosed.
+     */
+    private fun skipJavaTrivia(source: String, from: Int): Int? {
+        var i = from
+        while (i < source.length) {
+            when {
+                source[i] == ' ' || source[i] == '\t' || source[i] == '\n' || source[i] == '\r' -> i++
+                source.startsWith("//", i) -> i = skipLine(source, i + 2)
+                source.startsWith("/*", i) -> {
+                    val close = source.indexOf("*/", i + 2)
+                    if (close < 0) return null
+                    i = close + 2
+                }
+                else -> return i
+            }
+        }
+        return i
     }
 
     /**
@@ -229,28 +335,29 @@ internal object ErrorCodeResolver {
 
     /**
      * Whether the literal ending at [from] terminates the initializer: for Java, the next non-trivia token (skipping
-     * whitespace and comments across lines) is `;`; for Kotlin, nothing but horizontal whitespace, comments, `;` or `}`
-     * precedes the end of the line (or file).
+     * whitespace and comments across lines) is `;` or `,` (before another declarator of the same field); for Kotlin,
+     * nothing but horizontal whitespace, comments, `;` or `}` precedes the end of the line (or file).
      */
     private fun endsDeclaration(source: String, from: Int, java: Boolean): Boolean {
+        if (java) {
+            val next = skipJavaTrivia(source, from) ?: return false
+            val ch = source.getOrNull(next)
+            return ch == ';' || ch == ','
+        }
         var i = from
         while (i < source.length) {
             when {
                 source[i] == ' ' || source[i] == '\t' -> i++
-                source[i] == '\n' || source[i] == '\r' -> if (java) i++ else return true
-                source.startsWith("//", i) -> {
-                    if (!java) return true
-                    i = skipLine(source, i + 2)
-                }
+                source[i] == '\n' || source[i] == '\r' || source.startsWith("//", i) -> return true
                 source.startsWith("/*", i) -> {
                     val close = source.indexOf("*/", i + 2)
                     if (close < 0) return false
                     i = close + 2
                 }
-                else -> return source[i] == ';' || (!java && source[i] == '}')
+                else -> return source[i] == ';' || source[i] == '}'
             }
         }
-        return !java
+        return true
     }
 
     /** The index of the line break ending the line at [from], or [source.length] at end of file. */
@@ -262,6 +369,8 @@ internal object ErrorCodeResolver {
         return i
     }
 
+    private const val NO_INITIALIZER = -1
+    private const val NOT_A_DECLARATOR = -2
     private const val HEX = 16
 
     /** `\uXXXX` is six characters; the loop moves past the last. */

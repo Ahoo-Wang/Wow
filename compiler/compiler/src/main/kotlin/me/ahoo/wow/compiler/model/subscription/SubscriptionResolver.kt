@@ -44,6 +44,7 @@ import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.blocking
 import me.ahoo.wow.compiler.model.symbol.declaredName
 import me.ahoo.wow.compiler.model.symbol.dependencyName
+import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.handlerName
 import me.ahoo.wow.compiler.model.symbol.isHandler
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
@@ -663,7 +664,7 @@ internal object SubscriptionResolver {
         first: KSType,
         problems: MutableList<String>,
     ): HandlerBinding? {
-        val stateType = first.arguments.firstOrNull()?.type?.resolve()
+        val stateType = first.arguments.firstOrNull()?.type?.resolve()?.expandAliases()
         if (stateType != null && stateType.arguments.isNotEmpty()) {
             problems += "$where takes a StateEvent of ${stateType.renderInFull()}: an aggregate's state takes no " +
                 "type arguments"
