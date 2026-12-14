@@ -131,7 +131,7 @@ internal object UnheldStateMembers {
         val members = assignableOf(type.rawClass)
         // A setter or a creator's parameter of no field of its own anywhere in the object's class may set any member.
         val bridging = isBridging(writes, reads, written, read, members)
-        val ignoredNames = reads.ignoredPropertyNames + attempt {
+        val classIgnoredNames = attempt {
             reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
         }.orEmpty()
         val includedNames = attempt {
@@ -139,15 +139,22 @@ internal object UnheldStateMembers {
         }
         val unpairedAnyGetterName = owner.open?.anyGetter?.takeIf { owner.anySetter == null }
         val marked = ignoreMarked(reading, reads, writes)
+        val accessMarked = accessMarked(reading, reads, writes)
+        val heldProperties = owner.properties.filter { it.written && it.read != null }
         return members.mapNotNull { member ->
-            val names = internalNamesOf(member, members, writes, reads)
+            val definitionNames = definitionNamesOf(member, writes, reads)
+            val names = internalNamesOf(member, members, definitionNames)
             val held = names.any { it in written } && names.any { it in read }
             val unpairedAnyGetter = unpairedAnyGetterName != null && (
                 unpairedAnyGetterName == member.name || unpairedAnyGetterName in names ||
                     unpairedAnyGetterName == "get${member.name.replaceFirstChar(Char::uppercase)}"
                 )
             when {
-                held -> partialHoldProblem(owner, member, names)
+                held -> partialHoldWhy(
+                    member,
+                    heldProperties.filter { it.internalName in names },
+                    bridged = false,
+                )?.let { Triple(member.declaring, member.name, it) }
                 unpairedAnyGetter -> Triple(member.declaring, member.name, Why.UNREAD)
                 // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference.
                 names.any { it in read } -> null
@@ -156,12 +163,15 @@ internal object UnheldStateMembers {
                     writes,
                     reads,
                     member,
+                    definitionNames,
                     names,
                     written,
                     bridging || entriesHeld,
-                    ignoredNames,
+                    classIgnoredNames,
                     includedNames,
                     marked,
+                    accessMarked,
+                    heldProperties,
                 )
             }
         }
@@ -173,21 +183,25 @@ internal object UnheldStateMembers {
         writes: BeanDescription,
         reads: BeanDescription,
         member: Assignable,
+        definitionNames: Set<String>,
         names: Set<String>,
         written: Set<String>,
         hasBridge: Boolean,
-        ignoredNames: Set<String>,
+        classIgnoredNames: Set<String>,
         includedNames: Set<String>?,
         marked: Set<Member>,
+        accessMarked: Set<Member>,
+        heldProperties: List<Node.Property>,
     ): Triple<Class<*>, String, Why>? {
-        val explicitlyIgnored =
-            member.accessors.any { it in marked } || member.name in ignoredNames || names.any { it in ignoredNames }
+        val explicitlyIgnored = member.accessors.any { it in marked || it in accessMarked } ||
+            definitionNames.any { it in reads.ignoredPropertyNames } ||
+            names.any { it in classIgnoredNames }
         val isWritten = names.any { it in written }
         val excluded = includedNames != null && member.name !in includedNames && names.none { it in includedNames }
         val ignoredType = isIgnoredType(reading, member.valueType)
         val roundTrip = member.snapshotSlot?.let(StateSnapshotProbe::roundTrips)
         val why = when (roundTrip) {
-            true -> null
+            true -> partialHoldWhy(member, heldProperties, bridged = true)
             false -> whyRoundTripLost(ignoredType, excluded, isWritten, explicitlyIgnored, member.transientField)
             null -> whyStaticallyUnheld(
                 hasBridge,
@@ -258,25 +272,28 @@ internal object UnheldStateMembers {
     }
 
     /**
-     * Checks whether a normally held member loses values omitted by `@JsonInclude` or skipped/replaced by
-     * `@JsonSetter(nulls = SKIP / AS_EMPTY)` when round-tripped through [StateJson.mapper] (#9212).
+     * Checks whether a held or bridged member loses values omitted by `@JsonInclude` or skipped/replaced by
+     * `@JsonSetter(nulls = SKIP / AS_EMPTY)` when round-tripped through [StateJson.mapper] (#9212, #9291).
      */
-    private fun partialHoldProblem(
-        owner: Node.Object,
+    private fun partialHoldWhy(
         member: Assignable,
-        names: Set<String>,
-    ): Triple<Class<*>, String, Why>? {
+        properties: List<Node.Property>,
+        bridged: Boolean,
+    ): Why? {
         val slot = member.roundTripSlot ?: return null
-        val properties = owner.properties.filter { it.written && it.read != null && it.internalName in names }
-        val suppressed = properties.firstOrNull {
-            it.suppressed != Node.Suppressed.NEVER && it.suppressed != Node.Suppressed.CUSTOM
-        }?.suppressed
-        if (suppressed != null && StateRoundTripProbe.losesSuppressed(slot, suppressed)) {
-            return Triple(member.declaring, member.name, Why.PARTIAL_INCLUDE)
+        val suppressedModes = properties.asSequence()
+            .map { it.suppressed }
+            .filter { it != Node.Suppressed.NEVER && it != Node.Suppressed.CUSTOM }
+            .distinct()
+        if (suppressedModes.any { StateRoundTripProbe.losesSuppressed(slot, it) }) {
+            return Why.PARTIAL_INCLUDE
         }
-        val nullHandling = properties.firstOrNull { it.nullHandling != Node.NullHandling.SET }?.nullHandling
-        if (nullHandling != null && StateRoundTripProbe.losesNull(slot, nullHandling)) {
-            return Triple(member.declaring, member.name, Why.NULLS_HANDLING)
+        val nullModes = properties.asSequence()
+            .map { it.nullHandling }
+            .filter { it != Node.NullHandling.SET }
+            .distinct()
+        if (nullModes.any { StateRoundTripProbe.losesNull(slot, it, fallbackWhenUninstantiable = !bridged) }) {
+            return Why.NULLS_HANDLING
         }
         return null
     }
@@ -294,22 +311,42 @@ internal object UnheldStateMembers {
     }
 
     /**
-     * The internal names of every property Jackson makes of [member]: of each definition, in the writer's description
-     * or the reader's, one of whose members is the member's field, getter or setter (a Boolean `isActive`'s field and
-     * getter are `isActive`'s, its setter `active`'s); with none, the member's own name, by which Jackson joins a field
-     * it does not use (a transient one) to the accessors it does, unless a member of a subclass of [members] goes by
-     * that name and hides it.
+     * The Java members of the class carrying an explicit `READ_ONLY` or `WRITE_ONLY` access marker, so conflicting
+     * access marks (e.g. field `READ_ONLY` + getter `WRITE_ONLY`) that cause Jackson to drop the property are still
+     * attributed to the member itself (#9227).
+     */
+    private fun accessMarked(reading: DeserializationContext, vararg described: BeanDescription): Set<Member> {
+        val introspector = reading.annotationIntrospector
+        return described.flatMap { description ->
+            description.classInfo.fields() + description.classInfo.memberMethods()
+        }.filter { member ->
+            val access = attempt { introspector.findPropertyAccess(reading.config, member) }
+            access == JsonProperty.Access.READ_ONLY || access == JsonProperty.Access.WRITE_ONLY
+        }.mapNotNullTo(HashSet()) { it.member }
+    }
+
+    /**
+     * The internal names of Jackson property definitions that directly own one of [member]'s field, getter, or setter.
+     */
+    private fun definitionNamesOf(
+        member: Assignable,
+        writes: BeanDescription,
+        reads: BeanDescription,
+    ): Set<String> = (writes.findProperties() + reads.findProperties()).filter { definition ->
+        membersOf(definition).any { it.member in member.accessors }
+    }.mapTo(HashSet()) { it.internalName }
+
+    /**
+     * The internal names of every property Jackson makes of [member]: [definitionNames], or with none, the member's own
+     * name, by which Jackson joins a field it does not use (a transient one) to the accessors it does, unless a member
+     * of a subclass of [members] goes by that name and hides it.
      */
     private fun internalNamesOf(
         member: Assignable,
         members: List<Assignable>,
-        writes: BeanDescription,
-        reads: BeanDescription,
+        definitionNames: Set<String>,
     ): Set<String> {
-        val names = (writes.findProperties() + reads.findProperties()).filter { definition ->
-            membersOf(definition).any { it.member in member.accessors }
-        }.mapTo(HashSet()) { it.internalName }
-        if (names.isNotEmpty()) return names
+        if (definitionNames.isNotEmpty()) return definitionNames
         val hidden = members.any {
             it.name == member.name && it.declaring != member.declaring && member.declaring.isAssignableFrom(it.declaring)
         }

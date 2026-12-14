@@ -19,11 +19,14 @@ import com.fasterxml.jackson.annotation.JsonBackReference
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonIgnoreType
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonManagedReference
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
+import com.fasterxml.jackson.annotation.Nulls
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -42,6 +45,10 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
+import java.util.ArrayDeque
+import java.util.LinkedList
+import java.util.TreeSet
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.properties.Delegates
 
 /**
@@ -568,6 +575,319 @@ class UnheldStateMembersTest {
         var second: Int = 0
 
         fun secondOf(): Int = second
+    }
+
+    // --- #9290 fixtures ---
+
+    class RequiredCtorNonEmpty(
+        val id: String,
+        @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var note: String,
+    )
+
+    class RequiredCtorNonDefault(
+        val id: String,
+        @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        var retries: Int,
+    )
+
+    class LateinitNonEmpty(val id: String = "i") {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        lateinit var note: String
+    }
+
+    @JsonIgnoreProperties(value = ["note"], allowGetters = true)
+    class AllowGettersLateinit(val id: String = "i") {
+        lateinit var note: String
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    class ClassLevelNonEmptyHarmlessTags(
+        val id: String,
+        var tags: List<String> = emptyList(),
+    )
+
+    class GuardedInitBesideNonEmpty(val id: String = "i", status: String = "OPEN") {
+        init {
+            require(status.isNotEmpty())
+        }
+
+        private var _status: String = status
+        val status: String get() = _status
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var tags: List<String> = emptyList()
+    }
+
+    // --- #9291 fixtures ---
+
+    class CreatorBackedNonNull(val id: String = "i", banner: String? = "WELCOME") {
+        private var _banner: String? = banner
+
+        @get:JsonInclude(JsonInclude.Include.NON_NULL)
+        val banner: String? get() = _banner
+
+        fun clear() {
+            _banner = null
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    class ClassLevelNonNullCreatorBacked(val id: String = "i", banner: String? = "WELCOME") {
+        private var _banner: String? = banner
+        val banner: String? get() = _banner
+
+        fun clear() {
+            _banner = null
+        }
+    }
+
+    class SetterBackedNonNull(val id: String = "i") {
+        private var _banner: String? = "WELCOME"
+
+        @get:JsonInclude(JsonInclude.Include.NON_NULL)
+        var banner: String?
+            get() = _banner
+            set(value) {
+                _banner = value
+            }
+    }
+
+    class SetterBackedSkipNull(val id: String = "i") {
+        private var _banner: String? = "WELCOME"
+
+        @set:JsonSetter(nulls = Nulls.SKIP)
+        var banner: String?
+            get() = _banner
+            set(value) {
+                _banner = value
+            }
+    }
+
+    class MultiPropertyBridgedNonEmpty(val id: String = "i", tags: List<String> = listOf("init")) {
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        var harmlessFirst: String? = null
+
+        private var _tags: MutableList<String> = tags.toMutableList()
+
+        @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+        val tags: List<String> get() = _tags
+    }
+
+    class MultiPropertyBridgedNulls(val id: String = "i") {
+        @JsonSetter(nulls = Nulls.SKIP)
+        var harmlessFirst: String? = null
+
+        private var _banner: String? = null
+
+        @set:JsonSetter(nulls = Nulls.AS_EMPTY)
+        var banner: String?
+            get() = _banner
+            set(value) {
+                _banner = value
+            }
+    }
+
+    class HarmlessBridgedBesideNonEmpty(val id: String = "i", label: String = "init") {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var emptyTag: String = ""
+
+        private var _label: String = label
+        val label: String get() = _label
+    }
+
+    // --- #9292 fixtures ---
+
+    class NonEmptyConcreteCollections {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var list: ArrayList<String> = arrayListOf("default")
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var set: HashSet<String> = hashSetOf("default")
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var map: LinkedHashMap<String, String> = linkedMapOf("k" to "v")
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var queue: ArrayDeque<String> = ArrayDeque(listOf("default"))
+    }
+
+    class NonEmptyNullableArrayList {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var tags: ArrayList<String>? = null
+    }
+
+    class HarmlessNonEmptyArrayDeque {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var queue: ArrayDeque<String> = ArrayDeque()
+    }
+
+    class UnseenConcreteCollections {
+        var id: String = "i"
+        private var tags: TreeSet<String> = TreeSet()
+        private var queue: LinkedList<String> = LinkedList()
+        private var attrs: ConcurrentHashMap<String, Int> = ConcurrentHashMap()
+
+        fun addEntries() {
+            tags.add("a")
+            queue.add("b")
+            attrs["k"] = 1
+        }
+    }
+
+    // --- #9227 fixtures ---
+
+    open class ShadowedPrivateBase {
+        private var data: Int = 0
+
+        fun bump(by: Int) {
+            data += by
+        }
+
+        fun dataOf(): Int = data
+    }
+
+    class ShadowedByIgnoredVal(val id: String = "i") : ShadowedPrivateBase() {
+        @JsonIgnore
+        val data: Int = 0
+    }
+
+    class ShadowedByIgnoredVar(val id: String = "i") : ShadowedPrivateBase() {
+        @JsonIgnore
+        var data: Int = 0
+    }
+
+    class StaticShadowedByIgnoredVal : ShadowedPrivateBase {
+        val id: String
+
+        @JsonIgnore
+        val data: Int = 0
+
+        constructor(@JsonProperty("id") id: String) {
+            this.id = id
+        }
+    }
+
+    class ConflictingAccessState(val id: String = "i") {
+        @field:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        @get:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var secret: Int = 0
+    }
+
+    class StaticConflictingAccessState {
+        val id: String
+
+        @field:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        @get:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var secret: Int = 0
+
+        constructor(@JsonProperty("id") id: String) {
+            this.id = id
+        }
+    }
+
+    @Test
+    fun `snapshot reload failures on required ctor and lateinit members are refused without false positives (#9290)`() {
+        UnheldStateMembers.problems("s", RequiredCtorNonEmpty::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("note" to Why.PARTIAL_INCLUDE))
+        complete(RequiredCtorNonEmpty::class.java).exceptionOrNull()
+            .assert().isInstanceOf(IllegalStateException::class.java)
+
+        UnheldStateMembers.problems("s", RequiredCtorNonDefault::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("retries" to Why.PARTIAL_INCLUDE))
+        complete(RequiredCtorNonDefault::class.java).exceptionOrNull()
+            .assert().isInstanceOf(IllegalStateException::class.java)
+
+        UnheldStateMembers.problems("s", LateinitNonEmpty::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("note" to Why.PARTIAL_INCLUDE))
+        complete(LateinitNonEmpty::class.java).exceptionOrNull()
+            .assert().isInstanceOf(IllegalStateException::class.java)
+
+        UnheldStateMembers.problems("s", AllowGettersLateinit::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("note" to Why.UNREAD))
+        complete(AllowGettersLateinit::class.java).exceptionOrNull()
+            .assert().isInstanceOf(IllegalStateException::class.java)
+
+        complete(ClassLevelNonEmptyHarmlessTags::class.java).exceptionOrNull().assert().isNull()
+        complete(GuardedInitBesideNonEmpty::class.java).exceptionOrNull().assert().isNull()
+    }
+
+    @Test
+    fun `creator-backed and setter-backed private vars are checked for partial inclusion and null handling (#9291)`() {
+        UnheldStateMembers.problems("s", CreatorBackedNonNull::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("_banner" to Why.PARTIAL_INCLUDE))
+        UnheldStateMembers.problems("s", ClassLevelNonNullCreatorBacked::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("_banner" to Why.PARTIAL_INCLUDE))
+        UnheldStateMembers.problems("s", SetterBackedNonNull::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("_banner" to Why.PARTIAL_INCLUDE))
+        UnheldStateMembers.problems("s", SetterBackedSkipNull::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("_banner" to Why.NULLS_HANDLING))
+        UnheldStateMembers.problems("s", MultiPropertyBridgedNonEmpty::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("_tags" to Why.PARTIAL_INCLUDE))
+        UnheldStateMembers.problems("s", MultiPropertyBridgedNulls::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("_banner" to Why.NULLS_HANDLING))
+
+        complete(HarmlessBridgedBesideNonEmpty::class.java).exceptionOrNull().assert().isNull()
+    }
+
+    @Test
+    fun `concrete collections and maps are refused when snapshot loses values and accepted when harmless (#9292)`() {
+        UnheldStateMembers.problems("s", NonEmptyConcreteCollections::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(
+                mapOf(
+                    "list" to Why.PARTIAL_INCLUDE,
+                    "set" to Why.PARTIAL_INCLUDE,
+                    "map" to Why.PARTIAL_INCLUDE,
+                    "queue" to Why.PARTIAL_INCLUDE,
+                ),
+            )
+        UnheldStateMembers.problems("s", NonEmptyNullableArrayList::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("tags" to Why.PARTIAL_INCLUDE))
+        UnheldStateMembers.problems("s", UnseenConcreteCollections::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(
+                mapOf(
+                    "tags" to Why.UNSEEN,
+                    "queue" to Why.UNSEEN,
+                    "attrs" to Why.UNSEEN,
+                ),
+            )
+
+        complete(HarmlessNonEmptyArrayDeque::class.java).exceptionOrNull().assert().isNull()
+    }
+
+    @Test
+    fun `base private var shadowed by subclass JsonIgnore is attributed as UNSEEN while conflicting access stays IGNORED (#9227)`() {
+        UnheldStateMembers.problems("s", ShadowedByIgnoredVal::class.java, WrittenModels())
+            .assert().containsExactly(
+                UnheldStateMembers.Found("s", ShadowedPrivateBase::class.java, "data", Why.UNSEEN),
+            )
+        UnheldStateMembers.problems("s", ShadowedByIgnoredVar::class.java, WrittenModels())
+            .assert().containsExactlyInAnyOrder(
+                UnheldStateMembers.Found("s", ShadowedByIgnoredVar::class.java, "data", Why.IGNORED),
+                UnheldStateMembers.Found("s", ShadowedPrivateBase::class.java, "data", Why.UNSEEN),
+            )
+        UnheldStateMembers.problems("s", StaticShadowedByIgnoredVal::class.java, WrittenModels())
+            .assert().isEmpty()
+
+        UnheldStateMembers.problems("s", ConflictingAccessState::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("secret" to Why.IGNORED))
+        UnheldStateMembers.problems("s", StaticConflictingAccessState::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("secret" to Why.IGNORED))
     }
 
     companion object {
