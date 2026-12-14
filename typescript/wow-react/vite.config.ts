@@ -18,6 +18,11 @@ import babel from '@rolldown/plugin-babel';
 
 export default defineConfig({
   build: {
+    // Disable JS minification (same as wow-view-engine, #9475): this package
+    // compiles with `reactCompilerPreset()`, whose `bb0:` block labels Oxc
+    // minifier can mangle onto top-level import bindings, breaking Vite 7's
+    // `ssrTransform` and Vitest `server.deps.inline`.
+    minify: false,
     sourcemap: true,
     lib: {
       entry: 'src/index.ts',
@@ -30,6 +35,9 @@ export default defineConfig({
       external: [/^react(?:-dom)?(?:\/|$)/, /^@ahoo-wang\//, /^dequal(?:\/|$)/],
       output: {
         keepNames: true,
+        // Keep pure/side-effect annotations while omitting JSDoc and license
+        // headers from runtime JS (public docs ship in `.d.ts`).
+        comments: { annotation: true, jsdoc: false, legal: false },
       },
     },
   },
