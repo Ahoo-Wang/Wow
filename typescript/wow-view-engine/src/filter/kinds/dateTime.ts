@@ -12,7 +12,7 @@
  */
 
 import { filter, type FilterExpression } from '@ahoo-wang/wow-client/dsl';
-import dayjs from 'dayjs';
+import type { Dayjs } from 'dayjs';
 import {
   temporalOf,
   AggregationDateUnits,
@@ -28,12 +28,14 @@ import {
 import type { FieldKindDescription, FilterSummaryValue } from '../describe.js';
 import { issue, readValue, type FieldKind } from '../fieldKind.js';
 import {
+  anchorWall,
   dayIn,
   invertedInEveryZone,
   isValidTimeZone,
   periodOf,
   resolveDateTimeBound,
   resolveDateTimeRange,
+  wallIn,
   type StoredGrain,
 } from '../time.js';
 import {
@@ -232,9 +234,6 @@ function rangeParts(
     : { kind: 'periods', ...stretch, from, timeZone };
 }
 
-/** A time on a clock, to the millisecond, with no zone of its own. */
-const WALL_FORMAT = 'YYYY-MM-DDTHH:mm:ss.SSS';
-
 /**
  * The periods a stretch may run over, coarsest first, as dayjs steps them.
  * A week is left out: seven days from any midnight are a week (`periodOf`),
@@ -269,10 +268,8 @@ function stretchOf(
   );
   const end = Date.parse(resolveDateTimeBound(value, epoch, timeZone, 'end'));
   if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return null;
-  const wall = (ms: number) =>
-    dayjs.utc(dayjs(ms).tz(timeZone).format(WALL_FORMAT));
-  const inZone = (time: dayjs.Dayjs) =>
-    dayjs.tz(time.format(WALL_FORMAT), timeZone).valueOf();
+  const wall = (ms: number) => wallIn(ms, timeZone);
+  const inZone = (time: Dayjs) => anchorWall(time, timeZone).valueOf();
   for (const [unit, step, by] of STRETCH_UNITS) {
     const last = inZone(wall(end + 1).subtract(step, by));
     const firstEnd = inZone(wall(start).add(step, by)) - 1;

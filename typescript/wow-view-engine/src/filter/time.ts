@@ -14,7 +14,6 @@
 import dayjs, { type Dayjs } from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek.js';
 import quarterOfYear from 'dayjs/plugin/quarterOfYear.js';
-import timezone from 'dayjs/plugin/timezone.js';
 import utc from 'dayjs/plugin/utc.js';
 import type { AggregationDateUnitName } from '../model/index.js';
 import type {
@@ -25,13 +24,107 @@ import type {
 } from './values.js';
 import { AggregationDateUnits } from '../model/index.js';
 
-// Zones, week starts, quarters and month lengths are what a date library is
-// for; these four plugins cover every window the presets and relative values
-// need, and keep this file free of hand-written calendar arithmetic.
+// Week starts, quarters and month lengths are what a date library is for;
+// all calendar arithmetic runs on UTC-mode wall clocks and is anchored in the
+// target zone via Intl.DateTimeFormat so the process's local zone never leaks
+// in (#8439).
 dayjs.extend(utc);
-dayjs.extend(timezone);
 dayjs.extend(isoWeek);
 dayjs.extend(quarterOfYear);
+
+const WALL_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+function wallFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = WALL_FORMATTERS.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      era: 'short',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    WALL_FORMATTERS.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
+/**
+ * The wall-clock time of epoch `ms` in `timeZone`, encoded as epoch ms of the
+ * same calendar fields in UTC. Never reads the host process's zone.
+ */
+function wallMs(ms: number, timeZone: string): number {
+  const frac = ((ms % 1000) + 1000) % 1000;
+  const parts = wallFormatter(timeZone).formatToParts(new Date(ms - frac));
+  let year = 0;
+  let month = 1;
+  let day = 1;
+  let hour = 0;
+  let minute = 0;
+  let second = 0;
+  let era = 'AD';
+  for (const part of parts) {
+    switch (part.type) {
+      case 'era':
+        era = part.value;
+        break;
+      case 'year':
+        year = Number(part.value);
+        break;
+      case 'month':
+        month = Number(part.value);
+        break;
+      case 'day':
+        day = Number(part.value);
+        break;
+      case 'hour':
+        hour = Number(part.value) % 24;
+        break;
+      case 'minute':
+        minute = Number(part.value);
+        break;
+      case 'second':
+        second = Number(part.value);
+        break;
+    }
+  }
+  const astroYear = era === 'BC' ? 1 - year : year;
+  const date = new Date(0);
+  date.setUTCFullYear(astroYear, month - 1, day);
+  date.setUTCHours(hour, minute, second, frac);
+  return date.valueOf();
+}
+
+/** The wall clock of epoch `ms` in `timeZone`, as a UTC-mode Dayjs. */
+export function wallIn(ms: number, timeZone: string): Dayjs {
+  return dayjs.utc(wallMs(ms, timeZone));
+}
+
+/**
+ * Anchors a UTC-mode wall clock `wall` in `timeZone`, returning the real
+ * instant as a UTC-mode Dayjs (or an invalid Dayjs if `wall` is invalid or
+ * the anchored instant overflows `Date`).
+ */
+export function anchorWall(wall: Dayjs, timeZone: string): Dayjs {
+  if (!wall.isValid()) return dayjs.utc(NaN);
+  const asUtc = wall.valueOf();
+  const offsetAt = (ms: number) => wallMs(ms, timeZone) - ms;
+  const first = offsetAt(asUtc);
+  const guess = asUtc - first;
+  if (Math.abs(guess) > MAX_INSTANT_MS) return dayjs.utc(NaN);
+  const second = offsetAt(guess);
+  if (second === first) return dayjs.utc(guess);
+  const settled = asUtc - second;
+  if (Math.abs(settled) <= MAX_INSTANT_MS && offsetAt(settled) === second)
+    return dayjs.utc(settled);
+  // A skipped wall-clock time (spring-forward gap): take the offset before the
+  // transition, moving forward by the gap, matching DateBuckets.
+  return dayjs.utc(asUtc - Math.min(first, second));
+}
 
 /**
  * Resolving a relative or preset value happens at compile time against the
@@ -70,7 +163,7 @@ export type RangeEdge = 'start' | 'end';
  * months, which every dayjs build understands.
  */
 function relativeWindow(
-  reference: Dayjs,
+  now: Date,
   value: RelativeDateTimeValue,
   timeZone: string,
 ): ClosedInstantRange {
@@ -78,61 +171,39 @@ function relativeWindow(
   const unit = value.unit === 'quarter' ? 'month' : value.unit;
   const future = value.direction === 'future';
   if (unit === 'hour') {
+    const instant = dayjs.utc(now);
     const offset = future
-      ? reference.add(amount, unit)
-      : reference.subtract(amount, unit);
-    return future ? bounds(reference, offset) : bounds(offset, reference);
+      ? instant.add(amount, unit)
+      : instant.subtract(amount, unit);
+    return future ? bounds(instant, offset) : bounds(offset, instant);
   }
-  const today = reference.startOf('day');
+  const wall = wallIn(now.getTime(), timeZone);
+  const today = wall.startOf('day');
   return future
-    ? bounds(today, beforeDay(stepCalendar(today, amount, unit, timeZone)))
+    ? bounds(
+        anchorWall(today, timeZone),
+        beforeDay(anchorWall(today.add(amount, unit), timeZone)),
+      )
     : bounds(
-        stepCalendar(
-          stepCalendar(today, 1, 'day', timeZone),
-          -amount,
-          unit,
-          timeZone,
-        ),
-        reference.endOf('day'),
+        anchorWall(today.add(1, 'day').add(-amount, unit), timeZone),
+        anchorWall(wall.endOf('day'), timeZone),
       );
-}
-
-/**
- * The same wall-clock time `amount` units of calendar from `at`, in the
- * zone, at the offset the zone has there. The step is taken on the wall
- * clock and the moment re-anchored: dayjs steps a zoned value with the
- * offset it started with, so a step across a clock change landed an hour
- * off — the last 7 days began an hour off midnight, and 「上月同期」 read in
- * summer ended an hour before the same time of a winter month (#5516). A
- * date the target month lacks is its last day (dayjs clamps 03-31 to 02-28).
- */
-function stepCalendar(
-  at: Dayjs,
-  amount: number,
-  unit: 'day' | 'week' | 'month' | 'year',
-  timeZone: string,
-): Dayjs {
-  const wall = dayjs
-    .utc(at.format('YYYY-MM-DDTHH:mm:ss.SSS'))
-    .add(amount, unit)
-    .format('YYYY-MM-DDTHH:mm:ss.SSS');
-  return dayjs.tz(wall, timeZone);
 }
 
 /** The last millisecond before `day` begins. */
 function beforeDay(day: Dayjs): Dayjs {
-  return dayjs(day.valueOf() - 1);
+  return dayjs.utc(day.valueOf() - 1);
 }
 
 /** A named calendar window: which period, and how far from this one. */
 function period(
-  reference: Dayjs,
+  now: Date,
   value: PresetDateTimeValue,
   timeZone: string,
 ): ClosedInstantRange {
   const { unit, shift, toDate } = PERIODS[value.preset];
-  const at =
-    shift === 0 ? reference : shiftBy(reference, unit, shift, timeZone);
+  const wall = wallIn(now.getTime(), timeZone);
+  const at = shift === 0 ? wall : shiftWall(wall, unit, shift);
   // `isoWeek` comes from a plugin and types as its own overload, so it is
   // narrowed here rather than widening every other unit to match it.
   const start = unit === 'isoWeek' ? at.startOf('isoWeek') : at.startOf(unit);
@@ -140,30 +211,24 @@ function period(
   // moment of the period before: 09-22 10:00 is 08-22 10:00 a month back,
   // and a date the month before does not have is its last day (dayjs
   // clamps 03-31 to 02-28), so the stretch is never longer than the month.
-  if (toDate) return bounds(start, at);
-  return bounds(
-    start,
-    unit === 'isoWeek' ? at.endOf('isoWeek') : at.endOf(unit),
-  );
+  if (toDate) {
+    const end = shift === 0 ? dayjs.utc(now) : anchorWall(at, timeZone);
+    return bounds(anchorWall(start, timeZone), end);
+  }
+  const end = unit === 'isoWeek' ? at.endOf('isoWeek') : at.endOf(unit);
+  return bounds(anchorWall(start, timeZone), anchorWall(end, timeZone));
 }
 
 /**
- * Steps a whole period, to the same wall-clock time in it (`stepCalendar`):
- * a whole period takes that period's bounds, and a period so far ends at
- * the moment stepped to. `isoWeek` starts on Monday independent of the
- * runtime locale and steps as a plain week; a quarter steps in months.
+ * Steps a whole period on the wall clock: a whole period takes that period's
+ * bounds, and a period so far ends at the moment stepped to. `isoWeek` starts
+ * on Monday independent of the runtime locale and steps as a plain week; a
+ * quarter steps in months.
  */
-function shiftBy(
-  reference: Dayjs,
-  unit: PeriodUnit,
-  shift: number,
-  timeZone: string,
-): Dayjs {
-  if (unit === 'quarter')
-    return stepCalendar(reference, shift * 3, 'month', timeZone);
-  if (unit === 'isoWeek')
-    return stepCalendar(reference, shift, 'week', timeZone);
-  return stepCalendar(reference, shift, unit, timeZone);
+function shiftWall(wall: Dayjs, unit: PeriodUnit, shift: number): Dayjs {
+  if (unit === 'quarter') return wall.add(shift * 3, 'month');
+  if (unit === 'isoWeek') return wall.add(shift, 'week');
+  return wall.add(shift, unit);
 }
 
 /**
@@ -253,12 +318,15 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
  */
 function instantIn(text: string, timeZone: string, edge: RangeEdge): string {
   if (EXPLICIT_OFFSET.test(text)) return text;
-  const read = dayjs.tz(text, timeZone);
+  const read = dayjs.utc(text);
   // An unparsable string is the validator's to report, not this function's to
   // guess at; passing it through keeps compilation total.
   if (!read.isValid()) return text;
   const wholeDay = edge === 'end' && DATE_ONLY.test(text);
-  return (wholeDay ? read.endOf('day') : read).toISOString();
+  return anchorWall(
+    wholeDay ? read.endOf('day') : read,
+    timeZone,
+  ).toISOString();
 }
 
 /**
@@ -381,7 +449,7 @@ function kept(instant: string, timeZone: string, grain: StoredGrain): number {
   // The day as a count, not as `dayIn`'s text, which orders years past
   // 9999 wrongly; it is the same day. `Date.UTC` would read years 0–99 as
   // 1900–1999.
-  const day = dayjs(instant).tz(timeZone);
+  const day = wallIn(Date.parse(instant), timeZone);
   return new Date(0).setUTCFullYear(day.year(), day.month(), day.date());
 }
 
@@ -393,8 +461,10 @@ function kept(instant: string, timeZone: string, grain: StoredGrain): number {
  * names no instant is passed on as it came, as `instantIn` passes it.
  */
 export function dayIn(instant: string, timeZone: string): string {
-  const read = dayjs(instant);
-  return read.isValid() ? read.tz(timeZone).format('YYYY-MM-DD') : instant;
+  const read = dayjs.utc(instant);
+  return read.isValid()
+    ? wallIn(read.valueOf(), timeZone).format('YYYY-MM-DD')
+    : instant;
 }
 
 /** Whether a runtime can resolve this zone; an unknown one makes dayjs throw. */
@@ -413,10 +483,9 @@ function windowAt(
   now: Date,
   timeZone: string,
 ): ClosedInstantRange {
-  const reference = dayjs(now).tz(timeZone);
   return value.type === 'relative'
-    ? relativeWindow(reference, value, timeZone)
-    : period(reference, value, timeZone);
+    ? relativeWindow(now, value, timeZone)
+    : period(now, value, timeZone);
 }
 
 /**
@@ -485,9 +554,6 @@ const PERIOD_UNITS = [
   [AggregationDateUnits.YEAR, 'year', 1, 'year'],
 ] as const;
 
-/** A time on a clock, to the millisecond, with no zone of its own. */
-const WALL_CLOCK = 'YYYY-MM-DDTHH:mm:ss.SSS';
-
 /** A clock unit is as long as it always is; a calendar one is not. */
 const CLOCK_MS: Partial<Record<AggregationDateUnitName, number>> = {
   [AggregationDateUnits.SECOND]: 1000,
@@ -521,9 +587,8 @@ export function periodOf(
   // The calendar arithmetic is done on the wall clock and read back in the
   // zone: dayjs moves a zoned time by the offset it started at, so on the
   // day of a clock change its own `startOf` and `add` are an hour out.
-  const wall = dayjs.utc(dayjs(start).tz(timeZone).format(WALL_CLOCK));
-  const inZone = (time: Dayjs) =>
-    dayjs.tz(time.format(WALL_CLOCK), timeZone).valueOf();
+  const wall = wallIn(start, timeZone);
+  const inZone = (time: Dayjs) => anchorWall(time, timeZone).valueOf();
   for (const [unit, startsOn, step, by] of PERIOD_UNITS) {
     const first = wall.startOf(startsOn);
     if (inZone(first) !== start) continue;
