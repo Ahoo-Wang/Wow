@@ -3,7 +3,8 @@
   "files": {
     "eshop-payment/client.ts": "a95302ed186a71014782655d28550e47ad7b27a462eb3ecabab48334577da303",
     "eshop-payment/contract.ts": "4881d300d2e7845e84220c2d1040c6bef1fc467625c03adc87733956917472af",
-    "eshop-payment/index.ts": "5ecccfcc543ecd5c4f8033c9af4524141ef92a5e7360f47375bc6229c28892aa",
+    "eshop-payment/enums.ts": "9027f645f3d7805cb272a559284ab0d84a0057948058c0e275c1f46f64871cc3",
+    "eshop-payment/index.ts": "823f7bc16e6408f2ef5f67646317e91f62885892ed3c60391af997766234d650",
     "eshop-payment/manifest.ts": "1b6ff2117755fb509ec65c95f6e30a60e3d22abf86b4a0fab8ddca5228eeabc5",
     "eshop-payment/payment/aggregate.ts": "e6b3c163e8687580836bf8193ba0a3169e23f32ec7592ec43844e4e0030c6c11",
     "eshop-payment/payment/commandClient.ts": "e2aec869adde6d993dcb596cb04c4b7bf865a27e745906e51185b465bdfd122b",

@@ -18,6 +18,7 @@ import { emitAggregate } from './manifest/aggregate';
 import { emitCommandClient } from './manifest/commandClient';
 import { emitContextClient } from './manifest/contextClient';
 import { emitContract } from './manifest/contract';
+import { emitEnumWordings } from './manifest/enums';
 import { type TypeFiles, WOW_CLIENT } from './manifest/generatedModule';
 import { emitQueryClient } from './manifest/queryClient';
 import { emitRouting } from './manifest/routing';
@@ -56,6 +57,7 @@ export function emitManifestGeneration(
   );
   for (const context of model.contexts) {
     emitContract(context, modules, outputDir);
+    emitEnumWordings(context, modules);
     for (const aggregate of context.aggregates) {
       emitAggregate(aggregate, context, modules, files, outputDir);
       emitCommandClient(aggregate, context, modules, files, outputDir);
