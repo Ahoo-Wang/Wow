@@ -31,7 +31,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
  * are `GT GTE LT LTE`, `in`/`not in` are `IN`/`NOT_IN`, `between` is `BETWEEN` (both bounds included), `is null`/
  * `is not null` are `IS_NULL`/`IS_NOT_NULL`, `and`/`or` are `AND`/`OR`, `not` is a `NOR` of one, and `contains`,
  * `startsWith`, `endsWith` are `CONTAINS`, `STARTS_WITH`, `ENDS_WITH` (case-insensitive in their `…IgnoreCase` form).
- * As there, `!=` and `not in` keep the rows whose value is null.
+ * As there, `!=` and `not in` keep the rows whose value is null, and `in`/`not in` take no `null` literal.
  */
 internal sealed interface DatasetExpression {
     /** The value at [path] (empty for the whole column) of [alias]'s [column]. */
@@ -170,10 +170,10 @@ private class DatasetExpressionParser(private val text: String) {
 
             isKeyword(token, "not") && isKeyword(tokens.getOrNull(position + 1), "in") -> {
                 position += 2
-                DatasetExpression.In(left, list(), negated = true)
+                DatasetExpression.In(left, inList(negated = true), negated = true)
             }
 
-            keyword("in") -> DatasetExpression.In(left, list(), negated = false)
+            keyword("in") -> DatasetExpression.In(left, inList(negated = false), negated = false)
             keyword("between") -> {
                 val lower = additive()
                 if (!keyword("and")) throw problem("has between without and")
@@ -241,6 +241,21 @@ private class DatasetExpressionParser(private val text: String) {
         }
         if (parts.size == 1) throw problem("names ${token.text}: a value of a source is <alias>.<column>")
         return DatasetExpression.Ref(parts[0].text, parts[1].text, parts.drop(2).map { it.text })
+    }
+
+    /**
+     * The values of an `in` / `not in` list: non-empty and with no `null` literal, as the query protocol's `IN` and
+     * `NOT_IN` take none (#9412).
+     */
+    private fun inList(negated: Boolean): List<DatasetExpression> = list().also { values ->
+        if (values.any { it is DatasetExpression.Literal && it.kind == DatasetExpression.Literal.Kind.NULL }) {
+            val detail = if (negated) {
+                "has null in a not in list: write is not null with and instead"
+            } else {
+                "has null in an in list: write is null with or instead"
+            }
+            throw problem(detail)
+        }
     }
 
     /** A parenthesized, comma-separated list of expressions; [empty] when it may have none. */

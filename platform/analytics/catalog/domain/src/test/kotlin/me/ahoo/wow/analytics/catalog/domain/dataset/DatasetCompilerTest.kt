@@ -246,7 +246,12 @@ class DatasetCompilerTest {
         val cases = listOf(
             // LowCardinality(Nullable(...)) keeps NULL rows under != and not in; non-nullable LowCardinality does not.
             "o.region != 'EU'" to "((`o`.`region` != 'EU') OR isNull(`o`.`region`))",
+            "o.region in ('EU', 'US')" to "`o`.`region` IN ('EU', 'US')",
+            "o.region in ('EU', 'null')" to "`o`.`region` IN ('EU', 'null')",
+            "o.region in ('EU', 'US') or o.region is null" to "(`o`.`region` IN ('EU', 'US') OR `o`.`region` IS NULL)",
             "o.region not in ('EU', 'US')" to "(`o`.`region` NOT IN ('EU', 'US') OR isNull(`o`.`region`))",
+            "o.region not in ('EU', 'US') and o.region is not null" to
+                "((`o`.`region` NOT IN ('EU', 'US') OR isNull(`o`.`region`)) AND `o`.`region` IS NOT NULL)",
             "o.tag != 'vip'" to "(`o`.`tag` != 'vip')",
             "o.tag not in ('vip')" to "`o`.`tag` NOT IN ('vip')",
             // Right-hand nullable and left-joined operands under != keep NULL rows.

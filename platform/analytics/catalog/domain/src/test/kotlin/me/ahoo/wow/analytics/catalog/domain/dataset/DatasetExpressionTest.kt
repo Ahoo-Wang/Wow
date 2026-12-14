@@ -91,6 +91,14 @@ class DatasetExpressionTest {
         DatasetExpression.parse("o.a <= 1 or o.b < 2 or o.c != 3").refs().assert().hasSize(3)
         DatasetExpression.parse("not o.a in (o.b, 1) and -o.c is null").refs().map { it.column }.assert()
             .containsExactly("a", "b", "c")
+        // The string literal 'null' is a string value, not a null literal.
+        DatasetExpression.parse("o.a in ('EU', 'null')").assert().isEqualTo(
+            In(
+                Ref("o", "a"),
+                listOf(Literal(Literal.Kind.STRING, "EU"), Literal(Literal.Kind.STRING, "null")),
+                negated = false,
+            ),
+        )
     }
 
     /**
@@ -166,6 +174,13 @@ class DatasetExpressionTest {
             "o.`a|without its closing backquote",
             "o.``|has an empty name",
             "o.a in ()|has an empty list",
+            "o.a in (null)|has null in an in list: write is null with or instead",
+            "o.a in ('EU', null)|has null in an in list: write is null with or instead",
+            "o.a in ('EU', NULL)|has null in an in list: write is null with or instead",
+            "o.a in ('EU', (null))|has null in an in list: write is null with or instead",
+            "o.a not in (null)|has null in a not in list: write is not null with and instead",
+            "o.a not in ('EU', null)|has null in a not in list: write is not null with and instead",
+            "o.a NOT IN ('EU', NULL)|has null in a not in list: write is not null with and instead",
             "o.a is 1|without null",
             "o.a is not 1|is not without null",
             "o.|ends with a dot",
