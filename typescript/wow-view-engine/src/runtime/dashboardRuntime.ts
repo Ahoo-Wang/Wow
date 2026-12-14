@@ -571,6 +571,9 @@ export class DashboardViewRuntime
     if (this.disposed) return;
     const instance = canonicalSaved(stored, this.canonical) ?? stored;
     const draft = instance.config as DashboardViewConfig;
+    // Leave `write` alone: `WriteLedger.settle` clears the resolved write on
+    // reload, while an adopt from 放进仪表盘 must not wipe an unrelated
+    // pending outcome the ledger still holds (#9133).
     this.sync({
       saved: instance,
       title: instance.title,
@@ -579,7 +582,6 @@ export class DashboardViewRuntime
       applied: draft,
       issues: this.admit(draft, instance.scope),
       dirty: false,
-      write: null,
       history: this.edits.forget(),
     });
     this.load(draft);

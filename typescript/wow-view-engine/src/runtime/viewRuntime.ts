@@ -466,6 +466,8 @@ export class DataViewRuntime<
   adoptSaved(stored: ViewInstance): void {
     if (this.disposed) return;
     // Read as opening reads it: under the paths aliases rename (#3519).
+    // Leave `write` alone: `WriteLedger.settle` clears the resolved write on
+    // reload without clobbering an unrelated pending write (#9133).
     const instance = readSaved(stored, this.context.definition, this.kinds);
     const draft = instance.config as C;
     this.store.setState({
@@ -475,7 +477,6 @@ export class DataViewRuntime<
       draft,
       issues: this.admit(draft),
       dirty: false,
-      write: null,
     });
     this.syncAutoApply();
   }

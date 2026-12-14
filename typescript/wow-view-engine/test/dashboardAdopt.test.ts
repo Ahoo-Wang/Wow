@@ -22,6 +22,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
+  ViewStoreError,
   type DashboardViewConfig,
   type FilterTree,
   type Issue,
@@ -207,8 +208,48 @@ describe('DashboardViewRuntime adopting the stored board (#9067)', () => {
 
     const state = runtime.getSnapshot();
     expect(state.dirty).toBe(false);
+    expect(state.write).toBeNull();
     expect(idsOf(state.applied.panels)).toEqual(['orders', 'theirs']);
     expect(idsOf(state.panels)).toEqual(['orders', 'theirs']);
+  });
+
+  it('keeps an open clean board’s own pending write when 放进仪表盘 confirms (#9133)', async () => {
+    const board = harness([pending, mine]);
+    const runtime = await board.open(dashboardConfig({ panels: [panel()] }));
+    const saved = runtime.getSnapshot().saved!;
+
+    // Simulate a rename conflict on the clean open board while the store stays
+    // writable at the board's revision (e.g. conflict or rejected outcome).
+    const rename = vi
+      .spyOn(board.store, 'rename')
+      .mockRejectedValueOnce(
+        new ViewStoreError('CONFLICT', 'conflict', { instance: saved }),
+      );
+    expect(
+      await board.engine.rename(saved.id, 'Mine').catch(() => null),
+    ).toBeNull();
+    rename.mockRestore();
+
+    const conflict = runtime.getSnapshot().write;
+    expect(conflict?.kind).toBe('conflict');
+    expect(board.engine.pendingWrites().has(conflict!.requestId)).toBe(true);
+
+    // Confirming 放进仪表盘 adopts the new panel on the clean board without
+    // wiping the board's own unsettled write outcome.
+    await board.engine.addToDashboard(saved.id, mine.id);
+    await runtime.ready();
+    await nextTask();
+
+    const after = runtime.getSnapshot();
+    expect(after.dirty).toBe(false);
+    expect(after.applied.panels).toHaveLength(2);
+    expect(after.write).toEqual(conflict);
+    expect(board.engine.pendingWrites().has(conflict!.requestId)).toBe(true);
+
+    // Recovery actions on the board still settle the ledger entry cleanly.
+    board.engine.abandonWrite(runtime);
+    expect(runtime.getSnapshot().write).toBeNull();
+    expect(board.engine.pendingWrites().size).toBe(0);
   });
 
   it('shows the first tab when the tab on screen is gone from the adopted board', async () => {
