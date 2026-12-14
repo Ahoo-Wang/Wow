@@ -127,6 +127,19 @@ export async function readTotals({
   };
 }
 
+/**
+ * The completed `workflow_dispatch` runs of `ci.yml` on `main`, read through
+ * `retrying` so a transient GitHub 5xx, 429 or timeout does not fail the job.
+ */
+export async function readRuns({ repository, api, sleep, log = () => {} }) {
+  const read = retrying(api, { sleep, log });
+  return (
+    await read(
+      `https://api.github.com/repos/${repository}/actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&status=completed&per_page=100`,
+    )
+  ).workflow_runs;
+}
+
 /** The newest successful run of `runs` at least a week before `at`, or null. */
 export function weekOld(runs, at) {
   return (
@@ -252,11 +265,14 @@ if (
     repository: GITHUB_REPOSITORY,
     token: GITHUB_TOKEN,
   });
-  const runs = (
-    await api(
-      `https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&status=completed&per_page=100`,
-    )
-  ).workflow_runs;
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const log = message => console.log(message);
+  const runs = await readRuns({
+    repository: GITHUB_REPOSITORY,
+    api,
+    sleep,
+    log,
+  });
   const base = weekOld(runs, Date.now());
   if (!base) {
     console.log(
@@ -264,8 +280,6 @@ if (
     );
     process.exit(0);
   }
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const log = message => console.log(message);
   const waited = await waitForReport({
     complete: () =>
       reportState({

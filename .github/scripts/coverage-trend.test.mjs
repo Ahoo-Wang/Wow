@@ -12,6 +12,7 @@ import {
   FLAG_DROP,
   annotations,
   OVERALL_DROP,
+  readRuns,
   readTotals,
   table,
   trend,
@@ -99,6 +100,41 @@ test('the week-old nightly is the newest successful one at least seven days olde
   );
   assert.equal(weekOld([run('31')], at), null);
   assert.equal(WEEK_MS, 604_800_000);
+});
+
+test('readRuns retries transient GitHub API errors and fails fast on 4xx (#9100)', async () => {
+  const slept = [];
+  let attempts = 0;
+  const runs = await readRuns({
+    repository: 'Ahoo-Wang/Wow',
+    api: async url => {
+      assert.match(
+        url,
+        /\/repos\/Ahoo-Wang\/Wow\/actions\/workflows\/ci\.yml\/runs\?branch=main&event=workflow_dispatch&status=completed&per_page=100$/,
+      );
+      attempts++;
+      if (attempts === 1) throw status(502);
+      if (attempts === 2)
+        throw Object.assign(new Error('timed out'), { unanswered: true });
+      return { workflow_runs: [{ head_sha: 'a'.repeat(40) }] };
+    },
+    sleep: async ms => slept.push(ms),
+  });
+  assert.deepEqual(runs, [{ head_sha: 'a'.repeat(40) }]);
+  assert.deepEqual(slept, [2_000, 4_000]);
+
+  const refusedSlept = [];
+  await assert.rejects(
+    readRuns({
+      repository: 'Ahoo-Wang/Wow',
+      api: async () => {
+        throw status(401);
+      },
+      sleep: async ms => refusedSlept.push(ms),
+    }),
+    { status: 401 },
+  );
+  assert.deepEqual(refusedSlept, []);
 });
 
 test('the report is waited for, at most 20 minutes', async () => {

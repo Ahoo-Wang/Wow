@@ -143,8 +143,11 @@ export async function reportComplete(options) {
   return complete && unanswered.length === 0;
 }
 
-/** The waits between the three tries of a Codecov read (`retrying`). */
+/** The waits between the three tries of a read (`retrying`). */
 export const RETRY_DELAYS_MS = [2_000, 4_000];
+
+/** Per-try timeout for GitHub and Codecov HTTP reads (`codecovClients`). */
+export const REQUEST_TIMEOUT_MS = 20_000;
 
 /**
  * Whether a failed Codecov read may answer if tried again: a 5xx, a 429, or no
@@ -183,51 +186,56 @@ export function retrying(
 /**
  * The GitHub and Codecov readers: `api(url)` reads GitHub's REST API,
  * `uploadsOf(sha)` a commit's uploads and `totalsOf(sha, flag)` its coverage
- * (overall without a flag), both from Codecov's public API. A Codecov read
- * answered with another status than a 2xx throws an error carrying the
- * `status`; one not answered, or answered with a body that is not JSON, an
- * error marked `unanswered`.
+ * (overall without a flag), both from Codecov's public API. Every read carries
+ * a per-try timeout (`REQUEST_TIMEOUT_MS`): one answered with another status
+ * than a 2xx throws an error carrying the `status`; one not answered, timed
+ * out, or answered with a body that is not JSON throws an error marked
+ * `unanswered`.
  */
 export function codecovClients({
   repository,
   token,
   fetch = globalThis.fetch,
 }) {
-  const api = async url => {
-    const response = await fetch(url, {
-      headers: {
-        accept: 'application/vnd.github+json',
-        authorization: `Bearer ${token}`,
-        'x-github-api-version': '2022-11-28',
-      },
-    });
-    if (!response.ok)
-      throw new Error(`${url}: ${response.status} ${await response.text()}`);
-    return response.json();
-  };
-  const [owner, repo] = repository.split('/');
-  const codecov = `https://api.codecov.io/api/v2/github/${owner}/repos/${repo}`;
   const unanswered = (url, cause) =>
     Object.assign(new Error(`${url}: ${cause.message}`, { cause }), {
       unanswered: true,
     });
-  const read = async url => {
+  const readJson = async (url, { headers, includeBody = false } = {}) => {
     let response;
     try {
-      response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+      response = await fetch(url, {
+        ...(headers ? { headers } : {}),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
     } catch (error) {
       throw unanswered(url, error);
     }
-    if (!response.ok)
-      throw Object.assign(new Error(`${url}: ${response.status}`), {
-        status: response.status,
-      });
+    if (!response.ok) {
+      const body = includeBody ? await response.text().catch(() => '') : '';
+      throw Object.assign(
+        new Error(`${url}: ${response.status}${body ? ` ${body}` : ''}`),
+        { status: response.status },
+      );
+    }
     try {
       return await response.json();
     } catch (error) {
       throw unanswered(url, error);
     }
   };
+  const api = url =>
+    readJson(url, {
+      headers: {
+        accept: 'application/vnd.github+json',
+        authorization: `Bearer ${token}`,
+        'x-github-api-version': '2022-11-28',
+      },
+      includeBody: true,
+    });
+  const [owner, repo] = repository.split('/');
+  const codecov = `https://api.codecov.io/api/v2/github/${owner}/repos/${repo}`;
+  const read = url => readJson(url);
   const uploadsOf = async sha => {
     const uploads = [];
     let next = `${codecov}/commits/${sha}/uploads/?page_size=100`;

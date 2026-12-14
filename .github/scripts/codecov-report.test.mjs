@@ -12,6 +12,7 @@ import {
   flagSessions,
   flagsComplete,
   reportState,
+  REQUEST_TIMEOUT_MS,
   RETRY_DELAYS_MS,
   retrying,
 } from './codecov-report.mjs';
@@ -418,6 +419,73 @@ test('a 2xx whose body is not JSON is tried again; an error of our own reading i
   await assert.rejects(ours(), TypeError);
   assert.equal(calls, 1);
   assert.deepEqual(slept, []);
+});
+
+test('GitHub api() carries a timeout signal, retries 5xx/429/timeout/garbled JSON, and fails fast on 4xx (#9100)', async () => {
+  assert.equal(REQUEST_TIMEOUT_MS, 20_000);
+  const retryingApi = answers => {
+    const calls = [];
+    const slept = [];
+    const fetch = async (url, init) => {
+      calls.push({ url, init });
+      const answer = answers.shift();
+      if (answer instanceof Error) throw answer;
+      const garbled = answer === 'garbled';
+      const status = garbled ? 200 : answer;
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => {
+          if (garbled) throw new SyntaxError('Unexpected token < in JSON');
+          return { workflow_runs: [{ head_sha: 'a'.repeat(40) }] };
+        },
+        text: async () => `body-${status}`,
+      };
+    };
+    const { api } = codecovClients({
+      repository: 'Ahoo-Wang/Wow',
+      token: 'ghs_test',
+      fetch,
+    });
+    const read = retrying(api, { sleep: async ms => slept.push(ms) });
+    return { read, calls, slept };
+  };
+
+  const url = 'https://api.github.com/repos/Ahoo-Wang/Wow/actions/runs';
+  const recovered = retryingApi([502, 429, 200]);
+  assert.deepEqual(await recovered.read(url), {
+    workflow_runs: [{ head_sha: 'a'.repeat(40) }],
+  });
+  assert.deepEqual(recovered.slept, [2_000, 4_000]);
+  assert.equal(recovered.calls.length, 3);
+  for (const call of recovered.calls) {
+    assert.ok(call.init.signal instanceof AbortSignal);
+    assert.equal(call.init.headers.authorization, 'Bearer ghs_test');
+  }
+
+  const timeout = Object.assign(new Error('timed out'), {
+    name: 'TimeoutError',
+  });
+  const hung = retryingApi([timeout, 'garbled', 200]);
+  assert.deepEqual(await hung.read(url), {
+    workflow_runs: [{ head_sha: 'a'.repeat(40) }],
+  });
+  assert.deepEqual(hung.slept, [2_000, 4_000]);
+
+  const down = retryingApi([503, 503, 503]);
+  await assert.rejects(down.read(url), error => {
+    assert.equal(error.status, 503);
+    assert.match(error.message, /: 503 body-503$/);
+    return true;
+  });
+  assert.equal(down.calls.length, 3);
+
+  for (const status of [400, 401, 403, 404]) {
+    const refused = retryingApi([status, 200]);
+    await assert.rejects(refused.read(url), { status });
+    assert.equal(refused.calls.length, 1);
+    assert.deepEqual(refused.slept, []);
+  }
 });
 
 const answeredStatus = code =>
