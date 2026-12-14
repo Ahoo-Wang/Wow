@@ -132,8 +132,10 @@ class MongoCheckpointStore(
             keys.beforeWrite(checkpoints)
             val guarded = Filters.and(keyFilter(group, subscription, partition), advanceFilter(position, leaderEpoch))
             val update = advanceUpdate(position, leaderEpoch)
-            conditionalUpsert { upsert ->
-                checkpoints.updateOne(guarded, update, UpdateOptions().upsert(upsert))
+            keys.hinted(checkpoints) {
+                conditionalUpsert { upsert ->
+                    checkpoints.updateOne(guarded, update, keyed(upsert))
+                }
             }
         }
     }
@@ -160,19 +162,22 @@ class MongoCheckpointStore(
                             advanceFilter(it.position, it.leaderEpoch),
                         ),
                         advanceUpdate(it.position, it.leaderEpoch),
-                        UpdateOptions().upsert(upsert),
+                        keyed(upsert),
                     )
                 },
                 UNORDERED,
             )
-            try {
-                write(upsert = true, merged)
-            } catch (failure: MongoBulkWriteException) {
-                val refused = failure.writeErrors.filter { ErrorCategory.fromErrorCode(it.code) == ErrorCategory.DUPLICATE_KEY }
-                if (refused.size != failure.writeErrors.size || failure.writeConcernError != null) {
-                    throw failure
+            keys.hinted(saves) {
+                try {
+                    write(upsert = true, merged)
+                } catch (failure: MongoBulkWriteException) {
+                    val refused =
+                        failure.writeErrors.filter { ErrorCategory.fromErrorCode(it.code) == ErrorCategory.DUPLICATE_KEY }
+                    if (refused.size != failure.writeErrors.size || failure.writeConcernError != null) {
+                        throw failure
+                    }
+                    write(upsert = false, refused.map { merged[it.index] })
                 }
-                write(upsert = false, refused.map { merged[it.index] })
             }
         }
     }
@@ -185,11 +190,13 @@ class MongoCheckpointStore(
         dispatcher.mongo {
             incarnationKeys.beforeWrite(incarnations)
             try {
-                incarnations.updateOne(
-                    Filters.and(leaseFilter(group), Filters.eq(INCARNATION, incarnation)),
-                    Updates.setOnInsert(RECORDED_AT, at),
-                    UpdateOptions().upsert(true),
-                )
+                incarnationKeys.hinted(incarnations) {
+                    incarnations.updateOne(
+                        Filters.and(leaseFilter(group), Filters.eq(INCARNATION, incarnation)),
+                        Updates.setOnInsert(RECORDED_AT, at),
+                        UpdateOptions().upsert(true).hintString(INCARNATION_KEY),
+                    )
+                }
             } catch (failure: MongoException) {
                 if (!failure.isDuplicateKey()) {
                     throw failure
@@ -215,6 +222,9 @@ class MongoCheckpointStore(
     /** The checkpoints of [group]: its three fields, the key's first. */
     internal fun groupFilter(group: CheckpointGroup): Bson =
         Filters.and(leaseFilter(group.group), Filters.eq(INCARNATION, group.incarnation))
+
+    /** A checkpoint's write, [upsert] or not, naming its key as its hint, so it cannot succeed without it (#8171). */
+    private fun keyed(upsert: Boolean): UpdateOptions = UpdateOptions().upsert(upsert).hintString(CHECKPOINT_KEY)
 
     private fun keyFilter(group: CheckpointGroup, subscription: String, partition: Int): Bson = Filters.and(
         groupFilter(group),

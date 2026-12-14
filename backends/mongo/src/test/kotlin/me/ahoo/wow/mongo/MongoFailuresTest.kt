@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo
 
+import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoClientSettings
 import com.mongodb.MongoException
 import com.mongodb.MongoExecutionTimeoutException
@@ -23,6 +24,8 @@ import com.mongodb.MongoSocketReadException
 import com.mongodb.MongoTimeoutException
 import com.mongodb.MongoWriteConcernException
 import com.mongodb.ServerAddress
+import com.mongodb.bulk.BulkWriteError
+import com.mongodb.bulk.BulkWriteResult
 import com.mongodb.bulk.WriteConcernError
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
@@ -130,6 +133,37 @@ class MongoFailuresTest {
             MongoException(UPSERT_TOO_LARGE, "Document to upsert is larger than 16777216"),
         ).assert().isTrue()
         MongoFailures.isTooLarge(MongoException(DUPLICATE_KEY, "E11000 duplicate key error")).assert().isFalse()
+    }
+
+    @Test
+    fun `a refused index hint should be recognized on single and bulk failures`() {
+        val hintMessage = "error processing query: planner returned error :: caused by :: " +
+            "hint provided does not correspond to an existing index"
+        MongoFailures.isHintRefused(MongoException(MongoFailures.BAD_VALUE, hintMessage)).assert().isTrue()
+        MongoFailures.isHintRefused(MongoException(MongoFailures.BAD_VALUE, "another bad value")).assert().isFalse()
+        val noMessage = mockk<MongoException>()
+        every { noMessage.code } returns MongoFailures.BAD_VALUE
+        every { noMessage.message } returns null
+        MongoFailures.isHintRefused(noMessage).assert().isFalse()
+        MongoFailures.isHintRefused(MongoException(DUPLICATE_KEY, hintMessage)).assert().isFalse()
+
+        val bulkHint = MongoBulkWriteException(
+            BulkWriteResult.unacknowledged(),
+            listOf(BulkWriteError(MongoFailures.BAD_VALUE, hintMessage, BsonDocument(), 0)),
+            null,
+            address,
+            emptySet(),
+        )
+        MongoFailures.isHintRefused(bulkHint).assert().isTrue()
+
+        val bulkOther = MongoBulkWriteException(
+            BulkWriteResult.unacknowledged(),
+            listOf(BulkWriteError(DUPLICATE_KEY, "E11000 duplicate key error", BsonDocument(), 0)),
+            null,
+            address,
+            emptySet(),
+        )
+        MongoFailures.isHintRefused(bulkOther).assert().isFalse()
     }
 
     @Test
