@@ -329,7 +329,7 @@ internal object ServiceRouteResolver {
                 return null
             }
             if (name in COLLECTIONS && items != null) {
-                val item = schemaClassOf(items)?.let(Manifest::refSchema) ?: return refuse(type, what)
+                val item = itemSchema(items) ?: return refuse(type, what)
                 return Manifest.arraySchema(
                     if (items.isMarkedNullable) Manifest.nullableSchema(item) else item,
                     unique = name == SET,
@@ -338,6 +338,9 @@ internal object ServiceRouteResolver {
             if (type.arguments.isNotEmpty()) return refuse(type, what)
             return schemaClassOf(type)?.let(Manifest::refSchema) ?: refuse(type, what)
         }
+
+        private fun itemSchema(type: KSType): Map<String, Any?>? =
+            TREES[type.declaration.qualifiedName?.asString()] ?: schemaClassOf(type)?.let(Manifest::refSchema)
 
         private fun jackson2(type: KSType): Boolean =
             type.declaration.qualifiedName?.asString()?.startsWith(JACKSON_2) == true
