@@ -21,6 +21,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.concurrent.thread
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
@@ -61,9 +62,13 @@ class FileCheckpointRepositoryTest {
             "process",
             UPDATES.toString(),
         ).inheritIO().start()
-        writeAll(FileCheckpointRepository(path), "test", UPDATES)
-        other.waitFor(1, TimeUnit.MINUTES).assert().isTrue()
-        other.exitValue().assert().isEqualTo(0)
+        try {
+            writeAll(FileCheckpointRepository(path), "test", UPDATES)
+            other.waitFor(1, TimeUnit.MINUTES).assert().isTrue()
+            other.exitValue().assert().isEqualTo(0)
+        } finally {
+            if (other.isAlive) end(other)
+        }
         val kept = FileCheckpointRepository(path).load().aggregates.keys
         kept.filter { it.startsWith("process.") }.assert().hasSize(UPDATES)
         kept.filter { it.startsWith("test.") }.assert().hasSize(UPDATES)
@@ -98,9 +103,29 @@ class FileCheckpointRepositoryTest {
     private fun leftovers(): List<String> =
         directory.listDirectoryEntries().map { it.name }.filter { it.endsWith(".tmp") }
 
+    /** Ends [process] and every process below it if still running when the bound passes or the test fails (#9171). */
+    private fun end(process: Process) {
+        val tree = process.descendants().toList() + process.toHandle()
+        tree.forEach { it.destroy() }
+        val grace = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(END_GRACE_MILLIS)
+        tree.forEach { handle ->
+            try {
+                handle.onExit().get((grace - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
+            } catch (_: TimeoutException) {
+                handle.destroyForcibly()
+                runCatching { handle.onExit().get(FORCE_WAIT_MILLIS, TimeUnit.MILLISECONDS) }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                handle.destroyForcibly()
+            }
+        }
+    }
+
     private companion object {
         const val THREADS = 4
         const val UPDATES = 40
+        const val END_GRACE_MILLIS = 1_000L
+        const val FORCE_WAIT_MILLIS = 1_000L
     }
 }
 
