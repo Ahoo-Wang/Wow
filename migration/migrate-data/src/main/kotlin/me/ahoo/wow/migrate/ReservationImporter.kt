@@ -140,11 +140,18 @@ internal class ReservationImporter(
             )
         }
         var checkpoint = checkpoints.load().reservationsOf(name)?.takeUnless { options.restart } ?: ReservationCheckpoint()
-        if (!options.dryRun && checkpoint.after == null && !checkpoint.completed) {
-            // Saved first: a run stopped while it converges walks from the first key again, and so confirms the keys
-            // that moved to another owner after it released them.
-            checkpoints.update { it.with(name, checkpoint) }
-            checkpoint = checkpoint.copy(released = converge(name, reservationPlan))
+        val recorded = HashSet<ImportedKey>()
+        if (!options.dryRun && !checkpoint.completed) {
+            if (checkpoint.after == null) {
+                // Saved first: a run stopped while it converges walks from the first key again, and so confirms the keys
+                // that moved to another owner after it released them.
+                checkpoints.update { it.with(name, checkpoint) }
+                checkpoint = checkpoint.copy(released = converge(name, reservationPlan, recorded))
+            } else {
+                // A resumed run walks the interrupted page again; skip re-recording keys already written before the
+                // failure (#9415).
+                imported.forEach(name) { recorded += it }
+            }
         }
         val permits = Semaphore(options.concurrency)
         while (!checkpoint.completed) {
@@ -156,7 +163,11 @@ internal class ReservationImporter(
                     page.map { key -> async { permits.withPermit { resolve(reservationPlan, key) } } }.awaitAll()
                 }
                 val confirming = resolved.filterIsInstance<KeyStep.Confirm>()
-                imported.add(confirming.map { ImportedKey.of(name, it.key.key, it.owner.scope, it.owner.owner) })
+                imported.add(
+                    confirming
+                        .map { ImportedKey.of(name, it.key.key, it.owner.scope, it.owner.owner) }
+                        .filter { recorded.add(it) },
+                )
                 coroutineScope {
                     confirming.map { step -> async { permits.withPermit { confirm(step) } } }.awaitAll()
                 }
@@ -178,24 +189,33 @@ internal class ReservationImporter(
      * Releases each key the import confirmed that V10 still holds for the recorded owner and 9.x no longer confirms
      * to that owner, and forgets the recorded keys V10 no longer holds for theirs; returns how many it released.
      */
-    private suspend fun converge(name: String, reservationPlan: ReservationPlan): Long {
+    private suspend fun converge(
+        name: String,
+        reservationPlan: ReservationPlan,
+        kept: MutableSet<ImportedKey>,
+    ): Long {
         val reservations = store()
         var released = 0L
+        val seen = HashSet<ImportedKey>()
         imported.retain(name) { record ->
             stopIfAsked(running) {
                 "converging PrepareKey $name before key ${record.key}, " +
                     importResumes(options.dryRun, options.restart)
             }
-            when (reservationPlan.standing(record, reservations, this.reservations, source)) {
-                Standing.GONE -> false
-                Standing.CURRENT -> true
-                Standing.STALE -> {
-                    reservations.release(record.scope(), record.key, record.owner(), ReservationStore.ANY_VERSION)
-                    report(
-                        "RELEASED PrepareKey $name/${record.key} of ${record.owner()}: 9.x no longer confirms it to them"
-                    )
-                    released++
-                    false
+            if (!seen.add(record)) {
+                false
+            } else {
+                when (reservationPlan.standing(record, reservations, this.reservations, source)) {
+                    Standing.GONE -> false
+                    Standing.CURRENT -> true.also { kept += record }
+                    Standing.STALE -> {
+                        reservations.release(record.scope(), record.key, record.owner(), ReservationStore.ANY_VERSION)
+                        report(
+                            "RELEASED PrepareKey $name/${record.key} of ${record.owner()}: 9.x no longer confirms it to them"
+                        )
+                        released++
+                        false
+                    }
                 }
             }
         }
@@ -342,13 +362,16 @@ internal class ReservationComparison(
             }
         } while (page.isNotEmpty())
         var stale = 0L
+        val seen = HashSet<ImportedKey>()
         val reservations = store()
         imported.forEach(name) { record ->
             stopIfAsked(running) {
                 "comparing imported keys of PrepareKey $name before key ${record.key}: its comparison records no " +
                     "position, so the next compare compares it again from the first key"
             }
-            if (reservationPlan.standing(record, reservations, this.reservations, source) == Standing.STALE) {
+            if (seen.add(record) &&
+                reservationPlan.standing(record, reservations, this.reservations, source) == Standing.STALE
+            ) {
                 report(
                     "DIFFERS PrepareKey $name/${record.key}: V10 ${record.owner()}, which 9.x no longer confirms it to"
                 )
