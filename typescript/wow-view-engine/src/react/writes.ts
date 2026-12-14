@@ -286,9 +286,9 @@ export async function settleFailedPreferenceWrite(
 }
 
 /**
- * A preferences write that failed, and the read after it that failed too
- * (see {@link settleFailedPreferenceWrite}): what the store holds is not
- * known. `written` is the write's failure; `read`, the read's.
+ * A preferences write that failed, and the read after it that failed too:
+ * what the store holds is not known. `written` is the write's failure;
+ * `read`, the read's.
  */
 export class PreferencesUnread extends Error {
   constructor(
@@ -298,4 +298,14 @@ export class PreferencesUnread extends Error {
     super('The preferences were not written, and could not be read again');
     this.name = 'PreferencesUnread';
   }
+}
+
+/**
+ * Whether `error` is a {@link PreferencesUnread} rejection: the write failed
+ * and the follow-up read failed too, so what the store holds is unknown.
+ */
+export function isPreferencesUnread(
+  error: unknown,
+): error is PreferencesUnread {
+  return error instanceof PreferencesUnread;
 }

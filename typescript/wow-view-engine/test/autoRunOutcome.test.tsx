@@ -33,6 +33,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -45,6 +46,11 @@ import {
   ViewStoreError,
   type ViewInstance,
 } from '../src/index.js';
+import {
+  isPreferencesUnread,
+  PreferencesUnread,
+  useWorkbench,
+} from '../src/react/index.js';
 import { DataWorkbench } from '../src/ui/index.js';
 import { NewAnalysisDialog } from '../src/ui/dashboard/NewAnalysisDialog.js';
 import {
@@ -541,5 +547,57 @@ describe('the new-analysis dialog: a failed auto-run write (#7919)', () => {
     for (let turn = 0; turn < 10; turn++) await nextTask();
     await shows(false);
     expect(unhandled).toEqual([]);
+  });
+});
+
+describe('/react entry exports PreferencesUnread (#8107)', () => {
+  it('distinguishes failed write + failed read from failed write alone via PreferencesUnread and isPreferencesUnread', async () => {
+    const saved: ViewInstance = {
+      id: 'orders-analysis',
+      definitionId: 'orders',
+      title: 'By warehouse',
+      scope: 'personal',
+      revision: '1',
+      config: analysisConfig(),
+    };
+    const store = new MemoryViewStore({ instances: [saved] });
+    const engine = engineOver(store, [analysable()]);
+    const { result } = renderHook(() =>
+      useWorkbench(engine, 'orders', { viewKinds: ['analysis'] }),
+    );
+    await waitFor(() => expect(result.current.state).not.toBeNull());
+
+    // Case 1: write fails, follow-up read succeeds -> rejects with the write error, not PreferencesUnread.
+    const writeError = new ViewStoreError('UNAVAILABLE', 'write offline');
+    vi.spyOn(store, 'setPreferences').mockRejectedValueOnce(writeError);
+    let caught: unknown;
+    try {
+      await result.current.setAutoRun(true);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeDefined();
+    expect(caught instanceof PreferencesUnread).toBe(false);
+    expect(isPreferencesUnread(caught)).toBe(false);
+
+    // Case 2: write fails AND follow-up read fails -> rejects with PreferencesUnread carrying both causes.
+    const readError = new ViewStoreError('UNAVAILABLE', 'read offline');
+    vi.spyOn(store, 'setPreferences').mockImplementationOnce(async () => {
+      vi.spyOn(store, 'getPreferences').mockRejectedValue(readError);
+      throw writeError;
+    });
+    let unread: unknown;
+    try {
+      await result.current.setAutoRun(true);
+    } catch (error) {
+      unread = error;
+    }
+    expect(unread instanceof PreferencesUnread).toBe(true);
+    expect(isPreferencesUnread(unread)).toBe(true);
+    if (isPreferencesUnread(unread)) {
+      expect(unread.name).toBe('PreferencesUnread');
+      expect(unread.written).toBeDefined();
+      expect(unread.read).toBe(readError);
+    }
   });
 });
