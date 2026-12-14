@@ -107,3 +107,17 @@ tasks.named<Test>("test") {
         ).map { rootProject.file("$it/src/main/resources/META-INF/spring-configuration-metadata.json") },
     ).withPropertyName("moduleMetadata").withPathSensitivity(PathSensitivity.RELATIVE)
 }
+
+// Every test class in :spring-boot:integrationTest owns ephemeral Testcontainers (random ports, no reuse),
+// and the `host` CI shard runs `:spring-boot` alone. Default to 1 fork so standard 4-vCPU runners stay
+// within 16 GiB RAM; wide high-memory runners can opt into parallel forks via
+// -Pwow.integrationTest.maxParallelForks or WOW_INTEGRATION_TEST_MAX_PARALLEL_FORKS (still capped at CPUs/4
+// and forced to 1 whenever an external MongoDB cluster is passed via -Dwow-test.mongo.url).
+tasks.named<Test>("integrationTest") {
+    val hasExternalMongo = !providers.systemProperty("wow-test.mongo.url").orNull.isNullOrBlank()
+    val requestedForks = providers.gradleProperty("wow.integrationTest.maxParallelForks").orNull?.toIntOrNull()
+        ?: providers.environmentVariable("WOW_INTEGRATION_TEST_MAX_PARALLEL_FORKS").orNull?.toIntOrNull()
+        ?: 1
+    val cap = if (hasExternalMongo) 1 else (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
+    maxParallelForks = requestedForks.coerceIn(1, cap)
+}

@@ -20,11 +20,15 @@ import {
   buildJobGuardScript,
   buildStartupScript,
   cachePolicyForJob,
+  countActiveForLabel,
+  countBootingByLabel,
   createGitHubAppJwt,
   createServer,
   instanceNameForJob,
+  isGlobalOrRegionQuotaError,
   isTrustedCacheWriterRun,
   prioritizeQueuedJobs,
+  selectIdleOrphanCandidates,
   selectRunnerProfile,
   selectSafeCleanupTargets,
   verifyGitHubSignature,
@@ -256,6 +260,7 @@ test('buildStartupScript wipes ~/.gradle when cache is disallowed and exports pa
   });
   assert.match(withCache, /WOW_TEST_MAX_PARALLEL_FORKS=4/);
   assert.match(withCache, /WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=4/);
+  assert.match(withCache, /WOW_INTEGRATION_TEST_MAX_PARALLEL_FORKS=3/);
   assert.match(withCache, /"default-ulimits"/);
   assert.match(withCache, /"Hard": 65536/);
   assert.match(
@@ -999,12 +1004,97 @@ test('POST /reconcile requires valid OIDC identity and sweeps/drains on authoriz
       headers: { authorization: 'Bearer good-token' },
     });
     assert.equal(ok.status, 200);
-    assert.deepEqual(await ok.json(), { reconciled: true, drained: 0 });
+    assert.deepEqual(await ok.json(), {
+      reconciled: true,
+      reaped: 0,
+      drained: 0,
+    });
     assert.equal(sweptTerminated, true);
   } finally {
     globalThis.fetch = realFetch;
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+test('serialized profiles enforce maxActive=1 and selectIdleOrphanCandidates picks only aged RUNNING VMs', () => {
+  assert.equal(RUNNER_PROFILES['gcp-c3d-16-cache-writer'].maxActive, 1);
+  assert.equal(RUNNER_PROFILES['gcp-c3d-16-nocache'].maxActive, 1);
+
+  const active = new Map([
+    [
+      'wow-ci-job-1',
+      {
+        name: 'wow-ci-job-1',
+        label: 'gcp-c3d-16-cache-writer',
+        status: 'RUNNING',
+        createdAtMs: 1_000_000,
+      },
+    ],
+    [
+      'wow-ci-job-2',
+      {
+        name: 'wow-ci-job-2',
+        label: 'gcp-c3d-16',
+        status: 'RUNNING',
+        createdAtMs: 1_250_000,
+      },
+    ],
+    [
+      'wow-ci-job-3',
+      {
+        name: 'wow-ci-job-3',
+        label: 'gcp-c3d-16',
+        status: 'STAGING',
+        createdAtMs: 900_000,
+      },
+    ],
+  ]);
+  const pending = new Map([
+    ['wow-ci-job-1', 'gcp-c3d-16-cache-writer'],
+    ['wow-ci-job-4', 'gcp-c3d-16-cache-writer'],
+  ]);
+  assert.equal(
+    countActiveForLabel(active, pending, 'gcp-c3d-16-cache-writer'),
+    2,
+  );
+  const candidates = selectIdleOrphanCandidates(active, {
+    nowMs: 1_350_000,
+    minAgeMs: 300_000,
+  });
+  assert.deepEqual(
+    candidates.map(c => c.name),
+    ['wow-ci-job-1'],
+  );
+  // A VM currently assigned to an in_progress GitHub job is never an orphan candidate.
+  assert.deepEqual(
+    selectIdleOrphanCandidates(active, {
+      nowMs: 1_350_000,
+      minAgeMs: 300_000,
+      inProgressRunnerNames: new Set(['wow-ci-job-1']),
+    }),
+    [],
+  );
+
+  // countBootingByLabel must ignore STOPPING/TERMINATED VMs and busy runners so draining never stalls.
+  const activeWithStopping = new Map([
+    ...active.entries(),
+    [
+      'wow-ci-job-stopping',
+      {
+        name: 'wow-ci-job-stopping',
+        label: 'gcp-c3d-16',
+        status: 'STOPPING',
+        createdAtMs: 1_000_000,
+      },
+    ],
+  ]);
+  const booting = countBootingByLabel(
+    activeWithStopping,
+    new Map([['wow-ci-job-pending', 'gcp-c3d-16']]),
+    new Set(['wow-ci-job-2']),
+  );
+  assert.equal(booting.get('gcp-c3d-16'), 2); // wow-ci-job-3 (STAGING) + wow-ci-job-pending; excludes busy job-2 and STOPPING
+  assert.equal(booting.get('gcp-c3d-16-cache-writer'), 1); // wow-ci-job-1 (RUNNING)
 });
 
 test('dispatcher enforces maxConcurrentRunners strictly under concurrent queued bursts', async () => {
@@ -1131,4 +1221,40 @@ test('dispatcher enforces maxConcurrentRunners strictly under concurrent queued 
     globalThis.fetch = realFetch;
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+test('isGlobalOrRegionQuotaError distinguishes global/region-wide limits from per-family CPU quotas', () => {
+  assert.equal(
+    isGlobalOrRegionQuotaError(
+      "QUOTA_EXCEEDED:Quota 'CPUS_ALL_REGIONS' exceeded. Limit: 400.0 globally.",
+    ),
+    true,
+  );
+  assert.equal(
+    isGlobalOrRegionQuotaError(
+      "QUOTA_EXCEEDED:Quota 'INSTANCES' exceeded. Limit: 40.0 in region us-central1.",
+    ),
+    true,
+  );
+  assert.equal(
+    isGlobalOrRegionQuotaError(
+      "QUOTA_EXCEEDED:Quota 'IN_USE_ADDRESSES' exceeded.",
+    ),
+    true,
+  );
+  assert.equal(
+    isGlobalOrRegionQuotaError("QUOTA_EXCEEDED:Quota 'SSD_TOTAL_GB' exceeded."),
+    true,
+  );
+  assert.equal(
+    isGlobalOrRegionQuotaError(
+      "QUOTA_EXCEEDED:Quota 'N2_CPUS' exceeded. Limit: 200.0 in region us-central1.",
+    ),
+    false,
+  );
+  assert.equal(
+    isGlobalOrRegionQuotaError('ZONE_RESOURCE_POOL_EXHAUSTED'),
+    false,
+  );
+  assert.equal(isGlobalOrRegionQuotaError(''), false);
 });
