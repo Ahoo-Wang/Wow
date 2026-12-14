@@ -23,13 +23,15 @@ import me.ahoo.wow.viewstore.api.preferences.SetViewPreferences
 import me.ahoo.wow.viewstore.api.wording.ClearDatasetWording
 import me.ahoo.wow.viewstore.api.wording.SetDatasetWording
 import me.ahoo.wow.viewstore.domain.ScopedIds
+import me.ahoo.wow.viewstore.domain.ViewApps
 
 /**
  * Finds the preferences and the wording a command is for: their ids are derived from what they are
  * for ([ScopedIds]), as the 9.x preferences and wording routes derived them, and from the caller's space when its scope
  * names one (#8976), so a request names none and one that names an id is sent to the derived one all the same: nobody
- * takes another owner's, application's or space's id. Without
- * the application the command names no id, and the aggregate refuses it (`view-store.app-required`).
+ * takes another owner's, application's or space's id. Without the application the creating commands name no id and the
+ * aggregate refuses them (`view-store.app-required`), while [WordingClearTarget] refuses directly since
+ * [ClearDatasetWording] creates no aggregate.
  */
 class PreferencesTarget : CommandTransformer {
     override val input: CommandType = CommandType.of(
@@ -65,7 +67,10 @@ class WordingTarget : CommandTransformer {
     }
 }
 
-/** Finds the wording a [ClearDatasetWording] is for, as [PreferencesTarget] finds preferences. */
+/**
+ * Finds the wording a [ClearDatasetWording] is for, as [PreferencesTarget] finds preferences; refuses without an
+ * application (`view-store.app-required`) since a clear creates no aggregate and admission would answer 404 otherwise.
+ */
 class WordingClearTarget : CommandTransformer {
     override val input: CommandType = CommandType.of(
         ViewStoreContract.DatasetWording.TYPE,
@@ -74,10 +79,11 @@ class WordingClearTarget : CommandTransformer {
 
     override suspend fun transform(input: CommandInput): CommandTarget {
         val body = input.body as ClearDatasetWording
+        val app = appOf(input) ?: ViewApps.appRequired()
         return CommandTarget.of(
             input.type,
             body,
-            appOf(input)?.let { ScopedIds.wording(input.tenantId, it, body.dataset, input.caller.scope.spaceId) },
+            ScopedIds.wording(input.tenantId, app, body.dataset, input.caller.scope.spaceId),
             input.headers
         )
     }
