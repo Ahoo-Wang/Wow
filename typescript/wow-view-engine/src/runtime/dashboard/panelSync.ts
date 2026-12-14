@@ -55,7 +55,7 @@ export interface PanelSyncHost {
   state(): DashboardRuntimeState;
   setState(patch: Partial<DashboardRuntimeState>): void;
   admit(config: DashboardViewConfig, scope: ViewScope): Issue[];
-  viewOf(panel: DataPanelSource): PanelView | null;
+  viewOf(panel: DataPanelSource, scope?: ViewScope): PanelView | null;
   values(): FilterValues;
   children(): PanelChildren;
   references(): PanelReferenceLoads;
@@ -119,9 +119,9 @@ export class PanelSync {
       tab,
       filters,
       held: name => this.host.values().holds(name),
-      viewOf: panel => this.host.viewOf(panel),
+      viewOf: panel => this.host.viewOf(panel, scope),
       run: (panel, index, own) =>
-        this.syncPanel(panel, index, applied, filters, own),
+        this.syncPanel(panel, index, applied, filters, own, scope),
       hold: (panel, index, own) =>
         this.host.children().hold(panel.id, index, own),
     });
@@ -163,6 +163,7 @@ export class PanelSync {
     applied: DashboardViewConfig,
     filters: DashboardFilters,
     own: Issue[],
+    scope: ViewScope,
   ): { runtime: DataViewRuntime | null; issues: Issue[] } {
     const instanceId = referencedInstance(panel) ?? '';
     const failure = this.host.references().failure(instanceId);
@@ -175,7 +176,7 @@ export class PanelSync {
           : [...own, panelFailure(index, instanceId, failure)],
       };
 
-    const view = this.host.viewOf(panel);
+    const view = this.host.viewOf(panel, scope);
     // A panel with a problem of its own does not query; the others still do.
     if (!view || hasError(own)) return { runtime: null, issues: own };
 

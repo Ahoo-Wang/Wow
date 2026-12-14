@@ -328,6 +328,48 @@ describe('DashboardViewRuntime adopting the stored board (#9067)', () => {
     );
   });
 
+  it('brings panels in line when a board’s audience moves elsewhere (#9132)', async () => {
+    const board = harness([{ ...pending, scope: 'personal' }]);
+    const runtime = await board.open(dashboardConfig({ panels: [panel()] }));
+    const child = runtime.panelRuntime('orders');
+    expect(child).not.toBeNull();
+    expect(runtime.getSnapshot().panels[0].issues).toEqual([]);
+
+    // Moving the board to shared from elsewhere (e.g. changeAudience in the
+    // list) re-judges both the board and its panels in the same change.
+    runtime.moveBaseline(
+      revisionOf(runtime, {
+        scope: 'shared',
+        config: dashboardConfig({ panels: [panel()] }),
+      }),
+    );
+
+    const shared = runtime.getSnapshot();
+    expect(shared.scope).toBe('shared');
+    expect(codes(shared.issues)).toContain('dashboard.panel.scope-too-narrow');
+    expect(codes(shared.panels[0].issues)).toContain(
+      'dashboard.panel.scope-too-narrow',
+    );
+    // Warning only (D22 B): the author's panel keeps running while carrying the finding.
+    expect(shared.panels[0].runtime).toBe(child);
+    expect(child?.disposed).toBe(false);
+
+    // Moving back to personal clears the panel finding in the same change.
+    runtime.moveBaseline(
+      revisionOf(runtime, {
+        revision: '3',
+        scope: 'personal',
+        config: dashboardConfig({ panels: [panel()] }),
+      }),
+    );
+
+    const personal = runtime.getSnapshot();
+    expect(personal.scope).toBe('personal');
+    expect(personal.issues).toEqual([]);
+    expect(personal.panels[0].issues).toEqual([]);
+    expect(personal.panels[0].runtime).toBe(child);
+  });
+
   it('adopts nothing once disposed', async () => {
     const board = harness();
     const runtime = await board.open(dashboardConfig({ panels: [panel()] }));

@@ -226,7 +226,7 @@ export class DashboardViewRuntime
       state: () => this.state,
       setState: patch => this.store.setState(patch),
       admit: (config, scope) => this.admit(config, scope),
-      viewOf: panel => this.viewOf(panel),
+      viewOf: (panel, scope) => this.viewOf(panel, scope),
       values: () => this.values,
       children: () => this.children,
       references: () => this.references,
@@ -542,14 +542,17 @@ export class DashboardViewRuntime
     const instance = canonicalSaved(stored, this.canonical) ?? stored;
     // A board moved to the other audience (设为共享／设为个人) is judged at
     // the audience it is in now: whether a panel's view is visible where
-    // the board is depends on it (`coversScope`).
-    const moved = instance.scope !== this.state.scope;
-    this.store.setState({
-      ...this.store.baseline(instance),
-      ...(moved
-        ? { issues: this.admit(this.state.draft, instance.scope) }
-        : {}),
-    });
+    // the board is depends on it (`coversScope`). Bring the panels in line
+    // in the same change so their findings and children agree with the
+    // board's own (#9132).
+    const baseline = this.store.baseline(instance);
+    if (instance.scope !== this.state.scope) {
+      const issues = this.admit(this.state.draft, instance.scope);
+      if (this.panelSync.started) this.sync({ ...baseline, issues });
+      else this.store.setState({ ...baseline, issues });
+      return;
+    }
+    this.store.setState(baseline);
   }
 
   /**
@@ -646,13 +649,14 @@ export class DashboardViewRuntime
   }
 
   /** The view a data panel shows, once there is one; see `panelView`. */
-  private viewOf(panel: DataPanelSource): PanelView | null {
+  private viewOf(panel: DataPanelSource, scope?: ViewScope): PanelView | null {
     return panelView(
       panel,
       id => this.references.get(id),
       this.options.definitions,
-      // The board is read once before its store is made, at its own scope.
-      (this.store as typeof this.store | undefined)?.getSnapshot().scope ??
+      scope ??
+        // The board is read once before its store is made, at its own scope.
+        (this.store as typeof this.store | undefined)?.getSnapshot().scope ??
         this.options.scope,
     );
   }
