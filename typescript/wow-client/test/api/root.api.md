@@ -1229,6 +1229,9 @@ export const Hop: {
 };
 
 // @public
+export function httpStatusOf(error: unknown): number | undefined;
+
+// @public
 export type Including<Q, INCLUDE extends string> = Q & {
     readonly projection: {
         readonly include: readonly INCLUDE[];
@@ -1240,6 +1243,9 @@ export function isCommandFailedError(error: unknown): error is CommandFailedErro
 
 // @public
 export function isCommandRejectedError(error: unknown): error is CommandRejectedError;
+
+// @public
+export function isNotFoundProblem(error: unknown): boolean;
 
 // @public
 export function isProblem(value: unknown): value is Problem;
@@ -1514,6 +1520,9 @@ export interface Problem {
     // (undocumented)
     readonly violations?: readonly Violation[];
 }
+
+// @public
+export function problemOf(error: unknown): Problem | undefined;
 
 // @public
 type Projected<R, INCLUDE extends string> = [INCLUDE] extends [never] ? R : string extends INCLUDE ? R : PickPaths<R, INCLUDE>;
@@ -2294,6 +2303,9 @@ export interface Violation {
     readonly message: string;
     readonly path: string;
 }
+
+// @public
+export function violationsMessage(source: unknown, separator?: string): string | undefined;
 
 // @public
 export class WaitPlan {

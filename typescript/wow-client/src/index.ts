@@ -72,6 +72,12 @@ export {
 export type * from './manifestTypes.js';
 export * from './wire.js';
 export {
+  httpStatusOf,
+  isNotFoundProblem,
+  problemOf,
+  violationsMessage,
+} from './errorHelpers.js';
+export {
   CommandFailedError,
   CommandRejectedError,
   type FrameworkErrorCode,
