@@ -13,10 +13,15 @@
 
 package me.ahoo.wow.kernel
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -44,6 +49,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -232,6 +238,153 @@ class KernelLogReadTimeoutTest {
             }
             currentTime.assert().isEqualTo(2_500L)
         }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `BoundedEventLog read excludes slow downstream consumption from logReadTimeout`() = runTest {
+        val seed = Kernel(backing, codec)
+        seed.execute(cartModel, Command("c-1", "r-1", ref, CreateCart("ahoo")))
+        seed.execute(cartModel, Command("c-2", "r-2", ref, AddItem("apple", 1)))
+        seed.execute(cartModel, Command("c-3", "r-3", ref, AddItem("pear", 2)))
+
+        val bounded = BoundedEventLog(backing, 1.seconds, testScheduler.timeSource)
+        val versions = mutableListOf<Int>()
+        bounded.read(ref).collect { stream ->
+            // Each downstream step takes twice logReadTimeout; upstream already delivered immediately.
+            delay(2.seconds)
+            versions += stream.version
+        }
+        versions.assert().containsExactly(1, 2, 3)
+        currentTime.assert().isEqualTo(6_000L)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `BoundedEventLog read times out and cancels upstream on mid-stream hang and cumulative slow pulls`() = runTest {
+        val seed = Kernel(backing, codec)
+        seed.execute(cartModel, Command("c-1", "r-1", ref, CreateCart("ahoo")))
+        seed.execute(cartModel, Command("c-2", "r-2", ref, AddItem("apple", 1)))
+        val seeded = backing.read(ref).toList()
+
+        // Fast first item + slow downstream exceeding timeout, then upstream hangs on the second item.
+        var midStreamCancelled = 0
+        val midStreamHang = object : EventLog by backing {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
+                emit(seeded[0])
+                try {
+                    awaitCancellation()
+                } finally {
+                    midStreamCancelled++
+                }
+            }
+        }
+        val received = mutableListOf<Int>()
+        val midFailure = assertThrows<StorageUnavailableException> {
+            BoundedEventLog(midStreamHang, 1.seconds, testScheduler.timeSource).read(ref).collect { stream ->
+                received += stream.version
+                delay(2.seconds)
+            }
+        }
+        received.assert().containsExactly(1)
+        midFailure.message.assert().contains("1s", "reading streams")
+        currentTime.assert().isEqualTo(3_000L)
+        midStreamCancelled.assert().isEqualTo(1)
+
+        // Cumulative upstream wait across multiple pulls exceeds the 1s budget (600ms + 400ms remaining).
+        var slowCancelled = 0
+        val slowDrip = object : EventLog by backing {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
+                try {
+                    for (stream in seeded) {
+                        delay(600.milliseconds)
+                        emit(stream)
+                    }
+                } finally {
+                    slowCancelled++
+                }
+            }
+        }
+        val dripped = mutableListOf<Int>()
+        val dripFailure = assertThrows<StorageUnavailableException> {
+            BoundedEventLog(slowDrip, 1.seconds, testScheduler.timeSource).read(ref).collect { stream ->
+                dripped += stream.version
+            }
+        }
+        dripped.assert().containsExactly(1)
+        dripFailure.message.assert().contains("1s", "reading streams")
+        currentTime.assert().isEqualTo(4_000L)
+        slowCancelled.assert().isEqualTo(1)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `BoundedEventLog read preserves upstream failure, cancellations, and early downstream stop`() = runTest {
+        val seed = Kernel(backing, codec)
+        seed.execute(cartModel, Command("c-1", "r-1", ref, CreateCart("ahoo")))
+        val first = backing.read(ref).toList().single()
+
+        // Non-cancellation upstream failure preserves its exact exception identity.
+        val upstreamBoom = IllegalStateException("cursor broken")
+        val failingLog = object : EventLog by backing {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
+                throw upstreamBoom
+            }
+        }
+        val thrown = assertThrows<IllegalStateException> {
+            BoundedEventLog(failingLog, 1.seconds, testScheduler.timeSource).read(ref).toList()
+        }
+        (thrown === upstreamBoom).assert().isTrue()
+
+        // Upstream CancellationException (while the caller is still active) propagates instead of truncating the flow.
+        val upstreamCancel = CancellationException("upstream cancelled")
+        val cancellingLog = object : EventLog by backing {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
+                throw upstreamCancel
+            }
+        }
+        val cancelled = assertThrows<CancellationException> {
+            BoundedEventLog(cancellingLog, 1.seconds, testScheduler.timeSource).read(ref).toList()
+        }
+        (cancelled === upstreamCancel).assert().isTrue()
+
+        // Caller cancellation propagates as TimeoutCancellationException and cancels upstream.
+        val hung = HungLog(backing).apply { hangRead = true }
+        assertThrows<TimeoutCancellationException> {
+            withTimeout(500.milliseconds) {
+                BoundedEventLog(hung, 1.seconds, testScheduler.timeSource).read(ref).toList()
+            }
+        }
+        currentTime.assert().isEqualTo(500L)
+        hung.cancelled.assert().isEqualTo(1)
+
+        // Early downstream stop (firstOrNull) and downstream exception both cancel upstream cleanly without prefetch.
+        var stoppedCancelled = 0
+        var pulled = 0
+        val infiniteAfterFirst = object : EventLog by backing {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
+                try {
+                    pulled++
+                    emit(first)
+                    pulled++
+                    awaitCancellation()
+                } finally {
+                    stoppedCancelled++
+                }
+            }
+        }
+        val boundedInfinite = BoundedEventLog(infiniteAfterFirst, 1.seconds, testScheduler.timeSource)
+        boundedInfinite.read(ref).firstOrNull()?.version.assert().isEqualTo(1)
+        pulled.assert().isEqualTo(1)
+        stoppedCancelled.assert().isEqualTo(1)
+
+        val downstreamBoom = IllegalStateException("bad evolve")
+        val downstreamThrown = assertThrows<IllegalStateException> {
+            boundedInfinite.read(ref).collect { throw downstreamBoom }
+        }
+        (downstreamThrown === downstreamBoom).assert().isTrue()
+        pulled.assert().isEqualTo(2)
+        stoppedCancelled.assert().isEqualTo(2)
+    }
 
     @Test
     fun `KernelOptions logReadTimeout defaults to five seconds and requires a positive duration`() {

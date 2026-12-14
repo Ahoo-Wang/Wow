@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.health
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -211,30 +212,36 @@ class NodeLivenessTest : NodeHealthFixtures() {
     fun `a reconcile that does not end should fail the liveness, naming its group, until it ends`(): Unit =
         runBlocking {
             val time = TestTimeSource()
-            val node = node(timeSource = time)
+            val asked = List(PARTITIONS) { CompletableDeferred<Unit>() }
+            val gate = CompletableDeferred<Unit>()
+            val gating = AtomicBoolean()
+            val node = node(
+                backends = backendsOn(steppedLeases(gating, asked, List(PARTITIONS) { gate })),
+                timeSource = time,
+            )
             val health = health(node, HealthOptions(storeDownAfter = 1.minutes, stallTimeout = 300.milliseconds))
             node.start()
             start(health)
             val ownership = node.context(BANK).ownership
             eventually { ownership.owned.size == PARTITIONS }
-            // The partitions are lost, and acquiring them again never returns: a store call on wedged drivers.
-            val gate = CompletableDeferred<Unit>()
-            val asked = CompletableDeferred<Unit>()
-            leases.acquiring = gate
-            leases.asked = asked
-            leases.losing = true
-            // A reconcile is acquiring a lost partition, not merely running: one that found nothing lost yet ends.
-            asked.await()
-            leases.losing = false
-            health.liveness().status.assert().isEqualTo(HealthStatus.UP)
-            time += 300.milliseconds
-            val liveness = health.liveness()
-            liveness.status.assert().isEqualTo(HealthStatus.DOWN)
-            (liveness.details["stalls"] as List<*>).assert().contains(NodeHealth.STALLED_RECONCILE)
-            liveness.details["group"].assert().isEqualTo(ownership.group.display)
-            ((liveness.details["reconcilingMillis"] as Long) >= 300).assert().isTrue()
-            leases.acquiring = null
-            gate.complete(Unit)
+            try {
+                // The partitions are lost, and acquiring them again never returns: a store call on wedged drivers.
+                gating.set(true)
+                leases.losing = true
+                // Wait for every lost partition to finish drop() (and its progressed() step) before advancing time.
+                asked.awaitAll()
+                leases.losing = false
+                health.liveness().status.assert().isEqualTo(HealthStatus.UP)
+                time += 300.milliseconds
+                val liveness = health.liveness()
+                liveness.status.assert().isEqualTo(HealthStatus.DOWN)
+                (liveness.details["stalls"] as List<*>).assert().contains(NodeHealth.STALLED_RECONCILE)
+                liveness.details["group"].assert().isEqualTo(ownership.group.display)
+                ((liveness.details["reconcilingMillis"] as Long) >= 300).assert().isTrue()
+            } finally {
+                gating.set(false)
+                gate.complete(Unit)
+            }
             eventually { ownership.owned.size == PARTITIONS }
             eventually { health.liveness().status == HealthStatus.UP }
         }
@@ -286,7 +293,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
                     routeRefreshInterval = 100.milliseconds,
                     forwardTimeout = 1.seconds,
                     drainTimeout = 5.seconds,
-                    leaseParallelism = 1,
+                    leaseParallelism = PARTITIONS,
                 ),
             )
             val node = node(
@@ -303,18 +310,20 @@ class NodeLivenessTest : NodeHealthFixtures() {
             try {
                 gating.set(true)
                 leases.losing = true
-                asked[0].await()
+                // Wait for every lost partition to finish drop() (and its progressed() step) before advancing time,
+                // so no concurrent drop() resets stalledFor after the clock moves.
+                asked.awaitAll()
                 leases.losing = false
                 ownership.owned.assert().isEmpty()
                 repeat(PARTITIONS - 1) { index ->
-                    asked[index].await()
                     time += 300.milliseconds
                     (ownership.stalledFor!! >= 300.milliseconds).assert().isTrue()
                     health.liveness().status.assert().isEqualTo(HealthStatus.UP)
                     release[index].complete(Unit)
+                    // Wait until this acquisition opens its gate and finishes progressed(), resetting stalledFor.
+                    eventually { ownership.owned.size == index + 1 && ownership.stalledFor == Duration.ZERO }
                 }
-                asked[PARTITIONS - 1].await()
-                // Three steps of 300 ms ran in one reconcile (> 800 ms total), while this step just started.
+                // Three steps of 300 ms ran in one reconcile (> 800 ms total), while the last acquisition is still held.
                 (ownership.reconcilingFor!! >= stallTimeout).assert().isTrue()
                 health.liveness().status.assert().isEqualTo(HealthStatus.UP)
                 // Holding this last step without finishing it for the stall timeout fails liveness.

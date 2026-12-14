@@ -14,8 +14,15 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -26,21 +33,98 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
 import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 /**
  * [log] with a per-operation [timeout] bound on the point and stream reads used in the command and `/state` paths
  * ([read], [readTail], [findByRequestId], [positionOf]) (#8923). A read that gives no answer within [timeout] is
  * cancelled and throws [StorageUnavailableException], so a slow or hung store answers as unavailable within the
- * caller's wait instead of hanging the lane. Caller cancellation still propagates unchanged. Writes (`append`,
- * `appendAll`, `voidRequest`, `claimCreation`) and infinite subscription [tail]s are delegated untouched.
+ * caller's wait instead of hanging the lane. For [read], only time spent waiting on the upstream log counts toward
+ * [timeout]; downstream evolution and reflection work in the collector is excluded. Caller cancellation still
+ * propagates unchanged. Writes (`append`, `appendAll`, `voidRequest`, `claimCreation`) and infinite subscription
+ * [tail]s are delegated untouched.
  */
 internal class BoundedEventLog(
     private val log: EventLog,
     private val timeout: Duration,
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : EventLog by log {
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
-        bounded("reading streams of $ref") {
-            log.read(ref, fromVersion, toVersion).collect { emit(it) }
+        val action = "reading streams of $ref"
+        val outcome: Outcome<Unit> = coroutineScope {
+            val pull = Channel<Unit>(Channel.RENDEZVOUS)
+            val items = Channel<Outcome<EventStreamRecord>>(Channel.RENDEZVOUS)
+            val producer = launchReader(ref, fromVersion, toVersion, pull, items)
+            try {
+                drain(action, pull, items)
+            } finally {
+                producer.cancel()
+                pull.close()
+                items.close()
+            }
+        }
+        outcome.unwrap()
+    }
+
+    private suspend fun FlowCollector<EventStreamRecord>.drain(
+        action: String,
+        pull: Channel<Unit>,
+        items: Channel<Outcome<EventStreamRecord>>,
+    ): Outcome<Unit> {
+        var remaining = timeout
+        while (true) {
+            val waited = timeSource.markNow()
+            val result = withTimeoutOrNull(remaining) {
+                pull.send(Unit)
+                items.receiveCatching()
+            } ?: return Outcome.Thrown(timedOut(action))
+            remaining -= waited.elapsedNow()
+            if (result.isClosed) {
+                currentCoroutineContext().ensureActive()
+                return result.exceptionOrNull()?.let { Outcome.Thrown(it) } ?: Outcome.Value(Unit)
+            }
+            when (val item = result.getOrThrow()) {
+                is Outcome.Thrown -> return item
+                is Outcome.Value -> try {
+                    emit(item.unwrap())
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (
+                    // Preserves the downstream exception instance across coroutineScope without copying.
+                    @Suppress("TooGenericExceptionCaught")
+                    failure: Throwable,
+                ) {
+                    return Outcome.Thrown(failure)
+                }
+            }
+        }
+    }
+
+    private fun CoroutineScope.launchReader(
+        ref: AggregateRef,
+        fromVersion: Int,
+        toVersion: Int,
+        pull: Channel<Unit>,
+        items: Channel<Outcome<EventStreamRecord>>,
+    ) = launch {
+        try {
+            pull.receive()
+            log.read(ref, fromVersion, toVersion).collect { record ->
+                items.send(Outcome.Value(record))
+                pull.receive()
+            }
+        } catch (cancelled: CancellationException) {
+            items.close(cancelled)
+            throw cancelled
+        } catch (
+            // Preserves the thrown instance across the channel without coroutine stack-trace copying.
+            @Suppress("TooGenericExceptionCaught")
+            failure: Throwable,
+        ) {
+            items.send(Outcome.Thrown(failure))
+        } finally {
+            items.close()
+            pull.close()
         }
     }
 
@@ -69,9 +153,11 @@ internal class BoundedEventLog(
             ) {
                 Outcome.Thrown(failure)
             }
-        } ?: throw StorageUnavailableException("Timed out after $timeout while $action.")
+        } ?: throw timedOut(action)
         return outcome.unwrap()
     }
+
+    private fun timedOut(action: String) = StorageUnavailableException("Timed out after $timeout while $action.")
 
     /** Distinguishes a returned nullable value, a thrown failure, and a timeout (`null` from [withTimeoutOrNull]). */
     private sealed interface Outcome<out T> {
