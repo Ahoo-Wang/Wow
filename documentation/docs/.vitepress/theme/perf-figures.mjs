@@ -106,7 +106,11 @@ const grouped = (value, digits = 1) =>
   Number(value).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const compact = value => (value >= 1000 ? `${Number((value / 1000).toFixed(1))}K` : String(value));
 const round = value => Math.round(value * 10) / 10;
-const median = values => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+const median = values => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+};
 
 /** The figures [ids] of [report]'s headline, refusing a missing one, or a set that differs in build, CPU or JDK. */
 export function figuresOf(headlines, report, ids, name) {
