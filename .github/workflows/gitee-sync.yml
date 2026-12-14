@@ -5,9 +5,13 @@ on:
   push:
     branches:
       - main
-      - gh-pages
-#      - gh-pages-with-site-base
+    # gh-pages carries no .github/ directory, so a push trigger for it never fires;
+    # git-mirror.sh mirrors every branch and tag, so gh-pages reaches Gitee via pushes to main and the nightly run.
   workflow_dispatch:
+# Serialize mirror runs so overlapping triggers cannot race and roll Gitee back with a forced `git push --mirror`.
+concurrency:
+  group: gitee-sync
+  cancel-in-progress: false
 # The mirror authenticates with its own SSH key; the token only reads the repository for the script.
 permissions:
   contents: read

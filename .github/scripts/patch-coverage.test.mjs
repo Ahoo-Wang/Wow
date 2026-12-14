@@ -4,7 +4,16 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
   addIstanbul,
@@ -410,7 +419,10 @@ test('ci.yml judges the patch in the coverage job and ci-gate reads its verdict'
   ];
   assert.equal(kept.length, 4);
   for (const [, staged, uploaded] of kept) assert.equal(staged, uploaded);
-  assert.match(coverage, /BASE=\$\(git merge-base origin\/main "\$HEAD_SHA"\)/);
+  assert.match(coverage, /BASE=\$\(git rev-parse HEAD\^1\)/);
+  assert.match(coverage, /HEAD_SHA=\$\(git rev-parse HEAD\)/);
+  assert.doesNotMatch(coverage, /git merge-base/);
+  assert.doesNotMatch(coverage, /pull_request\.head\.sha/);
   assert.match(
     coverage,
     /node \.github\/scripts\/patch-coverage\.mjs coverage/,
@@ -425,4 +437,81 @@ test('ci.yml judges the patch in the coverage job and ci-gate reads its verdict'
   assert.match(gate, /PATCH: \$\{\{ needs\.coverage\.outputs\.patch \}\}/);
   assert.match(gate, /if \[ "\$PATCH" = fail \]; then/);
   assert.doesNotMatch(gate, /codecov-action|codecov\/patch|codecov-patch/);
+});
+
+test('diffing a merge commit against its first parent aligns line numbers with the merged tree (#8444)', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'patch-coverage-merge-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync('git', args, {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'test',
+        GIT_AUTHOR_EMAIL: 'test@example.com',
+        GIT_COMMITTER_NAME: 'test',
+        GIT_COMMITTER_EMAIL: 'test@example.com',
+      },
+    }).trim();
+  const write = (rel, text) => {
+    const full = join(dir, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, text);
+  };
+
+  git('init', '-q', '-b', 'main');
+  write('codecov.yml', 'coverage: {}\n');
+  write(KT, 'package me.ahoo.wow.kernel\n\nfun base() {\n    val x = 1\n}\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'base');
+
+  // PR branch adds a new function at lines 7-9 (in PR head coordinates).
+  git('checkout', '-q', '-b', 'pr');
+  write(
+    KT,
+    'package me.ahoo.wow.kernel\n\nfun base() {\n    val x = 1\n}\n\nfun added() {\n    val y = 2\n}\n',
+  );
+  git('commit', '-q', '-am', 'pr change');
+  const prHead = git('rev-parse', 'HEAD');
+
+  // main advances above the PR's hunk by 3 lines, shifting added() to lines 10-12 in the merge commit.
+  git('checkout', '-q', 'main');
+  write(
+    KT,
+    'package me.ahoo.wow.kernel\n\n// line 3\n// line 4\n// line 5\nfun base() {\n    val x = 1\n}\n',
+  );
+  git('commit', '-q', '-am', 'main change above hunk');
+  git('merge', '-q', '--no-ff', prHead, '-m', 'merge pr');
+
+  // Coverage report generated from the checked-out merge commit: line 11 (`val y = 2`) is missed;
+  // line 8 (`val x = 1`, where PR head had `val y = 2`) is covered.
+  const reports = join(dir, 'coverage');
+  const jacoco =
+    '<report name="r"><package name="core/kernel/src/main/kotlin/me/ahoo/wow/kernel">' +
+    '<sourcefile name="A.kt">' +
+    line(7, 0, 1) +
+    line(8, 0, 1) +
+    line(11, 2, 0) +
+    '</sourcefile></package></report>';
+  write('coverage/coverage-jvm-unit-rest/coverageReport.xml', jacoco);
+  const out = join(dir, 'github_output');
+  writeFileSync(out, '');
+
+  const script = new URL('./patch-coverage.mjs', import.meta.url).pathname;
+  const firstParent = git('rev-parse', 'HEAD^1');
+  const mergeHead = git('rev-parse', 'HEAD');
+  execFileSync(process.execPath, [script, reports], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      BASE: firstParent,
+      HEAD_SHA: mergeHead,
+      GITHUB_OUTPUT: out,
+    },
+  });
+  const output = readFileSync(out, 'utf8');
+  assert.match(output, /^patch=fail$/m);
+  assert.match(output, new RegExp(`${KT.replace(/[.]/g, '\\.')}:11`));
 });

@@ -1789,7 +1789,8 @@ jobs:
   # when none ran or the run was cancelled.
   #
   # The patch verdict (.github/scripts/patch-coverage.mjs): the main-source
-  # lines the pull request adds or changes against its merge base with main,
+  # lines the pull request adds or changes in its merge commit (diffed against
+  # its first parent, so the diff and the test reports share the same tree),
   # covered ÷ the ones some report instruments, at least 89% (codecov.yml's
   # target, 90%, less its threshold, 1%). Its outputs `patch` (pass, fail,
   # none) and `patch-message` are what ci-gate reads; the job summary lists
@@ -1817,8 +1818,8 @@ jobs:
       patch: ${{ steps.patch.outputs.patch }}
       patch-message: ${{ steps.patch.outputs.patch-message }}
     steps:
-      # The whole history: the patch is the diff from the merge base with main,
-      # and Codecov matches the reports' paths to the repository's files.
+      # The whole history: Codecov matches the reports' paths to the repository's
+      # files, and the patch diffs the checked-out merge commit against its first parent.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -1835,11 +1836,10 @@ jobs:
       - name: Judge the patch coverage
         id: patch
         if: github.event_name == 'pull_request'
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          BASE=$(git merge-base origin/main "$HEAD_SHA")
-          export BASE
+          BASE=$(git rev-parse HEAD^1)
+          HEAD_SHA=$(git rev-parse HEAD)
+          export BASE HEAD_SHA
           node .github/scripts/patch-coverage.mjs coverage
       - name: Upload jvm-unit-host
         if: hashFiles('coverage/coverage-jvm-unit-host/coverageReport.xml') != ''

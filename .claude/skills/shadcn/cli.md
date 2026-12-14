@@ -2,7 +2,7 @@
 
 Configuration is read from `components.json`.
 
-> **IMPORTANT:** Always run commands using the project's package runner: `npx shadcn@latest`, `pnpm dlx shadcn@latest`, or `bunx --bun shadcn@latest`. Check `packageManager` from project context to choose the right one. Examples below use `npx shadcn@latest` but substitute the correct runner for the project.
+> **IMPORTANT:** In this workspace, always run commands through `pnpm exec shadcn` (from the app directory, after `pnpm install` at the repository root) so the CLI uses the `shadcn` version pinned in `pnpm-workspace.yaml`'s `catalog`. Never run `shadcn@latest` via `npx` or `pnpm dlx` — that bypasses the pinned catalog range and downloads an unpinned version from the registry.
 
 > **IMPORTANT:** Only use the flags documented below. Do not invent or guess flags — if a flag isn't listed here, it doesn't exist. The CLI auto-detects the package manager from the project's lockfile; there is no `--package-manager` flag.
 
@@ -20,7 +20,7 @@ Configuration is read from `components.json`.
 ### `init` — Initialize or create a project
 
 ```bash
-npx shadcn@latest init [components...] [options]
+pnpm exec shadcn init [components...] [options]
 ```
 
 Initializes shadcn/ui in an existing project or creates a new project (when `--name` is provided). Optionally installs components in the same step.
@@ -40,12 +40,12 @@ Initializes shadcn/ui in an existing project or creates a new project (when `--n
 | `--monorepo`            |       | Scaffold a monorepo project                               | —       |
 | `--no-monorepo`         |       | Skip the monorepo prompt                                  | —       |
 
-`npx shadcn@latest create` is an alias for `npx shadcn@latest init`.
+`pnpm exec shadcn create` is an alias for `pnpm exec shadcn init`.
 
 ### `apply` — Apply a preset to an existing project
 
 ```bash
-npx shadcn@latest apply [preset] [options]
+pnpm exec shadcn apply [preset] [options]
 ```
 
 Applies a preset to an existing project, overwriting preset-driven config, fonts, CSS variables, and detected UI components.
@@ -62,10 +62,10 @@ If no preset is provided, the CLI offers to open the custom preset builder on `u
 
 ### `add` — Add components
 
-> **IMPORTANT:** To compare local components against upstream or to preview changes, ALWAYS use `npx shadcn@latest add <component> --dry-run`, `--diff`, or `--view`. NEVER fetch raw files from GitHub or other sources manually. The CLI handles registry resolution, file paths, and CSS diffing automatically.
+> **IMPORTANT:** To compare local components against upstream or to preview changes, ALWAYS use `pnpm exec shadcn add <component> --dry-run`, `--diff`, or `--view`. NEVER fetch raw files from GitHub or other sources manually. The CLI handles registry resolution, file paths, and CSS diffing automatically.
 
 ```bash
-npx shadcn@latest add [components...] [options]
+pnpm exec shadcn add [components...] [options]
 ```
 
 Accepts component names, registry-prefixed names (`@magicui/shimmer-button`),
@@ -89,28 +89,28 @@ Use `--dry-run` to preview what `add` would do without writing any files. `--dif
 
 ```bash
 # Preview all changes.
-npx shadcn@latest add button --dry-run
+pnpm exec shadcn add button --dry-run
 
 # Show diffs for all files (top 5).
-npx shadcn@latest add button --diff
+pnpm exec shadcn add button --diff
 
 # Show the diff for a specific file.
-npx shadcn@latest add button --diff button.tsx
+pnpm exec shadcn add button --diff button.tsx
 
 # Show contents for all files (top 5).
-npx shadcn@latest add button --view
+pnpm exec shadcn add button --view
 
 # Show the full content of a specific file.
-npx shadcn@latest add button --view button.tsx
+pnpm exec shadcn add button --view button.tsx
 
 # Works with URLs too.
-npx shadcn@latest add https://api.npoint.io/abc123 --dry-run
+pnpm exec shadcn add https://api.npoint.io/abc123 --dry-run
 
 # Works with public GitHub registries too.
-npx shadcn@latest add owner/repo/item --dry-run
+pnpm exec shadcn add owner/repo/item --dry-run
 
 # CSS diffs.
-npx shadcn@latest add button --diff globals.css
+pnpm exec shadcn add button --diff globals.css
 ```
 
 **When to use dry-run:**
@@ -121,7 +121,7 @@ npx shadcn@latest add button --diff globals.css
 - When checking what CSS changes would be made to `globals.css` — use `--diff globals.css`.
 - When the user asks to review or audit third-party registry code before installing — use `--view` to inspect the source.
 
-> **`npx shadcn@latest add --dry-run` vs `npx shadcn@latest view`:** Prefer `npx shadcn@latest add --dry-run/--diff/--view` over `npx shadcn@latest view` when the user wants to preview changes to their project. `npx shadcn@latest view` only shows raw registry metadata. `npx shadcn@latest add --dry-run` shows exactly what would happen in the user's project: resolved file paths, diffs against existing files, and CSS updates. Use `npx shadcn@latest view` only when the user wants to browse registry info without a project context.
+> **`pnpm exec shadcn add --dry-run` vs `pnpm exec shadcn view`:** Prefer `pnpm exec shadcn add --dry-run/--diff/--view` over `pnpm exec shadcn view` when the user wants to preview changes to their project. `pnpm exec shadcn view` only shows raw registry metadata. `pnpm exec shadcn add --dry-run` shows exactly what would happen in the user's project: resolved file paths, diffs against existing files, and CSS updates. Use `pnpm exec shadcn view` only when the user wants to browse registry info without a project context.
 
 #### Smart Merge from Upstream
 
@@ -130,10 +130,10 @@ See [Updating Components in SKILL.md](./SKILL.md#updating-components) for the fu
 ### `search` — Search registries
 
 ```bash
-npx shadcn@latest search [registries...] [options]
+pnpm exec shadcn search [registries...] [options]
 ```
 
-Fuzzy search across registries. Also aliased as `npx shadcn@latest list`.
+Fuzzy search across registries. Also aliased as `pnpm exec shadcn list`.
 Supports namespaces (`@acme`), public GitHub registry sources (`owner/repo`),
 and registry catalog URLs. Without `-q`, lists all items. When no registries are
 passed, searches every registry configured in `components.json`.
@@ -150,22 +150,22 @@ passed, searches every registry configured in `components.json`.
 ### `view` — View item details
 
 ```bash
-npx shadcn@latest view <items...> [options]
+pnpm exec shadcn view <items...> [options]
 ```
 
 Displays item info including file contents. Examples:
-`npx shadcn@latest view @shadcn/button`,
-`npx shadcn@latest view owner/repo/item`.
+`pnpm exec shadcn view @shadcn/button`,
+`pnpm exec shadcn view owner/repo/item`.
 
 ### `docs` — Get component documentation URLs
 
 ```bash
-npx shadcn@latest docs <components...> [options]
+pnpm exec shadcn docs <components...> [options]
 ```
 
 Outputs resolved URLs for component documentation, examples, and API references. Accepts one or more component names. Fetch the URLs to get the actual content.
 
-Example output for `npx shadcn@latest docs input button`:
+Example output for `pnpm exec shadcn docs input button`:
 
 ```
 base  radix
@@ -183,12 +183,12 @@ Some components include an `api` link to the underlying library (e.g. `cmdk` for
 
 ### `diff` — Check for updates
 
-Do not use this command. Use `npx shadcn@latest add --diff` instead.
+Do not use this command. Use `pnpm exec shadcn add --diff` instead.
 
 ### `info` — Project information
 
 ```bash
-npx shadcn@latest info [options]
+pnpm exec shadcn info [options]
 ```
 
 Displays project info and `components.json` configuration. Run this first to discover the project's framework, aliases, Tailwind version, and resolved paths.
@@ -233,12 +233,12 @@ Displays project info and `components.json` configuration. Run this first to dis
 
 **Links fields:**
 
-The `info` output includes a **Links** section with templated URLs for component docs, source, and examples. For resolved URLs, use `npx shadcn@latest docs <component>` instead.
+The `info` output includes a **Links** section with templated URLs for component docs, source, and examples. For resolved URLs, use `pnpm exec shadcn docs <component>` instead.
 
 ### `build` — Build a custom registry
 
 ```bash
-npx shadcn@latest build [registry] [options]
+pnpm exec shadcn build [registry] [options]
 ```
 
 Builds `registry.json` into individual JSON files for distribution. Default input: `./registry.json`, default output: `./public/r`.
@@ -276,15 +276,15 @@ Three ways to specify a preset via `--preset`:
 2. **Code:** `--preset a2r6bw` (version-prefixed base62 string, e.g. `a2r6bw` or `b0`)
 3. **URL:** `--preset "https://ui.shadcn.com/init?base=radix&style=nova&..."`
 
-> **IMPORTANT:** Never try to decode, fetch, or resolve preset codes manually. Preset codes are opaque — pass them directly to `npx shadcn@latest init --preset <code>` and let the CLI handle resolution.
-> Use `npx shadcn@latest apply --preset <code>` when overwriting an existing project's preset.
+> **IMPORTANT:** Never try to decode, fetch, or resolve preset codes manually. Preset codes are opaque — pass them directly to `pnpm exec shadcn init --preset <code>` and let the CLI handle resolution.
+> Use `pnpm exec shadcn apply --preset <code>` when overwriting an existing project's preset.
 
 ## Switching Presets
 
 Ask the user first: **overwrite**, **merge**, or **skip** existing components?
 
-- **Overwrite / Re-install** → `npx shadcn@latest apply --preset <code>`. Overwrites all detected component files with the new preset styles. Use when the user hasn't customized components.
-- **Merge** → `npx shadcn@latest init --preset <code> --force --no-reinstall`, then run `npx shadcn@latest info` to get the list of installed components and use the [smart merge workflow](./SKILL.md#updating-components) to update them one by one, preserving local changes. Use when the user has customized components.
-- **Skip** → `npx shadcn@latest init --preset <code> --force --no-reinstall`. Only updates config and CSS variables, leaves existing components as-is.
+- **Overwrite / Re-install** → `pnpm exec shadcn apply --preset <code>`. Overwrites all detected component files with the new preset styles. Use when the user hasn't customized components.
+- **Merge** → `pnpm exec shadcn init --preset <code> --force --no-reinstall`, then run `pnpm exec shadcn info` to get the list of installed components and use the [smart merge workflow](./SKILL.md#updating-components) to update them one by one, preserving local changes. Use when the user has customized components.
+- **Skip** → `pnpm exec shadcn init --preset <code> --force --no-reinstall`. Only updates config and CSS variables, leaves existing components as-is.
 
 Always run preset commands inside the user's project directory. `apply` only works in an existing project with a `components.json` file. The CLI automatically preserves the current base (`base` vs `radix`) from `components.json`. If you must use a scratch/temp directory (e.g. for `--dry-run` comparisons), pass `--base <current-base>` explicitly — preset codes do not encode the base.

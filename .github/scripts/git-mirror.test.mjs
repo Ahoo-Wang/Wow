@@ -285,3 +285,16 @@ test('its known hosts are the keys whose fingerprints GitHub and Gitee publish, 
   assert.equal(published.length, 6);
   assert.deepEqual(keys.sort(), published.sort());
 });
+
+test('gitee-sync.yml serializes mirror runs with concurrency and drops the dead gh-pages push trigger (#8529)', () => {
+  const workflow = readFileSync(
+    join(ROOT, '.github/workflows/gitee-sync.yml'),
+    'utf8',
+  );
+  assert.match(
+    workflow,
+    /^concurrency:\n {2}group: gitee-sync\n {2}cancel-in-progress: false$/m,
+  );
+  assert.match(workflow, /^ {4}branches:\n {6}- main$/m);
+  assert.doesNotMatch(workflow, /^ {6}- gh-pages$/m);
+});
