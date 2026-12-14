@@ -381,6 +381,97 @@ class SubscriptionBindingTest {
     }
 
     @Test
+    fun `a processor nested in an internal class should get an internal factory`() {
+        val kotlinSources = SourceFile.kotlin(
+            "InternalNestedProcessor.kt",
+            """
+            package sample.nested
+
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.annotation.Projection
+            import me.ahoo.wow.api.subscribe.StateEvent
+
+            internal interface InternalStore
+
+            internal class Feature {
+                @Projection
+                class PingerProjection(private val store: InternalStore) {
+                    @OnEvent
+                    fun onEvent(event: StateEvent<*>) = Unit
+                }
+
+                @Projection
+                class GenericPingerProjection(private val stores: List<InternalStore>) {
+                    @OnEvent
+                    fun onEvent(event: StateEvent<*>) = Unit
+                }
+
+                @Projection
+                object ObjectProjection {
+                    @OnEvent
+                    fun onEvent(event: StateEvent<*>) = Unit
+                }
+            }
+            """.trimIndent(),
+        )
+        val (compilation, result) = compile(kotlinSources)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        generated(compilation, "FeaturePingerProjectionSubscriptions.kt")!!.readText().assert().contains(
+            "public fun featurePingerProjectionHandlers(\n    dependencies: me.ahoo.wow.kernel.Dependencies,",
+            "internal fun featurePingerProjectionHandlers(\n    store: sample.nested.InternalStore,\n)",
+        )
+        generated(compilation, "FeatureGenericPingerProjectionSubscriptions.kt")!!.readText().assert().contains(
+            "internal fun featureGenericPingerProjectionHandlers(\n    stores: kotlin.collections.List<sample.nested.InternalStore>,\n)",
+        )
+        generated(compilation, "FeatureObjectProjectionSubscriptions.kt")!!.readText().assert().contains(
+            "internal fun featureObjectProjectionHandlers(\n)",
+        )
+    }
+
+    @Test
+    fun `a public processor taking an internal dependency should get an internal factory`() {
+        val base = SourceFile.kotlin(
+            "InternalStore.kt",
+            """
+            package sample.nested
+
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.subscribe.StateEvent
+
+            internal interface InternalStore
+
+            abstract class BaseProjection {
+                @OnEvent
+                open fun onEvent(event: StateEvent<*>) = Unit
+            }
+            """.trimIndent(),
+        )
+        // A Java processor has a public class and public constructor yet can take a Kotlin internal type: its
+        // generated Kotlin factory must still be internal because of its dependency.
+        val javaSource = SourceFile.java(
+            "JavaInternalDependencyProjection.java",
+            """
+            package sample.nested;
+
+            import java.util.List;
+            import me.ahoo.wow.api.annotation.Projection;
+
+            @Projection
+            public class JavaInternalDependencyProjection extends BaseProjection {
+                public JavaInternalDependencyProjection(List<InternalStore> stores) {
+                }
+            }
+            """.trimIndent(),
+        )
+        val (compilation, result) = compile(base, javaSource)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        generated(compilation, "JavaInternalDependencyProjectionSubscriptions.kt")!!.readText().assert().contains(
+            "internal fun javaInternalDependencyProjectionHandlers(",
+            "sample.nested.InternalStore",
+        )
+    }
+
+    @Test
     fun `a handler's @Name should name its subscription, the generated binding calling its function`() {
         val renamed = SourceFile.kotlin(
             "Renamed.kt",

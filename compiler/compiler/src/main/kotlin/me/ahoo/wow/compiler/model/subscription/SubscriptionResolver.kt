@@ -46,8 +46,10 @@ import me.ahoo.wow.compiler.model.symbol.dependencyName
 import me.ahoo.wow.compiler.model.symbol.handlerName
 import me.ahoo.wow.compiler.model.symbol.isHandler
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
+import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.javaTypeOf
+import me.ahoo.wow.compiler.model.symbol.namesModuleInternal
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.sourceName
 
@@ -205,7 +207,9 @@ internal object SubscriptionResolver {
             dependencies = dependencies,
             rejections = rejections,
             commits = commits,
-            internal = processor.isInternal() || !isObject && constructorOf(processor)?.isInternal() == true,
+            internal = processor.isModuleInternal() ||
+                (!isObject && constructorOf(processor)?.isInternal() == true) ||
+                dependencies.any { it.internal },
         )
     }
 
@@ -504,7 +508,14 @@ internal object SubscriptionResolver {
                 "@DependencyName: it names the dependency"
         }
         val name = parameter.name?.asString() ?: "dependency$index"
-        Dependency(name, type.renderInFull(), type.declaration.sourceName()!!, dependencyName, type.javaTypeOf())
+        Dependency(
+            name,
+            type.renderInFull(),
+            type.declaration.sourceName()!!,
+            dependencyName,
+            type.javaTypeOf(),
+            type.namesModuleInternal(),
+        )
     }
 
     private fun handler(
