@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.transport.PartitionOffsets
@@ -263,7 +264,9 @@ class KafkaPartitionedSource(
         check(!closed) { CLOSED }
         try {
             withContext(dispatcher) {
-                call(metadata ?: consumers(named("metadata")).also { metadata = it })
+                val consumer = metadata ?: consumers(named("metadata")).also { metadata = it }
+                check(!closed) { CLOSED }
+                call(consumer)
             }
         } catch (woken: WakeupException) {
             // Only the close wakes this consumer, once the source is closed: the call fails as one after the close.
@@ -278,13 +281,39 @@ class KafkaPartitionedSource(
             closed = true
             shared.values.toList().also { shared.clear() }
         }
-        tails.forEach { it.close() }
         // Woken, a metadata call in flight ends at once; the consumer then closes under the lock its calls hold.
-        metadata?.wakeup()
-        runBlocking {
-            lock.withLock {
-                metadata?.close()
-                metadata = null
+        val closeables = buildList<AutoCloseable>(tails.size + 2) {
+            add(AutoCloseable(::closeMetadata))
+            add(AutoCloseable { metadata?.wakeup() })
+            addAll(tails)
+        }
+        Closing.inReverse(closeables)
+    }
+
+    /**
+     * Closes [metadata] under [lock] even when the closing thread is interrupted while waiting for an in-flight call
+     * to finish, restoring the interrupt flag before returning.
+     */
+    private fun closeMetadata() {
+        var interrupted = Thread.interrupted()
+        try {
+            while (true) {
+                try {
+                    runBlocking {
+                        lock.withLock {
+                            val consumer = metadata ?: return@withLock
+                            metadata = null
+                            consumer.close()
+                        }
+                    }
+                    return
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt()
             }
         }
     }
