@@ -8,3 +8,6 @@ resources:
     memory: 384Mi
   limits:
     memory: 640Mi
+config:
+  # wow.kafka.topics.allow-single-replica: GA E2E runs a single-broker KRaft Kafka (backends/kafka.yaml).
+  WOW_KAFKA_TOPICS_ALLOWSINGLEREPLICA: "true"

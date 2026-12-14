@@ -57,7 +57,11 @@ class OrderingCoSecTest {
         "cosec",
         "kafka",
         properties = ONLY_GATEWAY_CAN_REACH + DEPLOYED_IN_MEMORY +
-            mapOf("wow.kafka.bootstrap-servers" to kafka.bootstrapServers, "wow.log.partitions" to 4),
+            mapOf(
+                "wow.kafka.bootstrap-servers" to kafka.bootstrapServers,
+                "wow.kafka.topics.allow-single-replica" to "true",
+                "wow.log.partitions" to 4,
+            ),
     )
     // endregion
 

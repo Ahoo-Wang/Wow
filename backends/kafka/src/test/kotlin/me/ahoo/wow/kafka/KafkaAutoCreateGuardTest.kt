@@ -215,7 +215,7 @@ class KafkaAutoCreateGuardTest {
         }
         var existsCheck: (suspend (String) -> Boolean)? = null
         val transport = provider.open(
-            config = config("bootstrap-servers" to "localhost:9092"),
+            config = config("bootstrap-servers" to "localhost:9092", "topics.allow-single-replica" to "true"),
             producerOf = { _, check ->
                 existsCheck = check
                 mockk(relaxed = true)
@@ -232,6 +232,18 @@ class KafkaAutoCreateGuardTest {
         warnings[0].assert().contains("wow.shop.commands")
         warnings[1].assert().contains("auto.create.topics.enable=true")
         transport.close()
+
+        // Without topics.allow-single-replica, a non-durable command topic refuses startup outside development.
+        val strict = provider.open(
+            config = config("bootstrap-servers" to "localhost:9092"),
+            producerOf = { _, _ -> mockk(relaxed = true) },
+            adminOf = { _, _, _ -> admin },
+            sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
+        )
+        assertThrows<me.ahoo.wow.spi.config.WowConfigurationException> {
+            strict.warnings(setOf("wow.shop.commands"))
+        }.key.assert().isEqualTo("wow.kafka.topics.allow-single-replica")
+        strict.close()
     }
 
     @Test
@@ -251,7 +263,7 @@ class KafkaAutoCreateGuardTest {
             }
         }
         val transport = provider.open(
-            config = config("bootstrap-servers" to "localhost:9092"),
+            config = config("bootstrap-servers" to "localhost:9092", "topics.allow-single-replica" to "true"),
             producerOf = { _, _ -> mockk(relaxed = true) },
             adminOf = { _, _, _ -> admin },
             sourceOf = { _, _, _, _ -> mockk(relaxed = true) },

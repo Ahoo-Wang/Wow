@@ -6,6 +6,8 @@ config:
   WOW_SUBSCRIPTION_PARKED_INITIALBACKOFF: 20s
   # eshop.payment.gateway.outage-file: the ops loop creates it in every payment pod to fail the charges.
   ESHOP_PAYMENT_GATEWAY_OUTAGEFILE: /tmp/gateway.down
+  # wow.kafka.topics.allow-single-replica: GA E2E runs a single-broker KRaft Kafka (backends/kafka.yaml).
+  WOW_KAFKA_TOPICS_ALLOWSINGLEREPLICA: "true"
 # wow.subscriptions.[eshop-payment.PaymentGatewaySaga.onPaymentRequested].parked.max-retries=0: a failed charge waits
 # for an operator. A map key with a dash has no environment variable form, so the chart gives it as SPRING_APPLICATION_JSON.
 settings:

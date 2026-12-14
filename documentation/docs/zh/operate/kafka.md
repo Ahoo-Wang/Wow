@@ -87,7 +87,7 @@ wow:
 
 | `ddl` | 启动时 |
 | --- | --- |
-| `auto`（默认） | 节点先用日志的分区数、`wow.kafka.topics.replication-factor`、`wow.kafka.topics.min-insync-replicas` 和 `wow.kafka.topics.configs.*` 创建缺失的主题，然后校验。它从不修改已存在的主题。`wow.kafka.topics.configs.*` 会应用到 `auto` 创建的每一个主题（命令主题、回执主题与状态主题一并适用），因此包含 `compact` 的 `cleanup.policy` 会被拒绝（压缩命令主题或回执主题会在不产生缺口的情况下丢弃未读消息）。`min-insync-replicas` 小于 1 或高于 `replication-factor` 会拒绝启动：每一次等待全部副本的写入都会失败。 |
+| `auto`（默认） | 节点先用日志的分区数、`wow.kafka.topics.replication-factor`、`wow.kafka.topics.min-insync-replicas` 和 `wow.kafka.topics.configs.*` 创建缺失的主题，然后校验。它从不修改已存在的主题。`wow.kafka.topics.configs.*` 会应用到 `auto` 创建的每一个主题（命令主题、回执主题与状态主题一并适用），因此包含 `compact` 的 `cleanup.policy` 会被拒绝（压缩命令主题或回执主题会在不产生缺口的情况下丢弃未读消息）。`min-insync-replicas` 小于 1 或高于 `replication-factor` 会拒绝启动：每一次等待全部副本的写入都会失败。在开发模式之外，把 `replication-factor` 或 `min-insync-replicas` 设得低于 2 同样会拒绝启动，除非显式开启 `wow.kafka.topics.allow-single-replica: true`。 |
 | `validate` | 只要它的某个主题缺失，或者命令主题的分区数与日志不完全相同，节点就不启动。消息会列出每个这样的主题。发布失败台账的服务即使没有其他上下文调用它，也需要自己的命令主题，用于 ops 的 `wow.ledger.*` 操作。它还需要它发送命令的每个对端上下文的命令主题，它从不创建这些主题；当它的某个 Saga 可能向另一个上下文发送命令时（见上面的主题表），无论 Saga 是否处理这些命令的拒绝，它还需要自己的回执主题：没有处理函数接收的拒绝会停放 Saga 的聚合（[编写 Saga](../guide/sagas#handle-a-rejection)）。它不检查本上下文要写的回执主题：那些是给它发命令的上下文的主题，它的契约并不列出它们。 |
 | `none` | 节点不创建也不校验它的主题：主题由别人管理。但接收某个上下文命令的节点，在该命令主题缺失或分区数与日志不同时仍拒绝启动。 |
 
@@ -105,7 +105,7 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 ## 持久性 {#durability}
 
-命令主题上接收的命令，必须挺过一个 broker 的丢失。只有当主题的副本数和 `min.insync.replicas` 都至少为 2 时才成立。启动时，节点对它的上下文中每个低于此要求的命令主题、以及会创建这种主题的配置发出警告，除非节点处于开发中：`wow.dev-profiles` 中的某个 profile 处于激活状态（默认为 `dev` 和 `local`）。检查每个主题的 `min.insync.replicas` 会调用 `describeConfigs`，需要服务命令主题上的 `DESCRIBE_CONFIGS` 权限：`READ` 和 `WRITE` 只蕴含 `DESCRIBE`，不包含 `DESCRIBE_CONFIGS`。当 Kafka 拒绝该调用时，节点会记录一条指明 `DESCRIBE_CONFIGS` 的 `WARN` 日志，并在跳过主题持久性检查的情况下继续运行。
+命令主题上接收的命令，必须挺过一个 broker 的丢失。只有当主题的副本数和 `min.insync.replicas` 都至少为 2 时才成立。在开发模式之外（`wow.dev-profiles` 中的 profile——默认为 `dev` 和 `local`——均未激活时），只要配置会创建低于此要求的主题（`wow.kafka.topics.replication-factor` 或 `wow.kafka.topics.min-insync-replicas` 小于 2），或者节点上下文已存在的任一命令主题的副本数或 `min.insync.replicas` 小于 2，节点都会在启动时拒绝启动。若在非开发环境中刻意采用单副本部署，可显式设置 `wow.kafka.topics.allow-single-replica: true`，改为记录 `WARN` 警告并放行启动。检查每个主题的 `min.insync.replicas` 会调用 `describeConfigs`，需要服务命令主题上的 `DESCRIBE_CONFIGS` 权限：`READ` 和 `WRITE` 只蕴含 `DESCRIBE`，不包含 `DESCRIBE_CONFIGS`。当 Kafka 拒绝该调用时，节点会记录一条指明 `DESCRIBE_CONFIGS` 的 `WARN` 日志，并在跳过主题持久性检查的情况下继续运行。
 
 无论 `wow.kafka.properties` 怎么设，生产者都是幂等的，并等待所有同步副本确认（`acks=all`）。在一次发送中，同一聚合的下一条消息要等前一条被确认后才交给 broker。被 Kafka 永久拒绝的消息，无论是客户端还是 broker 拒绝的，都不会被该聚合之后的消息越过：同一次发送中排在它之后的消息不会写入，这次发送失败。不同聚合的消息一起发送。
 

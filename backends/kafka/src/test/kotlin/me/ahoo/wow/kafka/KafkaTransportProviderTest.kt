@@ -96,11 +96,35 @@ class KafkaTransportProviderTest {
     }
 
     @Test
-    fun `a configuration below two replicas should be warned about outside a dev profile`() {
+    fun `a configuration below two replicas refuses startup outside dev unless allow-single-replica is true (#9261)`() {
         val low = arrayOf("topics.replication-factor" to "1", "topics.min-insync-replicas" to "1")
-        KafkaTransportProvider.durability(config(*low)).configured().size.assert().isEqualTo(2)
-        KafkaTransportProvider.durability(config("topics.configs.min.insync.replicas" to "1", development = false))
-            .configured().single().assert().contains("min-insync-replicas is 1")
+        assertThrows<WowConfigurationException> {
+            KafkaTransportProvider.durability(config(*low))
+        }.also { refused ->
+            refused.key.assert().isEqualTo("wow.kafka.topics.replication-factor")
+            refused.value.assert().isEqualTo(1)
+            refused.fix.assert().contains("wow.kafka.topics.allow-single-replica=true", "wow.dev-profiles")
+        }
+        assertThrows<WowConfigurationException> {
+            KafkaTransportProvider.durability(config("topics.min-insync-replicas" to "1"))
+        }.also { refused ->
+            refused.key.assert().isEqualTo("wow.kafka.topics.min-insync-replicas")
+            refused.value.assert().isEqualTo(1)
+            refused.fix.assert().contains("wow.kafka.topics.allow-single-replica=true")
+        }
+        assertThrows<WowConfigurationException> {
+            KafkaTransportProvider.durability(config("topics.configs.min.insync.replicas" to "1"))
+        }.also { refused ->
+            refused.key.assert().isEqualTo("wow.kafka.topics.configs.min.insync.replicas")
+            refused.value.assert().isEqualTo(1)
+            refused.fix.assert().contains("wow.kafka.topics.allow-single-replica=true")
+        }
+        // With the explicit override enabled, startup proceeds and warns instead.
+        KafkaTransportProvider.durability(config(*low, "topics.allow-single-replica" to "true"))
+            .configured().size.assert().isEqualTo(2)
+        KafkaTransportProvider.durability(
+            config("topics.configs.min.insync.replicas" to "1", "topics.allow-single-replica" to "true"),
+        ).configured().single().assert().contains("min-insync-replicas is 1")
         KafkaTransportProvider.durability(
             config("topics.replication-factor" to "3", "topics.min-insync-replicas" to "2")
         )
@@ -134,13 +158,28 @@ class KafkaTransportProviderTest {
     }
 
     @Test
-    fun `a command topic that loses commands with one broker should be warned about`() {
+    fun `a command topic that loses commands with one broker refuses startup outside dev unless allow-single-replica is true (#9261)`() {
         val durability = mapOf(
             "wow.shop.commands" to TopicDurability(1, 1),
             "wow.cart.commands" to TopicDurability(3, 1),
             "wow.order.commands" to TopicDurability(3, 2),
         )
-        val warnings = KafkaTransportProvider.durability(config()).warnings(durability)
+        assertThrows<WowConfigurationException> {
+            KafkaTransportProvider.durability(config()).warnings(durability)
+        }.also { refused ->
+            refused.key.assert().isEqualTo("wow.kafka.topics.allow-single-replica")
+            refused.value.assert().isEqualTo(false)
+            refused.message.assert()
+                .contains("wow.shop.commands", "replication factor 1", "min.insync.replicas 1")
+                .contains("wow.cart.commands", "replication factor 3", "min.insync.replicas 1")
+            refused.fix.assert().contains("wow.kafka.topics.allow-single-replica=true", "wow.dev-profiles")
+        }
+        // Durable topics pass without refusal or warning.
+        KafkaTransportProvider.durability(config())
+            .warnings(mapOf("wow.order.commands" to TopicDurability(3, 2))).assert().isEmpty()
+        // Explicit override downgrades the refusal to warnings.
+        val warnings = KafkaTransportProvider.durability(config("topics.allow-single-replica" to "true"))
+            .warnings(durability)
         warnings.size.assert().isEqualTo(2)
         warnings.first().assert().contains("wow.shop.commands", "replication factor 1", "min.insync.replicas 1")
         KafkaTransportProvider.durability(config(development = true)).warnings(durability).assert().isEmpty()
@@ -149,11 +188,16 @@ class KafkaTransportProviderTest {
     }
 
     @Test
-    fun `a check that cannot read the topics should not stop the node`(): Unit = runBlocking {
+    fun `a check that cannot read the topics should not stop the node, while a read non-durable topic refuses startup`():
+        Unit = runBlocking {
         val durability = KafkaTransportProvider.durability(config())
         durability.checkQuietly { error("The broker is down.") }.assert().isEmpty()
         durability.checkQuietly(50.milliseconds) { awaitCancellation() }.assert().isEmpty()
-        durability.checkQuietly { mapOf("t" to TopicDurability(1, 1)) }.size.assert().isEqualTo(1)
+        assertThrows<WowConfigurationException> {
+            durability.checkQuietly { mapOf("t" to TopicDurability(1, 1)) }
+        }.key.assert().isEqualTo("wow.kafka.topics.allow-single-replica")
+        KafkaTransportProvider.durability(config("topics.allow-single-replica" to "true"))
+            .checkQuietly { mapOf("t" to TopicDurability(1, 1)) }.size.assert().isEqualTo(1)
         KafkaTransportProvider.durability(config(development = true))
             .checkQuietly { error("not asked") }.assert().isEmpty()
         assertThrows<CancellationException> {
