@@ -118,6 +118,19 @@ class SchemaShapesTest {
         SchemaShapes.ownOrObjectTypes(mapOf("allOf" to listOf(mapOf("\$ref" to "#/\$defs/Inner"))), defs)
             .assert().isEqualTo(setOf("object"))
         SchemaShapes.admitsObject(obj, defs).assert().isTrue()
+        SchemaShapes.parts(obj, defs).mapNotNull { (it["properties"] as? Map<*, *>)?.keys }.flatten()
+            .assert().containsExactlyInAnyOrder("kind", "id", "sku")
+        SchemaShapes.partsWithSeen(obj, defs).map { it.second }.assert().contains(setOf("Inner"))
+        val cyclicDefs = mapOf(
+            "Loop" to mapOf(
+                "allOf" to listOf(mapOf("\$ref" to "#/\$defs/Loop"), mapOf("\$ref" to "#/\$defs/Missing")),
+                "properties" to mapOf("v" to mapOf("type" to "string")),
+            ),
+        )
+        SchemaShapes.parts(cyclicDefs["Loop"]!!, cyclicDefs, setOf("Loop"))
+            .mapNotNull { (it["properties"] as? Map<*, *>)?.keys }
+            .flatten()
+            .assert().containsExactly("v")
         SchemaShapes.additionalPropertiesOf(obj, defs).assert().isEqualTo(mapOf("type" to "string"))
         SchemaShapes.additionalPairOf(obj, mapOf("type" to "object", "additionalProperties" to false), defs, defs)
             .assert().isNotNull()

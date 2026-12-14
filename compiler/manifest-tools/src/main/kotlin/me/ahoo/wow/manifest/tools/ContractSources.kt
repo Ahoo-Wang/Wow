@@ -488,6 +488,8 @@ internal object StateFields {
     private const val PROPERTIES = "properties"
     private const val ITEMS = "items"
     private const val REQUIRED = "required"
+    private const val ALL_OF = "allOf"
+    private val OBJECT_KEYWORDS = setOf(PROPERTIES, ALL_OF, REQUIRED)
     private const val ANY = "kotlin.Any?"
 
     /** A path of the state and the Kotlin [type] of its values. */
@@ -514,7 +516,7 @@ internal object StateFields {
     ) {
         fun collect(schema: Any?, path: String, seen: Set<String>) {
             val node = schema as? Map<*, *> ?: return
-            val ref = node[REF] as? String
+            val ref = plainRef(node)
             if (ref != null) {
                 val key = Manifest.schemaKey(ref)
                 if (key !in seen) {
@@ -524,33 +526,49 @@ internal object StateFields {
             }
             nullable(node)?.let { return collect(it, path, seen) }
             node[ITEMS]?.let { return collect(it, path, seen) }
-            // An unwrapped member's properties are in an `allOf` part, as Jackson writes them (#7524).
-            val parts = SchemaShapes.parts(node)
-            val required = parts.flatMap { (it[REQUIRED] as? List<*>).orEmpty() }.toSet()
-            val writeOnly = writeOnlyNames(node, defs)
-            parts.flatMap { (it[PROPERTIES] as? Map<*, *>).orEmpty().entries }.forEach { (name, property) ->
+            // An unwrapped member's or a `$ref`'d `allOf` part's properties are flat on this object (#7524, #9011).
+            val parts = SchemaShapes.partsWithSeen(node, defs, seen)
+            val required = parts.flatMap { (part, _) -> (part[REQUIRED] as? List<*>).orEmpty() }.toSet()
+            val writeOnly = writeOnlyNames(parts, defs)
+            parts.forEach { (part, partSeen) -> collectPart(part, path, required, writeOnly, partSeen) }
+        }
+
+        private fun collectPart(
+            part: Map<*, *>,
+            path: String,
+            required: Set<Any?>,
+            writeOnly: Set<String>,
+            partSeen: Set<String>,
+        ) {
+            (part[PROPERTIES] as? Map<*, *>).orEmpty().forEach { (name, property) ->
                 if (name !is String || !QueryFieldNames.isSegment(name) || name in writeOnly) return@forEach
                 val child = "$path.$name"
                 // Nullable as the view's property is: when its schema accepts null or does not require it.
                 val type = typeOf(property, child)?.let { if (name in required) it.text else "${it.name}?" } ?: ANY
                 if (fields.putIfAbsent(QueryFieldNames.constantOf(child), Field(child, type)) == null) {
-                    collect(property, child, seen)
+                    collect(property, child, partSeen)
                 }
             }
         }
+
+        private fun plainRef(node: Map<*, *>): String? =
+            (node[REF] as? String)?.takeIf { OBJECT_KEYWORDS.none { keyword -> keyword in node } }
     }
 
     /**
-     * The names of [node]'s properties that are write-only ([SensitiveSchemas.writeOnly]), in any of its `allOf` parts:
-     * parts of one object are one object, a name write-only when a part marks it, as a read removes it. The state's
-     * view leaves them out, and its query fields.
+     * The names of [node]'s properties that are write-only ([SensitiveSchemas.writeOnly]), in any of its `$ref` or
+     * `allOf` parts: parts of one object are one object, a name write-only when a part marks it, as a read removes it.
+     * The state's view leaves them out, and its query fields (#8858, #9011).
      */
-    fun writeOnlyNames(node: Map<*, *>, defs: Map<String, Any?>): Set<String> = SchemaShapes.parts(node)
-        .flatMap { part ->
+    fun writeOnlyNames(node: Map<*, *>, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Set<String> =
+        writeOnlyNames(SchemaShapes.partsWithSeen(node, defs, seen), defs)
+
+    private fun writeOnlyNames(parts: List<Pair<Map<*, *>, Set<String>>>, defs: Map<String, Any?>): Set<String> =
+        parts.flatMap { (part, _) ->
             (part[PROPERTIES] as? Map<*, *>).orEmpty().filter { SensitiveSchemas.writeOnly(it.value, defs) }.keys
         }
-        .map { it.toString() }
-        .toSet()
+            .map { it.toString() }
+            .toSet()
 
     /** The one schema of a nullable alternative (`anyOf`/`oneOf` of it and `null`); null for any other node. */
     private fun nullable(node: Map<*, *>): Any? {

@@ -203,7 +203,7 @@ internal object UnwrittenReads {
          * directly and any property the class reads that [writer] leaves out is refused.
          */
         private fun unknownAt(node: Node.Unknown, path: String) {
-            if (node.serializer != UNKNOWN_SERIALIZER || isPlatform(node.type.rawClass)) return
+            if (node.serializer != UNKNOWN_SERIALIZER || !checksType(node.type)) return
             if (!checkedUnknowns.add(node.type)) return
             val reading = writer.reader._deserializationContext()
             val deserializer = unknownBeanDeserializer(reading, node.type) ?: return
@@ -317,7 +317,7 @@ internal object UnwrittenReads {
 
         private fun objectAt(model: WrittenModel, owner: Node.Object, path: String) {
             val platform = isPlatform(owner.type.rawClass)
-            if (!platform && checked.add(owner)) {
+            if (checksType(owner.type) && checked.add(owner)) {
                 found += unwritten(owner, path)
             }
             placedAt(model, owner, path, platform)
@@ -330,7 +330,7 @@ internal object UnwrittenReads {
             model.writtenOf(owner).filter { it.kind == Node.Placed.Kind.PROPERTY }.forEach { placed ->
                 val inner = placed.owner
                 val property = checkNotNull(placed.property)
-                if (inner !== owner && !isPlatform(inner.type.rawClass) && checked.add(inner)) {
+                if (inner !== owner && checksType(inner.type) && checked.add(inner)) {
                     found += unwrittenInPlace(inner, path)
                 }
                 walk(model, property.node, if (platform || property.unwrapped != null) path else at(path, placed.name))
@@ -359,7 +359,7 @@ internal object UnwrittenReads {
                         NameTransformer.simpleTransformer(it.prefix, it.suffix),
                     )
                 }
-                if (!isPlatform(inner.type.rawClass) && checked.add(inner)) {
+                if (checksType(inner.type) && checked.add(inner)) {
                     found += unwrittenInPlace(inner, path)
                 }
                 unwrappedAt(model, inner, path, next, unwrapped = true)
@@ -446,6 +446,17 @@ internal object UnwrittenReads {
     private const val UNKNOWN_SERIALIZER = "tools.jackson.databind.ser.impl.UnknownSerializer"
 
     private fun isPlatform(type: Class<*>): Boolean = UNWALKED.any { type.name.startsWith(it) }
+
+    /**
+     * Whether [type] is checked for unwritten reads: any non-platform class, or a platform generic wrapper (such as
+     * `kotlin.Pair` or `kotlin.Triple`) whose type arguments reach a non-platform class (#9404).
+     */
+    private fun checksType(type: JavaType): Boolean = when {
+        type.isPrimitive -> false
+        type.isArrayType -> checksType(type.contentType)
+        !isPlatform(type.rawClass) -> true
+        else -> type.bindings.typeParameters.any(::checksType)
+    }
 
     private fun at(path: String, name: String): String = if (path.isEmpty()) name else "$path.$name"
 

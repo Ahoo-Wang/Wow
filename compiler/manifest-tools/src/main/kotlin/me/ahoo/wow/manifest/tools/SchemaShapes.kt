@@ -60,9 +60,32 @@ internal object SchemaShapes {
      */
     val BRANCHES: List<String> = SensitiveSchemas.BRANCHES
 
-    /** [schema] and its `allOf` parts, theirs included: where an unwrapped member's properties are. */
-    fun parts(schema: Map<*, *>): List<Map<*, *>> =
-        listOf(schema) + (schema[ALL_OF] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().flatMap(::parts)
+    /**
+     * [schema], what its `$ref` points to in [defs] (when not already in [seen]), and its `allOf` parts, theirs
+     * included: where an unwrapped member's or a `$ref`'d `allOf` part's properties are (#7524, #9011).
+     */
+    fun parts(
+        schema: Map<*, *>,
+        defs: Map<String, Any?>,
+        seen: Set<String> = emptySet(),
+    ): List<Map<*, *>> = partsWithSeen(schema, defs, seen).map { it.first }
+
+    /** [parts] paired with the `$ref` keys on the path to each part, so callers walking below a part avoid cycles. */
+    fun partsWithSeen(
+        schema: Map<*, *>,
+        defs: Map<String, Any?>,
+        seen: Set<String> = emptySet(),
+    ): List<Pair<Map<*, *>, Set<String>>> {
+        val key = refKey(schema)
+        val nextSeen = if (key != null) seen + key else seen
+        val referenced = key?.takeIf { it !in seen }?.let { defs[it] as? Map<*, *> }?.let {
+            partsWithSeen(it, defs, nextSeen)
+        }.orEmpty()
+        val members = (schema[ALL_OF] as? List<*>).orEmpty()
+            .filterIsInstance<Map<*, *>>()
+            .flatMap { partsWithSeen(it, defs, nextSeen) }
+        return listOf(schema to nextSeen) + referenced + members
+    }
 
     /** The bounds a larger value of narrows: a raised one accepts fewer values. */
     val LOWER_BOUNDS = SchemaDialect.keywords(Role.LOWER_BOUND).toSet()

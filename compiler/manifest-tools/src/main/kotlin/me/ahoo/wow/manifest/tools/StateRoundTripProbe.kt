@@ -67,6 +67,12 @@ internal object StateRoundTripProbe {
 
     private class ContentDescriptor(val kind: ContentKind, val type: JavaType, val nullable: Boolean)
 
+    private sealed interface Wrapped {
+        class Ready(val value: Any) : Wrapped
+        data object Rejected : Wrapped
+        data object Unconstructible : Wrapped
+    }
+
     /**
      * Whether [slot] loses any value omitted by [suppressed] (when not [Node.Suppressed.NEVER] or
      * [Node.Suppressed.CUSTOM]) across a [StateJson.mapper] round trip of [Slot.ownerType].
@@ -79,14 +85,24 @@ internal object StateRoundTripProbe {
 
     /**
      * Whether [slot] loses any container/reference content value omitted by [contentSuppressed]
-     * (`@JsonInclude(content = ...)`) across a [StateJson.mapper] round trip of [Slot.ownerType] (#9320).
+     * (`@JsonInclude(content = ...)`) across a [StateJson.mapper] round trip of [Slot.ownerType] (#9320, #9405).
+     * When [fallbackWhenUninstantiable] is `true`, a container type that cannot be constructed for probing fails
+     * closed rather than silently passing.
      */
-    fun losesContentSuppressed(slot: Slot, contentSuppressed: Node.Suppressed): Boolean {
+    fun losesContentSuppressed(
+        slot: Slot,
+        contentSuppressed: Node.Suppressed,
+        fallbackWhenUninstantiable: Boolean = true,
+    ): Boolean {
         if (contentSuppressed == Node.Suppressed.NEVER || contentSuppressed == Node.Suppressed.CUSTOM) return false
         val content = contentDescriptorOf(slot) ?: return false
         val elemCandidates = suppressedValuesOf(content.type, content.nullable, contentSuppressed)
-        val containers = elemCandidates.mapNotNull { elem -> wrapContent(slot.valueType, content, elem) }
-        if (containers.isEmpty()) return false
+        if (elemCandidates.isEmpty()) return false
+        val wrapped = elemCandidates.map { elem -> wrapContent(slot.valueType, content, elem) }
+        val containers = wrapped.filterIsInstance<Wrapped.Ready>().map { it.value }
+        if (containers.isEmpty()) {
+            return fallbackWhenUninstantiable && wrapped.any { it is Wrapped.Unconstructible }
+        }
         return anyLostInRoundTrip(slot, containers)
     }
 
@@ -108,7 +124,9 @@ internal object StateRoundTripProbe {
 
     /**
      * Whether [slot] loses a `null` container element or map value under [contentNullHandling]
-     * (`@JsonSetter(contentNulls = SKIP / AS_EMPTY)`) across a [StateJson.mapper] round trip (#9320).
+     * (`@JsonSetter(contentNulls = SKIP / AS_EMPTY)`) across a [StateJson.mapper] round trip (#9320, #9405).
+     * When [fallbackWhenUninstantiable] is `true`, a container type that cannot be constructed for probing fails
+     * closed rather than silently passing.
      */
     fun losesContentNull(
         slot: Slot,
@@ -118,7 +136,11 @@ internal object StateRoundTripProbe {
         if (contentNullHandling == Node.NullHandling.SET) return false
         val content = contentDescriptorOf(slot) ?: return false
         if (!content.nullable) return false
-        val container = wrapContent(slot.valueType, content, null) ?: return false
+        val container = when (val wrapped = wrapContent(slot.valueType, content, null)) {
+            is Wrapped.Ready -> wrapped.value
+            Wrapped.Rejected -> return false
+            Wrapped.Unconstructible -> return fallbackWhenUninstantiable
+        }
         val instance = StateSnapshotProbe.instantiate(slot.ownerType)
         if (instance == null) return fallbackWhenUninstantiable && contentNullHandling == Node.NullHandling.AS_EMPTY
         return lostInRoundTrip(slot, instance, container, baselineRoundTrips(slot.ownerType, instance))
@@ -141,11 +163,11 @@ internal object StateRoundTripProbe {
                 }
                 Node.Suppressed.EMPTY -> {
                     if (nullable) add(null)
-                    emptyValueOf(raw)?.let(::add)
+                    emptyValueOf(type)?.let(::add)
                 }
                 Node.Suppressed.DEFAULT -> {
                     if (nullable) add(null)
-                    defaultValueOf(raw)?.let(::add)
+                    defaultValueOf(type)?.let(::add)
                 }
                 Node.Suppressed.NEVER, Node.Suppressed.CUSTOM -> return emptyList()
             }
@@ -244,31 +266,31 @@ internal object StateRoundTripProbe {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun wrapContent(containerType: JavaType, content: ContentDescriptor, elem: Any?): Any? {
-        val raw = containerType.rawClass
-        return when (content.kind) {
+    private fun wrapContent(containerType: JavaType, content: ContentDescriptor, elem: Any?): Wrapped =
+        when (content.kind) {
             ContentKind.MAP -> {
-                val map = StateSnapshotProbe.newEmptyContainer(raw) as? MutableMap<Any?, Any?> ?: return null
+                val map = StateSnapshotProbe.newEmptyContainer(containerType) as? MutableMap<Any?, Any?>
+                    ?: return Wrapped.Unconstructible
                 val key = StateSnapshotProbe.mapKeyFor(containerType.keyType)
                 attempt {
                     map[key] = elem
                     map
-                }
+                }?.let(Wrapped::Ready) ?: Wrapped.Rejected
             }
             ContentKind.COLLECTION -> {
-                val collection = StateSnapshotProbe.newEmptyContainer(raw) as? MutableCollection<Any?> ?: return null
+                val collection = StateSnapshotProbe.newEmptyContainer(containerType) as? MutableCollection<Any?>
+                    ?: return Wrapped.Unconstructible
                 attempt {
                     collection.add(elem)
                     collection
-                }
+                }?.let(Wrapped::Ready) ?: Wrapped.Rejected
             }
-            ContentKind.ARRAY -> attempt {
-                JvmArray.newInstance(raw.componentType, 1).also { JvmArray.set(it, 0, elem) }
-            }
-            ContentKind.OPTIONAL -> Optional.of(elem!!)
-            ContentKind.ATOMIC_REFERENCE -> AtomicReference<Any?>(elem)
+            ContentKind.ARRAY -> Wrapped.Ready(
+                JvmArray.newInstance(containerType.rawClass.componentType, 1).also { JvmArray.set(it, 0, elem) },
+            )
+            ContentKind.OPTIONAL -> Wrapped.Ready(Optional.of(elem!!))
+            ContentKind.ATOMIC_REFERENCE -> Wrapped.Ready(AtomicReference<Any?>(elem))
         }
-    }
 
     private fun anyLostInRoundTrip(slot: Slot, candidates: List<Any?>): Boolean {
         var baselineOk: Boolean? = null
@@ -314,9 +336,9 @@ internal object StateRoundTripProbe {
         else -> null
     }
 
-    private fun emptyValueOf(type: Class<*>): Any? = absentValueOf(type) ?: when {
-        type == String::class.java -> ""
-        type.isArray -> JvmArray.newInstance(type.componentType, 0)
+    private fun emptyValueOf(type: JavaType): Any? = absentValueOf(type.rawClass) ?: when {
+        type.rawClass == String::class.java -> ""
+        type.rawClass.isArray -> JvmArray.newInstance(type.rawClass.componentType, 0)
         else -> StateSnapshotProbe.newEmptyContainer(type)
     }
 
@@ -344,7 +366,7 @@ internal object StateRoundTripProbe {
         KotlinDuration::class.java to { KotlinDuration.ZERO },
     )
 
-    private fun defaultValueOf(type: Class<*>): Any? = emptyValueOf(type) ?: DEFAULT_VALUES[type]?.invoke()
+    private fun defaultValueOf(type: JavaType): Any? = emptyValueOf(type) ?: DEFAULT_VALUES[type.rawClass]?.invoke()
 
     /** Creates a [Slot] for a Kotlin mutable property [property] declared on [level] on [ownerType]. */
     @Suppress("UNCHECKED_CAST")

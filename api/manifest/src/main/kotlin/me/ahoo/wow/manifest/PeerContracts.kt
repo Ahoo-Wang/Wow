@@ -157,7 +157,8 @@ object PeerContracts {
     fun viewsOf(context: ContextManifest, defs: Map<String, Any?>, contractPackage: String): Map<String, String> {
         val withheld = context.published.filterNot { it.includeState }.map { it.aggregate }.toSet()
         val viewed = context.aggregates.filter { aggregate ->
-            aggregate.name !in withheld && fieldsOf(defs[Manifest.schemaKey(aggregate.state.schema)]).isNotEmpty()
+            val state = Manifest.schemaKey(aggregate.state.schema)
+            aggregate.name !in withheld && hasFields(defs[state], defs, setOf(state))
         }
         val names = mutableMapOf<String, String>()
         return viewed.groupBy { aggregate ->
@@ -211,8 +212,18 @@ object PeerContracts {
         (aggregate.domainCommands.map { it.schema } + aggregate.events.map { it.schema })
             .mapNotNull { schemaClassName(it, defs) }
 
-    private fun fieldsOf(schema: Any?): Map<*, *> =
-        (schema as? Map<*, *>)?.get("properties") as? Map<*, *> ?: emptyMap<String, Any?>()
+    /**
+     * Whether [schema] declares any field, directly, through a `$ref` into [defs], or in any `allOf` part (matching
+     * how the state view generator reads properties, #9010, #9011); definitions already in [seen] are not entered again.
+     */
+    private fun hasFields(schema: Any?, defs: Map<String, Any?>, seen: Set<String>): Boolean {
+        val node = schema as? Map<*, *> ?: return false
+        if ((node["properties"] as? Map<*, *>)?.isNotEmpty() == true) return true
+        val ref = SensitiveSchemas.refKey(node)
+        if (ref != null && ref !in seen && hasFields(defs[ref], defs, seen + ref)) return true
+        val parts = node["allOf"] as? List<*> ?: return false
+        return parts.any { hasFields(it, defs, seen) }
+    }
 
     /** The binary names (`x-wow-class` in [defs]) of the classes of [context]'s commands and events. */
     @InternalWowApi

@@ -320,7 +320,10 @@ internal object UnheldStateMembers {
             .map { it.contentSuppressed }
             .filter { it != Node.Suppressed.NEVER && it != Node.Suppressed.CUSTOM }
             .distinct()
-        if (contentSuppressedModes.any { StateRoundTripProbe.losesContentSuppressed(slot, it) }) {
+        if (contentSuppressedModes.any {
+                StateRoundTripProbe.losesContentSuppressed(slot, it, fallbackWhenUninstantiable = !bridged)
+            }
+        ) {
             return Why.PARTIAL_INCLUDE
         }
         val nullModes = properties.asSequence()
