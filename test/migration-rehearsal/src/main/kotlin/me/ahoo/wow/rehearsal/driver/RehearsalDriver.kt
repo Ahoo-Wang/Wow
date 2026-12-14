@@ -17,6 +17,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.io.File
 import java.net.URI
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
@@ -102,10 +103,14 @@ class RehearsalDriver(private val args: List<String>) {
         val thrown = parallel(0 until orders, stats::countFailure) { index ->
             val random = Random(index)
             val ref =
-                OrderRef("o-%08d".format(index), "t${index % tenants}", "c-%06d".format(index % carts.coerceAtLeast(1)))
+                OrderRef(
+                    "o-%08d".format(Locale.ROOT, index),
+                    "t${index % tenants}",
+                    "c-%06d".format(Locale.ROOT, index % carts.coerceAtLeast(1)),
+                )
             book[ref.id] = lifecycle(endpoints, ref, random, Random(index + TAG_SEED), stats)
         } + parallel(0 until carts, stats::countFailure) { index ->
-            val customer = "c-%06d".format(index)
+            val customer = "c-%06d".format(Locale.ROOT, index)
             repeat(1 + index % 3) { line ->
                 stats.count(
                     endpoints.addCartItem(
@@ -215,7 +220,11 @@ class RehearsalDriver(private val args: List<String>) {
         }
 
         private fun create(random: Random, number: Long): Boolean {
-            val ref = OrderRef("n-%s-%06d".format(endpoints.javaClass.simpleName.lowercase(), number), "t0", "c-000000")
+            val ref = OrderRef(
+                "n-%s-%06d".format(Locale.ROOT, endpoints.javaClass.simpleName.lowercase(), number),
+                "t0",
+                "c-000000",
+            )
             val quantity = 1 + random.nextInt(MAX_QUANTITY)
             val outcome = endpoints.createOrder(ref, createBody(random, quantity))
             stats.count(outcome)
@@ -224,7 +233,7 @@ class RehearsalDriver(private val args: List<String>) {
         }
 
         private fun addToCart(random: Random): Boolean {
-            val customer = "c-%06d".format(random.nextInt(ids.size / 2 + 1))
+            val customer = "c-%06d".format(Locale.ROOT, random.nextInt(ids.size / 2 + 1))
             stats.count(
                 endpoints.addCartItem(customer, """{"productId":"p${random.nextInt(PRODUCTS)}","quantity":1}""")
             )
@@ -460,7 +469,7 @@ class RehearsalDriver(private val args: List<String>) {
                     "\"$sanitized\":${count.get()}"
                 }
             return """{"command":"$command",$extra,"commands":${sent.get()},"failed":${failed.get()},""" +
-                """"seconds":${"%.1f".format(seconds)},"perSecond":${"%.0f".format(sent.get() / seconds)},"errors":{$errorList}}"""
+                """"seconds":${"%.1f".format(Locale.ROOT, seconds)},"perSecond":${"%.0f".format(Locale.ROOT, sent.get() / seconds)},"errors":{$errorList}}"""
         }
     }
 

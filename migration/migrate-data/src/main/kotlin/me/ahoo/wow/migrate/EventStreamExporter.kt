@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import java.time.Instant
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -102,7 +103,7 @@ internal data class ExportProgress(
 ) {
     fun render(): String =
         "$context${if (done) " done" else ""}: $exported streams exported to 9.x, $already already there, " +
-            "${"%.1f".format((exported + already) * MILLIS_PER_SECOND / elapsedMillis.coerceAtLeast(1))} streams/s"
+            "${"%.1f".format(Locale.ROOT, (exported + already) * MILLIS_PER_SECOND / elapsedMillis.coerceAtLeast(1))} streams/s"
 
     private companion object {
         const val MILLIS_PER_SECOND = 1000.0

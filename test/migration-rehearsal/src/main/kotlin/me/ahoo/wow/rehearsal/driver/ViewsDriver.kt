@@ -16,6 +16,7 @@ package me.ahoo.wow.rehearsal.driver
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
@@ -469,7 +470,7 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
                     "\"$sanitized\":${count.get()}"
                 }
             return """{"command":"$command",$extra,"commands":${sent.get()},"failed":${failed.get()},""" +
-                """"seconds":${"%.1f".format(seconds)},"perSecond":${"%.0f".format(sent.get() / seconds)},"errors":{$errorList}}"""
+                """"seconds":${"%.1f".format(Locale.ROOT, seconds)},"perSecond":${"%.0f".format(Locale.ROOT, sent.get() / seconds)},"errors":{$errorList}}"""
         }
     }
 
@@ -499,7 +500,7 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
         val KINDS = listOf("record", "analysis")
         val DATASETS = listOf("orders", "carts", "payments")
 
-        fun user(index: Int): String = "u-%04d".format(index)
+        fun user(index: Int): String = "u-%04d".format(Locale.ROOT, index)
 
         /** A user's tenant: each user, and so each view of theirs, is in one tenant. */
         fun tenant(user: Int, tenants: Int): String = "t${user % tenants}"
