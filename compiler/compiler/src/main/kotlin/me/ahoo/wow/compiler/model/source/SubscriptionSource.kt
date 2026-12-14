@@ -165,7 +165,7 @@ internal object SubscriptionSource {
         val optionalArguments = optionalArguments(handler, nullable)
         val bounded = contextArgument(context)
         appendLine(
-            "        $PROCESSOR_BINDING.$kind<$state>(\"${escape(binding.name)}\", \"${escape(handler.function)}\", " +
+            "        $PROCESSOR_BINDING.$kind<$state>(\"${KotlinNames.escapedString(binding.name)}\", \"${KotlinNames.escapedString(handler.function)}\", " +
                 "$stateType, ${handler.blocking}$rejectionArgument$optionalArguments$bounded) {",
         )
         appendLine("                event: $STATE_EVENT<$state>, $contextParameter ->")
@@ -191,7 +191,7 @@ internal object SubscriptionSource {
         val sharedOptional = sharedOptionalArguments(handler, nullable)
         val bounded = contextArgument(context)
         appendLine(
-            "        $PROCESSOR_BINDING.sharedSaga<$state>(\"${escape(binding.name)}\", \"${escape(handler.function)}\", " +
+            "        $PROCESSOR_BINDING.sharedSaga<$state>(\"${KotlinNames.escapedString(binding.name)}\", \"${KotlinNames.escapedString(handler.function)}\", " +
                 "$stateType, kotlin.collections.listOf(",
         )
         handler.members.forEach { member -> renderSharedMember(binding.name, state, member) }
@@ -206,8 +206,8 @@ internal object SubscriptionSource {
         val awaited = if (member.reactor) "me.ahoo.wow.reactor.awaitResult($call)" else call
         val contextParameter = if (member.context) "context" else "_"
         appendLine(
-            "            $SAGA_MEMBER_BINDING.of<$state, ${event.type}>(\"${escape(processor)}\", " +
-                "\"${escape(member.function)}\", ${event.source}::class.java, ${member.blocking}" +
+            "            $SAGA_MEMBER_BINDING.of<$state, ${event.type}>(\"${KotlinNames.escapedString(processor)}\", " +
+                "\"${KotlinNames.escapedString(member.function)}\", ${event.source}::class.java, ${member.blocking}" +
                 "${sendsArguments(member.sends)}) {",
         )
         appendLine("                    typed: $STATE_TYPED_EVENT<$state, ${event.type}>, $contextParameter ->")
@@ -221,7 +221,7 @@ internal object SubscriptionSource {
 
     private fun sharedOptionalArguments(handler: HandlerBinding, nullable: Boolean): String = buildString {
         if (handler.aggregates.isNotEmpty()) {
-            val aggregates = handler.aggregates.joinToString(", ") { "\"${escape(it)}\"" }
+            val aggregates = handler.aggregates.joinToString(", ") { "\"${KotlinNames.escapedString(it)}\"" }
             append(", aggregates = kotlin.collections.listOf($aggregates)")
         }
         if (nullable) {
@@ -235,7 +235,8 @@ internal object SubscriptionSource {
      * The binding's argument of the bounded [context] its handler is bound in, when the compiler knows it: it names the
      * handler's executions as the runtime names them, and an `@OnSchedule` handler's job runs in it.
      */
-    private fun contextArgument(context: String?): String = context?.let { ", context = \"${escape(it)}\"" }.orEmpty()
+    private fun contextArgument(context: String?): String =
+        context?.let { ", context = \"${KotlinNames.escapedString(it)}\"" }.orEmpty()
 
     /** The body of a handler of the whole stream: its call, a saga's read as the requests of the commands it derives. */
     private fun streamBody(handler: HandlerBinding, kind: String): String {
@@ -269,7 +270,7 @@ internal object SubscriptionSource {
      */
     private fun optionalArguments(handler: HandlerBinding, nullable: Boolean): String = buildString {
         if (handler.aggregates.isNotEmpty()) {
-            val aggregates = handler.aggregates.joinToString(", ") { "\"${escape(it)}\"" }
+            val aggregates = handler.aggregates.joinToString(", ") { "\"${KotlinNames.escapedString(it)}\"" }
             append(", aggregates = kotlin.collections.listOf($aggregates)")
         }
         if (nullable) {
@@ -309,16 +310,16 @@ internal object SubscriptionSource {
         val arguments = if (handler.context) "tick, context" else "tick"
         val call = "processor.${KotlinNames.quoted(handler.callee)}($arguments)"
         val awaited = if (handler.reactor) "me.ahoo.wow.reactor.awaitResult($call)" else call
-        val rule = "$SCHEDULE.ScheduleRule.Cron.of(\"${escape(job.cron)}\", \"${escape(job.timeZone)}\", " +
+        val rule = "$SCHEDULE.ScheduleRule.Cron.of(\"${KotlinNames.escapedString(job.cron)}\", \"${KotlinNames.escapedString(job.timeZone)}\", " +
             "$SCHEDULE.Misfire.${job.misfire})"
-        val definition = "$KERNEL.schedule.ScheduleJob.of(\"${escape(job.name)}\", $rule, " +
+        val definition = "$KERNEL.schedule.ScheduleJob.of(\"${KotlinNames.escapedString(job.name)}\", $rule, " +
             "$SCHEDULE.JobScope.${job.scope})"
         val receipts = (if (rejections) ", rejections = rejections" else "") +
             if (commits) ", commits = commits" else ""
         val retry = handler.retry?.let { ", retry = ${it.source()}" }.orEmpty()
         val bounded = contextArgument(context)
         appendLine(
-            "        $PROCESSOR_BINDING.schedule(\"${escape(binding.name)}\", \"${escape(handler.function)}\", $definition, " +
+            "        $PROCESSOR_BINDING.schedule(\"${KotlinNames.escapedString(binding.name)}\", \"${KotlinNames.escapedString(handler.function)}\", $definition, " +
                 "${handler.blocking}$receipts$retry$bounded${sendsArguments(handler.sends)}) {",
         )
         appendLine("                tick: $SCHEDULE.ScheduleTick, ${if (handler.context) "context" else "_"} ->")
@@ -338,7 +339,7 @@ internal object SubscriptionSource {
         val call = "processor.${KotlinNames.quoted(handler.callee)}($arguments)"
         val awaited = if (handler.reactor) "me.ahoo.wow.reactor.awaitResult($call)" else call
         appendLine(
-            "        ${handler.receipt.binding}.of<$command>(\"${escape(binding.name)}\", \"${escape(handler.function)}\", " +
+            "        ${handler.receipt.binding}.of<$command>(\"${KotlinNames.escapedString(binding.name)}\", \"${KotlinNames.escapedString(handler.function)}\", " +
                 "$commandType, ${handler.blocking}${sendsArguments(handler.sends)}) {",
         )
         appendLine(
@@ -372,18 +373,16 @@ internal object SubscriptionSource {
      * class and its `@DependencyName`; a parameterized one by its full type too, naming the parameter, and cast to its type.
      */
     fun lookup(dependency: Dependency, building: String): String {
-        val dependencyName = dependency.dependencyName?.let { "\"${escape(it)}\"" } ?: "null"
+        val dependencyName = dependency.dependencyName?.let { "\"${KotlinNames.escapedString(it)}\"" } ?: "null"
         val raw = "${dependency.erasure}::class.javaObjectType"
         val lookup = when (val fullType = dependency.fullType) {
-            null -> "dependencies.get($raw, $dependencyName, \"${escape(building)}\")"
-            else -> "dependencies.get($raw, $fullType, $dependencyName, \"${escape(building)}\", " +
-                "\"${escape(dependency.name)}\")"
+            null -> "dependencies.get($raw, $dependencyName, \"${KotlinNames.escapedString(building)}\")"
+            else -> "dependencies.get($raw, $fullType, $dependencyName, \"${KotlinNames.escapedString(building)}\", " +
+                "\"${KotlinNames.escapedString(dependency.name)}\")"
         }
         return if (dependency.erasure == dependency.type) lookup else "$lookup as ${dependency.type}"
     }
 
     private const val SAGA = "saga"
     private val KINDS = mapOf("PROJECT" to "project", "REACT" to "react", "SAGA" to SAGA)
-
-    private fun escape(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
 }

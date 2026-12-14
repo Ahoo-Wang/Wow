@@ -208,7 +208,10 @@ internal object QueryPropertiesSource {
         appendLine(GeneratedMarks.CLASS)
         appendLine("$visibility object ${KotlinNames.quoted(className(state))} : $SNAPSHOT_PROPERTIES() {")
         properties.forEach {
-            appendLine("    public val ${it.name}: $QUERY_FIELD<${it.type}> = $QUERY_FIELD.of(\"${it.path}\")")
+            appendLine(
+                "    public val ${it.name}: $QUERY_FIELD<${it.type}> = " +
+                    "$QUERY_FIELD.of(\"${KotlinNames.escapedString(it.path)}\")",
+            )
         }
         appendLine("}")
     }

@@ -77,9 +77,9 @@ internal object ModelProviderSource {
         appendLine("public class $className : $MODEL_PROVIDER {")
         appendLine("    override val binding: kotlin.Int = $BINDING")
         appendLine()
-        appendLine("    override val context: kotlin.String = \"${escape(context)}\"")
+        appendLine("    override val context: kotlin.String = \"${KotlinNames.escapedString(context)}\"")
         appendLine()
-        appendLine("    override val fragment: kotlin.String = \"${escape(fragment)}\"")
+        appendLine("    override val fragment: kotlin.String = \"${KotlinNames.escapedString(fragment)}\"")
         appendLine()
         appendLine("    override fun models(")
         appendLine("        dependencies: me.ahoo.wow.kernel.Dependencies,")
@@ -108,6 +108,4 @@ internal object ModelProviderSource {
 
     private fun dependency(dependency: Dependency, building: String): String =
         SubscriptionSource.lookup(dependency, building)
-
-    private fun escape(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
 }

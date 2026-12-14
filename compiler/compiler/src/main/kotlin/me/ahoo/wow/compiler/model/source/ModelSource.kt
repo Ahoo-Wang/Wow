@@ -31,12 +31,15 @@ import me.ahoo.wow.compiler.model.symbol.blocking
 internal object ModelSource {
     fun render(binding: AggregateBinding, context: String): String = buildString {
         renderHeader(binding, context)
-        appendLine("    me.ahoo.wow.kernel.aggregate<${binding.state}>(context, \"${binding.aggregateName}\") {")
+        appendLine(
+            "    me.ahoo.wow.kernel.aggregate<${binding.state}>(context, " +
+                "\"${KotlinNames.escapedString(binding.aggregateName)}\") {",
+        )
         val ref = if (binding.stateArguments.isEmpty()) "_" else "ref"
         appendLine("        initial { $ref -> ${binding.state}(${binding.stateArguments.joinToString(", ")}) }")
         binding.commands.forEach { renderCommand(binding, it) }
         binding.mounted.forEach { mounted ->
-            val name = mounted.commandName?.let { "name = \"\$type.$it\"" }.orEmpty()
+            val name = mounted.commandName?.let { "name = \"\$type.${KotlinNames.escapedString(it)}\"" }.orEmpty()
             appendLine("        mount<${mounted.command}>($name)")
         }
         renderSourcing(binding.sourcing)
@@ -56,10 +59,10 @@ internal object ModelSource {
         appendLine(GeneratedMarks.CLASS)
         appendLine("$visibility object ${KotlinNames.quoted("${binding.rootSimpleName}Model")} {")
         appendLine("    /** The aggregate's bounded context. */")
-        appendLine("    public const val CONTEXT: kotlin.String = \"$context\"")
+        appendLine("    public const val CONTEXT: kotlin.String = \"${KotlinNames.escapedString(context)}\"")
         appendLine()
         appendLine("    /** The aggregate's name within its context. */")
-        appendLine("    public const val NAME: kotlin.String = \"${binding.aggregateName}\"")
+        appendLine("    public const val NAME: kotlin.String = \"${KotlinNames.escapedString(binding.aggregateName)}\"")
         appendLine()
         appendLine("    /** The aggregate's type. */")
         appendLine("    @kotlin.jvm.JvmField")
@@ -84,7 +87,7 @@ internal object ModelSource {
         appendLine(
             "/** The model of [${binding.root}], in bounded context [context]; [configure] runs after the bindings. */",
         )
-        val contextParameter = "context: kotlin.String = \"$context\""
+        val contextParameter = "context: kotlin.String = \"${KotlinNames.escapedString(context)}\""
         val parameters = listOf(contextParameter) + binding.dependencies.map { "${it.parameter}: ${it.type}" } +
             "configure: me.ahoo.wow.kernel.AggregateModelBuilder<$state>.() -> kotlin.Unit = {}"
         val visibility = if (binding.internal) "internal" else "public"
@@ -104,7 +107,7 @@ internal object ModelSource {
         val first = if (command.admitted) "this.command as $COMMAND<${command.command}>" else "command"
         val arguments = (listOf(first) + command.arguments).joinToString(", ")
         val call = "${receiver(binding)}.${KotlinNames.quoted(command.function)}($arguments)"
-        val name = command.commandName?.let { ", name = \"\$type.$it\"" }.orEmpty()
+        val name = command.commandName?.let { ", name = \"\$type.${KotlinNames.escapedString(it)}\"" }.orEmpty()
         val onDeleted = if (command.onDeleted) ", onDeleted = true" else ""
         val produces = produces(command.yields)
         appendLine(
@@ -117,7 +120,8 @@ internal object ModelSource {
             appendLine("        occurredAt<${command.command}> { it.`${occurred.property}` }")
         }
         command.aggregateId?.let { id ->
-            appendLine("        aggregateId<${command.command}>(\"${escape(id.json)}\") { it.`${id.property}` }")
+            val json = KotlinNames.escapedString(id.json)
+            appendLine("        aggregateId<${command.command}>(\"$json\") { it.`${id.property}` }")
         }
     }
 
@@ -198,7 +202,7 @@ internal object ModelSource {
     /** The evolve functions, each with its event's name and revision, then the events' former names. */
     private fun StringBuilder.renderSourcing(sourcing: List<SourcingBinding>) {
         sourcing.forEach { binding ->
-            val name = binding.eventName?.let { "name = \"\$type.$it\", " }.orEmpty() +
+            val name = binding.eventName?.let { "name = \"\$type.${KotlinNames.escapedString(it)}\", " }.orEmpty() +
                 if (binding.revision == 1) "" else "revision = ${binding.revision}, "
             val (commit, read) = if (binding.commit) ", commit" to "(event, commit)" else "" to "(event)"
             val function = KotlinNames.quoted(binding.function)
@@ -217,7 +221,10 @@ internal object ModelSource {
     }
 
     /** A former name without a dot is within the aggregate; one with dots is a full type name. */
-    private fun former(alias: String): String = if ('.' in alias) alias else "\$type.$alias"
+    private fun former(alias: String): String {
+        val escaped = KotlinNames.escapedString(alias)
+        return if ('.' in alias) escaped else "\$type.$escaped"
+    }
 
     private fun awaited(call: String, reactor: Boolean): String =
         if (reactor) "me.ahoo.wow.reactor.awaitResult($call)" else call
@@ -227,6 +234,4 @@ internal object ModelSource {
 
     private fun receiver(binding: AggregateBinding): String =
         if (binding.rootIsState) "state" else "${binding.root}(state)"
-
-    private fun escape(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
 }

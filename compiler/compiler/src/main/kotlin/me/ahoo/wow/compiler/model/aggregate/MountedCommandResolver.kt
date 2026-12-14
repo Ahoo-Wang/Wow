@@ -29,6 +29,7 @@ import me.ahoo.wow.compiler.model.symbol.declaredName
 import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.sourceName
+import me.ahoo.wow.compiler.model.symbol.unreachableReason
 
 /**
  * Reads `@MountedCommand` classes and checks them against the aggregate they are mounted under: one a
@@ -54,6 +55,9 @@ internal object MountedCommandResolver {
             null,
             { AnnotationSet.NameSites.COMMAND_MEMBER },
         ).toMutableList()
+        declaration.unreachableReason()?.let { reason ->
+            problems += "mounted command $name $reason: the generated model names it, so it is public or internal"
+        }
         val mounted = declaration.argumentsOf(MountedCommand::class, problems)
         val aggregate = mounted?.string(AGGREGATE).orEmpty()
         val transformsTo = mounted?.types(TRANSFORMS_TO).orEmpty().flatMap { type ->

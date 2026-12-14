@@ -33,4 +33,27 @@ internal object KotlinNames {
 
     /** The qualified [name], each of its segments [quoted]. */
     fun qualified(name: String): String = name.split('.').joinToString(".") { quoted(it) }
+
+    /**
+     * [text] escaped for inclusion inside a Kotlin double-quoted string literal (`"..."`): backslashes, double quotes,
+     * template `$`, line breaks (`\r`, `\n`), tabs, backspaces, and other ASCII control characters.
+     */
+    fun escapedString(text: String): String = buildString(text.length) {
+        for (ch in text) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '$' -> append("\\$")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                '\b' -> append("\\b")
+                else -> if (ch < ' ') {
+                    append("\\u").append(ch.code.toString(16).padStart(4, '0'))
+                } else {
+                    append(ch)
+                }
+            }
+        }
+    }
 }

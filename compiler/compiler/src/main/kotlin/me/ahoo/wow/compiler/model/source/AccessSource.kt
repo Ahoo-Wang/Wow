@@ -90,7 +90,8 @@ internal object AccessSource {
             appendLine("    @kotlin.jvm.JvmField")
             appendLine(
                 "    $visibility val ${attribute.constant}: $ATTRIBUTE.$kind<$stateType, ${attribute.valueType}> = " +
-                    "$ATTRIBUTE.$factory(\"${attribute.name}\", ${attribute.valueType}::class.javaObjectType)",
+                    "$ATTRIBUTE.$factory(\"${KotlinNames.escapedString(attribute.name)}\", " +
+                    "${attribute.valueType}::class.javaObjectType)",
             )
         }
         appendLine("}")

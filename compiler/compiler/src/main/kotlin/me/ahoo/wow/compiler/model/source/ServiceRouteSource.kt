@@ -34,7 +34,7 @@ internal object ServiceRouteSource {
         handlers.forEachIndexed { index, type ->
             appendLine(
                 "        val handler$index = dependencies.get($type::class.java, null, " +
-                    "\"the service routes of ${escape(type)}\")",
+                    "\"the service routes of ${KotlinNames.escapedString(type)}\")",
             )
         }
         appendLine("        return kotlin.collections.listOf(")
@@ -42,9 +42,11 @@ internal object ServiceRouteSource {
             val handler = "handler${handlers.indexOf(route.handlerType)}"
             // An object expression's annotation is written onto its class, as a declared class's is.
             appendLine("            ${GeneratedMarks.CLASS} object : $HANDLER {")
-            appendLine("                override val context: kotlin.String = \"${escape(context)}\"")
+            val escapedContext = KotlinNames.escapedString(context)
+            val escapedName = KotlinNames.escapedString(route.name)
+            appendLine("                override val context: kotlin.String = \"$escapedContext\"")
             appendLine()
-            appendLine("                override val name: kotlin.String = \"${escape(route.name)}\"")
+            appendLine("                override val name: kotlin.String = \"$escapedName\"")
             appendLine()
             appendLine("                override suspend fun handle(")
             appendLine("                    call: me.ahoo.wow.api.route.RouteCall,")
@@ -60,18 +62,20 @@ internal object ServiceRouteSource {
 
     private fun argument(argument: RouteArgument): String = when (argument) {
         RouteArgument.Call -> "call"
-        is RouteArgument.Path -> "request.path(\"${escape(argument.name)}\", ${argument.type}::class)"
+        is RouteArgument.Path -> {
+            val escapedName = KotlinNames.escapedString(argument.name)
+            "request.path(\"$escapedName\", ${argument.type}::class)"
+        }
         is RouteArgument.Query -> {
-            val read = "request.query(\"${escape(argument.name)}\", ${argument.type}::class)"
+            val escapedName = KotlinNames.escapedString(argument.name)
+            val read = "request.query(\"$escapedName\", ${argument.type}::class)"
             if (argument.required) {
-                "$read ?: throw $MALFORMED(\"${escape(argument.name)}\", " +
-                    "\"The query parameter ${escape(argument.name)} is required.\")"
+                "$read ?: throw $MALFORMED(\"$escapedName\", " +
+                    "\"The query parameter $escapedName is required.\")"
             } else {
                 read
             }
         }
         is RouteArgument.Body -> "request.body<${argument.type}>(kotlin.reflect.typeOf<${argument.type}>())"
     }
-
-    private fun escape(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
 }

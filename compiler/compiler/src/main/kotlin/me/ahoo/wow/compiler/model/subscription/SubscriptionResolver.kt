@@ -54,6 +54,7 @@ import me.ahoo.wow.compiler.model.symbol.javaTypeOf
 import me.ahoo.wow.compiler.model.symbol.namesModuleInternal
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.sourceName
+import me.ahoo.wow.compiler.model.symbol.unreachableReason
 
 /**
  * Reads a subscription processor and checks its shape:
@@ -490,8 +491,8 @@ internal object SubscriptionResolver {
                     "processor $className is not a concrete class or an object: the generated subscriptions construct it"
                 )
             }
-            if (generateSequence<KSDeclaration>(processor) { it.parentDeclaration }.any { it.isPrivate() }) {
-                add("processor $className is private: the generated subscriptions construct it")
+            processor.unreachableReason()?.let { reason ->
+                add("processor $className $reason: the generated subscriptions construct it")
             }
             if (processor.typeParameters.isNotEmpty()) {
                 add("processor $className has type parameters: the generated subscriptions construct it")

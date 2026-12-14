@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.compiler.model.symbol
 
+import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
@@ -31,6 +32,28 @@ internal fun KSDeclaration.isModuleInternal(): Boolean =
  */
 internal fun KSDeclaration.isKotlinProtected(): Boolean =
     Modifier.PROTECTED in modifiers && origin != Origin.JAVA && origin != Origin.JAVA_LIB
+
+/**
+ * The first declaration in this declaration's nesting chain (itself, or an enclosing declaration) that generated code
+ * cannot reach because it is `private` or Kotlin `protected`; null when every declaration in the chain is reachable.
+ */
+internal fun KSDeclaration.unreachableDeclaration(): KSDeclaration? =
+    generateSequence(this) { it.parentDeclaration }.firstOrNull { it.isPrivate() || it.isKotlinProtected() }
+
+/**
+ * Why this declaration is unreachable from generated code (`"is private"`, `"is protected"`,
+ * `"is declared in private Outer"`, or `"is declared in protected Outer"`), or null when every declaration in its
+ * nesting chain is reachable.
+ */
+internal fun KSDeclaration.unreachableReason(): String? {
+    val unreachable = unreachableDeclaration() ?: return null
+    val visibility = if (unreachable.isPrivate()) "private" else "protected"
+    return if (unreachable == this) {
+        "is $visibility"
+    } else {
+        "is declared in $visibility ${unreachable.simpleName.asString()}"
+    }
+}
 
 /** Whether this type, or one of its type arguments, names a declaration that is internal to its module. */
 internal fun KSType.namesModuleInternal(): Boolean =

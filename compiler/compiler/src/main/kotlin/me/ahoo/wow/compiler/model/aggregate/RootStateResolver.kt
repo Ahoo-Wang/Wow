@@ -26,6 +26,7 @@ import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
+import me.ahoo.wow.compiler.model.symbol.unreachableReason
 
 /** Which class is an aggregate root's state, the handlers declared on the wrong one of the two, and their type parameters. */
 internal object RootStateResolver {
@@ -38,6 +39,11 @@ internal object RootStateResolver {
      * whose first parameter is a state but that takes more, and so is a state or a root with type parameters.
      */
     fun stateOf(root: KSClassDeclaration, problems: MutableList<String> = mutableListOf()): KSClassDeclaration {
+        val rootName = root.simpleName.asString()
+        root.unreachableReason()?.let { reason ->
+            problems += "aggregate root $rootName $reason: the generated model constructs it, " +
+                "so it is public or internal"
+        }
         val constructors = root.getConstructors().toList()
         fun KSValueParameter.stateClass(): KSClassDeclaration? =
             (type.resolve().declaration as? KSClassDeclaration)?.takeIf { it != root && it.hasSourcingFunctions() }
@@ -54,8 +60,11 @@ internal object RootStateResolver {
                 problems += "the root's constructor must take only its state"
             }
         } else {
+            state.unreachableReason()?.let { reason ->
+                problems += "state ${state.simpleName.asString()} $reason: the generated model constructs it, " +
+                    "so it is public or internal"
+            }
             val constructor = stateConstructors.first { it.second == state }.first
-            val rootName = root.simpleName.asString()
             if (constructor.isPrivate()) {
                 problems += "aggregate root $rootName's constructor is private: the generated model constructs it, " +
                     "so it is public or internal"
