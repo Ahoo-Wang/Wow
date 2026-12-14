@@ -70,13 +70,24 @@ export function ignorePatterns(codecovYaml) {
   );
 }
 
-/** A glob as a regular expression's source: `**` (and its `/`) any path, `*` within a segment. */
+/** A glob as a regular expression's source: `**\/` zero or more segments, `**` any path, `*` within a segment. */
 function globSource(glob) {
-  const escape = text => text.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  return glob
-    .split(/\*\*\/?/)
-    .map(part => part.split('*').map(escape).join('[^/]*'))
-    .join('.*');
+  let source = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*' && glob[i + 1] === '*') {
+      if ((i === 0 || glob[i - 1] === '/') && glob[i + 2] === '/') {
+        source += '(?:.*/)?';
+        i += 2;
+      } else {
+        source += '.*';
+        i++;
+      }
+    } else if (c === '*') source += '[^/]*';
+    else if (c === '?') source += '[^/]';
+    else source += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return source;
 }
 
 const DIFF_ESCAPES = {

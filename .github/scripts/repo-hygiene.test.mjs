@@ -144,6 +144,22 @@ test('labeler globs must match a tracked file; branch patterns and pure wildcard
   assert.deepEqual(staleLabelerGlobs(yaml, FILES), ['wow-core/**', 'api/ap']);
 });
 
+test('a labeler glob `**/` keeps its segment boundary (#9121)', () => {
+  const yaml = `- label:
+  - changed-files:
+    - any-glob-to-any-file:
+      - 'api/**/foo.md'
+`;
+  assert.deepEqual(staleLabelerGlobs(yaml, ['api/xmyfoo.md']), [
+    'api/**/foo.md',
+  ]);
+  assert.deepEqual(staleLabelerGlobs(yaml, ['api/a/xmyfoo.md']), [
+    'api/**/foo.md',
+  ]);
+  assert.deepEqual(staleLabelerGlobs(yaml, ['api/foo.md']), []);
+  assert.deepEqual(staleLabelerGlobs(yaml, ['api/a/b/foo.md']), []);
+});
+
 test('a CI script must be named by a workflow, a package.json script or another script', () => {
   const files = [
     '.github/scripts/called.mjs',

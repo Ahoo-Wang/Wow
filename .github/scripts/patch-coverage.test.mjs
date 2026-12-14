@@ -224,9 +224,17 @@ coverage:
 `);
   const ignored = path => patterns.some(pattern => pattern.test(path));
   assert.ok(ignored('core/spi/src/main/kotlin/me/ahoo/wow/spi/Ddl.kt'));
+  assert.ok(ignored('examples/generated/B.kt'));
   assert.ok(ignored('examples/eshop/a/generated/B.kt'));
+  assert.ok(!ignored('examples/eshop/a/mygenerated/B.kt'));
   assert.ok(!ignored('examples/eshop/a/generated/c/B.kt'));
   assert.ok(!ignored(KT));
+  // Leading `**/` names whole path segments, not a segment suffix (#9121).
+  const leading = ignorePatterns('\nignore:\n  - "**/generated/**"\n');
+  assert.equal(leading[0].test('generated/X.kt'), true);
+  assert.equal(leading[0].test('a/b/generated/X.kt'), true);
+  assert.equal(leading[0].test('mygenerated/X.kt'), false);
+  assert.equal(leading[0].test('a/b/mygenerated/X.kt'), false);
   assert.deepEqual(ignorePatterns('coverage: {}'), []);
   // The repository's own list reads.
   assert.ok(
