@@ -64,6 +64,35 @@ const NOTHING =
   /^[*_]*(?:none|no|n\/?a)(?:[ \t]+breaking[ \t]+changes?)?[*_]*(?:[.:,]|[ \t]*(?:\n|$))/i;
 
 /**
+ * Strips CommonMark fenced code blocks (backtick or tilde, at least three
+ * characters), including blocks indented under list items and longer fences
+ * wrapping shorter inner fences.
+ */
+function stripCodeFences(text) {
+  const kept = [];
+  let fenceChar = null;
+  let fenceLen = 0;
+  for (const line of text.split('\n')) {
+    if (fenceChar === null) {
+      const open = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+      if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+        fenceChar = open[1][0];
+        fenceLen = open[1].length;
+        continue;
+      }
+      kept.push(line);
+    } else {
+      const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+    }
+  }
+  return kept.join('\n');
+}
+
+/**
  * Whether a pull request description declares a breaking change: a
  * `BREAKING CHANGE:` line, the template's breaking box ticked, or a
  * `## Breaking` / `## Breaking changes` section (level 2 or 3) whose body is
@@ -71,10 +100,10 @@ const NOTHING =
  * (`NOTHING`). Text inside code fences and HTML comments does not count.
  */
 export function isBreakingBody(body) {
-  const prose = (body ?? '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/^```[\s\S]*?^```/gm, '')
-    .replace(/<!--[\s\S]*?-->/g, '');
+  const prose = stripCodeFences((body ?? '').replace(/\r\n?/g, '\n')).replace(
+    /<!--[\s\S]*?-->/g,
+    '',
+  );
   if (
     /^BREAKING[ -]CHANGE:/m.test(prose) ||
     /^\s*[-*]\s+\[[xX]\]\s+\*\*Breaking\*\*/m.test(prose)
