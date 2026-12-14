@@ -99,13 +99,12 @@ class RehearsalDriver(private val args: List<String>) {
         val tenants = options["tenants"]?.toInt() ?: DEFAULT_TENANTS
         val stats = Stats()
         val book = ConcurrentHashMap<String, BookedOrder>()
-        parallel(0 until orders) { index ->
+        val thrown = parallel(0 until orders, stats::countFailure) { index ->
             val random = Random(index)
             val ref =
                 OrderRef("o-%08d".format(index), "t${index % tenants}", "c-%06d".format(index % carts.coerceAtLeast(1)))
             book[ref.id] = lifecycle(endpoints, ref, random, Random(index + TAG_SEED), stats)
-        }
-        parallel(0 until carts) { index ->
+        } + parallel(0 until carts, stats::countFailure) { index ->
             val customer = "c-%06d".format(index)
             repeat(1 + index % 3) { line ->
                 stats.count(
@@ -120,9 +119,12 @@ class RehearsalDriver(private val args: List<String>) {
             required("book")
         ).writeText(book.values.sortedBy { it.ref.id }.joinToString("\n", postfix = "\n") { it.line() })
         println(
-            stats.json("seed", "\"orders\":$orders,\"carts\":$carts,\"tenants\":$tenants,\"tags\":${stats.tags.get()}")
+            stats.json(
+                "seed",
+                "\"orders\":${book.size},\"carts\":$carts,\"tenants\":$tenants,\"tags\":${stats.tags.get()}"
+            )
         )
-        return if (stats.failed.get() == 0L) OK else FAILED
+        return if (thrown == 0L && stats.failed.get() == 0L) OK else FAILED
     }
 
     /** Creates [ref] and takes it as far through its lifecycle as [random] draws, tagging it as [tagging] draws. */
@@ -167,7 +169,7 @@ class RehearsalDriver(private val args: List<String>) {
             options["create"]?.toLong() ?: 0,
         )
         val deadline = System.nanoTime() + required("seconds").toLong() * NANOS_PER_SECOND
-        parallel(0 until concurrency) { worker ->
+        val thrown = parallel(0 until concurrency, run.stats::countFailure) { worker ->
             val random = Random(worker * WORKER_SEED + System.nanoTime())
             while (System.nanoTime() < deadline && run.next(random)) {
                 // Each call sends one command.
@@ -180,7 +182,7 @@ class RehearsalDriver(private val args: List<String>) {
             ).writeText(run.touched.values.sortedBy { it.ref.id }.joinToString("\n", postfix = "\n") { it.line() })
         }
         println(run.stats.json("traffic", "\"touched\":${run.touched.size},\"created\":${run.createdCount()}"))
-        return OK
+        return if (thrown == 0L) OK else FAILED
     }
 
     /**
@@ -276,15 +278,15 @@ class RehearsalDriver(private val args: List<String>) {
         val orders = File(required("book")).readLines().filter { it.isNotBlank() }.map(BookedOrder::parse)
             .filterIndexed { index, _ -> index % every == 0 }
         val states = ConcurrentHashMap<String, JsonNode>()
-        parallel(orders.indices) { index ->
+        val thrown = parallel(orders.indices) { index ->
             val order = orders[index]
             endpoints.orderState(order.ref)?.let { (_, state) -> states[order.ref.id] = normalized(state) }
         }
         val out = Endpoints.MAPPER.createObjectNode()
         states.toSortedMap().forEach { (id, state) -> out.set(id, state) }
         File(required("out")).writeText(Endpoints.MAPPER.writeValueAsString(out))
-        println("""{"command":"states","sampled":${orders.size},"read":${states.size}}""")
-        return if (states.size == orders.size) OK else FAILED
+        println("""{"command":"states","sampled":${orders.size},"read":${states.size},"failed":$thrown}""")
+        return if (thrown == 0L && states.size == orders.size) OK else FAILED
     }
 
     private fun access(): Int {
@@ -295,7 +297,7 @@ class RehearsalDriver(private val args: List<String>) {
             .filter { it.ref.tenant == tenant }
         // Each order's version and region, read by a caller of the whole tenant.
         val read = ConcurrentHashMap<String, Pair<Int, String?>>()
-        parallel(orders.indices) { index ->
+        val readFailed = parallel(orders.indices) { index ->
             val ref = orders[index].ref
             endpoints.accessState(ref)?.let { (version, state) ->
                 read[ref.id] = version to state.get("region")?.takeUnless { it.isNull }?.asString()
@@ -304,7 +306,8 @@ class RehearsalDriver(private val args: List<String>) {
         val region = read.values.mapNotNull { it.second }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
         if (region == null) {
             println(
-                """{"command":"access","tenant":"$tenant","orders":${orders.size},"read":${read.size},"tagged":0}"""
+                """{"command":"access","tenant":"$tenant","orders":${orders.size},"read":${read.size},""" +
+                    """"tagged":0,"failed":$readFailed}"""
             )
             return FAILED
         }
@@ -313,7 +316,7 @@ class RehearsalDriver(private val args: List<String>) {
         val streams = AtomicLong()
         val wrongStates = AtomicLong()
         val wrongStreams = AtomicLong()
-        parallel(sampled.indices) { index ->
+        val probeFailed = parallel(sampled.indices) { index ->
             val ref = sampled[index].ref
             val (version, tagged) = read.getValue(ref.id)
             val sees = tagged == region
@@ -326,15 +329,16 @@ class RehearsalDriver(private val args: List<String>) {
             }
             if (endpoints.streams(ref, region) != if (sees) version.toLong() else 0L) wrongStreams.incrementAndGet()
         }
+        val failed = readFailed + probeFailed
         val listed = endpoints.streamOrders(tenant, region, LIST_LIMIT)
         val leaked = listed.count { id -> read[id]?.second != region }
         println(
             """{"command":"access","tenant":"$tenant","region":"$region","orders":${orders.size},"read":${read.size},""" +
                 """"sampled":${sampled.size},"visible":${visible.get()},"streams":${streams.get()},""" +
                 """"wrongStates":${wrongStates.get()},"wrongStreams":${wrongStreams.get()},""" +
-                """"listed":${listed.size},"leaked":$leaked}""",
+                """"listed":${listed.size},"leaked":$leaked,"failed":$failed}""",
         )
-        val wrong = wrongStates.get() + wrongStreams.get() + leaked
+        val wrong = wrongStates.get() + wrongStreams.get() + leaked + failed
         return if (read.size == orders.size && listed.isNotEmpty() && wrong == 0L) OK else FAILED
     }
 
@@ -363,8 +367,13 @@ class RehearsalDriver(private val args: List<String>) {
         else -> left == right
     }
 
-    private fun parallel(range: Iterable<Int>, task: (Int) -> Unit) {
+    private fun parallel(
+        range: Iterable<Int>,
+        onFailure: ((Exception) -> Unit)? = null,
+        task: (Int) -> Unit,
+    ): Long {
         val permits = Semaphore(concurrency)
+        val failures = AtomicLong()
         Executors.newVirtualThreadPerTaskExecutor().use { executor ->
             range.forEach { index ->
                 permits.acquire()
@@ -372,6 +381,8 @@ class RehearsalDriver(private val args: List<String>) {
                     try {
                         task(index)
                     } catch (failure: Exception) {
+                        failures.incrementAndGet()
+                        onFailure?.invoke(failure)
                         System.err.println("task $index failed: $failure")
                     } finally {
                         permits.release()
@@ -379,6 +390,7 @@ class RehearsalDriver(private val args: List<String>) {
                 }
             }
         }
+        return failures.get()
     }
 
     private fun createBody(random: Random, quantity: Int): String =
@@ -434,10 +446,19 @@ class RehearsalDriver(private val args: List<String>) {
             }
         }
 
+        fun countFailure(failure: Exception) {
+            sent.incrementAndGet()
+            failed.incrementAndGet()
+            errors.computeIfAbsent(failure.toString().take(ERROR_KEY)) { AtomicLong() }.incrementAndGet()
+        }
+
         fun json(command: String, extra: String): String {
             val seconds = (System.nanoTime() - started).toDouble() / NANOS_PER_SECOND
             val errorList = errors.entries.sortedByDescending { it.value.get() }.take(MAX_PRINTED)
-                .joinToString(",") { (error, count) -> "\"${error.replace("\"", "'")}\":${count.get()}" }
+                .joinToString(",") { (error, count) ->
+                    val sanitized = error.replace("\\", "\\\\").replace("\"", "'").replace('\n', ' ').replace('\r', ' ')
+                    "\"$sanitized\":${count.get()}"
+                }
             return """{"command":"$command",$extra,"commands":${sent.get()},"failed":${failed.get()},""" +
                 """"seconds":${"%.1f".format(seconds)},"perSecond":${"%.0f".format(sent.get() / seconds)},"errors":{$errorList}}"""
         }

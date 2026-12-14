@@ -218,7 +218,8 @@ internal class MongoTailReads(
     /**
      * The counter of [partition], then each of [known]'s entries and placeholders of `last + 1 .. end`, in one
      * aggregation over the counters (within [session] when given): the placeholders final by [read]'s rule are among
-     * its gaps (and the seals' among [Window.finalSealed]), the seals' others apart ([Window.notFinal]).
+     * its gaps (and the seals' among [Window.finalSealed]), the seals' others apart ([Window.notFinal]). A partition
+     * without its counter document is refused, as [headOf] refuses it.
      */
     private fun window(
         partition: Int,
@@ -259,11 +260,12 @@ internal class MongoTailReads(
                 else -> entries[sequence] = documents.entryOf(known[branch].aggregate, document)
             }
         }
-        val blocks = sequencer.openBlocks(counter)
-        val notFinal = notFinal(sealed, blocks, counter?.getLong(SEQUENCE) ?: 0L)
+        val partitionCounter = checkNotNull(counter) { "The log of $context has no counter of partition $partition." }
+        val blocks = sequencer.openBlocks(partitionCounter)
+        val notFinal = notFinal(sealed, blocks, partitionCounter.getLong(SEQUENCE) ?: 0L)
         val finalSealed = sealed - notFinal
         finalSealed.forEach { gaps.merge(it, it, ::maxOf) }
-        return Window(counter, blocks, entries, gaps, notFinal, finalSealed)
+        return Window(partitionCounter, blocks, entries, gaps, notFinal, finalSealed)
     }
 
     /**
@@ -363,7 +365,7 @@ internal class MongoTailReads(
      * past it ([beyond]).
      */
     private fun pastWindow(
-        counter: Document?,
+        counter: Document,
         next: Long,
         end: Long,
         partition: Int,
@@ -374,8 +376,8 @@ internal class MongoTailReads(
      * Whether something may lie past the window ending at [end] that its read could not see: the run stopped inside it
      * at [next], and [counter] reserved sequences after it (blocks of some node, in part at least).
      */
-    private fun unread(counter: Document?, next: Long, end: Long): Boolean =
-        next <= end && (counter?.getLong(SEQUENCE) ?: 0L) > end
+    private fun unread(counter: Document, next: Long, end: Long): Boolean =
+        next <= end && (counter.getLong(SEQUENCE) ?: 0L) > end
 
     /**
      * Whether a collection of [known] holds an entry or placeholder of [partition] after the sequence [end], in one
@@ -545,7 +547,7 @@ internal class MongoTailReads(
  * placeholders not final yet ([notFinal]), and the seals' final placeholders ([finalSealed]).
  */
 private class Window(
-    val counter: Document?,
+    val counter: Document,
     val blocks: List<MongoSequencer.OpenBlock>,
     val entries: MutableMap<Long, LogEntry>,
     val gaps: Map<Long, Long>,

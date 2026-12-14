@@ -41,12 +41,35 @@ class MongoTailReadsTest : MongoLogFixtures() {
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
             .getCollection(countersCollection(context))
             .deleteOne(Filters.eq("_id", 1))
-        // A damaged store: the partition is not empty, it has no counter, and both reads say so.
+        // A damaged store: the partition is not empty, it has no counter, and every read says so.
         val missing = "The log of $context has no counter of partition 1."
         assertThrownBy<IllegalStateException> { runBlocking { log.head(1) } }.hasMessage(missing)
         assertThrownBy<IllegalStateException> { runBlocking { log.heads(listOf(0, 1)) } }.hasMessage(missing)
         assertThrownBy<IllegalStateException> { runBlocking { log.lineage(1) } }.hasMessage(missing)
+        assertThrownBy<IllegalStateException> { runBlocking { log.tail(1).first() } }.hasMessage(missing)
     }
+
+    @Test
+    fun `the tail of a partition whose counter is gone refuses instead of delivering and waiting silently`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext()
+            val log = MongoLogFixture.log(1, context)
+            val order = AggregateType(context, "order")
+            for (version in 1..3) {
+                log.append(stream("a-$version", 1, aggregate = order))
+                    .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            }
+            MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+                .getCollection(countersCollection(context))
+                .deleteOne(Filters.eq(MongoEventLog.ID, 0))
+
+            val missing = "The log of $context has no counter of partition 0."
+            assertThrownBy<IllegalStateException> { runBlocking { log.head(0) } }.hasMessage(missing)
+            val failure = withTimeout(TAIL_TIMEOUT_MS) {
+                assertThrownBy<IllegalStateException> { runBlocking { log.tail(0).take(5).toList() } }
+            }
+            failure.hasMessage(missing)
+        }
 
     @Test
     fun `a partition's stored lineage reads back`(): Unit =
@@ -117,7 +140,7 @@ class MongoTailReadsTest : MongoLogFixtures() {
     }
 
     @Test
-    fun `a seal's placeholder read without the partition's counter, or without its sequence, is not final`(): Unit =
+    fun `a read refuses a missing counter and treats a counter without its sequence as non-final for seals`(): Unit =
         runBlocking {
             // Node Z's block, sealed whole by another node and off the list: its placeholders are final.
             val context = MongoLogFixture.newContext()
@@ -129,9 +152,10 @@ class MongoTailReadsTest : MongoLogFixtures() {
             val block = node.blocks().single()
             node.placeholders.seal(0, block)
             node.reads.read(0, first).through.assert().isEqualTo(block.to)
-            // A damaged store: without its counter, or with one that has no sequence, a read cannot know the block.
+            // A damaged store: without its counter the read refuses; with one lacking its sequence it cannot know the block.
             node.counters.deleteOne(Filters.eq("_id", 0))
-            node.reads.read(0, first).through.assert().describedAs("without the counter").isEqualTo(first)
+            assertThrownBy<IllegalStateException> { node.reads.read(0, first) }
+                .hasMessage("The log of $context has no counter of partition 0.")
             node.counters.insertOne(Document("_id", 0))
             node.reads.read(0, first).through.assert().describedAs("with a counter without its sequence")
                 .isEqualTo(first)

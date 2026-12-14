@@ -27,6 +27,7 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.mongo.MongoNames
@@ -172,6 +173,50 @@ class MongoTailReadsConfirmTest {
         sparseMatch.toJson().assert()
             .contains("\"\$in\": [${positionId(0, 2)}, ${positionId(0, 4)}]")
             .contains("\"\$exists\": true")
+    }
+
+    @Test
+    fun `read refuses a partition whose counter document is missing on replica set and mongos`() {
+        val expected = "The log of $context has no counter of partition 0."
+        // Replica set: entries exist in collections, counter document is absent.
+        val replica = Harness(mongos = false)
+        replica.mainDocs = listOf(streamDoc(1, "o-1", order, branch = 0))
+        assertThrownBy<IllegalStateException> { replica.reads.read(0, 0) }.hasMessage(expected)
+
+        // Mongos: counter document is absent; refusal still closes the causal session without confirming.
+        val sharded = Harness(mongos = true)
+        sharded.mainDocs = listOf(sealedDoc(sequence = 2, branch = 0))
+        assertThrownBy<IllegalStateException> { sharded.reads.read(0, 1) }.hasMessage(expected)
+        verify(exactly = 1) { sharded.session.close() }
+        sharded.confirmPipelines.assert().isEmpty()
+    }
+
+    @Test
+    fun `read treats a counter document without a sequence field as zero reserved`() {
+        val harness = Harness(mongos = false, tailBatch = 2)
+        // Counter document is present (no branch field), but lacks the `sequence` field.
+        harness.mainDocs = listOf(
+            Document(),
+            sealedDoc(sequence = 2, branch = 0),
+        )
+        val batch = harness.reads.read(0, 1)
+        batch.entries.assert().isEmpty()
+        batch.through.assert().isEqualTo(1)
+        batch.missing.assert().isEqualTo(2L)
+        batch.sealing.assert().isTrue()
+
+        // Counter without sequence also triggers unread=false when nothing is past run.
+        harness.mainDocs = listOf(Document())
+        val empty = harness.reads.read(0, 0)
+        empty.entries.assert().isEmpty()
+        empty.through.assert().isEqualTo(0)
+        empty.missing.assert().isNull()
+
+        // Counter with sequence past end exercises the non-null sequence path of unread/pastWindow.
+        harness.mainDocs = listOf(counter(reserved = 10))
+        val beyond = harness.reads.read(0, 0)
+        beyond.through.assert().isEqualTo(0)
+        beyond.missing.assert().isNull()
     }
 
     private fun counter(reserved: Long, blocks: List<MongoSequencer.OpenBlock> = emptyList()): Document {
