@@ -18,18 +18,40 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * Two routes whose templates differ only in their variables' names match the same requests (#6284): the edge would
- * mount both and serve every request with the first, so they conflict as two routes of one path do.
+ * Two routes whose templates differ only in their variables' names match the same requests (#6284, #9424): the edge
+ * would mount both and serve every request with the first, so they conflict as two routes of one path do, whether the
+ * variable is plain (`{id}`), regex-constrained (`{kind:[a-z]+}`, `{year:[0-9]{4}}`), or catch-all (`{*rest}`).
  */
 class RouteTemplateConflictsTest {
     private fun route(name: String, path: String, method: String = "GET") =
         ServiceRouteManifest(
             name,
             RouteManifest(method, path),
-            parameters = Regex("\\{([^/{}]+)}").findAll(path).map { it.groupValues[1] }.distinct().map { variable ->
+            parameters = pathVariables(path).map { variable ->
                 RouteParameterManifest(variable, RouteParameterManifest.Location.PATH, mapOf("type" to "string"))
-            }.toList(),
+            },
         )
+
+    private fun pathVariables(path: String): List<String> {
+        val names = linkedSetOf<String>()
+        for (segment in path.split('/')) {
+            var depth = 0
+            var start = -1
+            for (index in segment.indices) {
+                when (segment[index]) {
+                    '{' -> {
+                        if (depth == 0) start = index + 1
+                        depth++
+                    }
+                    '}' -> if (depth > 0 && --depth == 0) {
+                        val name = segment.substring(start, index).removePrefix("*").substringBefore(':')
+                        if (name.isNotEmpty()) names += name
+                    }
+                }
+            }
+        }
+        return names.toList()
+    }
 
     /** The domain's fragment, with [routes] as its context's service routes. */
     private fun domain(vararg routes: ServiceRouteManifest): ManifestFragment = Manifests.fragment().let { fragment ->
@@ -90,5 +112,71 @@ class RouteTemplateConflictsTest {
         )
         merged.contexts.single().routes.map { it.name }.assert()
             .containsExactlyInAnyOrder("byId", "putById", "other", "latest", "deeper")
+    }
+
+    @Test
+    fun `constrained variables of one constraint named apart should conflict, including nested quantifiers`() {
+        conflicts(
+            domain(route("byKind", "/shop/entries/{kind:[a-z]+}"), route("byType", "/shop/entries/{type:[a-z]+}")),
+        ).assert().containsExactly(
+            "routes GET /shop/entries/{kind:[a-z]+} and GET /shop/entries/{type:[a-z]+} match the same requests: " +
+                "declared by service route shop.byKind (domain.json) as /shop/entries/{kind:[a-z]+} and " +
+                "service route shop.byType (domain.json) as /shop/entries/{type:[a-z]+}",
+        )
+        conflicts(
+            domain(route("byYear", "/shop/entries/{year:[0-9]{4}}"), route("byYr", "/shop/entries/{yr:[0-9]{4}}")),
+        ).assert().containsExactly(
+            "routes GET /shop/entries/{year:[0-9]{4}} and GET /shop/entries/{yr:[0-9]{4}} match the same requests: " +
+                "declared by service route shop.byYear (domain.json) as /shop/entries/{year:[0-9]{4}} and " +
+                "service route shop.byYr (domain.json) as /shop/entries/{yr:[0-9]{4}}",
+        )
+    }
+
+    @Test
+    fun `constrained variables of different constraints or a plain variable beside a constrained one should merge`() {
+        val merged = ManifestMerger.merge(
+            listOf(
+                domain(
+                    route("byKind", "/shop/entries/{kind:[a-z]+}"),
+                    route("byNumber", "/shop/entries/{n:[0-9]+}"),
+                    route("byYear", "/shop/entries/{year:[0-9]{4}}"),
+                    route("byPlain", "/shop/entries/{id}"),
+                    route("byCatchAll", "/shop/entries/{*rest}"),
+                ),
+            ),
+        )
+        merged.contexts.single().routes.map { it.name }.assert()
+            .containsExactlyInAnyOrder("byKind", "byNumber", "byYear", "byPlain", "byCatchAll")
+    }
+
+    @Test
+    fun `two catch-all variables named apart should conflict`() {
+        conflicts(
+            domain(route("rest", "/shop/entries/{*rest}"), route("tail", "/shop/entries/{*tail}")),
+        ).assert().containsExactly(
+            "routes GET /shop/entries/{*rest} and GET /shop/entries/{*tail} match the same requests: declared by " +
+                "service route shop.rest (domain.json) as /shop/entries/{*rest} and " +
+                "service route shop.tail (domain.json) as /shop/entries/{*tail}",
+        )
+    }
+
+    @Test
+    fun `mixed literal and variable segments named apart should conflict while stray or unclosed braces stay distinct`() {
+        conflicts(
+            domain(
+                route("byKind", "/shop/entries/by-{kind:[a-z]+}"),
+                route("byType", "/shop/entries/by-{type:[a-z]+}"),
+            ),
+        ).single().assert().contains("match the same requests")
+        val merged = ManifestMerger.merge(
+            listOf(
+                domain(
+                    route("strayClose", "/shop/entries/{a}b}c"),
+                    route("unclosed", "/shop/entries/x{unclosed"),
+                ),
+            ),
+        )
+        merged.contexts.single().routes.map { it.name }.assert()
+            .containsExactlyInAnyOrder("strayClose", "unclosed")
     }
 }
