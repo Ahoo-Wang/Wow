@@ -18,6 +18,7 @@ import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.http.HttpJson
+import me.ahoo.wow.http.SecurityHeaders
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -78,6 +79,7 @@ class GlobalErrors(
         (ex as? ResponseStatusException)?.let { response.headers.addAll(it.headers) }
         response.headers.contentType = MediaType.APPLICATION_PROBLEM_JSON
         problem.retryAfterHeader?.let { response.headers.set(HttpHeaders.RETRY_AFTER, it.toString()) }
+        SecurityHeaders.applyDefaults(response.headers)
         return response.writeWith(
             Mono.fromSupplier { response.bufferFactory().wrap(HttpJson.write(problem.members())) }
         )

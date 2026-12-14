@@ -593,13 +593,15 @@ class ScheduleOpsTest {
             ),
         ).single().assert().isTrue()
 
-        // Full manual run without custom now covers the due slot and advances the tick timer to slot 2 (next day).
+        // Full manual run without custom now commits the due slot's own tick and advances the tick timer to slot 2.
         val ran = n.schedules.runJob(RunJobRequest(SHOP, "due-job"))
-        ran.status.assert().isEqualTo(TriggerStatus.EXECUTED)
+        ran.status.assert().isEqualTo(TriggerStatus.DISPATCHED)
+        ran.commands.single().commandType.assert().isEqualTo(ScheduleJobs.TICK_JOB)
         val after = n.timers().find(instanceRef, ScheduleJobs.TICK_KEY)!!
         after.status.assert().isEqualTo(TimerStatus.PENDING)
         after.slot.assert().isEqualTo(2L)
         (after.slotDueAt > dueAt).assert().isTrue()
+        eventually { runs.get() == 1 }
 
         // When the tick timer is actively FIRING on another node, runJob reports IN_PROGRESS instead of duplicating.
         n.timers().settle(

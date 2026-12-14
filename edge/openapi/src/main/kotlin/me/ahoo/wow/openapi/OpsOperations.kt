@@ -284,14 +284,26 @@ internal class OpsOperations(private val errors: ErrorResponses) {
 
     private fun runJobResponseSchema(): Map<String, Any?> = objectSchema(
         properties = mapOf(
-            "status" to type("string"),
+            "status" to obj(
+                "type" to "string",
+                "enum" to listOf("executed", "dispatched", "no-work", "disabled", "in-progress", "failed"),
+                "description" to "Run outcome: 'executed' or 'no-work' for synchronous in-process runs; " +
+                    "'dispatched' when a due slot committed its own TickJob under the slot's id for every bound " +
+                    "subscription to handle (with retry, parking, and regular-tick deduplication); 'in-progress' " +
+                    "when another run or prior tick is active; 'disabled' or 'failed' otherwise.",
+            ),
             "context" to type("string"),
             "job" to type("string"),
             "tenantId" to nullable(type("string")),
             "now" to obj("type" to "string", "format" to "date-time"),
             "filteredOut" to type("integer"),
             "reason" to type("string"),
-            "commands" to array(triggeredCommandSchema()),
+            "commands" to obj(
+                "type" to "array",
+                "items" to triggeredCommandSchema(),
+                "description" to "Settled TickJob command(s) for dispatched due-slot runs, and/or synchronously " +
+                    "executed derived commands for in-process runs.",
+            ),
         ),
         required = listOf("status", "context", "job", "now", "filteredOut", "commands"),
     )

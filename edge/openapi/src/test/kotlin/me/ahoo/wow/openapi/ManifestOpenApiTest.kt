@@ -169,6 +169,21 @@ class ManifestOpenApiTest {
         runJob["operationId"].assert().isEqualTo("wow.ops.schedules.runJob")
         runJob["tags"].assert().isEqualTo(listOf(ManifestOpenApi.OPS_TAG))
         runJob[Json.EXPERIMENTAL].assert().isEqualTo(true)
+
+        @Suppress("UNCHECKED_CAST")
+        val runJobOk = (runJob["responses"] as Map<String, Map<String, Any?>>).getValue("200")
+
+        @Suppress("UNCHECKED_CAST")
+        val runJobContent = runJobOk["content"] as Map<String, Map<String, Any?>>
+
+        @Suppress("UNCHECKED_CAST")
+        val runJobSchema = runJobContent.getValue("application/json")["schema"] as Map<String, Any?>
+
+        @Suppress("UNCHECKED_CAST")
+        val statusSchema = (runJobSchema["properties"] as Map<String, Map<String, Any?>>).getValue("status")
+        statusSchema["enum"].assert().isEqualTo(
+            listOf("executed", "dispatched", "no-work", "disabled", "in-progress", "failed"),
+        )
         assertOpsStatuses(withOps, paths)
     }
 

@@ -113,7 +113,8 @@ internal object PriorTicks {
         TimerOutcomes.SKIPPED,
     )
 
-    private fun resendingReason(job: ScheduleJob, instanceRef: AggregateRef): String =
+    /** Why a manual run waits when the claimed slot's own tick may still be on its way. */
+    fun resendingReason(job: ScheduleJob, instanceRef: AggregateRef): String =
         "Job '${job.name}' instance '${instanceRef.id}' is being run: a send of the tick of its current slot failed " +
             "or ended with its outcome unknown, so that tick may still commit, and the owner of its partition sends " +
             "the slot again under its own id once it is due. Nothing was run. Run the job again once the slot's tick has committed " +
