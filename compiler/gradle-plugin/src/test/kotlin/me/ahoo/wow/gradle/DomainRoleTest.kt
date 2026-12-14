@@ -284,7 +284,17 @@ class DomainRoleTest {
         // The service's contract is its committed baseline: the java component offers no Manifest, nor the contract.
         project.configurations.findByName("wowManifestElements").assert().isNull()
         val component = project.components.getByName("java") as SoftwareComponentInternal
-        component.usages.map { it.name }.assert().doesNotContain(WowPlugin.CONTRACT_ELEMENTS, "wowManifestElements")
+        component.usages.map { it.name }.assert().doesNotContain(
+            WowPlugin.CONTRACT_ELEMENTS,
+            "wowManifestElements",
+            DomainRole.CONTRACT_PEERS,
+            DomainRole.CONTRACT_PEER_TYPES,
+            DomainRole.CONTRACT_PEER_DEPS,
+        )
+        val peers = project.configurations.getByName(DomainRole.CONTRACT_PEERS)
+        peers.isCanBeConsumed.assert().isFalse()
+        peers.isCanBeResolved.assert().isTrue()
+        peers.isTransitive.assert().isFalse()
     }
 
     /** A class Gradle decorates when it creates an instance, as it does a plugin's extension. */

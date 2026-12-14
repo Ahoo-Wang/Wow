@@ -55,10 +55,12 @@ import me.ahoo.wow.api.schedule.Misfire
  * full type name (`inventory.stock.ReserveStock`) or a system command's system name (`wow.lifecycle.TransferOwner`),
  * where the writer can name it; otherwise by the schema reference of its class (`#/$defs/<binary name>`), whose schema
  * the document keeps ([Manifest.schemaRefs]), so no reference dangles. A module's fragment refers by class to a command
- * its module does not decide, and so does a context's peer contract, which keeps its fragment's references. A
- * service's Manifest names each by the one command of that class a context of the service or a peer contract on its
- * class path decides ([CommandReferences]), and keeps the class when several commands share it or none of those
- * decides it. A reader reads both spellings.
+ * its module does not decide; a context's peer contract names each command its own contexts, the system commands or the
+ * peer contracts available to its build decide ([PeerContracts.contractOf], [CommandReferences]), keeping the schema
+ * reference only where several commands share the class or no peer contract at hand decides it (such as a types-only
+ * dependency in a mutual cycle). A service's Manifest names each by the one command of that class a context of the
+ * service or a peer contract on its class path decides ([CommandReferences]), and keeps the class when several commands
+ * share it or none of those decides it. A reader reads both spellings.
  *
  * Fields may be added: pass the constructor's arguments by name.
  */

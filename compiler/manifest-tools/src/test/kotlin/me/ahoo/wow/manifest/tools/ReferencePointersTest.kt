@@ -165,12 +165,24 @@ class ReferencePointersTest {
             "ordering.ExpireReservation",
             "ordering.order.RecountStock",
         )
-        // The contract keeps its fragment's references by class, by decision: it is assembled with no peer at hand.
-        val contract = PeerContracts.contractOf(listOf(completed))
-        dangling(contract).assert().isEmpty()
-        val saga = contract.contexts.single().subscriptions.single()
-        saga.derives.assert().containsExactly(Manifest.schemaRef("ordering.ReserveStock"))
-        saga.source.eventSchemas.assert().containsExactly(Manifest.schemaRef("ordering.StockReserved"))
+        // Without peer contracts at hand, undecided peer references stay by class with their schemas so none dangle.
+        val contractWithoutPeers = PeerContracts.contractOf(listOf(completed))
+        dangling(contractWithoutPeers).assert().isEmpty()
+        val sagaWithoutPeers = contractWithoutPeers.contexts.single().subscriptions.single()
+        sagaWithoutPeers.derives.assert().containsExactly(Manifest.schemaRef("ordering.ReserveStock"))
+        sagaWithoutPeers.source.eventSchemas.assert().containsExactly(Manifest.schemaRef("ordering.StockReserved"))
+
+        // With peer contracts available, peer command references resolve to wire names and drop their redundant schemas (#9260).
+        val contractWithPeers = PeerContracts.contractOf(listOf(completed), peers = listOf(inventory()))
+        dangling(contractWithPeers).assert().isEmpty()
+        val sagaWithPeers = contractWithPeers.contexts.single().subscriptions.single()
+        sagaWithPeers.derives.assert().containsExactly("inventory.stock.ReserveStock")
+        sagaWithPeers.calls.assert().containsExactly("inventory.stock.ReserveStock")
+        sagaWithPeers.committed.assert().containsExactly("inventory.stock.ReserveStock")
+        sagaWithPeers.source.eventSchemas.assert().containsExactly(Manifest.schemaRef("ordering.StockReserved"))
+        contractWithPeers.defs.keys.assert()
+            .contains("ordering.StockReserved")
+            .doesNotContain("ordering.ReserveStock")
     }
 
     @Test

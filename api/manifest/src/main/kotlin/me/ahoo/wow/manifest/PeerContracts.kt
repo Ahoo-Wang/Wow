@@ -67,23 +67,36 @@ object PeerContracts {
      * it), except that of an aggregate whose stream is published without its state (`@AggregateRoot(publishState =
      * false)`): its state stays a reference whose definition is `{"type": "object"}`, an object of
      * undisclosed structure, unless a command or an event of the contract refers to the same class.
+     *
+     * Every command a subscription refers to (`derives`, `calls`, `rejected`, `committed`, and shared subscription
+     * handlers' `derives` and `calls`) by its class's schema reference (`#/$defs/<key>`) is named by its wire name
+     * ([CommandReferences]) wherever [fragments], the peer contracts [peers] or [systemCommands] decide it, and schemas
+     * held only by rewritten references leave `$defs`; a command no contract at hand decides, or a class several
+     * commands share, stays a schema reference with its schema so no reference dangles (#9260).
      */
     @InternalWowApi
-    fun contractOf(fragments: List<Manifest>, service: String? = null): Manifest {
+    fun contractOf(
+        fragments: List<Manifest>,
+        service: String? = null,
+        peers: List<Manifest> = emptyList(),
+        systemCommands: Map<String, String> = emptyMap(),
+    ): Manifest {
         val contexts = fragments.flatMap { it.contexts }.sortedBy { it.name }.map(::contractOf)
         val defs = fragments.fold(emptyMap<String, Any?>()) { all, fragment -> all + fragment.defs }
         val errors = fragments.flatMap { it.errors }.distinctBy { it.code }
-        val contract = Manifest(
+        val base = Manifest(
             service = service?.takeIf { it.isNotBlank() }?.let { ServiceInfo(it) },
             contexts = contexts,
             errors = errors,
             // The markers of the fragments it keeps a context of; each context and aggregate keeps its own.
             requires = ManifestFeatures.union(fragments.filter { it.contexts.isNotEmpty() }.map { it.requires }),
+            defs = defs,
         )
-        val withheld = contexts.flatMap(::withheldStates)
+        val contract = CommandReferences(listOf(base) + peers, systemCommands).resolve(base)
+        val withheld = contract.contexts.flatMap(::withheldStates)
         // Each withheld state once: a command or an event may refer to the same class.
         val refs = contract.schemaRefs.toMutableList().apply { withheld.forEach { remove(it) } }
-        val reached = referenced(refs, defs)
+        val reached = referenced(refs, contract.defs)
         val opaque = withheld.map(Manifest::schemaKey).filterNot { it in reached }.associateWith { WITHHELD_STATE }
         return contract.copyWith(defs = (reached + opaque).toSortedMap())
     }
@@ -239,7 +252,9 @@ object PeerContracts {
      * command and event classes are its own ([owns], by binary name). A context with none of its classes is another
      * api module's, and is left out; a context with some of them and not others fails, as does a context two
      * contracts declare. Null when no context is the api module's. Each context and aggregate keeps its markers
-     * (`requires`), and the contract's are those of the contracts it keeps a context of.
+     * (`requires`), and the contract's are those of the contracts it keeps a context of. Any remaining command schema
+     * references decided by the assembled contexts or [systemCommands] are rewritten to their wire names
+     * ([CommandReferences]), pruning schemas only those references held (#9260).
      *
      * @throws IllegalStateException listing every problem.
      */
@@ -247,6 +262,14 @@ object PeerContracts {
     fun assemble(
         owner: String,
         contracts: List<ManifestFragment>,
+        owns: (String) -> Boolean,
+    ): Manifest? = assemble(owner, contracts, emptyMap(), owns)
+
+    @InternalWowApi
+    fun assemble(
+        owner: String,
+        contracts: List<ManifestFragment>,
+        systemCommands: Map<String, String>,
         owns: (String) -> Boolean,
     ): Manifest? {
         val problems = mutableListOf<String>()
@@ -299,8 +322,10 @@ object PeerContracts {
             errors = kept.flatMap { it.first.manifest.errors }.distinctBy { it.code },
             // The markers of the contracts it keeps a context of; each context and aggregate keeps its own.
             requires = ManifestFeatures.union(kept.map { it.first }.distinct().map { it.manifest.requires }),
+            defs = defs,
         )
-        return contract.copyWith(defs = referenced(contract.schemaRefs, defs))
+        val resolved = CommandReferences(listOf(contract), systemCommands).resolve(contract)
+        return resolved.copyWith(defs = referenced(resolved.schemaRefs, resolved.defs))
     }
 
     /**

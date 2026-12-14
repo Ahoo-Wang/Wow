@@ -385,12 +385,15 @@ object ManifestTools {
      * Writes the peer contract of the domain module [module]'s completed [fragments] into [output]
      * ([PeerContracts.contractOf]), naming the [service] that hosts its contexts when given, and the package of its
      * contexts' generated code, its [contractPackage], into [packages] ([ContractPackages]); what the Gradle plugin's
-     * `generateWowContract` does. A module with a context and no [contractPackage] fails, naming the line to add, and so
-     * does one whose [contractPackage] is no Java package name. A context whose command or event classes are in an
-     * entry of [unpaired] (a class path entry of a project that does not pair with the module, to that project's path)
-     * fails, naming the line that pairs them: the contract would reach no api module, and no peer would see the context.
-     * A stream declared to reveal its `DISPLAY` values that publishes none fails too ([RevealedDisplays]), and so does a
-     * contract that holds a reference whose schema it does not ([SchemaReferences]).
+     * `generateWowContract` does. Subscription command references are resolved to their wire names through the module's
+     * own contexts, [SystemCommandGroups.SENT_BY_A_SAGA] and the peer contracts found on [classpath] (read leniently
+     * as [merge] reads them, telling [warn]), excluding contexts [fragments] declare themselves (#9260). A module with
+     * a context and no [contractPackage] fails, naming the line to add, and so does one whose [contractPackage] is no
+     * Java package name. A context whose command or event classes are in an entry of [unpaired] (a class path entry of
+     * a project that does not pair with the module, to that project's path) fails, naming the line that pairs them: the
+     * contract would reach no api module, and no peer would see the context. A stream declared to reveal its `DISPLAY`
+     * values that publishes none fails too ([RevealedDisplays]), and so does a contract that holds a reference whose
+     * schema it does not ([SchemaReferences]).
      */
     @JvmStatic
     fun generateContract(
@@ -401,8 +404,21 @@ object ManifestTools {
         unpaired: Map<String, String>,
         output: File,
         packages: File,
+        classpath: List<File> = emptyList(),
+        warn: Consumer<String> = Consumer {},
     ) {
-        val contract = PeerContracts.contractOf(fragments.sortedBy { it.name }.map(ManifestJson::read), service)
+        val read = fragments.sortedBy { it.name }.map(ManifestJson::read)
+        val served = read.flatMap { it.contexts }.map { it.name }
+        val peers = PeerContracts.outside(
+            served,
+            classpath.mapNotNull { entry -> ManifestJson.contract(entry, warn::accept) },
+        ).map { it.manifest }
+        val contract = PeerContracts.contractOf(
+            read,
+            service,
+            peers = peers,
+            systemCommands = SystemCommandGroups.SENT_BY_A_SAGA.namesByClass,
+        )
         val pkg = ContractPackages.of(contractPackage, contract.contexts, contract.defs, module)
         val owners = ClassPath(unpaired.keys.map(::File))
         val problems = contract.contexts.flatMap { context ->
@@ -456,7 +472,11 @@ object ManifestTools {
                 "module carries."
         }
         val directories = classes.filter { it.isDirectory }
-        val contract = PeerContracts.assemble(owner, fragments) { binary ->
+        val contract = PeerContracts.assemble(
+            owner,
+            fragments,
+            SystemCommandGroups.SENT_BY_A_SAGA.namesByClass,
+        ) { binary ->
             val path = binary.replace('.', '/') + ".class"
             directories.any { File(it, path).isFile }
         } ?: return false

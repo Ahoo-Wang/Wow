@@ -14,13 +14,20 @@
 package me.ahoo.wow.gradle
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.lifecycle.TransferOwner
+import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.FunctionManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.SubscriptionKind
+import me.ahoo.wow.manifest.SubscriptionManifest
+import me.ahoo.wow.manifest.SubscriptionSource
 import me.ahoo.wow.manifest.tools.ManifestJson
 import org.gradle.api.Project
 import org.junit.jupiter.api.Test
@@ -117,6 +124,76 @@ class GenerateContractTest {
         ManifestJson.read(
             File(directory, "build/wow/contract.json")
         ).contexts.map { it.name }.assert().containsExactly("shop")
+    }
+
+    private fun inventoryPeerContract(): Manifest = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "inventory",
+                aggregates = listOf(
+                    AggregateManifest(
+                        "stock",
+                        state = StateManifest(Manifest.schemaRef("inventory.stock")),
+                        commands = listOf(
+                            CommandManifest(
+                                "ReserveStock",
+                                schema = Manifest.schemaRef("inventory.stock.ReserveStock"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        defs = mapOf(
+            "inventory.stock" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.StockState"),
+            "inventory.stock.ReserveStock" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.ReserveStock"),
+        ),
+    )
+
+    @Test
+    fun `generating should resolve peer and system command references to wire names using peerClasspath (#9260)`() {
+        val project = project(id = WowPlugin.ID)
+        project.extensions.getByType(WowExtension::class.java).contractPackage.set("com.example.shop.api")
+        val peerDir = File(directory, "inventory-api").also {
+            ManifestJson.write(inventoryPeerContract(), File(it, PeerContracts.RESOURCE))
+        }
+        val fragment = File(directory, "fragments/${Manifest.FRAGMENT_DIRECTORY}/shop.json")
+        val saga = SubscriptionManifest(
+            name = "ShopSaga.onOrder",
+            kind = SubscriptionKind.SAGA,
+            source = SubscriptionSource(),
+            function = FunctionManifest(FunctionKind.SAGA, "shop", "ShopSaga", "onOrder"),
+            derives = listOf(
+                Manifest.schemaRef("shop.ReserveStock"),
+                Manifest.schemaRef("shop.TransferOwner"),
+                Manifest.schemaRef("shop.Undecided"),
+            ),
+        )
+        ManifestJson.write(
+            Manifest(
+                contexts = listOf(ContextManifest("shop", subscriptions = listOf(saga))),
+                defs = mapOf(
+                    "shop.ReserveStock" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.ReserveStock"),
+                    "shop.TransferOwner" to mapOf("type" to "object", CLASS_KEYWORD to TransferOwner::class.java.name),
+                    "shop.Undecided" to mapOf("type" to "object", CLASS_KEYWORD to "elsewhere.api.Undecided"),
+                ),
+            ),
+            fragment,
+        )
+        val task = (project.tasks.getByName(WowPlugin.GENERATE_CONTRACT_TASK) as GenerateContract).apply {
+            fragments.setFrom(fragment)
+            classpathProjects.set(emptyMap())
+            peerClasspath.setFrom(peerDir)
+        }
+        task.submit(inProcessQueue(project))
+
+        val contract = ManifestJson.read(File(directory, "build/wow/contract.json"))
+        contract.contexts.single().subscriptions.single().derives.assert().containsExactly(
+            Manifest.schemaRef("shop.Undecided"),
+            "inventory.stock.ReserveStock",
+            "wow.lifecycle.TransferOwner",
+        )
+        contract.defs.keys.assert().containsExactly("shop.Undecided")
     }
 
     /** A pairing file of the api module [api] that declares [domains], as `wowPairingElements` holds it. */

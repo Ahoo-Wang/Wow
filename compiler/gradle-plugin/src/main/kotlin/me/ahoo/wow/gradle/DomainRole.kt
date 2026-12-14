@@ -141,7 +141,13 @@ internal object DomainRole {
         project.tasks.named(main.processResourcesTaskName, ProcessResources::class.java) {
             it.exclude("${FRAGMENT_RESOURCES}/**")
         }
-        contract(project, project.files(fragmentDirectory).builtBy(generate).asFileTree, extension, compileClasspath)
+        contract(
+            project,
+            main,
+            project.files(fragmentDirectory).builtBy(generate).asFileTree,
+            extension,
+            compileClasspath
+        )
     }
 
     /**
@@ -173,18 +179,22 @@ internal object DomainRole {
         }.files
 
     /**
-     * The peer contract: [GENERATE_CONTRACT_TASK] filters the completed [fragments], refusing a context whose classes
-     * are in a project of [compileClasspath] that does not pair with the module ([pairingOf]), and the
-     * [CONTRACT_ELEMENTS] variant offers the result, empty for a module of no fragment.
+     * The peer contract: [GENERATE_CONTRACT_TASK] filters the completed [fragments], resolves subscription command
+     * references to wire names using the module's own contexts, system commands, any contracts already on
+     * [compileClasspath] (`wow.contract(...)`) and published external peer contracts ([externalPeerContracts]),
+     * refuses a context whose classes are in a project of [compileClasspath] that does not pair with the module
+     * ([pairingOf]), and the [CONTRACT_ELEMENTS] variant offers the result, empty for a module of no fragment.
      */
     private fun contract(
         project: Project,
+        main: SourceSet,
         fragments: FileTree,
         extension: WowExtension,
         compileClasspath: Configuration,
     ) {
         val projects = projectsOf(compileClasspath)
         val pairing = pairingOf(project, compileClasspath)
+        val externalPeers = externalPeerContracts(project, main)
         val generate = project.tasks.register(GENERATE_CONTRACT_TASK, GenerateContract::class.java) { task ->
             task.description = "Filters the module's Manifest fragment down to the contract its api modules carry."
             task.fragments.from(fragments.matching { it.include("${FRAGMENT_RESOURCES}/**/*.json") })
@@ -195,6 +205,10 @@ internal object DomainRole {
             task.classpathEntries.from(projectEntriesOf(compileClasspath))
             task.classpathProjectPaths.set(projects.map { it.values.distinct().sorted() })
             task.pairing.from(pairing.artifacts.resolvedArtifacts.map { pairings(it).keys })
+            task.peerClasspath.from(
+                compileClasspath.incoming.artifactView { it.lenient(true) }.files,
+                externalPeers.incoming.artifactView { it.lenient(true) }.files,
+            )
             task.tools.from(toolsConfiguration(project))
             task.outputFile.set(project.layout.buildDirectory.file("wow/contract.json"))
             task.packagesFile.set(project.layout.buildDirectory.file("wow/${ApiRole.CONTRACT_PACKAGES_FILE}"))
@@ -207,6 +221,54 @@ internal object DomainRole {
         }
         project.artifacts.add(elements.name, generate.flatMap { it.outputFile }) { it.builtBy(generate) }
         project.artifacts.add(elements.name, generate.flatMap { it.packagesFile }) { it.builtBy(generate) }
+    }
+
+    /**
+     * The published peer contracts of external api modules reachable from [main]'s compile dependencies: read by
+     * [GENERATE_CONTRACT_TASK] to resolve peer command references to wire names (#9260) without deriving same-build
+     * projects (which would cycle when two contexts in one build consume each other).
+     */
+    private fun externalPeerContracts(project: Project, main: SourceSet): Configuration {
+        val graph = project.configurations.resolvable(CONTRACT_PEER_TYPES) { graph ->
+            graph.description = "The compile dependencies of main, whose external api modules' contracts " +
+                "$GENERATE_CONTRACT_TASK reads."
+            graph.isTransitive = true
+            graph.extendsFrom(
+                project.configurations.getByName(main.implementationConfigurationName),
+                project.configurations.getByName(main.compileOnlyConfigurationName),
+            )
+            graph.attributes { attributes ->
+                attributes.attribute(Usage.USAGE_ATTRIBUTE, project.objects.named(Usage::class.java, Usage.JAVA_API))
+                attributes.attribute(
+                    Category.CATEGORY_ATTRIBUTE,
+                    project.objects.named(Category::class.java, Category.LIBRARY),
+                )
+            }
+        }
+        val derived = project.configurations.dependencyScope(CONTRACT_PEER_DEPS) { derived ->
+            derived.description = "The published peer contracts derived for $GENERATE_CONTRACT_TASK."
+            derived.dependencies.addAllLater(
+                graph.flatMap { it.incoming.resolutionResult.rootComponent }.map { root ->
+                    ContractDerivation.contractsOf(root, project.dependencies, ContractDerivation.Scope.EXTERNAL_ONLY)
+                },
+            )
+        }
+        return project.configurations.resolvable(CONTRACT_PEERS) { peers ->
+            peers.description = "The published peer contracts $GENERATE_CONTRACT_TASK reads to name peer commands."
+            peers.isTransitive = false
+            peers.extendsFrom(derived.get())
+            peers.attributes { attributes ->
+                attributes.attribute(Usage.USAGE_ATTRIBUTE, project.objects.named(Usage::class.java, Usage.JAVA_API))
+                attributes.attribute(
+                    Category.CATEGORY_ATTRIBUTE,
+                    project.objects.named(Category::class.java, Category.LIBRARY),
+                )
+                attributes.attribute(
+                    LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                    project.objects.named(LibraryElements::class.java, LibraryElements.JAR),
+                )
+            }
+        }.get()
     }
 
     /** The project entries of [compileClasspath], each to its project's path. */
@@ -448,6 +510,9 @@ internal object DomainRole {
     }
 
     internal const val COLLECT_QUERY_LEAVES_TASK = "collectWowQueryLeaves"
+    internal const val CONTRACT_PEER_TYPES = "wowContractPeerTypes"
+    internal const val CONTRACT_PEER_DEPS = "wowContractDerivedPeerContracts"
+    internal const val CONTRACT_PEERS = "wowContractPeerContracts"
     private const val SCHEMA_OVERRIDES_KEY = "overrides"
     private val ARCHIVE_EXTENSIONS = setOf("jar", "zip")
 

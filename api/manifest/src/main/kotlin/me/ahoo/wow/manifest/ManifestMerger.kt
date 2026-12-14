@@ -59,9 +59,6 @@ import me.ahoo.wow.api.wire.WireNames
  */
 @InternalWowApi
 object ManifestMerger {
-    /** A path segment that is a template variable alone: `{id}`. */
-    private val VARIABLE = Regex("\\{[A-Za-z_][A-Za-z0-9_]*}")
-
     /** The characters the edge reads as a pattern in a path segment (`{kind}`, `{*rest}`, `*`, `?`). */
     private val PATTERN = setOf('{', '*', '?')
 
@@ -518,12 +515,53 @@ object ManifestMerger {
     }
 
     /**
-     * What of [route] decides the requests it matches: its method and its template with each variable segment's name
-     * left out, since `/shop/lookup/{id}` and `/shop/lookup/{key}` match the same paths (#6284). A segment that is
-     * not a plain variable stays as it is written.
+     * What of [route] decides the requests it matches: its method and its template with each template variable's name
+     * left out while keeping its match form, since `/shop/lookup/{id}` and `/shop/lookup/{key}` (#6284),
+     * `/shop/entries/{kind:[a-z]+}` and `/shop/entries/{type:[a-z]+}` (including nested quantifiers such as
+     * `{year:[0-9]{4}}`), and `/shop/entries/{*rest}` and `/shop/entries/{*tail}` (#9424) match the same paths.
+     * Variables with different regex constraints stay distinct.
      */
     private fun matched(route: RouteManifest): Pair<String, String> =
-        route.method to route.path.split('/').joinToString("/") { if (VARIABLE.matches(it)) "{}" else it }
+        route.method to route.path.split('/').joinToString("/", transform = ::normalizeSegment)
+
+    /**
+     * [segment] with each template variable's name left out while keeping its match form: plain `{id}` becomes `{}`,
+     * regex-constrained `{kind:[a-z]+}` (including nested quantifiers such as `{year:[0-9]{4}}`) becomes `{:[a-z]+}` /
+     * `{:[0-9]{4}}`, and catch-all `{*rest}` becomes `{*}`. Literals and unmatched braces stay as written.
+     */
+    private fun normalizeSegment(segment: String): String {
+        if ('{' !in segment) return segment
+        val out = StringBuilder(segment.length)
+        var depth = 0
+        var start = -1
+        for (index in segment.indices) {
+            when (val ch = segment[index]) {
+                '{' -> {
+                    if (depth == 0) start = index + 1
+                    depth++
+                }
+                '}' -> {
+                    if (depth == 0) {
+                        out.append(ch)
+                    } else if (--depth == 0) {
+                        out.append('{')
+                        val body = segment.substring(start, index)
+                        val colon = body.indexOf(':')
+                        when {
+                            body.startsWith("*") -> out.append('*')
+                            colon >= 0 -> out.append(body, colon, body.length)
+                        }
+                        out.append('}')
+                    }
+                }
+                else -> if (depth == 0) out.append(ch)
+            }
+        }
+        if (depth > 0) {
+            out.append(segment, start - 1, segment.length)
+        }
+        return out.toString()
+    }
 
     /** A fragment's top-level errors that are not the framework's as [FrameworkErrors] defines them. */
     private fun frameworkErrorConflicts(fragment: ManifestFragment): List<String> =

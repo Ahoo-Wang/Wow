@@ -215,5 +215,16 @@ class ContractDerivationTest {
         contracts.forEach { it.capabilitySelectors.single().displayName.assert().contains(ContractRole.FEATURE) }
         // A domain's tests take the build's own projects alone.
         ContractDerivation.contractsOf(root, project.dependencies, projectsOnly = true).assert().isEmpty()
+        // A domain's contract task takes external/included-build modules alone, never same-build projects (#9260).
+        val own = Component(ProjectId(":", ":shop-api"), api)
+        val mixed = Component(ProjectId(":", ":shop-domain"), none, listOf(own, published, library, other))
+        val external = ContractDerivation.contractsOf(
+            mixed,
+            project.dependencies,
+            ContractDerivation.Scope.EXTERNAL_ONLY
+        )
+            .map { it as ExternalModuleDependency }
+        external.map { "${it.group}:${it.name}:${it.version}" }.assert()
+            .containsExactly("sample:shop-api:1.2.0", "sample:billing-api:2.0.0")
     }
 }
