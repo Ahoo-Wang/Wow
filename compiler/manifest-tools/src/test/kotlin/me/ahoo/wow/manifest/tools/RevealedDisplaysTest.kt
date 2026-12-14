@@ -105,6 +105,14 @@ class RevealedDisplaysTest {
             objectOf("note" to mapOf("type" to "string", "examples" to listOf(Manifest.schemaRef("shop.Phone")))),
             objectOf("fallback" to mapOf("type" to "object", "default" to Manifest.refSchema("shop.Phone"))),
             objectOf("meta" to mapOf("type" to "object", "default" to level("display"))),
+            // Tightening a DISPLAY value type to CONFIDENTIAL on the property does not publish a DISPLAY value.
+            objectOf(
+                "params" to mapOf(
+                    "type" to "object",
+                    "additionalProperties" to Manifest.refSchema("shop.Phone"),
+                    "x-wow-sensitive" to mapOf("level" to "confidential"),
+                ),
+            ),
         ).forEach { schema ->
             RevealedDisplays.problems(contract(schema, objectOf(), extra = extra)).assert()
                 .describedAs(schema.toString())

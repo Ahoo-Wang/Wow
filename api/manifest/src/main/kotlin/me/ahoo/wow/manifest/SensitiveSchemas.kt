@@ -413,8 +413,10 @@ object SensitiveSchemas {
         /** The first conflict at [node], reached at [path] within the definitions [resolving], or below it. */
         fun collect(node: Any?, path: String, resolving: Set<String>): String? {
             val schema = node as? Map<*, *> ?: return null
-            return own(schema, path, resolving)
-                ?: below(schema, path, resolving).firstNotNullOfOrNull { (child, at, within) -> collect(child, at, within) }
+            if (SENSITIVE in schema) return own(schema, path, resolving)
+            return below(schema, path, resolving).firstNotNullOfOrNull { (child, at, within) ->
+                collect(child, at, within)
+            }
         }
 
         /** The conflict the rule [schema] declares makes with one met before where it lands; null for none. */

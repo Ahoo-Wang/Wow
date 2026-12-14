@@ -120,5 +120,16 @@ class SensitiveSchemasTest {
         val either = mapOf("anyOf" to listOf(string, mapOf("type" to "array", "items" to string)))
         SensitiveSchemas.conflict(listOf(holding("e", either + rule), holding("e", either + display)), defs)
             .assert().contains("mask e by two rules")
+        // An enclosing x-wow-sensitive rule governs its referenced/contained value type without conflicting with it.
+        val defsWithSensitive = defs + ("MaskedText" to (string + display))
+        val maskedMap = mapOf("type" to "object", "additionalProperties" to ref("MaskedText"))
+        SensitiveSchemas.conflict(
+            listOf(holding("params", maskedMap + rule), holding("other", string)),
+            defsWithSensitive,
+        ).assert().isNull()
+        SensitiveSchemas.conflict(
+            listOf(holding("params", maskedMap + rule), holding("params", maskedMap + display)),
+            defsWithSensitive,
+        ).assert().contains("mask params{} by two rules")
     }
 }

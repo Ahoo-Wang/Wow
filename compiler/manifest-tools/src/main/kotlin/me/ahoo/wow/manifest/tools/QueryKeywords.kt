@@ -384,15 +384,7 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
             }
         }
         val rule = declared ?: inherited ?: return
-        attributes.putObject(QueryKeywords.SENSITIVE_KEYWORD).put("level", WireNames.of(rule.level))
-        attributes.putObject(QueryKeywords.MASK_KEYWORD).apply {
-            if (rule.strategy == null) {
-                put("keepPrefix", rule.keepPrefix)
-                put("keepSuffix", rule.keepSuffix)
-            } else {
-                put("strategy", rule.strategy.name)
-            }
-        }
+        writeSensitiveRule(attributes, rule)
     }
 
     private fun collectIndexes(scope: MemberScope<*, *>, indexes: List<QueryIndex>, field: String) {
@@ -467,7 +459,25 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         fun declares(annotation: Annotation): Boolean = types.any { it.isInstance(annotation) }
     }
 
-    private companion object {
+    internal companion object {
+        /** Writes `x-wow-sensitive` and `x-wow-mask` onto [attributes] when [type] is a sensitive value type. */
+        fun writeSensitiveValueType(attributes: ObjectNode, type: Class<*>) {
+            val rule = type.sensitiveValueType() ?: return
+            writeSensitiveRule(attributes, rule)
+        }
+
+        private fun writeSensitiveRule(attributes: ObjectNode, rule: SensitiveRule) {
+            attributes.putObject(QueryKeywords.SENSITIVE_KEYWORD).put("level", WireNames.of(rule.level))
+            attributes.putObject(QueryKeywords.MASK_KEYWORD).apply {
+                if (rule.strategy == null) {
+                    put("keepPrefix", rule.keepPrefix)
+                    put("keepSuffix", rule.keepSuffix)
+                } else {
+                    put("strategy", rule.strategy.name)
+                }
+            }
+        }
+
         /** The largest scale a decimal or money field may declare, matching `NumericFormat.MAX_SCALE`. */
         const val MAX_SCALE = 34
 
@@ -498,7 +508,7 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         val TYPES = TypeResolver()
 
         /** What a property takes from the members it overrides when it declares none of the kind (`@Sensitive` and `@QueryIndex` aside). */
-        val INHERITED = listOf(
+        private val INHERITED = listOf(
             InheritedKind("@QueryAlias", listOf(QueryAlias::class.java)),
             InheritedKind("A semantic type", SEMANTIC_TYPES),
             InheritedKind("@QueryText", listOf(QueryText::class.java)),
@@ -604,7 +614,11 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
          * members it overrides ([overridden]) agree on. What it declares may tighten theirs and choose the mask, never
          * loosen the level; two of them that differ, when it declares none, fail the generation, naming both.
          */
-        fun sensitivityOf(own: List<Annotation>, overridden: List<OverriddenMember>, field: String): SensitiveRule? {
+        private fun sensitivityOf(
+            own: List<Annotation>,
+            overridden: List<OverriddenMember>,
+            field: String,
+        ): SensitiveRule? {
             val declared = sensitiveOf(own, field)
             val members = overridden.mapNotNull { member ->
                 sensitiveOf(member.annotations, member.toString())?.let { Declared(member, it) }
@@ -641,7 +655,7 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
          * A class reached again through its own member ([within]: a `@JsonValue` member listing its own kind) adds
          * nothing.
          */
-        fun Class<*>.sensitiveValueType(within: Set<Class<*>> = emptySet()): SensitiveRule? {
+        private fun Class<*>.sensitiveValueType(within: Set<Class<*>> = emptySet()): SensitiveRule? {
             if (isPrimitive || PLATFORM_PACKAGES.any { name.startsWith(it) } || this in within) return null
             val declared = sensitiveOf(annotations.asList(), name)
             val member = ValueMember.of(this)

@@ -13,8 +13,17 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.annotation.Mask
+import me.ahoo.wow.api.query.annotation.MaskStrategy
+import me.ahoo.wow.api.query.annotation.Sensitive
+import me.ahoo.wow.api.query.annotation.SensitiveValue
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.manifest.PublishedManifest
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import org.junit.jupiter.api.Test
@@ -221,5 +230,224 @@ class JsonValueSchemaDerivationTest {
         assertThrows<IllegalStateException> {
             SchemaIntrospector(javaClass.classLoader).complete(stateFragment(CustomSerializedState::class.java))
         }.message.assert().contains(CustomSerializedJsonValue::class.java.name, "schemaOverrides")
+    }
+
+    object FixedMaskStrategy : MaskStrategy {
+        override fun mask(value: SensitiveValue): String = "***"
+    }
+
+    @JvmInline
+    @Sensitive(SensitivityLevel.DISPLAY)
+    value class SensitiveMaskedText(@get:JsonValue val value: String)
+
+    @JvmInline
+    @Sensitive(SensitivityLevel.CONFIDENTIAL)
+    value class ConfidentialMaskedText(@get:JsonValue val value: String)
+
+    @JvmInline
+    @Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 2, keepSuffix = 3))
+    value class PartialMaskedText(@get:JsonValue val value: String)
+
+    @JvmInline
+    @Sensitive(SensitivityLevel.DISPLAY, mask = Mask(strategy = FixedMaskStrategy::class))
+    value class StrategyMaskedText(@get:JsonValue val value: String)
+
+    @JvmInline
+    value class PlainInlineText(@get:JsonValue val value: String)
+
+    @Sensitive(SensitivityLevel.CONFIDENTIAL, mask = Mask(keepPrefix = 1, keepSuffix = 2))
+    class SensitiveClassText(@get:JsonValue val value: String)
+
+    @JvmInline
+    @Sensitive(SensitivityLevel.CONFIDENTIAL)
+    value class SensitiveFormattedInt(val raw: Int) {
+        @JsonValue
+        fun text(): String = "S-$raw"
+    }
+
+    data class NestedDelivery(
+        val direct: SensitiveMaskedText,
+        val nullable: SensitiveMaskedText? = null,
+        val params: Map<String, SensitiveMaskedText> = emptyMap(),
+        val items: List<SensitiveMaskedText> = emptyList(),
+    )
+
+    data class DeliveryContentState(
+        val id: String,
+        val direct: SensitiveMaskedText,
+        val nullable: SensitiveMaskedText? = null,
+        val templateParams: Map<String, SensitiveMaskedText> = emptyMap(),
+        val items: List<SensitiveMaskedText> = emptyList(),
+        val nested: NestedDelivery,
+        val confidentialMap: Map<String, ConfidentialMaskedText> = emptyMap(),
+        val confidentialList: List<ConfidentialMaskedText> = emptyList(),
+        val partialMap: Map<String, PartialMaskedText> = emptyMap(),
+        val strategyList: List<StrategyMaskedText> = emptyList(),
+        val classDirect: SensitiveClassText,
+        val classNullable: SensitiveClassText? = null,
+        val classMap: Map<String, SensitiveClassText> = emptyMap(),
+        val classList: List<SensitiveClassText> = emptyList(),
+        val formattedDirect: SensitiveFormattedInt,
+        val plainDirect: PlainInlineText,
+        val plainNullable: PlainInlineText? = null,
+        val plainMap: Map<String, PlainInlineText> = emptyMap(),
+        val plainList: List<PlainInlineText> = emptyList(),
+    )
+
+    data class TightenedDeliveryState(
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        val direct: SensitiveMaskedText,
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        val nullable: SensitiveMaskedText? = null,
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        val params: Map<String, SensitiveMaskedText> = emptyMap(),
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        val items: List<SensitiveMaskedText> = emptyList(),
+        @field:Sensitive(SensitivityLevel.DISPLAY, mask = Mask(keepPrefix = 1, keepSuffix = 1))
+        val customMaskParams: Map<String, SensitiveMaskedText> = emptyMap(),
+    )
+
+    data class TightenedOnlyConfidentialState(
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        val params: Map<String, SensitiveMaskedText> = emptyMap(),
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        val items: List<SensitiveMaskedText> = emptyList(),
+    )
+
+    data class LoosenedDeliveryState(
+        @field:Sensitive(SensitivityLevel.DISPLAY)
+        val params: Map<String, ConfidentialMaskedText> = emptyMap(),
+    )
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(TightenedUnionBranch::class, name = "secret"),
+        JsonSubTypes.Type(PlainUnionBranch::class, name = "plain"),
+    )
+    sealed interface DeliveryUnion
+
+    data class TightenedUnionBranch(
+        @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        val params: Map<String, SensitiveMaskedText> = emptyMap(),
+    ) : DeliveryUnion
+
+    data class PlainUnionBranch(val note: String) : DeliveryUnion
+
+    data class UnionDeliveryState(val payload: DeliveryUnion)
+
+    @Suppress("UNCHECKED_CAST")
+    @Test
+    fun `emits x-wow-sensitive and x-wow-mask on auto-derived @Sensitive @JsonValue schemas in containers and defs`() {
+        val completed = SchemaIntrospector(javaClass.classLoader)
+            .complete(stateFragment(DeliveryContentState::class.java))
+        val state = defOf(completed, DeliveryContentState::class.java)
+        val properties = state["properties"] as Map<String, Map<String, Any?>>
+
+        fun resolve(schema: Map<String, Any?>): Map<String, Any?> {
+            val ref = schema["\$ref"] as? String ?: return schema
+            return completed.defs.getValue(ref.removePrefix("#/\$defs/")) as Map<String, Any?>
+        }
+
+        val displaySensitive = mapOf("level" to "display")
+        val confidentialSensitive = mapOf("level" to "confidential")
+        val defaultMask = mapOf("keepPrefix" to 0, "keepSuffix" to 0)
+
+        // @Sensitive @JvmInline value class with @get:JsonValue in Map, List, nullable, direct, nested (#9389).
+        val maskedDef = defOf(completed, SensitiveMaskedText::class.java)
+        maskedDef.assert().isEqualTo(
+            mapOf(
+                "type" to "string",
+                "x-wow-class" to SensitiveMaskedText::class.java.name,
+                QueryKeywords.SENSITIVE_KEYWORD to displaySensitive,
+                QueryKeywords.MASK_KEYWORD to defaultMask,
+            ),
+        )
+        val templateParams = properties.getValue("templateParams")
+        templateParams[QueryKeywords.SENSITIVE_KEYWORD].assert().isEqualTo(displaySensitive)
+        templateParams[QueryKeywords.MASK_KEYWORD].assert().isEqualTo(defaultMask)
+        resolve(templateParams["additionalProperties"] as Map<String, Any?>).assert().isEqualTo(maskedDef)
+
+        val items = properties.getValue("items")
+        items[QueryKeywords.SENSITIVE_KEYWORD].assert().isEqualTo(displaySensitive)
+        items[QueryKeywords.MASK_KEYWORD].assert().isEqualTo(defaultMask)
+        resolve(items["items"] as Map<String, Any?>).assert().isEqualTo(maskedDef)
+
+        properties.getValue("direct")[QueryKeywords.SENSITIVE_KEYWORD].assert().isEqualTo(displaySensitive)
+        properties.getValue("nullable")[QueryKeywords.SENSITIVE_KEYWORD].assert().isEqualTo(displaySensitive)
+
+        val nestedProps = (properties.getValue("nested")["properties"] as Map<String, Map<String, Any?>>)
+        resolve(nestedProps.getValue("params")["additionalProperties"] as Map<String, Any?>).assert()
+            .isEqualTo(maskedDef)
+        resolve(nestedProps.getValue("items")["items"] as Map<String, Any?>).assert().isEqualTo(maskedDef)
+
+        // CONFIDENTIAL level, custom keepPrefix/keepSuffix, and custom MaskStrategy.
+        val confidentialDef = defOf(completed, ConfidentialMaskedText::class.java)
+        confidentialDef[QueryKeywords.SENSITIVE_KEYWORD].assert().isEqualTo(confidentialSensitive)
+        confidentialDef[QueryKeywords.MASK_KEYWORD].assert().isEqualTo(defaultMask)
+
+        val partialElem = resolve(properties.getValue("partialMap")["additionalProperties"] as Map<String, Any?>)
+        partialElem[QueryKeywords.SENSITIVE_KEYWORD].assert().isEqualTo(displaySensitive)
+        partialElem[QueryKeywords.MASK_KEYWORD].assert().isEqualTo(mapOf("keepPrefix" to 2, "keepSuffix" to 3))
+
+        val strategyElem = resolve(properties.getValue("strategyList")["items"] as Map<String, Any?>)
+        strategyElem[QueryKeywords.SENSITIVE_KEYWORD].assert().isEqualTo(displaySensitive)
+        strategyElem[QueryKeywords.MASK_KEYWORD].assert()
+            .isEqualTo(mapOf("strategy" to FixedMaskStrategy::class.java.name))
+
+        // Regular (non-value) @Sensitive @JsonValue class and @JsonValue method on value class.
+        val classDef = defOf(completed, SensitiveClassText::class.java)
+        classDef[QueryKeywords.SENSITIVE_KEYWORD].assert().isEqualTo(confidentialSensitive)
+        classDef[QueryKeywords.MASK_KEYWORD].assert().isEqualTo(mapOf("keepPrefix" to 1, "keepSuffix" to 2))
+
+        properties.getValue("formattedDirect")[QueryKeywords.SENSITIVE_KEYWORD].assert()
+            .isEqualTo(confidentialSensitive)
+        properties.getValue("formattedDirect")[QueryKeywords.MASK_KEYWORD].assert().isEqualTo(defaultMask)
+
+        // Non-@Sensitive @JvmInline value class with @get:JsonValue must NOT emit x-wow-sensitive / x-wow-mask.
+        val plainDef = defOf(completed, PlainInlineText::class.java)
+        plainDef.containsKey(QueryKeywords.SENSITIVE_KEYWORD).assert().isFalse()
+        plainDef.containsKey(QueryKeywords.MASK_KEYWORD).assert().isFalse()
+        listOf("plainDirect", "plainNullable", "plainMap", "plainList").forEach { name ->
+            properties.getValue(name).containsKey(QueryKeywords.SENSITIVE_KEYWORD).assert().describedAs(name).isFalse()
+            properties.getValue(name).containsKey(QueryKeywords.MASK_KEYWORD).assert().describedAs(name).isFalse()
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    @Test
+    fun `property-level @Sensitive tightening overrides value-type sensitivity cleanly across containers, unions, and RevealedDisplays`() {
+        val tightened = SchemaIntrospector(javaClass.classLoader)
+            .complete(stateFragment(TightenedDeliveryState::class.java))
+        val props = defOf(tightened, TightenedDeliveryState::class.java)["properties"] as Map<String, Map<String, Any?>>
+        val confidential = mapOf("level" to "confidential")
+        val defaultMask = mapOf("keepPrefix" to 0, "keepSuffix" to 0)
+        listOf("direct", "nullable", "params", "items").forEach { name ->
+            props.getValue(name)[QueryKeywords.SENSITIVE_KEYWORD].assert().describedAs(name).isEqualTo(confidential)
+            props.getValue(name)[QueryKeywords.MASK_KEYWORD].assert().describedAs(name).isEqualTo(defaultMask)
+        }
+        props.getValue("customMaskParams")[QueryKeywords.SENSITIVE_KEYWORD].assert()
+            .isEqualTo(mapOf("level" to "display"))
+        props.getValue("customMaskParams")[QueryKeywords.MASK_KEYWORD].assert()
+            .isEqualTo(mapOf("keepPrefix" to 1, "keepSuffix" to 1))
+
+        // Loosening from CONFIDENTIAL to DISPLAY on a property is still refused.
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(javaClass.classLoader).complete(stateFragment(LoosenedDeliveryState::class.java))
+        }.message.assert().contains("loosens", "CONFIDENTIAL", "DISPLAY")
+
+        // Tightening inside a polymorphic union does not trigger a false alternative mask conflict.
+        SchemaIntrospector(javaClass.classLoader).complete(stateFragment(UnionDeliveryState::class.java))
+
+        // RevealedDisplays sees DISPLAY on un-tightened Map<String, SensitiveMaskedText>, but not when tightened to CONFIDENTIAL.
+        val revealingStream = PublishedManifest("plan", "wow.shop.plan.state", revealsDisplay = true)
+        val displayContract = SchemaIntrospector(javaClass.classLoader)
+            .complete(stateFragment(DeliveryContentState::class.java))
+            .let { m -> m.copyWith(contexts = m.contexts.map { it.copyWith(published = listOf(revealingStream)) }) }
+        RevealedDisplays.problems(displayContract).assert().isEmpty()
+
+        val confidentialOnlyContract = SchemaIntrospector(javaClass.classLoader)
+            .complete(stateFragment(TightenedOnlyConfidentialState::class.java))
+            .let { m -> m.copyWith(contexts = m.contexts.map { it.copyWith(published = listOf(revealingStream)) }) }
+        RevealedDisplays.problems(confidentialOnlyContract).assert().hasSize(1)
     }
 }

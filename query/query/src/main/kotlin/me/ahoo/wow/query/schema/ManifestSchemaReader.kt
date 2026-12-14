@@ -591,7 +591,7 @@ private fun QueryFieldDeclaration.withTemporal(temporal: Temporal, field: String
  * value would otherwise be left unprotected.
  */
 private fun QueryFieldDeclaration.withMaskRule(rule: MaskRule, field: String): QueryFieldDeclaration {
-    if (isMaskStringDomain()) return copy(maskRule = DeclarationValue.Set(rule))
+    if (isMaskStringDomain()) return clearDescendantMaskRules().copy(maskRule = DeclarationValue.Set(rule))
     mapValues()?.let { values ->
         return copy(additionalProperties = DeclarationValue.Set(values.withMaskRule(rule, "$field.{key}")))
     }
@@ -606,6 +606,12 @@ private fun QueryFieldDeclaration.withMaskRule(rule: MaskRule, field: String): Q
     }
     throw QuerySchemaConflictException("Masked query schema field must have STRING value type: [$field].")
 }
+
+private fun QueryFieldDeclaration.clearDescendantMaskRules(): QueryFieldDeclaration = copy(
+    maskRule = DeclarationValue.Unset,
+    items = items.mapSet { it?.clearDescendantMaskRules() },
+    alternatives = alternatives.mapSet { branches -> branches.map { it.clearDescendantMaskRules() } },
+)
 
 /**
  * Marks the string values this declaration holds as text a reader searches by words: here when it is a string, else
