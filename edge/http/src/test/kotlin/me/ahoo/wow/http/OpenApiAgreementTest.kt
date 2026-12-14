@@ -191,6 +191,7 @@ class OpenApiAgreementTest {
         val body: Boolean = described.has("requestBody")
         val command: Boolean = (method.uppercase() to path) in COMMANDS
         val streamedQuery: Boolean = method == "post" && path.endsWith("/query")
+        val modelDescriptor: Boolean = method == "get" && path.endsWith("/query") && !path.startsWith(WowPaths.DATASETS)
 
         /**
          * Who sends it: the operator for an operational command (the snapshot rebuild, a job's), which only it may
@@ -419,10 +420,11 @@ class OpenApiAgreementTest {
             return refused(operation.send("$header: $value", headers = headers))
         }
         val read = linkedMapOf(
-            // Every route refuses a Wow-Scope that does not parse (#7528); a framework document reads none, so its
-            // operation lists none (#8636).
+            // Every route refuses a Wow-Scope that does not parse (#7528); a framework document or a model's
+            // descriptor reads none, so its operation lists none (#8636, #8997).
             WowHeaders.SCOPE to (
                 operation.path !in DOCUMENTS &&
+                    !operation.modelDescriptor &&
                     reads(WowHeaders.SCOPE, BAD_SCOPE, { it.detail() in SCOPE_REFUSALS })
                 ),
             WowHeaders.IF_MATCH to reads(WowHeaders.IF_MATCH, BAD_IF_MATCH, { it.detail() == IF_MATCH_REFUSAL }),

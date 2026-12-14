@@ -1961,8 +1961,6 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-ordering.order.snapshot.describe",
         "parameters" : [ {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -2178,8 +2176,6 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-ordering.order.events.describe",
         "parameters" : [ {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"

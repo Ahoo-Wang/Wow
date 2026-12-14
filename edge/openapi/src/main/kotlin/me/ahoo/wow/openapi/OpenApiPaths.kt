@@ -62,8 +62,8 @@ internal class OpenApiPaths(
     /**
      * Adds [operation] at [path], with the host's space header ([OpenApiOptions.spaceHeader], `Wow-Space` by default)
      * among its parameters, and `Wow-Scope` when the route reads it ([scoped]): the authenticator checks the space on
-     * every route (403 for a space the caller does not act in), while a route that does not read `Wow-Scope`, a
-     * framework document, only refuses one that does not parse (400, #7528) and lists none.
+     * every route (403 for a space the caller does not act in), while a route that does not read `Wow-Scope` (a
+     * framework document or a model's descriptor) only refuses one that does not parse (400, #7528) and lists none.
      */
     private fun add(method: String, path: String, operation: Map<String, Any?>, scoped: Boolean = true) {
         @Suppress("UNCHECKED_CAST")
@@ -298,7 +298,8 @@ internal class OpenApiPaths(
         query.routes.forEach { route ->
             // The snapshots' answers say whether they are being rebuilt.
             val rebuilt = query.model == QueryRoutes.SNAPSHOT
-            val operation = if (route.method.equals(QueryRoutes.GET, ignoreCase = true)) {
+            val describing = route.method.equals(QueryRoutes.GET, ignoreCase = true)
+            val operation = if (describing) {
                 describe("$operationId.describe", tag, emptyList(), dataset = false, rebuilt = rebuilt)
             } else {
                 query(
@@ -311,7 +312,7 @@ internal class OpenApiPaths(
                     rebuilt = rebuilt,
                 )
             }
-            add(route.method, route.path, operation)
+            add(route.method, route.path, operation, scoped = !describing)
         }
     }
 
@@ -389,7 +390,10 @@ internal class OpenApiPaths(
         "tags" to listOf(tag ?: ManifestOpenApi.FRAMEWORK_TAG),
         "summary" to "The model's capability descriptor",
         "operationId" to operationId,
-        "parameters" to (pathParameters + Http.SCOPE_HEADER + Http.IF_NONE_MATCH_HEADER).map(OpenApiParameters::ref),
+        "parameters" to (
+            pathParameters +
+                listOfNotNull(Http.SCOPE_HEADER.takeIf { dataset }, Http.IF_NONE_MATCH_HEADER)
+            ).map(OpenApiParameters::ref),
         "responses" to obj(
             "200" to obj(
                 "description" to "The descriptor, its version as the ETag.",
