@@ -127,6 +127,9 @@ internal sealed interface WrittenNode {
         val anySetter: Class<*>?,
         val readerKind: ReaderKind,
         val shapes: Set<Shape>,
+        val holderReadIgnored: Set<String> = emptySet(),
+        val holderWriteIgnored: Set<String> = emptySet(),
+        val holderIncluded: Set<String>? = null,
     ) : WrittenNode {
         /** Whether its reader reads it property by property (false for delegating/scalar/custom/unreadable). */
         val readsProperties: Boolean get() = readerKind == ReaderKind.PROPERTIES

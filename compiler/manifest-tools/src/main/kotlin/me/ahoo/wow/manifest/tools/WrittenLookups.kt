@@ -36,6 +36,9 @@ internal class WrittenLookups(
     /** The serializer found for each type, property and placing ([found]), none where Jackson refused to build one. */
     private val foundBy = HashMap<Triple<JavaType, AnnotatedMember?, Boolean>, ValueSerializer<*>?>()
 
+    /** The deserializer found for each type and reading property ([readerOf]), none where Jackson refused to build one. */
+    private val readerBy = HashMap<Pair<JavaType, AnnotatedMember?>, ValueDeserializer<*>?>()
+
     /** Those of [foundBy] Jackson refused as its stack ended ([built]). */
     private val overflowed = HashSet<Triple<JavaType, AnnotatedMember?, Boolean>>()
 
@@ -71,9 +74,18 @@ internal class WrittenLookups(
     /** The serializer the writer has of a value of [type] itself, no property's annotations applied. */
     fun plainOf(type: JavaType): ValueSerializer<*>? = built { writing.findValueSerializer(type) }
 
-    /** The reader's deserializer of a value of [type], as it reads one at the root. */
-    fun readerOf(type: JavaType): ValueDeserializer<*>? =
-        built(clearWriterOnException = false) { reading.findContextualValueDeserializer(type, null) }
+    /**
+     * The reader's deserializer of a value of [type] at [property] (null at the root), with the property's contextual
+     * annotations (`@JsonIgnoreProperties`, `@JsonIncludeProperties`, ...) applied (#9195). Found once per type and
+     * property member so recursive types reuse the same instance.
+     */
+    fun readerOf(type: JavaType, property: BeanProperty?): ValueDeserializer<*>? {
+        val key = type to property?.member
+        if (key in readerBy) return readerBy[key]
+        return built(clearWriterOnException = false) {
+            reading.findContextualValueDeserializer(type, property)
+        }.also { readerBy[key] = it }
+    }
 
     /**
      * Whether the reader can deserialize a map key of [keyType] at [property]: via a property-level deserializer,

@@ -20,6 +20,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonIgnoreType
 import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonManagedReference
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSetter
@@ -1217,6 +1218,78 @@ class UnheldStateMembersTest {
                     "rawIterable" to Why.NULLS_HANDLING,
                 ),
             )
+    }
+
+    class Shelf(val label: String = "s") {
+        var seen: Int = 0
+    }
+
+    class HoldsShelfAllowGetters(
+        @field:JsonIgnoreProperties(value = ["seen"], allowGetters = true) val shelf: Shelf = Shelf(),
+    )
+
+    class HoldsShelfIgnored(
+        @field:JsonIgnoreProperties("seen") val shelf: Shelf = Shelf(),
+    )
+
+    class HoldsShelfIncluded(
+        @field:JsonIncludeProperties("label") val shelf: Shelf = Shelf(),
+    )
+
+    class HoldsShelfIncludedSeen(
+        @field:JsonIncludeProperties("label", "seen") val shelf: Shelf = Shelf(),
+    )
+
+    class HoldsShelfAllowSetters(
+        @field:JsonIgnoreProperties(value = ["seen"], allowSetters = true) val shelf: Shelf = Shelf(),
+    )
+
+    class HoldsShelfListAllowGetters(
+        @field:JsonIgnoreProperties(value = ["seen"], allowGetters = true) val shelves: List<Shelf> = listOf(Shelf()),
+    )
+
+    @Test
+    fun `holder-level @JsonIgnoreProperties and @JsonIncludeProperties leave held mutable vars unheld (#9195)`() {
+        val allowGetters = HoldsShelfAllowGetters(Shelf().apply { seen = 7 })
+        val allowGettersJson = StateJson.mapper.writeValueAsString(allowGetters)
+        allowGettersJson.assert().contains("\"seen\":7")
+        StateJson.mapper.readValue(allowGettersJson, HoldsShelfAllowGetters::class.java).shelf.seen.assert().isZero()
+        UnheldStateMembers.problems("state", HoldsShelfAllowGetters::class.java, WrittenModels()).assert()
+            .containsExactly(UnheldStateMembers.Found("state", Shelf::class.java, "seen", Why.UNREAD))
+
+        val ignored = HoldsShelfIgnored(Shelf().apply { seen = 7 })
+        val ignoredJson = StateJson.mapper.writeValueAsString(ignored)
+        ignoredJson.assert().doesNotContain("seen")
+        StateJson.mapper.readValue(ignoredJson, HoldsShelfIgnored::class.java).shelf.seen.assert().isZero()
+        UnheldStateMembers.problems("state", HoldsShelfIgnored::class.java, WrittenModels()).assert()
+            .containsExactly(UnheldStateMembers.Found("state", Shelf::class.java, "seen", Why.IGNORED))
+
+        val included = HoldsShelfIncluded(Shelf().apply { seen = 7 })
+        val includedJson = StateJson.mapper.writeValueAsString(included)
+        includedJson.assert().doesNotContain("seen")
+        StateJson.mapper.readValue(includedJson, HoldsShelfIncluded::class.java).shelf.seen.assert().isZero()
+        UnheldStateMembers.problems("state", HoldsShelfIncluded::class.java, WrittenModels()).assert()
+            .containsExactly(UnheldStateMembers.Found("state", Shelf::class.java, "seen", Why.EXCLUDED))
+
+        val listAllowGetters = HoldsShelfListAllowGetters(listOf(Shelf().apply { seen = 7 }))
+        val listJson = StateJson.mapper.writeValueAsString(listAllowGetters)
+        StateJson.mapper.readValue(listJson, HoldsShelfListAllowGetters::class.java).shelves.single().seen.assert()
+            .isZero()
+        UnheldStateMembers.problems("state", HoldsShelfListAllowGetters::class.java, WrittenModels()).assert()
+            .containsExactly(UnheldStateMembers.Found("state", Shelf::class.java, "seen", Why.UNREAD))
+
+        // When @JsonIncludeProperties includes `seen`, the member is held; with allowSetters = true, UnwrittenReads owns it.
+        UnheldStateMembers.problems("state", HoldsShelfIncludedSeen::class.java, WrittenModels()).assert().isEmpty()
+        UnheldStateMembers.problems("state", HoldsShelfAllowSetters::class.java, WrittenModels()).assert().isEmpty()
+        UnwrittenReads.problems(
+            "state",
+            HoldsShelfAllowSetters::class.java,
+            UnwrittenReads.Writer.SNAPSHOT,
+            WrittenModels()
+        )
+            .map { it.what }
+            .assert()
+            .containsExactly("shelf.seen, a setter of ${Shelf::class.java.name}")
     }
 
     companion object {
