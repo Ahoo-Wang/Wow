@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
 import tools.jackson.databind.JsonNode
+import java.util.Locale
 
 /**
  * The options of a comparison: [pageSize] snapshots per page, [concurrency] of them at a time, [sample] the percentage
@@ -91,7 +92,7 @@ internal data class ComparisonReport(
             append("or failed then, $recompared compared; $differing differ in all")
         } else {
             append("$aggregate${if (done) " compared" else ""}: $snapshots of $instances instances have a 9.x snapshot")
-            append(" (${"%.1f".format(snapshots * PERCENT / instances.coerceAtLeast(1))}%), ")
+            append(" (${"%.1f".format(Locale.ROOT, snapshots * PERCENT / instances.coerceAtLeast(1))}%), ")
             append("$compared compared, $differing differ")
         }
         if (failed > 0) {

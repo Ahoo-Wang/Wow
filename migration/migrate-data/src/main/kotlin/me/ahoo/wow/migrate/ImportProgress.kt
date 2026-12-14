@@ -14,6 +14,7 @@
 package me.ahoo.wow.migrate
 
 import me.ahoo.wow.spi.log.EventStreamRecord
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -63,7 +64,7 @@ internal data class ImportProgress(
         "$aggregate${if (done) " done" else ""}: $instances instances, $imported streams imported, $skipped skipped, " +
             "$events events, $rewritten request ids rewritten, ${if (excluded > 0) "$excluded excluded, " else ""}" +
             (if (filled > 0) "$filled owners filled with their id, " else "") +
-            "${"%.1f".format(streamsPerSecond)} streams/s" +
+            "${"%.1f".format(Locale.ROOT, streamsPerSecond)} streams/s" +
             if (done) " in ${seconds(elapsedMillis)}; ${phases.render()}" else ""
 
     private companion object {
@@ -72,7 +73,7 @@ internal data class ImportProgress(
 }
 
 /** [millis] in seconds, to the tenth. */
-private fun seconds(millis: Long): String = "%.1f s".format(millis / 1000.0)
+private fun seconds(millis: Long): String = "%.1f s".format(Locale.ROOT, millis / 1000.0)
 
 /**
  * What one import or tail pass of [aggregate] counted since [startedAt]: what it walked, imported, skipped and
