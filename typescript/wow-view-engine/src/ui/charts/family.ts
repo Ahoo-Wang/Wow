@@ -155,6 +155,13 @@ export interface FamilyProps<D> {
    * workbench's chart, not a dashboard panel's (`zoomOption`).
    */
   zoomGestures?: boolean;
+  /**
+   * What a zoom belongs to (`EChart`'s `zoomFor`): the result before its
+   * keys are said in the current wording, so a wording change or a new
+   * messages object keeps the reader's zoom window (#9103). Defaults to
+   * `data`.
+   */
+  zoomFor?: unknown;
 }
 
 export function useValueLabel(

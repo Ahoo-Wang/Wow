@@ -68,6 +68,7 @@ export function Cartesian({
   hidden,
   onToggleSeries,
   zoomGestures,
+  zoomFor,
 }: FamilyProps<CartesianData>) {
   const animate = useChartMotion();
   const messages = useViewMessages();
@@ -288,7 +289,7 @@ export function Cartesian({
       adapt={adapt}
       onClick={onClick}
       onBrush={onBrush || undefined}
-      zoomFor={data}
+      zoomFor={zoomFor ?? data}
       legendEntries={listed ? legend : undefined}
       legend={
         at && {
