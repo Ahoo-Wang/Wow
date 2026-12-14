@@ -192,14 +192,14 @@ class MongoVersionKeyHolderTest : MongoLogFixtures() {
     fun `a lookup that fails after a duplicate key is unknown, its sequence filled unknown`(): Unit = runBlocking {
         val own = secondOfA()
         val requests: (String) -> Boolean = { MongoEventLog.REQUEST_ID in it && MongoEventLog.VERSION !in it }
-        val latest: (String) -> Boolean = { "\$exists" in it }
+        val currentVersion: (String) -> Boolean = { "\$gte" in it && MongoEventLog.VERSION in it }
         val slot: (String) -> Boolean = { MongoEventLog.REQUEST_ID in it && MongoEventLog.VERSION in it }
         data class Row(val name: String, val reads: (String) -> Boolean, val skip: Int, val stream: EventStreamRecord)
         val rows = listOf(
             // (a) The request key refused `b`'s first stream, under `a`'s request id; its lookup fails.
             Row("request key", requests, 0, stream("b", 1, requestId = own.requestId, aggregate = order)),
-            // (b) The version key refused it; the read of the current version (after the latest's) fails.
-            Row("current version", latest, 1, stream("a", 2, aggregate = order)),
+            // (b) The version key refused it; the read of the current version fails.
+            Row("current version", currentVersion, 0, stream("a", 2, aggregate = order)),
             // (d) The version key refused it, and the majority shows nothing there; the read of the primary fails.
             Row("primary's slot", slot, 0, stream("a", 2, aggregate = order)),
         )

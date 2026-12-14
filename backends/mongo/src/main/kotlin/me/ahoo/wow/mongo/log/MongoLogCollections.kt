@@ -388,7 +388,7 @@ internal class MongoLogCollections(
                 val found = collection.log.find(filter)
                     .sort(Sorts.descending(ID))
                     .limit(1)
-                    .projection(Projections.include(MongoEventLog.SEQUENCE))
+                    .projection(SEQUENCE_ONLY)
                     .first()
                 if (found != null && counters.find(Filters.eq(ID, partition)).first() == null) {
                     val sequence = found.getLong(MongoEventLog.SEQUENCE)
@@ -412,6 +412,12 @@ internal class MongoLogCollections(
     private companion object {
         /** The name of the command an `Unauthorized` error message says the account may not execute. */
         val REFUSED_COMMAND = Regex("""execute command \{ *"?(\w+)"?""")
+
+        /** Projection for [checkNoSurvivingEntries]: sequence alone, without `_id` or payload fields. */
+        val SEQUENCE_ONLY: Bson = Projections.fields(
+            Projections.include(MongoEventLog.SEQUENCE),
+            Projections.excludeId(),
+        )
 
         /**
          * A log collection's indexes, its two unique keys: the version key (one entry an aggregate and version) and

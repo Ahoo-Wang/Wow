@@ -135,7 +135,7 @@ internal class MongoAggregateReads(
 
     suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? = dispatcher.mongo {
         collections.of(ref.type).committed.find(Filters.and(lookups.refFilter(ref), Filters.eq(VERSION, version)))
-            .projection(Projections.include(PARTITION, SEQUENCE))
+            .projection(POSITION_PROJECTION)
             .first()
             ?.let { LogPosition(it.getInteger(PARTITION), it.getLong(SEQUENCE)) }
     }
@@ -181,8 +181,13 @@ internal class MongoAggregateReads(
         private val TAIL_FACTS = Aggregates.project(FACTS).toBsonDocument()
         private val TAIL_BRANCH = Aggregates.addFields(Field(BRANCH, 0)).toBsonDocument()
         private val KEYS_ORDER = Aggregates.sort(Sorts.descending(VERSION)).toBsonDocument()
+        private val POSITION_PROJECTION =
+            Projections.fields(Projections.include(PARTITION, SEQUENCE), Projections.excludeId())
         private val KEYS_FIELDS = Aggregates.project(
-            Projections.fields(Projections.include(VERSION, REQUEST_ID, COMMAND_TYPE, SEQUENCE)),
+            Projections.fields(
+                Projections.include(VERSION, REQUEST_ID, COMMAND_TYPE, SEQUENCE),
+                Projections.excludeId(),
+            ),
         ).toBsonDocument()
         private val KEYS_BRANCH = Aggregates.addFields(Field(BRANCH, 1)).toBsonDocument()
     }

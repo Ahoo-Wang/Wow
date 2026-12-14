@@ -15,6 +15,7 @@ package me.ahoo.wow.mongo.log
 
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.Filters
+import com.mongodb.client.model.Projections
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
@@ -102,7 +103,7 @@ internal class MongoMissingSequences(
      * sequence it gave out; the seal is idempotent, and a write of that node still to come meets a taken position.
      */
     private fun resolve(sequence: Long, sealing: Boolean) {
-        val counter = counters.find(Filters.eq(ID, partition)).first()
+        val counter = counters.find(Filters.eq(ID, partition)).projection(BLOCKS_PROJECTION).first()
         val blocks = sequencer.openBlocks(counter)
         unheld(sequence, blocks)
         val holder = blocks.holding(sequence)
@@ -186,6 +187,10 @@ internal class MongoMissingSequences(
     }
 
     internal companion object {
+        /** Projection for [resolve]: the counter's open blocks alone, without `_id` or lineage fields. */
+        private val BLOCKS_PROJECTION =
+            Projections.fields(Projections.include(MongoSequencer.BLOCKS), Projections.excludeId())
+
         /** The graces without a holder after which the tail warns: ten, about ten seconds. */
         const val UNHELD_WARN = 10
 

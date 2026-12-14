@@ -43,8 +43,9 @@ import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 
 /**
- * [MongoSnapshotStore.load] filters by `_id` alone on a replica set or standalone server so MongoDB takes `IDHACK`,
- * and keeps `tenant_id` and `aggregate_id` on a sharded or load-balanced cluster so `mongos` targets one shard (#8930).
+ * [MongoSnapshotStore.load] filters by `_id` alone on a replica set or standalone server so MongoDB takes its `_id`
+ * fast path, and keeps `tenant_id` and `aggregate_id` on a sharded or load-balanced cluster so `mongos` targets one
+ * shard (#8930).
  */
 class MongoSnapshotLoadFilterTest {
     private val type = AggregateType("shop", "order")
@@ -53,18 +54,14 @@ class MongoSnapshotLoadFilterTest {
 
     @Test
     fun `replica set and standalone loads filter by _id alone`(): Unit = runBlocking {
-        for ((clusterType, ddl, sharding) in listOf(
-            Triple(ClusterType.REPLICA_SET, Ddl.AUTO, MongoSharding.AUTO),
-            Triple(ClusterType.REPLICA_SET, Ddl.VALIDATE, MongoSharding.AUTO),
-            Triple(ClusterType.REPLICA_SET, Ddl.NONE, MongoSharding.NONE),
-            Triple(ClusterType.STANDALONE, Ddl.NONE, MongoSharding.NONE),
-        )) {
-            val (store, filter) = harness(
-                hello = Document("setName", "rs0"),
-                clusterType = clusterType,
-                ddl = ddl,
-                sharding = sharding,
-            )
+        val cases = listOf(
+            Case(Document("setName", "rs0"), ClusterType.REPLICA_SET, Ddl.AUTO, MongoSharding.AUTO),
+            Case(Document("setName", "rs0"), ClusterType.REPLICA_SET, Ddl.VALIDATE, MongoSharding.AUTO),
+            Case(Document("setName", "rs0"), ClusterType.REPLICA_SET, Ddl.NONE, MongoSharding.NONE),
+            Case(Document(), ClusterType.STANDALONE, Ddl.NONE, MongoSharding.NONE),
+        )
+        for (case in cases) {
+            val (store, filter) = harness(case)
             store.load(ref).assert().isNull()
             val rendered = filter.captured.toBsonDocument(Document::class.java, CODEC_REGISTRY)
             rendered.assert().isEqualTo(BsonDocument("_id", expectedId))
@@ -75,58 +72,57 @@ class MongoSnapshotLoadFilterTest {
 
     @Test
     fun `sharded and load-balanced loads keep tenant_id and aggregate_id beside _id`(): Unit = runBlocking {
-        for ((hello, clusterType, ddl, sharding) in listOf(
-            Quad(Document("msg", "isdbgrid"), ClusterType.SHARDED, Ddl.AUTO, MongoSharding.AUTO),
-            Quad(Document("msg", "isdbgrid"), ClusterType.SHARDED, Ddl.VALIDATE, MongoSharding.AUTO),
-            Quad(Document("msg", "isdbgrid"), ClusterType.SHARDED, Ddl.NONE, MongoSharding.NONE),
-            Quad(Document(), ClusterType.LOAD_BALANCED, Ddl.NONE, MongoSharding.NONE),
-        )) {
-            val (store, filter) = harness(
-                hello = hello,
-                clusterType = clusterType,
-                ddl = ddl,
-                sharding = sharding,
-            )
+        val expected = Filters.and(
+            Filters.eq(MongoSnapshotStore.ID, expectedId),
+            Filters.eq(MongoSnapshotStore.TENANT_ID, "tenant-1"),
+            Filters.eq(MongoSnapshotStore.AGGREGATE_ID, "order-1"),
+        ).toBsonDocument(Document::class.java, CODEC_REGISTRY)
+        val cases = listOf(
+            Case(Document("msg", "isdbgrid"), ClusterType.SHARDED, Ddl.AUTO, MongoSharding.AUTO),
+            Case(Document("msg", "isdbgrid"), ClusterType.SHARDED, Ddl.VALIDATE, MongoSharding.AUTO),
+            Case(Document("msg", "isdbgrid"), ClusterType.SHARDED, Ddl.NONE, MongoSharding.NONE),
+            Case(Document(), ClusterType.LOAD_BALANCED, Ddl.NONE, MongoSharding.NONE),
+        )
+        for (case in cases) {
+            val (store, filter) = harness(case)
             store.load(ref).assert().isNull()
-            val rendered = filter.captured.toBsonDocument(Document::class.java, CODEC_REGISTRY)
-            val expected = Filters.and(
-                Filters.eq(MongoSnapshotStore.ID, expectedId),
-                Filters.eq(MongoSnapshotStore.TENANT_ID, "tenant-1"),
-                Filters.eq(MongoSnapshotStore.AGGREGATE_ID, "order-1"),
-            ).toBsonDocument(Document::class.java, CODEC_REGISTRY)
-            rendered.assert().isEqualTo(expected)
+            filter.captured.toBsonDocument(Document::class.java, CODEC_REGISTRY).assert().isEqualTo(expected)
         }
     }
 
-    private fun harness(
-        hello: Document,
-        clusterType: ClusterType,
-        ddl: Ddl,
-        sharding: MongoSharding,
-    ): Pair<MongoSnapshotStore, CapturingSlot<Bson>> {
+    private fun harness(case: Case): Pair<MongoSnapshotStore, CapturingSlot<Bson>> {
         val capturedFilter = slot<Bson>()
+        val database = mockDatabase(capturedFilter, sharded = case.hello.getString("msg") == "isdbgrid")
+        val admin = mockk<MongoDatabase>(relaxed = true) {
+            every { withTimeout(any(), any()) } returns this
+            every { runCommand(any<Bson>()) } returns case.hello
+        }
+        val mode = if (case.clusterType == ClusterType.LOAD_BALANCED) {
+            ClusterConnectionMode.LOAD_BALANCED
+        } else {
+            ClusterConnectionMode.SINGLE
+        }
+        val client = mockk<MongoClient>(relaxed = true) {
+            every { getDatabase("admin") } returns admin
+            every { getDatabase("wow") } returns database
+            every { clusterDescription } returns ClusterDescription(mode, case.clusterType, emptyList())
+        }
+        val store = MongoSnapshotStore(
+            client = client,
+            databaseName = "wow",
+            context = "shop",
+            dispatcher = Dispatchers.Unconfined,
+            ddl = case.ddl,
+            sharding = case.sharding,
+        )
+        return store to capturedFilter
+    }
+
+    private fun mockDatabase(capturedFilter: CapturingSlot<Bson>, sharded: Boolean): MongoDatabase {
         val emptyFind = mockk<FindIterable<Document>>(relaxed = true) {
             every { first() } returns null
         }
-        val indexDocs = buildList {
-            MongoSnapshotStore.SCOPE_INDEXES.forEach { (name, field) ->
-                add(
-                    Document("name", name)
-                        .append("key", Document(MongoSnapshotStore.TENANT_ID, 1).append(field, 1))
-                        .append("partialFilterExpression", MongoSnapshotStore.notDeleted()),
-                )
-            }
-            if (hello.getString("msg") == "isdbgrid") {
-                add(
-                    Document("name", MongoShards.SHARD_KEY)
-                        .append(
-                            "key",
-                            Document(MongoSnapshotStore.TENANT_ID, 1)
-                                .append(MongoSnapshotStore.AGGREGATE_ID, "hashed"),
-                        ),
-                )
-            }
-        }
+        val indexDocs = indexDocsFor(sharded)
         val indexListing = mockk<ListIndexesIterable<Document>>()
         every { indexListing.into(any<ArrayList<Document>>()) } answers {
             firstArg<ArrayList<Document>>().apply { addAll(indexDocs) }
@@ -147,11 +143,7 @@ class MongoSnapshotLoadFilterTest {
             every { find(any<Bson>()) } returns formatFind
             every { withTimeout(any(), any()) } returns this
         }
-        val admin = mockk<MongoDatabase>(relaxed = true) {
-            every { withTimeout(any(), any()) } returns this
-            every { runCommand(any<Bson>()) } returns hello
-        }
-        val database = mockk<MongoDatabase>(relaxed = true) {
+        return mockk(relaxed = true) {
             every { withCodecRegistry(any()) } returns this
             every { withReadConcern(any()) } returns this
             every { withWriteConcern(any()) } returns this
@@ -161,28 +153,34 @@ class MongoSnapshotLoadFilterTest {
             every { getCollection(MongoSnapshotStore.TABLES) } returns tables
             every { getCollection(MongoSnapshotStore.collectionName("shop", "order")) } returns snapshots
         }
-        val mode = if (clusterType == ClusterType.LOAD_BALANCED) {
-            ClusterConnectionMode.LOAD_BALANCED
-        } else {
-            ClusterConnectionMode.SINGLE
-        }
-        val client = mockk<MongoClient>(relaxed = true) {
-            every { getDatabase("admin") } returns admin
-            every { getDatabase("wow") } returns database
-            every { clusterDescription } returns ClusterDescription(mode, clusterType, emptyList())
-        }
-        val store = MongoSnapshotStore(
-            client = client,
-            databaseName = "wow",
-            context = "shop",
-            dispatcher = Dispatchers.Unconfined,
-            ddl = ddl,
-            sharding = sharding,
-        )
-        return store to capturedFilter
     }
 
-    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+    private fun indexDocsFor(sharded: Boolean): List<Document> = buildList {
+        MongoSnapshotStore.SCOPE_INDEXES.forEach { (name, field) ->
+            add(
+                Document("name", name)
+                    .append("key", Document(MongoSnapshotStore.TENANT_ID, 1).append(field, 1))
+                    .append("partialFilterExpression", MongoSnapshotStore.notDeleted()),
+            )
+        }
+        if (sharded) {
+            add(
+                Document("name", MongoShards.SHARD_KEY)
+                    .append(
+                        "key",
+                        Document(MongoSnapshotStore.TENANT_ID, 1)
+                            .append(MongoSnapshotStore.AGGREGATE_ID, "hashed"),
+                    ),
+            )
+        }
+    }
+
+    private data class Case(
+        val hello: Document,
+        val clusterType: ClusterType,
+        val ddl: Ddl,
+        val sharding: MongoSharding,
+    )
 
     private companion object {
         val CODEC_REGISTRY = MongoClientSettings.getDefaultCodecRegistry()

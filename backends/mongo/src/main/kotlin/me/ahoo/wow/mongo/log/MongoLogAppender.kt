@@ -110,7 +110,7 @@ internal class MongoLogAppender(
         val looking = if (marks == null) 0L else System.nanoTime()
         val latest = deadline.of(collection.committed).find(lookups.refFilter(stream.ref))
             .sort(Sorts.descending(VERSION))
-            .projection(Projections.include(VERSION, SEQUENCE))
+            .projection(PREVIOUS_PROJECTION)
             .limit(1)
             .first()
         marks?.lookedUp(System.nanoTime() - looking)
@@ -314,6 +314,9 @@ internal fun isPositionTaken(message: String): Boolean =
 /** Whether a duplicate key [message] is the request key's: another stream of the same request took it. */
 internal fun isRequestKey(message: String): Boolean =
     message.substringBefore(DUP_KEY).contains(REQUEST_INDEX)
+
+/** Projection for [MongoLogAppender.previousOf]: version and sequence alone, without `_id` or payload fields. */
+private val PREVIOUS_PROJECTION = Projections.fields(Projections.include(VERSION, SEQUENCE), Projections.excludeId())
 
 /** Marks the start of the quoted duplicate key values in a MongoDB `E11000` message, after the index name. */
 private const val DUP_KEY = "dup key:"
