@@ -235,6 +235,9 @@ export function isProblem(value: unknown): value is Problem;
 export function isWowProblemError(error: unknown): error is WowProblemError;
 
 // @public
+const MAP: unique symbol;
+
+// @public
 const OR: unique symbol;
 
 // @public
@@ -285,7 +288,7 @@ const Stage: {
 type Stage = (typeof Stage)[keyof typeof Stage];
 
 // @public
-type TextNumbers = true | (() => TextNumbers) | TextNumbersOr | TextNumbersByName | {
+type TextNumbers = true | (() => TextNumbers) | TextNumbersOr | TextNumbersByName | TextNumbersMap | {
     readonly [member: string]: TextNumbers;
 };
 
@@ -296,6 +299,14 @@ interface TextNumbersByName {
         readonly discriminant: string;
         readonly cases: Readonly<Record<string, TextNumbers>>;
     };
+}
+
+// @public
+interface TextNumbersMap {
+    // (undocumented)
+    readonly [MAP]: TextNumbers;
+    // (undocumented)
+    readonly [member: string]: TextNumbers;
 }
 
 // @public

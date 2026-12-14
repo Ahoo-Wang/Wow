@@ -1323,6 +1323,9 @@ export const MANIFEST_FEATURES: ReadonlySet<string>;
 export const MANIFEST_FORMAT = 1;
 
 // @public
+const MAP: unique symbol;
+
+// @public
 type MatchFilter = {
     op: typeof FilterOperator.MATCH_ALL | typeof FilterOperator.MATCH_NONE;
 };
@@ -2204,7 +2207,7 @@ type TermsAggregationGroup<FIELDS extends string = string> = {
 } & AggregationGroupInput<FIELDS>;
 
 // @public
-export type TextNumbers = true | (() => TextNumbers) | TextNumbersOr | TextNumbersByName | {
+export type TextNumbers = true | (() => TextNumbers) | TextNumbersOr | TextNumbersByName | TextNumbersMap | {
     readonly [member: string]: TextNumbers;
 };
 
@@ -2219,6 +2222,17 @@ export interface TextNumbersByName {
         readonly cases: Readonly<Record<string, TextNumbers>>;
     };
 }
+
+// @public
+export interface TextNumbersMap {
+    // (undocumented)
+    readonly [MAP]: TextNumbers;
+    // (undocumented)
+    readonly [member: string]: TextNumbers;
+}
+
+// @public
+export function textNumbersMap(values: TextNumbers, members?: Readonly<Record<string, TextNumbers>>): TextNumbersMap;
 
 // @public
 export interface TextNumbersOr {

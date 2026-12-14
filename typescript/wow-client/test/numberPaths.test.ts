@@ -97,8 +97,8 @@ describe('a number mark that refers to itself (see #9030)', () => {
   });
 });
 
-describe('every other path (see #9030)', () => {
-  it('is marked as main marked it, and none more', () => {
+describe('legacy "*" marks without textNumbersMap (see #9030)', () => {
+  it('keeps main’s reading on every legacy shape (fixing the own-number side of textNumbersOr)', () => {
     const golden = JSON.parse(
       readFileSync(
         new URL('./golden/number-paths-main.json', import.meta.url),

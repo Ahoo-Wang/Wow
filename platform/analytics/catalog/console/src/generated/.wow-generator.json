@@ -14,7 +14,7 @@
     "analytics-catalog/source/commandClient.ts": "3830f0cf750db93542165250883304c4fdb8c31e3710df3e4e7207ed3c809afd",
     "analytics-catalog/source/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/source/queryClient.ts": "572c9ef845f40a5bc7ebaa5b0aea7dbb52557d614829efeac935cccc0192dfd7",
-    "analytics-catalog/types.ts": "a8ca9f2f5f8d4112e9adf346e806ccca0794b7cacf8a4a42e2dec21b19908e4b",
+    "analytics-catalog/types.ts": "85c45ad4c688770a53ccf6c91b0c2e4dc03a056fdc1214dcb10971a1cadea45f",
     "index.ts": "8967377c1d9185ff9a38139bfec65c29425ee5689daeeb06d46ab12bfbbce0f0"
   }
 }

@@ -13,111 +13,34 @@
 
 import { doubleHolds, plainNumber } from './decimalText.js';
 import { isJsonNumber } from './jsonNumber.js';
+import {
+  chosenBy,
+  kind,
+  mapValuesOf,
+  marksNothing,
+  pastDouble,
+  pastSafe,
+  type TextNumbers,
+} from './textNumbers.js';
 
-/**
- * Which numbers of a JSON value a client reads and writes as their exact
- * text: an `int64`, `bigint` or `decimal` field of a Manifest, which
- * JavaScript's `number` would round. The wire keeps JSON numbers (decision
- * D122); such a field is a `string` in the generated types, its digits
- * exactly as the server wrote them. A generated client carries the marks of
- * its Manifest; a hand-written one writes them in these forms:
- *
- * - `true`: this value is such a number — `{ price: true }`.
- * - Members: the marks of an object's members by name, `'*'` for every item
- *   of an array and every value of a map — `{ lines: { '*': { amount: true } } }`.
- * - Lazy, `() => marks`: marks read only when a value reaches them, for a
- *   recursive type — `const tree: TextNumbers = { amount: true, children:
- *   { '*': () => tree } }`.
- * - {@link textNumbersOr}: a number read exactly, or an object or array
- *   marked as given — `textNumbersOr({ amount: true })` for a `decimal |
- *   { amount: decimal }`.
- * - {@link textNumbersBy}: the marks of an object chosen by the string value
- *   of one of its members — `textNumbersBy('kind', { decimal: { amount: true
- *   } })` for a union its `kind` tells apart.
- */
-export type TextNumbers =
-  | true
-  | (() => TextNumbers)
-  | TextNumbersOr
-  | TextNumbersByName
-  | { readonly [member: string]: TextNumbers };
-
-/** The key of a {@link TextNumbersOr}: a symbol, so no member name is mistaken for it. */
-const OR: unique symbol = Symbol('wow.textNumbersOr');
-
-/** The key of a {@link TextNumbersByName}: a symbol, so no member name is mistaken for it. */
-const BY: unique symbol = Symbol('wow.textNumbersBy');
-
-/**
- * The key of the marks of a number read as its text only where a double
- * would not hold it: {@link pastSafeIntegers}. A symbol, so no member name
- * is mistaken for it; no caller writes it.
- */
-const PAST_SAFE: unique symbol = Symbol('wow.textNumbersPastSafe');
-
-/**
- * The key of the marks of a number read as its text only where a double
- * does not hold it: {@link pastDoubles}. A symbol, so no member name is
- * mistaken for it; no caller writes it.
- */
-const PAST_DOUBLE: unique symbol = Symbol('wow.textNumbersPastDouble');
-
-/**
- * The marks of a value that is either a number, read as its text only when
- * it is an integer `Number.isSafeInteger` refuses (past ±(2^53 − 1)), or an
- * object or array its `members` mark (internal, #8975). A dataset's client
- * reads its integer fields so: a safe integer stays the `number` it always
- * was, and only one a double would round is kept as its digits. These
- * marks read a JSON text; a body is written with the `true` marks
- * `filterNumbers` gives a filter's operands on such a field.
- */
-export function pastSafeIntegers(
-  members: Readonly<Record<string, TextNumbers>> = {},
-): TextNumbers {
-  return { ...members, [PAST_SAFE]: true } as TextNumbers;
-}
-
-/** Whether `marks`, of one kind, are {@link pastSafeIntegers}' (internal). */
-export function pastSafe(marks: TextNumbers | undefined): boolean {
-  return typeof marks === 'object' && PAST_SAFE in marks;
-}
-
-/**
- * The marks of a value that is either a number, read as its text only when
- * a double does not hold it (`Number(text)` writes back as another value),
- * or an object or array its `members` mark (internal, #9023). A dataset's
- * client reads its decimal fields so: a float, which ClickHouse writes as
- * its shortest text, and a decimal of few digits stay the `number` they
- * always were, and only a value a double would change is kept, in plain
- * digits with its scale. They combine with {@link pastSafeIntegers} for a
- * field that may hold either.
- */
-export function pastDoubles(
-  members: Readonly<Record<string, TextNumbers>> = {},
-): TextNumbers {
-  return { ...members, [PAST_DOUBLE]: true } as TextNumbers;
-}
-
-/** Whether `marks`, of one kind, are {@link pastDoubles}' (internal). */
-export function pastDouble(marks: TextNumbers | undefined): boolean {
-  return typeof marks === 'object' && PAST_DOUBLE in marks;
-}
-
-/**
- * The marks of a number alone, of the kinds named: {@link pastSafeIntegers}'
- * and {@link pastDoubles}', either or both; `undefined` for neither
- * (internal).
- */
-export function pastNumbers(
-  integers: boolean,
-  doubles: boolean,
-): TextNumbers | undefined {
-  if (!integers && !doubles) return undefined;
-  const marks = doubles ? pastDoubles() : {};
-  return integers
-    ? pastSafeIntegers(marks as Record<string, TextNumbers>)
-    : marks;
-}
+export {
+  chosenBy,
+  kind,
+  mapValuesOf,
+  marksNothing,
+  pastDouble,
+  pastDoubles,
+  pastNumbers,
+  pastSafe,
+  pastSafeIntegers,
+  textNumbersBy,
+  textNumbersMap,
+  textNumbersOr,
+  type TextNumbers,
+  type TextNumbersByName,
+  type TextNumbersMap,
+  type TextNumbersOr,
+} from './textNumbers.js';
 
 /** An integer token a double would not hold exactly. */
 function unsafeInteger(text: string): boolean {
@@ -139,90 +62,9 @@ function numberValue(marks: TextNumbers | undefined, text: string): unknown {
     : Number(text);
 }
 
-/** A number read exactly, or an object or array marked as given: {@link textNumbersOr}. */
-export interface TextNumbersOr {
-  readonly [OR]: TextNumbers;
-}
-
-/** The marks of an object chosen by the value of one of its members: {@link textNumbersBy}. */
-export interface TextNumbersByName {
-  readonly [BY]: {
-    readonly discriminant: string;
-    readonly cases: Readonly<Record<string, TextNumbers>>;
-  };
-}
-
-/**
- * The marks of a value that is either an exact number or an object or array
- * marked `marks`: `textNumbersOr({ amount: true })` reads `12.50` and
- * `{ "amount": 12.50 }` both as their text.
- */
-export function textNumbersOr(marks: TextNumbers): TextNumbersOr {
-  return { [OR]: marks };
-}
-
-/**
- * The marks of an object chosen by the string value of its member
- * `discriminant`: `textNumbersBy('name', { 'shop.cart.ItemAdded': { body:
- * { price: true } } })` reads an event by its name. An object whose
- * discriminant names no case has no exact numbers.
- */
-export function textNumbersBy(
-  discriminant: string,
-  cases: Readonly<Record<string, TextNumbers>>,
-): TextNumbersByName {
-  return { [BY]: { discriminant, cases } };
-}
-
-/**
- * The discriminant and cases of marks of one kind, where they are a
- * {@link textNumbersBy}'s (internal).
- */
-export function chosenBy(
-  marks: object,
-): TextNumbersByName[typeof BY] | undefined {
-  return BY in marks ? (marks as TextNumbersByName)[BY] : undefined;
-}
-
-/** Whether `marks` marks nothing, so plain `JSON.parse` reads the value. */
-export function marksNothing(marks: TextNumbers | undefined): boolean {
-  if (marks === undefined) return true;
-  // A lazy mark is a recursive type's, which the generator writes only for a
-  // type that marks something: following it could go round forever.
-  if (
-    marks === true ||
-    typeof marks === 'function' ||
-    OR in marks ||
-    PAST_SAFE in marks ||
-    PAST_DOUBLE in marks
-  ) {
-    return false;
-  }
-  return Object.values(BY in marks ? marks[BY].cases : marks).every(
-    marksNothing,
-  );
-}
-
 /** A number of a captured object, kept as its text until its marks are known. */
 class Captured {
   constructor(readonly text: string) {}
-}
-
-/**
- * The marks of a value of one kind, a number or else an object or array:
- * lazy marks read, and the side of a {@link textNumbersOr} that kind takes
- * (internal).
- */
-export function kind(
-  marks: TextNumbers | undefined,
-  compound: boolean,
-): TextNumbers | undefined {
-  while (typeof marks === 'function') marks = marks();
-  return marks !== undefined && marks !== true && OR in marks
-    ? compound
-      ? kind(marks[OR], true)
-      : true
-    : marks;
 }
 
 /** The marks of `value` itself: of its kind, and of its case where a member chooses it. */
@@ -232,8 +74,10 @@ function own(
 ): TextNumbers | undefined {
   const object = typeof value === 'object' && value !== null;
   const mine = kind(marks, object);
-  if (mine === undefined || mine === true || !(BY in mine)) return mine;
-  const { discriminant, cases } = mine[BY];
+  if (mine === undefined || mine === true) return mine;
+  const by = chosenBy(mine);
+  if (by === undefined) return mine;
+  const { discriminant, cases } = by;
   const name = object
     ? (value as Record<string, unknown>)[discriminant]
     : undefined;
@@ -243,20 +87,31 @@ function own(
     : undefined;
 }
 
-/** The marks of a member or item, by name, of a value whose own marks are `marks`. */
+/**
+ * The marks of a member or item, by name, of a value whose own marks are
+ * `marks`. An object reads an own member, else a {@link textNumbersMap}'s
+ * values, else a legacy `'*'`; an array reads an own index, else `'*'`,
+ * never a map's values.
+ */
 function child(
   marks: TextNumbers | undefined,
   name: string,
+  array: boolean,
 ): TextNumbers | undefined {
   if (marks === undefined || marks === true || typeof marks === 'function') {
     return undefined;
   }
   const members = marks as Readonly<Record<string, TextNumbers>>;
-  return Object.prototype.hasOwnProperty.call(members, name)
-    ? members[name]
-    : Object.prototype.hasOwnProperty.call(members, '*')
-      ? members['*']
-      : undefined;
+  if (Object.prototype.hasOwnProperty.call(members, name)) {
+    return members[name];
+  }
+  if (!array) {
+    const map = mapValuesOf(marks);
+    if (map !== undefined) return map;
+  }
+  return Object.prototype.hasOwnProperty.call(members, '*')
+    ? members['*']
+    : undefined;
 }
 
 /** Sets a member as `JSON.parse` does: an own data property, `__proto__` too. */
@@ -279,12 +134,12 @@ function resolve(value: unknown, marks: TextNumbers | undefined): unknown {
   const mine = own(marks, value);
   if (Array.isArray(value)) {
     for (let index = 0; index < value.length; index++) {
-      value[index] = resolve(value[index], child(mine, String(index)));
+      value[index] = resolve(value[index], child(mine, String(index), true));
     }
   } else if (value !== null && typeof value === 'object') {
     const object = value as Record<string, unknown>;
     for (const key of Object.keys(object)) {
-      define(object, key, resolve(object[key], child(mine, key)));
+      define(object, key, resolve(object[key], child(mine, key, false)));
     }
   }
   return value;
@@ -346,7 +201,9 @@ class Parser {
         if (capture) return this.compound(code, undefined, true);
         const mine = kind(marks, true);
         // An object marked by a member's value is read whole, then marked.
-        return mine !== undefined && mine !== true && BY in mine
+        return mine !== undefined &&
+          mine !== true &&
+          chosenBy(mine) !== undefined
           ? resolve(this.compound(code, undefined, true), mine)
           : this.compound(code, mine, false);
       }
@@ -384,14 +241,16 @@ class Parser {
     }
     for (;;) {
       if (array) {
-        items.push(this.value(child(marks, String(items.length)), capture));
+        items.push(
+          this.value(child(marks, String(items.length), true), capture),
+        );
       } else {
         if (this.text.charCodeAt(this.at) !== Code.QUOTE) this.fail();
         const key = this.string();
         this.skipSpaces();
         this.expect(Code.COLON);
         this.skipSpaces();
-        define(object, key, this.value(child(marks, key), capture));
+        define(object, key, this.value(child(marks, key, false), capture));
       }
       this.skipSpaces();
       const next = this.text.charCodeAt(this.at++);
@@ -561,7 +420,7 @@ function replace(
   }
   if (Array.isArray(value)) {
     return value.map((item, index) =>
-      replace(item, child(mine, String(index)), numbers, prefix),
+      replace(item, child(mine, String(index), true), numbers, prefix),
     );
   }
   if (typeof value !== 'object') return value;
@@ -570,7 +429,11 @@ function replace(
   if (typeof object.toJSON === 'function') return value;
   const copy: Record<string, unknown> = {};
   for (const key of Object.keys(object)) {
-    define(copy, key, replace(object[key], child(mine, key), numbers, prefix));
+    define(
+      copy,
+      key,
+      replace(object[key], child(mine, key, false), numbers, prefix),
+    );
   }
   return copy;
 }

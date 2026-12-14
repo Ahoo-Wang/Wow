@@ -50,6 +50,8 @@ import me.ahoo.wow.test.routeCall
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
 import java.io.IOException
+import java.math.BigDecimal
+import java.math.BigInteger
 import java.util.UUID
 
 /** The reference actions' rules apart from a node: what a row offers, and what the relay refuses or passes through. */
@@ -251,6 +253,75 @@ class DatasetReferenceActionsTest {
         DatasetReferenceActions.inputsOf(MANIFEST, "#/\$defs/crm.Searched").assert()
             .containsExactly(CommandInput("code", "string", required = true, nullable = false))
     }
+
+    @Test
+    fun `each input keeps the JSON Schema format that tells an exact number apart`() {
+        val priced = manifest(
+            contexts = listOf(
+                context(
+                    name = "crm",
+                    aggregates = listOf(
+                        aggregate(
+                            name = "member",
+                            state = "#/\$defs/crm.State",
+                            commands = listOf(command(name = "Reprice", schema = "#/\$defs/crm.Reprice")),
+                        ),
+                    ),
+                ),
+            ),
+            defs = mapOf(
+                "crm.Reprice" to mapOf(
+                    "type" to "object",
+                    "required" to listOf("price", "limit"),
+                    "properties" to mapOf(
+                        "price" to mapOf("type" to "number", "format" to "decimal"),
+                        "limit" to mapOf("type" to "integer", "format" to "int64"),
+                        "sequence" to mapOf("type" to listOf("integer", "null"), "format" to "bigint"),
+                        "days" to mapOf("type" to "integer", "format" to "int32"),
+                        "weight" to mapOf("type" to "number"),
+                    ),
+                ),
+            ),
+        )
+        DatasetReferenceActions.inputsOf(priced, "#/\$defs/crm.Reprice").assert().containsExactly(
+            CommandInput("price", "number", required = true, nullable = false, format = "decimal"),
+            CommandInput("limit", "integer", required = true, nullable = false, format = "int64"),
+            CommandInput("sequence", "integer", required = false, nullable = true, format = "bigint"),
+            CommandInput("days", "integer", required = false, nullable = false, format = "int32"),
+            CommandInput("weight", "number", required = false, nullable = false, format = null),
+        )
+    }
+
+    private data class ExactPriceCommand(
+        val price: BigDecimal,
+        val limit: Long,
+        val sequence: BigInteger,
+        val ordinary: BigDecimal,
+    )
+
+    @Test
+    fun `the relay keeps exact decimals and 64-bit integers past double precision in the command body`(): Unit =
+        runBlocking {
+            var received: ExactPriceCommand? = null
+            val member = answeringCommandClient { sent ->
+                val node = (sent.request.command as NamedCommand).body as ObjectNode
+                received = WowJson.mapper.treeToValue(node, ExactPriceCommand::class.java)
+                sent.committed()
+            }
+            val relayCall = routeCall(caller = caller, queries = mockk(), commands = member, requestId = "r-exact")
+            val body = WowJson.mapper.readTree(
+                """{"price":9999999999999999.99,"limit":9007199254740993,"sequence":123456789012345678901234567890,"ordinary":10.25}""",
+            ) as ObjectNode
+            actions().sendReferenceAction(relayCall, "shop.invoices", "member", "m-1", "Bare", body)
+            received.assert().isEqualTo(
+                ExactPriceCommand(
+                    price = BigDecimal("9999999999999999.99"),
+                    limit = 9007199254740993L,
+                    sequence = BigInteger("123456789012345678901234567890"),
+                    ordinary = BigDecimal("10.25"),
+                ),
+            )
+        }
 
     @Test
     fun `a rejection's status is the peer's, the framework's or a domain rejection's`() {

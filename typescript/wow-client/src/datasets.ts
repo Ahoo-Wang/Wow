@@ -18,6 +18,7 @@ import type {
 import {
   pastDoubles,
   pastSafeIntegers,
+  textNumbersMap,
   type TextNumbers,
 } from './exactJson.js';
 import { marksNumberAt } from './numberPaths.js';
@@ -231,12 +232,14 @@ function markable(descriptor: unknown): boolean {
 /**
  * The marks of a member path, built up path by path: whether its own value
  * may be an integer a double would round (past 2^53, {@link pastSafeIntegers})
- * or a decimal a double does not hold ({@link pastDoubles}).
+ * or a decimal a double does not hold ({@link pastDoubles}), its named members
+ * and array items (`'*'`), and its dynamic map values (`map`, `{key}`).
  */
 interface Node {
   integers: boolean;
   doubles: boolean;
   readonly members: Map<string, Node>;
+  map?: Node;
 }
 
 const node = (): Node => ({
@@ -252,9 +255,10 @@ const node = (): Node => ({
  * its aliases. An integer is read as its text past ±(2^53 − 1)
  * ({@link pastSafeIntegers}, #8975); a decimal where a double does not hold
  * it ({@link pastDoubles}, #9023), which a float a source writes as its
- * shortest text never is. An array of elements is crossed by `'*'`, as a
- * map's `{key}` is; an array of numbers is read through its items.
- * `undefined` when no field holds either.
+ * shortest text never is. An array of elements is crossed by `'*'`; a map's
+ * `{key}` is marked with {@link textNumbersMap} (#9030), so filters and
+ * aggregations on a key path stay exact without mistaking an array's items
+ * for a map. `undefined` when no field holds either.
  */
 export function descriptorNumbers(
   descriptor: QueryModelDescriptor,
@@ -270,7 +274,7 @@ export function descriptorNumbers(
     let at = root;
     let prefix = '';
     for (const segment of path.split('.')) {
-      at = step(at, segment === '{key}' ? '*' : segment);
+      at = segment === '{key}' ? mapStep(at) : step(at, segment);
       prefix = prefix === '' ? segment : `${prefix}.${segment}`;
       if (arrays.has(prefix)) at = step(at, '*');
     }
@@ -281,22 +285,24 @@ export function descriptorNumbers(
     at.integers ||= types.includes('integer');
     at.doubles ||= types.includes('decimal');
   };
-  // A map key a pattern excludes is a field of its own, whose marks are its
-  // own: none unless it is declared a number, never the pattern's.
-  for (const entry of descriptor.dynamic ?? []) {
-    const at = entry.pattern.lastIndexOf('{key}');
-    for (const key of entry.excludedKeys ?? []) {
-      nodeAt(
-        `${entry.pattern.slice(0, at)}${key}${entry.pattern.slice(at + 5)}`,
-      );
-    }
-  }
   // A field that may also hold a string is left as JSON reads it: a digit
   // string read from it could be either, and one written to it would change
   // what it is compared with.
   const exact = (types: readonly string[]) =>
     (types.includes('integer') || types.includes('decimal')) &&
     !types.includes('string');
+  // A map key a pattern excludes is a field of its own, whose marks are its
+  // own: none unless it is declared a number, never the pattern's.
+  for (const entry of descriptor.dynamic ?? []) {
+    if (!exact(entry.types)) continue;
+    const at = entry.pattern.lastIndexOf('{key}');
+    if (at < 0) continue;
+    for (const key of entry.excludedKeys ?? []) {
+      nodeAt(
+        `${entry.pattern.slice(0, at)}${key}${entry.pattern.slice(at + 5)}`,
+      );
+    }
+  }
   for (const field of descriptor.fields) {
     if (!exact(field.types)) continue;
     mark(field.path, field.types);
@@ -307,7 +313,9 @@ export function descriptorNumbers(
   for (const entry of descriptor.dynamic ?? []) {
     if (exact(entry.types)) mark(entry.pattern, entry.types);
   }
-  return root.members.size === 0 ? undefined : members(root);
+  return root.members.size === 0 && root.map === undefined
+    ? undefined
+    : marks(root);
 }
 
 function step(at: Node, name: string): Node {
@@ -319,16 +327,25 @@ function step(at: Node, name: string): Node {
   return next;
 }
 
+function mapStep(at: Node): Node {
+  if (at.map === undefined) at.map = node();
+  return at.map;
+}
+
 /**
- * A node's marks: its members', and a number of its own read as its text
- * where a double would change it. A leaf's are its items' too: a
- * descriptor's types are an array's items', and an array of arrays of
- * numbers is not one a dataset serves.
+ * A node's marks: its members' and dynamic map values', and a number of its
+ * own read as its text where a double would change it. A leaf's are its
+ * items' too: a descriptor's types are an array's items', and an array of
+ * arrays of numbers is not one a dataset serves.
  */
 function marks(at: Node): TextNumbers {
-  if (at.members.size === 0)
+  if (at.members.size === 0 && at.map === undefined) {
     return at.integers || at.doubles ? own(at, { '*': own(at, {}) }) : {};
-  return own(at, members(at));
+  }
+  const named = members(at);
+  const compound =
+    at.map === undefined ? named : textNumbersMap(marks(at.map), named);
+  return own(at, compound as Record<string, TextNumbers>);
 }
 
 /** `members`, with the kinds of number `at` reads as its text. */

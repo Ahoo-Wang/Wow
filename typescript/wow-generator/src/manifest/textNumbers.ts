@@ -13,6 +13,15 @@
 
 import { GeneratorError } from '../api/errors';
 import { isObject, type JsonSchema, schemaKey, typesOf } from './document';
+import {
+  all,
+  asciiOrder,
+  constantOf,
+  declaredOfEither,
+  ownRecord,
+  type Shape,
+  shapeKeyId,
+} from './textNumberShapes';
 
 /** The number formats a client reads and writes as their exact text: a `string` in the generated types. */
 export const TEXT_NUMBER_FORMATS: ReadonlySet<string> = new Set([
@@ -26,7 +35,9 @@ export const TEXT_NUMBER_FORMATS: ReadonlySet<string> = new Set([
  * holds them:
  *
  * - `true`: the value is such a number;
- * - `members`: its members' marks by name, `'*'` for every item or map value;
+ * - `members`: its members' marks by name, `'*'` for every array item;
+ * - `map`: a map's dynamic values mark (`textNumbersMap`), optionally beside
+ *   its declared `members` (each non-exact declared property marked `{}`);
  * - `lazy`: the marks of a recursive type, the constant that holds them;
  * - `or`: an exact number, or an object or array marked `or`;
  * - `by`: an object's marks chosen by the string value of its member `by`.
@@ -34,6 +45,10 @@ export const TEXT_NUMBER_FORMATS: ReadonlySet<string> = new Set([
 export type TextNumbersModel =
   | true
   | { readonly members: Readonly<Record<string, TextNumbersModel>> }
+  | {
+      readonly map: TextNumbersModel;
+      readonly members?: Readonly<Record<string, TextNumbersModel>>;
+    }
   | { readonly lazy: TextNumbersConstant }
   | { readonly or: TextNumbersModel }
   | {
@@ -54,30 +69,6 @@ export interface TextNumbersDeclaration extends TextNumbersConstant {
   /** It is the type with what an `allOf` says beside it, not the type alone. */
   readonly beside?: true;
   readonly marks: TextNumbersModel;
-}
-
-/** A number a schema admits: its format, and whether it is read exactly. */
-interface NumberShape {
-  readonly exact: boolean;
-  readonly format: string;
-}
-
-/**
- * What a schema says of its numbers, plain ones included so that two
- * alternatives can be found to disagree: its own number, its members' (`'*'`
- * for items and map values), the cases a member chooses, or a reference to a
- * type whose shape is still being read (recursion).
- */
-interface Shape {
-  readonly number?: NumberShape;
-  readonly members?: Readonly<Record<string, Shape>>;
-  readonly by?: {
-    readonly name: string;
-    readonly cases: Record<string, Shape>;
-  };
-  readonly ref?: string;
-  /** What else is said of a {@link ref}'s value, beside its type (`allOf`). */
-  readonly beside?: Shape;
 }
 
 /** Two alternatives that read what is at `path` differently, as `detail` says. */
@@ -206,18 +197,29 @@ export class TextNumbers {
       });
     }
     const members = ownRecord<Shape>();
+    const declared = new Set<string>();
     if (isObject(schema.properties)) {
       for (const [name, property] of Object.entries(schema.properties)) {
+        declared.add(name);
         const shape = this.shape(property, `${where}.${name}`);
         if (shape !== undefined) members[name] = shape;
       }
     }
-    const each = all([
-      this.items(schema, where),
-      this.shape(schema.additionalProperties, `${where}.*`),
-    ]);
-    if (each !== undefined) members['*'] = each;
-    if (Object.keys(members).length > 0) parts.push({ members });
+    const items = this.items(schema, where);
+    const map = this.shape(schema.additionalProperties, `${where}.*`);
+    if (
+      Object.keys(members).length > 0 ||
+      declared.size > 0 ||
+      items !== undefined ||
+      map !== undefined
+    ) {
+      parts.push({
+        ...(Object.keys(members).length > 0 ? { members } : {}),
+        ...(declared.size > 0 ? { declared } : {}),
+        ...(items === undefined ? {} : { items }),
+        ...(map === undefined ? {} : { map }),
+      });
+    }
     for (const member of ['oneOf', 'anyOf']) {
       const alternatives = schema[member];
       if (Array.isArray(alternatives)) {
@@ -422,9 +424,16 @@ export class TextNumbers {
         path === '' ? name : `${path}.${name}`,
       )!;
     }
+    const starPath = path === '' ? '*' : `${path}.*`;
+    const items = this.merge(left.items, right.items, starPath);
+    const map = this.merge(left.map, right.map, starPath);
+    const declared = declaredOfEither(left, right);
     return {
       ...(number === undefined ? {} : { number }),
       ...(Object.keys(members).length === 0 ? {} : { members }),
+      ...(items === undefined ? {} : { items }),
+      ...(map === undefined ? {} : { map }),
+      ...(declared === undefined ? {} : { declared }),
     };
   }
 
@@ -446,9 +455,12 @@ export class TextNumbers {
       const ref = shape.ref;
       // What is said beside a recursive type holds too: the two are another
       // recursive type, a constant of its own.
-      const beside = this.exact(shape.beside, new Set());
+      const beside =
+        this.exact(shape.beside, new Set()) ||
+        ((shape.beside?.declared?.size ?? 0) > 0 &&
+          this.hasMap(this.shapes.get(ref), new Set()));
       if (!beside && !this.exact({ ref }, new Set())) return undefined;
-      const id = beside ? `${ref} ${JSON.stringify(shape.beside)}` : ref;
+      const id = beside ? `${ref} ${shapeKeyId(shape.beside)}` : ref;
       let constant = this.lazy.get(id);
       if (constant === undefined) {
         constant = this.constantOf(ref);
@@ -470,9 +482,28 @@ export class TextNumbers {
     if (shape.by !== undefined) {
       const cases = marksOf(shape.by.cases, case_ => this.toMarks(case_));
       inner = cases === undefined ? undefined : { by: shape.by.name, cases };
-    } else if (shape.members !== undefined) {
-      const members = marksOf(shape.members, member => this.toMarks(member));
-      inner = members === undefined ? undefined : { members };
+    } else {
+      const map = this.toMarks(shape.map);
+      const items = this.toMarks(shape.items);
+      const entries = ownRecord<TextNumbersModel>();
+      if (shape.members !== undefined) {
+        for (const [name, member] of Object.entries(shape.members)) {
+          const mark = this.toMarks(member);
+          if (mark !== undefined) entries[name] = mark;
+        }
+      }
+      if (items !== undefined) entries['*'] = items;
+      if (map !== undefined && shape.declared !== undefined) {
+        for (const name of [...shape.declared].sort(asciiOrder)) {
+          if (!(name in entries)) entries[name] = { members: {} };
+        }
+      }
+      const hasMembers = Object.keys(entries).length > 0;
+      if (map !== undefined) {
+        inner = hasMembers ? { map, members: entries } : { map };
+      } else if (hasMembers) {
+        inner = { members: entries };
+      }
     }
     if (!shape.number?.exact) return inner;
     return inner === undefined ? true : { or: inner };
@@ -489,6 +520,8 @@ export class TextNumbers {
     }
     return (
       shape.number?.exact === true ||
+      this.exact(shape.items, seen) ||
+      this.exact(shape.map, seen) ||
       Object.values(shape.members ?? {}).some(member =>
         this.exact(member, seen),
       ) ||
@@ -497,48 +530,23 @@ export class TextNumbers {
       )
     );
   }
-}
 
-/** The shape of a value every one of `parts` describes at once (`allOf`, or a schema and its alternatives). */
-function all(parts: readonly (Shape | undefined)[]): Shape | undefined {
-  return parts.reduce<Shape | undefined>((left, right) => {
-    if (left === undefined) return right;
-    if (right === undefined) return left;
-    // A reference keeps what else is said of its value beside it.
-    if (left.ref !== undefined || right.ref !== undefined) {
-      const [ref, other] =
-        left.ref !== undefined ? [left, right] : [right, left];
-      return { ref: ref.ref, beside: all([ref.beside, other])! };
+  /** Whether a shape carries an exact map at its own object level (or in any of its cases). */
+  private hasMap(shape: Shape | undefined, seen: Set<string>): boolean {
+    if (shape === undefined) return false;
+    if (shape.ref !== undefined) {
+      if (this.hasMap(shape.beside, seen)) return true;
+      if (seen.has(shape.ref)) return false;
+      seen.add(shape.ref);
+      return this.hasMap(this.shapes.get(shape.ref), seen);
     }
-    const number =
-      left.number?.exact || right.number === undefined
-        ? (left.number ?? right.number)
-        : right.number;
-    const members = ownRecord<Shape>(left.members);
-    for (const [name, shape] of Object.entries(right.members ?? {})) {
-      members[name] = all([members[name], shape])!;
-    }
-    const by = left.by ?? right.by;
-    return {
-      ...(number === undefined ? {} : { number }),
-      ...(by === undefined
-        ? Object.keys(members).length === 0
-          ? {}
-          : { members }
-        : {
-            // Members said beside the cases hold in every case.
-            by: {
-              name: by.name,
-              cases: Object.fromEntries(
-                Object.entries(by.cases).map(([value, case_]) => [
-                  value,
-                  all([case_, { members }])!,
-                ]),
-              ),
-            },
-          }),
-    };
-  }, undefined);
+    return (
+      this.exact(shape.map, new Set()) ||
+      Object.values(shape.by?.cases ?? {}).some(case_ =>
+        this.hasMap(case_, seen),
+      )
+    );
+  }
 }
 
 /** The marks of each entry that marks something, or undefined when none does. */
@@ -551,26 +559,4 @@ function marksOf(
     return mark === undefined ? [] : [[name, mark] as const];
   });
   return marked.length === 0 ? undefined : Object.fromEntries(marked);
-}
-
-/** The constant string value a property schema allows, if it allows one. */
-function constantOf(schema: unknown): string | undefined {
-  if (!isObject(schema)) return undefined;
-  if (typeof schema.const === 'string') return schema.const;
-  return Array.isArray(schema.enum) &&
-    schema.enum.length === 1 &&
-    typeof schema.enum[0] === 'string'
-    ? schema.enum[0]
-    : undefined;
-}
-
-/**
- * A record with no prototype, holding `from`'s members: a member named
- * `__proto__`, which a plain object's assignment would take as its
- * prototype, is one of its own.
- */
-function ownRecord<T>(
-  from: Readonly<Record<string, T>> = {},
-): Record<string, T> {
-  return Object.assign(Object.create(null) as Record<string, T>, from);
 }

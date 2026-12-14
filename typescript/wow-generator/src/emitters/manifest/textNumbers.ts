@@ -33,11 +33,19 @@ interface Target {
 
 /**
  * A TypeScript literal of `marks`, importing what it uses into the module:
- * `{ price: true, lines: { '*': { amount: true } } }`, `() => treeNumbers`,
+ * `{ price: true, lines: { '*': { amount: true } } }`,
+ * `textNumbersMap(true, { color: {} })`, `() => treeNumbers`,
  * `textNumbersOr(…)`, `textNumbersBy('kind', { … })`.
  */
 function literal(marks: TextNumbersModel, target: Target): string {
   if (marks === true) return 'true';
+  if ('map' in marks) {
+    target.module.imports.add(target.client, ['textNumbersMap']);
+    const values = literal(marks.map, target);
+    return marks.members === undefined
+      ? `textNumbersMap(${values})`
+      : `textNumbersMap(${values}, ${entries(marks.members, target)})`;
+  }
   if ('members' in marks) return entries(marks.members, target);
   if ('lazy' in marks) {
     const specifier = relativeModuleSpecifier(
@@ -70,7 +78,9 @@ function entries(
   marks: Readonly<Record<string, TextNumbersModel>>,
   target: Target,
 ): string {
-  return `{ ${Object.entries(marks)
+  const pairs = Object.entries(marks);
+  if (pairs.length === 0) return '{}';
+  return `{ ${pairs
     .map(([name, mark]) => `${literalKey(name)}: ${literal(mark, target)}`)
     .join(', ')} }`;
 }

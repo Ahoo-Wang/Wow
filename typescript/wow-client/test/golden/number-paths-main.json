@@ -53,6 +53,7 @@
     "shape.points.*.x": "text"
   },
   "a number or its objects": {
+    "v": "text",
     "v.a": "text",
     "v.*.a": "text"
   },
