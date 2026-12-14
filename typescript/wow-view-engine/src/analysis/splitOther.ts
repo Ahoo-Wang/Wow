@@ -20,7 +20,12 @@ import {
   type RuntimeLimits,
 } from '../model/index.js';
 import type { CartesianData } from './cartesian.js';
-import { measure, orNull, OTHER_SERIES_KEY, seriesKey } from './chartRows.js';
+import {
+  metricReader,
+  orNull,
+  OTHER_SERIES_KEY,
+  seriesKey,
+} from './chartRows.js';
 import { limitBounds } from './limitBounds.js';
 import { isAdditiveMetric } from './additive.js';
 import { narrowsGroups } from './top.js';
@@ -172,6 +177,7 @@ export function foldOther(
   data: CartesianData,
   config: AnalysisViewConfig,
   whole: readonly RecordData[],
+  numericMetrics?: Iterable<string>,
 ): CartesianData {
   const x = config.chart.cartesian?.x;
   const metric = data.series[0]?.metric;
@@ -197,10 +203,9 @@ export function foldOther(
   );
   const series = data.series.filter((_, index) => kept.has(index));
   const keys = new Set(series.map(entry => entry.key));
+  const read = metricReader(config, numericMetrics);
   const totals = new Map(
-    whole.map(
-      row => [seriesKey(row[x]), orNull(measure(row, metric))] as const,
-    ),
+    whole.map(row => [seriesKey(row[x]), orNull(read(row, metric))] as const),
   );
   const points = data.points.map(point => {
     const values: Record<string, number | null> = {};

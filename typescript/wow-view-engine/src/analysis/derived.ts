@@ -32,7 +32,7 @@ import {
   serverLineValues,
 } from './serverLines.js';
 import { narrowsGroups } from './top.js';
-import { projectedNull } from './chartRows.js';
+import { measuresExactText, projectedNull } from './chartRows.js';
 import {
   companionAliases,
   currenciesAcross,
@@ -345,10 +345,12 @@ function lineGap(
   server: ReadonlyMap<unknown, number | null> | undefined,
   rows: readonly RecordData[],
   whole: RecordData | undefined,
+  numericMetrics?: Iterable<string>,
 ): DerivedGap | undefined {
   return (
     derivedGap(config, data, derived, cutShort, server) ??
-    (!isPrevious(derived.kind) && currenciesAcross(derived.metric, config, rows)
+    (!isPrevious(derived.kind) &&
+    currenciesAcross(derived.metric, config, rows, numericMetrics)
       ? 'not-additive'
       : undefined) ??
     (server
@@ -376,16 +378,17 @@ function servedLine(
   x: string,
   derived: Pick<DerivedSeries, 'kind' | 'metric'>,
   window: number | undefined,
+  text: boolean,
 ): Map<unknown, number | null> | undefined {
   const alias = serverLineAlias(derived, window);
-  const server = serverLineValues(rows, x, alias);
+  const server = serverLineValues(rows, x, alias, text);
   if (
     !server ||
     !isPrevious(derived.kind) ||
     !carriesCompanion(rows, derived.metric)
   )
     return server;
-  const counts = serverLineValues(rows, x, previousCompanion(alias));
+  const counts = serverLineValues(rows, x, previousCompanion(alias), false);
   if (!counts) return undefined;
   return new Map(
     [...server].map(([at, value]) => [
@@ -492,6 +495,7 @@ export function deriveLines(
   cutShort: boolean,
   rows: readonly RecordData[] = [],
   whole?: RecordData,
+  numericMetrics?: Iterable<string>,
 ): { lines: DerivedLine[]; gaps: CartesianGap[] } {
   const lines: DerivedLine[] = [];
   const gaps: CartesianGap[] = [];
@@ -501,14 +505,31 @@ export function deriveLines(
       derived.kind === 'moving-average'
         ? movingWindow(config, derived)
         : undefined;
+    // A line of a metric that is a number reads its exact text (#9149, #9152).
+    const of = config.metrics.find(metric => metric.alias === derived.metric);
     const server =
       derived.kind === 'trend' || x === undefined
         ? undefined
-        : servedLine(rows, x, derived, window);
+        : servedLine(
+            rows,
+            x,
+            derived,
+            window,
+            measuresExactText(of, numericMetrics),
+          );
     // What the projection declares of a metric it declares of the lines
     // the source drew from it: the hole the kernel's own running line and
     // moving average would refuse (#7967).
-    const gap = lineGap(config, data, derived, cutShort, server, rows, whole);
+    const gap = lineGap(
+      config,
+      data,
+      derived,
+      cutShort,
+      server,
+      rows,
+      whole,
+      numericMetrics,
+    );
     if (gap) {
       gaps.push({
         kind: derived.kind,

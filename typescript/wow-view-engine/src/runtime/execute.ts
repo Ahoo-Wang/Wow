@@ -34,6 +34,7 @@ import {
   type AnalysisProjection,
 } from '../analysis/index.js';
 import { currencyIssues } from '../analysis/currency.js';
+import { numericColumns } from '../analysis/columns.js';
 import {
   SHARE_REFUSAL_CODES,
   shareRefusals,
@@ -634,10 +635,19 @@ export function drawnResultIssues(
  */
 function howDrawn(
   config: AnalysisViewConfig,
-  view: Pick<AnalysisProjection, 'truncated' | 'atLimit' | 'rows'>,
+  view: Pick<
+    AnalysisProjection,
+    'truncated' | 'atLimit' | 'rows' | 'columns' | 'schema'
+  >,
   asTable: boolean,
 ): Issue[] {
-  const refused = asTable ? [] : shareRefusals(config, view.rows);
+  const refused = asTable
+    ? []
+    : shareRefusals(
+        config,
+        view.rows,
+        numericColumns(view.schema ?? view.columns),
+      );
   return [
     ...cutShortIssues(
       asTable || refused.length > 0 ? { ...config, layout: 'table' } : config,

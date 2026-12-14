@@ -25,7 +25,7 @@ import {
   AggregationFunctions,
   AggregationMetricTypes,
 } from '../model/index.js';
-import { measuredRows } from './chartRows.js';
+import { measuredRows, metricReader } from './chartRows.js';
 import { freeAlias } from './freeAlias.js';
 import { forwardInTime, timeGroup } from './timeAxis.js';
 
@@ -304,6 +304,7 @@ export function shapeBoxplot(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
   approximate = true,
+  numericMetrics?: readonly string[],
 ): BoxplotData {
   const ordered = timeGroup(config, spec.category)
     ? forwardInTime(rows, row => row[spec.category])
@@ -311,6 +312,7 @@ export function shapeBoxplot(
   const { drawn, omitted } = measuredRows(
     ordered,
     FIVE_NUMBER_SLOTS.map(slot => spec[slot]),
+    metricReader(config, numericMetrics),
   );
   const boxes: BoxplotBox[] = drawn.map(
     ({ row, values: [low, q1, median, q3, high] }) => ({

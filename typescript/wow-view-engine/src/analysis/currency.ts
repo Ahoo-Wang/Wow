@@ -26,8 +26,10 @@ import {
   DerivedExpressionTypes,
 } from '../model/index.js';
 import { companionReading, joinCurrencies } from '../model/currency.js';
+import { measuredNumber } from '../model/values.js';
 import { issue } from '../filter/index.js';
 import { analysisScope } from './capability.js';
+import { measuresExactText } from './chartRows.js';
 import { metricFieldOf, metricFunctionOf } from './metricFormat.js';
 
 /**
@@ -367,11 +369,15 @@ export function currenciesAcross(
   metric: string,
   config: Pick<AnalysisViewConfig, 'metrics'>,
   rows: readonly RecordData[],
+  numericMetrics?: Iterable<string>,
 ): boolean {
   const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
   const entry = byAlias.get(metric);
   if (!entry) return false;
-  const measured = rows.filter(row => typeof row[metric] === 'number');
+  const text = measuresExactText(entry, numericMetrics);
+  const measured = rows.filter(
+    row => measuredNumber(row[metric], text) !== undefined,
+  );
   // A row whose currency nobody could read (its records hold none) says
   // nothing either way; it must not hide a yen day beside a dollar day.
   return (

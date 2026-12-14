@@ -105,8 +105,13 @@ export function shapeHierarchy(
   spec: HierarchySpec,
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
+  numericMetrics?: readonly string[],
 ): HierarchyData {
-  const { drawn, omitted, unmeasured } = sized(spec, rows, rowReader(config));
+  const { drawn, omitted, unmeasured } = sized(
+    spec,
+    rows,
+    rowReader(config, numericMetrics),
+  );
   type Building = HierarchyNode & { parts?: Map<string, Building> };
   const roots = new Map<string, Building>();
   for (const { row, value } of drawn) {
@@ -206,8 +211,13 @@ export function shapeSankey(
   spec: SankeySpec,
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
+  numericMetrics?: readonly string[],
 ): SankeyData {
-  const { drawn, omitted, unmeasured } = sized(spec, rows, rowReader(config));
+  const { drawn, omitted, unmeasured } = sized(
+    spec,
+    rows,
+    rowReader(config, numericMetrics),
+  );
   const levels = spec.levels.map(
     () => new Map<string, { group: unknown; into: number; out: number }>(),
   );

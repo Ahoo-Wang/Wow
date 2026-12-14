@@ -221,6 +221,21 @@ export function momentColumns(
 }
 
 /**
+ * The metric columns whose field is a number (`column.kind === 'number'`),
+ * by alias — `numericValueMetrics` read off the projection's columns when
+ * a caller holds the columns rather than the definition (#9152).
+ */
+export function numericColumns(
+  columns: readonly AnalysisColumnView[],
+): Set<string> {
+  return new Set(
+    columns
+      .filter(column => column.role === 'metric' && column.kind === 'number')
+      .map(column => column.alias),
+  );
+}
+
+/**
  * What each metric column's number is a quantity of (`metricMeasure`), by
  * alias: `metricMeasures` read off the result rather than the definition,
  * from the summary a column says it is and the format it prints in — so the

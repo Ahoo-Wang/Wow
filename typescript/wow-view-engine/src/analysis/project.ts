@@ -23,7 +23,6 @@ import {
   type RecordData,
   type RuntimeLimits,
   AggregationGroupTypes,
-  AggregationMetricTypes,
   DEFAULT_RUNTIME_LIMITS,
 } from '../model/index.js';
 import { inCurrency, joinCurrencies } from '../model/currency.js';
@@ -31,17 +30,16 @@ import type { FieldKindRegistry } from '../filter/index.js';
 import { analysisScope } from './capability.js';
 import { companionsReading } from './currency.js';
 import {
+  metricReader,
   readWith,
   rowReader,
+  UNMEASURED,
   wholeReader,
-  withProjectedNulls,
-  withoutAliases,
 } from './chartRows.js';
 import { bucketReach, metricReach, withoutOutOfReach } from './metricWindow.js';
 import { hostTimeZone, ongoingBucket } from './timeAxis.js';
 import { shareRefusals } from './shareCurrency.js';
 import { shapeChart, type ChartData, type ShapeContext } from './chart.js';
-import { analysisProbeLimit } from './compile.js';
 import { chartUnfit } from './fitCharts.js';
 import {
   formulaFormat,
@@ -50,6 +48,7 @@ import {
   metricFunctionOf,
   metricMeasure,
   momentMetrics,
+  numericValueMetrics,
   readsAsItsField,
 } from './metricFormat.js';
 import { metricCondition } from './metricCondition.js';
@@ -62,8 +61,14 @@ import {
   numericOf,
   valueOf,
   type AnalysisColumnView,
-  type ColumnCurrency,
 } from './columns.js';
+import {
+  cutShort,
+  listedValues,
+  settleRow,
+  undatedLast,
+  wholeOf,
+} from './projectRows.js';
 
 /**
  * An analysis result shaped for the screen: its columns, rows and totals, and
@@ -166,19 +171,6 @@ function resultSchema(config: AnalysisViewConfig): string[] {
     ...config.groups.map(group => group.alias),
     ...config.metrics.map(metric => metric.alias),
   ];
-}
-
-/**
- * The totals row without the metrics the whole range has no value of: an
- * `ANY` is one record's value, which under 「合计」 reads as the whole's.
- * Every other aggregate the ungrouped query answers is the whole's own —
- * a derived one is computed from the operands' wholes, which is right too.
- */
-function wholeOf(row: RecordData, config: AnalysisViewConfig): RecordData {
-  const wholeless = config.metrics
-    .filter(metric => metric.type === AggregationMetricTypes.ANY)
-    .map(metric => metric.alias);
-  return wholeless.length === 0 ? row : withoutAliases(row, wholeless);
 }
 
 /**
@@ -304,9 +296,14 @@ export function projectAnalysis(
   };
   const reach = metricReach(config, asked);
   const inBucket = bucketReach(config, asked);
+  // A metric as a mark reads it: a number's exact text by its double where
+  // the metric's value is a number — every non-value metric, and any
+  // ANY/FIRST/LAST over a number field (#9149, #9152, #9039).
+  const numericMetrics = numericValueMetrics(config.metrics, byName);
+  const measured = metricReader(config, numericMetrics);
   const settle = (rows: readonly RecordData[]) =>
     withoutOutOfReach(rows, reach, inBucket).map(row =>
-      settleRow(row, currencies),
+      settleRow(row, currencies, measured),
     );
   const kept = cutShort(definition, config, settle(result), limits);
   const cut = { ...kept, rows: undatedLast(config, kept.rows) };
@@ -328,8 +325,8 @@ export function projectAnalysis(
       ? wholeOf(overall, config)
       : undefined;
   // How the table and its file read these rows: as the charts read them.
-  readWith(cut.rows, rowReader(config));
-  if (whole) readWith([whole], wholeReader(config));
+  readWith(cut.rows, rowReader(config, numericMetrics));
+  if (whole) readWith([whole], wholeReader(config, numericMetrics));
   const splitWhole = context.splitWhole && settle(context.splitWhole);
   const withCurrency = (
     alias: string,
@@ -339,7 +336,7 @@ export function projectAnalysis(
     if (!currency?.writes) return format;
     const reading = joinCurrencies(
       [...cut.rows, ...(overall ? [overall] : [])]
-        .filter(row => typeof row[alias] === 'number')
+        .filter(row => measured(row, alias) !== UNMEASURED)
         .map(row => companionsReading(row, currency.companions)),
     );
     return reading?.type === 'one' ? inCurrency(format, reading.code) : format;
@@ -434,7 +431,7 @@ export function projectAnalysis(
     // (`shareRefusals`): a pie of a yen shop and a dollar shop adds them.
     ...(config.layout === 'chart' &&
     chartUnfit(config, momentMetrics(config.metrics, byName)) === null &&
-    shareRefusals(config, cut.rows).length === 0
+    shareRefusals(config, cut.rows, numericMetrics).length === 0
       ? {
           chart: shapeChart(config, cut.rows, overall, {
             ...context,
@@ -442,134 +439,13 @@ export function projectAnalysis(
             approximate,
             cutShort: cut.truncated || cut.atLimit !== undefined,
             valueOrder: listedValues(config.groups, byName),
+            ...(numericMetrics.size > 0
+              ? { numericMetrics: [...numericMetrics] }
+              : {}),
           }),
         }
       : {}),
   };
-}
-
-/**
- * The rows the reader asked for, and what is known about the ones below them
- * — see `AnalysisProjection.truncated` and `AnalysisProjection.atLimit`.
- *
- * The query asked for one row more than the limit, so a result longer than
- * the limit is the probe coming back: more groups exist, and the extra row is
- * dropped rather than shown. A result no longer than the limit is the whole
- * grouping, whatever its length.
- *
- * Where the probe was impossible — the configured limit already on the
- * ceiling — only "exactly full" is left, and that is the one case reported as
- * a maybe.
- *
- * The limit is read as the untrusted number it is. `validateAnalysis` refuses
- * anything but a positive integer, but this function is exported and a host
- * may project a config nothing admitted; a missing or nonsensical limit means
- * nothing is known about what was left out, which is not the same as knowing
- * nothing was.
- */
-/**
- * The rows with the group of records that have no date last, where the rows
- * run in time — sorted by a date dimension, or not sorted at all — as a time
- * axis draws it (`forwardInTime`). A date dimension keeps no sentinel key
- * (Wow allows one on a single string field only), so the records with no
- * date come back as a bucket of their own with no key, wherever the source
- * put it: second in the table, last on the chart, and the two read as
- * different results (second review R2-P1-4). A table sorted by a metric
- * keeps that order: there the bucket stands where its number puts it.
- */
-function undatedLast(
-  config: AnalysisViewConfig,
-  rows: RecordData[],
-): RecordData[] {
-  const first = config.sort[0];
-  const group =
-    first === undefined
-      ? config.groups[0]
-      : config.groups.find(one => one.alias === first.alias);
-  if (group?.type !== AggregationGroupTypes.DATE_HISTOGRAM) return rows;
-  const undated = (row: RecordData) =>
-    row[group.alias] === null || row[group.alias] === undefined;
-  return rows.some(undated)
-    ? [...rows.filter(row => !undated(row)), ...rows.filter(undated)]
-    : rows;
-}
-
-function cutShort(
-  definition: DataViewDefinition,
-  config: AnalysisViewConfig,
-  result: readonly RecordData[],
-  limits: Pick<RuntimeLimits, 'maxAnalysisRows'> | undefined,
-): { rows: RecordData[]; truncated: boolean; atLimit?: number } {
-  const rows = [...result];
-  // An analysis with no groups asks one question and gets one row back, so a
-  // limit of one is met by every successful answer and cuts nothing short.
-  // Only a grouping can lose rows to a ceiling.
-  if (config.groups.length === 0) return { rows, truncated: false };
-  const limit = config.limit;
-  if (!Number.isInteger(limit) || limit < 1) return { rows, truncated: false };
-
-  const kept = rows.slice(0, limit);
-  if (analysisProbeLimit(definition, config, limits) > limit)
-    return { rows: kept, truncated: result.length > limit };
-  // No probe: the limit is the ceiling. A source that answered past a ceiling
-  // it cannot have honoured still filled the limit, and the reader still sees
-  // exactly `limit` rows.
-  return {
-    rows: kept,
-    truncated: false,
-    ...(result.length >= limit ? { atLimit: limit } : {}),
-  };
-}
-
-/**
- * A row with every metric whose records are in several currencies taken
- * out: a sum of yuan and yen is no amount, so it reaches no cell, bar or
- * card as one. The companions stay, so a reader is told why it is blank,
- * and the null is marked as the projection's (`withProjectedNulls`): the
- * bucket had records, so a source-filled histogram does not read it as 0.
- */
-function settleRow(
-  row: RecordData,
-  currencies: ReadonlyMap<string, ColumnCurrency>,
-): RecordData {
-  const mixed = [...currencies]
-    .filter(
-      ([alias, currency]) =>
-        typeof row[alias] === 'number' &&
-        companionsReading(row, currency.companions)?.type === 'mixed',
-    )
-    .map(([alias]) => alias);
-  return withProjectedNulls(row, mixed);
-}
-
-/**
- * Root fields plus the fields of every expanded element, by their paths.
- *
- * The capability is required, as it is in `compileAnalysis` and
- * `defaultAnalysisConfig`: an analysis view of a definition that offers none
- * is a programming error, and admission reports it long before a result
- * arrives here.
- */
-/**
- * The values each group's field lists, in the host's order, by the group's
- * alias (`ShapeContext.valueOrder`); a group over a field that lists none is
- * left out.
- */
-function listedValues(
-  groups: readonly AnalysisGroup[],
-  byName: ReadonlyMap<string, FieldDefinition>,
-): Record<string, (string | number)[]> {
-  return Object.fromEntries(
-    groups.flatMap(group => {
-      const options =
-        group.field === undefined
-          ? undefined
-          : byName.get(group.field)?.options;
-      return options && options.length > 0
-        ? [[group.alias, options.map(option => option.value)]]
-        : [];
-    }),
-  );
 }
 
 /** `listedValues` over the definition's analysis scope for `config`. */

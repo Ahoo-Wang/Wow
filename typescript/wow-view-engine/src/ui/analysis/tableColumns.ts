@@ -111,7 +111,9 @@ function cellReading(
       return {
         value,
         text,
-        numeric: currency?.type === 'one' && typeof value === 'number',
+        numeric:
+          currency?.type === 'one' &&
+          (typeof value === 'number' || isExactNumberText(value)),
       };
   }
   const text =

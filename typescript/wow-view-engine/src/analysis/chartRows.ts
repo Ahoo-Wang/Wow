@@ -12,8 +12,17 @@
  */
 
 import { readInstant } from '../filter/index.js';
-import type { AnalysisViewConfig, RecordData } from '../model/index.js';
-import { AggregationGroupTypes, SortDirections } from '../model/index.js';
+import type {
+  AnalysisMetric,
+  AnalysisViewConfig,
+  RecordData,
+} from '../model/index.js';
+import {
+  AggregationGroupTypes,
+  isValueMetric,
+  SortDirections,
+} from '../model/index.js';
+import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
 import { narrowsGroups } from './top.js';
 
@@ -85,6 +94,49 @@ export type Measured = number | typeof UNMEASURED;
 export function measure(row: RecordData, alias: string): Measured {
   const value = row[alias];
   return typeof value === 'number' ? value : UNMEASURED;
+}
+
+/**
+ * Whether `metric` reads an exact number text as a number: every metric but
+ * one record's value (`isValueMetric`: `ANY`, `FIRST`, `LAST`), plus a value
+ * metric whose field has `kind === 'number'` (`numericMetrics`, #9149, #9152).
+ */
+export function measuresExactText(
+  metric: AnalysisMetric | undefined,
+  numericMetrics?: Iterable<string>,
+): boolean {
+  if (!metric) return false;
+  if (!isValueMetric(metric)) return true;
+  if (!numericMetrics) return false;
+  const numeric =
+    numericMetrics instanceof Set ? numericMetrics : new Set(numericMetrics);
+  return numeric.has(metric.alias);
+}
+
+/**
+ * `measure` for the metrics of `config`: a number, or a number's exact text
+ * by its double where the metric's value is a number — every non-value metric,
+ * and any `ANY`, `FIRST` or `LAST` listed in `numericMetrics` as reading a
+ * number field (#9149, #9152). An alias that names no metric of `config`
+ * reads as `measure` does.
+ */
+export function metricReader(
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  numericMetrics?: Iterable<string>,
+): RowReader {
+  const numeric =
+    numericMetrics instanceof Set
+      ? numericMetrics
+      : numericMetrics
+        ? new Set(numericMetrics)
+        : undefined;
+  const text = new Set(
+    config.metrics
+      .filter(metric => !isValueMetric(metric) || numeric?.has(metric.alias))
+      .map(metric => metric.alias),
+  );
+  return (row, alias) =>
+    measuredNumber(row[alias], text.has(alias)) ?? UNMEASURED;
 }
 
 /** How a family reads a metric off a row: `measure`, or `rowReader`'s. */
@@ -185,9 +237,11 @@ export function answeredEmpty(
  */
 export function rowReader(
   config: Pick<AnalysisViewConfig, 'groups' | 'metrics'>,
+  numericMetrics?: Iterable<string>,
 ): RowReader {
   const empty = answeredEmpty(config);
-  return (row, alias) => (empty(row, alias) ? 0 : measure(row, alias));
+  const read = metricReader(config, numericMetrics);
+  return (row, alias) => (empty(row, alias) ? 0 : read(row, alias));
 }
 
 /**
@@ -197,8 +251,9 @@ export function rowReader(
  */
 export function wholeReader(
   config: Pick<AnalysisViewConfig, 'metrics'>,
+  numericMetrics?: Iterable<string>,
 ): RowReader {
-  return rowReader({ groups: [], metrics: config.metrics });
+  return rowReader({ groups: [], metrics: config.metrics }, numericMetrics);
 }
 
 /**

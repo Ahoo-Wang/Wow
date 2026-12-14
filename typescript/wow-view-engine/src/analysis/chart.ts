@@ -167,6 +167,14 @@ export interface ShapeContext {
    * keeps the view's sort. Left out, every category does.
    */
   valueOrder?: Readonly<Record<string, readonly (string | number)[]>>;
+  /**
+   * Aliases of `ANY`, `FIRST` or `LAST` metrics whose field is a number
+   * (`FieldDefinition.kind === 'number'`): their exact number text is
+   * measured by its double like a numeric function's, while a string field's
+   * digits stay unmeasured (#9152). Left out, only non-value metrics read
+   * exact text.
+   */
+  numericMetrics?: readonly string[];
 }
 
 /**

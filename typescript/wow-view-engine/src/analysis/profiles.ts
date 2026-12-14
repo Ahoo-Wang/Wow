@@ -87,6 +87,7 @@ function profilesOf(
   spec: RadarSpec | ParallelSpec,
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
+  numericMetrics?: readonly string[],
 ): { profiles: ChartProfile[]; missing: number } {
   const ordered = timeGroup(config, spec.category)
     ? forwardInTime(rows, row => row[spec.category])
@@ -94,7 +95,7 @@ function profilesOf(
   const { drawn, omitted } = measuredRows(
     ordered,
     spec.metrics,
-    rowReader(config),
+    rowReader(config, numericMetrics),
   );
   return {
     profiles: drawn.map(({ row, values }) => ({
@@ -113,8 +114,9 @@ export function shapeRadar(
   spec: RadarSpec,
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
+  numericMetrics?: readonly string[],
 ): RadarData {
-  const { profiles, missing } = profilesOf(spec, config, rows);
+  const { profiles, missing } = profilesOf(spec, config, rows, numericMetrics);
   return {
     type: 'radar',
     metrics: [...spec.metrics],
@@ -132,8 +134,9 @@ export function shapeParallel(
   spec: ParallelSpec,
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
+  numericMetrics?: readonly string[],
 ): ParallelData {
-  const { profiles, missing } = profilesOf(spec, config, rows);
+  const { profiles, missing } = profilesOf(spec, config, rows, numericMetrics);
   return {
     type: 'parallel',
     metrics: [...spec.metrics],

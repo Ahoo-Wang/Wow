@@ -18,7 +18,11 @@ import {
   type AnalysisProjection,
 } from '../../analysis/index.js';
 import { analysisCellValue } from '../../analysis/chartRows.js';
-import type { Issue, RecordData } from '../../model/index.js';
+import {
+  isExactNumberText,
+  type Issue,
+  type RecordData,
+} from '../../model/index.js';
 import {
   writeCsv,
   type CsvCell,
@@ -112,7 +116,9 @@ export function analysisFile(
               // beside it says so, and this one stays a column of numbers.
               currency?.type === 'mixed'
               ? { value, text: '', numeric: false }
-              : analysisCsvCell(value, column, messages, display, row);
+              : isExactNumberText(value)
+                ? { value, text: value, numeric: true }
+                : analysisCsvCell(value, column, messages, display, row);
       if (column.numeric?.type !== 'money') return [cell];
       const code = currencyCsvText(column.numeric, currency, messages);
       return [cell, { value: code, text: code, numeric: false }];

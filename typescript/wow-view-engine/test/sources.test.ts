@@ -339,6 +339,48 @@ describe('localSource', () => {
     ]);
   });
 
+  it('aggregates exact-text numbers in SUM, AVG, MIN and MAX (#9154)', async () => {
+    const exactRows: RecordData[] = [
+      { id: '1', amount: '12.50', big: '9007199254740993', tag: 'b' },
+      { id: '2', amount: 7.5, big: 9007199254740992, tag: 'a' },
+      { id: '3', amount: '2.5', big: '9007199254740995', tag: 'c' },
+    ];
+    const source = localSource(exactRows);
+    const amount = aggregation.field('amount');
+    const big = aggregation.field('big');
+    const tag = aggregation.field('tag');
+
+    const summary = await source.aggregate({
+      metrics: [
+        aggregation.sum(amount, 'amountSum'),
+        aggregation.avg(amount, 'amountAvg'),
+        aggregation.min(amount, 'amountMin'),
+        aggregation.max(amount, 'amountMax'),
+        aggregation.sum(big, 'bigSum'),
+        aggregation.min(big, 'bigMin'),
+        aggregation.max(big, 'bigMax'),
+        aggregation.min(tag, 'tagMin'),
+        aggregation.max(tag, 'tagMax'),
+      ],
+    });
+    expect(summary.rows).toEqual([
+      {
+        amountSum: 22.5,
+        amountAvg: 7.5,
+        amountMin: '2.5',
+        amountMax: '12.50',
+        bigSum:
+          Number('9007199254740993') +
+          9007199254740992 +
+          Number('9007199254740995'),
+        bigMin: 9007199254740992,
+        bigMax: '9007199254740995',
+        tagMin: 'a',
+        tagMax: 'c',
+      },
+    ]);
+  });
+
   it('deduplicates concurrent in-flight loads, caches when enabled, and resets on invalidate()', async () => {
     const gate = deferred<RecordData[]>();
     let calls = 0;

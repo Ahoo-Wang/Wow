@@ -93,6 +93,7 @@ export function placeLines(
   data: CartesianData,
   config: Pick<AnalysisViewConfig, 'metrics'>,
   rows: readonly RecordData[],
+  numericMetrics?: Iterable<string>,
 ): { lines: PlacedLine[]; gaps: CartesianGap[] } {
   const lines: PlacedLine[] = [];
   const gaps: CartesianGap[] = [];
@@ -120,8 +121,16 @@ export function placeLines(
     }
     const crosses =
       line.statistic === 'average'
-        ? currenciesAcross(metric, config, rows)
-        : medianCrosses(spec, data, points, metric, config, rows);
+        ? currenciesAcross(metric, config, rows, numericMetrics)
+        : medianCrosses(
+            spec,
+            data,
+            points,
+            metric,
+            config,
+            rows,
+            numericMetrics,
+          );
     if (crosses) {
       gaps.push({ kind: line.statistic, metric, gap: 'not-additive' });
       continue;
@@ -149,6 +158,7 @@ function medianCrosses(
   metric: string,
   config: Pick<AnalysisViewConfig, 'metrics'>,
   rows: readonly RecordData[],
+  numericMetrics?: Iterable<string>,
 ): boolean {
   if (points.length < 2 || points.length % 2 !== 0) return false;
   const byX = new Map(rows.map(row => [seriesKey(row[spec.x]), row]));
@@ -158,7 +168,7 @@ function medianCrosses(
     const row = byX.get(seriesKey(data.points[point.index].x));
     return row === undefined ? [] : [row];
   });
-  return currenciesAcross(metric, config, pair);
+  return currenciesAcross(metric, config, pair, numericMetrics);
 }
 
 /**

@@ -20,7 +20,7 @@ import {
   AggregationFunctions,
   AggregationMetricTypes,
 } from '../model/index.js';
-import { measuredRows } from './chartRows.js';
+import { measure, measuredRows, type RowReader } from './chartRows.js';
 import { freeAlias } from './freeAlias.js';
 import { forwardInTime } from './timeAxis.js';
 
@@ -288,10 +288,12 @@ export interface CandlestickData {
 export function shapeCandlestick(
   spec: CandlestickSpec,
   rows: readonly RecordData[],
+  read: RowReader = measure,
 ): CandlestickData {
   const { drawn, omitted } = measuredRows(
     forwardInTime(rows, entry => entry[spec.x]),
     OHLC_SLOTS.map(slot => spec[slot]),
+    read,
   );
   const candles: Candle[] = drawn.map(
     ({ row, values: [open, high, low, close] }) => ({

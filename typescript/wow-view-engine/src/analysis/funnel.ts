@@ -128,8 +128,9 @@ export function shapeFunnel(
   spec: NonNullable<AnalysisViewConfig['chart']['funnel']>,
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
+  numericMetrics?: readonly string[],
 ): FunnelData {
-  const read = rowReader(config);
+  const read = rowReader(config, numericMetrics);
   const absent = absenceReader(config, rows);
   const missing = (metric: string, at: Record<string, unknown>) =>
     isAdditiveMetric(config.metrics.find(entry => entry.alias === metric)) &&
