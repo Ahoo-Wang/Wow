@@ -28,9 +28,13 @@ import tools.jackson.databind.JsonNode
 import java.net.http.HttpHeaders
 import java.time.Instant
 import java.time.ZonedDateTime
+import java.time.chrono.IsoChronology
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
 import java.time.format.DateTimeParseException
 import java.time.format.ResolverStyle
+import java.time.format.SignStyle
+import java.time.temporal.ChronoField
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -233,9 +237,64 @@ object Problems {
      */
     private const val MAX_DELAY_SECONDS = 9_007_199_254_740L
 
-    /** Strict RFC 1123 HTTP-date parser, rejecting impossible calendar dates (`31 Apr`) and `24:00:00` (#9349). */
-    private val HTTP_DATE_FORMATTER: DateTimeFormatter =
-        DateTimeFormatter.RFC_1123_DATE_TIME.withResolverStyle(ResolverStyle.STRICT)
+    private const val TWO_DIGITS = 2
+    private const val FOUR_DIGITS = 4
+    private val WEEKDAY_NAMES: Map<Long, String> = mapOf(
+        1L to "Mon",
+        2L to "Tue",
+        3L to "Wed",
+        4L to "Thu",
+        5L to "Fri",
+        6L to "Sat",
+        7L to "Sun",
+    )
+    private val MONTH_NAMES: Map<Long, String> = mapOf(
+        1L to "Jan",
+        2L to "Feb",
+        3L to "Mar",
+        4L to "Apr",
+        5L to "May",
+        6L to "Jun",
+        7L to "Jul",
+        8L to "Aug",
+        9L to "Sep",
+        10L to "Oct",
+        11L to "Nov",
+        12L to "Dec",
+    )
+
+    /**
+     * Strict RFC 1123 HTTP-date parser aligned with TypeScript `parseRetryAfter`: optional day name, 1-2 digit day,
+     * month name, 4-digit year, 2-digit hour and minute with optional 2-digit seconds, and `GMT` or a 4-digit numeric
+     * offset (`±HHMM`, within `±18:00`, no seconds), case-insensitively. Unlike [DateTimeFormatter.RFC_1123_DATE_TIME]
+     * (which enables lenient parsing), this rejects impossible calendar dates (`31 Apr`), `24:00:00`, 1-digit time
+     * fields, 5-digit years, and numeric offsets with seconds (`+010001`) or without minutes (`+01`) (#9349, #9398).
+     */
+    private val HTTP_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatterBuilder()
+        .parseCaseInsensitive()
+        .parseStrict()
+        .optionalStart()
+        .appendText(ChronoField.DAY_OF_WEEK, WEEKDAY_NAMES)
+        .appendLiteral(", ")
+        .optionalEnd()
+        .appendValue(ChronoField.DAY_OF_MONTH, 1, TWO_DIGITS, SignStyle.NOT_NEGATIVE)
+        .appendLiteral(' ')
+        .appendText(ChronoField.MONTH_OF_YEAR, MONTH_NAMES)
+        .appendLiteral(' ')
+        .appendValue(ChronoField.YEAR, FOUR_DIGITS, FOUR_DIGITS, SignStyle.NOT_NEGATIVE)
+        .appendLiteral(' ')
+        .appendValue(ChronoField.HOUR_OF_DAY, TWO_DIGITS)
+        .appendLiteral(':')
+        .appendValue(ChronoField.MINUTE_OF_HOUR, TWO_DIGITS)
+        .optionalStart()
+        .appendLiteral(':')
+        .appendValue(ChronoField.SECOND_OF_MINUTE, TWO_DIGITS)
+        .optionalEnd()
+        .appendLiteral(' ')
+        .appendOffset("+HHMM", "GMT")
+        .toFormatter()
+        .withResolverStyle(ResolverStyle.STRICT)
+        .withChronology(IsoChronology.INSTANCE)
 
     /** A `Retry-After` (RFC 9110): delay seconds (`1*DIGIT`), or an HTTP date, as the time left until it; null when neither. */
     internal fun retryAfterOf(value: String, now: Instant = Instant.now()): Duration? {

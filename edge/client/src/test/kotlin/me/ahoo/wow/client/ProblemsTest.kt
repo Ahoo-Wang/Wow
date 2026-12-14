@@ -187,6 +187,41 @@ class ProblemsTest {
     }
 
     @Test
+    fun `Retry-After should reject non-four-digit offsets and non-strict RFC 1123 spellings (#9398)`() {
+        val now = Instant.parse("2026-10-20T10:00:00Z")
+        // Shared with TypeScript `problem.test.ts` (`parseRetryAfter`, #9398):
+        // numeric offsets must be four digits (±HHMM, no seconds); time fields 2 digits; year 4 digits.
+        val cases = listOf(
+            "Tue, 20 Oct 2026 10:00:05 -0000" to 5.seconds,
+            "Tue, 20 Oct 2026 15:00:05 +0100" to 14_405.seconds,
+            "Tue, 20 Oct 2026 15:00:05 +010001" to null,
+            "Tue, 20 Oct 2026 15:00:05 -010001" to null,
+            "Tue, 20 Oct 2026 15:00:05 +01" to null,
+            "Tue, 20 Oct 2026 10:00:05 Z" to null,
+            "Tue, 20 Oct 2026 10:00:05 GMT " to 5.seconds,
+            "Tue, 20 Oct 2026\t10:00:05 GMT" to null,
+            "Tue, 20 Oct 2026 5:00:05 GMT" to null,
+            "Tue, 20 Oct 2026 10:5:05 GMT" to null,
+            "Tue, 20 Oct 2026 10:00:5 GMT" to null,
+            "20 Oct 20260 10:00:05 GMT" to null,
+            "06 Nov +12345 08:49:37 GMT" to null,
+            "06 Nov +300000000 08:49:37 GMT" to null,
+            "Tue, 20 Oct 94 10:00:05 GMT" to null,
+            "Sunday, 06-Nov-94 08:49:37 GMT" to null,
+            "Sun Nov  6 08:49:37 1994" to null,
+            "Fri, 31 Dec 9999 23:59:59 GMT" to 251_609_810_399L.seconds,
+            "9_007_199_254_740" to null,
+            "123a" to null,
+            "" to null,
+        )
+        cases.forEach { (value, expected) ->
+            Problems.retryAfterOf(value, now).assert()
+                .describedAs("retryAfterOf($value)")
+                .isEqualTo(expected)
+        }
+    }
+
+    @Test
     fun `Retry-After should handle leap days, offsets, and fall back to catalog wait on overflowing delay-seconds (#9348, #9349)`() {
         Problems.retryAfterOf("Tue, 29 Feb 2028 10:00:05 GMT", Instant.parse("2028-02-29T10:00:00Z"))
             .assert().isEqualTo(5.seconds)

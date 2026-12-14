@@ -455,10 +455,10 @@ export function isProblem(value: unknown): value is Problem {
 
 /**
  * An HTTP date as `Retry-After` carries it (RFC 9110 §5.6.7, RFC 1123): an
- * optional day name, the day, the month's name, the year, the time with or
- * without seconds, and `GMT` or an offset, case-insensitively as the Kotlin
- * client reads it (`DateTimeFormatter.RFC_1123_DATE_TIME` with strict
- * resolution).
+ * optional day name, the day, the month's name, the four-digit year, the
+ * two-digit time with or without seconds, and `GMT` or a four-digit numeric
+ * offset (`±HHMM`, within `±18:00`, no seconds), case-insensitively as the
+ * Kotlin client reads it (`Problems.retryAfterOf`, #9349, #9398).
  */
 const HTTP_DATE =
   /^(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun), )?(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2})(?::(\d{2}))? (GMT|([+-])(\d{2})(\d{2}))$/i;
@@ -493,9 +493,9 @@ const MAX_OFFSET_MINUTES = 18 * 60;
 /**
  * Parses a strict RFC 1123 HTTP date into epoch milliseconds, rejecting
  * impossible calendar days (`31 Apr`, `29 Feb` in non-leap years), out-of-range
- * times (`24:00:00`, second `60`), out-of-range offsets (beyond `±18:00` or
- * minutes > 59), and mismatched weekdays, matching Kotlin `Problems.retryAfterOf`
- * (#9349).
+ * times (`24:00:00`, second `60`), out-of-range or non-four-digit offsets
+ * (beyond `±18:00`, minutes > 59, `+01`, or `+010001` with seconds), and
+ * mismatched weekdays, matching Kotlin `Problems.retryAfterOf` (#9349, #9398).
  */
 function parseHttpDate(value: string): number | undefined {
   const match = HTTP_DATE.exec(value);
