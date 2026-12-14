@@ -55,10 +55,18 @@ interface AccessWalks : AccessStamps {
     suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean
 
     /**
-     * Records how far the walk of [type] of [schema] is: the page it is past ([cursor]), the aggregates [walked], and
-     * whether it is [completed]; returns false, recording nothing, when the recorded walk is of another schema.
+     * Records how far the walk of [type] is: the page it is past ([cursor]), the aggregates [walked], and whether it
+     * is [completed], in place of [expected] while the recorded walk still equals [expected] and is not completed;
+     * returns false, recording nothing, when [expected] is already completed or when the recorded walk moved on
+     * (another node advanced or completed it after this node's lease lapsed, or another walk was claimed).
      */
-    suspend fun advance(type: AggregateType, schema: String, cursor: String?, walked: Long, completed: Boolean): Boolean
+    suspend fun advance(
+        type: AggregateType,
+        expected: AccessWalk,
+        cursor: String?,
+        walked: Long,
+        completed: Boolean,
+    ): Boolean
 
     /**
      * Tells the log the access schema its node serves for each type of [schemas], before it creates any of their

@@ -62,13 +62,13 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
 
         override suspend fun advance(
             type: AggregateType,
-            schema: String,
+            expected: AccessWalk,
             cursor: String?,
             walked: Long,
             completed: Boolean,
         ): Boolean {
-            if (advances) log.claim(type, AccessWalk("other", emptyMap()), schema)
-            return log.advance(type, schema, cursor, walked, completed)
+            if (advances) log.claim(type, AccessWalk("other", emptyMap()), expected.schema)
+            return log.advance(type, expected, cursor, walked, completed)
         }
     }
 

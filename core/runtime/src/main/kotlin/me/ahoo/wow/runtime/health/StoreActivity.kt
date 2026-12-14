@@ -405,11 +405,11 @@ private class TrackedWalksLog<L>(
 
     override suspend fun advance(
         type: AggregateType,
-        schema: String,
+        expected: AccessWalk,
         cursor: String?,
         walked: Long,
         completed: Boolean,
-    ): Boolean = activity.call(::unavailable) { walks.advance(type, schema, cursor, walked, completed) }
+    ): Boolean = activity.call(::unavailable) { walks.advance(type, expected, cursor, walked, completed) }
 
     // Told once at assembly, before any call: nothing to track.
     override fun serve(schemas: Map<AggregateType, String>) = walks.serve(schemas)

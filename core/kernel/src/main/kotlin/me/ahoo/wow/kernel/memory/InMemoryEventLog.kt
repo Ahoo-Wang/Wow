@@ -182,12 +182,13 @@ class InMemoryEventLog(
 
     override suspend fun advance(
         type: AggregateType,
-        schema: String,
+        expected: AccessWalk,
         cursor: String?,
         walked: Long,
         completed: Boolean,
     ): Boolean = lock.withLock {
-        val walk = walks[type]?.takeIf { it.schema == schema } ?: return@withLock false
+        if (expected.completed) return@withLock false
+        val walk = walks[type]?.takeIf { it == expected } ?: return@withLock false
         walks[type] = walk.copy(cursor = cursor, walked = walked, completed = completed)
         true
     }

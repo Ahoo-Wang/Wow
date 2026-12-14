@@ -359,9 +359,9 @@ class AccessWalking(
         val asked = time.markNow()
         leases.acquire(lease, 0, node, options.leaseTtl) ?: return false
         val walks = checkNotNull(walksOf(type))
+        var walk = currentWalk(type, start, walks, lease) ?: return false
         val model = models.getValue(type)
         val pace = paces.computeIfAbsent(type) { WalkPace(options.walkShare, options.walkRate, time) }
-        var walk = start
         val held = WalkLease(leases, node, lease, options.leaseTtl, time, asked)
         while (!deadline.hasPassedNow()) {
             val page = walks.aggregates(type, walk.cursor, pace.pageOf(options.walkBatch, options.interval))
@@ -383,8 +383,8 @@ class AccessWalking(
                 walked = walk.walked + stamped,
                 completed = page.next == null,
             )
-            if (!walks.advance(type, walk.schema, next.cursor, next.walked, next.completed)) {
-                // Another schema was claimed meanwhile: its walk starts over.
+            if (!walks.advance(type, walk, next.cursor, next.walked, next.completed)) {
+                // Another schema was claimed or another node took the walk over and moved it on.
                 walks.walk(type)?.let { claims.recorded(type, it) }
                 leases.release(lease, 0, node)
                 return false
@@ -402,6 +402,21 @@ class AccessWalking(
             }
         }
         return true
+    }
+
+    /** Refreshes the recorded walk of [type] under [lease], releasing it when completed, moved to another schema or absent. */
+    private suspend fun currentWalk(
+        type: AggregateType,
+        start: AccessWalk,
+        walks: AccessWalks,
+        lease: LeaseGroup,
+    ): AccessWalk? {
+        val current = walks.walk(type)?.also { claims.recorded(type, it) }
+        if (current == null || current.schema != start.schema || current.completed) {
+            leases.release(lease, 0, node)
+            return null
+        }
+        return current
     }
 
     /** Stops the walk of [type] on this node, whose lease was lost: the node that holds it goes on from the record. */

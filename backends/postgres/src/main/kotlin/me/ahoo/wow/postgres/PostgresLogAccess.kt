@@ -195,19 +195,22 @@ internal class PostgresLogAccess(
 
     suspend fun advance(
         type: AggregateType,
-        schema: String,
+        expected: AccessWalk,
         cursor: String?,
         walked: Long,
         completed: Boolean,
-    ): Boolean = dispatcher.jdbc {
-        dataSource.autoCommitted { connection ->
-            granted(listOf(type)) {
-                connection.prepareStatement(tables.advanceWalk).use { update ->
-                    update.setString(1, PostgresAccessWalks.progressOf(cursor, walked, completed))
-                    update.setString(2, context)
-                    update.setString(3, type.name)
-                    update.setString(4, schema)
-                    update.executeUpdate() == 1
+    ): Boolean {
+        if (expected.completed) return false
+        return dispatcher.jdbc {
+            dataSource.autoCommitted { connection ->
+                granted(listOf(type)) {
+                    connection.prepareStatement(tables.advanceWalk).use { update ->
+                        update.setString(1, PostgresAccessWalks.progressOf(cursor, walked, completed))
+                        update.setString(2, context)
+                        update.setString(3, type.name)
+                        update.setString(4, PostgresAccessWalks.textOf(expected))
+                        update.executeUpdate() == 1
+                    }
                 }
             }
         }

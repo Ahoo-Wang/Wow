@@ -178,7 +178,7 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
             walks.holds(type).assert().isFalse()
             walks.walk(type).assert().isNull()
             walks.claim(type, walk, expected = null).assert().isFalse()
-            walks.advance(type, "", null, walked = 0, completed = true).assert().isFalse()
+            walks.advance(type, walk, null, walked = 0, completed = true).assert().isFalse()
             walks.aggregates(type, null, limit = 3).assert().isEqualTo(AggregatePage(emptyList(), null))
             // None of them created the type's store.
             walks.holds(type).assert().isFalse()
@@ -236,17 +236,45 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
             walks.walk(type).assert().isEqualTo(first)
             walks.walk(other).assert().isNull()
 
-            walks.advance(type, "region:string", "2:a-b", walked = 2, completed = false).assert().isTrue()
-            walks.walk(type).assert().isEqualTo(first.copy(cursor = "2:a-b", walked = 2))
-            walks.advance(type, "other", null, walked = 9, completed = true).assert().isFalse()
-            walks.advance(other, "region:string", null, walked = 9, completed = true).assert().isFalse()
+            val stepped = first.copy(cursor = "2:a-b", walked = 2)
+            walks.advance(type, first, "2:a-b", walked = 2, completed = false).assert().isTrue()
+            walks.walk(type).assert().isEqualTo(stepped)
+            walks.advance(type, first.copy(schema = "other"), null, walked = 9, completed = true).assert().isFalse()
+            walks.advance(other, stepped, null, walked = 9, completed = true).assert().isFalse()
 
             // A new schema takes the place of the recorded one, from its start.
             val second = AccessWalk("region:string,teams:string[]", mapOf(0 to 9L))
             walks.claim(type, second, expected = null).assert().isFalse()
             walks.claim(type, second, expected = "region:string").assert().isTrue()
             walks.walk(type).assert().isEqualTo(second)
-            walks.advance(type, second.schema, null, walked = 5, completed = true).assert().isTrue()
+            walks.advance(type, second, null, walked = 5, completed = true).assert().isTrue()
             walks.walk(type).assert().isEqualTo(second.copy(walked = 5, completed = true))
         }
+
+    @Test
+    fun `an advance refuses a stale expected walk and never rewinds progress or completion`(): Unit = runBlocking {
+        val log = createLog()
+        Assumptions.assumeTrue(log is AccessWalks, "This log keeps no walks.")
+        val walks = log as AccessWalks
+        log.append(stream("a-1", 1))
+        val initial = AccessWalk("region:string", mapOf(0 to 4L, 1 to 0L))
+        walks.claim(type, initial, expected = null).assert().isTrue()
+
+        // Advance one page; a stale writer holding the initial walk cannot overwrite it.
+        val page1 = initial.copy(cursor = "3:a-1tenant", walked = 1)
+        walks.advance(type, initial, page1.cursor, walked = 1, completed = false).assert().isTrue()
+        walks.advance(type, initial, "3:a-0tenant", walked = 1, completed = false).assert().isFalse()
+        walks.advance(type, page1.copy(walked = 0), "3:a-2tenant", walked = 2, completed = false).assert().isFalse()
+        walks.advance(type, page1.copy(heads = mapOf(0 to 5L, 1 to 0L)), "3:a-2tenant", walked = 2, completed = false)
+            .assert().isFalse()
+        walks.walk(type).assert().isEqualTo(page1)
+
+        // Complete the walk; neither a stale expected walk nor the completed walk itself can rewind completion.
+        val done = page1.copy(walked = 4, completed = true)
+        walks.advance(type, page1, page1.cursor, walked = 4, completed = true).assert().isTrue()
+        walks.advance(type, initial, "3:a-1tenant", walked = 1, completed = false).assert().isFalse()
+        walks.advance(type, page1, page1.cursor, walked = 2, completed = false).assert().isFalse()
+        walks.advance(type, done, page1.cursor, walked = 4, completed = false).assert().isFalse()
+        walks.walk(type).assert().isEqualTo(done)
+    }
 }
