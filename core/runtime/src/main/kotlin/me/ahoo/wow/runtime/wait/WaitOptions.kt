@@ -17,6 +17,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.WaitHeader
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -47,10 +48,14 @@ class WaitOptions @InternalWowApi constructor(
     val maxRegistered: Int = DEFAULT_MAX_REGISTERED,
 ) {
     init {
-        require(maxTimeout.isPositive()) { "The maximum wait timeout is positive." }
+        require(maxTimeout.isFinite() && maxTimeout >= 1.milliseconds) {
+            "The maximum wait timeout is finite and one millisecond or more, not $maxTimeout."
+        }
         require(maxHops >= 1) { "A wait chain has at least one hop." }
         require(maxHops <= MAX_HOPS_CAP) { "A wait chain has at most $MAX_HOPS_CAP hops, not $maxHops." }
-        require(defaultTimeout.isPositive()) { "The default wait timeout is positive." }
+        require(defaultTimeout.isFinite() && defaultTimeout >= 1.milliseconds) {
+            "The default wait timeout is finite and one millisecond or more, not $defaultTimeout."
+        }
         require(defaultTimeout <= maxTimeout) {
             "The default wait timeout $defaultTimeout is above the maximum $maxTimeout: raise the maximum or lower " +
                 "the default."

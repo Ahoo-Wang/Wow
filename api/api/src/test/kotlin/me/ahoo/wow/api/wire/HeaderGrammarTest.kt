@@ -29,6 +29,7 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Duration as KotlinDuration
 
@@ -147,6 +148,13 @@ class HeaderGrammarTest {
             (30.days + 500.milliseconds) to "PT2592000.5S",
             1_000_000_000.seconds to "PT1000000000S",
             9_007_199_254_740_991.milliseconds to "PT9007199254740.991S",
+            4_611_686_018_427_387_902L.milliseconds to "PT4611686018427387.902S",
+            // Sub-millisecond precision is preserved through ISO-8601 fractional seconds (#9401).
+            (1.milliseconds + 1.nanoseconds) to "PT0.001000001S",
+            (1.milliseconds + 500.microseconds) to "PT0.0015S",
+            (1.seconds + 500.nanoseconds) to "PT1.0000005S",
+            (10.seconds + 250.microseconds) to "PT10.00025S",
+            (1_000_000.seconds + 1.nanoseconds) to "PT1000000.000000001S",
         )
         cases.forEach { (timeout, expected) ->
             val formatted = WaitHeader.formatTimeout(timeout)
@@ -154,10 +162,20 @@ class HeaderGrammarTest {
             WaitHeader.parseTimeout(formatted).assert().isEqualTo(timeout)
         }
         // Round-trip ISO-8601 inputs accepted by parseTimeout.
-        listOf("P30DT0.5S", "P400D", "16666m", "999999999ms", "1000000s").forEach { sent ->
+        listOf("P30DT0.5S", "P400D", "16666m", "999999999ms", "1000000s", "PT1.0000005S").forEach { sent ->
             val parsed = WaitHeader.parseTimeout(sent)
             val again = WaitHeader.formatTimeout(parsed)
             WaitHeader.parseTimeout(again).assert().isEqualTo(parsed)
+        }
+        // ISO-8601 inputs beyond Kotlin or java.time capacity, or negative, are refused as IllegalArgumentException.
+        listOf(
+            "PT9223372036854775.808S",
+            "PT9223372036854776S",
+            "PT99999999999999999999S",
+            "PT-9223372036854775.808S",
+            "PT-500S",
+        ).forEach { invalid ->
+            assertThrownBy<IllegalArgumentException> { WaitHeader.parseTimeout(invalid) }
         }
         // Sub-millisecond, zero, negative and infinite durations are refused by formatTimeout.
         listOf(

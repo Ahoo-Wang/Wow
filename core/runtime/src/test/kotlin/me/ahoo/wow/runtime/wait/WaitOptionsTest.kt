@@ -16,21 +16,32 @@ package me.ahoo.wow.runtime.wait
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /** The bounds a wait's options hold, and Wow's own copy of them. */
 class WaitOptionsTest {
     @Test
-    fun `the maximum timeout is positive, a chain has a hop, and a copy keeps the hops it is not given`() {
-        assertThrows<IllegalArgumentException> { WaitOptions(maxTimeout = 0.seconds) }
+    fun `the maximum timeout is finite and at least a millisecond, a chain has a hop, and a copy keeps the hops it is not given`() {
+        listOf(0.seconds, (-1).milliseconds, 500.microseconds, 999.microseconds, Duration.INFINITE).forEach { bad ->
+            assertThrows<IllegalArgumentException> { WaitOptions(maxTimeout = bad, defaultTimeout = 1.milliseconds) }
+                .message.assert().isEqualTo("The maximum wait timeout is finite and one millisecond or more, not $bad.")
+        }
         assertThrows<IllegalArgumentException> { WaitOptions(maxHops = 0) }
+        WaitOptions(maxTimeout = 1.milliseconds, defaultTimeout = 1.milliseconds).maxTimeout
+            .assert().isEqualTo(1.milliseconds)
         WaitOptions(maxHops = 3).copyWith(maxRegistered = 1).maxHops.assert().isEqualTo(3)
     }
 
     @Test
-    fun `the default timeout is positive and at most the maximum, which a default above it is refused for`() {
-        assertThrows<IllegalArgumentException> { WaitOptions(defaultTimeout = 0.seconds) }
+    fun `the default timeout is finite, at least a millisecond and at most the maximum, which a default above it is refused for`() {
+        listOf(0.seconds, (-1).milliseconds, 500.microseconds, 999.microseconds, Duration.INFINITE).forEach { bad ->
+            assertThrows<IllegalArgumentException> { WaitOptions(defaultTimeout = bad) }
+                .message.assert().isEqualTo("The default wait timeout is finite and one millisecond or more, not $bad.")
+        }
         assertThrows<IllegalArgumentException> { WaitOptions(maxTimeout = 5.seconds) }
             .message.assert().isEqualTo(
                 "The default wait timeout 10s is above the maximum 5s: raise the maximum or lower the default.",

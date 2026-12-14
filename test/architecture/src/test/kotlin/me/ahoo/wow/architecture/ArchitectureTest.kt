@@ -200,6 +200,95 @@ class ArchitectureTest {
         )
     }
 
+    @Test
+    fun `JSON mapper funnel should catch spaced, split, Java and template calls (#9399)`(@TempDir root: File) {
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/SpacedCall.kt",
+            "package me.ahoo.wow.runtime\nprivate val mapper = JsonMapper.builderWithJackson2Defaults ()\n",
+        )
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/SplitCall.kt",
+            "package me.ahoo.wow.runtime\n" +
+                "private val mapper = JsonMapper\n    .builder(tools.jackson.core.json.JsonFactory())\n    .build()\n",
+        )
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/CommentBetween.kt",
+            "package me.ahoo.wow.runtime\nprivate val mapper = ObjectMapper/* note */.builder().build()\n",
+        )
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/TemplateCall.kt",
+            "package me.ahoo.wow.runtime\nprivate val s = \"mapper=\${run { JsonMapper.builder().build() }}\"\n",
+        )
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/RawTemplateCall.kt",
+            "package me.ahoo.wow.runtime\nprivate val s = \"\"\"mapper=\${JsonMapper.shared()}\"\"\"\n",
+        )
+        File(root, "${ArchitectureRules.RUNTIME.dir}/src/main/java/me/ahoo/wow/runtime/JavaDirect.java").apply {
+            parentFile.mkdirs()
+            writeText(
+                "package me.ahoo.wow.runtime;\n" +
+                    "class JavaDirect { Object m = new JsonMapper.Builder(new JsonFactory()).build(); }\n",
+            )
+        }
+        ArchitectureRules.jsonMapperBuilders(root).assert().containsExactlyInAnyOrder(
+            "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/SpacedCall.kt",
+            "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/SplitCall.kt",
+            "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/CommentBetween.kt",
+            "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/TemplateCall.kt",
+            "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/RawTemplateCall.kt",
+            "${ArchitectureRules.RUNTIME.dir}/src/main/java/me/ahoo/wow/runtime/JavaDirect.java",
+        )
+    }
+
+    @Test
+    fun `JSON mapper funnel should ignore comments, strings, char literals and types (#9399)`(@TempDir root: File) {
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/SafeUse.kt",
+            """
+            package me.ahoo.wow.runtime
+            import tools.jackson.databind.json.JsonMapper
+            fun wowJsonMapper(builder: JsonMapper.Builder): JsonMapper {
+                val type: JsonMapper.Builder? = null
+                val quote = '"'
+                val escapedChar = '\''
+                // JsonMapper.Builder(JsonFactory()) mentioned in a line comment
+                /* outer /* nested */ JsonMapper.builder() */
+                val diagnostic = "build it through \"JsonMapper.builder()\" and ${'$'}{"JsonMapper.shared()"}"
+                val raw = ""${'"'}Use JsonMapper.builder() and ""${'"'}"
+                return WowJson.mapper
+            }
+            """.trimIndent(),
+        )
+        File(root, "${ArchitectureRules.RUNTIME.dir}/src/main/java/me/ahoo/wow/runtime/JavaSafe.java").apply {
+            parentFile.mkdirs()
+            writeText(
+                "package me.ahoo.wow.runtime;\n" +
+                    "class JavaSafe {\n" +
+                    "    // JsonMapper.builder()\n" +
+                    "    /* /* not nested in Java */ String ok = \"JsonMapper.builder()\";\n" +
+                    "    String s = \"use \${JsonMapper.builder()\";\n" +
+                    "    String block = \"\"\"\n" +
+                    "        \\\"\\\"\\\" JsonMapper.builder()\n" +
+                    "        \"\"\";\n" +
+                    "    char q = '\"';\n" +
+                    "} // JsonMapper.builder()",
+            )
+        }
+        ArchitectureRules.jsonMapperBuilders(root).assert().isEmpty()
+        // Unterminated constructs at EOF or newline do not throw.
+        ArchitectureRules.stripCommentsAndStrings("val a = \"unterminated\nval b = 'x\n/* open").assert()
+            .contains("val a =")
+        ArchitectureRules.stripCommentsAndStrings("\"\"\"open", kotlin = true).assert().isEqualTo(" ")
+        ArchitectureRules.stripCommentsAndStrings("\"open", kotlin = false).assert().isEqualTo(" ")
+        ArchitectureRules.stripCommentsAndStrings("'open", kotlin = false).assert().isEqualTo(" ")
+    }
+
     @TestFactory
     fun `production sources should follow the dependency rules`(): List<DynamicTest> =
         DependencyRules.DEPENDENCY_RULES.map { rule ->

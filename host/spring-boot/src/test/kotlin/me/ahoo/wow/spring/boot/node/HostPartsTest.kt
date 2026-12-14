@@ -607,6 +607,8 @@ class ShutdownTimeoutEnvironmentPostProcessorTest {
     fun `a setting the node's options refuse should leave the phase unset, for the node's assembly to refuse`() {
         listOf(
             "wow.wait.max-timeout" to "0s",
+            "wow.wait.max-timeout" to "500us",
+            "wow.wait.default-timeout" to "500us",
             "wow.cluster.drain-timeout" to "5m",
             "wow.subscription.stop-timeout" to "-1s",
         ).forEach { timeout(environment(it)).assert().isNull() }
