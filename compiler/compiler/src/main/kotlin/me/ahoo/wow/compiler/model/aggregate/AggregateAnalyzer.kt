@@ -16,6 +16,7 @@ package me.ahoo.wow.compiler.model.aggregate
 import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSValueParameter
 import com.google.devtools.ksp.symbol.Modifier
@@ -111,7 +112,7 @@ internal class AggregateAnalyzer(
         return AggregateBinding(
             root = rootName,
             packageName = root.packageName.asString(),
-            rootSimpleName = root.simpleName.asString(),
+            rootSimpleName = root.joinedSimpleName(),
             aggregateName = aggregateName,
             state = state.sourceName()!!,
             rootIsState = rootIsState,
@@ -251,6 +252,13 @@ internal class AggregateAnalyzer(
         problems += UpgradeResolver.chainProblems(AliasCheck.simpleName(event.type), event.revision, functions)
         functions.sortedBy { it.from }.map { it.binding.copy(event = event.event) }
     }
+
+    private fun KSClassDeclaration.joinedSimpleName(): String =
+        generateSequence<KSDeclaration>(this) { it.parentDeclaration }
+            .map { it.simpleName.asString() }
+            .toList()
+            .asReversed()
+            .joinToString("")
 
     private fun KSClassDeclaration.isFramework(): Boolean =
         qualifiedName?.asString().orEmpty().let { name -> FRAMEWORK_PACKAGES.any { name.startsWith(it) } }
