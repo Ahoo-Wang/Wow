@@ -22,6 +22,7 @@ import {
 } from "@ahoo-wang/wow-client";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 
 /** What went wrong, as the UI shows it. */
 export interface ShownProblem {
@@ -117,22 +118,33 @@ function isRejectedResult(value: unknown): value is CommandResult {
 }
 
 /**
- * Shows an error: its title and status, its code, its detail and each
- * violation, and a button that tries again when there is `onRetry`. It
+ * Shows an error: the service or read that failed, its title and status, its
+ * code, its detail and each violation, and a button that tries again when
+ * there is `onRetry`. While `retrying` is true, the alert and its button stay
+ * mounted and marked `aria-disabled` so keyboard focus remains in place. It
  * scrolls itself into view when it appears, so an error answered to a control
  * far down the page is seen where it is shown.
  */
 export function ProblemAlert({
   error,
   service,
+  subject,
+  retrying,
   onRetry,
 }: {
   error: unknown;
-  /** The service that was asked, for an error that says it did not answer. */
+  /** The service that was asked; named on every failure so distinct reads stay distinguishable. */
   service?: string;
+  /** What was being read or acted on when narrower than `service` (for example, an order id or a read name). */
+  subject?: string;
+  /** True while a retry of this failure is in flight: keeps focus on Try again. */
+  retrying?: boolean;
   onRetry?: () => void;
 }) {
   const problem = problemOf(error, service);
+  const context =
+    subject ??
+    (service ? `${service[0].toUpperCase()}${service.slice(1)} service` : undefined);
   const shown = useRef<HTMLDivElement>(null);
   useEffect(() => {
     shown.current?.scrollIntoView?.({ block: "nearest" });
@@ -140,9 +152,18 @@ export function ProblemAlert({
   return (
     <Alert variant="destructive" role="alert" ref={shown}>
       <CircleAlertIcon />
-      <AlertTitle>
-        {problem.title}
-        {problem.status ? ` (${problem.status})` : ""}
+      <AlertTitle className="flex flex-wrap items-baseline gap-x-1.5">
+        {context && (
+          <>
+            <span className="text-xs font-semibold uppercase tracking-wide">
+              {context}:
+            </span>{" "}
+          </>
+        )}
+        <span>
+          {problem.title}
+          {problem.status ? ` (${problem.status})` : ""}
+        </span>
       </AlertTitle>
       <AlertDescription>
         {problem.code && (
@@ -159,8 +180,20 @@ export function ProblemAlert({
           </ul>
         )}
         {onRetry && (
-          <Button variant="outline" size="sm" className="mt-2" onClick={onRetry}>
-            <RefreshCwIcon data-icon="inline-start" />
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-2"
+            aria-disabled={retrying === true}
+            onClick={() => {
+              if (!retrying) onRetry();
+            }}
+          >
+            {retrying ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <RefreshCwIcon data-icon="inline-start" />
+            )}
             Try again
           </Button>
         )}

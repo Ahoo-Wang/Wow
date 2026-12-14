@@ -394,6 +394,47 @@ describe("Ship of two orders at once", () => {
     answers.get("SO-2")?.();
     await waitFor(() => expect(second).toBeEnabled());
   });
+
+  it("keeps each order's refusal under its own row without clearing another's (#9165)", async () => {
+    const paid = (id: string) => snapshot(id, ORDER, { ownerId: "alice" });
+    const { transport } = fakeServices([
+      [
+        "POST",
+        /^\/eshop-ordering\/order\/snapshot\/query$/,
+        () => ({ json: { list: [paid("SO-1"), paid("SO-2")], limited: false } }),
+      ],
+      [
+        "POST",
+        /\/order\/SO-1\/ship-order$/,
+        () =>
+          problemAnswer(409, "Conflict", "eshop-ordering.order.wrong-status", {
+            detail: "Order SO-1 is already cancelled.",
+          }),
+      ],
+      [
+        "POST",
+        /\/order\/SO-2\/ship-order$/,
+        () =>
+          problemAnswer(403, "Forbidden", "wow.auth.forbidden", {
+            detail: "Not allowed to ship SO-2.",
+          }),
+      ],
+    ]);
+    renderShop("/orders", ERIN, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Ship SO-1" }));
+    const firstProblem = await screen.findByTestId("order-problem-SO-1");
+    expect(firstProblem).toHaveTextContent(/Order SO-1:.*Conflict \(409\)/);
+    expect(firstProblem).toHaveTextContent("Order SO-1 is already cancelled.");
+
+    // Shipping SO-2 does not clear SO-1's refusal, and names SO-2 under its own row.
+    await userEvent.click(screen.getByRole("button", { name: "Ship SO-2" }));
+    const secondProblem = await screen.findByTestId("order-problem-SO-2");
+    expect(secondProblem).toHaveTextContent(/Order SO-2:.*Forbidden \(403\)/);
+    expect(secondProblem).toHaveTextContent("Not allowed to ship SO-2.");
+    expect(screen.getByTestId("order-problem-SO-1")).toHaveTextContent(
+      "Order SO-1 is already cancelled.",
+    );
+  });
 });
 
 describe("the orders past one answer (#9120)", () => {

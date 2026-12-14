@@ -160,11 +160,22 @@ export function BasketPage() {
       {problem !== undefined && <ProblemAlert error={problem} service="basket" />}
       {basket.status === "loading" && <Skeleton className="h-32 w-full" />}
       {basket.status === "failed" && (
-        <ProblemAlert error={basket.error} service="basket" onRetry={reload} />
+        <ProblemAlert
+          error={basket.error}
+          service="basket"
+          retrying={basket.retrying}
+          onRetry={reload}
+        />
       )}
       {/* The items are the basket's; their names, the catalog's: shown by id while it does not answer. */}
       {basket.status === "loaded" && namesRead.status === "failed" && (
-        <ProblemAlert error={namesRead.error} service="catalog" onRetry={retryNames} />
+        <ProblemAlert
+          error={namesRead.error}
+          service="catalog"
+          subject="Catalog product names"
+          retrying={namesRead.retrying}
+          onRetry={retryNames}
+        />
       )}
       {basket.status === "loaded" && (
         <Card>

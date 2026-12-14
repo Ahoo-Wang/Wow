@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link } from "react-router";
 import { TruckIcon } from "lucide-react";
 import { desc } from "@ahoo-wang/wow-client/dsl";
@@ -68,7 +68,7 @@ export function OrdersPage() {
     (signal) => readWholeList(clients.ordering.order.snapshots, [desc("firstEventTime")], signal),
     `orders:${user.id}`,
   );
-  const [problem, setProblem] = useState<unknown>();
+  const [problems, setProblems] = useState<Readonly<Record<string, unknown>>>({});
   // The orders being shipped: each one's button is busy until its own ship
   // answers, so a second press sends nothing.
   const [shipping, setShipping] = useState<ReadonlySet<string>>(new Set());
@@ -78,12 +78,17 @@ export function OrdersPage() {
 
   async function ship(id: string) {
     if (refreshing) return;
-    setProblem(undefined);
+    setProblems((current) => {
+      if (!(id in current)) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
     setShipping((current) => new Set(current).add(id));
     try {
       await clients.ordering.order.commands.shipOrder(id);
     } catch (error) {
-      setProblem(error);
+      setProblems((current) => ({ ...current, [id]: error }));
     } finally {
       setShipping((current) => {
         const next = new Set(current);
@@ -94,12 +99,17 @@ export function OrdersPage() {
     reload();
   }
 
+  const columns = user.role === "employee" ? 6 : 5;
   return (
     <div className="flex flex-col gap-4">
-      {problem !== undefined && <ProblemAlert error={problem} service="ordering" />}
       {orders.status === "loading" && <Skeleton className="h-32 w-full" />}
       {orders.status === "failed" && (
-        <ProblemAlert error={orders.error} service="ordering" onRetry={reload} />
+        <ProblemAlert
+          error={orders.error}
+          service="ordering"
+          retrying={orders.retrying}
+          onRetry={reload}
+        />
       )}
       {orders.status === "loaded" && orders.value.cut && (
         <p className="text-sm text-muted-foreground">
@@ -133,45 +143,61 @@ export function OrdersPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {orders.value.rows.map((order) => (
-              <TableRow key={order.aggregateId} data-testid="order">
-                <TableCell>
-                  <Link to={`/orders/${encodeURIComponent(order.aggregateId)}`}>
-                    {order.aggregateId}
-                  </Link>
-                </TableCell>
-                <TableCell>{order.ownerId}</TableCell>
-                <TableCell>
-                  <OrderStatus status={order.state.status} />
-                </TableCell>
-                <TableCell>
-                  {order.state.items.reduce((sum, item) => sum + item.quantity, 0)}
-                </TableCell>
-                <TableCell className="text-right">
-                  {money(order.state.totalAmount)}
-                </TableCell>
-                {user.role === "employee" && (
-                  <TableCell>
-                    {order.state.status === "PAID" && (
-                      <Button
-                        size="sm"
-                        onClick={() => ship(order.aggregateId)}
-                        disabled={shipping.has(order.aggregateId)}
-                        aria-disabled={refreshing}
-                        aria-label={`Ship ${order.aggregateId}`}
-                      >
-                        {shipping.has(order.aggregateId) ? (
-                          <Spinner data-icon="inline-start" />
-                        ) : (
-                          <TruckIcon data-icon="inline-start" />
+            {orders.value.rows.map((order) => {
+              const orderProblem = problems[order.aggregateId];
+              return (
+                <Fragment key={order.aggregateId}>
+                  <TableRow data-testid="order">
+                    <TableCell>
+                      <Link to={`/orders/${encodeURIComponent(order.aggregateId)}`}>
+                        {order.aggregateId}
+                      </Link>
+                    </TableCell>
+                    <TableCell>{order.ownerId}</TableCell>
+                    <TableCell>
+                      <OrderStatus status={order.state.status} />
+                    </TableCell>
+                    <TableCell>
+                      {order.state.items.reduce((sum, item) => sum + item.quantity, 0)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {money(order.state.totalAmount)}
+                    </TableCell>
+                    {user.role === "employee" && (
+                      <TableCell>
+                        {order.state.status === "PAID" && (
+                          <Button
+                            size="sm"
+                            onClick={() => ship(order.aggregateId)}
+                            disabled={shipping.has(order.aggregateId)}
+                            aria-disabled={refreshing}
+                            aria-label={`Ship ${order.aggregateId}`}
+                          >
+                            {shipping.has(order.aggregateId) ? (
+                              <Spinner data-icon="inline-start" />
+                            ) : (
+                              <TruckIcon data-icon="inline-start" />
+                            )}
+                            Ship
+                          </Button>
                         )}
-                        Ship
-                      </Button>
+                      </TableCell>
                     )}
-                  </TableCell>
-                )}
-              </TableRow>
-            ))}
+                  </TableRow>
+                  {orderProblem !== undefined && (
+                    <TableRow data-testid={`order-problem-${order.aggregateId}`}>
+                      <TableCell colSpan={columns} className="whitespace-normal">
+                        <ProblemAlert
+                          error={orderProblem}
+                          service="ordering"
+                          subject={`Order ${order.aggregateId}`}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </Fragment>
+              );
+            })}
           </TableBody>
         </Table>
       )}

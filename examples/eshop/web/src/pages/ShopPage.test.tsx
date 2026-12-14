@@ -389,3 +389,101 @@ describe("the shop's categories past one answer (#9120)", () => {
     });
   });
 });
+
+describe("the shop past the last page (#9117)", () => {
+  function onePage() {
+    return fakeServices([
+      [
+        "POST",
+        /^\/eshop-catalog\/category\/snapshot\/query$/,
+        () => ({ json: { list: [snapshot("mugs", { name: "Mugs" })], limited: false } }),
+      ],
+      [
+        "POST",
+        /^\/eshop-catalog\/product\/snapshot\/query$/,
+        ({ body }) => {
+          const page = (body as { pagination?: { index: number } }).pagination?.index ?? 1;
+          return {
+            json: { total: 1, exact: true, list: page > 1 ? [] : [MUG] },
+          };
+        },
+      ],
+      [
+        "POST",
+        /^\/eshop-inventory\/stock\/snapshot\/query$/,
+        () => ({ json: { list: [], limited: false } }),
+      ],
+    ]);
+  }
+
+  it("says the page has no products and links back to the first page while keeping the search", async () => {
+    const { transport } = onePage();
+    const { router } = renderShop("/?q=mug&page=99", ALICE, transport);
+    await screen.findByText("No products");
+    expect(screen.getByText("Page 99 has no products.")).toBeInTheDocument();
+    expect(screen.queryByText("The catalog has no published products yet.")).toBeNull();
+    const firstPage = screen.getByRole("link", { name: /first page/i });
+    expect(firstPage).toHaveAttribute("href", "/?q=mug");
+    await userEvent.click(firstPage);
+    expect(await screen.findByText("Wow mug")).toBeInTheDocument();
+    expect(router.state.location.search).toBe("?q=mug");
+  });
+
+  it("still says the catalog has no published products when total is 0", async () => {
+    const { transport } = catalog([]);
+    renderShop("/?page=99", ALICE, transport);
+    await screen.findByText("No products");
+    expect(screen.getByText("The catalog has no published products yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /first page/i })).toBeNull();
+  });
+});
+
+describe("distinct alerts and focus on retry (#9167)", () => {
+  it("distinguishes two reads that fail alike and keeps focus on Try again while retrying", async () => {
+    let releaseStockRetry: (() => void) | undefined;
+    let stockCalls = 0;
+    const { transport } = fakeServices([
+      [
+        "POST",
+        /^\/eshop-catalog\/category\/snapshot\/query$/,
+        () => problemAnswer(403, "Forbidden", "wow.auth.forbidden"),
+      ],
+      [
+        "POST",
+        /^\/eshop-catalog\/product\/snapshot\/query$/,
+        () => ({ json: { total: 1, exact: true, list: [MUG] } }),
+      ],
+      [
+        "POST",
+        /^\/eshop-inventory\/stock\/snapshot\/query$/,
+        () => problemAnswer(403, "Forbidden", "wow.auth.forbidden"),
+      ],
+    ]);
+    const slowStockRetry: typeof fetch = async (input, init) => {
+      if (String(input).endsWith("/eshop-inventory/stock/snapshot/query")) {
+        stockCalls += 1;
+        if (stockCalls === 2) {
+          await new Promise<void>((resolve) => (releaseStockRetry = resolve));
+        }
+      }
+      return transport(input, init);
+    };
+    renderShop("/", ALICE, slowStockRetry);
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts[0]).toHaveTextContent(/Catalog categories:.*Forbidden \(403\)/);
+    expect(alerts[1]).toHaveTextContent(/Inventory stock:.*Forbidden \(403\)/);
+
+    const retryStock = within(alerts[1]).getByRole("button", { name: "Try again" });
+    retryStock.focus();
+    expect(document.activeElement).toBe(retryStock);
+    await userEvent.click(retryStock);
+    await waitFor(() => expect(releaseStockRetry).toBeDefined());
+    // While the retry is in flight, the alert stays mounted and focus does not drop to body.
+    expect(retryStock).toHaveAttribute("aria-disabled", "true");
+    expect(document.activeElement).toBe(retryStock);
+    releaseStockRetry?.();
+    await waitFor(() => expect(retryStock).toHaveAttribute("aria-disabled", "false"));
+    expect(document.activeElement).toBe(retryStock);
+  });
+});

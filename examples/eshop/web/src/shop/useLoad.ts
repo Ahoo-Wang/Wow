@@ -23,7 +23,7 @@ export function useTitle(page: string): void {
   }, [page]);
 }
 
-/** A read's state: its value once loaded (with `refreshing` during a reload), or its error. */
+/** A read's state: its value once loaded (with `refreshing` during a reload), or its error (with `retrying` during a retry). */
 export type Loaded<T> =
   | { readonly status: "loading" }
   | {
@@ -31,7 +31,11 @@ export type Loaded<T> =
       readonly value: T;
       readonly refreshing?: boolean;
     }
-  | { readonly status: "failed"; readonly error: unknown };
+  | {
+      readonly status: "failed";
+      readonly error: unknown;
+      readonly retrying?: boolean;
+    };
 
 /**
  * Runs `load` when `key` changes, and again on `reload()`; a newer run wins
@@ -62,16 +66,18 @@ export function useLoad<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, run]);
   const reload = useCallback(() => setRun((value) => value + 1), []);
-  // A result of another key is stale; retrying after a failure shows loading
-  // immediately, while refreshing loaded data keeps the view mounted with
-  // `refreshing: true` so keyboard focus and controls stay in place.
+  // A result of another key is stale; reloading a loaded or failed read keeps
+  // the current view or alert mounted (`refreshing` / `retrying`) so keyboard
+  // focus and controls stay in place while the reload runs.
   const current: Loaded<T> =
     state.key !== key
       ? { status: "loading" }
       : state.run !== run
         ? state.status === "loaded"
           ? { status: "loaded", value: state.value, refreshing: true }
-          : { status: "loading" }
+          : state.status === "failed"
+            ? { status: "failed", error: state.error, retrying: true }
+            : { status: "loading" }
         : state;
   return [current, reload];
 }

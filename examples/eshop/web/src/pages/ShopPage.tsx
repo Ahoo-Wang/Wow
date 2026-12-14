@@ -12,7 +12,7 @@
  */
 
 import { useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { SearchIcon, ShoppingCartIcon } from "lucide-react";
 import {
   asc,
@@ -42,6 +42,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
@@ -122,15 +123,20 @@ export function ShopPage() {
   const [added, setAdded] = useState<Record<string, Added>>({});
   const publishedOnly = user.role === "buyer";
 
-  /** Shows `next` in the address, a step of the history; page 1 unless it names one. */
-  function show(next: Partial<ReturnType<typeof viewOf>>) {
+  /** The query params for `next`, preserving the current view; page 1 unless it names one. */
+  function queryOf(next: Partial<ReturnType<typeof viewOf>>) {
     const merged = { ...view, page: 1, ...next };
     const query = new URLSearchParams();
     if (merged.search) query.set("q", merged.search);
     if (merged.categoryId) query.set("category", merged.categoryId);
     if (merged.sort !== "name") query.set("sort", merged.sort);
     if (merged.page > 1) query.set("page", String(merged.page));
-    setParams(query);
+    return query;
+  }
+
+  /** Shows `next` in the address, a step of the history; page 1 unless it names one. */
+  function show(next: Partial<ReturnType<typeof viewOf>>) {
+    setParams(queryOf(next));
   }
 
   // Every category, by name, page by page through the service's cursor;
@@ -173,6 +179,13 @@ export function ShopPage() {
   }
 
   const searching = Boolean(view.search.trim() || view.categoryId);
+  const pastEnd =
+    products.status === "loaded" &&
+    products.value.list.length === 0 &&
+    view.page > 1 &&
+    (products.value.total === null || products.value.total > 0);
+  const firstPageSearch = queryOf({ page: 1 }).toString();
+  const firstPageTo = firstPageSearch ? `/?${firstPageSearch}` : "/";
   return (
     <div className="flex flex-col gap-4">
       <form
@@ -248,6 +261,7 @@ export function ShopPage() {
         <ProblemAlert
           error={products.error}
           service="catalog"
+          retrying={products.retrying}
           onRetry={() => {
             reloadProducts();
             // One alert names the catalog for both of its reads: its retry reads both again.
@@ -257,23 +271,47 @@ export function ShopPage() {
       )}
       {/* The products answered and the categories did not: the category list is empty, so say why. */}
       {products.status === "loaded" && categories.status === "failed" && (
-        <ProblemAlert error={categories.error} service="catalog" onRetry={reloadCategories} />
+        <ProblemAlert
+          error={categories.error}
+          service="catalog"
+          subject="Catalog categories"
+          retrying={categories.retrying}
+          onRetry={reloadCategories}
+        />
       )}
       {products.status === "loaded" && stocks.status === "failed" && (
-        <ProblemAlert error={stocks.error} service="inventory" onRetry={reloadStocks} />
+        <ProblemAlert
+          error={stocks.error}
+          service="inventory"
+          subject="Inventory stock"
+          retrying={stocks.retrying}
+          onRetry={reloadStocks}
+        />
       )}
       {products.status === "loaded" && products.value.list.length === 0 && (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>No products</EmptyTitle>
             <EmptyDescription>
-              {searching
-                ? `Nothing matches the search${publishedOnly ? " among the published products" : ""}.`
-                : publishedOnly
-                  ? "The catalog has no published products yet."
-                  : "The catalog has no products yet."}
+              {pastEnd
+                ? `Page ${view.page} has no products.`
+                : searching
+                  ? `Nothing matches the search${publishedOnly ? " among the published products" : ""}.`
+                  : publishedOnly
+                    ? "The catalog has no published products yet."
+                    : "The catalog has no products yet."}
             </EmptyDescription>
           </EmptyHeader>
+          {pastEnd && (
+            <EmptyContent>
+              <Link
+                to={firstPageTo}
+                className="underline underline-offset-4 hover:text-primary"
+              >
+                Go to the first page
+              </Link>
+            </EmptyContent>
+          )}
         </Empty>
       )}
       {products.status === "loaded" && products.value.list.length > 0 && (
