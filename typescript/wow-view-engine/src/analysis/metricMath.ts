@@ -40,6 +40,7 @@ import {
   companionAliases,
   currenciesAcross,
   derivedOperands,
+  metricCurrencyReading,
 } from './currency.js';
 
 /** A measured value keeping its exact number text when the row holds one. */
@@ -103,8 +104,18 @@ export function summed(
       const measured = inReach.filter(
         bucket => direct(bucket, metric.alias) !== UNMEASURED,
       );
-      if (currenciesAcross(metric.alias, config, measured, numericMetrics)) {
+      const companion = companionAliases(metric.alias);
+      const mixedBucket = inReach.some(
+        bucket => companionReading(bucket, companion)?.type === 'mixed',
+      );
+      if (
+        mixedBucket ||
+        currenciesAcross(metric.alias, config, measured, numericMetrics)
+      ) {
         row[metric.alias] = null;
+        // Mark the companion count as mixed so the card (`metricCard`) and any
+        // derived metric reading this operand know why the value is withheld (#8052).
+        row[companion.count] = 2;
         continue;
       }
       const { total, exact } = sumTerms(inReach, metric.alias, read);
@@ -112,7 +123,6 @@ export function summed(
       row[metric.alias] = total;
       if (total !== null) {
         // Same in-reach measured buckets `currenciesAcross` checked above.
-        const companion = companionAliases(metric.alias);
         const currency = joinCurrencies(
           measured
             .map(bucket => companionReading(bucket, companion))
@@ -130,6 +140,7 @@ export function summed(
       // Computed from operands in different currencies — dollars less yen
       // — it is no amount, as a row the source answered is not (`settleRow`).
       if (
+        metricCurrencyReading(metric, byAlias, row)?.type === 'mixed' ||
         joinCurrencies(
           derivedOperands(metric, byAlias).map(alias =>
             companionReading(row, companionAliases(alias)),

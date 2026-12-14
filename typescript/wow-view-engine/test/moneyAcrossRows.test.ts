@@ -220,7 +220,11 @@ describe('the card against another metric', () => {
           timeZone: 'UTC',
         }) as MetricCardData
       ).compare;
-    expect(shaped(row)).toEqual({ value: 900, delta: null });
+    expect(shaped(row)).toEqual({
+      value: 900,
+      delta: null,
+      mixedCurrency: true,
+    });
     expect(shaped({ ...row, refund: 9, refund__currency: 'USD' })).toEqual({
       value: 9,
       delta: 91,

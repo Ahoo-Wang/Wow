@@ -163,6 +163,7 @@ describe('a card’s whole added up over its days', () => {
     expect(whole('total', APART, 'refund').compare).toEqual({
       value: 3000,
       delta: null,
+      mixedCurrency: true,
     });
     expect(whole('total', ALIKE, 'refund').compare).toEqual({
       value: 3,
@@ -170,13 +171,19 @@ describe('a card’s whole added up over its days', () => {
     });
   });
 
-  it('computes no metric off sums in different currencies', () => {
-    expect(whole('net', APART).value).toBeNull();
-    expect(whole('net', ALIKE).value).toBe(27);
+  it('computes no metric off sums in different currencies and marks mixedCurrency', () => {
+    const withheld = whole('net', APART);
+    expect(withheld.value).toBeNull();
+    expect(withheld.mixedCurrency).toBe(true);
+    const computed = whole('net', ALIKE);
+    expect(computed.value).toBe(27);
+    expect(computed.mixedCurrency).toBeUndefined();
   });
 
   it('computes none though a count, which has no currency, is among its operands', () => {
-    expect(whole('keptPerOrder', APART).value).toBeNull();
+    const withheld = whole('keptPerOrder', APART);
+    expect(withheld.value).toBeNull();
+    expect(withheld.mixedCurrency).toBe(true);
     // 27 dollars kept over 4 orders.
     expect(whole('keptPerOrder', ALIKE).value).toBe(6.75);
   });
@@ -188,7 +195,87 @@ describe('a card’s whole added up over its days', () => {
     expect(whole('total', partly, 'refund').compare).toEqual({
       value: 3000,
       delta: null,
+      mixedCurrency: true,
     });
+  });
+
+  it('marks mixedCurrency when a summed additive metric crosses currencies across buckets (#8052)', () => {
+    const acrossDays = [
+      day(D1, 10, 1, 'USD'),
+      { ...day(D2, 2000, 1, 'USD'), total__currency: 'JPY' },
+    ];
+    const card = whole('total', acrossDays);
+    expect(card.value).toBeNull();
+    expect(card.mixedCurrency).toBe(true);
+  });
+
+  it('marks mixedCurrency on a source-answered totals row or last period (#8052)', () => {
+    const totalsRow: RecordData = {
+      total: 30,
+      total__currencies: 1,
+      total__currency: 'USD',
+      refund: 3000,
+      refund__currencies: 1,
+      refund__currency: 'JPY',
+      net: null,
+      orders: 4,
+    };
+    const fromTotals = (metric: string, compare?: string) =>
+      shapeChart(
+        analysisConfig({
+          groups: [DAY],
+          metrics: [TOTAL, REFUND, ORDERS, NET],
+          layout: 'chart',
+          chart: {
+            type: 'metric',
+            metric: {
+              metric,
+              trend: { x: 'day', headline: 'whole' },
+              ...(compare
+                ? { compare: { metric: compare, mode: 'delta' } }
+                : {}),
+            },
+          },
+        }) as AnalysisViewConfig,
+        APART,
+        totalsRow,
+        { timeZone: 'UTC' },
+      ) as MetricCardData;
+
+    const derived = fromTotals('net');
+    expect(derived.value).toBeNull();
+    expect(derived.mixedCurrency).toBe(true);
+
+    const compared = fromTotals('total', 'refund');
+    expect(compared.value).toBe(30);
+    expect(compared.mixedCurrency).toBeUndefined();
+    expect(compared.compare).toEqual({
+      value: 3000,
+      delta: null,
+      mixedCurrency: true,
+    });
+
+    // Last period vs previous period across currencies (USD day after JPY day).
+    const crossPeriod = shapeChart(
+      analysisConfig({
+        groups: [DAY],
+        metrics: [TOTAL],
+        layout: 'chart',
+        chart: {
+          type: 'metric',
+          metric: { metric: 'total', trend: { x: 'day' } },
+        },
+      }) as AnalysisViewConfig,
+      [
+        { ...day(D1, 1000, 0, 'JPY'), total__currency: 'JPY' },
+        day(D2, 20, 0, 'USD'),
+      ],
+      undefined,
+      { timeZone: 'UTC' },
+    ) as MetricCardData;
+    expect(crossPeriod.value).toBe(20);
+    expect(crossPeriod.period?.change).toBeNull();
+    expect(crossPeriod.period?.mixedCurrency).toBe(true);
   });
 
   it('computes a ratio of an amount and a count, which has one currency', () => {

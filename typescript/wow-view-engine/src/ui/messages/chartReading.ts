@@ -205,6 +205,8 @@ export const chartReadingMessages = {
     'No number in the previous period to compare with',
   'label.chart.change.unmatched':
     'The dates picked cover this period and the one before unequally; not compared',
+  'label.chart.change.mixed-currency':
+    'Different currency from the previous period; not compared',
   // The part of a period a trend card's dates hold: days of one year, or
   // any two dates.
   'label.chart.period.range.in-year': '{start} – {end}, {year}',

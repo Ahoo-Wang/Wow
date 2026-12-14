@@ -229,20 +229,28 @@ function PeriodChange({
       <span
         data-slot="metric-change"
         data-change={
-          period.unmatched ? 'unmatched' : change === null ? 'unknown' : 'none'
+          period.unmatched
+            ? 'unmatched'
+            : period.mixedCurrency
+              ? 'mixed-currency'
+              : change === null
+                ? 'unknown'
+                : 'none'
         }
         className="fve:text-muted-foreground fve:text-sm"
       >
         {messages.label(
           period.unmatched
             ? 'label.chart.change.unmatched'
-            : change === null
-              ? yearAgo
-                ? 'label.chart.change.unknown.previous-year'
-                : 'label.chart.change.unknown'
-              : yearAgo
-                ? 'label.chart.change.none.previous-year'
-                : 'label.chart.change.none',
+            : period.mixedCurrency
+              ? 'label.chart.change.mixed-currency'
+              : change === null
+                ? yearAgo
+                  ? 'label.chart.change.unknown.previous-year'
+                  : 'label.chart.change.unknown'
+                : yearAgo
+                  ? 'label.chart.change.none.previous-year'
+                  : 'label.chart.change.none',
         )}
       </span>
     );
@@ -295,6 +303,7 @@ function PeriodChange({
 function CompareChange({
   delta,
   unmatched,
+  mixedCurrency,
   mode,
   against,
   amountOf,
@@ -302,6 +311,7 @@ function CompareChange({
 }: {
   delta: number | null;
   unmatched: boolean;
+  mixedCurrency: boolean;
   mode: 'delta' | 'percent' | undefined;
   against: string;
   amountOf: (delta: number) => string;
@@ -322,6 +332,18 @@ function CompareChange({
         className="fve:text-muted-foreground fve:text-sm"
       >
         {messages.label('label.chart.compare.unmatched', { metric: against })}
+      </span>
+    );
+  if (mixedCurrency)
+    return (
+      <span
+        data-slot="metric-compare"
+        data-change="mixed-currency"
+        className="fve:text-muted-foreground fve:text-sm"
+      >
+        {messages.label('label.chart.compare.mixed-currency', {
+          metric: against,
+        })}
       </span>
     );
   if (delta === null)
@@ -479,10 +501,20 @@ export function MetricCard({
           {messages.label('label.chart.period.whole-unknown')}
         </span>
       )}
+      {data.mixedCurrency && (
+        <span
+          data-slot="metric-mixed-currency"
+          role="note"
+          className="fve:text-muted-foreground fve:text-sm"
+        >
+          {messages.label('label.chart.metric.mixed-currency')}
+        </span>
+      )}
       {data.compare && (
         <CompareChange
           delta={data.compare.delta}
           unmatched={data.compare.unmatched === true}
+          mixedCurrency={data.compare.mixedCurrency === true}
           mode={card?.compare?.mode}
           against={column(card?.compare?.metric) ?? card?.compare?.metric ?? ''}
           amountOf={amountOf}

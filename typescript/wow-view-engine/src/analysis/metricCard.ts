@@ -41,7 +41,11 @@ import {
 import { bucketReach, metricReach } from './metricWindow.js';
 import { isAdditiveMetric } from './additive.js';
 import { previousCompanion, yearAgoAlias } from './serverLines.js';
-import { companionAliases, currenciesAcross } from './currency.js';
+import {
+  companionAliases,
+  currenciesAcross,
+  metricCurrencyReading,
+} from './currency.js';
 import {
   apartIn,
   changeOf,
@@ -77,12 +81,14 @@ export interface MetricCardData {
    * dates cut either metric's own dates short, or miss one altogether
    * (`metricReach`): 「本月至今」 against 「上月同期」 under a filter of one
    * day is one day against nothing, and the delta is null rather than a
-   * change that never happened.
+   * change that never happened. `mixedCurrency` where the two metrics are
+   * amounts in different currencies, so no difference can be computed (#8052).
    */
   compare?: {
     value: number | null;
     delta: number | null;
     unmatched?: true;
+    mixedCurrency?: true;
   };
   target?: number;
   /**
@@ -119,6 +125,12 @@ export interface MetricCardData {
    * want of records.
    */
   wholeUnknown?: true;
+  /**
+   * The headline `value` is null because it would combine amounts in different
+   * currencies — across buckets of a summed whole, within one row, or across
+   * operands of a derived metric (#8052).
+   */
+  mixedCurrency?: true;
 }
 
 /**
@@ -178,6 +190,11 @@ export interface MetricPeriod {
    * as a fall, or a rise, that never happened.
    */
   unmatched?: true;
+  /**
+   * The headline period and the period right before it are amounts in
+   * different currencies, so `change` is null (#8052).
+   */
+  mixedCurrency?: true;
 }
 
 /**
@@ -279,6 +296,17 @@ export function metricCard(
   // A number's exact text is shown as it came; a text that is no number
   // (a moment) is shown too, measured or not.
   const exact = value !== null && isExactNumberText(written);
+  const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
+  const headlineMetric = byAlias.get(spec.metric);
+  const mixedCurrency =
+    value === null &&
+    typeof written !== 'string' &&
+    headlineMetric !== undefined &&
+    metricCurrencyReading(headlineMetric, byAlias, headline)?.type === 'mixed';
+  const compareMixed =
+    spec.compare !== undefined &&
+    !unmatched &&
+    apartIn(config, headline, spec.metric, spec.compare.metric);
   return {
     type: 'metric',
     value: exact
@@ -289,18 +317,12 @@ export function metricCard(
       ? {
           compare: unmatched
             ? { value: compare, delta: null, unmatched: true as const }
-            : {
-                value: compare,
-                // Two amounts in different currencies have no difference.
-                delta: apartIn(
-                  config,
-                  headline,
-                  spec.metric,
-                  spec.compare.metric,
-                )
-                  ? null
-                  : deltaOf(rawValue, rawCompare, spec.compare.mode),
-              },
+            : compareMixed
+              ? { value: compare, delta: null, mixedCurrency: true as const }
+              : {
+                  value: compare,
+                  delta: deltaOf(rawValue, rawCompare, spec.compare.mode),
+                },
         }
       : {}),
     ...(spec.target === undefined ? {} : { target: spec.target }),
@@ -319,6 +341,7 @@ export function metricCard(
     ...(trend && whole ? { whole: true as const } : {}),
     ...(cut ? { cut: { limit: config.limit } } : {}),
     ...(wholeUnknown ? { wholeUnknown: true as const } : {}),
+    ...(mixedCurrency ? { mixedCurrency: true as const } : {}),
   };
 }
 
@@ -534,6 +557,7 @@ function lastPeriod(
         ? {
             previous: { at: matched.row[x], value: was },
             change: across ? null : changeOf(rawValue, rawWas),
+            ...(across ? { mixedCurrency: true as const } : {}),
           }
         : {}),
     },

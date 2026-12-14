@@ -583,3 +583,82 @@ describe('a rate’s change against the period before', () => {
     expect(badge.textContent).toBe('<+0.1 pp · <+0.1%');
   });
 });
+
+describe('cross-currency reasons on a metric card (#8052)', () => {
+  it('explains why a headline value or comparison delta is withheld across currencies', () => {
+    render(
+      <ViewSurface locale="en-US" timeZone="UTC">
+        <AnalysisChart
+          data={{
+            type: 'metric',
+            value: null,
+            mixedCurrency: true,
+            compare: { value: 3000, delta: null, mixedCurrency: true },
+          }}
+          spec={{
+            type: 'metric',
+            metric: {
+              metric: 'net',
+              compare: { metric: 'refund', mode: 'delta' },
+            },
+          }}
+          columns={[
+            { alias: 'net', label: 'Net', role: 'metric' },
+            { alias: 'refund', label: 'Refunds', role: 'metric' },
+          ]}
+        />
+      </ViewSurface>,
+    );
+    expect(slot('metric-value')?.textContent).toBe('—');
+    expect(slot('metric-mixed-currency')?.textContent).toBe(
+      'Amounts are in different currencies and cannot be combined',
+    );
+    const compare = slot('metric-compare')!;
+    expect(compare.dataset.change).toBe('mixed-currency');
+    expect(compare.textContent).toBe(
+      'In a different currency from Refunds; not compared',
+    );
+  });
+
+  it('explains mixed-currency value, comparison, and period change in Chinese', () => {
+    render(
+      <ViewSurface locale="zh-CN" messages={zhCN} timeZone="UTC">
+        <AnalysisChart
+          data={{
+            type: 'metric',
+            value: null,
+            mixedCurrency: true,
+            compare: { value: 3000, delta: null, mixedCurrency: true },
+            period: {
+              at: day(22),
+              unit: AggregationDateUnit.DAY,
+              previous: { at: day(21), value: 1000 },
+              change: null,
+              mixedCurrency: true,
+            },
+          }}
+          spec={{
+            type: 'metric',
+            metric: {
+              metric: 'net',
+              compare: { metric: 'refund', mode: 'delta' },
+            },
+          }}
+          columns={[
+            { alias: 'net', label: '净额', role: 'metric' },
+            { alias: 'refund', label: '退款', role: 'metric' },
+          ]}
+        />
+      </ViewSurface>,
+    );
+    expect(slot('metric-mixed-currency')?.textContent).toBe(
+      zhCN['label.chart.metric.mixed-currency'],
+    );
+    expect(slot('metric-compare')?.textContent).toBe(
+      '与「退款」币种不同，不作比较',
+    );
+    const change = slot('metric-change')!;
+    expect(change.dataset.change).toBe('mixed-currency');
+    expect(change.textContent).toBe(zhCN['label.chart.change.mixed-currency']);
+  });
+});
