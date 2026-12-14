@@ -19,9 +19,22 @@ import {
   formulaMetric,
   havingRows,
   isFormula,
+  validateAnalysis,
   withHavingRows,
 } from '../src/analysis/index.js';
-import type { AnalysisHavingExpression } from '../src/model/index.js';
+import { metricExactNumbers } from '../src/analysis/metricFormat.js';
+import { builtinFieldKindRegistry } from '../src/filter/index.js';
+import type {
+  AnalysisHavingExpression,
+  AnalysisMetric,
+  AnalysisViewConfig,
+  FieldDefinition,
+} from '../src/model/index.js';
+import {
+  analysisDefinition,
+  analysisKernelConfig,
+  errorCodes,
+} from './fixtures/analysis.js';
 import {
   AggregationExpressionOperator,
   AggregationExpressionType,
@@ -157,6 +170,210 @@ describe('having rows', () => {
         { metric: 'total', operator: ComparisonOperator.GT, value: null },
       ]),
     ).toBeUndefined();
+  });
+
+  it('round-trips exact decimal text operands alongside numbers (#9137)', () => {
+    const past = '9007199254740993';
+    const decimal = '-12345678901234567.125';
+    const expression: AnalysisHavingExpression = {
+      type: HavingExpressionType.AND,
+      operands: [
+        {
+          type: HavingExpressionType.CONDITION,
+          metric: 'maxId',
+          operator: ComparisonOperator.GTE,
+          value: past,
+        },
+        {
+          type: HavingExpressionType.CONDITION,
+          metric: 'total',
+          operator: ComparisonOperator.LT,
+          value: decimal,
+        },
+        {
+          type: HavingExpressionType.CONDITION,
+          metric: 'n',
+          operator: ComparisonOperator.GT,
+          value: 2,
+        },
+      ],
+    };
+    const rows = havingRows(expression);
+    expect(rows).toEqual([
+      { metric: 'maxId', operator: ComparisonOperator.GTE, value: past },
+      { metric: 'total', operator: ComparisonOperator.LT, value: decimal },
+      { metric: 'n', operator: ComparisonOperator.GT, value: 2 },
+    ]);
+    expect(withHavingRows(rows!)).toEqual(expression);
+  });
+});
+
+describe('metricExactNumbers', () => {
+  const fields: Record<string, Pick<FieldDefinition, 'exactNumbers'>> = {
+    id: { exactNumbers: 'integer' },
+    amount: { exactNumbers: 'decimal' },
+    score: {},
+  };
+  const fieldOf = (name: string) => fields[name];
+  const numeric = (fn: AggregationFunction, field: string): AnalysisMetric => ({
+    type: AggregationMetricType.NUMERIC,
+    alias: 'm',
+    function: fn,
+    expression: { type: AggregationExpressionType.FIELD, field },
+  });
+
+  it('keeps field exactness for MIN, MAX and SUM of a plain field only', () => {
+    for (const fn of [
+      AggregationFunction.MIN,
+      AggregationFunction.MAX,
+      AggregationFunction.SUM,
+    ]) {
+      expect(metricExactNumbers(numeric(fn, 'id'), fieldOf)).toBe('integer');
+      expect(metricExactNumbers(numeric(fn, 'amount'), fieldOf)).toBe(
+        'decimal',
+      );
+      expect(metricExactNumbers(numeric(fn, 'score'), fieldOf)).toBeUndefined();
+      expect(
+        metricExactNumbers(numeric(fn, 'unknown'), fieldOf),
+      ).toBeUndefined();
+    }
+    for (const fn of [
+      AggregationFunction.AVG,
+      AggregationFunction.STDDEV,
+      AggregationFunction.VARIANCE,
+    ]) {
+      expect(metricExactNumbers(numeric(fn, 'id'), fieldOf)).toBeUndefined();
+    }
+    expect(
+      metricExactNumbers(
+        { type: AggregationMetricType.COUNT, alias: 'c' },
+        fieldOf,
+      ),
+    ).toBeUndefined();
+    expect(
+      metricExactNumbers(
+        formulaMetric('id', 'id', AggregationFunction.SUM, []),
+        fieldOf,
+      ),
+    ).toBeUndefined();
+    expect(
+      metricExactNumbers(derivedMetric('a', 'b', []), fieldOf),
+    ).toBeUndefined();
+  });
+});
+
+describe('validateHaving exact decimal text operands (#9137)', () => {
+  const check = (overrides: Partial<AnalysisViewConfig>) =>
+    errorCodes(
+      validateAnalysis(
+        analysisDefinition(),
+        analysisKernelConfig(overrides),
+        builtinFieldKindRegistry,
+      ),
+    );
+
+  it('admits exact decimal text operands and refuses malformed, sparse, or reversed ones', () => {
+    const past = '9007199254740993';
+    const even = '9007199254740992';
+    expect(
+      check({
+        having: {
+          type: HavingExpressionType.AND,
+          operands: [
+            {
+              type: HavingExpressionType.CONDITION,
+              metric: 'orders',
+              operator: ComparisonOperator.GTE,
+              value: past,
+            },
+            {
+              type: HavingExpressionType.BETWEEN,
+              metric: 'orders',
+              lower: even,
+              upper: past,
+            },
+            {
+              type: HavingExpressionType.BETWEEN,
+              metric: 'orders',
+              lower: 9007199254740992,
+              upper: past,
+            },
+            {
+              type: HavingExpressionType.IN,
+              metric: 'orders',
+              values: [1, '-12345678901234567.125', past],
+            },
+          ],
+        },
+      }),
+    ).toEqual([]);
+
+    // Reversed bounds past 2^53 are caught by exact decimal comparison, not doubles.
+    expect(
+      check({
+        having: {
+          type: HavingExpressionType.BETWEEN,
+          metric: 'orders',
+          lower: past,
+          upper: even,
+        },
+      }),
+    ).toEqual(['analysis.having.malformed']);
+    expect(
+      check({
+        having: {
+          type: HavingExpressionType.BETWEEN,
+          metric: 'orders',
+          lower: past,
+          upper: 9007199254740992,
+        },
+      }),
+    ).toEqual(['analysis.having.malformed']);
+
+    // Malformed strings and sparse arrays are refused.
+    for (const bad of ['abc', '', '01', '+5', '1e3', '9'.repeat(301)]) {
+      expect(
+        check({
+          having: {
+            type: HavingExpressionType.CONDITION,
+            metric: 'orders',
+            operator: ComparisonOperator.EQ,
+            value: bad,
+          },
+        }),
+      ).toEqual(['analysis.having.malformed']);
+      expect(
+        check({
+          having: {
+            type: HavingExpressionType.BETWEEN,
+            metric: 'orders',
+            lower: bad,
+            upper: past,
+          },
+        }),
+      ).toEqual(['analysis.having.malformed']);
+      expect(
+        check({
+          having: {
+            type: HavingExpressionType.IN,
+            metric: 'orders',
+            values: [1, bad],
+          },
+        }),
+      ).toEqual(['analysis.having.malformed']);
+    }
+
+    const sparse = new Array<number | string>(2);
+    sparse[1] = 1;
+    expect(
+      check({
+        having: {
+          type: HavingExpressionType.IN,
+          metric: 'orders',
+          values: sparse as [number | string, ...(number | string)[]],
+        },
+      }),
+    ).toEqual(['analysis.having.malformed']);
   });
 });
 

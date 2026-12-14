@@ -18,12 +18,17 @@ import {
   withHavingRows,
   type HavingRow,
 } from '../../analysis/index.js';
-import { isValueMetric, ComparisonOperators } from '../../model/index.js';
+import { metricExactNumbers } from '../../analysis/metricFormat.js';
+import {
+  isValueMetric,
+  ComparisonOperators,
+  type FieldDefinition,
+} from '../../model/index.js';
 import type { AnalysisEditorController } from '../../react/index.js';
 import { cn } from 'cn';
 import { Button } from '../components/button.js';
 import { FieldLegend, FieldSet } from '../components/field.js';
-import { NumberInput } from '../filter/FilterValueEditor.js';
+import { FieldNumberInput } from '../filter/FilterValueEditor.js';
 import { IconButton } from '../kit/IconButton.js';
 import { TEXT_UI } from '../kit/layout.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -162,6 +167,21 @@ export function HavingRows({
     value: operator,
     label: messages.label(`label.having.op.${operator}`),
   }));
+  const fieldsByName = new Map(
+    analysis.fields.map(option => [option.field, option] as const),
+  );
+  // A MIN, MAX or SUM of an exact integer field takes the digits box so a
+  // threshold past 2^53 keeps every digit (#9137). Any other metric takes
+  // `'decimal'` so the box stays the number field for ordinary numbers while
+  // holding any stored exact text past a double read-only rather than
+  // showing a rounded number.
+  const exactOf = (alias: string): FieldDefinition['exactNumbers'] => {
+    const metric = analysis.metrics.find(entry => entry.alias === alias);
+    return (
+      (metric && metricExactNumbers(metric, name => fieldsByName.get(name))) ??
+      'decimal'
+    );
+  };
   return (
     // A set of rows under one visible label, which is the fieldset's
     // legend: the rows' own controls are named for what they are (metric,
@@ -231,7 +251,8 @@ export function HavingRows({
                 )
               }
             />
-            <NumberInput
+            <FieldNumberInput
+              exactNumbers={exactOf(row.metric)}
               label={messages.label('label.analysis.having-value')}
               chrome="box"
               className="fve:w-24"

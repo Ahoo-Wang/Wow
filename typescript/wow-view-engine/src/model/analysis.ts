@@ -452,30 +452,14 @@ export function isValueMetric(metric: AnalysisMetric): metric is ValueMetric {
 }
 
 /**
- * Wow's having/derived trees only reference aliases and numbers. The client
- * also takes a number's exact text as a having operand (#9037), but an
- * analysis stores its having in a view's config, whose structure keeps each
- * operand a `number`.
+ * Wow's having/derived trees only reference aliases and numbers. Each having
+ * operand may be a finite `number` or a number's exact text
+ * (`'9007199254740993'`), so an analysis can keep groups by a metric's value
+ * past 2^53 (#9137, #9037).
  *
  * @experimental
  */
-export type AnalysisHavingExpression = LiteralEnums<
-  | (Omit<Extract<HavingExpression, { type: 'condition' }>, 'value'> & {
-      value: number;
-    })
-  | (Omit<Extract<HavingExpression, { type: 'between' }>, 'lower' | 'upper'> & {
-      lower: number;
-      upper: number;
-    })
-  | (Omit<Extract<HavingExpression, { type: 'in' }>, 'values'> & {
-      values: [number, ...number[]];
-    })
-  | Extract<HavingExpression, { type: 'is-null' }>
-  | {
-      type: Extract<HavingExpression, { operands: unknown }>['type'];
-      operands: [AnalysisHavingExpression, ...AnalysisHavingExpression[]];
-    }
->;
+export type AnalysisHavingExpression = LiteralEnums<HavingExpression>;
 
 /**
  * A derived metric's arithmetic: references to earlier metrics, numbers and

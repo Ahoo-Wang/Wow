@@ -36,9 +36,10 @@ import { useSay } from '../kit/MessagesProvider.js';
 /**
  * A number field that lets a half-typed number stay half typed. Lives with
  * the number input; re-exported here because the analysis editor uses it for
- * its own limits, which are numbers without being filter values.
+ * its own limits and having rows, which are numbers without being filter
+ * values.
  */
-export { NumberInput } from './inputs/number.js';
+export { FieldNumberInput, NumberInput } from './inputs/number.js';
 
 export interface FilterValueEditorProps {
   /** What the field's kind says this operator needs. */

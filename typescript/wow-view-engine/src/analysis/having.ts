@@ -63,7 +63,7 @@ export interface HavingRow {
   metric: string;
   operator: HavingOperator;
   /** `null` while the row is being filled in. */
-  value: number | null;
+  value: number | string | null;
 }
 
 /**
@@ -106,7 +106,7 @@ export function withHavingRows(
   rows: readonly HavingRow[],
 ): AnalysisHavingExpression | undefined {
   const complete = rows.filter(
-    (row): row is HavingRow & { value: number } => row.value !== null,
+    (row): row is HavingRow & { value: number | string } => row.value !== null,
   );
   const conditions: AnalysisHavingExpression[] = complete.map(row => ({
     type: HavingExpressionTypes.CONDITION,

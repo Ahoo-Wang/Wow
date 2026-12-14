@@ -12,6 +12,7 @@
  */
 
 import {
+  compareNumbers,
   ComparisonOperators,
   HavingExpressionTypes,
   type AnalysisHavingExpression,
@@ -21,7 +22,7 @@ import {
   type IssuePath,
   type RuntimeLimits,
 } from '../model/index.js';
-import { issue } from '../filter/index.js';
+import { isNumberValue, issue } from '../filter/index.js';
 import { budgetIssues, checkTreeBudget, havingChildren } from './budget.js';
 import { aliasesOf } from './validateAliases.js';
 
@@ -133,20 +134,20 @@ function leafShapeIssues(
       const issues: Issue[] = [];
       if (!COMPARISON_OPERATORS.has(expression.operator))
         issues.push(issue('analysis.having.malformed', [...path, 'operator']));
-      if (!Number.isFinite(expression.value))
+      if (!isNumberValue(expression.value))
         issues.push(issue('analysis.having.malformed', [...path, 'value']));
       return issues;
     }
     case HavingExpressionTypes.BETWEEN:
-      return !Number.isFinite(expression.lower) ||
-        !Number.isFinite(expression.upper) ||
-        expression.lower > expression.upper
+      return !isNumberValue(expression.lower) ||
+        !isNumberValue(expression.upper) ||
+        compareNumbers(expression.lower, expression.upper) > 0
         ? [issue('analysis.having.malformed', path)]
         : [];
     case HavingExpressionTypes.IN:
       return !Array.isArray(expression.values) ||
         expression.values.length === 0 ||
-        !expression.values.every(Number.isFinite)
+        ![...expression.values].every(isNumberValue)
         ? [issue('analysis.having.malformed', [...path, 'values'])]
         : [];
     case HavingExpressionTypes.IS_NULL:
