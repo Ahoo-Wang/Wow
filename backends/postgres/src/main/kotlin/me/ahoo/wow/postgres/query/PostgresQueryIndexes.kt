@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.postgres.PostgresEventLogTables
 import me.ahoo.wow.postgres.PostgresIdentifiers
 import me.ahoo.wow.postgres.PostgresSchema
@@ -50,19 +51,20 @@ data class PostgresQueryIndex(val name: String, val table: String, val ddl: Stri
  * on that aggregate's own table, led by the tenant, which admission adds to every query, and partial on the snapshots
  * that are not deleted, its default scope. A key is a system column or the typed expression of a `state.*` path, exactly the text
  * the SQL compiler compares and sorts by ([PostgresSnapshotQueryExpressions.value], with the type of the binding the
- * query model compiles for it), so the planner matches the two. Each key is in the compiler's ascending order
- * ([PostgresSnapshotSqlCompiler.direction]): `NULLS FIRST`, but a column that holds no `NULL` (`aggregate_id`,
- * `version`, `last_event_time`, …), which it orders plainly. The planner matches an order to an index by its `NULLS`
+ * query model compiles for it), so the planner matches the two. Each key is in the compiler's order
+ * ([PostgresSnapshotSqlCompiler.direction]): `NULLS FIRST` ascending and `DESC NULLS LAST` descending, but a column
+ * that holds no `NULL` (`aggregate_id`, `version`, `last_event_time`, …), which it orders plainly (`<col>` or
+ * `<col> DESC`). The planner matches an order to an index by its `NULLS`
  * placement too, never by the column's constraint, so a NOT NULL column written `NULLS FIRST` would serve no sort by
  * it, in either direction. The name is [QueryIndexNames.managed]'s: as much of the table's name as fits and the
  * declared name, then the fingerprint, 63 characters at most, since PostgreSQL index names are unique per schema, not
  * per table.
  *
  * A B-tree index ends with the columns the compiler ends a snapshot sort with ([PostgresQueryLayout.SNAPSHOT]'s
- * tie-breakers but the tenant): `aggregate_id`. A sort by its keys whose tie-breaker runs in the same direction is the
- * index's order, forward or backward, with no sort: the compiler ends a sort with the tie-breaker in the direction of
- * its last field ([me.ahoo.wow.query.backend.tieBreakerDirection]), so a sort by the keys in one direction is read in
- * index order. The name carries the fingerprint of the definition ([QueryIndexNames]): a changed definition is
+ * tie-breakers but the tenant): `aggregate_id`, in the direction of the index's last key. The compiler ends a sort
+ * with the tie-breaker in the direction of its last field ([me.ahoo.wow.query.backend.tieBreakerDirection]), so a sort
+ * by the index's keys in their declared directions (or all reversed) is the index's order, forward or backward, with
+ * no sort. The name carries the fingerprint of the definition ([QueryIndexNames]): a changed definition is
  * another index, built beside the one it replaces.
  *
  * An index of one key that holds many values (a multiple access attribute) is a GIN index of its `jsonb` node,
@@ -123,13 +125,16 @@ object PostgresQueryIndexes {
             "USING gin ($node jsonb_path_ops)" to node
         } else {
             val keys = index.keys.map { key(index, it, expressions) }
-            // Each key in the compiler's ascending order: NULLS FIRST, but a NOT NULL column, which it orders
-            // plainly, as the index must for the planner to match the two. Ended by the tie-breakers, NOT NULL
-            // columns too: a sort by the keys whose tie-breaker runs in the same direction is the index's order,
-            // forward or backward.
+            // Each key in the compiler's order: NULLS FIRST ascending / DESC NULLS LAST descending, but a NOT NULL
+            // column, which it orders plainly (<col> or <col> DESC), as the index must for the planner to match. Ended
+            // by the tie-breakers (NOT NULL columns) in the last key's direction: a sort by the keys in their declared
+            // directions (or all reversed) is the index's order, forward or backward.
+            val tieDirection = index.keys.last().direction
             val columns = index.keys.zip(keys) { key, expression ->
-                if (expressions.notNull(key.physicalField)) expression else "$expression NULLS FIRST"
-            } + tieBreakers.filterNot { it in keys }
+                column(expression, key.direction, expressions.notNull(key.physicalField))
+            } + tieBreakers.filterNot { it in keys }.map { column ->
+                column(column, tieDirection, notNull = true)
+            }
             "(tenant_id, ${columns.joinToString(", ")})" to keys.first()
         }
         val definition = "$table $columns WHERE ${predicate(first)}"
@@ -149,6 +154,13 @@ object PostgresQueryIndexes {
         val type = PostgresQueryType.require(key.storageTypes, key.field)
         val expression = expressions.value(key.physicalField, type)
         return if (expression in expressions.COLUMNS.values) expression else "($expression)"
+    }
+
+    private fun column(expression: String, direction: Sort.Direction, notNull: Boolean): String = when {
+        notNull && direction == Sort.Direction.ASC -> expression
+        notNull -> "$expression DESC"
+        direction == Sort.Direction.ASC -> "$expression NULLS FIRST"
+        else -> "$expression DESC NULLS LAST"
     }
 
     /** The log table of [aggregate] in [context], quoted: the table [planLog]'s indexes are on. */

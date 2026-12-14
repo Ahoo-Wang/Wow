@@ -55,7 +55,7 @@ class QueryAnnotationsTest {
         val indexes = field("status").getAnnotationsByType(QueryIndex::class.java)
 
         indexes.map { it.with.toList() }.assert().containsExactly(
-            listOf("state.createdAt", "state.amount"),
+            listOf("state.createdAt desc", "state.amount"),
             listOf("ownerId"),
         )
         indexes.map { it.on }.assert().containsOnly("")
@@ -98,7 +98,7 @@ class QueryAnnotationsTest {
         val timeout: Int,
         @field:QueryReference("member")
         val memberId: String,
-        @field:QueryIndex(with = ["state.createdAt", "state.amount"])
+        @field:QueryIndex(with = ["state.createdAt desc", "state.amount"])
         @field:QueryIndex(with = ["ownerId"])
         val status: String,
         @field:QueryText

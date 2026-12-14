@@ -100,4 +100,69 @@ class QueryIndexesTest {
             assertThrownBy<IllegalArgumentException> { QueryIndexDeclaration(invalid, listOf("state.name")) }
         }
     }
+
+    @Test
+    fun `optional descending keys are read from the Manifest and validated against the keys after the leading one (#8864)`() {
+        fun manifest(state: Map<String, Any?>) = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "shop",
+                    aggregates = listOf(AggregateManifest("order", state = StateManifest("#/\$defs/Order"))),
+                ),
+            ),
+            defs = mapOf("Order" to state),
+        )
+        val declared = manifest(
+            mapOf(
+                QueryIndexDeclaration.KEYWORD to listOf(
+                    mapOf(
+                        "name" to "ix_order_status_created_desc",
+                        "keys" to listOf("state.status", "state.createdAt", "ownerId"),
+                        "descending" to listOf("state.createdAt"),
+                    ),
+                ),
+            ),
+        )
+        val parsed = QueryIndexDeclaration.of(declared, "shop", "order").single()
+        parsed.assert().isEqualTo(
+            QueryIndexDeclaration(
+                "ix_order_status_created_desc",
+                listOf("state.status", "state.createdAt", "ownerId"),
+                setOf("state.createdAt"),
+            ),
+        )
+        parsed.descending.assert().containsExactly("state.createdAt")
+        parsed.toString().assert().contains("descending=[state.createdAt]")
+        val ascending = QueryIndexDeclaration(
+            "ix_order_status_created_desc",
+            listOf("state.status", "state.createdAt", "ownerId")
+        )
+        parsed.assert().isNotEqualTo(ascending)
+        ascending.toString().assert().doesNotContain("descending")
+
+        // Malformed descending entries are refused.
+        listOf<Any>(
+            listOf(mapOf("name" to "ix", "keys" to listOf("state.a", "state.b"), "descending" to "state.b")),
+            listOf(mapOf("name" to "ix", "keys" to listOf("state.a", "state.b"), "descending" to listOf(1))),
+            listOf(
+                mapOf(
+                    "name" to "ix",
+                    "keys" to listOf("state.a", "state.b"),
+                    "descending" to listOf("state.b", "state.b")
+                ),
+            ),
+            listOf(mapOf("name" to "ix", "keys" to listOf("state.a", "state.b"), "descending" to listOf("state.a"))),
+            listOf(mapOf("name" to "ix", "keys" to listOf("state.a", "state.b"), "descending" to listOf("state.c"))),
+        ).forEach { malformed ->
+            assertThrownBy<IllegalArgumentException> {
+                QueryIndexDeclaration.of(manifest(mapOf(QueryIndexDeclaration.KEYWORD to malformed)), "shop", "order")
+            }
+        }
+        assertThrownBy<IllegalArgumentException> {
+            QueryIndexDeclaration("ix", listOf("state.a"), setOf("state.a"))
+        }.hasMessageContaining("leading key")
+        assertThrownBy<IllegalArgumentException> {
+            QueryIndexDeclaration("ix", listOf("state.a", "state.b"), setOf("state.c"))
+        }.hasMessageContaining("not among its keys after the leading one")
+    }
 }

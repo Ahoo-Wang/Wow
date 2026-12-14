@@ -663,6 +663,7 @@ public final class me/ahoo/wow/query/index/QueryIndexDeclaration {
 	public static final field Companion Lme/ahoo/wow/query/index/QueryIndexDeclaration$Companion;
 	public static final field KEYWORD Ljava/lang/String;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDescending ()Ljava/util/Set;
 	public final fun getKeys ()Ljava/util/List;
 	public final fun getName ()Ljava/lang/String;
 	public fun hashCode ()I
@@ -690,6 +691,7 @@ public final class me/ahoo/wow/query/index/QueryIndexPlan$Index {
 public final class me/ahoo/wow/query/index/QueryIndexPlan$Key {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCardinality ()Lme/ahoo/wow/query/schema/QueryCardinality;
+	public final fun getDirection ()Lme/ahoo/wow/api/query/Sort$Direction;
 	public final fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public final fun getPhysicalField ()Lme/ahoo/wow/api/query/QueryField;
 	public final fun getStorageTypes ()Ljava/util/Set;

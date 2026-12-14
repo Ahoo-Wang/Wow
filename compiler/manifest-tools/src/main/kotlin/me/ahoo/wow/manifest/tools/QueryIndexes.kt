@@ -23,11 +23,13 @@ import java.security.MessageDigest
 
 /**
  * The query indexes an aggregate state declares with `@QueryIndex`, written to the root of the state
- * schema as `"x-wow-index": [{"name": "…", "keys": ["state.status", "state.createdAt"]}]`: one entry per
+ * schema as `"x-wow-index": [{"name": "…", "keys": ["state.status", "state.createdAt"]}]` (with an optional
+ * `"descending": ["state.createdAt"]` when any key after the leading one is descending): one entry per
  * annotation, the class-level ones first, then the property ones in the order of the schema's properties.
  *
  * - On a state property the property leads: its first key is `state.<the property's JSON name>`, and `on` stays
- *   empty. On the state class `on` is required and leads. `with` lists the further keys, in order.
+ *   empty. On the state class `on` is required and leads, with no sort direction. `with` lists the further keys, in
+ *   order, each optionally followed by ` desc` (or ` asc`, case-insensitive).
  * - Every key is a logical path of the snapshot query model, as the start plans it: one of its leaf system fields
  *   ([SYSTEM_FIELDS], the snapshot model's [QueryAliasPlaces.SNAPSHOT_SYSTEM] but the objects and maps), an access
  *   attribute the aggregate declares (`access.<name>`), or a `state.` path the state schema holds, through nested
@@ -35,7 +37,8 @@ import java.security.MessageDigest
  *   ([QueryField.isSegment]), whatever the property's JSON name. No key repeats in one index. Whether the store can match, range or sort
  *   it is the store's: a date string (`format: date-time`) is refused at the start on PostgreSQL and MongoDB, where it
  *   only exists, and indexed on Elasticsearch.
- * - An empty `name` is derived: `ix_<aggregate>_<keys>`, each in snake case with its dots as `_`; one longer than 63
+ * - An empty `name` is derived: `ix_<aggregate>_<keys>`, each in snake case with its dots as `_` (and `_desc` for a
+ *   descending key); one longer than 63
  *   characters, PostgreSQL's identifier limit, keeps its first 54 and appends `_` and 8 hex digits of the SHA-256 of
  *   the whole name. Names are unique within a bounded context.
  * - A state class whose schema declares indexes is the state of one aggregate only, which the derived names name.
@@ -53,6 +56,14 @@ internal object QueryIndexes {
     private const val STATE_PREFIX = "state."
     private const val ACCESS_PREFIX = "${SnapshotFields.ACCESS}."
     private const val MAX_SCHEMA_DEPTH = 64
+    private val DIRECTION = Regex("""^(.+?)\s+(asc|desc)$""", RegexOption.IGNORE_CASE)
+
+    private data class ParsedKey(val path: String, val descending: Boolean)
+
+    private fun parseKey(raw: String): ParsedKey {
+        val match = DIRECTION.matchEntire(raw) ?: return ParsedKey(raw, false)
+        return ParsedKey(match.groupValues[1], match.groupValues[2].equals("desc", ignoreCase = true))
+    }
 
     /**
      * The indexes [aggregate]'s [state] declares, as the `x-wow-index` entries; validated against [defs] and the
@@ -71,11 +82,17 @@ internal object QueryIndexes {
             check(on.isNotEmpty()) {
                 "@QueryIndex on the state class ${state.name} must name its leading key in on."
             }
+            check(!DIRECTION.matches(on)) {
+                "@QueryIndex on the state class ${state.name}: the leading key [$on] takes no sort direction " +
+                    "(the store reads an index in both directions); put a direction on a key in with instead."
+            }
             index to on
         }
         val declared = classIndexes + propertyIndexes.map { it.index to it.path }
         return declared.map { (index, leading) ->
-            val keys = listOf(leading) + index.with
+            val parsed = listOf(ParsedKey(leading, false)) + index.with.map(::parseKey)
+            val keys = parsed.map { it.path }
+            val descending = parsed.filter { it.descending }.map { it.path }
             val declarer = "@QueryIndex(${index.name.ifEmpty { keys.joinToString() }}) of ${state.name}"
             keys.groupBy { it }.filterValues { it.size > 1 }.keys.let { repeated ->
                 check(repeated.isEmpty()) { "$declarer repeats the key ${repeated.joinToString()}." }
@@ -94,13 +111,18 @@ internal object QueryIndexes {
                     )
                 }
             }
-            mapOf("name" to index.name.ifEmpty { defaultName(aggregate, keys) }, "keys" to keys)
+            buildMap<String, Any> {
+                put("name", index.name.ifEmpty { defaultName(aggregate, keys, descending.toSet()) })
+                put("keys", keys)
+                if (descending.isNotEmpty()) put("descending", descending)
+            }
         }
     }
 
-    /** The derived name of an index of [aggregate] on [keys]: at most [MAX_NAME_LENGTH] characters. */
-    fun defaultName(aggregate: String, keys: List<String>): String {
-        val name = (listOf("ix", aggregate) + keys).joinToString("_") { it.snakeCase() }
+    /** The derived name of an index of [aggregate] on [keys] (with [descending] keys noted): at most [MAX_NAME_LENGTH] characters. */
+    fun defaultName(aggregate: String, keys: List<String>, descending: Set<String> = emptySet()): String {
+        val parts = keys.map { if (it in descending) "$it desc" else it }
+        val name = (listOf("ix", aggregate) + parts).joinToString("_") { it.snakeCase() }
         if (name.length <= MAX_NAME_LENGTH) return name
         val digest = MessageDigest.getInstance("SHA-256").digest(name.toByteArray())
         val hash = digest.joinToString("") { "%02x".format(it) }.take(HASH_LENGTH)

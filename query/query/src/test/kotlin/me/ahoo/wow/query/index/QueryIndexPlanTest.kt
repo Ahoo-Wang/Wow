@@ -16,6 +16,7 @@ package me.ahoo.wow.query.index
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.gatewaySchema
 import me.ahoo.wow.query.schema.QueryCardinality
 import me.ahoo.wow.query.schema.QueryStorageType
@@ -35,6 +36,7 @@ class QueryIndexPlanTest {
     private val schema = gatewaySchema(
         fields = mapOf(
             QueryField("state.status") to QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING)),
+            QueryField("state.createdAt") to QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.INTEGER)),
             QueryField("state.tags") to QueryValueSchema(
                 QueryValueKind.ARRAY,
                 items = QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING)),
@@ -44,7 +46,17 @@ class QueryIndexPlanTest {
 
     @Test
     fun `the core should plan each declared key where the storage keeps it`() {
-        val plan = QueryIndexPlan.of(schema, listOf(QueryIndexDeclaration("ix_status", listOf("state.status"))))
+        val plan = QueryIndexPlan.of(
+            schema,
+            listOf(
+                QueryIndexDeclaration("ix_status", listOf("state.status")),
+                QueryIndexDeclaration(
+                    "ix_status_created_desc",
+                    listOf("state.status", "state.createdAt"),
+                    setOf("state.createdAt"),
+                ),
+            ),
+        )
         plan.logical.assert().isSameAs(schema.definition)
         plan.indexes.assert().containsExactly(
             QueryIndexPlan.Index(
@@ -54,8 +66,28 @@ class QueryIndexPlanTest {
                         QueryField("state.status"),
                         QueryField("state.status"),
                         null,
-                        QueryCardinality.SINGLE
-                    )
+                        QueryCardinality.SINGLE,
+                        Sort.Direction.ASC,
+                    ),
+                ),
+            ),
+            QueryIndexPlan.Index(
+                "ix_status_created_desc",
+                listOf(
+                    QueryIndexPlan.Key(
+                        QueryField("state.status"),
+                        QueryField("state.status"),
+                        null,
+                        QueryCardinality.SINGLE,
+                        Sort.Direction.ASC,
+                    ),
+                    QueryIndexPlan.Key(
+                        QueryField("state.createdAt"),
+                        QueryField("state.createdAt"),
+                        null,
+                        QueryCardinality.SINGLE,
+                        Sort.Direction.DESC,
+                    ),
                 ),
             ),
         )
@@ -84,8 +116,17 @@ class QueryIndexPlanTest {
         key.assert().isEqualTo(
             same
         ).isNotEqualTo(QueryIndexPlan.Key(QueryField("state.a"), QueryField("state.a"), null, null))
+            .isNotEqualTo(
+                QueryIndexPlan.Key(
+                    QueryField("state.status"),
+                    QueryField("state.status"),
+                    setOf(QueryStorageType.of("text")),
+                    QueryCardinality.SINGLE,
+                    Sort.Direction.DESC,
+                ),
+            )
         key.hashCode().assert().isEqualTo(same.hashCode())
-        key.toString().assert().contains("field=state.status", "cardinality=SINGLE")
+        key.toString().assert().contains("field=state.status", "cardinality=SINGLE", "direction=ASC")
         val index = QueryIndexPlan.Index("ix", listOf(key))
         index.assert().isEqualTo(
             QueryIndexPlan.Index("ix", listOf(same))
