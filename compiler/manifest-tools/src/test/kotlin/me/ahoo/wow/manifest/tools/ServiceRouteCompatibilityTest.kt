@@ -78,6 +78,11 @@ class ServiceRouteCompatibilityTest {
             .containsExactly("BREAKING contexts[shop].routes[summary].response[].total: field made optional")
         routeChanges(route { it.copyWith(response = null) }).assert()
             .containsExactly("BREAKING contexts[shop].routes[summary].response: body removed")
+        val deprecated = route { it.copyWith(deprecated = true) }
+        routeChanges(deprecated).assert()
+            .containsExactly("ADDITIVE contexts[shop].routes[summary].deprecated: route deprecated")
+        ManifestCompatibility.compare(deprecated, routeBaseline).changes.map { it.toString() }.assert()
+            .containsExactly("ADDITIVE contexts[shop].routes[summary].deprecated: route no longer deprecated")
     }
 
     @Test
