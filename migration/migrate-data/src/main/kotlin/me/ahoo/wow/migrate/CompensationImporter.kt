@@ -138,7 +138,9 @@ internal class CompensationPlan(
      * the entry the 9.x [execution] parks now ([parkedOf]): why it is parked and its retry state, as 9.x went on
      * retrying the execution after the import parked it. Null when [parked] is not the import's entry of [execution]
      * (another execution's, or one V10 parked or re-parked itself, whose reason has no such mark), or already says
-     * what [target] says. Applied at the revision read, so it covers no write made since.
+     * what [target] says. Keeps a failure time [FailureLedger.park] advanced by one millisecond to break a tie with a
+     * replaced parking (#8988), so fences naming the replaced parking still reject (#9422). Applied at the revision
+     * read, so it covers no write made since.
      */
     fun restateOf(
         parked: ParkedAggregate,
@@ -148,10 +150,11 @@ internal class CompensationPlan(
         if (originOf(parked.reason) != execution.id) {
             return null
         }
+        val failedAt = if (parked.failedAt == target.failedAt + 1) parked.failedAt else target.failedAt
         val restate = ParkedAmendment.Restate(
             revision = parked.revision,
             reason = target.reason,
-            failedAt = target.failedAt,
+            failedAt = failedAt,
             retries = target.retries,
             lastRetryAt = target.lastRetryAt,
             retrySpec = target.retrySpec,
@@ -371,7 +374,8 @@ internal class CompensationImporter(
         }
         if (parked != null) {
             // FailureLedger.park keeps the replaced later-version entry's retry state and advances failedAt on a tie
-            // (#8988); restate the merged entry so this earlier execution's retry state and failedAt stand (#9386).
+            // (#8988); restate the merged entry so this earlier execution's retry state stands while keeping any
+            // tie-broken failedAt so fences for the replaced parking still reject (#9386, #9422).
             val merged = ledger.parked(entry.subscription, entry.ref)
             val restate = merged?.let { compensation.restateOf(it, entry, execution) }
             if (restate != null) {

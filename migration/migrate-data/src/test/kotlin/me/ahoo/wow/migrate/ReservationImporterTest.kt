@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.ReservationAttempt
@@ -338,5 +339,117 @@ class ReservationImporterTest {
             it.expired(4).assert().isFalse()
             it.toString().assert().isEqualTo("n/k")
         }
+    }
+
+    @Test
+    fun `a mid-page confirm failure does not record keys twice on resume, and compare counts a moved key once (#9415)`(
+        @TempDir directory: Path,
+    ): Unit = runTest {
+        val pagedEvents = InMemoryNineXEventSource(
+            NineXExample.streams() + (1..8).map { number ->
+                created.copy(id = "stream-$number", aggregateId = NineXAggregateId("order-$number", "tenant-$number"))
+            } + created.copy(
+                id = "stream-moved",
+                aggregateId = NineXAggregateId("order-moved", "tenant-moved"),
+            ),
+        )
+        val pagedKeys = InMemoryNineXReservationSource(
+            (1..8).map { number ->
+                key("order_no", "NO-$number", """{"orderId":"order-$number"}""")
+            },
+        )
+        val pagedStore = InMemoryReservationStore()
+        val pagedCheckpoints = InMemoryCheckpointRepository(
+            ImportCheckpoints.EMPTY.with(order, AggregateCheckpoint(startedAt = 0, completed = true)),
+        )
+        val recordPath = directory.resolve("imported-keys.jsonl")
+        fun recordStore() = FileImportedKeys(recordPath)
+        suspend fun recordedKeys(): List<String> = mutableListOf<String>().also { found ->
+            recordStore().forEach("order_no") { found += it.key }
+        }
+        fun storeOf(failNo3Once: Boolean): ReservationStore = object : ReservationStore by pagedStore {
+            var failNext = failNo3Once
+            override suspend fun confirm(
+                scope: ReservationScope,
+                key: String,
+                owner: me.ahoo.wow.api.aggregate.AggregateRef,
+                version: Int,
+            ): ConfirmOutcome {
+                if (failNext && key == "NO-3") {
+                    failNext = false
+                    throw StorageUnavailableException("The reservation store is unavailable; retry later.")
+                }
+                return pagedStore.confirm(scope, key, owner, version)
+            }
+        }
+        fun runImporter(failNo3Once: Boolean) = ReservationImporter(
+            pagedEvents,
+            pagedKeys,
+            plan,
+            { storeOf(failNo3Once) },
+            pagedCheckpoints,
+            ImportOptions(pageSize = 2),
+            {},
+            {},
+            { now },
+            recordStore(),
+        )
+
+        // Run 1: page 1 lands, page 2 records NO-3 and NO-4, then NO-3's confirm fails.
+        assertThrows<StorageUnavailableException> { runImporter(failNo3Once = true).importAll("order_no") }
+        recordedKeys().assert().containsExactly("NO-1", "NO-2", "NO-3", "NO-4")
+
+        // Run 2 (resume): checkpoint stands at NO-2, page 2 is retried without duplicating NO-3/NO-4 in ImportedKeys.
+        val progress = runImporter(failNo3Once = false).importAll("order_no")
+        progress.imported.assert().isEqualTo(8L)
+        progress.already.assert().isEqualTo(0L)
+        (1..8).forEach { number ->
+            pagedStore.find(scope("tenant-$number"), "NO-$number")!!.also {
+                it.confirmed.assert().isTrue()
+                it.owner.assert().isEqualTo(NineXExample.orderModel.type.ref("tenant-$number", "order-$number"))
+            }
+        }
+        recordedKeys().assert().containsExactly("NO-1", "NO-2", "NO-3", "NO-4", "NO-5", "NO-6", "NO-7", "NO-8")
+
+        // Move NO-3 in 9.x: compare reports and counts the moved key exactly once.
+        pagedKeys.update(key("order_no", "NO-3", """{"orderId":"order-moved"}"""))
+        val compareReports = mutableListOf<String>()
+        val compared = ReservationComparison(
+            pagedEvents,
+            pagedKeys,
+            plan,
+            { pagedStore },
+            2,
+            recordStore(),
+            { compareReports += it },
+        ).compare("order_no")
+        compared.differ.assert().isEqualTo(1L)
+        compared.stale.assert().isEqualTo(1L)
+        compareReports.count {
+            it.startsWith("DIFFERS PrepareKey order_no/NO-3: V10 ") && it.endsWith("which 9.x no longer confirms it to")
+        }.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `pre-existing duplicate records in ImportedKeys are counted once by compare and collapsed by converge (#9415)`():
+        Unit = runTest {
+        importer().importAll("order_no")
+        // Simulate a record store that already holds duplicate records for NO-1 and NO-2.
+        val existing = imported.all.toList()
+        imported.add(existing)
+        imported.all.map { it.key }.assert().containsExactly("NO-1", "NO-2", "NO-1", "NO-2")
+
+        // Compare deduplicates stale keys even if the record store holds duplicates.
+        keys.remove("order_no", "NO-1")
+        val compareReports = mutableListOf<String>()
+        val result = ReservationComparison(events, keys, plan, { store }, 2, imported, { compareReports += it })
+            .compare("order_no")
+        result.stale.assert().isEqualTo(1L)
+        compareReports.count { it.startsWith("DIFFERS PrepareKey order_no/NO-1:") }.assert().isEqualTo(1)
+
+        // A restart converge releases NO-1 once and collapses duplicate CURRENT records for NO-2 to a single entry.
+        val restarted = importer(ImportOptions(pageSize = 2, restart = true)).importAll("order_no")
+        restarted.released.assert().isEqualTo(1L)
+        imported.all.map { it.key }.assert().containsExactly("NO-2")
     }
 }

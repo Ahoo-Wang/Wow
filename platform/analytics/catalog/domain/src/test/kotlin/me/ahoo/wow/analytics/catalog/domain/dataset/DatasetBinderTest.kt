@@ -382,4 +382,48 @@ class DatasetBinderTest {
                 .contains("the access policy of shop.member decides its rows")
         }
     }
+
+    @Test
+    fun `in and not in filters or computed expressions with a null literal should be refused (#9412)`() {
+        val orders = DatasetFixtures.analyst(
+            "orders",
+            listOf(
+                SourceColumn("tenant", "String"),
+                SourceColumn("status", "String"),
+                SourceColumn("region", "LowCardinality(Nullable(String))"),
+            ),
+            tenant = "tenant",
+        )
+        val sources = mapOf("orders" to orders)
+        fun definition(filters: List<String> = emptyList(), extraColumns: List<DatasetColumn> = emptyList()) =
+            DatasetDefinition(
+                sources = listOf(DatasetSource("o", "orders")),
+                subject = "o",
+                columns = listOf(DatasetColumn("status", from = "o.status")) + extraColumns,
+                filters = filters,
+            )
+
+        problems(definition(filters = listOf("o.region in ('EU', null)")), sources).single().assert()
+            .contains("The filter 1")
+            .contains("has null in an in list: write is null with or instead")
+        problems(definition(filters = listOf("o.region not in ('EU', null)")), sources).single().assert()
+            .contains("The filter 1")
+            .contains("has null in a not in list: write is not null with and instead")
+        problems(
+            definition(
+                extraColumns = listOf(DatasetColumn("bucket", expression = "if(o.region in ('EU', null), 1, 0)"))
+            ),
+            sources,
+        ).single().assert()
+            .contains("The column bucket")
+            .contains("has null in an in list: write is null with or instead")
+
+        // Positive controls: lists without a null literal, explicit is null / is not null, and the string literal 'null'.
+        bound(definition(filters = listOf("o.region in ('EU', 'US') or o.region is null")), sources)
+            .filters.assert().hasSize(1)
+        bound(definition(filters = listOf("o.region not in ('EU', 'US') and o.region is not null")), sources)
+            .filters.assert().hasSize(1)
+        bound(definition(filters = listOf("o.region in ('EU', 'null')")), sources)
+            .filters.assert().hasSize(1)
+    }
 }
