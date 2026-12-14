@@ -393,6 +393,42 @@ class WebhookNotifierTest {
         another.body.toCompletableFuture().isCancelled.assert().isTrue()
     }
 
+    @Test
+    fun `webhook answer and reason truncation should not split UTF-16 surrogate pairs (#9313)`(): Unit = runBlocking {
+        val longReason = "r".repeat(999) + "\uD83D\uDE00tail"
+        val longEntry = ParkedAggregate(
+            entry.subscription,
+            entry.ref,
+            entry.partition,
+            entry.fromVersion,
+            longReason,
+            entry.failedAt,
+            fromPosition = entry.fromPosition,
+        )
+        val notice = ParkedNotice(ParkedNotice.Kind.PARKED, group, longEntry, spec, FAILED_AT)
+        val notifier = WebhookNotifier(uri)
+        val text = notifier.textOf(notice)
+        runCatching { text.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
+        text.assert().contains("> reason: ${"r".repeat(999)}\n")
+        WowJson.mapper.writeValueAsBytes(notifier.bodyOf(notice)).decodeToString().assert().doesNotContain("\\uD83D")
+
+        status.set(500)
+        answer.set("e".repeat(199) + "\uD83D\uDE00tail")
+        val httpMessage = failureOf { runBlocking { WebhookNotifier(uri).use { it.notify(parked) } } }.message!!
+        httpMessage.assert().isEqualTo("The webhook answered 500: ${"e".repeat(199)}")
+        runCatching { httpMessage.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
+
+        status.set(200)
+        val wecomPrefix = """{"errcode":40001,"errmsg":""""
+        val wecomBody = wecomPrefix + "w".repeat(199 - wecomPrefix.length) + "\uD83D\uDE00\"}"
+        answer.set(wecomBody)
+        val wecomMessage = failureOf {
+            runBlocking { WebhookNotifier(uri, format = WebhookNotifier.Format.WECOM).use { it.notify(parked) } }
+        }.message!!
+        wecomMessage.assert().isEqualTo("The WeCom robot refused the message: ${wecomBody.substring(0, 199)}")
+        runCatching { wecomMessage.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
+    }
+
     private fun assertClosesPromptly(close: () -> Unit) {
         val closed = AtomicBoolean(false)
         val closer = thread(isDaemon = true, name = "webhook-close-check") {

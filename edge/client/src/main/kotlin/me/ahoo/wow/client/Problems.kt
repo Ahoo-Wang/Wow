@@ -22,6 +22,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.FrameworkErrors
+import me.ahoo.wow.spi.truncateUtf16
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import java.net.http.HttpHeaders
@@ -177,7 +178,7 @@ object Problems {
             detail = if (node != null) {
                 node.text("detail")
             } else {
-                body.decodeToString().take(MAX_DETAIL).takeIf { it.isNotBlank() }
+                body.decodeToString().truncateUtf16(MAX_DETAIL).takeIf { it.isNotBlank() }
             },
             result = result,
             retry = retry,

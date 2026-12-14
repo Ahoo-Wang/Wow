@@ -158,6 +158,41 @@ class TopologySyncerLogRedactionTest {
     }
 
     @Test
+    fun `WARN log does not split a UTF-16 surrogate pair across MAX_ERROR_BODY on 4xx rejection (#9313)`() {
+        val rejected = CountDownLatch(1)
+        val server = startServer { exchange ->
+            val body = ("b".repeat(255) + "\uD83D\uDE00tail").toByteArray()
+            exchange.sendResponseHeaders(400, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+            rejected.countDown()
+        }
+        withCapturedLogs { appender ->
+            try {
+                val url = URI.create("http://127.0.0.1:${server.address.port}")
+                val syncer = nodeServiceSyncer(explicitUrl = url, endpoints = unreachingEndpoints())
+                syncer.start()
+                try {
+                    rejected.await(5, TimeUnit.SECONDS).assert().isTrue()
+                    awaitLog(appender) {
+                        it.level == Level.WARN && it.formattedMessage.contains("Ops rejected static topology")
+                    }
+                } finally {
+                    syncer.stop()
+                }
+                val warnMessage = synchronized(appender) {
+                    appender.list.first {
+                        it.level == Level.WARN && it.formattedMessage.contains("Ops rejected static topology")
+                    }.formattedMessage
+                }
+                warnMessage.assert().endsWith("(status=400): ${"b".repeat(255)}").doesNotContain("tail")
+                runCatching { warnMessage.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
+            } finally {
+                server.stop(0)
+            }
+        }
+    }
+
+    @Test
     fun `custom EndpointResolver returning credentialed URI is redacted in runtime logs`() {
         val synced = CountDownLatch(1)
         val paths = CopyOnWriteArrayList<String>()

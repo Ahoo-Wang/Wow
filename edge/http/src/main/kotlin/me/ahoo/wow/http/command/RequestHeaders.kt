@@ -30,6 +30,7 @@ import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.spi.truncateUtf16
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.InvalidMediaTypeException
@@ -218,7 +219,7 @@ internal class RequestHeaders(
                 }
             }
         }
-        return (listed + standard).mapValues { (_, value) -> value.take(MAX_FACT_LENGTH) }
+        return (listed + standard).mapValues { (_, value) -> value.truncateUtf16(MAX_FACT_LENGTH) }
     }
 
     private fun problem(code: String, detail: String) = ProblemException(statuses.problemOf(code, detail))

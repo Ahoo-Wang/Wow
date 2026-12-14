@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.truncateUtf16
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 
@@ -267,7 +268,7 @@ class MaintenanceSkips(
     private fun reasonOf(failure: Exception): String {
         val cause = (failure as? UnreplayableHistoryException)?.cause ?: failure
         val phase = if (failure is UnreplayableHistoryException) "Its history did not replay" else "It failed"
-        return "$phase: ${classification.reasonOf(cause)}".take(MAX_REASON)
+        return "$phase: ${classification.reasonOf(cause)}".truncateUtf16(MAX_REASON)
     }
 
     @InternalWowApi

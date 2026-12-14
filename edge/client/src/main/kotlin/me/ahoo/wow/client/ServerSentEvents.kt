@@ -17,6 +17,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.spi.truncateUtf16
 import java.io.ByteArrayOutputStream
 import java.net.http.HttpHeaders
 import java.net.http.HttpTimeoutException
@@ -139,7 +140,7 @@ internal fun reportedMediaTypeOf(headers: HttpHeaders): String? {
         values.joinToString(", ").trimOws()
     }
     if (raw.isEmpty()) return null
-    return raw.take(MAX_MEDIA_TYPE)
+    return raw.truncateUtf16(MAX_MEDIA_TYPE)
         .map { if (it.code < ASCII_SPACE || it.code in DEL..C1_END) '?' else it }
         .joinToString("")
 }

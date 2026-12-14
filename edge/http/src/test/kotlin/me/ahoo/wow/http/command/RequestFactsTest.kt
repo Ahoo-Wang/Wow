@@ -101,4 +101,19 @@ class RequestFactsTest {
         publicPort.facts(forged, names).assert().isEmpty()
         internalPort.facts(forged, names).assert().isEmpty()
     }
+
+    @Test
+    fun `facts should not split a UTF-16 surrogate pair across MAX_FACT_LENGTH (#9313)`() {
+        val boundary = "a".repeat(RequestHeaders.MAX_FACT_LENGTH - 1) + "\uD83D\uDE00"
+        val facts = publicPort.facts(
+            request("X-Note" to boundary, "User-Agent" to boundary, remote = null),
+            setOf("X-Note"),
+        )
+        val expected = "a".repeat(RequestHeaders.MAX_FACT_LENGTH - 1)
+        facts["X-Note"].assert().isEqualTo(expected)
+        facts["user_agent"].assert().isEqualTo(expected)
+        facts.values.forEach { value ->
+            runCatching { value.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
+        }
+    }
 }

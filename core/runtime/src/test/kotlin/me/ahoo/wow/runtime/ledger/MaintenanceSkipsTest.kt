@@ -17,12 +17,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.decide.RejectedException
+import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
+import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -154,6 +157,24 @@ class MaintenanceSkipsTest {
         ledger.parked(parked, ref)?.reason.assert()
             .isEqualTo("It failed: me.ahoo.wow.spi.StorageRefusedException")
     }
+
+    @Test
+    fun `a parked maintenance reason should not split a UTF-16 surrogate pair across MAX_REASON (#9313)`(): Unit =
+        runBlocking {
+            val skips = MaintenanceSkips(
+                "office",
+                Work.ACCESS_WALK,
+                { of -> SkipLedger(ledger, 4).takeIf { of == type } },
+                RuntimeFailures.of(listOf(FailureClassifier { FailureClass.UNRECOVERABLE })),
+            )
+            val ref = type.ref("tenant", "surrogate")
+            val prefix = "It failed: ${RejectedException::class.java.name}: "
+            val message = "x".repeat(1_000 - prefix.length - 1) + "\uD83D\uDE00tail"
+            skips.attempt(ref) { throw RejectedException(Rejection.of("err", message)) }.assert().isFalse()
+            val reason = ledger.parked(parked, ref)?.reason!!
+            reason.assert().isEqualTo(prefix + "x".repeat(1_000 - prefix.length - 1))
+            runCatching { reason.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
+        }
 
     private companion object {
         /** More than the entries a run lists, a page past them. */

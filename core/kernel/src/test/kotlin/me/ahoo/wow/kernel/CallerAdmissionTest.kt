@@ -25,6 +25,7 @@ import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
 
@@ -419,5 +420,15 @@ class CallerAdmissionTest {
         ).assert().isEqualTo(
             FrameworkCodes.COMMAND_MALFORMED to "The tenant of shop.cart is fixed to shared; the request names acme.",
         )
+    }
+
+    @Test
+    fun `factsOf should not split a UTF-16 surrogate pair across MAX_FACT_LENGTH (#9313)`() {
+        val app = "a".repeat(CallerAdmission.MAX_FACT_LENGTH - 1) + "\uD83D\uDE00"
+        val facts = CallerAdmission.factsOf(Caller.of(tenantId = "t1", attributes = mapOf(Caller.APP to listOf(app))))
+        val value = facts.getValue(RequestFacts.APP_ID)
+        value.assert().isEqualTo("a".repeat(CallerAdmission.MAX_FACT_LENGTH - 1))
+        runCatching { value.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
+        WowJson.mapper.writeValueAsBytes(facts).decodeToString().assert().doesNotContain("\\uD83D")
     }
 }

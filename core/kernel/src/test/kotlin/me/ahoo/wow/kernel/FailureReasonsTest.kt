@@ -176,4 +176,14 @@ class FailureReasonsTest {
         val long = WowProblemException("wow.command.failed", 500, RetryAdvice.NONE, null, "x".repeat(2_000))
         reasons.reasonOf(long).length.assert().isEqualTo(FailureReasons.MAX_LENGTH)
     }
+
+    @Test
+    fun `a reason should not split a UTF-16 surrogate pair across MAX_LENGTH (#9313)`() {
+        val prefix = "${RejectedException::class.java.name}: "
+        val message = "x".repeat(FailureReasons.MAX_LENGTH - prefix.length - 1) + "\uD83D\uDE00"
+        val reason = reasons.reasonOf(RejectedException(Rejection.of("err", message)))
+        reason.assert().isEqualTo(prefix + "x".repeat(FailureReasons.MAX_LENGTH - prefix.length - 1))
+        runCatching { reason.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
+        WowJson.mapper.writeValueAsBytes(mapOf("reason" to reason)).decodeToString().assert().doesNotContain("\\uD83D")
+    }
 }
