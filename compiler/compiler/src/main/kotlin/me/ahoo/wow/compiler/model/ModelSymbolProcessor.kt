@@ -58,6 +58,7 @@ import me.ahoo.wow.compiler.model.subscription.SubscriptionResolver
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.ModelNames.REACTOR_TYPES
 import me.ahoo.wow.compiler.model.symbol.QueryLeaves
+import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.isValid
 import me.ahoo.wow.compiler.model.symbol.neverValidated
 import me.ahoo.wow.compiler.model.symbol.render
@@ -447,11 +448,13 @@ internal class ModelSymbolProcessor(
             .mapNotNull { it.parentDeclaration as? KSClassDeclaration }
             // A processor base class is read through the processors extending it.
             .filterNot { ProcessorBases.isProcessorBase(it) }
+        // Deduplicate by binaryName(): in KSP2 on Java sources, getSymbolsWithAnnotation and
+        // handler.parentDeclaration can return distinct KSClassDeclaration wrappers for the same class.
         val processors = (
             (SubscriptionResolver.KIND_ANNOTATIONS + SubscriptionResolver.REMOVED_KIND_ANNOTATIONS).asSequence()
                 .flatMap { resolver.getSymbolsWithAnnotation(it) }
                 .filterIsInstance<KSClassDeclaration>() + handlerClasses
-            ).distinct().toList()
+            ).distinctBy { it.binaryName() }.toList()
         val invalid = processors.filterNot { it.isValid() }
         if (deferAll) {
             return invalid to processors

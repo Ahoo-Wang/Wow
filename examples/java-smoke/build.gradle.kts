@@ -11,4 +11,5 @@ plugins {
 
 dependencies {
     testImplementation("me.ahoo.wow:wow-test")
+    testImplementation("me.ahoo.wow:wow-client")
 }
