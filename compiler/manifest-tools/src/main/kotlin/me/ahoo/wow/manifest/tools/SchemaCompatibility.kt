@@ -237,8 +237,10 @@ internal class SchemaCompatibility(
             if (pair != null && !comparing.add(pair)) return
             val resolvedOld = resolve(baseline, baselineDefs, source = baselineSource, path = path)
             val resolvedNew = resolve(current, currentDefs, source = currentSource, path = path)
-            val old = asUnionAgainst(resolvedOld, resolvedNew)
-            val new = asUnionAgainst(resolvedNew, resolvedOld)
+            val unionOld = asUnionAgainst(resolvedOld, resolvedNew)
+            val unionNew = asUnionAgainst(resolvedNew, resolvedOld)
+            val old = asNullableAgainst(unionOld, baselineDefs, baselineSource, path, unionNew)
+            val new = asNullableAgainst(unionNew, currentDefs, currentSource, path, unionOld)
             if (old === FALSE || new === FALSE) {
                 compareFalse(path, old, new)
             } else {
