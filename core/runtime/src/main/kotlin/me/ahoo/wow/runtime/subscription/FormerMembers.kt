@@ -15,7 +15,7 @@ package me.ahoo.wow.runtime.subscription
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -63,7 +63,7 @@ internal class FormerMemberEntries(
         subscription.memberNames.forEach { member ->
             val memberId = SubscriptionId(subscription.context, member)
             var count = 0
-            var after: AggregateRef? = null
+            var after: DueCursor? = null
             do {
                 val page = ledger.due(memberId, partitions, ParkedAggregate.NEVER, after)
                 page.forEach { entry ->
@@ -76,7 +76,7 @@ internal class FormerMemberEntries(
                     worker?.let { ledger.parked(subscription.id, entry.ref)?.let(it::parkedExternally) }
                     count++
                 }
-                after = page.lastOrNull()?.ref
+                after = page.lastOrNull()?.let(DueCursor::of)
             } while (page.size == FailureLedger.DEFAULT_PAGE)
             if (count > 0) {
                 adopted[member] = count

@@ -171,7 +171,7 @@ revision bigint NOT NULL DEFAULT 0,
             CONSTRAINT "wow_failure_ledger__pkey" PRIMARY KEY (service, subscription_context, subscription, context, aggregate, tenant_id, aggregate_id)
         );
 
-CREATE INDEX IF NOT EXISTS "wow_failure_ledger__due" ON "wow_failure_ledger" (service, subscription_context, subscription, partition, next_attempt_at);
+CREATE INDEX IF NOT EXISTS "wow_failure_ledger__due" ON "wow_failure_ledger" (service, subscription_context, subscription, partition, next_attempt_at, context, aggregate, tenant_id, aggregate_id);
 
 CREATE INDEX IF NOT EXISTS "wow_failure_ledger__tenant" ON "wow_failure_ledger" (service, subscription_context, subscription, tenant_id, context, aggregate, aggregate_id);
 

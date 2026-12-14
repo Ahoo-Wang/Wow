@@ -23,6 +23,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
@@ -100,7 +101,7 @@ class ParkedReplayTest {
             subscription: SubscriptionId,
             partitions: Collection<Int>,
             now: Long,
-            after: AggregateRef?,
+            after: DueCursor?,
             limit: Int,
         ): List<ParkedAggregate> =
             inner.due(subscription, partitions, now, after, limit).also { scans.incrementAndGet() }

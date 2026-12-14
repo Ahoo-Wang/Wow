@@ -26,7 +26,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
@@ -34,6 +33,7 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
@@ -368,7 +368,7 @@ class StuckReconcileTest {
             subscription: SubscriptionId,
             partitions: Collection<Int>,
             now: Long,
-            after: AggregateRef?,
+            after: DueCursor?,
             limit: Int,
         ): List<ParkedAggregate> {
             if (slow) {
@@ -388,7 +388,7 @@ class StuckReconcileTest {
             subscription: SubscriptionId,
             partitions: Collection<Int>,
             now: Long,
-            after: AggregateRef?,
+            after: DueCursor?,
             limit: Int,
         ): List<ParkedAggregate> {
             if (hanging) {

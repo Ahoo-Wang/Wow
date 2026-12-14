@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.ledger
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.ledger.LedgerAggregate
 import me.ahoo.wow.api.ledger.LedgerEntry
@@ -21,6 +22,7 @@ import me.ahoo.wow.api.ledger.LedgerResolution
 import me.ahoo.wow.api.ledger.LedgerRetrySpec
 import me.ahoo.wow.spi.snapshot.RebuildSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildRequested
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 
 /**
@@ -98,6 +100,28 @@ class LedgerRecordsTest {
             SnapshotRebuildRequested.of(listOf("o-1")),
             SnapshotRebuildRequested.of(emptyList()),
         )
+    }
+
+    @Test
+    fun `a due cursor carries partition, next attempt, and ref as a value`() {
+        val parked = ParkedAggregate.of(
+            subscription = SubscriptionId.of("sales", "OrderSaga.onPlaced"),
+            ref = ref,
+            partition = 2,
+            fromVersion = 1,
+            reason = "down",
+            failedAt = 10L,
+            nextAttemptAt = 50L,
+        )
+        val fromEntry = DueCursor.of(parked)
+        val explicit = DueCursor.of(2, 50L, ref)
+        val unscheduled = DueCursor.of(2, null, ref)
+        valueSemantics(fromEntry, explicit, unscheduled)
+        fromEntry.partition.assert().isEqualTo(2)
+        fromEntry.nextAttemptAt.assert().isEqualTo(50L)
+        fromEntry.ref.assert().isEqualTo(ref)
+        unscheduled.nextAttemptAt.assert().isNull()
+        assertThrownBy<IllegalArgumentException> { DueCursor.of(-1, null, ref) }
     }
 
     private fun valueSemantics(value: Any, same: Any, other: Any) {

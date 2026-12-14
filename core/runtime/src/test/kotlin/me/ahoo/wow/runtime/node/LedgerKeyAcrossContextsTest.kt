@@ -70,6 +70,7 @@ import me.ahoo.wow.runtime.timer.TimerFirer
 import me.ahoo.wow.runtime.timer.TimerLoop
 import me.ahoo.wow.runtime.timer.TimerOptions
 import me.ahoo.wow.runtime.timer.TimerRunner
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
@@ -111,7 +112,7 @@ class LedgerKeyAcrossContextsTest {
             subscription: SubscriptionId,
             partitions: Collection<Int>,
             now: Long,
-            after: AggregateRef?,
+            after: DueCursor?,
             limit: Int,
         ): List<ParkedAggregate> = shared.due(subscription, partitions, now, after, limit).also { page ->
             seenByScans.computeIfAbsent(subscription) { CopyOnWriteArrayList() } += page.map { it.ref }

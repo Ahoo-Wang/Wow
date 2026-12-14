@@ -22,12 +22,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -348,7 +348,7 @@ class StalledPartitionsTest {
             subscription: SubscriptionId,
             partitions: Collection<Int>,
             now: Long,
-            after: AggregateRef?,
+            after: DueCursor?,
             limit: Int,
         ): List<ParkedAggregate> {
             if (subscription.name == "hung" && now != ParkedAggregate.NEVER) {

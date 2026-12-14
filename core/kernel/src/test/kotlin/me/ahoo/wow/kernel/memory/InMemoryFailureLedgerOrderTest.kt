@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -51,6 +52,8 @@ class InMemoryFailureLedgerOrderTest {
             ledger.due(subscription, listOf(0), now = 1).map { it.ref }.assert().containsExactly(first, second)
             // Paging after the first returns the second, never skipping it across the surrogate boundary.
             ledger.list(subscription, after = first).map { it.ref }.assert().containsExactly(second)
+            ledger.due(subscription, listOf(0), now = 1, after = DueCursor.of(0, null, first)).map { it.ref }
+                .assert().containsExactly(second)
         }
     }
 }

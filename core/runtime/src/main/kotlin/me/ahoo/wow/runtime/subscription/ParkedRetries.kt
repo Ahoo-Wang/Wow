@@ -21,6 +21,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.LedgerRequest
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -93,7 +94,7 @@ internal class ParkedRetries(
         }
         for (subscription in subscriptions) {
             val now = clock.millis()
-            var after: AggregateRef? = null
+            var after: DueCursor? = null
             do {
                 val page = ledger.due(subscription, partitions, now, after)
                 val (run, rest) = page.partition { runsNow(it, now) }
@@ -107,7 +108,7 @@ internal class ParkedRetries(
                     }
                 }
                 rest.forEach { schedule(it) }
-                after = page.lastOrNull()?.ref
+                after = page.lastOrNull()?.let(DueCursor::of)
             } while (page.size == FailureLedger.DEFAULT_PAGE)
         }
     }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -66,7 +67,7 @@ internal class ParkedAtStart(
     ): Map<Int, Map<AggregateRef, ParkedAggregate>> {
         val parked = HashMap<Int, HashMap<AggregateRef, ParkedAggregate>>()
         val earlier = ArrayList<ParkedAggregate>()
-        var after: AggregateRef? = null
+        var after: DueCursor? = null
         do {
             val page = ledger.due(subscription.id, partitions, ParkedAggregate.NEVER, after)
             page.forEach {
@@ -76,7 +77,7 @@ internal class ParkedAtStart(
                     parked.getOrPut(it.partition) { HashMap() }[it.ref] = it
                 }
             }
-            after = page.lastOrNull()?.ref
+            after = page.lastOrNull()?.let(DueCursor::of)
         } while (page.size == FailureLedger.DEFAULT_PAGE)
         earlier.filterNot { it.skipOnly }.forEach { entry ->
             // The failure it parked for stays readable: the operator skips it knowing what was not handled.

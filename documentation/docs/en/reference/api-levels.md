@@ -145,6 +145,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.id.AggregateIdGeneratorSource` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.id.IdGenerators` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.FailureLedger` | interface | `wow-spi` |
+| `me.ahoo.wow.spi.ledger.DueCursor` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.ParkedAggregate` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.ParkedRetrySpec` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.amended` | fun | `wow-spi` |

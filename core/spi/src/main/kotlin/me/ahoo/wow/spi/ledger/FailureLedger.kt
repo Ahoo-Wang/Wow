@@ -143,14 +143,17 @@ interface FailureLedger {
      * Up to [limit] of [subscription]'s entries in [partitions] that the owner of their partition looks at by [now]
      * (epoch milliseconds): those whose [ParkedAggregate.nextAttemptAt] is null (new, retried, or changed by an
      * operator since the owner last looked) or not after [now]; at [ParkedAggregate.NEVER], every entry of
-     * [partitions], as a node that acquires a partition reads them. Ordered as [list] orders them, after [after]
-     * (exclusive; null from the start): pass the last entry's ref as [after] to read the next page.
+     * [partitions], as a node that acquires a partition reads them.
+     *
+     * Ordered by [ParkedAggregate.partition] ascending, then [ParkedAggregate.nextAttemptAt] ascending with `null`
+     * (unscheduled) first, then aggregate ([list]'s code-point order), starting after [after] (exclusive; null from
+     * the start): pass the last entry's cursor ([DueCursor.of]) as [after] to read the next page.
      */
     suspend fun due(
         subscription: SubscriptionId,
         partitions: Collection<Int>,
         now: Long,
-        after: AggregateRef? = null,
+        after: DueCursor? = null,
         limit: Int = DEFAULT_PAGE,
     ): List<ParkedAggregate>
 
@@ -226,8 +229,47 @@ interface FailureLedger {
     suspend fun amend(subscription: SubscriptionId, ref: AggregateRef, amendment: ParkedAmendment): ParkedAggregate?
 
     companion object {
-        /** The page size of [list] when none is given. */
+        /** The page size of [list] and [due] when none is given. */
         const val DEFAULT_PAGE = 100
+    }
+}
+
+/**
+ * A position in [FailureLedger.due]'s order: [partition] ascending, then [nextAttemptAt] ascending with `null`
+ * (unscheduled) first, then [ref] in aggregate order (context, aggregate name, tenant, id, each by code point).
+ *
+ * Pass the last entry's cursor ([of]) as `after` to read the next page of due entries.
+ *
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+ */
+@WowSpi
+class DueCursor @InternalWowApi constructor(
+    val partition: Int,
+    val nextAttemptAt: Long?,
+    val ref: AggregateRef,
+) {
+    init {
+        require(partition >= 0) { "A partition is never negative." }
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other || other is DueCursor && valueFields() == other.valueFields()
+
+    override fun hashCode(): Int = valueFields().hashCode()
+
+    override fun toString(): String = "DueCursor(partition=$partition, nextAttemptAt=$nextAttemptAt, ref=$ref)"
+
+    private fun valueFields(): List<Any?> = listOf(partition, nextAttemptAt, ref)
+
+    companion object {
+        /** A cursor at [entry]'s position in [FailureLedger.due]'s order. */
+        @JvmStatic
+        fun of(entry: ParkedAggregate): DueCursor = DueCursor(entry.partition, entry.nextAttemptAt, entry.ref)
+
+        /** A cursor at ([partition], [nextAttemptAt], [ref]). */
+        @JvmStatic
+        fun of(partition: Int, nextAttemptAt: Long?, ref: AggregateRef): DueCursor =
+            DueCursor(partition, nextAttemptAt, ref)
     }
 }
 

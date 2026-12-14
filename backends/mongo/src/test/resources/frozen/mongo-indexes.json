@@ -184,6 +184,19 @@
         "aggregate_id" : 1
       },
       "name" : "ledger_tenant"
+    }, {
+      "key" : {
+        "service" : 1,
+        "subscription_context" : 1,
+        "subscription" : 1,
+        "partition" : 1,
+        "next_attempt_at" : 1,
+        "context" : 1,
+        "aggregate" : 1,
+        "tenant_id" : 1,
+        "aggregate_id" : 1
+      },
+      "name" : "ledger_due"
     } ]
   }
 }

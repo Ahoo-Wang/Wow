@@ -41,6 +41,7 @@ import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -72,10 +73,9 @@ import kotlin.time.Duration.Companion.milliseconds
  * compares strings by their UTF-8 bytes, which is code point order, so [list] pages in the order the contract asks for.
  *
  * Besides the key index, [TENANT_INDEX] on (service, subscription, tenant, then the key) answers a tenant's [list] in
- * its order, a subscription being its context and name. [due] reads by the key index ([LEDGER_KEY], a hint): a page of
- * what is due comes in the key's order, so an index on the partition and the next attempt would have each page read
- * and sort every due entry of the partitions again, a round's cost growing with the square of what is due. By the
- * key, a round reads each of the subscription's entries once. The store creates no such index.
+ * its order, and [DUE_INDEX] on (service, subscription, partition, next attempt, then the key) answers [due] in its
+ * order (partition ascending, next attempt ascending with `null` first, then the key), reading only due entries of the
+ * requested partitions with no blocking sort, a subscription being its context and name.
  *
  * Calls run on [dispatcher], virtual threads by default.
  */
@@ -100,7 +100,7 @@ class MongoFailureLedger(
 
     /**
      * Claims the collection's format ([MongoFormat]) and creates its indexes when missing: the key index, which also
-     * serves [list]'s order, [due] and [count], and [TENANT_INDEX].
+     * serves [list]'s order and [count], [TENANT_INDEX] for a tenant's [list], and [DUE_INDEX] for [due].
      */
     fun createSchema() {
         MongoFormat.claim(database, collection, FORMAT, ddl)
@@ -196,17 +196,85 @@ class MongoFailureLedger(
         subscription: SubscriptionId,
         partitions: Collection<Int>,
         now: Long,
-        after: AggregateRef?,
+        after: DueCursor?,
         limit: Int,
     ): List<ParkedAggregate> {
+        require(limit >= 1) { "A page holds at least one entry." }
+        val sorted = partitions.asSequence().distinct().sorted().toList()
+        if (sorted.isEmpty()) {
+            return emptyList()
+        }
+        val filter = dueFilter(subscription, sorted, now, after) ?: return emptyList()
+        return dispatcher.mongo {
+            ledger.find(filter)
+                .sort(DUE_SORT)
+                .limit(limit)
+                .map { entryOf(it) }
+                .toList()
+        }
+    }
+
+    /**
+     * Flat `$or` branches over [DUE_INDEX] for [subscription]'s due entries in [sorted] partitions up to [now] after
+     * [after]; `null` when no partition in [sorted] can hold an entry after [after]. Every branch is a tight prefix
+     * equality + range scan on [DUE_INDEX], so MongoDB merges them in [DUE_SORT] order with no blocking sort.
+     */
+    private fun dueFilter(
+        subscription: SubscriptionId,
+        sorted: List<Int>,
+        now: Long,
+        after: DueCursor?,
+    ): Bson? {
+        val prefix = of(subscription)
+        val branches = if (after == null) {
+            fullPartitionBranches(prefix, sorted, now)
+        } else {
+            samePartitionBranches(prefix, sorted, now, after) +
+                fullPartitionBranches(prefix, sorted.filter { it > after.partition }, now)
+        }
+        return if (branches.isEmpty()) null else Filters.or(branches)
+    }
+
+    private fun fullPartitionBranches(prefix: List<Bson>, partitions: List<Int>, now: Long): List<Bson> {
         if (partitions.isEmpty()) {
             return emptyList()
         }
-        val due = listOf(
-            Filters.`in`(PARTITION, partitions),
-            Filters.or(Filters.eq(NEXT_ATTEMPT_AT, null), Filters.lte(NEXT_ATTEMPT_AT, now)),
+        val inParts = if (partitions.size == 1) {
+            Filters.eq(PARTITION, partitions.single())
+        } else {
+            Filters.`in`(PARTITION, partitions)
+        }
+        return listOf(
+            Filters.and(prefix + listOf(inParts, Filters.eq(NEXT_ATTEMPT_AT, null))),
+            Filters.and(prefix + listOf(inParts, Filters.lte(NEXT_ATTEMPT_AT, now))),
         )
-        return page(subscription, after, limit, due, index = LEDGER_KEY)
+    }
+
+    private fun samePartitionBranches(
+        prefix: List<Bson>,
+        sorted: List<Int>,
+        now: Long,
+        after: DueCursor,
+    ): List<Bson> {
+        val at = after.nextAttemptAt
+        if (after.partition !in sorted || at != null && at > now) {
+            return emptyList()
+        }
+        val inSame = prefix + Filters.eq(PARTITION, after.partition)
+        if (at == null) {
+            val unscheduled = inSame + Filters.eq(NEXT_ATTEMPT_AT, null)
+            return afterBranches(after.ref).map { Filters.and(unscheduled + it) } +
+                Filters.and(inSame + Filters.lte(NEXT_ATTEMPT_AT, now))
+        }
+        val atTime = inSame + Filters.eq(NEXT_ATTEMPT_AT, at)
+        val afterRef = afterBranches(after.ref).map { Filters.and(atTime + it) }
+        return if (at < now) {
+            afterRef + Filters.and(
+                inSame + listOf(Filters.gt(NEXT_ATTEMPT_AT, at), Filters.lte(NEXT_ATTEMPT_AT, now)),
+            )
+        } else {
+            afterRef
+        }
     }
 
     override suspend fun count(subscription: SubscriptionId, max: Int): Int {
@@ -216,16 +284,12 @@ class MongoFailureLedger(
         }
     }
 
-    /**
-     * Up to [limit] of [subscription]'s entries after [after] that [conditions] admit, in the ledger's order, read by
-     * [index] when given, else by the index the server plans.
-     */
+    /** Up to [limit] of [subscription]'s entries after [after] that [conditions] admit, in the ledger's order. */
     private suspend fun page(
         subscription: SubscriptionId,
         after: AggregateRef?,
         limit: Int,
         conditions: List<Bson>,
-        index: String? = null,
     ): List<ParkedAggregate> {
         require(limit >= 1) { "A page holds at least one entry." }
         val filter = Filters.and(
@@ -235,7 +299,6 @@ class MongoFailureLedger(
         )
         return dispatcher.mongo {
             ledger.find(filter)
-                .let { found -> index?.let(found::hintString) ?: found }
                 .sort(Sorts.ascending(CONTEXT, AGGREGATE_NAME, TENANT_ID, AGGREGATE_ID))
                 .limit(limit)
                 .map { entryOf(it) }
@@ -351,19 +414,20 @@ class MongoFailureLedger(
     )
 
     /** The aggregates ordered after [ref]: the row comparison (context, name, tenant, id) > ref's, spelled out. */
-    private fun after(ref: AggregateRef): Bson {
+    private fun after(ref: AggregateRef): Bson = Filters.or(afterBranches(ref))
+
+    /** The four disjoint prefix-equality + strict-greater branches of `(context, aggregate, tenant, id) > ref`. */
+    private fun afterBranches(ref: AggregateRef): List<Bson> {
         val key = listOf(
             CONTEXT to ref.type.context,
             AGGREGATE_NAME to ref.type.name,
             TENANT_ID to ref.tenantId,
             AGGREGATE_ID to ref.id,
         )
-        return Filters.or(
-            key.indices.map { index ->
-                val (field, value) = key[index]
-                Filters.and(key.take(index).map { (equal, same) -> Filters.eq(equal, same) } + Filters.gt(field, value))
-            },
-        )
+        return key.indices.map { index ->
+            val (field, value) = key[index]
+            Filters.and(key.take(index).map { (equal, same) -> Filters.eq(equal, same) } + Filters.gt(field, value))
+        }
     }
 
     private fun entryOf(document: Document): ParkedAggregate {
@@ -431,6 +495,7 @@ class MongoFailureLedger(
         const val FORMAT = 1
         const val LEDGER_KEY = "ledger_key"
         const val TENANT_INDEX = "ledger_tenant"
+        const val DUE_INDEX = "ledger_due"
         const val SERVICE = "service"
         const val SUBSCRIPTION_CONTEXT = "subscription_context"
         const val SUBSCRIPTION = "subscription"
@@ -438,10 +503,40 @@ class MongoFailureLedger(
         const val AGGREGATE_NAME = "aggregate"
         const val TENANT_ID = "tenant_id"
         const val AGGREGATE_ID = "aggregate_id"
+        const val FROM_VERSION = "from_version"
+        const val REASON = "reason"
+        const val FAILED_AT = "failed_at"
+        const val FROM_POSITION = "from_position"
+
+        /** The incarnation of the topic whose offset [FROM_POSITION] is: left out of an entry that has none. */
+        const val FROM_INCARNATION = "from_incarnation"
+
+        /** Whether the source no longer holds what the entry is parked from, a boolean every document has. */
+        const val SKIP_ONLY = "skip_only"
+        const val RETRIES = "retries"
+        const val LAST_RETRY_AT = "last_retry_at"
+        const val RETRY_SPEC = "retry_spec"
+        const val MAX_RETRIES = "max_retries"
+        const val INITIAL_BACKOFF = "initial_backoff_millis"
+        const val CLAIM_TTL = "claim_ttl_millis"
+        const val RECOVERABLE = "recoverable"
+        const val REQUEST = "request"
+        const val PARTITION = "partition"
+        const val NEXT_ATTEMPT_AT = "next_attempt_at"
+
+        /** The due scan's sort order: partition ascending, next attempt ascending (null first), then aggregate order. */
+        private val DUE_SORT: Bson = Sorts.ascending(
+            PARTITION,
+            NEXT_ATTEMPT_AT,
+            CONTEXT,
+            AGGREGATE_NAME,
+            TENANT_ID,
+            AGGREGATE_ID,
+        )
 
         /**
          * The collection's indexes: the key (one entry a subscription and aggregate), which also serves [list]'s
-         * order, [due] and [count], and [TENANT_INDEX] for a tenant's [list].
+         * order and [count], [TENANT_INDEX] for a tenant's [list], and [DUE_INDEX] for [due].
          */
         val INDEXES = listOf(
             MongoIndexDefinition(
@@ -468,27 +563,21 @@ class MongoFailureLedger(
                 ),
                 IndexOptions().name(TENANT_INDEX),
             ),
+            MongoIndexDefinition(
+                Indexes.ascending(
+                    SERVICE,
+                    SUBSCRIPTION_CONTEXT,
+                    SUBSCRIPTION,
+                    PARTITION,
+                    NEXT_ATTEMPT_AT,
+                    CONTEXT,
+                    AGGREGATE_NAME,
+                    TENANT_ID,
+                    AGGREGATE_ID,
+                ),
+                IndexOptions().name(DUE_INDEX),
+            ),
         )
-        const val FROM_VERSION = "from_version"
-        const val REASON = "reason"
-        const val FAILED_AT = "failed_at"
-        const val FROM_POSITION = "from_position"
-
-        /** The incarnation of the topic whose offset [FROM_POSITION] is: left out of an entry that has none. */
-        const val FROM_INCARNATION = "from_incarnation"
-
-        /** Whether the source no longer holds what the entry is parked from, a boolean every document has. */
-        const val SKIP_ONLY = "skip_only"
-        const val RETRIES = "retries"
-        const val LAST_RETRY_AT = "last_retry_at"
-        const val RETRY_SPEC = "retry_spec"
-        const val MAX_RETRIES = "max_retries"
-        const val INITIAL_BACKOFF = "initial_backoff_millis"
-        const val CLAIM_TTL = "claim_ttl_millis"
-        const val RECOVERABLE = "recoverable"
-        const val REQUEST = "request"
-        const val PARTITION = "partition"
-        const val NEXT_ATTEMPT_AT = "next_attempt_at"
 
         /** The entry's revision ([ParkedAggregate.revision]), a long. */
         const val REVISION = "revision"
