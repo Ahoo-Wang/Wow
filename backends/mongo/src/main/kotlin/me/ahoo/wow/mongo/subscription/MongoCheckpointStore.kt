@@ -83,29 +83,57 @@ class MongoCheckpointStore(
         MongoFormat.index(incarnations, INCARNATION_INDEX, ddl)
     }
 
-    override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? = dispatcher.mongo {
-        checkpoints.find(keyFilter(group, subscription, partition)).first()?.getLong(POSITION)
-    }
+    override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
+        loadCheckpoint(group, subscription, partition)?.position
+
+    override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
+        dispatcher.mongo {
+            checkpoints.find(keyFilter(group, subscription, partition)).first()?.let {
+                Checkpoint.of(subscription, partition, it.getLong(POSITION), it.getInteger(LEADER_EPOCH))
+            }
+        }
 
     override suspend fun list(group: CheckpointGroup): List<Checkpoint> = dispatcher.mongo {
         checkpoints.find(groupFilter(group)).map {
-            Checkpoint.of(it.getString(SUBSCRIPTION), it.getInteger(PARTITION), it.getLong(POSITION))
+            Checkpoint.of(
+                it.getString(SUBSCRIPTION),
+                it.getInteger(PARTITION),
+                it.getLong(POSITION),
+                it.getInteger(LEADER_EPOCH),
+            )
         }.toList()
     }
 
     /** One read of the key's prefix (group, subscription), the key index's leading fields. */
     override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> = dispatcher.mongo {
         checkpoints.find(subscriptionFilter(group, subscription)).map {
-            Checkpoint.of(subscription, it.getInteger(PARTITION), it.getLong(POSITION))
+            Checkpoint.of(
+                subscription,
+                it.getInteger(PARTITION),
+                it.getLong(POSITION),
+                it.getInteger(LEADER_EPOCH),
+            )
         }.toList()
     }
 
     override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
+        save(group, subscription, partition, position, null)
+    }
+
+    override suspend fun save(
+        group: CheckpointGroup,
+        subscription: String,
+        partition: Int,
+        position: Long,
+        leaderEpoch: Int?,
+    ) {
+        require(leaderEpoch == null || leaderEpoch >= 0) { "A leader epoch is never negative: $leaderEpoch." }
         dispatcher.mongo {
             keys.beforeWrite(checkpoints)
-            val guarded = Filters.and(keyFilter(group, subscription, partition), Filters.lt(POSITION, position))
+            val guarded = Filters.and(keyFilter(group, subscription, partition), advanceFilter(position, leaderEpoch))
+            val update = advanceUpdate(position, leaderEpoch)
             conditionalUpsert { upsert ->
-                checkpoints.updateOne(guarded, Updates.set(POSITION, position), UpdateOptions().upsert(upsert))
+                checkpoints.updateOne(guarded, update, UpdateOptions().upsert(upsert))
             }
         }
     }
@@ -119,27 +147,32 @@ class MongoCheckpointStore(
         if (checkpoints.isEmpty()) {
             return
         }
+        val merged = checkpoints.groupBy { it.subscription to it.partition }.values
+            .map { same -> same.reduce { acc, next -> Checkpoint.advance(acc, next) ?: acc } }
         val saves = this.checkpoints
         dispatcher.mongo {
             keys.beforeWrite(saves)
             fun write(upsert: Boolean, of: List<Checkpoint>) = saves.bulkWrite(
                 of.map {
                     UpdateOneModel<Document>(
-                        Filters.and(keyFilter(group, it.subscription, it.partition), Filters.lt(POSITION, it.position)),
-                        Updates.set(POSITION, it.position),
+                        Filters.and(
+                            keyFilter(group, it.subscription, it.partition),
+                            advanceFilter(it.position, it.leaderEpoch),
+                        ),
+                        advanceUpdate(it.position, it.leaderEpoch),
                         UpdateOptions().upsert(upsert),
                     )
                 },
                 UNORDERED,
             )
             try {
-                write(upsert = true, checkpoints)
+                write(upsert = true, merged)
             } catch (failure: MongoBulkWriteException) {
                 val refused = failure.writeErrors.filter { ErrorCategory.fromErrorCode(it.code) == ErrorCategory.DUPLICATE_KEY }
                 if (refused.size != failure.writeErrors.size || failure.writeConcernError != null) {
                     throw failure
                 }
-                write(upsert = false, refused.map { checkpoints[it.index] })
+                write(upsert = false, refused.map { merged[it.index] })
             }
         }
     }
@@ -189,6 +222,28 @@ class MongoCheckpointStore(
         Filters.eq(PARTITION, partition),
     )
 
+    /** Guard admitting a write only when it moves forward without regressing [LEADER_EPOCH]. */
+    private fun advanceFilter(position: Long, leaderEpoch: Int?): Bson = if (leaderEpoch == null) {
+        Filters.lt(POSITION, position)
+    } else {
+        Filters.and(
+            Filters.or(Filters.eq(LEADER_EPOCH, null), Filters.lte(LEADER_EPOCH, leaderEpoch)),
+            Filters.or(
+                Filters.lt(POSITION, position),
+                Filters.and(
+                    Filters.eq(POSITION, position),
+                    Filters.or(Filters.eq(LEADER_EPOCH, null), Filters.lt(LEADER_EPOCH, leaderEpoch)),
+                ),
+            ),
+        )
+    }
+
+    private fun advanceUpdate(position: Long, leaderEpoch: Int?): Bson = if (leaderEpoch == null) {
+        Updates.set(POSITION, position)
+    } else {
+        Updates.combine(Updates.set(POSITION, position), Updates.set(LEADER_EPOCH, leaderEpoch))
+    }
+
     private companion object {
         const val COLLECTION = "wow_checkpoint"
 
@@ -205,6 +260,7 @@ class MongoCheckpointStore(
         const val SUBSCRIPTION = "subscription"
         const val PARTITION = "partition"
         const val POSITION = "position"
+        const val LEADER_EPOCH = "leader_epoch"
         const val RECORDED_AT = "recorded_at"
 
         /**

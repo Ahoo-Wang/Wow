@@ -53,6 +53,33 @@ class CheckpointStoreTest {
     }
 
     @Test
+    fun `default loadCheckpoint and save with leaderEpoch delegate to load and save`(): Unit = runBlocking {
+        store.loadCheckpoint(g, "saga", 0).assert().isNull()
+        store.save(g, "saga", 0, 12L, leaderEpoch = 4)
+        store.loadCheckpoint(g, "saga", 0).assert().isEqualTo(Checkpoint.of("saga", 0, 12L))
+        assertThrownBy<IllegalArgumentException> { Checkpoint.of("saga", 0, 1L, leaderEpoch = -1) }
+    }
+
+    @Test
+    fun `Checkpoint advance enforces monotonic position and leader epoch fence`() {
+        val base = Checkpoint.of("saga", 0, 10L, leaderEpoch = 2)
+        Checkpoint.advance(null, base).assert().isEqualTo(base)
+        Checkpoint.advance(base, Checkpoint.of("saga", 0, 15L, leaderEpoch = 1)).assert().isNull()
+        Checkpoint.advance(base, Checkpoint.of("saga", 0, 10L, leaderEpoch = 1)).assert().isNull()
+        Checkpoint.advance(base, Checkpoint.of("saga", 0, 5L, leaderEpoch = 3)).assert().isNull()
+        Checkpoint.advance(base, Checkpoint.of("saga", 0, 10L, leaderEpoch = 2)).assert().isNull()
+        Checkpoint.advance(base, Checkpoint.of("saga", 0, 10L, leaderEpoch = null)).assert().isNull()
+        Checkpoint.advance(base, Checkpoint.of("saga", 0, 10L, leaderEpoch = 3))
+            .assert().isEqualTo(Checkpoint.of("saga", 0, 10L, leaderEpoch = 3))
+        Checkpoint.advance(base, Checkpoint.of("saga", 0, 15L, leaderEpoch = null))
+            .assert().isEqualTo(Checkpoint.of("saga", 0, 15L, leaderEpoch = 2))
+        Checkpoint.advance(base, Checkpoint.of("saga", 0, 15L, leaderEpoch = 3))
+            .assert().isEqualTo(Checkpoint.of("saga", 0, 15L, leaderEpoch = 3))
+        Checkpoint.advance(Checkpoint.of("saga", 0, 10L), Checkpoint.of("saga", 0, 10L, leaderEpoch = 0))
+            .assert().isEqualTo(Checkpoint.of("saga", 0, 10L, leaderEpoch = 0))
+    }
+
+    @Test
     fun `a group prints its parts for logs, a tool's own group its name alone, an incarnation after a hash`() {
         LeaseGroup.of("svc", "topic:t").display.assert().isEqualTo("svc/topic:t")
         LeaseGroup.of("", "wow.migrate/shop").display.assert().isEqualTo("wow.migrate/shop")

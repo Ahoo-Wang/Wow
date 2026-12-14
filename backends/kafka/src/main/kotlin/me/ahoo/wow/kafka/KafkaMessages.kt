@@ -29,4 +29,10 @@ private val NO_VALUE = ByteArray(0)
  * shares.
  */
 internal fun sourceMessageOf(record: ConsumerRecord<String, ByteArray>): SourceMessage =
-    SourceMessage.of(record.offset(), record.key(), KafkaHeaders.of(record.headers()), record.value() ?: NO_VALUE)
+    SourceMessage.of(
+        record.offset(),
+        record.key(),
+        KafkaHeaders.of(record.headers()),
+        record.value() ?: NO_VALUE,
+        record.leaderEpoch().orElse(null),
+    )

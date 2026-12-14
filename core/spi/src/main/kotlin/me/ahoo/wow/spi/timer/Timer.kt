@@ -47,6 +47,10 @@ import me.ahoo.wow.spi.log.Partitioner
  *   timer: the slot's due time at first, then the claim's deadline while it is sent, or the next attempt after a
  *   technical failure. Every send of the slot, retried or claimed anew, carries [slotDueAt] ([context]), so its
  *   target never decides it before then; it moves only with the slot.
+ * - [expireFrom] is the due time from which `wow.timers.expires-after` judges the current slot late when it differs
+ *   from [dueAt], null otherwise: set when a node cannot read the timer's rule and retries or parks the slot before
+ *   sending it, so a reading owner or an operator's retry still expires an overdue slot instead of losing its age to
+ *   the retry's [dueAt] (#8201), while a send-failure retry leaves it null and judges expiry from [dueAt].
  * - [partition] is the partition of the [owner] among its context's log partitions: the owner of that
  *   partition writes the timer from the owner's events and fires it, and a sharded store shards the timers by it, so
  *   the due read and every read or write by owner reach one shard. The command reaches a [target] owned elsewhere
@@ -83,6 +87,7 @@ class Timer @InternalWowApi constructor(
     val scope: Scope = Scope.NONE,
     val slotDueAt: Long = dueAt,
     val skipped: Long = 0,
+    val expireFrom: Long? = null,
 ) {
     init {
         require(id.isNotBlank()) { "A timer needs an id." }
@@ -129,6 +134,7 @@ class Timer @InternalWowApi constructor(
         scope: Scope = this.scope,
         slotDueAt: Long = this.slotDueAt,
         skipped: Long = this.skipped,
+        expireFrom: Long? = this.expireFrom,
     ): Timer =
         Timer(
             id,
@@ -151,6 +157,7 @@ class Timer @InternalWowApi constructor(
             scope,
             slotDueAt,
             skipped,
+            expireFrom,
         )
 
     override fun equals(other: Any?): Boolean =
@@ -163,7 +170,7 @@ class Timer @InternalWowApi constructor(
         "Timer(id=$id, owner=$owner, key=$key, version=$version, partition=$partition, rule=$rule, dueAt=$dueAt, " +
             "target=$target, commandType=$commandType, slot=$slot, causation=$causation, " +
             "headers=$headers, operator=$operator, status=$status, attempts=$attempts, outcome=$outcome, " +
-            "scope=$scope, slotDueAt=$slotDueAt, skipped=$skipped)"
+            "scope=$scope, slotDueAt=$slotDueAt, skipped=$skipped, expireFrom=$expireFrom)"
 
     private fun valueFields(): List<Any?> = listOf(
         id,
@@ -186,6 +193,7 @@ class Timer @InternalWowApi constructor(
         scope,
         slotDueAt,
         skipped,
+        expireFrom,
     )
 
     companion object {
@@ -213,6 +221,7 @@ class Timer @InternalWowApi constructor(
             scope: Scope = Scope.NONE,
             slotDueAt: Long = dueAt,
             skipped: Long = 0,
+            expireFrom: Long? = null,
         ): Timer =
             Timer(
                 id,
@@ -235,6 +244,7 @@ class Timer @InternalWowApi constructor(
                 scope,
                 slotDueAt,
                 skipped,
+                expireFrom,
             )
     }
 }

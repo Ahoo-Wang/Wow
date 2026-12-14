@@ -282,6 +282,7 @@ class MongoTimerStore(
             setOrUnset(OPERATOR, MongoOperators.document(timer.operator)),
             setOrUnset(OWNER_ID, timer.scope.ownerId),
             setOrUnset(SPACE_ID, timer.scope.spaceId),
+            setOrUnset(EXPIRE_FROM, timer.expireFrom),
         )
         conditionalUpsert { upsert ->
             val result = timers.updateOne(replaceable, write, UpdateOptions().upsert(upsert))
@@ -517,6 +518,7 @@ class MongoTimerStore(
                 Updates.set(DUE_AT, next.dueAt),
                 Updates.set(ATTEMPTS, next.attempts),
                 Updates.set(OUTCOME, next.outcome),
+                setOrUnset(EXPIRE_FROM, next.expireFrom),
             ),
         )
     }
@@ -539,7 +541,8 @@ class MongoTimerStore(
     /** Whether this timer, as read back, holds [next]'s settled fields. */
     private fun Timer.holds(next: Timer): Boolean =
         id == next.id && status == next.status && slot == next.slot && slotDueAt == next.slotDueAt &&
-            skipped == next.skipped && dueAt == next.dueAt && attempts == next.attempts && outcome == next.outcome
+            skipped == next.skipped && dueAt == next.dueAt && attempts == next.attempts && outcome == next.outcome &&
+            expireFrom == next.expireFrom
 
     override suspend fun parked(target: AggregateRef): List<Timer> = dispatcher.mongo {
         val filter = Filters.and(
@@ -645,6 +648,7 @@ class MongoTimerStore(
         scope = Scope(document.getString(OWNER_ID), document.getString(SPACE_ID)),
         slotDueAt = document.getLong(SLOT_DUE_AT),
         skipped = document.getLong(SKIPPED),
+        expireFrom = document.getLong(EXPIRE_FROM),
     )
 
     /** The timer collection of one aggregate type. */
@@ -704,6 +708,7 @@ class MongoTimerStore(
         const val DUE_AT = "due_at"
         const val SLOT_DUE_AT = "slot_due_at"
         const val SKIPPED = "skipped"
+        const val EXPIRE_FROM = "expire_from"
         const val RULE = "rule"
         const val SLOT = "slot"
         const val TARGET_CONTEXT = "target_context"

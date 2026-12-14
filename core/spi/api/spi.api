@@ -1875,16 +1875,20 @@ public final class me/ahoo/wow/spi/store/StoreResources$Companion {
 public final class me/ahoo/wow/spi/subscription/Checkpoint {
 	public static final field Companion Lme/ahoo/wow/spi/subscription/Checkpoint$Companion;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLeaderEpoch ()Ljava/lang/Integer;
 	public final fun getPartition ()I
 	public final fun getPosition ()J
 	public final fun getSubscription ()Ljava/lang/String;
 	public fun hashCode ()I
 	public static final fun of (Ljava/lang/String;IJ)Lme/ahoo/wow/spi/subscription/Checkpoint;
+	public static final fun of (Ljava/lang/String;IJLjava/lang/Integer;)Lme/ahoo/wow/spi/subscription/Checkpoint;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/subscription/Checkpoint$Companion {
 	public final fun of (Ljava/lang/String;IJ)Lme/ahoo/wow/spi/subscription/Checkpoint;
+	public final fun of (Ljava/lang/String;IJLjava/lang/Integer;)Lme/ahoo/wow/spi/subscription/Checkpoint;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/subscription/Checkpoint$Companion;Ljava/lang/String;IJLjava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/spi/subscription/Checkpoint;
 }
 
 public final class me/ahoo/wow/spi/subscription/CheckpointGroup {
@@ -1908,7 +1912,9 @@ public abstract interface class me/ahoo/wow/spi/subscription/CheckpointStore {
 	public fun list (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun list (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun load (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun loadCheckpoint (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun recordIncarnation (Lme/ahoo/wow/spi/subscription/LeaseGroup;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun save (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;IJLjava/lang/Integer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun save (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;IJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun saveAll (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -2103,6 +2109,7 @@ public final class me/ahoo/wow/spi/timer/Timer {
 	public final fun getCommandType ()Ljava/lang/String;
 	public final fun getContext ()Lme/ahoo/wow/api/schedule/ScheduleContext;
 	public final fun getDueAt ()J
+	public final fun getExpireFrom ()Ljava/lang/Long;
 	public final fun getHeaders ()Ljava/util/Map;
 	public final fun getId ()Ljava/lang/String;
 	public final fun getKey ()Ljava/lang/String;
@@ -2131,6 +2138,7 @@ public final class me/ahoo/wow/spi/timer/Timer {
 	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;IILme/ahoo/wow/api/schedule/ScheduleRule;JLme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/timer/TimerStatus;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;)Lme/ahoo/wow/spi/timer/Timer;
 	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;IILme/ahoo/wow/api/schedule/ScheduleRule;JLme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/timer/TimerStatus;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;J)Lme/ahoo/wow/spi/timer/Timer;
 	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;IILme/ahoo/wow/api/schedule/ScheduleRule;JLme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/timer/TimerStatus;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;JJ)Lme/ahoo/wow/spi/timer/Timer;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;IILme/ahoo/wow/api/schedule/ScheduleRule;JLme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/timer/TimerStatus;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;JJLjava/lang/Long;)Lme/ahoo/wow/spi/timer/Timer;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -2146,7 +2154,8 @@ public final class me/ahoo/wow/spi/timer/Timer$Companion {
 	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;IILme/ahoo/wow/api/schedule/ScheduleRule;JLme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/timer/TimerStatus;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;)Lme/ahoo/wow/spi/timer/Timer;
 	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;IILme/ahoo/wow/api/schedule/ScheduleRule;JLme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/timer/TimerStatus;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;J)Lme/ahoo/wow/spi/timer/Timer;
 	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;IILme/ahoo/wow/api/schedule/ScheduleRule;JLme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/timer/TimerStatus;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;JJ)Lme/ahoo/wow/spi/timer/Timer;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/timer/Timer$Companion;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;IILme/ahoo/wow/api/schedule/ScheduleRule;JLme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/timer/TimerStatus;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;JJILjava/lang/Object;)Lme/ahoo/wow/spi/timer/Timer;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;IILme/ahoo/wow/api/schedule/ScheduleRule;JLme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/timer/TimerStatus;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;JJLjava/lang/Long;)Lme/ahoo/wow/spi/timer/Timer;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/timer/Timer$Companion;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;IILme/ahoo/wow/api/schedule/ScheduleRule;JLme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/timer/TimerStatus;ILjava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;JJLjava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/spi/timer/Timer;
 }
 
 public final class me/ahoo/wow/spi/timer/TimerChange {
@@ -2271,15 +2280,19 @@ public final class me/ahoo/wow/spi/transport/SourceMessage {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getHeaders ()Ljava/util/Map;
 	public final fun getKey ()Ljava/lang/String;
+	public final fun getLeaderEpoch ()Ljava/lang/Integer;
 	public final fun getOffset ()J
 	public final fun getValue ()[B
 	public fun hashCode ()I
 	public static final fun of (JLjava/lang/String;Ljava/util/Map;[B)Lme/ahoo/wow/spi/transport/SourceMessage;
+	public static final fun of (JLjava/lang/String;Ljava/util/Map;[BLjava/lang/Integer;)Lme/ahoo/wow/spi/transport/SourceMessage;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/transport/SourceMessage$Companion {
 	public final fun of (JLjava/lang/String;Ljava/util/Map;[B)Lme/ahoo/wow/spi/transport/SourceMessage;
+	public final fun of (JLjava/lang/String;Ljava/util/Map;[BLjava/lang/Integer;)Lme/ahoo/wow/spi/transport/SourceMessage;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/transport/SourceMessage$Companion;JLjava/lang/String;Ljava/util/Map;[BLjava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/spi/transport/SourceMessage;
 }
 
 public abstract interface class me/ahoo/wow/spi/transport/TopicAdmin {

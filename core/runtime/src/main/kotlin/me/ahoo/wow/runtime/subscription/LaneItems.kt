@@ -17,8 +17,8 @@ import kotlinx.coroutines.CompletableDeferred
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.Observation
 
-/** An entry's place in a [SubscriptionWorker]'s window: [done] once it completed. */
-internal class LaneSlot(val sequence: Long) {
+/** An entry's place in a [SubscriptionWorker]'s window: [done] once it completed, with its optional [leaderEpoch]. */
+internal class LaneSlot(val sequence: Long, val leaderEpoch: Int? = null) {
     var done = false
 }
 

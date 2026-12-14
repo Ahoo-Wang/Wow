@@ -170,7 +170,13 @@ object ScheduleSlots {
         if (steps == 0L) {
             return timer
         }
-        return timer.copyWith(slot = timer.slot + steps, slotDueAt = due, dueAt = due, skipped = timer.skipped + steps)
+        return timer.copyWith(
+            slot = timer.slot + steps,
+            slotDueAt = due,
+            dueAt = due,
+            skipped = timer.skipped + steps,
+            expireFrom = null,
+        )
     }
 
     /**
@@ -191,6 +197,7 @@ object ScheduleSlots {
             dueAt = due,
             skipped = steps,
             attempts = 0,
+            expireFrom = null,
         )
     }
 

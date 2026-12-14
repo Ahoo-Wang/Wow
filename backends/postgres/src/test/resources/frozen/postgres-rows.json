@@ -116,7 +116,8 @@
       "owner_id" : "u-owner",
       "space_id" : "sp-1",
       "slot_due_at" : 1760950860000,
-      "skipped" : 0
+      "skipped" : 0,
+      "expire_from" : null
     },
     "settle" : {
       "next_status" : "parked",
@@ -126,6 +127,7 @@
       "next_due_at" : 1760950860000,
       "next_attempts" : 3,
       "next_outcome" : "shop.payment.rejected",
+      "next_expire_from" : 1760950860000,
       "expected_status" : "pending"
     }
   },

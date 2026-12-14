@@ -423,6 +423,7 @@ public abstract class me/ahoo/wow/tck/subscription/CheckpointStoreSpec {
 	protected static final field Companion Lme/ahoo/wow/tck/subscription/CheckpointStoreSpec$Companion;
 	public fun <init> ()V
 	public final fun a checkpoint only moves forward ()V
+	public final fun a checkpoint persists leader epoch, advances monotonically, and fences lower epochs ()V
 	public final fun a checkpoint saved at 0 is kept, and saved again changes nothing ()V
 	public final fun a subscription without a checkpoint loads null ()V
 	public final fun an incarnation is recorded once, the first time standing, and listed in recording order with its group's only ()V
@@ -433,6 +434,7 @@ public abstract class me/ahoo/wow/tck/subscription/CheckpointStoreSpec {
 	public final fun concurrent saves leave the highest position ()V
 	protected abstract fun createStore ()Lme/ahoo/wow/spi/subscription/CheckpointStore;
 	public final fun groups that differ only in service, name or incarnation keep their checkpoints apart ()V
+	public final fun saveAll persists leader epochs, fences regressions, and coalesces duplicate keys ()V
 	public final fun saving several checkpoints at once saves each as a save would ()V
 	public final fun the checkpoints of a group are checkpoints only, an incarnation recorded adding none ()V
 	public final fun the checkpoints of a group list each of its subscriptions and partitions, and no other group's ()V
@@ -491,6 +493,7 @@ public abstract class me/ahoo/wow/tck/timer/TimerStoreSpec {
 	public final fun a timer is claimed once, and its outcome is written from the claim ()V
 	public final fun a timer put is found and due once its time comes ()V
 	public final fun a timer without causation, headers, operator or scope is found as put ()V
+	public final fun a timer's expireFrom persists through put, settle and clearing ()V
 	public final fun a timer's rule and slot read back as written, whatever the rule ()V
 	public final fun a timer's slot keeps its due time through claims and retries ()V
 	public final fun cancelling all of an owner's timers at a version takes the one held at it and leaves the next ()V

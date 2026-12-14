@@ -90,9 +90,9 @@ interface TimerStore {
     suspend fun due(partitions: Set<Int>, until: Long, perPartition: Int): List<Timer>
 
     /**
-     * Writes each change's [TimerChange.next] status, slot, slot's due time, skipped slots, due time, attempts and
-     * outcome, when the store still holds its [TimerChange.loaded] timer as loaded (same id, status, slot, slot's due
-     * time, attempts and due time); in as few round trips as the backend allows.
+     * Writes each change's [TimerChange.next] status, slot, slot's due time, skipped slots, due time, expire-from
+     * time, attempts and outcome, when the store still holds its [TimerChange.loaded] timer as loaded (same id,
+     * status, slot, slot's due time, attempts and due time); in as few round trips as the backend allows.
      *
      * @return for each change, in the order of [changes], whether the store holds its [TimerChange.next] after the call.
      * For a single change that is exactly whether this call wrote it, so a claim, one change, learns whether it won.

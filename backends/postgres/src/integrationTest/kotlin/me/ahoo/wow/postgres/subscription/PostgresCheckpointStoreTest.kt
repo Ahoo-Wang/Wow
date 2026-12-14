@@ -247,7 +247,8 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         statement.setArray(1, connection.createArrayOf("text", rows.map { it.subscription }.toTypedArray()))
         statement.setArray(2, connection.createArrayOf("integer", rows.map { it.partition }.toTypedArray()))
         statement.setArray(3, connection.createArrayOf("bigint", rows.map { it.position }.toTypedArray()))
-        PostgresCheckpointStore.bind(statement, 4, group)
+        statement.setArray(4, connection.createArrayOf("integer", rows.map { it.leaderEpoch }.toTypedArray()))
+        PostgresCheckpointStore.bind(statement, 5, group)
     }
 
     @Test

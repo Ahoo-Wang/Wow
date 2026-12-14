@@ -332,6 +332,7 @@ class PostgresFrozenShapeGuardTest {
                             status = TimerStatus.PARKED,
                             attempts = 3,
                             outcome = "shop.payment.rejected",
+                            expireFrom = 1_760_950_860_000L,
                         ),
                     ),
                 ),
@@ -392,6 +393,7 @@ class PostgresFrozenShapeGuardTest {
         "space_id" to putBound[23],
         "slot_due_at" to putBound[24],
         "skipped" to putBound[25],
+        "expire_from" to putBound[26],
     )
 
     private fun timerSettleValues(settleBound: Map<Int, Any?>): Map<String, Any?> = linkedMapOf(
@@ -402,7 +404,8 @@ class PostgresFrozenShapeGuardTest {
         "next_due_at" to settleBound[5],
         "next_attempts" to settleBound[6],
         "next_outcome" to settleBound[7],
-        "expected_status" to settleBound[12],
+        "next_expire_from" to settleBound[8],
+        "expected_status" to settleBound[13],
     )
 
     private fun recordingPreparedStatement(

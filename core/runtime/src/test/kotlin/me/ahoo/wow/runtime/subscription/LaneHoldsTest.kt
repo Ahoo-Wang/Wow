@@ -33,7 +33,7 @@ class LaneHoldsTest {
 
     @Volatile
     private var watermark = 0L
-    private val saves = CheckpointSaves(subscription, 0, 0L) { watermark }
+    private val saves = CheckpointSaves(subscription, 0, 0L) { Checkpoint.of(subscription.name, 0, watermark) }
     private val asked = AtomicInteger()
     private val holds = LaneHolds(saves, this, { watermark }, { asked.incrementAndGet() })
     private val ref = cart("x")

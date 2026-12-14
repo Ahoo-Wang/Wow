@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.SQLException
+import java.sql.Types
 import javax.sql.DataSource
 
 /**
@@ -55,16 +56,31 @@ class PostgresCheckpointStore(
         }
     }
 
-    override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? = dispatcher.jdbc {
-        dataSource.autoCommitted { connection ->
-            connection.prepareStatement(LOAD).use { query ->
-                bind(query, 1, group)
-                query.setString(4, subscription)
-                query.setInt(5, partition)
-                query.executeQuery().use { rows -> if (rows.next()) rows.getLong(1) else null }
+    override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
+        loadCheckpoint(group, subscription, partition)?.position
+
+    override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
+        dispatcher.jdbc {
+            dataSource.autoCommitted { connection ->
+                connection.prepareStatement(LOAD_CHECKPOINT).use { query ->
+                    bind(query, 1, group)
+                    query.setString(4, subscription)
+                    query.setInt(5, partition)
+                    query.executeQuery().use { rows ->
+                        if (rows.next()) {
+                            Checkpoint.of(
+                                subscription,
+                                partition,
+                                rows.getLong(1),
+                                rows.getInt(2).takeUnless { rows.wasNull() },
+                            )
+                        } else {
+                            null
+                        }
+                    }
+                }
             }
         }
-    }
 
     override suspend fun list(group: CheckpointGroup): List<Checkpoint> = dispatcher.jdbc {
         dataSource.autoCommitted { connection ->
@@ -72,7 +88,16 @@ class PostgresCheckpointStore(
                 bind(query, 1, group)
                 query.executeQuery().use { rows ->
                     buildList {
-                        while (rows.next()) add(Checkpoint.of(rows.getString(1), rows.getInt(2), rows.getLong(3)))
+                        while (rows.next()) {
+                            add(
+                                Checkpoint.of(
+                                    rows.getString(1),
+                                    rows.getInt(2),
+                                    rows.getLong(3),
+                                    rows.getInt(4).takeUnless { rows.wasNull() },
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -86,13 +111,35 @@ class PostgresCheckpointStore(
                 bind(query, 1, group)
                 query.setString(4, subscription)
                 query.executeQuery().use { rows ->
-                    buildList { while (rows.next()) add(Checkpoint.of(subscription, rows.getInt(1), rows.getLong(2))) }
+                    buildList {
+                        while (rows.next()) {
+                            add(
+                                Checkpoint.of(
+                                    subscription,
+                                    rows.getInt(1),
+                                    rows.getLong(2),
+                                    rows.getInt(3).takeUnless { rows.wasNull() },
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 
     override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
+        save(group, subscription, partition, position, null)
+    }
+
+    override suspend fun save(
+        group: CheckpointGroup,
+        subscription: String,
+        partition: Int,
+        position: Long,
+        leaderEpoch: Int?,
+    ) {
+        require(leaderEpoch == null || leaderEpoch >= 0) { "A leader epoch is never negative: $leaderEpoch." }
         dispatcher.jdbc {
             dataSource.autoCommitted { connection ->
                 connection.prepareStatement(SAVE).use { save ->
@@ -100,6 +147,7 @@ class PostgresCheckpointStore(
                     save.setString(4, subscription)
                     save.setInt(5, partition)
                     save.setLong(6, position)
+                    if (leaderEpoch == null) save.setNull(7, Types.INTEGER) else save.setInt(7, leaderEpoch)
                     save.executeUpdate()
                 }
             }
@@ -190,19 +238,20 @@ class PostgresCheckpointStore(
 
     private fun saveBatch(connection: Connection, group: CheckpointGroup, checkpoints: List<Checkpoint>) {
         val rows = checkpoints.groupBy { it.subscription to it.partition }.values
-            .map { same -> same.maxBy { it.position } }
+            .map { same -> same.reduce { acc, next -> Checkpoint.advance(acc, next) ?: acc } }
             .sortedWith(compareBy({ it.subscription }, { it.partition }))
         execute(connection, ADD, group, rows)
         execute(connection, MOVE, group, rows)
     }
 
-    /** Runs [sql], [ADD] or [MOVE], over [rows] given as three arrays in key order, and [group]. */
+    /** Runs [sql], [ADD] or [MOVE], over [rows] given as four arrays in key order, and [group]. */
     private fun execute(connection: Connection, sql: String, group: CheckpointGroup, rows: List<Checkpoint>) {
         connection.prepareStatement(sql).use { statement ->
             statement.setArray(1, connection.createArrayOf("text", rows.map { it.subscription }.toTypedArray()))
             statement.setArray(2, connection.createArrayOf("integer", rows.map { it.partition }.toTypedArray()))
             statement.setArray(3, connection.createArrayOf("bigint", rows.map { it.position }.toTypedArray()))
-            bind(statement, 4, group)
+            statement.setArray(4, connection.createArrayOf("integer", rows.map { it.leaderEpoch }.toTypedArray()))
+            bind(statement, 5, group)
             statement.executeUpdate()
         }
     }
@@ -234,6 +283,7 @@ class PostgresCheckpointStore(
                 subscription text COLLATE "C" NOT NULL,
                 partition integer NOT NULL,
                 position bigint NOT NULL,
+                leader_epoch integer,
                 CONSTRAINT "${TABLE}__pkey" PRIMARY KEY ($KEY_COLUMNS)
             )
             """.trimIndent(),
@@ -248,16 +298,21 @@ class PostgresCheckpointStore(
             """.trimIndent(),
         )
 
-        const val LOAD = "SELECT position FROM $TABLE WHERE $OF_GROUP AND subscription = ? AND partition = ?"
+        const val LOAD_CHECKPOINT =
+            "SELECT position, leader_epoch FROM $TABLE WHERE $OF_GROUP AND subscription = ? AND partition = ?"
 
-        const val LIST = "SELECT subscription, partition, position FROM $TABLE WHERE $OF_GROUP"
+        const val LIST = "SELECT subscription, partition, position, leader_epoch FROM $TABLE WHERE $OF_GROUP"
 
-        const val LIST_OF = "SELECT partition, position FROM $TABLE WHERE $OF_GROUP AND subscription = ?"
+        const val LIST_OF = "SELECT partition, position, leader_epoch FROM $TABLE WHERE $OF_GROUP AND subscription = ?"
 
-        /** Upserts one checkpoint ([save]), moving its position only forward. */
-        const val SAVE = "INSERT INTO $TABLE AS c ($KEY_COLUMNS, position) " +
-            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT ($KEY_COLUMNS) " +
-            "DO UPDATE SET position = excluded.position WHERE c.position < excluded.position"
+        /** Upserts one checkpoint ([save]), moving forward only and fencing lower leader epochs. */
+        const val SAVE = "INSERT INTO $TABLE AS c ($KEY_COLUMNS, position, leader_epoch) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT ($KEY_COLUMNS) " +
+            "DO UPDATE SET position = excluded.position, " +
+            "leader_epoch = COALESCE(excluded.leader_epoch, c.leader_epoch) " +
+            "WHERE (c.leader_epoch IS NULL OR excluded.leader_epoch IS NULL OR excluded.leader_epoch >= c.leader_epoch) " +
+            "AND (c.position < excluded.position OR (c.position = excluded.position AND " +
+            "excluded.leader_epoch IS NOT NULL AND (c.leader_epoch IS NULL OR c.leader_epoch < excluded.leader_epoch)))"
 
         /** Records an incarnation ([recordIncarnation]), once: a row already there stays as it is. */
         const val RECORD = "INSERT INTO $INCARNATIONS ($GROUP_COLUMNS, recorded_at) VALUES (?, ?, ?, ?) " +
@@ -287,9 +342,9 @@ class PostgresCheckpointStore(
          * is left as it is.
          */
         val ADD = """
-            INSERT INTO $TABLE ($KEY_COLUMNS, position)
-            SELECT g.service, g.lease_group, g.incarnation, v.subscription, v.partition, v.position
-            FROM unnest(?::text[], ?::integer[], ?::bigint[]) AS v(subscription, partition, position),
+            INSERT INTO $TABLE ($KEY_COLUMNS, position, leader_epoch)
+            SELECT g.service, g.lease_group, g.incarnation, v.subscription, v.partition, v.position, v.leader_epoch
+            FROM unnest(?::text[], ?::integer[], ?::bigint[], ?::integer[]) AS v(subscription, partition, position, leader_epoch),
                 (SELECT ?::text AS service, ?::text AS lease_group, ?::text AS incarnation) AS g
             WHERE NOT EXISTS (
                 SELECT 1 FROM $TABLE AS c
@@ -301,14 +356,17 @@ class PostgresCheckpointStore(
         """.trimIndent()
 
         /**
-         * Moves the rows of a batch that are behind, the batch given as three arrays in key order and its group's three
-         * columns: a plain update, which locks the rows it moves and no other.
+         * Moves the rows of a batch that advance without regressing leader epoch, the batch given as four arrays in key
+         * order and its group's three columns: a plain update, which locks the rows it moves and no other.
          */
         val MOVE = """
-            UPDATE $TABLE AS c SET position = v.position
-            FROM unnest(?::text[], ?::integer[], ?::bigint[]) AS v(subscription, partition, position)
+            UPDATE $TABLE AS c SET position = v.position, leader_epoch = COALESCE(v.leader_epoch, c.leader_epoch)
+            FROM unnest(?::text[], ?::integer[], ?::bigint[], ?::integer[]) AS v(subscription, partition, position, leader_epoch)
             WHERE c.service = ? AND c.lease_group = ? AND c.incarnation = ?
-                AND c.subscription = v.subscription AND c.partition = v.partition AND c.position < v.position
+                AND c.subscription = v.subscription AND c.partition = v.partition
+                AND (c.leader_epoch IS NULL OR v.leader_epoch IS NULL OR v.leader_epoch >= c.leader_epoch)
+                AND (c.position < v.position OR (c.position = v.position AND v.leader_epoch IS NOT NULL
+                    AND (c.leader_epoch IS NULL OR c.leader_epoch < v.leader_epoch)))
         """.trimIndent()
     }
 }

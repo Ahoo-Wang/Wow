@@ -45,6 +45,7 @@ internal class UndecodableMessage(val failure: Throwable) {
             position: LogPosition,
             failure: Throwable,
             version: Int = 1,
+            leaderEpoch: Int? = null,
         ): SourcedEntry = SourcedEntry(
             position,
             EventStreamRecord(
@@ -59,6 +60,7 @@ internal class UndecodableMessage(val failure: Throwable) {
             ),
             null,
             message = UndecodableMessage(failure),
+            leaderEpoch = leaderEpoch,
         )
 
         /** Whether [entry] is that of an undecodable message. */

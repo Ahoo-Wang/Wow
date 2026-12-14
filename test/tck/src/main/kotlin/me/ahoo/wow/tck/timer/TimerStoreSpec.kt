@@ -584,6 +584,48 @@ abstract class TimerStoreSpec {
     }
 
     @Test
+    fun `a timer's expireFrom persists through put, settle and clearing`(): Unit = runBlocking {
+        val timer = timer(key = "expiring", rule = MONTHLY, dueAt = FEBRUARY)
+        store.put(timer).assert().isTrue()
+        store.find(owner, "expiring")?.expireFrom.assert().isNull()
+
+        val claimed = timer.copyWith(status = TimerStatus.FIRING, dueAt = FEBRUARY + CLAIM, expireFrom = FEBRUARY)
+        settle(timer, claimed).assert().isTrue()
+        store.find(owner, "expiring").assert().isEqualTo(claimed)
+
+        val retried = claimed.copyWith(status = TimerStatus.PENDING, attempts = 1, dueAt = FEBRUARY + CLAIM + 5)
+        settle(claimed, retried).assert().isTrue()
+        val loaded = store.due(partitions, FEBRUARY + CLAIM + 5, LIMIT).single()
+        loaded.assert().isEqualTo(retried)
+        loaded.expireFrom.assert().isEqualTo(FEBRUARY)
+
+        val parked = retried.copyWith(
+            status = TimerStatus.PARKED,
+            attempts = 3,
+            outcome = "unreadable",
+            dueAt = FEBRUARY + HOUR,
+        )
+        settle(retried, parked).assert().isTrue()
+        store.parked(target).single().expireFrom.assert().isEqualTo(FEBRUARY)
+
+        val advanced = parked.copyWith(
+            status = TimerStatus.PENDING,
+            slot = 2,
+            slotDueAt = MARCH,
+            dueAt = MARCH,
+            attempts = 0,
+            outcome = TimerOutcomes.EXPIRED,
+            expireFrom = null,
+        )
+        settle(parked, advanced).assert().isTrue()
+        store.find(owner, "expiring")?.expireFrom.assert().isNull()
+
+        val putWithExpiry = timer(key = "with-expiry", dueAt = FEBRUARY + HOUR).copyWith(expireFrom = FEBRUARY)
+        store.put(putWithExpiry).assert().isTrue()
+        store.find(owner, "with-expiry").assert().isEqualTo(putWithExpiry)
+    }
+
+    @Test
     fun `concurrent puts of one key keep the latest version`(): Unit = runBlocking {
         coroutineScope {
             (1..CONTENDERS).map { version ->

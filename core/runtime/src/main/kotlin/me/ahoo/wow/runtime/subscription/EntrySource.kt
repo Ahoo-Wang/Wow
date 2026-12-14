@@ -44,6 +44,7 @@ internal class SourcedEntry(
     val transport: Transport?,
     val published: StateEventRecord? = null,
     val message: Any? = null,
+    val leaderEpoch: Int? = null,
 ) {
     /**
      * A log entry, whole: its position, stream and transport, which the primary constructor takes apart, as a topic's

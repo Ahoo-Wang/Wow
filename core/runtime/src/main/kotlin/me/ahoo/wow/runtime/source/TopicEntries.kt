@@ -161,7 +161,13 @@ internal class TopicEntries(
         }
         val partitions = logPartitionsOf(message) ?: return undecodable(partition, message, UnplacedRecordException(message.offset))
         checkPlaced(partition, message, record.ref, partitions)
-        return SourcedEntry(LogPosition(partition, message.offset + 1), stream, record.transport, record)
+        return SourcedEntry(
+            LogPosition(partition, message.offset + 1),
+            stream,
+            record.transport,
+            record,
+            leaderEpoch = message.leaderEpoch,
+        )
     }
 
     /** The partitions of [topic] warned of a record not in the partition its header gives. */
@@ -199,7 +205,12 @@ internal class TopicEntries(
             return null
         }
         logger.error(failure) { "Parking $ref at $at: it holds no state event this version reads." }
-        return UndecodableMessage.entryOf(ref, LogPosition(partition, message.offset + 1), failure)
+        return UndecodableMessage.entryOf(
+            ref,
+            LogPosition(partition, message.offset + 1),
+            failure,
+            leaderEpoch = message.leaderEpoch,
+        )
     }
 
     internal companion object {

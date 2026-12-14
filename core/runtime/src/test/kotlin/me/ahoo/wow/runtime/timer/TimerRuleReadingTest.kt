@@ -95,6 +95,14 @@ class TimerRuleReadingTest : TimerRunnerFixtures() {
         val noExpiry = TimerRuleReading(TimerLoop(TimerOptions(expiresAfter = null)))
         noExpiry.slotsOf(sampleTimer(ScheduleRule.at(Instant.MIN), Long.MIN_VALUE), now)
             .expired.assert().describedAs("no expiry configured").isFalse()
+
+        val preservedExpiry = reading.slotsOf(
+            sampleTimer(ScheduleRule.at(Instant.ofEpochMilli(now)), dueAt = now)
+                .copyWith(expireFrom = now - 30.days.inWholeMilliseconds),
+            now,
+        )
+        preservedExpiry.expired.assert().describedAs("expireFrom overrides retry dueAt").isTrue()
+        preservedExpiry.overdue.assert().isEqualTo(30.days)
     }
 
     @Test

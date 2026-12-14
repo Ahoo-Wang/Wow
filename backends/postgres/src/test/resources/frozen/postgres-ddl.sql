@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS "wow_timer__shop__order" (
     owner_id text,
     space_id text,
     skipped bigint NOT NULL,
+    expire_from bigint,
     CONSTRAINT "wow_timer__shop__order__pkey" PRIMARY KEY (aggregate_tenant_id, aggregate_id, key)
 );
 
@@ -182,6 +183,7 @@ CREATE TABLE IF NOT EXISTS wow_checkpoint (
     subscription text COLLATE "C" NOT NULL,
     partition integer NOT NULL,
     position bigint NOT NULL,
+    leader_epoch integer,
     CONSTRAINT "wow_checkpoint__pkey" PRIMARY KEY (service, lease_group, incarnation, subscription, partition)
 );
 

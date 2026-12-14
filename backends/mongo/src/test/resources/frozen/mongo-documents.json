@@ -299,6 +299,9 @@
         },
         "owner_id" : "u-owner",
         "space_id" : "sp-1"
+      },
+      "$unset" : {
+        "expire_from" : ""
       }
     }
   },
@@ -442,6 +445,73 @@
       "$set" : {
         "position" : {
           "$numberLong" : "42"
+        }
+      }
+    },
+    "checkpoint_epoch_filter" : {
+      "$and" : [ {
+        "$and" : [ {
+          "$and" : [ {
+            "$and" : [ {
+              "service" : "shop-service"
+            }, {
+              "lease_group" : "shop.log"
+            } ]
+          }, {
+            "incarnation" : "inc-1"
+          } ]
+        }, {
+          "subscription" : "shop.projector"
+        }, {
+          "partition" : {
+            "$numberInt" : "2"
+          }
+        } ]
+      }, {
+        "$and" : [ {
+          "$or" : [ {
+            "leader_epoch" : null
+          }, {
+            "leader_epoch" : {
+              "$lte" : {
+                "$numberInt" : "7"
+              }
+            }
+          } ]
+        }, {
+          "$or" : [ {
+            "position" : {
+              "$lt" : {
+                "$numberLong" : "43"
+              }
+            }
+          }, {
+            "$and" : [ {
+              "position" : {
+                "$numberLong" : "43"
+              }
+            }, {
+              "$or" : [ {
+                "leader_epoch" : null
+              }, {
+                "leader_epoch" : {
+                  "$lt" : {
+                    "$numberInt" : "7"
+                  }
+                }
+              } ]
+            } ]
+          } ]
+        } ]
+      } ]
+    },
+    "checkpoint_epoch_update" : {
+      "$set" : {
+        "position" : {
+          "$numberLong" : "43"
+        },
+        "leader_epoch" : {
+          "$numberInt" : "7"
         }
       }
     },
