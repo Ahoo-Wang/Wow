@@ -15,49 +15,20 @@ package me.ahoo.wow.mongo.snapshot
 
 import com.mongodb.client.MongoClients
 import kotlinx.coroutines.runBlocking
-import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
-import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * #7898: a batch whose one aggregate type's collection the store refuses (missing under `ddl: validate`) fails that
- * type's snapshots alone, each as its save would, and the other types' are written; MongoDB unavailable still fails
- * the whole call.
+ * MongoDB-specific guard for #7898 (the per-type refusal isolation case itself runs in `SnapshotStoreSpec` via
+ * `MongoSnapshotStoreTest.refusedTypeStore`): a closed client still fails the whole `saveAll` call as unavailable.
  */
 class MongoSaveAllRefusedTypeTest {
-    @Test
-    fun `a batch fails the refused type's snapshots alone and writes the others`(): Unit = runBlocking {
-        val context = MongoLogFixture.newContext("refused")
-        val served = AggregateType(context, "order")
-        val forgotten = AggregateType(context, "refund")
-        // A migration made order's collection and forgot refund's.
-        MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context).createCollection(served.name)
-        val store = MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context, ddl = Ddl.VALIDATE)
-        val alone = assertThrows<IllegalStateException> { runBlocking { store.save(snapshot(forgotten, "x", 1)) } }
-
-        // The refused ref twice: in the first round and the second, both answered by the one refusal.
-        val batch = listOf(snapshot(served, "a", 1), snapshot(forgotten, "a", 1), snapshot(served, "b", 1))
-            .plus(snapshot(forgotten, "a", 2))
-        val outcomes = store.saveAll(batch)
-
-        outcomes.size.assert().isEqualTo(batch.size)
-        outcomes[0].assert().isEqualTo(SnapshotSaveOutcome.Written)
-        outcomes[2].assert().isEqualTo(SnapshotSaveOutcome.Written)
-        listOf(outcomes[1], outcomes[3]).forEach { outcome ->
-            val cause = (outcome as SnapshotSaveOutcome.Failed).cause
-            cause.assert().isInstanceOf(IllegalStateException::class.java)
-            cause.message.assert().isEqualTo(alone.message)
-        }
-        store.load(batch[0].ref).assert().isNotNull()
-        store.load(batch[2].ref).assert().isNotNull()
-    }
 
     @Test
     fun `a batch on a closed client still fails the whole call as unavailable`(): Unit = runBlocking {

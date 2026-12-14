@@ -74,6 +74,11 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
         return MongoSnapshotStore(gatedClient, MongoLogFixture.DATABASE, context)
     }
 
+    override suspend fun refusedTypeStore(context: String, made: String): SnapshotStore {
+        MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context).createCollection(made)
+        return MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context, ddl = Ddl.VALIDATE)
+    }
+
     @Test
     fun `a check whose mark keeps losing to a renewal and a drop should end, marking the record it last read`(): Unit =
         runBlocking {

@@ -29,8 +29,8 @@ import java.util.UUID
 
 /**
  * The fixtures and hooks of the [SnapshotStore] contract ([SnapshotStoreSpec], the class a backend's test extends): the
- * backend's hooks ([createStore], [removeTable], [createGatedStore], [writeRecordField] with [recordField]), the
- * records a test saves ([snapshot]) and the suite's constants.
+ * backend's hooks ([createStore], [removeTable], [createGatedStore], [refusedTypeStore], [writeRecordField] with
+ * [recordField]), the records a test saves ([snapshot]) and the suite's constants.
  *
  * The contract's cases come in two families, one class each: [SnapshotTableCases], the records of the tables
  * (claims, a table removed under its record, a renewal), then [SnapshotStoreSpec] with the snapshots themselves. They
@@ -109,6 +109,13 @@ abstract class SnapshotStoreFixtures internal constructor() {
      * test's side: one node's write waits, between what it read and what it writes, while the other acts.
      */
     protected open fun createGatedStore(context: String, beforeRecordWrite: () -> Unit): SnapshotStore? = null
+
+    /**
+     * A snapshot store of [context] whose schema validation accepts [made] and refuses every other aggregate type of
+     * [context] (for example, a store under `ddl: validate` where only [made]'s table, collection or index exists);
+     * null when the store has no per-type schema refusal, which skips the case of a batch holding a refused type.
+     */
+    protected open suspend fun refusedTypeStore(context: String, made: String): SnapshotStore? = null
 
     /**
      * Writes [field], with [value], into [aggregate]'s table record, as a later version of Wow that added the field
