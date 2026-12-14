@@ -20,7 +20,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
@@ -42,6 +44,7 @@ import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpRequest
 import java.nio.channels.UnresolvedAddressException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
@@ -89,7 +92,7 @@ import kotlin.time.toJavaDuration
  * silent, never a log line per signal of a burst.
  *
  * An origin's queue goes away after [HttpSignalSenderOptions.idleTimeout] without signals, so the origins of nodes long
- * gone do not accumulate. [close] stops sending; what is queued then is dropped.
+ * gone do not accumulate. [close] stops sending; what is queued or not yet sent then is dropped.
  *
  * Every signal names this node's [service] in `Wow-Service`, whether its origin is a node of this
  * service or of another one, the origin of a wait that crossed into this one: the signal entry takes a signal from a
@@ -179,6 +182,10 @@ class HttpSignalSender(
         if (count == 1L || count % WARN_EVERY == 0L) logger.warn(message) else logger.debug(message)
     }
 
+    private fun dropClosed(origin: Origin, batch: List<Pending>) {
+        batch.forEach { drop(origin, it.signal, Reason.CLOSED) }
+    }
+
     /**
      * A queued signal and the deadline of its wait; the first of a [sendAll]'s signals holds the others, its [group],
      * which go in its request after it. A [send]'s holds none: it costs what a signal cost before groups.
@@ -238,12 +245,24 @@ class HttpSignalSender(
         }
 
         private suspend fun dispatch(batch: List<Pending>) {
-            permits.acquire()
+            try {
+                permits.acquire()
+            } catch (cancelled: CancellationException) {
+                dropClosed(origin, batch)
+                throw cancelled
+            }
+            val started = AtomicBoolean(false)
             scope.launch {
+                started.set(true)
                 try {
                     deliver(this@Outbox, batch)
                 } finally {
                     permits.release()
+                }
+            }.invokeOnCompletion {
+                if (!started.get()) {
+                    permits.release()
+                    dropClosed(origin, batch)
                 }
             }
         }
@@ -270,7 +289,13 @@ class HttpSignalSender(
         if (live.isEmpty()) {
             return
         }
-        val address = resolveOrigin(outbox.origin)
+        val address = try {
+            currentCoroutineContext().ensureActive()
+            resolveOrigin(outbox.origin)
+        } catch (cancelled: CancellationException) {
+            dropClosed(outbox.origin, live)
+            throw cancelled
+        }
         if (address == null) {
             dropUnresolved(outbox.origin, live, "its origin could not be resolved")
             return
@@ -349,7 +374,12 @@ class HttpSignalSender(
     ) {
         val backoff = backoffOf(attempt)
         if (attempt < options.maxAttempts && clock() + backoff.inWholeMilliseconds < latest) {
-            delay(backoff)
+            try {
+                delay(backoff)
+            } catch (cancelled: CancellationException) {
+                dropClosed(outbox.origin, live)
+                throw cancelled
+            }
             deliver(outbox, live, attempt + 1)
         } else {
             live.forEach { drop(outbox.origin, it.signal, reason, "$detail, after $attempt attempts") }
