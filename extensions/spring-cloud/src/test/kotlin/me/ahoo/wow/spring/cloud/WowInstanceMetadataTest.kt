@@ -44,8 +44,36 @@ class WowInstanceMetadataTest {
             .assert().isNull()
         WowInstanceMetadata.of("bank-service", "[fd00::5]:9090")[WowInstanceMetadata.INTERNAL_HOST].assert()
             .isEqualTo("fd00::5")
+        WowInstanceMetadata.of("bank-service", "10.0.0.5:1")[WowInstanceMetadata.INTERNAL_PORT].assert().isEqualTo("1")
+        WowInstanceMetadata.of("bank-service", "10.0.0.5:65535")[WowInstanceMetadata.INTERNAL_PORT].assert()
+            .isEqualTo("65535")
         assertThrows<IllegalArgumentException> { WowInstanceMetadata.of("bank-service", "10.0.0.5") }
         assertThrows<IllegalArgumentException> { WowInstanceMetadata.of("bank-service", "10.0.0.5:http") }
+    }
+
+    @Test
+    fun `WowInstanceMetadata of should refuse empty, blank or malformed hosts and ports (#9318)`() {
+        listOf(
+            "[]:9090",
+            "   :9090",
+            "[   ]:9090",
+            ":9090",
+            "bad host:9090",
+            "bad[host]:9090",
+            "[10.0.0.5]:9090",
+            "fd00::5:9090",
+            "user@10.0.0.5:9090",
+            "10.0.0.5:9090/path",
+            "10.0.0.5:9090?q=1",
+            "10.0.0.5:9090#frag",
+            "10.0.0.5:0",
+            "10.0.0.5:65536",
+            "10.0.0.5:",
+        ).forEach { bad ->
+            assertThrows<IllegalArgumentException> {
+                WowInstanceMetadata.of("bank-service", bad)
+            }.message.assert().describedAs("refusal for $bad").contains("host:port")
+        }
     }
 
     @Test

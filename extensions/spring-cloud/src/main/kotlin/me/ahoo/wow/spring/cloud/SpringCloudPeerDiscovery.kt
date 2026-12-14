@@ -154,7 +154,7 @@ internal class SpringCloudPeerTargets(
             ?: null.also { logger.debug { "Reading the instances of $service from ${client.description()} timed out." } }
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (failure: RuntimeException) {
+    } catch (failure: Exception) {
         logger.debug(failure) { "Reading the instances of $service from ${client.description()} failed." }
         null
     }

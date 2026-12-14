@@ -23,6 +23,22 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.client.EndpointResolver
+import me.ahoo.wow.client.HttpCommandCaller
+import me.ahoo.wow.client.Port
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.CommandRoutes
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import org.junit.jupiter.api.Test
@@ -32,8 +48,12 @@ import org.springframework.cloud.client.DefaultServiceInstance
 import org.springframework.cloud.client.ServiceInstance
 import org.springframework.cloud.client.discovery.ReactiveDiscoveryClient
 import reactor.core.publisher.Flux
+import java.io.IOException
+import java.net.ConnectException
 import java.net.URI
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 /**
@@ -163,6 +183,97 @@ class SpringCloudPeerDiscoveryTest {
     }
 
     @Test
+    fun `a CancellationException from the registry should propagate instead of keeping cached targets (#9314)`(): Unit =
+        runBlocking {
+            registry.instances = listOf(node("bank-1", "10.0.0.5:9090"))
+            targets.targetsOf("bank-service", "bank")
+            clock += SpringCloudPeerTargets.REFRESH
+            registry.failure = CancellationException("cancelled")
+            assertThrows<CancellationException> { targets.targetsOf("bank-service", "bank") }
+        }
+
+    @Test
+    fun `checked exceptions from the registry should keep last targets and back off for refresh (#9314)`(): Unit =
+        runBlocking {
+            registry.instances = listOf(node("bank-1", "10.0.0.5:9090"))
+            val cached = targets.targetsOf("bank-service", "bank")
+            cached.assert().containsExactly(URI.create("http://10.0.0.5:9090"))
+            registry.reads.get().assert().isEqualTo(1)
+
+            for (checked in listOf(
+                ConnectException("Connection refused"),
+                IOException("Socket closed"),
+                TimeoutException("Registry timed out"),
+            )) {
+                clock += SpringCloudPeerTargets.REFRESH
+                val readsBefore = registry.reads.get()
+                registry.failure = checked
+                targets.targetsOf("bank-service", "bank").assert()
+                    .describedAs("checked failure ${checked.javaClass.simpleName}")
+                    .isEqualTo(cached)
+                // peer.read advanced, so an immediate follow-up call does not hammer the failing registry.
+                targets.targetsOf("bank-service", "bank").assert().isEqualTo(cached)
+                registry.reads.get().assert().isEqualTo(readsBefore + 1)
+            }
+        }
+
+    @Test
+    fun `HttpCommandCaller should fail with peer unavailable when the registry signals ConnectException (#9314)`() {
+        registry.failure = ConnectException("Registry unreachable")
+        val endpoints = object : EndpointResolver {
+            override suspend fun resolve(context: String, port: Port): URI? = resolveAll(context, port).firstOrNull()
+            override suspend fun resolveAll(context: String, port: Port): List<URI> =
+                if (context == "bank" && port == Port.INTERNAL) {
+                    targets.targetsOf("bank-service", context)
+                } else {
+                    emptyList()
+                }
+
+            override suspend fun reaches(context: String, port: Port): Boolean = context == "bank"
+        }
+        val account = AggregateType("bank", "account")
+        val contract = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "bank",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            "account",
+                            state = StateManifest(Manifest.schemaRef("bank.AccountState")),
+                            commands = listOf(
+                                CommandManifest(
+                                    "Open",
+                                    schema = Manifest.schemaRef("bank.Open"),
+                                    creation = Creation.ALLOWED,
+                                    routes = CommandRoutes.of("bank", "account", "Open", Creation.ALLOWED),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val caller = HttpCommandCaller(
+            endpoints,
+            "teller-app",
+            HttpCommandCaller.client(),
+            1.seconds,
+            contracts = listOf(contract),
+        )
+        val command = Command(
+            "c-1",
+            "r-1",
+            account.ref("t", "a-1"),
+            emptyMap<String, Any>(),
+            causation = Causation("root", "root"),
+        )
+        val thrown = assertThrows<WowProblemException> {
+            runBlocking { caller.call(OutgoingCall("bank.account.Open", command)) }
+        }
+        thrown.code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+    }
+
+    @Test
     fun `the discovery should open on the application's reactive client, and refuse the start without one`() {
         val discovery = SpringCloudPeerDiscovery { registry }
         discovery.type.assert().isEqualTo("spring-cloud")
@@ -205,7 +316,7 @@ class SpringCloudPeerDiscoveryTest {
         var instances: List<ServiceInstance> = emptyList()
 
         @Volatile
-        var failure: RuntimeException? = null
+        var failure: Throwable? = null
 
         @Volatile
         var answers: Boolean = true

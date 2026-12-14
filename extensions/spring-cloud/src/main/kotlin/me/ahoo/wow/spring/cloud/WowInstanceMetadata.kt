@@ -52,12 +52,9 @@ object WowInstanceMetadata {
     @JvmStatic
     @JvmOverloads
     fun of(service: String, address: String, node: String? = null): Map<String, String> {
-        val separator = address.lastIndexOf(':')
-        require(separator > 0) { "A node's internal address is host:port: $address" }
-        val host = address.substring(0, separator).removePrefix("[").removeSuffix("]")
-        val port = address.substring(separator + 1)
-        require(portOf(port) != null) { "A node's internal address has a port: $address" }
-        return linkedMapOf(SERVICE to service, INTERNAL_HOST to host, INTERNAL_PORT to port).apply {
+        val (host, port) = parseAddress(address)
+            ?: throw IllegalArgumentException("A node's internal address is host:port: $address")
+        return linkedMapOf(SERVICE to service, INTERNAL_HOST to host, INTERNAL_PORT to port.toString()).apply {
             node?.trim()?.takeIf { it.isNotEmpty() }?.let { put(NODE, it) }
         }
     }
@@ -85,6 +82,19 @@ object WowInstanceMetadata {
         } catch (_: URISyntaxException) {
             null
         }
+    }
+
+    private fun parseAddress(address: String): Pair<String, Int>? = try {
+        val uri = URI("http://$address")
+        val host = uri.host?.removePrefix("[")?.removeSuffix("]")
+        val valid = uri.rawAuthority == address && uri.rawUserInfo == null
+        if (valid && !host.isNullOrBlank() && uri.port in 1..MAX_PORT) {
+            host to uri.port
+        } else {
+            null
+        }
+    } catch (_: URISyntaxException) {
+        null
     }
 
     private fun portOf(text: String): Int? = text.trim().toIntOrNull()?.takeIf { it in 1..MAX_PORT }
