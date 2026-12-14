@@ -276,6 +276,31 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         runBlocking { ledger.isParked(parked, type.ref("tenant", "a")) }.assert().isFalse()
     }
 
+    @Test
+    fun `a single-aggregate page target failure with skips parks the aggregate and completes the walk`() {
+        val log = InMemoryEventLog()
+        unstamped(log, listOf("b"), "finance")
+        val target = object : AccessStamps {
+            override suspend fun stamp(
+                ref: AggregateRef,
+                access: Map<String, Any?>,
+                asOf: Int,
+                from: Int,
+                until: Int,
+            ): Int = 0
+
+            override suspend fun stampAll(stamps: List<AccessStamp>): Int {
+                throw StorageRefusedException("bad mapping for single aggregate page")
+            }
+        }
+        val walking = walkingOf(log)
+        walking.target(type, target)
+
+        val walk = completed(walking)
+        walk.completed.assert().isTrue()
+        runBlocking { ledger.isParked(parked, poisoned) }.assert().isTrue()
+    }
+
     private companion object {
         const val POISON = "poison"
         const val STOPPING = "stopping"

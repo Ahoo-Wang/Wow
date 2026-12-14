@@ -460,12 +460,16 @@ class AccessWalking(
     // Isolates an unrecoverable target failure to its aggregate when skips is set.
     @Suppress("TooGenericExceptionCaught")
     private suspend fun flushTarget(target: AccessStamps, stamps: List<AccessStamp>) {
+        if (stamps.size == 1) {
+            attempt(stamps.single().ref) { target.stampAllIn(stamps, options.stampBatch) }
+            return
+        }
         try {
             target.stampAllIn(stamps, options.stampBatch)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            if (!isolatableTargetFailure(failure, stamps.size)) {
+            if (!isolatableTargetFailure(failure)) {
                 throw failure
             }
             stamps.forEach { stamp ->
@@ -474,8 +478,8 @@ class AccessWalking(
         }
     }
 
-    private fun isolatableTargetFailure(failure: Exception, count: Int): Boolean {
-        if (skips == null || count <= 1) {
+    private fun isolatableTargetFailure(failure: Exception): Boolean {
+        if (skips == null || refused(failure)) {
             return false
         }
         return failure !is StorageUnavailableException && failure !is StorageTimeoutException
