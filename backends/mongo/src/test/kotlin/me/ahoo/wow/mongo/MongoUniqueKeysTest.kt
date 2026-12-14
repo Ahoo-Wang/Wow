@@ -14,6 +14,7 @@
 package me.ahoo.wow.mongo
 
 import com.mongodb.MongoCommandException
+import com.mongodb.MongoException
 import com.mongodb.MongoNamespace
 import com.mongodb.MongoTimeoutException
 import com.mongodb.ServerAddress
@@ -178,6 +179,60 @@ class MongoUniqueKeysTest {
             .doesNotContain(denied.message)
             .doesNotContain("lsid")
             .doesNotContain("maxTimeMS")
+    }
+
+    @Test
+    fun `a hinted write refused for a missing index marks the collection lost and remakes it under auto`() {
+        val allIndexes = held + Document("key", Document("due", 1)).append("name", "by_due")
+        val collection = collection { allIndexes }
+        every { collection.createIndex(any(), any<IndexOptions>()) } returns "ok"
+        val keys = MongoUniqueKeys(listOf(key, due), Ddl.AUTO, held = "items")
+        keys.hint.assert().isEqualTo("the_key")
+
+        // A succeeding write returns its value, and a non-hint MongoException passes through unchanged.
+        fun failWith(failure: MongoException): Nothing = throw failure
+        keys.hinted(collection) { 42 }.assert().isEqualTo(42)
+        val other = MongoException(11000, "E11000 duplicate key error")
+        assertThrows<MongoException> { keys.hinted(collection) { failWith(other) } }.assert().isSameAs(other)
+
+        // A refused hint throws IllegalStateException naming the collection and key, and marks the collection lost.
+        val missingHint = MongoException(
+            MongoFailures.BAD_VALUE,
+            "hint provided does not correspond to an existing index",
+        )
+        assertThrows<IllegalStateException> { keys.hinted(collection) { failWith(missingHint) } }
+            .message.assert().contains("things").contains("the_key").contains("items")
+        // A second refusal before remake still throws without duplicating the lost marker.
+        assertThrows<IllegalStateException> { keys.hinted(collection) { failWith(missingHint) } }
+            .message.assert().contains("the_key")
+
+        // The next beforeWrite under auto remakes every index and clears the lost marker.
+        keys.beforeWrite(collection)
+        verify(exactly = 2) { collection.createIndex(any(), any<IndexOptions>()) }
+        // Once remade, subsequent beforeWrite under auto does nothing again.
+        keys.beforeWrite(collection)
+        verify(exactly = 2) { collection.createIndex(any(), any<IndexOptions>()) }
+    }
+
+    @Test
+    fun `a lost collection under validate or none is verified again on the next write`() {
+        listOf(Ddl.VALIDATE, Ddl.NONE).forEach { ddl ->
+            var listing = emptyList<Document>()
+            val collection = collection { listing }
+            val keys = MongoUniqueKeys(listOf(key), ddl)
+            val missingHint = MongoException(
+                MongoFailures.BAD_VALUE,
+                "hint provided does not correspond to an existing index",
+            )
+            assertThrows<IllegalStateException> { keys.hinted(collection) { throw missingHint } }
+            assertThrownBy<IllegalStateException> { keys.beforeWrite(collection) }
+                .hasMessageContaining("under ddl ${ddl.name.lowercase()}")
+                .hasMessageContaining("the_key")
+            listing = held
+            keys.beforeWrite(collection)
+            keys.beforeWrite(collection)
+            verify(exactly = 2) { collection.listIndexes() }
+        }
     }
 
     private companion object {

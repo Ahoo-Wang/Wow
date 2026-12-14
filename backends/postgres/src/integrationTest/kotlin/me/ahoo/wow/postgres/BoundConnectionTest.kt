@@ -188,6 +188,30 @@ class BoundConnectionTest {
     }
 
     @Test
+    fun `a write transaction pins READ COMMITTED in one round trip even when the session defaults to REPEATABLE READ`() {
+        timed.connection.use { pooled ->
+            val original = pooled.transactionIsolation
+            pooled.transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ
+            try {
+                val counted = RoundTrips(pooled)
+                var trips = 0
+                val isolation = inTransaction(counted.connection, readOnly = false) { bound ->
+                    bound.prepareStatement("SELECT current_setting('transaction_isolation')").use { query ->
+                        query.executeQuery().use { rows ->
+                            rows.next()
+                            rows.getString(1)
+                        }
+                    }.also { trips = counted.executions }
+                }
+                isolation.assert().isEqualTo("read committed")
+                trips.assert().isEqualTo(1)
+            } finally {
+                pooled.transactionIsolation = original
+            }
+        }
+    }
+
+    @Test
     fun `a query whose statement returns no rows fails as plain JDBC does`() {
         assertThrownBy<SQLException> {
             transaction { bound ->
@@ -290,10 +314,18 @@ class BoundConnectionTest {
     }
 
     @Test
-    fun `a connection without a bound is given to the block as it is`() {
+    fun `a connection without a network timeout still pins READ COMMITTED via BoundConnection`() {
         PostgresFixture.dataSource.connection.use { connection ->
             connection.setNetworkTimeout(PostgresTimeouts.DIRECT, 0)
-            inTransaction(connection) { it.assert().isSameAs(connection) }
+            inTransaction(connection) { bound ->
+                bound.assert().isInstanceOf(BoundConnection::class.java)
+                bound.prepareStatement("SELECT current_setting('transaction_isolation')").use { query ->
+                    query.executeQuery().use { rows ->
+                        rows.next()
+                        rows.getString(1).assert().isEqualTo("read committed")
+                    }
+                }
+            }
         }
     }
 
@@ -400,18 +432,20 @@ class BoundConnectionTest {
             val bound = PostgresTimeouts.transactionBound(connection, null, false)
             PostgresTimeouts.transactionBound(connection, null, false).assert().isSameAs(bound)
             val query = PostgresTimeouts.transactionBound(connection, 500, true)
-            query!!.alone.assert().isEqualTo(
+            query.alone.assert().isEqualTo(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; SET LOCAL statement_timeout = 500; " +
                     "SET LOCAL lock_timeout = 2000; SET LOCAL idle_in_transaction_session_timeout = 6000",
             )
             PostgresTimeouts.transactionBound(connection, 500, true).assert().isSameAs(query)
-            PostgresTimeouts.transactionBound(connection, 600, true)!!.alone
+            PostgresTimeouts.transactionBound(connection, 600, true).alone
                 .assert().contains("statement_timeout = 600")
-            PostgresTimeouts.transactionBound(connection, 500, false)!!.alone.assert().doesNotContain("READ ONLY")
+            PostgresTimeouts.transactionBound(connection, 500, false).alone
+                .assert().contains("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").doesNotContain("READ ONLY")
             connection.setNetworkTimeout(PostgresTimeouts.DIRECT, 4_000)
-            PostgresTimeouts.transactionBound(connection, null, false)!!.alone.assert().contains("lock_timeout = 3000")
+            PostgresTimeouts.transactionBound(connection, null, false).alone.assert().contains("lock_timeout = 3000")
             connection.setNetworkTimeout(PostgresTimeouts.DIRECT, 0)
-            PostgresTimeouts.transactionBound(connection, null, false).assert().isNull()
+            PostgresTimeouts.transactionBound(connection, null, false).alone
+                .assert().isEqualTo("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         }
     }
 

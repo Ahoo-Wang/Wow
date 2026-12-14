@@ -17,6 +17,7 @@ import com.mongodb.client.model.Indexes
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.AggregateIdsFilter
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
@@ -27,6 +28,7 @@ import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.query.backend.QueryBackend
@@ -114,4 +116,86 @@ class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
                 days(dense = true, having = having).assert().describedAs("residual $label").isEqualTo(expected)
             }
         }
+
+    @Test
+    fun `groups ordered by ANY, FIRST or LAST of drifted object, array and boolean agree natively and after dense fill`(): Unit =
+        runBlocking {
+            // #9038: a STRING field holding objects, arrays, booleans, strings, numbers and nulls orders identically
+            // in MongoDB's list sort, native aggregation $sort, and core residual BoundedTopRows after a dense fill.
+            val values = listOf(
+                "d1" to """{"k":2}""",
+                "d2" to """{"k":10}""",
+                "d3" to "true",
+                "d4" to "[2,10]",
+                "d5" to """"a"""",
+                "d6" to "5",
+                "d7" to """[null,"z"]""",
+                "d8" to "null",
+            )
+            val fixture = given(
+                values.mapIndexed { index, (id, json) ->
+                    snapshot(id, """{"name":"$id","createdAt":${T0 + index * DAY},"probeText":$json}""")
+                },
+            )
+            val probeText = QueryField("state.probeText")
+            val createdAt = QueryField("state.createdAt")
+            val filter = AggregateIdsFilter(values.map { it.first })
+            val metrics = listOf(
+                AggregationMetric.Any(probeText, "value"),
+                AggregationMetric.First(probeText, "value", createdAt),
+                AggregationMetric.Last(probeText, "value", createdAt),
+            )
+            val groups = listOf(
+                AggregationGroup.Terms(QueryField("state.name"), "group"),
+                AggregationGroup.DateHistogram(createdAt, "group", AggregationDateUnit.DAY, dense = true),
+            )
+            Sort.Direction.entries.forEach { direction ->
+                val listed = fixture.ids(
+                    filter,
+                    listOf(Sort(probeText, direction), Sort(QueryField("aggregateId"), Sort.Direction.ASC)),
+                )
+                val expected = if (direction == Sort.Direction.ASC) {
+                    listOf("d7", "d8", "d4", "d6", "d5", "d1", "d2", "d3")
+                } else {
+                    listOf("d3", "d2", "d1", "d7", "d5", "d4", "d6", "d8")
+                }
+                listed.assert().isEqualTo(expected)
+                assertDriftedGroupOrder(fixture, filter, values, groups, metrics, direction, listed)
+            }
+        }
+
+    private suspend fun assertDriftedGroupOrder(
+        fixture: Fixture,
+        filter: AggregateIdsFilter,
+        values: List<Pair<String, String>>,
+        groups: List<AggregationGroup>,
+        metrics: List<AggregationMetric>,
+        direction: Sort.Direction,
+        listed: List<String>,
+    ) {
+        groups.forEach { group ->
+            metrics.forEach { metric ->
+                listOf(values.size, 3).forEach { limit ->
+                    val rows = fixture.aggregate(
+                        AggregationQuery(
+                            filter = filter,
+                            groupBy = listOf(group),
+                            metrics = listOf(metric),
+                            sort = listOf(
+                                Sort(QueryField("value"), direction),
+                                Sort(QueryField("group"), Sort.Direction.ASC),
+                            ),
+                            limit = limit,
+                        ),
+                    )
+                    val keys = rows.map { row ->
+                        val key = row.path("group")
+                        if (key.isString) key.stringValue() else values[((key.longValue() - T0) / DAY).toInt()].first
+                    }
+                    val label = "${metric.javaClass.simpleName} by ${group.javaClass.simpleName} $direction top $limit"
+                    keys.assert().describedAs(label).isEqualTo(listed.take(limit))
+                }
+            }
+        }
+    }
 }

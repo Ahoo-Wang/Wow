@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo
 
+import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoCommandException
 import com.mongodb.MongoConnectionPoolClearedException
 import com.mongodb.MongoException
@@ -44,11 +45,23 @@ internal object MongoFailures {
     /** The server's error code of a document beyond the BSON size limit. */
     const val BSON_OBJECT_TOO_LARGE = 10334
 
+    /**
+     * The server's error code of a document an upsert would insert beyond the 16 MiB BSON size limit, where an insert
+     * gets [BSON_OBJECT_TOO_LARGE].
+     */
+    const val UPSERT_TOO_LARGE = 17420
+
     /** The server's refusal of an action the account is not granted. */
     const val UNAUTHORIZED = 13
 
     /** The server's refusal of a document its collection's validator does not take. */
     const val DOCUMENT_VALIDATION_FAILURE = 121
+
+    /** The server's refusal of a value a command may not take, among them a hint that names no index (`BadValue`). */
+    const val BAD_VALUE = 2
+
+    /** What the server says of a hint that names no index of the collection: [BAD_VALUE]'s text for it. */
+    private const val NO_HINTED_INDEX = "hint provided does not correspond to an existing index"
 
     /** The label of an error whose attempt the server says wrote nothing. */
     const val NO_WRITES_PERFORMED = "NoWritesPerformed"
@@ -71,6 +84,17 @@ internal object MongoFailures {
             else -> failure.javaClass.simpleName
         }
     }
+
+    /**
+     * Whether [failure], or one of its write errors, refuses a write because the index its hint names does not exist:
+     * the collection no longer has the unique key the write stands on (#8171). The refused write wrote nothing.
+     */
+    fun isHintRefused(failure: MongoException): Boolean =
+        isHintRefused(failure.code, failure.message) ||
+            failure is MongoBulkWriteException && failure.writeErrors.any { isHintRefused(it.code, it.message) }
+
+    private fun isHintRefused(code: Int, message: String?): Boolean =
+        code == BAD_VALUE && message?.contains(NO_HINTED_INDEX) == true
 
     /** Whether [failure] is a transient failure of the server or the connection. */
     fun isTransient(failure: MongoException): Boolean =
@@ -148,12 +172,13 @@ internal object MongoFailures {
     }
 
     /**
-     * Whether [failure] is the server refusing a document beyond its size limit (`BSONObjectTooLarge`): the stream
-     * written can never be stored, so it is refused rather than left unknown. The driver usually
-     * refuses such a document before sending it, with a `BsonMaximumSizeExceededException`, which is no
-     * [MongoException].
+     * Whether [failure] is the server refusing a document beyond its size limit (`BSONObjectTooLarge` on an insert,
+     * [UPSERT_TOO_LARGE] on an upsert): the document can never be stored, so it is refused rather than left unknown.
+     * The driver usually refuses a document whose command exceeds its own check before sending it, with a
+     * `BsonMaximumSizeExceededException`, which is no [MongoException].
      */
-    fun isTooLarge(failure: MongoException): Boolean = failure.code == BSON_OBJECT_TOO_LARGE
+    fun isTooLarge(failure: MongoException): Boolean =
+        failure.code == BSON_OBJECT_TOO_LARGE || failure.code == UPSERT_TOO_LARGE
 
     /**
      * [failure] as the [StorageRefusedException] every backend refuses a value with, when [document] is one the store

@@ -74,7 +74,8 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         val commits = counted.commits
         // Every row is new: the insert adds them all, the update moves none.
         batched.saveAll(group, (0 until 8).map { Checkpoint.of("snapshot", it, 10L + it) })
-        counted.since(mark).map { it.substringBefore(' ') }.assert().containsExactly("INSERT", "UPDATE")
+        counted.since(mark).map { it.substringAfterLast("; ").substringBefore(' ') }
+            .assert().containsExactly("INSERT", "UPDATE")
         (counted.commits - commits).assert().isEqualTo(1)
         (0 until 8).map { batched.load(group, "snapshot", it) }.assert().isEqualTo((0 until 8).map { 10L + it })
         // A batch moves positions forward only, in one commit again.
@@ -93,7 +94,8 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         batched.saveAll(group, (0 until 64).map { Checkpoint.of("saga", it, 1) })
         val mark = counted.begin()
         batched.saveAll(group, (0 until 64).map { Checkpoint.of("saga", it, 2) })
-        counted.since(mark).map { it.substringBefore(' ') }.assert().containsExactly("INSERT", "UPDATE")
+        counted.since(mark).map { it.substringAfterLast("; ").substringBefore(' ') }
+            .assert().containsExactly("INSERT", "UPDATE")
         (0 until 64).map { batched.load(group, "saga", it) }.assert().allMatch { it == 2L }
     }
 
@@ -110,7 +112,8 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
                 group,
                 listOf(Checkpoint.of("s", 0, 9), Checkpoint.of("s", 1, 3), Checkpoint.of("s", 2, 4)),
             )
-            counted.since(mark).map { it.substringBefore(' ') }.assert().containsExactly("INSERT", "UPDATE")
+            counted.since(mark).map { it.substringAfterLast("; ").substringBefore(' ') }
+                .assert().containsExactly("INSERT", "UPDATE")
             batched.load(group, "s", 0).assert().isEqualTo(9L)
             batched.load(group, "s", 1).assert().isEqualTo(5L)
             batched.load(group, "s", 2).assert().isEqualTo(4L)
@@ -212,7 +215,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
     private fun insertWaiting(): Boolean = PostgresFixture.dataSource.connection.use { connection ->
         connection.prepareStatement(
             "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'transactionid' " +
-                "AND query LIKE 'INSERT INTO ${PostgresCheckpointStore.TABLE}%'",
+                "AND query LIKE '%INSERT INTO ${PostgresCheckpointStore.TABLE}%'",
         ).use { query -> query.executeQuery().use { rows -> rows.next() && rows.getInt(1) > 0 } }
     }
 

@@ -321,7 +321,8 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
         store.covered = true
         val covered = counted.begin()
         store.saveAll(batch(2)).forEach { it.assert().isEqualTo(SnapshotSaveOutcome.Written) }
-        counted.since(covered).single().assert().startsWith("SET LOCAL synchronous_commit = off; ")
+        counted.since(covered).single().assert()
+            .startsWith("SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit = off; ")
     }
 
     @Test

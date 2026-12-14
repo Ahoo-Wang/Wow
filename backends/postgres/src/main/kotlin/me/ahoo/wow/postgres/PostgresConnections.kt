@@ -17,35 +17,78 @@ import java.sql.Connection
 import javax.sql.DataSource
 
 /**
- * Runs [block] with a connection of this data source in autocommit mode, and returns the connection with the
- * autocommit mode it was borrowed in.
+ * Runs [block] with a connection of this data source in autocommit mode, pinned to `READ COMMITTED` when
+ * [readCommitted] is true (#8446), and returns the connection with the autocommit mode and isolation level it was
+ * borrowed in.
  *
  * Every PostgreSQL store writes with single statements that must be durable once they return: an append reported
  * committed, a lease acquired, a checkpoint saved. A pool configured with `auto-commit=false` (a common Hibernate
  * setting a host may share with Wow) would open an implicit transaction for them that the pool rolls back when the
- * connection is returned, after the store reported success. So the stores do not rely on the pool's default: they
- * turn autocommit on for what they borrow, which costs nothing when it is already on (pgjdbc and HikariCP skip a
- * change to the current mode), and put it back as they found it, so the pool and the next borrower see the
- * connection unchanged. Refusing such a pool instead would make the host give Wow a pool of its own.
+ * connection is returned, after the store reported success. Likewise, a database, role or pool configured with
+ * `default_transaction_isolation` of `repeatable read` or `serializable` would fail contended writes (such as the
+ * counter-row bump on appends) with SQLSTATE `40001`. So the stores do not rely on the pool's defaults: they turn
+ * autocommit on and pin `READ COMMITTED` for what they borrow, which costs nothing when already set (HikariCP reads
+ * cached state), and put both back as they found them, so the pool and the next borrower see the connection unchanged.
  *
  * The few operations that need a transaction open one on the connection this gives them and restore autocommit
- * after it ([inTransaction]).
+ * after it ([inTransaction]); read-only queries pass `readCommitted = false` since they immediately set
+ * `REPEATABLE READ, READ ONLY` inside [inTransaction].
  */
-internal inline fun <T> DataSource.autoCommitted(block: (Connection) -> T): T = connection.use { connection ->
-    val original = connection.autoCommit
-    if (!original) {
+internal inline fun <T> DataSource.autoCommitted(block: (Connection) -> T): T =
+    autoCommitted(readCommitted = true, block = block)
+
+internal inline fun <T> DataSource.autoCommitted(
+    readCommitted: Boolean,
+    block: (Connection) -> T,
+): T = connection.use { connection ->
+    val originalAutoCommit = connection.autoCommit
+    if (!originalAutoCommit) {
         connection.autoCommit = true
     }
+    var originalIsolation: Int? = null
     var primary: Throwable? = null
     try {
+        if (readCommitted) {
+            originalIsolation = pinReadCommitted(connection)
+        }
         block(connection)
     } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
         primary = failure
         throw failure
     } finally {
-        if (!original) {
-            runCleanup(primary) { connection.autoCommit = false }
-        }
+        restoreConnection(connection, originalAutoCommit, originalIsolation, primary)
+    }
+}
+
+/**
+ * Pins [connection] to [Connection.TRANSACTION_READ_COMMITTED] when its current isolation level is another concrete
+ * level, returning the level to restore on release, or `null` when no change was needed (#8446).
+ */
+internal fun pinReadCommitted(connection: Connection): Int? {
+    val current = connection.transactionIsolation
+    if (current == Connection.TRANSACTION_READ_COMMITTED || current == Connection.TRANSACTION_NONE) {
+        return null
+    }
+    connection.transactionIsolation = Connection.TRANSACTION_READ_COMMITTED
+    return current
+}
+
+/** Restores [originalIsolation] and [originalAutoCommit] on [connection], suppressing secondary failures on [primary]. */
+internal fun restoreConnection(
+    connection: Connection,
+    originalAutoCommit: Boolean,
+    originalIsolation: Int?,
+    primary: Throwable?,
+) {
+    var failure = primary
+    if (originalIsolation != null) {
+        failure = suppressCleanup(failure) { connection.transactionIsolation = originalIsolation }
+    }
+    if (!originalAutoCommit) {
+        failure = suppressCleanup(failure) { connection.autoCommit = false }
+    }
+    if (primary == null && failure != null) {
+        throw failure
     }
 }
 
@@ -70,7 +113,7 @@ internal inline fun <T> inTransaction(
     var primary: Throwable? = null
     try {
         val bound = PostgresTimeouts.transactionBound(connection, statementMillis, readOnly, asynchronous)
-        return block(if (bound == null) connection else BoundConnection(connection, bound)).also {
+        return block(BoundConnection(connection, bound)).also {
             connection.commit()
             committed = true
         }

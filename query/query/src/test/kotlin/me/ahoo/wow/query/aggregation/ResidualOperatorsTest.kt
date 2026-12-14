@@ -344,7 +344,7 @@ class ResidualOperatorsTest {
     }
 
     @Test
-    fun `top rows order objects and arrays after every scalar, by their JSON text`() {
+    fun `top rows order objects and arrays in BSON order before booleans, arrays by extremum`() {
         val rows = listOf(
             mapOf("id" to "object", "value" to mapOf("nested" to 1)).toObjectNode(),
             mapOf("id" to "array", "value" to listOf(1)).toObjectNode(),
@@ -353,7 +353,10 @@ class ResidualOperatorsTest {
 
         selectTopRows(rows, listOf(Sort(QueryField("value"), Sort.Direction.ASC)), limit = 3)
             .map { it.path("id").asString() }
-            .assert().containsExactly("boolean", "array", "object")
+            .assert().containsExactly("array", "object", "boolean")
+        selectTopRows(rows, listOf(Sort(QueryField("value"), Sort.Direction.DESC)), limit = 3)
+            .map { it.path("id").asString() }
+            .assert().containsExactly("boolean", "object", "array")
     }
 
     @Test

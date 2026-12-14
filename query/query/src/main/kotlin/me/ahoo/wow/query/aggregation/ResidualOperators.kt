@@ -22,7 +22,7 @@ import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.backend.exactHavingOperand
-import me.ahoo.wow.query.backend.orderOf
+import me.ahoo.wow.query.backend.sortOrderOf
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
@@ -165,9 +165,10 @@ internal class DatePartFill(
  * Keeps the first [limit] rows under [sort] while rows stream in, holding at most [limit] of them. Sort fields that
  * are [groupAliases] keep the order the backend emitted the groups in, since the storage's group order (dates,
  * keywords) is not necessarily the JSON order of the keys; metric fields compare as a list orders the same values
- * ([orderOf]): nulls first, a number exactly, whatever its width, a value [readings] reads as a date by its instant,
- * and values of different kinds by kind (numbers, strings, booleans, then any other value by its JSON text), so a
- * metric of a field declared with several types, or stored with values of several kinds, orders as its list does.
+ * ([sortOrderOf]): nulls first, a number exactly, whatever its width, a value [readings] reads as a date by its instant,
+ * and values of different kinds by BSON kind (numbers, strings, objects, arrays, booleans; arrays by their least
+ * element ascending and greatest descending), so a metric of a field declared with several types, or stored with values
+ * of several kinds, orders as its list does (#9038).
  */
 internal class BoundedTopRows(
     sort: List<Sort>,
@@ -217,8 +218,7 @@ private fun rankedRowComparator(
         val path = field.field.path
         val comparison = groupIndexes[path]?.let { index ->
             left.groupOrder[index].compareTo(right.groupOrder[index])
-        } ?: orderOf(left.row[path], right.row[path], readings[path])
-            .let { if (field.direction == Sort.Direction.ASC) it else -it }
+        } ?: sortOrderOf(left.row[path], right.row[path], field.direction == Sort.Direction.ASC, readings[path])
         comparison.takeIf { it != 0 }
     } ?: 0
 }

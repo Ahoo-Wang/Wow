@@ -20,7 +20,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.RunningFunction
 import me.ahoo.wow.api.query.Sort
-import me.ahoo.wow.query.backend.orderOf
+import me.ahoo.wow.query.backend.sortOrderOf
 import me.ahoo.wow.query.backend.valueKey
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
@@ -65,7 +65,7 @@ private fun DerivedExpression.readsWindow(windowed: Set<String>): Boolean = when
 /**
  * Computes the [windowed] derived metrics of [query] over the complete [rows][apply], in declaration order, and
  * writes each row's metrics back in declaration order. A group key partitions, pairs and orders by its value read as
- * [readings] says ([valueKey], [orderOf]): `1` and `1.0` are one key, and a date is its instant.
+ * [readings] says ([valueKey], [sortOrderOf]): `1` and `1.0` are one key, and a date is its instant.
  */
 internal class GroupWindows(
     private val query: AggregationQuery,
@@ -143,11 +143,15 @@ internal class GroupWindows(
         val orderBy = window.order.field.path
         val tieBreak = groupAliases.filter { it != orderBy && it !in window.within }
         val comparator = Comparator<Int> { left, right ->
-            orderOf(rows[left][orderBy], rows[right][orderBy], readings[orderBy])
-                .let { if (window.order.direction == Sort.Direction.ASC) it else -it }
+            sortOrderOf(
+                rows[left][orderBy],
+                rows[right][orderBy],
+                window.order.direction == Sort.Direction.ASC,
+                readings[orderBy],
+            )
         }.thenComparator { left, right ->
             tieBreak.firstNotNullOfOrNull { alias ->
-                orderOf(rows[left][alias], rows[right][alias], readings[alias]).takeIf { it != 0 }
+                sortOrderOf(rows[left][alias], rows[right][alias], ascending = true, readings[alias]).takeIf { it != 0 }
             } ?: 0
         }
         partitions(rows, window.within).forEach { partition ->

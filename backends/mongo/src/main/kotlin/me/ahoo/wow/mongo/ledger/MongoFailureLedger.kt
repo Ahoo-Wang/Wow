@@ -153,9 +153,12 @@ class MongoFailureLedger(
             )
             .append(NEXT_ATTEMPT_AT, either(literal(entry.nextAttemptAt), null))
             .append(REVISION, either(0L, Document("\$add", listOf(STORED_REVISION, 1L))))
-        conditionalUpsert { upsert ->
-            val result = ledger.updateOne(earlier, listOf(Document("\$set", placed)), UpdateOptions().upsert(upsert))
-            result.matchedCount > 0 || result.upsertedId != null
+        keys.hinted(ledger) {
+            conditionalUpsert { upsert ->
+                val options = UpdateOptions().upsert(upsert).hintString(LEDGER_KEY)
+                val result = ledger.updateOne(earlier, listOf(Document("\$set", placed)), options)
+                result.matchedCount > 0 || result.upsertedId != null
+            }
         }
     }
 
