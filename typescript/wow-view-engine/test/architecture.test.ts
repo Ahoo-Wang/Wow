@@ -259,9 +259,9 @@ const src = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
 
 /**
  * Dependencies that may be imported outside `ui`. Every other runtime or peer
- * dependency declared in package.json is derived as UI-only (React peers may
- * also be used by the `react` layer), so a new React dependency cannot reach a
- * headless layer without being listed here explicitly.
+ * dependency declared in package.json is derived as UI-only (`['ui']`), so a
+ * new UI dependency or optional peer cannot reach `react` or a headless layer
+ * without being listed here explicitly.
  */
 const HEADLESS_DEPENDENCIES: Record<string, readonly Location[]> = {
   [WOW]: [
@@ -281,6 +281,7 @@ const HEADLESS_DEPENDENCIES: Record<string, readonly Location[]> = {
   mingo: ['testing'],
   // The adapter is a hook: React, and the router it adapts, there alone.
   react: ['react', 'ui', 'react-router'],
+  'react-dom': ['react', 'ui'],
   'react-router': ['react-router'],
 };
 
@@ -299,9 +300,9 @@ const THIRD_PARTY: Record<string, readonly Location[]> = Object.fromEntries([
   ...Object.keys(manifest.dependencies ?? {}).map(
     name => [name, HEADLESS_DEPENDENCIES[name] ?? ['ui']] as const,
   ),
-  // wow-client is a peer too; the headless list above still decides it.
+  // Peers default to UI-only too; React, wow-client, mingo and react-router are listed above.
   ...Object.keys(manifest.peerDependencies ?? {}).map(
-    name => [name, HEADLESS_DEPENDENCIES[name] ?? ['react', 'ui']] as const,
+    name => [name, HEADLESS_DEPENDENCIES[name] ?? ['ui']] as const,
   ),
 ]);
 

@@ -47,7 +47,9 @@
 //    regression ceiling in `scripts/size-budget.json` (not a size target).
 // 13. `mingo`, an optional peer, is imported by `/testing` and by no other entry.
 // 14. `react-router`, an optional peer, is imported by `/react-router` and by
-//    no other entry.
+//    no other entry; `@base-ui/react`, `lucide-react` and
+//    `react-error-boundary`, optional peers of `/ui`, are imported by `/ui`
+//    and by no other entry.
 // 15. Every package the built code imports is declared, and every dependency
 //    is imported rather than inlined.
 // 16. The package shape: `default` beside `import`, `./package.json`
@@ -1145,6 +1147,32 @@ for (const entry of ['.', './react', './ui', './testing']) {
     [],
     `${entry} loads react-router, an optional peer only /react-router may import: ${offending.join(', ')}`,
   );
+}
+
+// 14b. `@base-ui/react`, `lucide-react` and `react-error-boundary` are
+// optional peers of `/ui` alone (#9490): `/ui` imports each, and nothing
+// another entry loads — statically or on demand — does, so a headless or
+// `/react`-only host never needs them installed.
+for (const peer of ['@base-ui/react', 'lucide-react', 'react-error-boundary']) {
+  const escaped = peer.replace(/[/.\\-]/g, '\\$&');
+  const importsPeer = file =>
+    new RegExp(
+      `\\bfrom\\s*["']${escaped}(?:/[^"']*)?["']|import\\(\\s*["']${escaped}(?:/[^"']*)?["']\\)`,
+    ).test(readFileSync(file, 'utf8'));
+  assert.ok(
+    uiFiles.some(importsPeer),
+    `/ui no longer imports ${peer}: drop the optional peer, or say why it stays`,
+  );
+  for (const entry of ['.', './react', './testing', './react-router']) {
+    const files = entryFiles(entry);
+    const reached = [...files, ...lazyChunks(files)];
+    const offending = reached.filter(importsPeer);
+    assert.deepEqual(
+      offending,
+      [],
+      `${entry} loads ${peer}, an optional peer only /ui may import: ${offending.join(', ')}`,
+    );
+  }
 }
 
 // 15. The manifest says what a host installs, and the build keeps to it:

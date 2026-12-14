@@ -24,10 +24,17 @@ catalogs:
     '@ahoo-wang/fetcher': '^5.1.5 || ^6.0.0 || ^8.0.0-rc.1'
     '@ahoo-wang/fetcher-decorator': '^5.1.5 || ^6.0.0 || ^8.0.0-rc.1'
     '@ahoo-wang/fetcher-eventstream': '^5.1.5 || ^6.0.0 || ^8.0.0-rc.1'
+    # Optional: only the view engine's /ui entry loads them (#9490).
+    # 1.1.0 is the first release shipping `@base-ui/react/csp-provider`.
+    '@base-ui/react': '^1.1.0'
+    # 0.518.0 is the first release exporting every `*Icon` symbol `/ui` imports (incl. `FileQuestionMarkIcon`).
+    lucide-react: '>=0.518.0 <1.0.0 || ^1.0.0'
     # Optional: only the view engine's /testing entry loads it (D65).
     mingo: ^7.2.4
     react: ^19.0.0
     react-dom: ^19.0.0
+    # Optional: only the view engine's /ui entry loads it (#9490); v6 adds ESM and `error: unknown` semantics.
+    react-error-boundary: '^6.0.0'
     # Optional: only the view engine's /react-router entry loads it (host-integration.md 4.2).
     react-router: ^7.0.0 || ^8.0.0
 

@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import {
   ALLOWED_FETCHER_DIAGNOSTICS,
   ENTRIES,
+  OPTIONAL_PEERS,
   STYLESHEETS,
   TYPESCRIPT_VERSIONS,
   annotation,
@@ -79,6 +80,26 @@ test('the consumer smoke reaches every entry, style sheet and bin of every publi
       PUBLISHED.some(dir => entry.startsWith(manifest(dir).name)),
       `${entry}: not a published package`,
     );
+});
+
+test('the consumer smoke installs every optional peer of wow-view-engine that no other published package requires', () => {
+  const requiredByOthers = new Set(
+    PUBLISHED.filter(dir => dir !== 'typescript/wow-view-engine').flatMap(
+      dir => {
+        const pkg = manifest(dir);
+        return Object.keys(pkg.peerDependencies ?? {}).filter(
+          name => !pkg.peerDependenciesMeta?.[name]?.optional,
+        );
+      },
+    ),
+  );
+  const viewEngine = manifest('typescript/wow-view-engine');
+  const expected = Object.entries(viewEngine.peerDependenciesMeta ?? {})
+    .filter(([, meta]) => meta?.optional)
+    .map(([name]) => name)
+    .filter(name => !requiredByOthers.has(name))
+    .sort();
+  assert.deepEqual([...OPTIONAL_PEERS].sort(), expected);
 });
 
 test('consumers compile on the TypeScript floor and the latest 7.x, as the docs say', () => {
