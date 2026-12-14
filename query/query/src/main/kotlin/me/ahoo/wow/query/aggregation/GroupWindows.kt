@@ -169,10 +169,12 @@ internal class GroupWindows(
     private fun rank(window: DerivedExpression.Rank, rows: List<ObjectNode>): Array<Double?> {
         val result = arrayOfNulls<Double>(rows.size)
         partitions(rows, window.within).forEach { partition ->
-            val distinct = partition.mapNotNull { rows[it].number(window.metric) }.distinct()
+            val distinct = partition.mapNotNull { rows[it].number(window.metric)?.canonicalZero() }.distinct()
             val ranked = if (window.direction == Sort.Direction.ASC) distinct.sorted() else distinct.sortedDescending()
             val ranks = ranked.withIndex().associate { (index, value) -> value to (index + 1).toDouble() }
-            partition.forEach { index -> result[index] = rows[index].number(window.metric)?.let(ranks::getValue) }
+            partition.forEach { index ->
+                result[index] = rows[index].number(window.metric)?.canonicalZero()?.let(ranks::getValue)
+            }
         }
         return result
     }
@@ -195,6 +197,8 @@ private fun List<Double>.averageOrNull(): Double? {
 }
 
 private fun ObjectNode.number(metric: String): Double? = get(metric)?.takeIf(JsonNode::isNumber)?.doubleValue()
+
+private fun Double.canonicalZero(): Double = if (this == 0.0) 0.0 else this
 
 /** The DATE_HISTOGRAM key of [alias] in this row, or `null` when it has none. */
 private fun ObjectNode.bucket(alias: String): Long? = get(alias)?.takeIf(JsonNode::isIntegralNumber)?.longValue()

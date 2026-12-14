@@ -14,13 +14,18 @@
 package me.ahoo.wow.mongo
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.mongo.query.MongoSnapshotDocuments
 import org.bson.BsonDocument
+import org.bson.Document
 import org.bson.RawBsonDocument
 import org.bson.codecs.BsonDocumentCodec
 import org.bson.codecs.DocumentCodec
+import org.bson.types.Decimal128
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import tools.jackson.core.JacksonException
+import java.math.BigDecimal
 
 class ExactBsonTest {
     /** The bytes the driver writes for [document]. */
@@ -71,7 +76,7 @@ class ExactBsonTest {
         (streamed is JacksonException).assert().isEqualTo(tree is JacksonException)
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     fun `exact decimal refusals name the field path, never the numeric value (#8115)`() {
         val longDecimal = "1.234567890123456789012345678901234567890"
         val longInt = "12345678901234567890123456789012345678"
@@ -104,10 +109,77 @@ class ExactBsonTest {
         bareClamped.message.assert().isEqualTo("A number is beyond what MongoDB stores exactly.")
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     fun `node converts a BSON double emitted by MongoDB aggregation stages to JSON`() {
         val node = ExactBson.node(1.5)
         node.isDouble.assert().isTrue()
         node.doubleValue().assert().isEqualTo(1.5)
+    }
+
+    @Test
+    fun `node converts Decimal128 negative zero forms preserving scale and maps NaN or infinity to null (#9310)`() {
+        // V10 writes the smallest Decimal128 exponent (-1E-6176); MongoDB $avg of [-1E-6176, 0] underflows to -0E-6176,
+        // and $toDecimal(-0.0) emits -0.0.
+        ExactBson.bson("""{"amount":-1E-6176}""").containsKey("amount").assert().isTrue()
+
+        val negativeZeros = listOf(
+            Decimal128.NEGATIVE_ZERO to BigDecimal.ZERO,
+            Decimal128.parse("-0.0") to BigDecimal("0.0"),
+            Decimal128.parse("-0.00") to BigDecimal("0.00"),
+            Decimal128.parse("-0E-6176") to BigDecimal("0E-6176"),
+            Decimal128.parse("-0E+6111") to BigDecimal("0E+6111"),
+        )
+        negativeZeros.forEach { (bson, expected) ->
+            val node = ExactBson.node(bson)
+            node.isBigDecimal.assert().describedAs("node for $bson").isTrue()
+            node.decimalValue().assert().describedAs("exact scale and value for $bson").isEqualTo(expected)
+        }
+
+        val nonZeroAndPositive = listOf(
+            Decimal128.POSITIVE_ZERO to BigDecimal.ZERO,
+            Decimal128.parse("-123.45") to BigDecimal("-123.45"),
+            Decimal128.parse("-1E-6176") to BigDecimal("-1E-6176"),
+            Decimal128.parse("123.45") to BigDecimal("123.45"),
+        )
+        nonZeroAndPositive.forEach { (bson, expected) ->
+            val node = ExactBson.node(bson)
+            node.isBigDecimal.assert().describedAs("node for $bson").isTrue()
+            node.decimalValue().assert().describedAs("exact value for $bson").isEqualTo(expected)
+        }
+
+        listOf(
+            Decimal128.NaN,
+            Decimal128.POSITIVE_INFINITY,
+            Decimal128.NEGATIVE_INFINITY,
+        ).forEach { nonFinite ->
+            ExactBson.node(nonFinite).isNull.assert().describedAs("non-finite $nonFinite").isTrue()
+        }
+    }
+
+    @Test
+    fun `snapshot read, json serialization and aggregation document paths handle Decimal128 negative zero (#9310)`() {
+        val state = Document("balance", Decimal128.parse("-0.00"))
+            .append("nested", Document("underflow", Decimal128.parse("-0E-6176")))
+            .append("values", listOf(Decimal128.NEGATIVE_ZERO, Decimal128.parse("-0.0")))
+        val snapshot = Document("tenant_id", "t1")
+            .append("aggregate_id", "a1")
+            .append("version", 1)
+            .append("deleted", false)
+            .append("state", state)
+
+        val record = MongoSnapshotDocuments.record(snapshot)
+        record.path("state").path("balance").decimalValue().assert().isEqualTo(BigDecimal("0.00"))
+        record.path("state").path("nested").path("underflow").decimalValue().assert().isEqualTo(BigDecimal("0E-6176"))
+        record.path("state").path("values")[0].decimalValue().assert().isEqualTo(BigDecimal.ZERO)
+        record.path("state").path("values")[1].decimalValue().assert().isEqualTo(BigDecimal("0.0"))
+
+        ExactBson.json(Document("balance", Decimal128.parse("-0.00"))).assert().isEqualTo("""{"balance":0.00}""")
+
+        val aggregationRow = ExactBson.node(
+            Document("avg", Decimal128.parse("-0E-6176"))
+                .append("band", Decimal128.parse("-0.0")),
+        )
+        aggregationRow.path("avg").decimalValue().assert().isEqualTo(BigDecimal("0E-6176"))
+        aggregationRow.path("band").decimalValue().assert().isEqualTo(BigDecimal("0.0"))
     }
 }

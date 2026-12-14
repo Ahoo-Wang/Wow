@@ -38,6 +38,7 @@ import java.math.MathContext.DECIMAL128
 import java.math.RoundingMode
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.sqrt
@@ -126,7 +127,8 @@ internal class InMemoryAggregation(
                 val expression = group.expression
                 if (expression != null) {
                     filters.expression(expression, at)
-                        ?.let { nodes.numberNode(floor(it / group.interval) * group.interval) } ?: nodes.nullNode()
+                        ?.let { (floor(it / group.interval) * group.interval).takeIf(Double::isFinite) }
+                        ?.let { nodes.numberNode(it.canonicalZero()) } ?: nodes.nullNode()
                 } else {
                     at.values(admitted.field(checkNotNull(group.field))).singleOrNull()?.decimalOrNull()
                         ?.let { nodes.numberNode(decimalBucket(it, group.interval)) } ?: nodes.nullNode()
@@ -198,7 +200,7 @@ internal class InMemoryAggregation(
     private fun distinct(metric: AggregationMetric.DistinctCount, members: List<RecordScope>): Int {
         val expression = metric.expression
         if (expression !is me.ahoo.wow.api.query.AggregationExpression.Field) {
-            return members.mapNotNull { filters.expression(expression, it) }.distinct().size
+            return members.mapNotNull { filters.expression(expression, it)?.canonicalZero() }.distinct().size
         }
         val field = admitted.field(expression.field)
         return members.flatMap { it.values(field).flattened() }
@@ -229,16 +231,49 @@ internal class InMemoryAggregation(
 
     private fun numeric(function: AggregationFunction, values: List<Double>): JsonNode {
         if (values.isEmpty()) return nodes.nullNode()
-        val mean = values.average()
         val result = when (function) {
             AggregationFunction.SUM -> values.sum()
-            AggregationFunction.AVG -> mean
+            AggregationFunction.AVG -> mean(values)
             AggregationFunction.MIN -> values.min()
             AggregationFunction.MAX -> values.max()
-            AggregationFunction.VARIANCE -> values.sumOf { (it - mean) * (it - mean) } / values.size
-            AggregationFunction.STDDEV -> sqrt(values.sumOf { (it - mean) * (it - mean) } / values.size)
+            AggregationFunction.VARIANCE -> spread(values, mean(values), stddev = false)
+            AggregationFunction.STDDEV -> spread(values, mean(values), stddev = true)
         }
         return nodes.numberNode(result)
+    }
+
+    /**
+     * The mean of [values], avoiding intermediate-sum overflow when the sum of finite values leaves the double range.
+     */
+    private fun mean(values: List<Double>): Double {
+        val sum = values.sum()
+        return if (sum.isFinite()) sum / values.size else values.sumOf { it / values.size }
+    }
+
+    /**
+     * Population standard deviation (when [stddev] is true) or variance of [values] around [mean]. Scaling deviations by
+     * their largest magnitude prevents intermediate squaring overflow on wide ranges (for example `[1e200, -1e200]` has
+     * finite standard deviation `1e200` and `[1e154, -1e154]` has finite variance `1e308`); when `x - mean` itself
+     * leaves the double range, halving before subtracting keeps the deviations finite.
+     */
+    private fun spread(values: List<Double>, mean: Double, stddev: Boolean): Double {
+        val maxAbs = values.maxOf { abs(it - mean) }
+        if (maxAbs == 0.0) return 0.0
+        if (maxAbs.isFinite()) {
+            val scaled = values.sumOf {
+                val delta = (it - mean) / maxAbs
+                delta * delta
+            } / values.size
+            return if (stddev) maxAbs * sqrt(scaled) else (maxAbs * scaled) * maxAbs
+        }
+        val halfMean = mean / 2.0
+        val maxHalf = values.maxOf { abs(it / 2.0 - halfMean) }
+        val scaled = values.sumOf {
+            val delta = (it / 2.0 - halfMean) / maxHalf
+            delta * delta
+        } / values.size
+        val fullStddev = (maxHalf * sqrt(scaled)) * 2.0
+        return if (stddev) fullStddev else fullStddev * fullStddev
     }
 
     private fun derived(expression: DerivedExpression, values: Map<String, Double?>): Double? = when (expression) {
@@ -338,3 +373,5 @@ internal class InMemoryAggregation(
         }
     }
 }
+
+private fun Double.canonicalZero(): Double = if (this == 0.0) 0.0 else this
