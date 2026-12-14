@@ -928,6 +928,7 @@ test('POST /reconcile requires valid OIDC identity and sweeps/drains on authoriz
   });
   const realFetch = globalThis.fetch;
   let sweptTerminated = false;
+  const queriedRunStatuses = [];
 
   globalThis.fetch = async (url, opts = {}) => {
     const u = String(url);
@@ -962,6 +963,8 @@ test('POST /reconcile requires valid OIDC identity and sweeps/drains on authoriz
       return new Response(JSON.stringify({ items: [] }), { status: 200 });
     }
     if (u.includes('/actions/runs')) {
+      const status = new URL(u).searchParams.get('status');
+      if (status) queriedRunStatuses.push(status);
       return new Response(JSON.stringify({ workflow_runs: [] }), {
         status: 200,
       });
@@ -1010,6 +1013,7 @@ test('POST /reconcile requires valid OIDC identity and sweeps/drains on authoriz
       drained: 0,
     });
     assert.equal(sweptTerminated, true);
+    assert.deepEqual(queriedRunStatuses, ['in_progress', 'queued', 'pending']);
   } finally {
     globalThis.fetch = realFetch;
     await new Promise(resolve => server.close(resolve));

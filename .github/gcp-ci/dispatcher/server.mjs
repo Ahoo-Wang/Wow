@@ -764,7 +764,9 @@ async function drainQueuedJobs(
   const queuedJobs = [];
   const seenRunIds = new Set();
 
-  for (const status of ['in_progress', 'queued']) {
+  // Include `pending` runs (e.g. concurrency-queued runs like GCP Cache Warm whose
+  // job is already `queued` while the run stays `pending` after cancelling a prior run).
+  for (const status of ['in_progress', 'queued', 'pending']) {
     const runsRes = await fetch(
       `https://api.github.com/repos/${config.allowedRepository}/actions/runs?status=${status}&per_page=15`,
       { headers: ghHeaders },
