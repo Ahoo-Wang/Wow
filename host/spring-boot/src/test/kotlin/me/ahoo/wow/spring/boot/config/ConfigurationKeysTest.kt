@@ -344,10 +344,18 @@ class ConfigurationKeysTest {
 
     @Test
     fun `a WOW_ environment variable of an absent module names the module`() {
-        val failure = assertThrows<WowConfigurationException> {
+        val cosid = assertThrows<WowConfigurationException> {
             ConfigurationKeys(emptyMap()).check(variables("WOW_COSID_AGGREGATEGENERATOR" to "cosid"))
         }
-        failure.message.assert().contains("WOW_COSID_AGGREGATEGENERATOR (needs wow-cosid on the class path)")
+        cosid.message.assert().contains("WOW_COSID_AGGREGATEGENERATOR (needs wow-cosid on the class path)")
+        val cocacheVar = assertThrows<WowConfigurationException> {
+            ConfigurationKeys(emptyMap()).check(variables("WOW_COCACHE_PUBLISH" to "shop.order"))
+        }
+        cocacheVar.message.assert().contains("WOW_COCACHE_PUBLISH (needs wow-cocache on the class path)")
+        val cocacheKey = assertThrows<WowConfigurationException> {
+            keys.check(environment("wow.cocache.publish" to "shop.order"))
+        }
+        cocacheKey.reason.assert().contains("needs wow-cocache on the class path")
     }
 
     @Test
