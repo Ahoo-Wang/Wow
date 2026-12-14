@@ -125,4 +125,13 @@ class QueryIndexRoutesTest {
         client(authorizer = CommandAuthorizer { _, _ -> Authorization.Allowed }).drop().status.assert().isEqualTo(403)
         asked.assert().isEmpty()
     }
+
+    @Test
+    fun `an ops request body with a number past 1000 digits should be refused as malformed JSON`() {
+        val digits1001 = "1" + "0".repeat(1000)
+        val refused = client().drop(body = """{"aggregate":"shop.cart","extra":$digits1001}""")
+        refused.status.assert().isEqualTo(400)
+        checkNotNull(refused.body)["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        asked.assert().isEmpty()
+    }
 }

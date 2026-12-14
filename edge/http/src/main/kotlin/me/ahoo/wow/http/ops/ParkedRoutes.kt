@@ -417,7 +417,7 @@ private class ParkedHandler(
         Negotiation.checkJsonBody(request, "The body", typeRequired = true)
         val bytes = request.awaitBytesOrNull()?.takeIf { it.isNotEmpty() } ?: return EMPTY
         val node = try {
-            HttpJson.mapper.readTree(bytes)
+            HttpJson.failures.requestReader.readTree(bytes)
         } catch (malformed: JacksonException) {
             throw badRequest("The body is not JSON: ${FailureReasons.DEFAULT.reasonOf(malformed)}")
         }

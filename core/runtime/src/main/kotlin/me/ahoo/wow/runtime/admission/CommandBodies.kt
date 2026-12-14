@@ -47,7 +47,7 @@ import java.util.concurrent.ConcurrentHashMap
  * refused too. A port refuses it like any property its command lacks, since there it can be a client's misspelt
  * "clear it".
  */
-internal class CommandBodies(private val mapper: JsonMapper, private val unknownNullIsAbsent: Boolean = false) {
+internal class CommandBodies(mapper: JsonMapper, private val unknownNullIsAbsent: Boolean = false) {
     private val failures = JsonReadFailures(mapper)
 
     /**
@@ -118,12 +118,8 @@ internal class CommandBodies(private val mapper: JsonMapper, private val unknown
             if (unknownNullIsAbsent) reader.withHandler(UnknownNullIsAbsent) else reader
         }
 
-    /** [bytes] as a tree, or null when they are not JSON. */
-    private fun treeOf(bytes: ByteArray): JsonNode? = try {
-        mapper.readTree(bytes)
-    } catch (_: JacksonException) {
-        null
-    }
+    /** [bytes] as a tree under the request reader's limits, or null when they are not valid request JSON. */
+    private fun treeOf(bytes: ByteArray): JsonNode? = failures.readRequestTree(bytes)
 }
 
 /**

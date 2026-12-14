@@ -60,10 +60,12 @@ class WowCosIdAutoConfigurationTest {
 
     @Test
     fun `wow-cosid-aggregate-generator should name CosId's generator of the types without their own`() {
-        runner(*COSID_PROPERTIES, "${WowCosIdAutoConfiguration.AGGREGATE_GENERATOR}=counter").run { context ->
-            val aggregates = context.getBean(CosIdAggregateIdGenerator::class.java)
-            aggregates.fallback.assert().isEqualTo("counter")
-            aggregates.next(AggregateType("shop", "cart")).toLong().assert().isPositive()
+        for (key in listOf(WowCosIdAutoConfiguration.AGGREGATE_GENERATOR, "wow.cosid.aggregateGenerator")) {
+            runner(*COSID_PROPERTIES, "$key=counter").run { context ->
+                val aggregates = context.getBean(CosIdAggregateIdGenerator::class.java)
+                aggregates.fallback.assert().describedAs(key).isEqualTo("counter")
+                aggregates.next(AggregateType("shop", "cart")).toLong().assert().isPositive()
+            }
         }
         runner(*COSID_PROPERTIES, "${WowCosIdAutoConfiguration.AGGREGATE_GENERATOR}= ").run { context ->
             context.getBean(CosIdAggregateIdGenerator::class.java).fallback.assert().isEqualTo("default")

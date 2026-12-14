@@ -13,8 +13,13 @@
 
 package me.ahoo.wow.query
 
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.BetweenFilter
+import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterExpression
@@ -24,17 +29,28 @@ import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
+import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.QueryBackendStorages
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.memory.InMemoryQueryBackend
 import me.ahoo.wow.query.resolve.DateOperands
+import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.query.schema.arrayFixture
 import me.ahoo.wow.query.schema.boundSchemaFixture
 import me.ahoo.wow.query.schema.objectFixture
 import me.ahoo.wow.query.schema.scalarFixture
@@ -55,10 +71,12 @@ class DateOperandsTest {
             "spaceId" to scalarFixture(),
             "deleted" to scalarFixture(QueryValueType.BOOLEAN),
             "at" to scalarFixture(QueryValueType.STRING, Temporal.Date),
+            "dates" to arrayFixture(scalarFixture(QueryValueType.STRING, Temporal.Date)),
             "count" to scalarFixture(QueryValueType.INTEGER),
         ),
     )
     private val at = QueryField("at")
+    private val dates = QueryField("dates")
 
     private fun admitted(filter: FilterExpression): FilterExpression =
         QueryAdmission.Trusted.count(CountQuery(filter), schema).query.filter
@@ -98,6 +116,19 @@ class DateOperandsTest {
         admitted(InFilter(at, listOf(first, next))).assert()
             .isEqualTo(OrFilter(listOf(within, BetweenFilter(at, next, "2026-10-13T08:00:00.001999999Z"))))
         admitted(NotInFilter(at, listOf(first))).assert().isEqualTo(NorFilter(listOf(within)))
+        admitted(ContainsAllFilter(dates, listOf("2026-10-13T08:00:00.0005Z"))).assert()
+            .isEqualTo(BetweenFilter(dates, first, last))
+        admitted(ContainsAllFilter(dates, listOf("2026-10-13t08:00:00z", "2026-10-13T16:00:00.001+08:00"))).assert()
+            .isEqualTo(
+                AndFilter(
+                    listOf(
+                        BetweenFilter(dates, first, last),
+                        BetweenFilter(dates, next, "2026-10-13T08:00:00.001999999Z"),
+                    ),
+                ),
+            )
+        refusal(ContainsAllFilter(dates, listOf(first, "2026-10"))).assert()
+            .isEqualTo(QueryViolation.ValueMismatch(dates))
         admitted(GreaterThanFilter(at, "2026-10-13T08:00:00.0002Z")).assert()
             .isEqualTo(GreaterThanOrEqualFilter(at, next))
         admitted(GreaterThanOrEqualFilter(at, "2026-10-13T08:00:00.0002Z")).assert()
@@ -135,6 +166,7 @@ class DateOperandsTest {
             NotEqualFilter(at, null),
             InFilter(at, listOf(first, "soon")),
             NotInFilter(at, listOf("2026-10")),
+            ContainsAllFilter(dates, listOf(first, "soon")),
             GreaterThanFilter(at, "soon"),
             GreaterThanOrEqualFilter(at, 7),
             LessThanFilter(at, "soon"),
@@ -152,4 +184,51 @@ class DateOperandsTest {
         DateOperands.accepts(Temporal.Date, listOf("soon")).assert().isFalse()
         DateOperands.accepts(null, listOf(7)).assert().isTrue()
     }
+
+    @Test
+    fun `contains-all over a date array should match sub-millisecond, offset and lower-case RFC 3339 operands`(): Unit =
+        runBlocking {
+            val nodes = JsonNodeFactory.instance
+            val storage = InMemoryDatasetStorage()
+            val one = nodes.objectNode().put("id", "one").put("tenant", "t").apply {
+                putArray("dates").add("2026-01-01T00:00:00Z")
+            }
+            val two = nodes.objectNode().put("id", "two").put("tenant", "t").apply {
+                putArray("dates").add("2026-01-01T00:00:00Z").add("2026-01-02T00:00:00Z")
+            }
+            val dataset = QueryDataset.of(AggregateType("memory", "contains-all-dates")) {
+                tenant("tenant")
+                identity("id")
+                storage(storage.put("contains-all-dates", listOf(one, two)))
+                field("id") { types(QueryValueType.STRING) }
+                field("tenant") { types(QueryValueType.STRING) }
+                field("dates") {
+                    kind(QueryValueKind.ARRAY)
+                    items {
+                        types(QueryValueType.STRING)
+                        semantic(Temporal.Date)
+                    }
+                }
+            }
+            val datasets = QueryDatasets(listOf(dataset))
+            val catalog = QuerySchemaCatalog(
+                storages = QueryBackendStorages(datasetBindings = storage, datasets = datasets),
+                compiler = QueryModelCompiler.of(datasets = datasets),
+                datasets = datasets,
+            )
+            val schema = catalog.schema(dataset.name, QueryModel.DATASET)
+            val backend = checkNotNull(storage.binding(dataset)).backend as InMemoryQueryBackend
+            suspend fun ids(filter: FilterExpression): List<String> =
+                backend.stream(QueryAdmission.Trusted.list(ListQuery(filter), schema)).toList()
+                    .map { it.path("id").stringValue() }
+
+            ids(ContainsAllFilter(dates, listOf("2026-01-01T00:00:00Z"))).assert().containsExactly("one", "two")
+            ids(ContainsAllFilter(dates, listOf("2026-01-01T00:00:00.0005Z"))).assert().containsExactly("one", "two")
+            ids(ContainsAllFilter(dates, listOf("2026-01-01t00:00:00z"))).assert().containsExactly("one", "two")
+            ids(ContainsAllFilter(dates, listOf("2026-01-01T08:00:00+08:00", "2026-01-02"))).assert()
+                .containsExactly("two")
+            // Outside the millisecond of `one`, and outside the range of `two`.
+            ids(ContainsAllFilter(dates, listOf("2026-01-01T00:00:00.001Z"))).assert().containsExactly("two")
+            ids(ContainsAllFilter(dates, listOf("2026-01-02T00:00:00.001Z"))).assert().isEmpty()
+        }
 }

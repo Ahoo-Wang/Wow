@@ -74,9 +74,10 @@ private object ExactCursorPositionCodec : CursorPositionCodec {
     override fun encode(position: CursorPosition): ByteArray {
         val values = position.values.map { value ->
             when (value) {
-                null, is String, is Boolean, is BigDecimal -> value
+                null, is String, is Boolean -> value
+                is BigDecimal -> value.requireStoredDigits()
                 is Int, is Long -> BigDecimal.valueOf((value as Number).toLong())
-                is BigInteger -> BigDecimal(value)
+                is BigInteger -> BigDecimal(value).requireStoredDigits()
                 else -> throw IllegalArgumentException("Cursor values must be JSON scalars.")
             }
         }

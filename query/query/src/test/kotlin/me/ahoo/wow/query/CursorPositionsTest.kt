@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.query
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.CursorQuery
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
@@ -23,13 +26,22 @@ import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.CursorTokens
 import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.dataset.DefaultDatasetQueryGateway
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.resolve.MAX_OPERAND_INTEGER_DIGITS
 import me.ahoo.wow.query.resolve.MAX_OPERAND_SCALE
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QuerySchemaCatalog
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
@@ -114,6 +126,20 @@ class CursorPositionsTest {
         val atInt = BigDecimal.valueOf(1L, -(MAX_OPERAND_INTEGER_DIGITS - 1))
         codec.decode(codec.encode(CursorPosition(listOf(atScale, atInt))), 2).values.assert()
             .containsExactly(atScale, atInt)
+        // Plain literals wider than Jackson's default 1,000-digit request cap round-trip up to stored limits (#9235).
+        for (digits in listOf(999, 1000, 1001, 2000)) {
+            val wide = BigDecimal("1" + "0".repeat(digits - 1))
+            codec.decode(codec.encode(CursorPosition(listOf(wide))), 1).values.assert().containsExactly(wide)
+        }
+        val widestPlain = BigDecimal("-" + "9".repeat(MAX_OPERAND_INTEGER_DIGITS) + "." + "9".repeat(MAX_OPERAND_SCALE))
+        codec.decode(codec.encode(CursorPosition(listOf(widestPlain))), 1).values.assert().containsExactly(widestPlain)
+        // Encoding a number past stored limits is refused before issuing a token that decode would reject.
+        assertThrownBy<IllegalArgumentException> {
+            codec.encode(CursorPosition(listOf(BigDecimal.ONE.movePointLeft(MAX_OPERAND_SCALE + 1))))
+        }
+        assertThrownBy<IllegalArgumentException> {
+            codec.encode(CursorPosition(listOf(BigInteger("1" + "0".repeat(MAX_OPERAND_INTEGER_DIGITS)))))
+        }
         // Huge exponents and out-of-range scales are rejected as invalid cursors before reaching any store.
         listOf(
             "[1e-${MAX_OPERAND_SCALE + 1}]",
@@ -193,6 +219,51 @@ class CursorPositionsTest {
         assertThrows<QueryRequestException> { CursorTokens.decode(token, aggregate, schema, sort, lying) }
             .code.assert().isEqualTo(QueryErrorCodes.INVALID_CURSOR)
     }
+
+    @Test
+    fun `cursor paging over sort values wider than 1000 digits should resume from each nextCursor`(): Unit =
+        runBlocking {
+            val storage = InMemoryDatasetStorage()
+            val rows = listOf(
+                WowJson.mapper.createObjectNode().put("id", "small").put("tenant_id", "t1")
+                    .put("value", BigDecimal.ONE),
+                WowJson.mapper.createObjectNode().put("id", "wide").put("tenant_id", "t1")
+                    .put("value", BigDecimal("1" + "0".repeat(1000))),
+                WowJson.mapper.createObjectNode().put("id", "huge").put("tenant_id", "t1")
+                    .put("value", BigDecimal("2" + "0".repeat(1000))),
+            )
+            val dataset = QueryDataset.of(AggregateType("memory", "cursor-wide")) {
+                tenant("tenant_id")
+                identity("id")
+                storage(storage.put("wide", rows))
+                field("tenant_id") { types(QueryValueType.STRING) }
+                field("id") { types(QueryValueType.STRING) }
+                field("value") { types(QueryValueType.DECIMAL) }
+            }
+            val datasets = QueryDatasets(listOf(dataset))
+            val catalog = QuerySchemaCatalog(
+                storages = QueryBackendStorages(datasetBindings = storage, datasets = datasets),
+                compiler = QueryModelCompiler.of(datasets = datasets),
+                datasets = datasets,
+            )
+            val gateway = DefaultDatasetQueryGateway(
+                dataset = dataset,
+                backend = storage.binding(dataset)!!.backend,
+                schemaProvider = catalog.provider(dataset.name, QueryModel.DATASET),
+            )
+            val sort = listOf(Sort(QueryField("value"), Sort.Direction.ASC))
+            val ids = mutableListOf<String>()
+            var cursor: String? = null
+            do {
+                val page = gateway.cursor(
+                    CursorQuery(MatchAllFilter, sort = sort, size = 1, cursor = cursor),
+                    QueryCaller.IN_PROCESS,
+                )
+                ids += page.list.map { it["id"].asString() }
+                cursor = page.nextCursor
+            } while (cursor != null)
+            ids.assert().containsExactly("small", "wide", "huge")
+        }
 
     @Test
     fun `a position the codec cannot encode is a server fault`() {

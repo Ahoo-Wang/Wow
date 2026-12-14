@@ -124,6 +124,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     private suspend fun ledgerTopicReady(context: String, check: suspend () -> Unit): Boolean = try {
         check()
         true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (unready: IllegalStateException) {
         logger.warn {
             "Node $node takes no ledger command of $context, so the operators' actions on its parked entries do not " +

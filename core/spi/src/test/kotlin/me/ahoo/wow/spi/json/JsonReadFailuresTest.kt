@@ -22,10 +22,13 @@ import org.junit.jupiter.api.assertThrows
 import tools.jackson.core.JacksonException
 import tools.jackson.core.JsonParser
 import tools.jackson.core.JsonToken
+import tools.jackson.core.exc.StreamConstraintsException
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
+import java.math.BigDecimal
+import java.math.BigInteger
 import java.time.Instant
 
 /**
@@ -213,6 +216,51 @@ class JsonReadFailuresTest {
             path.assert().isEqualTo("Quantity")
             reason.assert().isEqualTo(Reason.UNKNOWN_PROPERTY)
             message.assert().isEqualTo("Not a property of its type.")
+        }
+    }
+
+    data class Amount(val value: BigDecimal)
+
+    @Test
+    fun `internal mappers should read stored wide numbers while the request reader keeps the 1000-digit limit`() {
+        val digits1000 = "1" + "0".repeat(999)
+        val digits1001 = "1" + "0".repeat(1000)
+        val wideDecimal = "-" + "9".repeat(131_072) + "." + "9".repeat(16_383)
+        val wideInteger = "1" + "0".repeat(2000)
+
+        // Internal mappers read numbers up to the widest stored exact decimal (131,072 integer + 16,383 fractional).
+        WowJson.mapper.readValue("""{"value":$digits1001}""", Amount::class.java).value.assert()
+            .isEqualTo(BigDecimal(digits1001))
+        WowJson.mapper.readValue("""{"value":$wideDecimal}""", Amount::class.java).value.assert()
+            .isEqualTo(BigDecimal(wideDecimal))
+        WowJson.mapper.readTree("""{"count":$wideInteger}""")["count"].bigIntegerValue().assert()
+            .isEqualTo(BigInteger(wideInteger))
+        WowJson.reader.readValue("""{"value":$digits1001}""", Amount::class.java).value.assert()
+            .isEqualTo(BigDecimal(digits1001))
+
+        // External request bodies stay bound by Jackson's default 1,000-digit limit.
+        val reader = failures.requestReader.forType(Amount::class.java)
+        reader.readValue<Amount>("""{"value":$digits1000}""").value.assert().isEqualTo(BigDecimal(digits1000))
+        failures.readRequestTree("""{"value":$digits1000}""".toByteArray()).assert().isNotNull()
+        assertThrows<StreamConstraintsException> { reader.readValue<Amount>("""{"value":$digits1001}""") }
+        assertThrows<StreamConstraintsException> { failures.requestReader.readTree("""{"value":$digits1001}""") }
+        failures.readRequestTree("""{"value":$digits1001}""".toByteArray()).assert().isNull()
+        // duplicateIn must not throw when a request body exceeds the 1,000-digit constraint.
+        failures.duplicateIn("""{"value":$digits1001}""".toByteArray()).assert().isNull()
+
+        // Custom mappers built from WowJson.builder() keep their configuration and still enforce 1,000 digits on requests.
+        val custom = WowJson.builder().build()
+        val customFailures = JsonReadFailures(custom)
+        custom.readTree("""{"value":$digits1001}""")["value"].bigIntegerValue().assert()
+            .isEqualTo(BigInteger(digits1001))
+        assertThrows<StreamConstraintsException> { customFailures.requestReader.readTree("""{"value":$digits1001}""") }
+        customFailures.duplicateIn("""{"value":$digits1001}""".toByteArray()).assert().isNull()
+
+        // A mapper already capped at or below Jackson's default 1,000-digit limit is reused as-is.
+        val alreadyCapped = WowJson.withRequestReadConstraints(WowJson.mapper)
+        WowJson.withRequestReadConstraints(alreadyCapped).assert().isSameAs(alreadyCapped)
+        assertThrows<StreamConstraintsException> {
+            JsonReadFailures(alreadyCapped).requestReader.readTree("""{"value":$digits1001}""")
         }
     }
 }

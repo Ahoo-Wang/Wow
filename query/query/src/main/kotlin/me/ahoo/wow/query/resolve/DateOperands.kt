@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.query.resolve
 
+import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.BetweenFilter
+import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
@@ -46,8 +48,8 @@ import java.time.temporal.ChronoUnit
  *   within one millisecond are equal. Each comparison is rewritten as a range on the raw value, from the millisecond's
  *   first instant to its last, so that no backend wraps its column in a function: `eq X` is one `between` from
  *   `floor(X)` to `floor(X) + 1 ms - 1 ns`, an element of a list compares as one, `gt X` is `gte floor(X) + 1 ms`,
- *   `lte X` is `lt floor(X) + 1 ms`, `in` an `or` of such ranges, and `ne` and `not-in` their `nor`, which, as `ne`
- *   does, holds where the field is null.
+ *   `lte X` is `lt floor(X) + 1 ms`, `in` an `or` of such ranges, `contains-all` an `and` of such ranges, and `ne` and
+ *   `not-in` their `nor`, which, as `ne` does, holds where the field is null.
  */
 internal object DateOperands {
     private val DATE_TIME: DateTimeFormatter = DateTimeFormatterBuilder()
@@ -76,13 +78,15 @@ internal object DateOperands {
     /** [expression], a comparison on a date field, as a range at its operands' millisecond. */
     fun lower(expression: FilterExpression): FilterExpression = equality(expression) ?: bound(expression) ?: expression
 
-    /** An equality or a membership as its operands' millisecond ranges: an `or`, or a `nor` for its negation. */
+    /** An equality or a membership as its operands' millisecond ranges: an `or`, an `and`, or a `nor` for negation. */
     private fun equality(expression: FilterExpression): FilterExpression? = when (expression) {
         is EqualFilter -> expression.value.instant()?.let { within(expression.field, it) }
         is NotEqualFilter -> expression.value.instant()?.let { NorFilter(listOf(within(expression.field, it))) }
         is InFilter -> expression.values.instants()?.map { within(expression.field, it) }
             ?.let { ranges -> ranges.singleOrNull() ?: OrFilter(ranges) }
         is NotInFilter -> expression.values.instants()?.let { at -> NorFilter(at.map { within(expression.field, it) }) }
+        is ContainsAllFilter -> expression.values.instants()?.map { within(expression.field, it) }
+            ?.let { ranges -> ranges.singleOrNull() ?: AndFilter(ranges) }
         else -> null
     }
 

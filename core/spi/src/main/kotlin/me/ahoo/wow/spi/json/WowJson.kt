@@ -22,6 +22,8 @@ import me.ahoo.wow.spi.log.TransportCodec
 import me.ahoo.wow.spi.state.StateEventJson
 import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonParser
+import tools.jackson.core.StreamReadConstraints
+import tools.jackson.core.json.JsonFactory
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
@@ -61,7 +63,10 @@ import tools.jackson.module.kotlin.KotlinModule
  * - JSON numbers keep their exact value. A decimal read into an untyped value (`Any`, `Map<String, Any?>`) or a tree
  *   is a [java.math.BigDecimal] with all its digits and its scale, never a `Double`, so `2.50` stays `2.50`; trees keep
  *   trailing zeros. An integer is an `Int`, a `Long` or, beyond `Long`, a [java.math.BigInteger], whichever holds it,
- *   which is exact already. Typed properties (`Double`, `BigDecimal`, ...) are read as their type says.
+ *   which is exact already. Typed properties (`Double`, `BigDecimal`, ...) are read as their type says. Stored and
+ *   internal JSON reads accept numbers up to the widest stored exact decimal (131,072 digits before the point and
+ *   16,383 after it); external request bodies stay bound by Jackson's default 1,000-digit limit
+ *   ([JsonReadFailures.requestReader]).
  *
  * - An [AggregateRef] is written as `{type: {context, name}, tenantId, id}`, its derived [AggregateRef.isAssigned]
  *   left out, and an id not chosen yet ([AggregateRef.UNASSIGNED]) written `null`: `(none)` is never an id on the wire,
@@ -92,11 +97,23 @@ import tools.jackson.module.kotlin.KotlinModule
  *   floating-point numbers, objects or new value kinds.
  */
 object WowJson {
+    /**
+     * The widest JSON number Wow's internal readers accept: 131,072 digits before the point and 16,383 after it
+     * (PostgreSQL `numeric`, the widest exact decimal of Wow's stores), plus sign, decimal point and exponent.
+     */
+    private const val MAX_STORED_INTEGER_DIGITS = 131_072
+    private const val MAX_STORED_FRACTION_DIGITS = 16_383
+    private const val MAX_NUMBER_LENGTH = MAX_STORED_INTEGER_DIGITS + MAX_STORED_FRACTION_DIGITS + 16
+
+    private val STORED_JSON_FACTORY: JsonFactory = JsonFactory.builder()
+        .streamReadConstraints(StreamReadConstraints.builder().maxNumberLength(MAX_NUMBER_LENGTH).build())
+        .build()
+
     /** A new builder with Wow's configuration, for a reader or writer that adds settings of its own. */
     fun builder(): JsonMapper.Builder = base().addModule(WowEnums.module(tolerant = false))
 
     /** Wow's configuration but for its enumerations ([WowEnums]), which a writer and an older reader read apart. */
-    private fun base(): JsonMapper.Builder = JsonMapper.builder()
+    private fun base(): JsonMapper.Builder = JsonMapper.builder(STORED_JSON_FACTORY)
         .addModule(KotlinModule.Builder().enable(KotlinFeature.UseJavaDurationConversion).build())
         .addModule(MonthNames.module)
         .addModule(KotlinDurations.module)
@@ -110,6 +127,36 @@ object WowJson {
         .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
         .disable(DateTimeFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
         .let(StrictReads::configure)
+
+    /**
+     * A copy of [mapper] whose number-length limit is capped at Jackson's default
+     * ([StreamReadConstraints.DEFAULT_MAX_NUM_LEN], 1,000 digits) for reading untrusted request bodies
+     * ([JsonReadFailures.requestReader]), keeping every other constraint, module, mix-in and feature of [mapper].
+     */
+    internal fun withRequestReadConstraints(mapper: JsonMapper): JsonMapper {
+        val factory = mapper.tokenStreamFactory()
+        val constraints = factory.streamReadConstraints()
+        if (constraints.maxNumberLength <= StreamReadConstraints.DEFAULT_MAX_NUM_LEN) {
+            return mapper
+        }
+        val constrained = factory.rebuild()
+            .streamReadConstraints(
+                constraints.rebuild().maxNumberLength(StreamReadConstraints.DEFAULT_MAX_NUM_LEN).build(),
+            )
+            .build()
+        return ConstrainedBuilder(mapper, constrained).build()
+    }
+
+    private class ConstrainedBuilder private constructor(
+        state: StateImpl,
+        factory: JsonFactory,
+    ) : JsonMapper.Builder(state) {
+        constructor(mapper: JsonMapper, factory: JsonFactory) : this(StateImpl(mapper.rebuild()), factory)
+
+        init {
+            _streamFactory = factory
+        }
+    }
 
     /** The mapper of Wow's configuration, as [builder] makes it. */
     val mapper: JsonMapper = builder().build()

@@ -529,6 +529,16 @@ class ServiceRoutesTest {
         }
     }
 
+    @Test
+    fun `a route body past 1000 digits should be refused without parsing it on the error path`() {
+        val digits1001 = "1" + "0".repeat(1000)
+        val refused = node.post("/$CONTEXT/notes", """{"unknown":1,"text":$digits1001}""")
+        refused.status.assert().isEqualTo(400)
+        val body = checkNotNull(refused.body)
+        body["code"].asString().assert().isEqualTo(FrameworkCodes.ROUTE_MALFORMED)
+        body["detail"].asString().assert().isEqualTo("The body does not read as the route's request")
+    }
+
     private companion object {
         const val CLOSED = "shop.summary.closed"
     }
