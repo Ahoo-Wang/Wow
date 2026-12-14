@@ -1,4 +1,4 @@
 interface:
   display_name: "Wow Migrate"
-  short_description: "Verify downstream Wow migrations through runtime gates"
-  default_prompt: "Use $wow-migrate to audit this downstream application's breaking Wow migration across runtime, API, data, and rollback evidence."
+  short_description: "Migrate downstream Wow 9.x services to V10 through gates"
+  default_prompt: "Use $wow-migrate to audit this downstream application's Wow 9.x to V10 migration across runtime, API, data, and rollback evidence."
