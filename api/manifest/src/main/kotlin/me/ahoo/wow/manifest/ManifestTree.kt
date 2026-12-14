@@ -226,7 +226,8 @@ object ManifestTree {
      * Reads [tree], the JSON object of a Manifest; fails on a missing field, another [Manifest.FORMAT], a marker of
      * `requires` this reader does not understand ([ManifestFeatures]) on the Manifest, a context or an aggregate (the
      * whole read is refused, naming where the marker stands), a context whose name breaks [ContextName], a context name
-     * listed twice, an aggregate name listed twice in one context, an access attribute whose name breaks
+     * listed twice, an aggregate whose name breaks [NameRules.isAggregateName] or clashes in storage
+     * ([NameRules.storagePart]), an aggregate name listed twice in one context, an access attribute whose name breaks
      * [AccessAttributeName], or a state's, a command's or an event's `schema` that is not `#/$defs/<key>`
      * ([Manifest.isSchemaRef]). A name is an entry's identity (its routes, its topics, its generated code), so a reader
      * never takes one of two entries of a name for the other; and a schema is found by its key alone, so every check
@@ -298,15 +299,17 @@ object ManifestTree {
     }
 
     /**
-     * Refuses an aggregate of [context] whose name ([nodes]) has two separators in a row, or whose storage part
+     * Refuses an aggregate of [context] whose name ([nodes]) breaks [NameRules.isAggregateName] (starts with a
+     * non-letter, holds an invalid character, or has two separators in a row), or whose storage part
      * ([NameRules.storagePart]) is another's: the stores name its tables, collections and indices by that part, so
      * the two would share them. Before any is left out, as a repeated name.
      */
     private fun refuseStorageClashes(context: String, nodes: List<Node>) {
         nodes.forEach { node ->
             val name = node.string("name")
-            NameRules.aggregateNameProblem(name)?.let {
-                throw IllegalArgumentException("${node.path}.name: the aggregate $context.$name $it.")
+            if (!NameRules.isAggregateName(name)) {
+                val problem = NameRules.nameProblem(name) ?: NameRules.aggregateNameProblem(name)
+                throw IllegalArgumentException("${node.path}.name: the aggregate $context.$name $problem.")
             }
         }
         val names = nodes.map { it.string("name") }

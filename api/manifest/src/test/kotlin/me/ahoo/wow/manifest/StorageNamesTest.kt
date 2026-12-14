@@ -14,16 +14,18 @@
 package me.ahoo.wow.manifest
 
 import me.ahoo.test.asserts.assert
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 
 /**
- * Reading a Manifest refuses the declarations whose storage names would be one (#8632): every store names an
- * aggregate's tables, collections and indices `<kind>__<context>__<aggregate>`, each part lower-cased with `-` read
- * as `_` (`NameRules.storagePart`), so two aggregates of a context whose names fold to one, and a name whose fold
- * holds the `__` that joins the parts, would share them.
+ * Reading a Manifest refuses the declarations whose aggregate names break `NameRules.isAggregateName` (#8991) or
+ * whose storage names would be one (#8632): every store names an aggregate's tables, collections and indices
+ * `<kind>__<context>__<aggregate>`, each part lower-cased with `-` read as `_` (`NameRules.storagePart`), so an
+ * aggregate name starting with a separator or non-letter, two aggregates of a context whose names fold to one, and a
+ * name whose fold holds the `__` that joins the parts, would share them.
  */
 class StorageNamesTest {
     companion object {
@@ -66,12 +68,43 @@ class StorageNamesTest {
             Arguments.of("a", listOf("b--c"), "the aggregate a.b--c has two separators in a row (\"--\")"),
             Arguments.of("a", listOf("b-_c"), "the aggregate a.b-_c has two separators in a row (\"-_\")"),
             Arguments.of("a", listOf("b_-c"), "the aggregate a.b_-c has two separators in a row (\"_-\")"),
+        ) + invalidAggregateNames()
+
+        private fun invalidAggregateNames(): List<Arguments> = listOf(
+            // Trailing double separators fold to `__` too.
+            Arguments.of("a", listOf("b__"), "the aggregate a.b__ has two separators in a row (\"__\")"),
+            Arguments.of("a", listOf("b--"), "the aggregate a.b-- has two separators in a row (\"--\")"),
+            Arguments.of("a", listOf("b-_"), "the aggregate a.b-_ has two separators in a row (\"-_\")"),
+            Arguments.of("a", listOf("b_-"), "the aggregate a.b_- has two separators in a row (\"_-\")"),
+            // Leading separators and other non-names (#8991): a._b_ would fold to a__b__ on ClickHouse's former tables.
+            Arguments.of(
+                "a",
+                listOf("_b_"),
+                "manifest.contexts[0].aggregates[0].name: the aggregate a._b_ is not a name: a name starts with a letter",
+            ),
+            Arguments.of(
+                "a",
+                listOf("-b-"),
+                "manifest.contexts[0].aggregates[0].name: the aggregate a.-b- is not a name: a name starts with a letter",
+            ),
+            Arguments.of("a", listOf("_b"), "the aggregate a._b is not a name: a name starts with a letter"),
+            Arguments.of("a", listOf("-b"), "the aggregate a.-b is not a name: a name starts with a letter"),
+            Arguments.of("a", listOf("__b"), "the aggregate a.__b is not a name: a name starts with a letter"),
+            Arguments.of("a", listOf(""), "the aggregate a. is not a name: a name starts with a letter"),
+            Arguments.of("a", listOf("1cart"), "the aggregate a.1cart is not a name: a name starts with a letter"),
+            Arguments.of("a", listOf("cart.v1"), "the aggregate a.cart.v1 is not a name: a name starts with a letter"),
+            Arguments.of("a", listOf("my cart"), "the aggregate a.my cart is not a name: a name starts with a letter"),
+            Arguments.of(
+                "a",
+                listOf("b", "_b_"),
+                "manifest.contexts[0].aggregates[1].name: the aggregate a._b_ is not a name",
+            ),
         )
 
         @JvmStatic
         fun accepted(): List<Arguments> = listOf(
             Arguments.of("shop", listOf("order", "orders", "order-items", "OrderItem")),
-            Arguments.of("a-b", listOf("c", "b-c", "x_")),
+            Arguments.of("a-b", listOf("c", "b-c", "x_", "y-", "a1_b2-c3")),
         )
     }
 
@@ -95,5 +128,18 @@ class StorageNamesTest {
     fun `reading a Manifest should take names whose storage stays apart`(context: String, aggregates: List<String>) {
         val manifest = manifest(context, aggregates)
         ManifestTree.read(ManifestTree.write(manifest), ManifestTree.REFUSE).assert().isEqualTo(manifest)
+    }
+
+    @Test
+    fun `a lenient read should still refuse an invalid aggregate name even when the aggregate would be left out`() {
+        val tree = ManifestTree.write(manifest("a", listOf("_b_"))).let { root ->
+            val context = (root["contexts"] as List<*>).single() as Map<*, *>
+            val aggregates = (context["aggregates"] as List<*>).map {
+                (it as Map<*, *>) + ("ownership" to "nobody")
+            }
+            root + ("contexts" to listOf(context + ("aggregates" to aggregates)))
+        }
+        assertThrows<IllegalArgumentException> { ManifestTree.read(tree) {} }.message.assert()
+            .contains("manifest.contexts[0].aggregates[0].name: the aggregate a._b_ is not a name")
     }
 }
