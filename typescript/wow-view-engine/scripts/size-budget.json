@@ -2,20 +2,20 @@
   "$comment": "Regression ceilings in gzipped bytes, checked by scripts/verify-package.mjs through .github/scripts/size-budget.mjs. Size is not a target: each ceiling sits about 15-20% above what was measured when it was set, to catch an accidental blow-up. Raise one on purpose, in the pull request that needs it, and update its reason.",
   "ceilings": {
     ".": {
-      "gzip": 164000,
-      "reason": "Raised 2026-09-28 with declared actions (host-integration.md 5, H3), about 17% over the 140,002 B measured then: the root now carries actions() and the rules the engine and /testing's actionHarness read declarations by; the kernel had also grown close to the old ceiling with N1–N5."
+      "gzip": 228000,
+      "reason": "Raised 2026-12-14 to 228,000 B, about 17% over the 194,120 B measured after disabling JS minification (`build.minify: false`, keeping `cssMinify: true` and stripping JSDoc/legal comments) to stop rolldown@1.4.0's Oxc minifier from mangling React Compiler block labels onto top-level import names (#9475). Host apps still minify the library in their own production bundles."
     },
     "./react": {
-      "gzip": 200000,
-      "reason": "Raised 2026-11-10 when the async-answer fixes (#5592: #5490, #5502, #5508, #5513) took ./react to 171,512 B, 512 B over the old ceiling; about 17% over that measurement. The growth is intended: the controllers ask the engine's one rule for whether an answer still applies (runtime/generations.ts), and the workbench's switching moved into a module of its own."
+      "gzip": 282000,
+      "reason": "Raised 2026-12-14 to 282,000 B, about 17% over the 240,687 B measured after disabling JS minification (`build.minify: false`, stripping JSDoc/legal comments) to stop rolldown@1.4.0's Oxc minifier from mangling React Compiler block labels onto top-level import names (#9475). Host apps still minify the library in their own production bundles."
     },
     "./ui": {
-      "gzip": 721000,
-      "reason": "Raised 2026-09-26 after a board's date filter showing what the board reads (#3619) took ./ui to 616,466 B, 466 B over the old ceiling; about 17% over that measurement. The growth is the intended feature, not a bundling accident."
+      "gzip": 965000,
+      "reason": "Raised 2026-12-14 to 965,000 B, about 17% over the 823,554 B measured after disabling JS minification (`build.minify: false`, keeping `cssMinify: true` and stripping JSDoc/legal comments) to stop rolldown@1.4.0's Oxc minifier from mangling React Compiler block labels onto top-level import names (#9475). Host apps still minify the library in their own production bundles."
     },
     "./testing": {
-      "gzip": 111000,
-      "reason": "Raised 2026-09-28 with admit (host-integration.md 6, H1), about 17% over the 94,485 B measured then: admit is the engine's own admission — every kernel, the descriptor narrowing and the board checks — run in a host's test, so the entry now weighs about what the root does. It is a test entry; a bundle that takes memorySource alone drops admit. mingo is still external, an optional peer the host installs."
+      "gzip": 149000,
+      "reason": "Raised 2026-12-14 to 149,000 B, about 17% over the 127,002 B measured after disabling JS minification (`build.minify: false`, stripping JSDoc/legal comments) for #9475. mingo is still external, an optional peer the host installs."
     },
     "./react-router": {
       "gzip": 500,

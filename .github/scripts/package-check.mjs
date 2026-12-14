@@ -22,6 +22,10 @@ import {
 } from './fetcher-floor.mjs';
 import { ROOT, readProjectVersion } from './project-version.mjs';
 import {
+  distLabelImportCollisions,
+  formatLabelImportCollisions,
+} from './label-import-collisions.mjs';
+import {
   moduleFormatProblems,
   singleCopyProbe,
 } from './package-module-format.mjs';
@@ -438,6 +442,46 @@ async function checkPublint(tarballs) {
   console.log('publint: no messages');
 }
 
+async function checkTarballLabelCollisions(tarballs) {
+  // Imported here, not at the top: quality runs the CI script tests before
+  // installing dependencies.
+  const { default: ts } = await import('typescript');
+  const scratch = mkdtempSync(join(tmpdir(), 'wow-label-check-'));
+  const problems = [];
+  let totalFiles = 0;
+  try {
+    for (const [index, tarball] of tarballs.entries()) {
+      const unpacked = join(scratch, String(index));
+      mkdirSync(unpacked, { recursive: true });
+      run('tar', ['-xzf', tarball, '-C', unpacked]);
+      const pkgDir = join(unpacked, 'package');
+      const pkgName = JSON.parse(
+        readFileSync(join(pkgDir, 'package.json'), 'utf8'),
+      ).name;
+      const distDir = join(pkgDir, 'dist');
+      if (!existsSync(distDir)) {
+        problems.push(`${pkgName}: dist directory is missing from tarball`);
+        continue;
+      }
+      const { scannedFiles, collisions } = distLabelImportCollisions(
+        distDir,
+        ts,
+      );
+      totalFiles += scannedFiles;
+      if (scannedFiles === 0) {
+        problems.push(`${pkgName}: no JavaScript files found under dist/`);
+      }
+      problems.push(...formatLabelImportCollisions(collisions, `${pkgName}: `));
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  fail(problems);
+  console.log(
+    `label-import collisions: 0 across ${totalFiles} built JS files in ${tarballs.length} tarballs`,
+  );
+}
+
 /** A GitHub Actions error annotation; its message keeps its line breaks. */
 export function annotation(message) {
   return `::error title=package check::${`${message}`
@@ -715,7 +759,10 @@ if (
         for (const tarball of tarballs)
           if (!existsSync(tarball))
             throw new Error(`${tarball} does not exist`);
-        if (parts.static) await checkPublint(tarballs);
+        if (parts.static) {
+          await checkPublint(tarballs);
+          await checkTarballLabelCollisions(tarballs);
+        }
         if (parts.consumer) checkConsumer(plan, tarballs, version, peers);
       } finally {
         if (scratch) rmSync(scratch, { recursive: true, force: true });

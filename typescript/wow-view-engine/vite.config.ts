@@ -134,6 +134,14 @@ export default defineConfig({
   // and keeps every one of them inside `.fve-root`.
   css: { postcss: { plugins: [scopeUtilities()] } },
   build: {
+    // Disable JS minification while keeping CSS minification and stripping
+    // JSDoc/legal comments from JS (as Vite's default library build did):
+    // rolldown@1.4.0's Oxc minifier mangles React Compiler's `bb0:` block
+    // labels onto single-letter names that collide with top-level import
+    // bindings (`import { c as e } ...` + `e: {`), breaking Vite 7's
+    // `ssrTransform` and Vitest `server.deps.inline` (#9475).
+    minify: false,
+    cssMinify: true,
     cssTarget: 'esnext',
     sourcemap: true,
     lib: {
@@ -155,6 +163,12 @@ export default defineConfig({
       // nothing the manifest names is ever inlined as well
       // (`scripts/verify-package.mjs` 15).
       external: id => EXTERNAL.has(packageOf(id)),
+      output: {
+        // Keep pure/side-effect annotations for host bundlers while omitting
+        // internal JSDoc and license headers from runtime JS (public docs ship
+        // in `.d.ts` and notices in `THIRD_PARTY_NOTICES.md`).
+        comments: { annotation: true, jsdoc: false, legal: false },
+      },
     },
   },
 });

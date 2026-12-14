@@ -54,6 +54,9 @@
 //    exported, and only dist, the READMEs and the notices in `files`.
 // 17. Every relative import of the declarations ends in `.js`, so a host's
 //    compiler under node16 / nodenext resolution resolves it.
+// 18. No built JavaScript module has a statement/break/continue label whose
+//    name collides with a top-level import binding (Vite 7 ssrTransform /
+//    Vitest inline, #9475).
 import assert from 'node:assert/strict';
 import {
   readdirSync,
@@ -76,6 +79,10 @@ import {
 } from '../../../.github/scripts/size-budget.mjs';
 import postcss from 'postcss';
 import ts from 'typescript';
+import {
+  distLabelImportCollisions,
+  formatLabelImportCollisions,
+} from './label-import-collisions.mjs';
 
 const packageRoot = new URL('../', import.meta.url);
 const manifest = JSON.parse(
@@ -1205,6 +1212,22 @@ assert.deepEqual(
   bareRelative,
   [],
   `declarations import relative paths without .js: ${bareRelative.join(', ')}`,
+);
+
+// 18. No statement/break/continue label collides with a top-level import
+// binding (#9475): Vite 7's `ssrTransform` rewrites identifiers matching
+// top-level imports even in label position (`e: {` → `__vite_ssr_import_0__.c: {`).
+const labelCheck = distLabelImportCollisions(
+  fileURLToPath(new URL('dist/', packageRoot)),
+);
+assert.ok(
+  labelCheck.scannedFiles > 0,
+  'expected built JavaScript modules under dist/ to check for label-import collisions',
+);
+assert.deepEqual(
+  formatLabelImportCollisions(labelCheck.collisions),
+  [],
+  'built JavaScript has statement/break/continue labels colliding with top-level import bindings (#9475)',
 );
 
 // 16. The package's shape, as its siblings have it: every code entry carries

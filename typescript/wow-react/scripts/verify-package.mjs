@@ -30,9 +30,17 @@
 //    the types and the state machine are the package's own, so a change in
 //    fetcher-react cannot change them.
 // 6. The entry's gzipped size stays under its regression ceiling.
+// 7. No built JavaScript module has a statement/break/continue label whose
+//    name collides with a top-level import binding (Vite 7 ssrTransform /
+//    Vitest inline, #9475).
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+import {
+  distLabelImportCollisions,
+  formatLabelImportCollisions,
+} from '../../../.github/scripts/label-import-collisions.mjs';
 import {
   checkSizes,
   gzippedSize,
@@ -124,6 +132,22 @@ const sizes = checkSizes({
     ),
   },
 });
+
+// 7. No statement/break/continue label collides with a top-level import
+//    binding (#9475).
+const labelCheck = distLabelImportCollisions(
+  fileURLToPath(new URL('dist/', packageRoot)),
+  ts,
+);
+assert.ok(
+  labelCheck.scannedFiles > 0,
+  'expected built JavaScript modules under dist/ to check for label-import collisions',
+);
+assert.deepEqual(
+  formatLabelImportCollisions(labelCheck.collisions),
+  [],
+  'built JavaScript has statement/break/continue labels colliding with top-level import bindings (#9475)',
+);
 
 console.log(
   `${name} resolves to its declared entry, exports at run time exactly the ${values.length} values test/surface/root.txt names, runs on react/compiler-runtime, ships no declaration map, neither runs on nor declares its types with fetcher-react, and weighs, gzipped against its ceiling, ${sizes}.`,
