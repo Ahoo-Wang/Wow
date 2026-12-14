@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { scopes } from './ci-scope.mjs';
 
 // A pull request's patch coverage from its own run's reports, the coverage
 // part of ci.yml's merge signal (the coverage job writes the verdict, ci-gate
@@ -28,13 +29,14 @@ import { pathToFileURL } from 'node:url';
 // patch status did. A pull request whose changed lines no report counts has
 // no patch to judge.
 //
-// A changed main-source file no report instruments is named. When no report
-// of its kind ran at all (the JVM shards for a Kotlin or Java file, the
-// package's unit job for a TypeScript one), its tests did not run, and the
-// verdict fails. Otherwise it warns: on main (ddb557db7b, 2026-10-29) 386 of
-// 2,160 main-source files have no line any report counts, and they are files
-// with no executable line (annotations, interfaces, constants) or modules
-// outside the coverage aggregation (skills, benchmarks, rehearsals).
+// A changed main-source file no report instruments is named. When a report of
+// its kind should have run for its path (a JVM-scoped Kotlin or Java file for
+// the JVM shards, a TypeScript package's source for its unit job) and no
+// report of that kind ran at all, its tests did not run, and the verdict fails.
+// Otherwise it warns: on main (ddb557db7b, 2026-10-29) 386 of 2,160 main-source
+// files have no line any report counts, and they are files with no executable
+// line (annotations, interfaces, constants) or modules outside the coverage
+// aggregation (skills, benchmarks, rehearsals).
 
 /** The patch target and the threshold below it that still passes (codecov.yml). */
 export const TARGET = 90;
@@ -57,6 +59,15 @@ export function isMainSource(path) {
 export function reportKind(path) {
   const typescript = MAIN_SOURCE[1].exec(path);
   return typescript ? typescript[1] : 'jvm';
+}
+
+/**
+ * Whether CI produces a coverage report of `path`'s kind when `path` changes:
+ * Kotlin/Java trees outside ci-scope.mjs's `jvm` scope (skills eval fixtures,
+ * standalone benchmarks such as axon-server) never trigger a JVM coverage job.
+ */
+function expectsReport(path) {
+  return reportKind(path) !== 'jvm' || scopes([path]).jvm;
 }
 
 /** codecov.yml's `ignore` entries: paths and globs (`*`, `**`). */
@@ -254,7 +265,10 @@ export function patchVerdict({
       continue;
     const file = coverage.get(path);
     if (!file) {
-      (kinds.has(reportKind(path)) ? noData : untested).push(path);
+      (kinds.has(reportKind(path)) || !expectsReport(path)
+        ? noData
+        : untested
+      ).push(path);
       continue;
     }
     for (const nr of [...lines].sort((a, b) => a - b)) {

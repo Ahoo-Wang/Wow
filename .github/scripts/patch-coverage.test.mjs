@@ -328,6 +328,66 @@ test('a file no report instruments warns when its kind ran, and fails when none 
   );
 });
 
+test('Kotlin files outside the JVM coverage scope warn instead of failing when only TypeScript ran (#9199)', () => {
+  const fixture =
+    'skills/wow-migrate/evals/h5-inputs/compensation/wow-compensation-domain/src/main/kotlin/me/ahoo/wow/compensation/domain/ExecutionFailed.kt';
+  const axon =
+    'test/benchmarks/axon-server/src/main/kotlin/me/ahoo/wow/benchmark/axon/Account.kt';
+  const diff = [
+    `diff --git a/${TS} b/${TS}`,
+    `--- a/${TS}`,
+    `+++ b/${TS}`,
+    '@@ -1,0 +2 @@',
+    '+export const covered = 2;',
+    `diff --git a/${fixture} b/${fixture}`,
+    `--- a/${fixture}`,
+    `+++ b/${fixture}`,
+    '@@ -10,0 +11 @@',
+    '+    val changed = 1',
+    `diff --git a/${axon} b/${axon}`,
+    `--- a/${axon}`,
+    `+++ b/${axon}`,
+    '@@ -1,0 +2 @@',
+    '+    val changed = 1',
+  ].join('\n');
+  const coverage = new Map([[TS, new Map([[2, 'covered']])]]);
+
+  // Only the TypeScript report ran: the two unbuilt Kotlin trees warn (noData), not fail.
+  const tsOnly = patchVerdict({
+    changed: changedLines(diff),
+    coverage,
+    kinds: new Set(['wow-client']),
+  });
+  assert.equal(tsOnly.state, 'pass');
+  assert.equal(tsOnly.percent, 100);
+  assert.deepEqual(tsOnly.untested, []);
+  assert.deepEqual(tsOnly.noData, [fixture, axon]);
+
+  // With a JVM report present, the verdict is identical.
+  const withJvm = patchVerdict({
+    changed: changedLines(diff),
+    coverage,
+    kinds: new Set(['wow-client', 'jvm']),
+  });
+  assert.equal(withJvm.state, 'pass');
+  assert.deepEqual(withJvm.untested, []);
+  assert.deepEqual(withJvm.noData, [fixture, axon]);
+
+  // A real JVM module or an unknown Kotlin tree still fails when no JVM report ran.
+  const unknown = 'unknown-module/src/main/kotlin/me/ahoo/wow/X.kt';
+  const missingJvm = patchVerdict({
+    changed: new Map([
+      [TS, new Set([2])],
+      [KT, new Set([3])],
+      [unknown, new Set([1])],
+    ]),
+    coverage,
+    kinds: new Set(['wow-client']),
+  });
+  assert.equal(missingJvm.state, 'fail');
+  assert.deepEqual(missingJvm.untested, [KT, unknown]);
+});
+
 test('ci.yml judges the patch in the coverage job and ci-gate reads its verdict', () => {
   const workflow = readFileSync(
     new URL('../workflows/ci.yml', import.meta.url),
