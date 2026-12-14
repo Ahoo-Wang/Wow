@@ -204,7 +204,7 @@ class PostgresQueryBackend internal constructor(
      * is empty: the answer is [missing]'s, unless [missed] refuses it.
      */
     private inline fun <T> transaction(timeout: Duration?, missing: () -> T, block: (Connection) -> T): T = try {
-        dataSource.autoCommitted { connection ->
+        dataSource.autoCommitted(readCommitted = false) { connection ->
             inTransaction(connection, timeout?.let(::statementTimeout), readOnly = true) { bound ->
                 block(bound)
             }

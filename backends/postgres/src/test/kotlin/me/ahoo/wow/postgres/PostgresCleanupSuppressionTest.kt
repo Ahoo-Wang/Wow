@@ -136,6 +136,52 @@ class PostgresCleanupSuppressionTest {
     }
 
     @Test
+    fun `autoCommitted pins READ COMMITTED on non-read-committed connections and restores original isolation`() {
+        val calls = mutableListOf<Int>()
+        val connection = mockk<Connection>(relaxed = true) {
+            every { autoCommit } returns true
+            every { transactionIsolation } returns Connection.TRANSACTION_REPEATABLE_READ
+            every { transactionIsolation = any() } answers { calls += firstArg<Int>() }
+        }
+        val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
+
+        dataSource.autoCommitted { "ok" }.assert().isEqualTo("ok")
+        calls.assert().containsExactly(Connection.TRANSACTION_READ_COMMITTED, Connection.TRANSACTION_REPEATABLE_READ)
+
+        // readCommitted = false skips isolation switching (used by read-only queries).
+        calls.clear()
+        dataSource.autoCommitted(readCommitted = false) { "read" }.assert().isEqualTo("read")
+        calls.assert().isEmpty()
+
+        // Already READ COMMITTED or TRANSACTION_NONE needs no switch.
+        val alreadyRc = mockk<Connection>(relaxed = true) {
+            every { transactionIsolation } returns Connection.TRANSACTION_READ_COMMITTED
+        }
+        pinReadCommitted(alreadyRc).assert().isNull()
+        val none = mockk<Connection>(relaxed = true) {
+            every { transactionIsolation } returns Connection.TRANSACTION_NONE
+        }
+        pinReadCommitted(none).assert().isNull()
+
+        // Restoring isolation suppresses secondary failure on primary and propagates when primary is null.
+        val primary = SQLException("write failed", "08006")
+        val isoErr = SQLException("restore isolation failed", "08003")
+        val failingRestore = mockk<Connection>(relaxed = true) {
+            every { autoCommit } returns true
+            every { transactionIsolation } returns Connection.TRANSACTION_SERIALIZABLE
+            every { transactionIsolation = Connection.TRANSACTION_READ_COMMITTED } returns Unit
+            every { transactionIsolation = Connection.TRANSACTION_SERIALIZABLE } throws isoErr
+        }
+        val failingSource = mockk<DataSource> { every { this@mockk.connection } returns failingRestore }
+        val thrown = assertThrows<SQLException> { failingSource.autoCommitted { throw primary } }
+        (thrown as Throwable).assert().isSameAs(primary)
+        thrown.suppressed.toList().assert().containsExactly(isoErr)
+
+        val restoreOnly = assertThrows<SQLException> { failingSource.autoCommitted { "ok" } }
+        (restoreOnly as Throwable).assert().isSameAs(isoErr)
+    }
+
+    @Test
     fun `boundSessionLockWaits preserves primary failure when RESET lock_timeout throws`() {
         val primary = SQLException("create index failed", "55P03")
         val resetErr = SQLException("reset lock_timeout failed", "08003")

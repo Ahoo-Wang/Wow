@@ -366,4 +366,42 @@ class PostgresLeaseLifecycleTest {
         verify(exactly = 1) { closedFailing.close() }
         closedStore.close()
     }
+
+    @Test
+    fun `borrow pins READ COMMITTED and restores original isolation on release and on close-during-borrow`(): Unit =
+        runBlocking {
+            val repeatable = connection().also {
+                every { it.transactionIsolation } returns Connection.TRANSACTION_REPEATABLE_READ
+            }
+            val store = PostgresLeaseStore(
+                mockk { every { connection } returns repeatable },
+                dispatcher = Dispatchers.IO,
+            )
+            store.owners(LeaseGroup.of("", "service")).assert().isEmpty()
+            store.close()
+            verifyOrder {
+                repeatable.transactionIsolation = Connection.TRANSACTION_READ_COMMITTED
+                repeatable.transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ
+                repeatable.close()
+            }
+
+            // On close-during-borrow (borrow throws), original isolation is restored before closing.
+            val late = connection().also {
+                every { it.transactionIsolation } returns Connection.TRANSACTION_SERIALIZABLE
+            }
+            lateinit var closing: PostgresLeaseStore
+            val source = mockk<DataSource> {
+                every { connection } answers {
+                    runBlocking { closing.closeWithin() }
+                    late
+                }
+            }
+            closing = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
+            assertThrows<IllegalStateException> { closing.owners(LeaseGroup.of("", "service")) }
+            verifyOrder {
+                late.transactionIsolation = Connection.TRANSACTION_READ_COMMITTED
+                late.transactionIsolation = Connection.TRANSACTION_SERIALIZABLE
+                late.close()
+            }
+        }
 }

@@ -25,7 +25,7 @@ import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.jdbc
-import me.ahoo.wow.postgres.runCleanup
+import me.ahoo.wow.postgres.pinReadCommitted
 import me.ahoo.wow.postgres.suppressCleanup
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
@@ -226,7 +226,11 @@ class PostgresLeaseStore(
      */
     private val expired = ExpiredMembers(clock)
 
-    private class Pinned(val connection: Connection, val restoreAutoCommit: Boolean)
+    private class Pinned(
+        val connection: Connection,
+        val restoreAutoCommit: Boolean,
+        val originalIsolation: Int?,
+    )
 
     @Volatile
     private var pinned: Pinned? = null
@@ -341,12 +345,14 @@ class PostgresLeaseStore(
     private fun borrow(): Pinned {
         val connection = dataSource.connection
         var restoreAutoCommit = false
+        var originalIsolation: Int? = null
         try {
             if (!connection.autoCommit) {
                 connection.autoCommit = true
                 restoreAutoCommit = true
             }
-            val held = Pinned(connection, restoreAutoCommit)
+            originalIsolation = pinReadCommitted(connection)
+            val held = Pinned(connection, restoreAutoCommit, originalIsolation)
             pinned = held
             if (closed) {
                 pinned = null
@@ -354,26 +360,35 @@ class PostgresLeaseStore(
             }
             return held
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-            if (restoreAutoCommit && !connection.isClosed) {
-                suppressCleanup(failure) { connection.autoCommit = false }
+            if (!connection.isClosed) {
+                if (originalIsolation != null) {
+                    suppressCleanup(failure) { connection.transactionIsolation = originalIsolation }
+                }
+                if (restoreAutoCommit) {
+                    suppressCleanup(failure) { connection.autoCommit = false }
+                }
             }
             suppressCleanup(failure) { connection.close() }
             throw failure
         }
     }
 
-    /** Restores the borrowed connection's original autocommit flag (when still open) before returning it to the pool. */
+    /** Restores the borrowed connection's isolation and autocommit (when still open) before returning it to the pool. */
     private fun release(held: Pinned) {
         var primary: Throwable? = null
-        try {
-            if (held.restoreAutoCommit && !held.connection.isClosed) {
-                held.connection.autoCommit = false
+        if (!held.connection.isClosed) {
+            if (held.originalIsolation != null) {
+                primary = suppressCleanup(primary) {
+                    held.connection.transactionIsolation = held.originalIsolation
+                }
             }
-        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-            primary = failure
-            throw failure
-        } finally {
-            runCleanup(primary) { held.connection.close() }
+            if (held.restoreAutoCommit) {
+                primary = suppressCleanup(primary) { held.connection.autoCommit = false }
+            }
+        }
+        primary = suppressCleanup(primary) { held.connection.close() }
+        if (primary != null) {
+            throw primary
         }
     }
 

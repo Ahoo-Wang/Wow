@@ -13,27 +13,35 @@
 
 package me.ahoo.wow.postgres
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import java.sql.Connection
+import java.sql.Statement
 
 /** The statements a store's transaction sends with its first one ([PostgresTimeouts.transactionBound]). */
 class TransactionBoundTest {
     @Test
-    fun `an asynchronous bound turns synchronous commit off beside the timeouts`() {
+    fun `an asynchronous bound turns synchronous commit off beside READ COMMITTED and the timeouts`() {
         val bound = PostgresTimeouts.TransactionBound(NETWORK, NO_BUDGET, readOnly = false, asynchronous = true)
         bound.alone.assert().isEqualTo(
-            "SET LOCAL synchronous_commit = off; SET LOCAL statement_timeout = 2000; SET LOCAL lock_timeout = 2000; " +
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit = off; " +
+                "SET LOCAL statement_timeout = 2000; SET LOCAL lock_timeout = 2000; " +
                 "SET LOCAL idle_in_transaction_session_timeout = 6000",
         )
-        bound.count.assert().isEqualTo(4)
-        // On a connection without a network timeout, the flag alone.
+        bound.count.assert().isEqualTo(5)
+        // On a connection without a network timeout, READ COMMITTED and the asynchronous flag still apply.
         PostgresTimeouts.TransactionBound(0, NO_BUDGET, readOnly = false, asynchronous = true).alone
-            .assert().isEqualTo("SET LOCAL synchronous_commit = off")
-        PostgresTimeouts.TransactionBound(0, NO_BUDGET, readOnly = false).count.assert().isZero()
+            .assert().isEqualTo("SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit = off")
+        PostgresTimeouts.TransactionBound(0, NO_BUDGET, readOnly = false).alone
+            .assert().isEqualTo("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        PostgresTimeouts.TransactionBound(0, NO_BUDGET, readOnly = false).count.assert().isEqualTo(1)
     }
 
     @Test
-    fun `a read-only bound reads one snapshot, REPEATABLE READ, before its timeouts`() {
+    fun `a read-only bound reads one snapshot, REPEATABLE READ, while a write bound pins READ COMMITTED`() {
         // A query's statements (a keyset window's two parts, an offset page's rows and total) see one snapshot (#7589).
         PostgresTimeouts.TransactionBound(NETWORK, 500, readOnly = true).alone.assert().isEqualTo(
             "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; SET LOCAL statement_timeout = 500; " +
@@ -42,9 +50,11 @@ class TransactionBoundTest {
         // On a connection without a network timeout, still: the isolation is no timeout.
         PostgresTimeouts.TransactionBound(0, NO_BUDGET, readOnly = true).alone
             .assert().isEqualTo("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        // A store's own transaction keeps the isolation of its connection.
-        PostgresTimeouts.TransactionBound(NETWORK, NO_BUDGET, readOnly = false).alone
-            .assert().doesNotContain("ISOLATION").doesNotContain("READ ONLY")
+        // A store's write transaction pins READ COMMITTED (#8446).
+        PostgresTimeouts.TransactionBound(NETWORK, NO_BUDGET, readOnly = false).alone.assert().isEqualTo(
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL statement_timeout = 2000; " +
+                "SET LOCAL lock_timeout = 2000; SET LOCAL idle_in_transaction_session_timeout = 6000",
+        )
     }
 
     @Test
@@ -55,6 +65,30 @@ class TransactionBoundTest {
         bound.isFor(NETWORK, 500, readOnly = false, asynchronous = true).assert().isFalse()
         bound.isFor(NETWORK, NO_BUDGET, readOnly = true, asynchronous = true).assert().isFalse()
         bound.isFor(NETWORK, NO_BUDGET, readOnly = false, asynchronous = false).assert().isFalse()
+    }
+
+    @Test
+    fun `boundTransaction executes the cached bound statement for write and read-only transactions`() {
+        val statement = mockk<Statement>(relaxed = true)
+        val connection = mockk<Connection> {
+            every { networkTimeout } returns NETWORK
+            every { createStatement() } returns statement
+        }
+        PostgresTimeouts.boundTransaction(connection)
+        PostgresTimeouts.boundTransaction(connection)
+        verify(exactly = 2) {
+            statement.execute(
+                "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL statement_timeout = 2000; " +
+                    "SET LOCAL lock_timeout = 2000; SET LOCAL idle_in_transaction_session_timeout = 6000",
+            )
+        }
+        PostgresTimeouts.boundTransaction(connection, statementMillis = 500, readOnly = true)
+        verify(exactly = 1) {
+            statement.execute(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; SET LOCAL statement_timeout = 500; " +
+                    "SET LOCAL lock_timeout = 2000; SET LOCAL idle_in_transaction_session_timeout = 6000",
+            )
+        }
     }
 
     private companion object {
