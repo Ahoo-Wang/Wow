@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.config
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.store.StoreProviders
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.boot.context.properties.bind.Binder
@@ -164,5 +165,25 @@ class ConfigurationKeysEntriesTest {
         assertThrows<WowConfigurationException> { keys.check(environment) }.message.assert()
             .contains("wow.peers.Ordering", "wow.peers.ordering")
             .doesNotContain("write the entry as")
+    }
+
+    @Test
+    fun `a store named with a dot binds, and its declared option is known beside a dashed store (#9184)`() {
+        val storeOptions = StoreProviders.load(javaClass.classLoader).stores.values.flatMap { it.options }
+        val checked = ConfigurationKeys.of(javaClass.classLoader, storeOptions = storeOptions)
+        val dotted = mapOf(
+            "wow.stores.[main.store].type" to "acme",
+            "wow.stores.[main.store].region" to "eu-1",
+        )
+        val dashed = mapOf(
+            "wow.stores.main-store.type" to "acme",
+            "wow.stores.main-store.region" to "us-1",
+        )
+        bound(environment(files = dotted + dashed)).stores.keys.assert()
+            .containsExactlyInAnyOrder("main.store", "main-store")
+        checked.unknown(environment(files = dashed)).assert().isEmpty()
+        checked.check(environment(files = dashed))
+        checked.unknown(environment(files = dotted)).assert().isEmpty()
+        checked.check(environment(files = dotted))
     }
 }

@@ -193,7 +193,7 @@ internal object StoreInstances {
         val opened = LinkedHashMap<String, Store>()
         Closing.onFailure(opened.values) {
             properties.stores.forEach { (name, store) ->
-                val key = "wow.stores.$name"
+                val key = storeKey(name)
                 val type = StoreTypes.of(
                     configNotNull(
                         store.type?.takeIf { it.isNotBlank() },
@@ -252,7 +252,7 @@ internal object StoreInstances {
         if (store == null) {
             return typeOptions
         }
-        val key = "wow.stores.$store"
+        val key = storeKey(store)
         settings.keys(key).firstOrNull { own ->
             !StoreProperties.isReserved(own) && provider.options.none { PortProviders.names(own, it) }
         }?.let { own ->
@@ -266,6 +266,17 @@ internal object StoreInstances {
         return typeOptions + settings.options(key, provider.options, ProviderOption.Scope.entries)
     }
 }
+
+/**
+ * Spring Boot's map-binding key for store [name]: `wow.stores.[<name>]` when [name] holds a dot, `wow.stores.<name>`
+ * otherwise (#9184).
+ */
+internal fun storeKey(name: String): String =
+    if ('.' in name) "wow.stores.[$name]" else "wow.stores.$name"
+
+/** The ddl configuration key for [store] under [wow]: the store's own key when set, else `wow.ddl` (#9184). */
+internal fun storeDdlKey(wow: WowProperties?, store: String?): String =
+    if (store != null && wow?.stores?.get(store)?.ddl != null) "${storeKey(store)}.ddl" else "wow.ddl"
 
 /**
  * The application's beans as the resources that the bean named [user] opens its stores, Sinks or transport over (a

@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.query
 
 import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -24,6 +25,7 @@ import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.backend.QueryBackendStorages
@@ -39,6 +41,7 @@ import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.runtime.health.HealthStatus
+import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.store.StoreTypes
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.config.WowConfigurationException
@@ -46,9 +49,13 @@ import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.facet
 import me.ahoo.wow.spring.boot.BANK
 import me.ahoo.wow.spring.boot.HostQueryFixtures.ACCOUNT
+import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.store.MemoryStore
+import me.ahoo.wow.spring.boot.store.StoreProperties
+import me.ahoo.wow.spring.boot.store.storeDdlKey
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.beans.factory.ObjectProvider
 import java.time.Duration
 
 /** The query plane's settings and the indexes and schemas it prepares for the stores before the host starts. */
@@ -151,6 +158,56 @@ class HostQueryIndexesTest {
             drop(ACCOUNT).assert().isNull()
         }
         rounds.assert().isEmpty()
+    }
+
+    @Test
+    fun `a dotted store's ddl key is bracketed by QueryAutoConfiguration (#9184)`() {
+        val dottedWow = WowProperties().apply {
+            stores["main.store"] = StoreProperties().apply { ddl = Ddl.VALIDATE }
+            stores["reads"] = StoreProperties().apply { ddl = Ddl.VALIDATE }
+            stores["plain"] = StoreProperties()
+        }
+        storeDdlKey(dottedWow, "main.store").assert().isEqualTo("wow.stores.[main.store].ddl")
+        storeDdlKey(dottedWow, "reads").assert().isEqualTo("wow.stores.reads.ddl")
+        storeDdlKey(dottedWow, "plain").assert().isEqualTo("wow.ddl")
+        storeDdlKey(dottedWow, null).assert().isEqualTo("wow.ddl")
+        storeDdlKey(null, "main.store").assert().isEqualTo("wow.ddl")
+        val node = mockk<ServiceNode>(relaxed = true) {
+            every { contexts } returns mapOf(BANK to mockk(relaxed = true))
+        }
+        val wowProvider = mockk<ObjectProvider<WowProperties>> {
+            every { ifAvailable } returns dottedWow
+        }
+        val dottedBackend = SnapshotQueryBackend(
+            InMemoryQueryStorage(),
+            indexes = { _, _ -> report(missing = listOf("ix_a"), invalid = listOf("ix_b")) },
+            store = { "main.store" },
+            ddl = { Ddl.VALIDATE },
+        )
+        val queriedManifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    BANK,
+                    aggregates = listOf(
+                        AggregateManifest(
+                            "account",
+                            state = StateManifest("#/\$defs/Account"),
+                            queries = listOf(QueryManifest(model = "snapshot")),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val autoConfigured = QueryAutoConfiguration.NodeQueries().wowQueryIndexesLifecycle(
+            queriedManifest,
+            node,
+            wowProvider,
+            dottedBackend,
+            EventQueryBackend.NONE,
+            catalog,
+        )
+        assertThrows<WowConfigurationException> { autoConfigured.start() }
+            .key.assert().isEqualTo("wow.stores.[main.store].ddl")
     }
 
     @Test
