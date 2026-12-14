@@ -539,7 +539,45 @@ async function createRunnerVm(
   throw new Error(`All zones/families failed for ${name}: ${lastError}`);
 }
 
-/** Delete a specific completed runner VM by runner_name and sweep any TERMINATED runner VMs. */
+/**
+ * Return the safe VM name(s) eligible for immediate deletion on `workflow_job.completed`.
+ * Never uses `instanceNameForJob(job.id)` (a JIT runner may execute a different queued job
+ * with the same label), and never deletes a runner reported as busy by GitHub.
+ */
+export function selectSafeCleanupTargets(runnerName, { runnerIsBusy = false } = {}) {
+  if (!runnerName || !runnerName.startsWith('wow-ci-job-') || runnerIsBusy) {
+    return [];
+  }
+  return [runnerName];
+}
+
+/**
+ * Query GitHub Actions to verify whether a self-hosted runner is still busy.
+ * Fails closed (`true`) on API errors so an active VM is never deleted prematurely;
+ * its internal `poweroff` still transitions it to `TERMINATED` for safe sweeping.
+ */
+async function isGitHubRunnerBusy(config, ghToken, runnerName) {
+  if (!runnerName || !runnerName.startsWith('wow-ci-job-')) return false;
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${config.allowedRepository}/actions/runners?name=${encodeURIComponent(runnerName)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${ghToken}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'wow-gcp-ci-dispatcher',
+        },
+      },
+    );
+    if (!res.ok) return true;
+    const { runners = [] } = await res.json();
+    return runners.some(r => r.name === runnerName && r.busy === true);
+  } catch {
+    return true;
+  }
+}
+
+/** Delete verified-idle runner VMs and sweep any TERMINATED ephemeral runner VMs. */
 async function deleteRunnerVmIfPresent(config, gcpToken, names) {
   const targets = new Set(names.filter(n => n && n.startsWith('wow-ci-job-')));
   let deletedZone = null;
@@ -720,14 +758,25 @@ export function createServer(config = loadConfig()) {
         }
 
         if (payload.action === 'completed') {
-          // Delete ONLY job.runner_name (never instanceNameForJob(job.id)), because a JIT runner
-          // created for job A may have picked up job B while job A ran on another VM.
+          const ghToken = await getGitHubInstallationToken(config);
+          const runnerIsBusy = await isGitHubRunnerBusy(
+            config,
+            ghToken,
+            job.runner_name,
+          );
+          const cleanupTargets = selectSafeCleanupTargets(job.runner_name, {
+            runnerIsBusy,
+          });
+          if (job.runner_name && runnerIsBusy) {
+            console.warn(
+              `Skipping immediate deletion of ${job.runner_name}: runner still reported busy`,
+            );
+          }
           const deletedZone = await deleteRunnerVmIfPresent(
             config,
             gcpToken,
-            job.runner_name ? [job.runner_name] : [],
+            cleanupTargets,
           );
-          const ghToken = await getGitHubInstallationToken(config);
           const drained = await drainQueuedJobs(config, gcpToken, ghToken);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(
