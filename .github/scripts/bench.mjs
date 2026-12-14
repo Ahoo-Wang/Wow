@@ -263,13 +263,38 @@ export function cpuSplit(total, load = 1) {
   };
 }
 
+function cpuRange(start, count) {
+  const end = start + count - 1;
+  return count === 1 ? `${start}` : `${start}-${end}`;
+}
+
 /**
  * The CPU layout of a suite of `definition` on a runner of `total` CPUs: `load` and `server`, and for a paired
- * MongoDB suite `bus` (Kafka) and `store` (mongod) on CPUs of their own; none below four CPUs. A `sessions` suite
- * is laid out as a paired PostgreSQL one, but with Kafka (`bus`) on the generator's CPUs.
+ * MongoDB suite `bus` (Kafka) and `store` (mongod) on CPUs of their own; none below four CPUs. On 8+ vCPU runners
+ * (e.g. GCP `c3d-standard-8-lssd` / `16-lssd`), scales `load`, `store`, and `bus` proportionally so the load
+ * generator and database never starve while keeping the 4-vCPU `ubuntu-latest` layout unchanged.
  */
 export function cpuLayout(definition, total) {
   if (!(total >= 4)) return {};
+  if (total >= 8) {
+    const loadCount = Math.floor(total / 4);
+    if (!['paired', 'sessions'].includes(definition.kind)) {
+      return cpuSplit(total, loadCount);
+    }
+    const storeCount = Math.floor(total / 4);
+    const hasBus = definition.arms.some(usesBus);
+    const busCount = hasBus ? Math.max(1, Math.floor(total / 8)) : 0;
+    const serverCount = total - loadCount - storeCount - busCount;
+    const layout = {
+      load: cpuRange(total - loadCount, loadCount),
+      server: cpuRange(0, serverCount),
+      store: cpuRange(serverCount, storeCount),
+    };
+    if (busCount > 0) {
+      layout.bus = cpuRange(serverCount + storeCount, busCount);
+    }
+    return layout;
+  }
   if (!['paired', 'sessions'].includes(definition.kind))
     return cpuSplit(total, 1);
   // Kafka, when an arm uses it, on the generator's CPUs rather than the servers'; neither server of the Axon comparison

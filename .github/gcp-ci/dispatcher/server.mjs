@@ -71,6 +71,33 @@ export const RUNNER_PROFILES = {
     gradlePluginTestMaxParallelForks: 2,
     integrationTestMaxParallelForks: 1,
   },
+  // Low-noise benchmark profiles: strictly single CPU generation (AMD EPYC Genoa c3d,
+  // no cross-generation fallback) + PCIe Gen4 Local NVMe SSD (375 GB, 100k+ IOPS)
+  // mounted as Docker data-root so database WAL/journal fsyncs never hit network disk.
+  'gcp-c3d-8-lssd': {
+    machineType: 'c3d-standard-8-lssd',
+    fallbackMachineTypes: [],
+    spot: false,
+    diskType: 'pd-ssd',
+    diskSizeGb: 100,
+    localSsdCount: 1,
+    maxRunSeconds: 12600,
+    testMaxParallelForks: 3,
+    gradlePluginTestMaxParallelForks: 2,
+    integrationTestMaxParallelForks: 1,
+  },
+  'gcp-c3d-16-lssd': {
+    machineType: 'c3d-standard-16-lssd',
+    fallbackMachineTypes: [],
+    spot: false,
+    diskType: 'pd-ssd',
+    diskSizeGb: 100,
+    localSsdCount: 1,
+    maxRunSeconds: 12600,
+    testMaxParallelForks: 4,
+    gradlePluginTestMaxParallelForks: 4,
+    integrationTestMaxParallelForks: 3,
+  },
 };
 
 /**
@@ -348,6 +375,25 @@ export function buildStartupScript({
   const purgeGradleHome = !internalCacheUrl
     ? 'rm -rf "$RUNNER_HOME/.gradle"\n'
     : '';
+  const hasLocalSsd = (profile.localSsdCount || 0) > 0;
+  const localSsdSetup = hasLocalSsd
+    ? `# Quiesce background OS update timers so timed benchmarks see zero apt/unattended-upgrade CPU spikes.
+systemctl stop apt-daily.timer apt-daily-upgrade.timer unattended-upgrades || true
+# Format & mount GCP PCIe Local NVMe SSD as Docker data-root for low-jitter database WAL/journal fsyncs.
+NVME_DEV="/dev/disk/by-id/google-local-nvme-ssd-0"
+if [ -b "$NVME_DEV" ]; then
+  systemctl stop docker || true
+  mkfs.ext4 -F -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard "$NVME_DEV"
+  mkdir -p /mnt/disks/nvme0
+  mount -o discard,defaults,noatime "$NVME_DEV" /mnt/disks/nvme0
+  mkdir -p /mnt/disks/nvme0/docker /mnt/disks/nvme0/tmp
+  chmod 1777 /mnt/disks/nvme0/tmp
+fi
+`
+    : '';
+  const dockerDataRootLine = hasLocalSsd
+    ? '  "data-root": "/mnt/disks/nvme0/docker",\n'
+    : '';
   return `#!/usr/bin/env bash
 set -euo pipefail
 
@@ -369,11 +415,11 @@ WOW_JOB_GUARD
 chown root:root '${JOB_GUARD_HOOK_PATH}'
 chmod 0755 '${JOB_GUARD_HOOK_PATH}'
 
-# Ensure Docker containers inherit a 65536 nofile ulimit (Ubuntu docker.io defaults to 1024,
+${localSsdSetup}# Ensure Docker containers inherit a 65536 nofile ulimit (Ubuntu docker.io defaults to 1024,
 # which causes MongoDB WiredTiger to hit EMFILE during high-collection TCK suites).
 cat <<'DOCKERCFG' > /etc/docker/daemon.json
 {
-  "log-driver": "json-file",
+${dockerDataRootLine}  "log-driver": "json-file",
   "log-opts": { "max-size": "10m", "max-file": "3" },
   "default-ulimits": {
     "nofile": { "Name": "nofile", "Hard": 65536, "Soft": 65536 }
@@ -677,10 +723,37 @@ async function reapIdleOrphanVms(config, gcpToken, ghToken) {
   return toDelete.length;
 }
 
-/** Extract the vCPU count of a profile's primary GCE machineType (e.g. `c3d-standard-16` -> 16). */
+/** Extract the vCPU count of a profile's primary GCE machineType (e.g. `c3d-standard-16-lssd` -> 16). */
 function profileVcpuCount(profile) {
-  const match = /-(\d+)$/.exec(profile?.machineType || '');
+  const match = /-(\d+)(?:-lssd)?$/.exec(profile?.machineType || '');
   return match ? Number(match[1]) : 8;
+}
+
+/** Build the GCE `disks` array for a runner VM, attaching any bundled Local NVMe SSDs. */
+export function buildInstanceDisks(config, zone, profile) {
+  const disks = [
+    {
+      boot: true,
+      autoDelete: true,
+      initializeParams: {
+        sourceImage: `projects/${config.projectId}/global/images/family/${config.runnerImageFamily}`,
+        diskType: `zones/${zone}/diskTypes/${profile.diskType}`,
+        diskSizeGb: String(profile.diskSizeGb),
+      },
+    },
+  ];
+  for (let i = 0; i < (profile.localSsdCount || 0); i++) {
+    disks.push({
+      type: 'SCRATCH',
+      boot: false,
+      autoDelete: true,
+      interface: 'NVME',
+      initializeParams: {
+        diskType: `zones/${zone}/diskTypes/local-ssd`,
+      },
+    });
+  }
+  return disks;
 }
 
 /**
@@ -989,17 +1062,7 @@ async function createRunnerVm(
           'wow-ci-profile': label,
         },
         tags: { items: tags },
-        disks: [
-          {
-            boot: true,
-            autoDelete: true,
-            initializeParams: {
-              sourceImage: `projects/${config.projectId}/global/images/family/${config.runnerImageFamily}`,
-              diskType: `zones/${zone}/diskTypes/${profile.diskType}`,
-              diskSizeGb: String(profile.diskSizeGb),
-            },
-          },
-        ],
+        disks: buildInstanceDisks(config, zone, profile),
         networkInterfaces: [
           {
             subnetwork: config.subnetwork,

@@ -17,6 +17,7 @@ import {
   JOB_GUARD_HOOK_PATH,
   RUNNER_PROFILES,
   authorizeWorkflowRun,
+  buildInstanceDisks,
   buildJobGuardScript,
   buildStartupScript,
   cachePolicyForJob,
@@ -61,6 +62,61 @@ test('selectRunnerProfile matches only allowlisted GCP runner labels', () => {
 
   const bench = selectRunnerProfile(['gcp-c3d-8-ondemand']);
   assert.equal(bench?.profile.spot, false);
+
+  const benchLssd = selectRunnerProfile(['gcp-c3d-8-lssd']);
+  assert.equal(benchLssd?.profile.machineType, 'c3d-standard-8-lssd');
+  assert.equal(benchLssd?.profile.spot, false);
+  assert.equal(benchLssd?.profile.localSsdCount, 1);
+  assert.deepEqual(benchLssd?.profile.fallbackMachineTypes, []);
+
+  const benchLssd16 = selectRunnerProfile(['gcp-c3d-16-lssd']);
+  assert.equal(benchLssd16?.profile.machineType, 'c3d-standard-16-lssd');
+  assert.equal(benchLssd16?.profile.localSsdCount, 1);
+  assert.deepEqual(benchLssd16?.profile.fallbackMachineTypes, []);
+});
+
+test('buildInstanceDisks and buildStartupScript configure Local NVMe SSD Docker data-root for lssd profiles', () => {
+  const disks = buildInstanceDisks(
+    { projectId: 'wow-ci', runnerImageFamily: 'wow-ci-runner' },
+    'us-central1-a',
+    RUNNER_PROFILES['gcp-c3d-8-lssd'],
+  );
+  assert.equal(disks.length, 2);
+  assert.equal(disks[0].boot, true);
+  assert.deepEqual(disks[1], {
+    type: 'SCRATCH',
+    boot: false,
+    autoDelete: true,
+    interface: 'NVME',
+    initializeParams: {
+      diskType: 'zones/us-central1-a/diskTypes/local-ssd',
+    },
+  });
+
+  const standardDisks = buildInstanceDisks(
+    { projectId: 'wow-ci', runnerImageFamily: 'wow-ci-runner' },
+    'us-central1-a',
+    RUNNER_PROFILES['gcp-c3d-16'],
+  );
+  assert.equal(standardDisks.length, 1);
+
+  const lssdScript = buildStartupScript({
+    jitConfig: 'ENCODED_JIT',
+    internalCacheUrl: 'http://10.128.0.10:8080/cache/',
+    cachePush: false,
+    profile: RUNNER_PROFILES['gcp-c3d-8-lssd'],
+  });
+  assert.match(lssdScript, /google-local-nvme-ssd-0/);
+  assert.match(lssdScript, /"data-root": "\/mnt\/disks\/nvme0\/docker"/);
+  assert.match(lssdScript, /apt-daily\.timer/);
+
+  const nonLssdScript = buildStartupScript({
+    jitConfig: 'ENCODED_JIT',
+    internalCacheUrl: 'http://10.128.0.10:8080/cache/',
+    cachePush: false,
+    profile: RUNNER_PROFILES['gcp-c3d-16'],
+  });
+  assert.doesNotMatch(nonLssdScript, /"data-root"/);
 });
 
 test('instanceNameForJob produces valid GCE instance names within 63 characters', () => {
