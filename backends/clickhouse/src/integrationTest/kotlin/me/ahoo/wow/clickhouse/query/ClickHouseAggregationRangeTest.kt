@@ -31,9 +31,11 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -185,6 +187,55 @@ class ClickHouseAggregationRangeTest {
         )
         single.backend.aggregate(QueryAdmission.Trusted.aggregate(sumQuery, single.schema())).toList()
             .assert().hasSize(1)
+    }
+
+    @Test
+    fun `a histogram whose buckets overflow in both directions merges them into a single null group (#9423)`():
+        Unit = runBlocking {
+        val values = listOf(1.0E308, -1.0E308, 1.0)
+        val target = table("range_hist_overflow", "Float64", values.map(Double::toString))
+        val memoryStorage = InMemoryDatasetStorage()
+        memoryStorage.put(
+            "${ClickHouseContainers.DATABASE}.range_hist_overflow",
+            values.mapIndexed { index, value ->
+                WowJson.mapper.createObjectNode().put("id", "$index").put("tenant_id", "t1").put("amount", value)
+            },
+        )
+        val reference = DatasetTarget(target.dataset, memoryStorage)
+
+        fun List<JsonNode>.described(): List<String> =
+            map { row ->
+                val bucket = row.path("bucket")
+                val key = if (bucket.isNumber) "number ${bucket.asString()}" else bucket.toString()
+                "bucket=$key count=${row.path("count").asString()}"
+            }.sorted()
+
+        // Expression histogram over Float64 values overflowing to both +inf and -inf.
+        val expressionQuery = AggregationQuery(
+            groupBy = listOf(
+                AggregationGroup.Histogram(
+                    alias = "bucket",
+                    interval = 1.0E-9,
+                    expression = AggregationExpression.Field(AMOUNT),
+                ),
+            ),
+            metrics = listOf(AggregationMetric.Count("count")),
+        )
+        val admittedExpr = QueryAdmission.Trusted.aggregate(expressionQuery, target.schema())
+        val clickHouseExpr = target.backend.aggregate(admittedExpr).toList().described()
+        val referenceExpr = reference.backend.aggregate(admittedExpr).toList().described()
+        clickHouseExpr.assert().isEqualTo(referenceExpr)
+        clickHouseExpr.assert().contains("bucket=null count=2")
+
+        // Field histogram over a Float64 column overflowing in both directions joins one null group too.
+        val fieldQuery = AggregationQuery(
+            groupBy = listOf(AggregationGroup.Histogram(field = AMOUNT, alias = "bucket", interval = 1.0E-9)),
+            metrics = listOf(AggregationMetric.Count("count")),
+        )
+        val admittedField = QueryAdmission.Trusted.aggregate(fieldQuery, target.schema())
+        val clickHouseField = target.backend.aggregate(admittedField).toList().described()
+        clickHouseField.assert().contains("bucket=null count=2")
+        clickHouseField.size.assert().isEqualTo(2)
     }
 
     /** SUM, AVG and COUNT of an `amount` column of the [native] type holding [values]. */

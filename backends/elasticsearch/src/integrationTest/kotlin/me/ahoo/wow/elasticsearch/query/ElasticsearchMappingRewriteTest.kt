@@ -18,11 +18,15 @@ import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.elasticsearch.core.UpdateByQueryRequest
 import co.elastic.clients.elasticsearch.core.UpdateByQueryResponse
 import co.elastic.clients.elasticsearch.indices.PutMappingRequest
+import co.elastic.clients.json.JsonpUtils
+import co.elastic.clients.json.jackson.JacksonJsonpMapper
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryValueKind
@@ -39,6 +43,8 @@ import java.io.IOException
 import java.io.StringReader
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -316,6 +322,123 @@ class ElasticsearchMappingRewriteTest {
         node3.manage(index, schema).created.assert().isEmpty()
         node3.owes(index).assert().isFalse()
         verify(exactly = 0) { spyClient.updateByQuery(any<UpdateByQueryRequest>()) }
+    }
+
+    @Test
+    fun `two nodes mapping different fields at once preserve both rewrite debts on Elasticsearch (#9416)`():
+        Unit = runBlocking {
+        val client = ElasticsearchFixture.client
+        val indices = seedSnapshotIndexWithTwoFields(client)
+        val schemaOther = stateFieldSchema("other")
+        val aPutInFlight = CountDownLatch(1)
+        val releaseA = CountDownLatch(1)
+
+        // Node A maps state.name; its first putMapping is held until Node B has mapped state.other and "stopped".
+        val nodeA = mappings(clientHoldingFirstPutFor(client, "state.name", aPutInFlight, releaseA))
+        val clientB = spyk(client)
+        every { clientB.updateByQuery(any<UpdateByQueryRequest>()) } returns
+            CompletableFuture.failedFuture(IOException("node B stopped"))
+        val nodeB = mappings(clientB)
+
+        val jobA = launch(Dispatchers.Default) { nodeA.manage(index, schema) }
+        aPutInFlight.await()
+        nodeB.manage(index, schemaOther).created.assert().containsExactly("state.other")
+        releaseA.countDown()
+        jobA.join()
+
+        val afterRace = checkNotNull(indices.mapping(index))
+        ElasticsearchIndices.checkLayout(
+            index,
+            afterRace,
+            ElasticsearchSnapshotIndex.KIND,
+            ElasticsearchSnapshotIndex.FORMAT,
+        )
+        ElasticsearchIndexMapping.from(index, afterRace).owedRewrites.assert()
+            .containsExactlyInAnyOrder("state.name", "state.other")
+
+        // Node A finishes its rewrite and clears state.name, leaving state.other for a restarting peer.
+        nodeA.followed()
+        ElasticsearchIndexMapping.from(index, checkNotNull(indices.mapping(index))).owedRewrites.assert()
+            .containsExactly("state.other")
+
+        // Node C loads schemaOther: resumes and finishes state.other, clearing _meta.wow_rewrite completely.
+        val nodeC = mappings(client)
+        nodeC.manage(index, schemaOther).created.assert().isEmpty()
+        nodeC.owes(index).assert().isTrue()
+        nodeC.followed()
+
+        ElasticsearchIndexMapping.from(index, checkNotNull(indices.mapping(index))).owedRewrites.assert().isEmpty()
+        found("A").assert().isEqualTo(1L)
+        found("B").assert().isEqualTo(1L)
+        found("state.other", "X").assert().isEqualTo(1L)
+        found("state.other", "Y").assert().isEqualTo(1L)
+    }
+
+    private suspend fun seedSnapshotIndexWithTwoFields(client: ElasticsearchAsyncClient): ElasticsearchIndices {
+        val indices = ElasticsearchIndices(client)
+        indices.ensure(
+            index,
+            ElasticsearchSnapshotIndex.KIND,
+            ElasticsearchSnapshotIndex.FORMAT,
+            ElasticsearchSnapshotIndex.DEFINITION,
+            Ddl.AUTO,
+        )
+        client.indices().putSettings {
+            it.index(index).withJson(StringReader("""{"index":{"refresh_interval":"-1"}}"""))
+        }.get()
+        client.index<Any> {
+            it.index(index).id("a").withJson(StringReader("""{"state":{"name":"A","other":"X"}}"""))
+                .refresh(Refresh.False)
+        }.get()
+        client.indices().refresh { it.index(index) }.get()
+        client.index<Any> {
+            it.index(index).id("b").withJson(StringReader("""{"state":{"name":"B","other":"Y"}}"""))
+                .refresh(Refresh.False)
+        }.get()
+        return indices
+    }
+
+    private fun clientHoldingFirstPutFor(
+        client: ElasticsearchAsyncClient,
+        needle: String,
+        inFlight: CountDownLatch,
+        release: CountDownLatch,
+    ): ElasticsearchAsyncClient {
+        val jsonpMapper = JacksonJsonpMapper()
+        val heldOnce = AtomicBoolean(false)
+        val spyClient = spyk(client)
+        val spyIndices = spyk(client.indices())
+        every { spyClient.indices() } returns spyIndices
+        every { spyIndices.putMapping(any<PutMappingRequest>()) } answers {
+            val json = JsonpUtils.toJsonString(firstArg<PutMappingRequest>(), jsonpMapper)
+            if (needle in json && heldOnce.compareAndSet(false, true)) {
+                inFlight.countDown()
+                release.await()
+            }
+            callOriginal()
+        }
+        return spyClient
+    }
+
+    private fun stateFieldSchema(field: String): LogicalQuerySchema = LogicalQuerySchema(
+        QueryValueSchema(
+            QueryValueKind.OBJECT,
+            properties = mapOf(
+                SnapshotFields.STATE to QueryValueSchema(
+                    QueryValueKind.OBJECT,
+                    properties = mapOf(
+                        field to QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING)),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    private fun found(field: String, value: String): Long {
+        val client = ElasticsearchFixture.client
+        client.indices().refresh { it.index(index) }.get()
+        return client.count { it.index(index).query { q -> q.term { t -> t.field(field).value(value) } } }
+            .get().count()
     }
 
     private companion object {
