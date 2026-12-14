@@ -165,6 +165,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogAccessCases : me/ahoo/wow/tck/
 	public final fun a type the log holds no history of has no walk and claims none, and its first append creates its store ()V
 	public final fun a type's aggregates are paged once each, in the log's order, whatever their tenants ()V
 	public final fun a walk is claimed by its schema, once among concurrent claims, and advances while recorded ()V
+	public final fun an advance refuses a stale expected walk and never rewinds progress or completion ()V
 	public final fun an aggregate whose first append conflicted is none of its type's aggregates ()V
 }
 

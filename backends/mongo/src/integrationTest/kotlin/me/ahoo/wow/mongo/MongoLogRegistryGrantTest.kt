@@ -179,8 +179,9 @@ class MongoLogRegistryGrantTest {
             val refused = "This store's account may not update the registry wow_log_aggregate"
             assertThrownBy<IllegalStateException> { runBlocking { log.claim(type, AccessWalk("s", emptyMap()), null) } }
                 .hasMessageContaining(refused).hasMessageContaining("[$CONTEXT.$ORDER]")
-            assertThrownBy<IllegalStateException> { runBlocking { log.advance(type, "s", null, 1, false) } }
-                .hasMessageContaining(refused).hasMessageContaining("[$CONTEXT.$ORDER]")
+            assertThrownBy<IllegalStateException> {
+                runBlocking { log.advance(type, AccessWalk("s", emptyMap()), null, 1, false) }
+            }.hasMessageContaining(refused).hasMessageContaining("[$CONTEXT.$ORDER]")
         }
 
     /**

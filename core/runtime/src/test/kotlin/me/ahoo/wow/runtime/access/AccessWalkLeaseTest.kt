@@ -13,13 +13,17 @@
 
 package me.ahoo.wow.runtime.access
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -27,8 +31,10 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.clockOf
+import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.access.AccessStamp
+import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -41,6 +47,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A walk holds its lease while it walks (#7476): its pace's pause renews the lease every third of its TTL, so a pause
@@ -70,11 +77,11 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
 
         override suspend fun advance(
             type: AggregateType,
-            schema: String,
+            expected: AccessWalk,
             cursor: String?,
             walked: Long,
             completed: Boolean,
-        ): Boolean = log.advance(type, schema, cursor, walked, completed).also {
+        ): Boolean = log.advance(type, expected, cursor, walked, completed).also {
             calls += "$node recorded $walked"
             recorded()
         }
@@ -275,5 +282,195 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             delay(50.milliseconds)
             slowHeartbeat.members("service", "office#access").map { it.node }.assert().containsExactly("n-1")
             walking.stop()
+        }
+
+    @Test
+    fun `a stalled node whose lease lapsed cannot rewind a walk another node took over and completed`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            unstamped(log, listOf("d-1", "d-2", "d-3", "d-4"), "sales")
+            val clock = TestClock()
+            val leases = InMemoryLeaseStore(clock)
+            val reachedAdvance = CompletableDeferred<Unit>()
+            val releaseAdvance = CompletableDeferred<Unit>()
+
+            val stalled = object : EventLog by log, AccessWalks by log {
+                override suspend fun advance(
+                    type: AggregateType,
+                    expected: AccessWalk,
+                    cursor: String?,
+                    walked: Long,
+                    completed: Boolean,
+                ): Boolean {
+                    reachedAdvance.complete(Unit)
+                    releaseAdvance.await()
+                    return log.advance(type, expected, cursor, walked, completed)
+                }
+            }
+            val stalledNode = AccessWalking(
+                "office",
+                LeaseGroup.of("service", "office"),
+                "n-1",
+                listOf(model),
+                Kernel(stalled),
+                { stalled },
+                leases,
+                options,
+                time = walkTime,
+            )
+            val finished = CompletableDeferred<Boolean>()
+            val walkJob = launch(Dispatchers.Default) {
+                try {
+                    finished.complete(stalledNode.maintain())
+                } catch (failure: Throwable) {
+                    finished.completeExceptionally(failure)
+                }
+            }
+            withTimeout(10.seconds) { reachedAdvance.await() }
+            log.walk(type)!!.completed.assert().isFalse()
+
+            clock.advance(options.leaseTtl + 1.milliseconds)
+            val taking = AccessWalking(
+                "office",
+                LeaseGroup.of("service", "office"),
+                "n-2",
+                listOf(model),
+                Kernel(log),
+                { log },
+                leases,
+                options,
+                time = walkTime,
+            )
+            withTimeout(10.seconds) { while (taking.maintain()) continue }
+            val completed = log.walk(type)!!
+            completed.completed.assert().isTrue()
+            completed.walked.assert().isEqualTo(4)
+            completed.cursor.assert().isNotNull()
+
+            releaseAdvance.complete(Unit)
+            withTimeout(10.seconds) { finished.await() }.assert().isFalse()
+
+            val after = log.walk(type)!!
+            after.completed.assert().isTrue()
+            after.walked.assert().isEqualTo(4)
+            after.cursor.assert().isEqualTo(completed.cursor)
+            stalledNode.pending(type).assert().isFalse()
+            walkJob.cancel()
+        }
+
+    @Test
+    fun `a stalled node whose lease lapsed cannot rewind a walk another node advanced partway`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            unstamped(log, listOf("d-1", "d-2", "d-3", "d-4", "d-5", "d-6"), "sales")
+            val clock = TestClock()
+            val leases = InMemoryLeaseStore(clock)
+            val reachedAdvance = CompletableDeferred<Unit>()
+            val releaseAdvance = CompletableDeferred<Unit>()
+
+            val stalled = object : EventLog by log, AccessWalks by log {
+                override suspend fun advance(
+                    type: AggregateType,
+                    expected: AccessWalk,
+                    cursor: String?,
+                    walked: Long,
+                    completed: Boolean,
+                ): Boolean {
+                    reachedAdvance.complete(Unit)
+                    releaseAdvance.await()
+                    return log.advance(type, expected, cursor, walked, completed)
+                }
+            }
+            val stalledNode = AccessWalking(
+                "office",
+                LeaseGroup.of("service", "office"),
+                "n-1",
+                listOf(model),
+                Kernel(stalled),
+                { stalled },
+                leases,
+                AccessStampOptions(walkBatch = 1, walkRate = 1_000_000, interval = 1.seconds),
+                time = walkTime,
+            )
+            val finished = CompletableDeferred<Boolean>()
+            val walkJob = launch(Dispatchers.Default) {
+                try {
+                    finished.complete(stalledNode.maintain())
+                } catch (failure: Throwable) {
+                    finished.completeExceptionally(failure)
+                }
+            }
+            withTimeout(10.seconds) { reachedAdvance.await() }
+
+            clock.advance(options.leaseTtl + 1.milliseconds)
+            val current = log.walk(type)!!
+            val page2 = log.aggregates(type, null, limit = 3)
+            log.advance(type, current, page2.next, walked = 3, completed = false).assert().isTrue()
+            val partway = log.walk(type)!!
+
+            releaseAdvance.complete(Unit)
+            withTimeout(10.seconds) { finished.await() }.assert().isFalse()
+
+            log.walk(type).assert().isEqualTo(partway)
+            stalledNode.ownWalk(type).assert().isEqualTo(partway)
+            walkJob.cancel()
+        }
+
+    @Test
+    fun `acquiring a walk lease refreshes the recorded walk and stops when completed, changed or absent`(): Unit =
+        runBlocking {
+            // Case 1: completed between refresh and lease acquisition.
+            val log1 = InMemoryEventLog()
+            unstamped(log1, listOf("d-1", "d-2"), "sales")
+            val backing1 = InMemoryLeaseStore()
+            val completingOnAcquire = object : LeaseStore by backing1 {
+                override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
+                    val existing = log1.walk(type)!!
+                    log1.advance(type, existing, null, walked = 2, completed = true)
+                    return backing1.acquire(group, partition, owner, ttl)
+                }
+            }
+            val recorded1 = Recording(log1)
+            val walking1 = walkingOf(recorded1, completingOnAcquire)
+            walking1.maintain().assert().isFalse()
+            recorded1.calls.assert().isEmpty()
+            walking1.pending(type).assert().isFalse()
+            backing1.owners(LeaseGroup.of("service", "office#access-walk/document")).assert().isEmpty()
+
+            // Case 2: schema changed between refresh and lease acquisition.
+            val log2 = InMemoryEventLog()
+            unstamped(log2, listOf("d-1"), "sales")
+            val backing2 = InMemoryLeaseStore()
+            val changingSchemaOnAcquire = object : LeaseStore by backing2 {
+                override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
+                    val existing = log2.walk(type)!!
+                    log2.claim(type, AccessWalk("other", existing.heads), existing.schema)
+                    return backing2.acquire(group, partition, owner, ttl)
+                }
+            }
+            val recorded2 = Recording(log2)
+            val walking2 = walkingOf(recorded2, changingSchemaOnAcquire)
+            walking2.maintain().assert().isFalse()
+            recorded2.calls.assert().isEmpty()
+            walking2.walks().getValue(type).schema.assert().isEqualTo("other")
+
+            // Case 3: walk missing on re-read after lease acquisition.
+            val log3 = InMemoryEventLog()
+            unstamped(log3, listOf("d-1"), "sales")
+            var hideWalk = false
+            val disappearing = object : EventLog by log3, AccessWalks by log3 {
+                override suspend fun walk(type: AggregateType): AccessWalk? =
+                    if (hideWalk) null else log3.walk(type)
+            }
+            val backing3 = InMemoryLeaseStore()
+            val hidingOnAcquire = object : LeaseStore by backing3 {
+                override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
+                    hideWalk = true
+                    return backing3.acquire(group, partition, owner, ttl)
+                }
+            }
+            val walking3 = walkingOf(disappearing, hidingOnAcquire)
+            walking3.maintain().assert().isFalse()
+            backing3.owners(LeaseGroup.of("service", "office#access-walk/document")).assert().isEmpty()
         }
 }

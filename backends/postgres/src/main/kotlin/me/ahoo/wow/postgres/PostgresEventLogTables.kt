@@ -82,9 +82,12 @@ internal class PostgresEventLogTables(val context: String) {
     val claimWalk = "UPDATE $REGISTRY SET access_walk = ?::jsonb WHERE context = ? AND aggregate = ? " +
         "AND (access_walk ->> 'schema') IS NOT DISTINCT FROM ?"
 
-    /** Records how far the access walk of a schema is: progress, context, aggregate, schema. */
+    /**
+     * Records how far the access walk is while the stored walk still matches the expected uncompleted state: progress,
+     * context, aggregate, expected walk.
+     */
     val advanceWalk = "UPDATE $REGISTRY SET access_walk = access_walk || ?::jsonb " +
-        "WHERE context = ? AND aggregate = ? AND access_walk ->> 'schema' = ?"
+        "WHERE context = ? AND aggregate = ? AND access_walk = ?::jsonb"
 
     /**
      * Records an aggregate table: context, aggregate, table, and the walk its creation records (null when the log

@@ -65,7 +65,7 @@ fun onOrderStockConfirmed(
 
 `@OnEvent(start = OnEvent.Start.BEGINNING)` 或 `END` 固定它，宿主的 `wow.subscriptions.[<context>.<processor.function>].start` 覆盖两者，取值为 `beginning`、`end` 或一个时刻。时刻让订阅从每个分区中按偏移量顺序第一个提交时间不早于它的记录开始，此后的每条记录都会处理，无论其提交时间；没有这样的记录时从末尾开始。它在分区上的首次启动会从保留的第一条记录起读取来找到这条记录，跳过无法解码的记录。有了第一个检查点之后，它就从那里继续。
 
-服务读取主题时不使用 Kafka 消费组：偏移量保存在它自己的检查点存储里，与它其他订阅的位置放在一起。
+服务读取主题时不使用 Kafka 消费组：偏移量保存在它自己的检查点存储里，与它其他订阅的位置放在一起。每个主题检查点还会记录最后一条已完成记录的 broker leader epoch；如果重启或追赶时遇到 leader epoch 低于已持久化 epoch 的记录，读取会被拒绝并持续重试，直到运维清除受影响的检查点（[Kafka](../operate/kafka#reading-other-contexts-streams)）。
 
 ## 从 9.x 导入的历史 {#history-imported-from-9x}
 

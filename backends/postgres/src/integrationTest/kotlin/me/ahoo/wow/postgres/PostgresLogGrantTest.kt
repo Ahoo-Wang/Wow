@@ -101,8 +101,9 @@ class PostgresLogGrantTest {
             tableExists(schema, cartTable).assert().isFalse()
             val order = AggregateType(CONTEXT, ORDER)
             runBlocking {
-                log.claim(order, AccessWalk("s1", mapOf(0 to 1L)), expected = null).assert().isTrue()
-                log.advance(order, "s1", cursor = null, walked = 1, completed = true).assert().isTrue()
+                val walk = AccessWalk("s1", mapOf(0 to 1L))
+                log.claim(order, walk, expected = null).assert().isTrue()
+                log.advance(order, walk, cursor = null, walked = 1, completed = true).assert().isTrue()
                 log.stamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 2).assert().isEqualTo(1)
             }
         }
@@ -140,7 +141,7 @@ class PostgresLogGrantTest {
                 .hasRootCauseInstanceOf(SQLException::class.java)
 
             assertThrownBy<IllegalStateException> {
-                runBlocking { log.advance(order, "s1", null, 1, false) }
+                runBlocking { log.advance(order, AccessWalk("s1", emptyMap()), null, 1, false) }
             }.hasMessageContaining(registryRefused).hasMessageContaining("[$CONTEXT.$ORDER]")
                 .hasRootCauseInstanceOf(SQLException::class.java)
 

@@ -428,11 +428,11 @@ class MongoEventLog(
 
     override suspend fun advance(
         type: AggregateType,
-        schema: String,
+        expected: AccessWalk,
         cursor: String?,
         walked: Long,
         completed: Boolean,
-    ): Boolean = logAccess.advance(type, schema, cursor, walked, completed)
+    ): Boolean = logAccess.advance(type, expected, cursor, walked, completed)
 
     override fun serve(schemas: Map<AggregateType, String>) {
         collections.served = schemas.filterKeys { it.context == context }.mapKeys { (type, _) -> type.name }

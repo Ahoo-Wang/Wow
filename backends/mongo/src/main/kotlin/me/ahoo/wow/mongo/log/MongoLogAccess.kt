@@ -210,21 +210,31 @@ internal class MongoLogAccess(
 
     suspend fun advance(
         type: AggregateType,
-        schema: String,
+        expected: AccessWalk,
         cursor: String?,
         walked: Long,
         completed: Boolean,
-    ): Boolean = dispatcher.mongo {
-        granted(listOf(type)) {
-            walks.updateOne(
-                Filters.and(collections.registryOf(type), Filters.eq(WALK_SCHEMA, schema)),
-                Updates.combine(
-                    Updates.set("$ACCESS_WALK.$CURSOR", cursor),
-                    Updates.set("$ACCESS_WALK.$WALKED", walked),
-                    Updates.set("$ACCESS_WALK.$COMPLETED", completed),
-                ),
-            )
-        }.matchedCount == 1L
+    ): Boolean {
+        if (expected.completed) return false
+        return dispatcher.mongo {
+            granted(listOf(type)) {
+                walks.updateOne(
+                    Filters.and(
+                        collections.registryOf(type),
+                        Filters.eq(WALK_SCHEMA, expected.schema),
+                        Filters.eq("$ACCESS_WALK.$HEADS", headsOf(expected.heads)),
+                        Filters.eq("$ACCESS_WALK.$CURSOR", expected.cursor),
+                        Filters.eq("$ACCESS_WALK.$WALKED", expected.walked),
+                        Filters.eq("$ACCESS_WALK.$COMPLETED", false),
+                    ),
+                    Updates.combine(
+                        Updates.set("$ACCESS_WALK.$CURSOR", cursor),
+                        Updates.set("$ACCESS_WALK.$WALKED", walked),
+                        Updates.set("$ACCESS_WALK.$COMPLETED", completed),
+                    ),
+                )
+            }.matchedCount == 1L
+        }
     }
 
     /** [write], an update of the walks of [types], its `Unauthorized` refusal thrown as the [refusal] naming them. */
@@ -267,8 +277,11 @@ internal class MongoLogAccess(
         /** Ends the partition of an [aggregates] cursor. */
         private const val CURSOR_PARTITION = "/"
 
+        fun headsOf(heads: Map<Int, Long>): Document =
+            Document(heads.toSortedMap().mapKeys { (partition, _) -> partition.toString() })
+
         fun documentOf(walk: AccessWalk): Document = Document(SCHEMA, walk.schema)
-            .append(HEADS, Document(walk.heads.toSortedMap().mapKeys { (partition, _) -> partition.toString() }))
+            .append(HEADS, headsOf(walk.heads))
             .append(CURSOR, walk.cursor)
             .append(WALKED, walk.walked)
             .append(COMPLETED, walk.completed)

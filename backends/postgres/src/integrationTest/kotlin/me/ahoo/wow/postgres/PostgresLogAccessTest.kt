@@ -50,7 +50,7 @@ class PostgresLogAccessTest : PostgresLogFixtures() {
             log.holds(snapshot).assert().isFalse()
             log.walk(snapshot).assert().isNull()
             log.claim(snapshot, walk, expected = null).assert().isFalse()
-            log.advance(snapshot, "", null, walked = 0, completed = true).assert().isFalse()
+            log.advance(snapshot, walk, null, walked = 0, completed = true).assert().isFalse()
             log.aggregates(snapshot, null, limit = 10).refs.assert().isEmpty()
             exists(table(context, "snapshot")).assert().isFalse()
             // The tail reads across the registered tables: the type's is not among them.
