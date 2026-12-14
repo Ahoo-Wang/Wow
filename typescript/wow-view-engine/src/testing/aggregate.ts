@@ -41,7 +41,14 @@ import {
 } from './calendar.js';
 import { arithmetic, evaluated } from './expression.js';
 import { compares, criteria } from './filter.js';
-import { compareValues, instantOf, numberOf, valueAt } from './values.js';
+import {
+  compareNumericValues,
+  compareValues,
+  extremeField,
+  instantOf,
+  sumField,
+  valueAt,
+} from './values.js';
 import type { RecordData } from '../model/record.js';
 import { compareNumbers, isExactNumberText } from '../model/values.js';
 
@@ -106,8 +113,9 @@ export function summarise(
   );
   if (dense) rows = filled(rows, dense, metrics);
   rows = rows.map(row => withDerived(row, query.metrics));
-  if (query.having) rows = rows.filter(row => keeps(query.having!, row));
-  rows = sorted(rows, query.sort ?? [], groupBy);
+  const exact = exactMetricAliases(query.metrics);
+  if (query.having) rows = rows.filter(row => keeps(query.having!, row, exact));
+  rows = sorted(rows, query.sort ?? [], groupBy, exact);
   return rows.slice(0, query.limit ?? AGGREGATION_LIMITS.DEFAULT_LIMIT);
 }
 
@@ -300,15 +308,20 @@ function metricOf(
     case AggregationMetricType.PERCENTILE: {
       if (
         metric.type === AggregationMetricType.NUMERIC &&
-        (metric.function === AggregationFunction.MIN ||
-          metric.function === AggregationFunction.MAX) &&
         metric.expression.type === AggregationExpressionType.FIELD
-      )
-        return extremeOf(
-          members,
-          metric.expression.field,
-          metric.function === AggregationFunction.MAX,
-        );
+      ) {
+        if (
+          metric.function === AggregationFunction.MIN ||
+          metric.function === AggregationFunction.MAX
+        )
+          return extremeField(
+            members,
+            metric.expression.field,
+            metric.function === AggregationFunction.MAX,
+          );
+        if (metric.function === AggregationFunction.SUM)
+          return sumField(members, metric.expression.field);
+      }
       const values = members
         .map(unit => evaluated(metric.expression, unit))
         .filter((value): value is number => value !== null);
@@ -360,26 +373,24 @@ function metricOf(
   }
 }
 
-/**
- * `MIN` / `MAX` of a field, as `$min` / `$max` read it: any value compares,
- * in MongoDB's order, so the latest of a time kept as ISO text is that time
- * rather than no number. Null and a missing field are skipped; an array
- * counts as its one number, or not at all.
- */
-function extremeOf(
-  members: readonly RecordData[],
-  field: string,
-  greatest: boolean,
-): unknown {
-  let best: unknown = null;
-  for (const unit of members) {
-    const raw = valueAt(unit, field);
-    const value = typeof raw === 'string' ? raw : numberOf(raw);
-    if (value === null) continue;
-    const by = best === null ? 1 : compareValues(value, best);
-    if (greatest ? by > 0 : by < 0 || best === null) best = value;
+/** Metrics computed in exact decimals/integers rather than doubles (#9136). */
+function exactMetricAliases(
+  metrics: readonly AggregationMetric[],
+): ReadonlySet<string> {
+  const exact = new Set<string>();
+  for (const metric of metrics) {
+    if (
+      metric.type === AggregationMetricType.COUNT ||
+      metric.type === AggregationMetricType.DISTINCT_COUNT ||
+      (metric.type === AggregationMetricType.NUMERIC &&
+        metric.expression.type === AggregationExpressionType.FIELD &&
+        (metric.function === AggregationFunction.SUM ||
+          metric.function === AggregationFunction.MIN ||
+          metric.function === AggregationFunction.MAX))
+    )
+      exact.add(metric.alias);
   }
-  return best;
+  return exact;
 }
 
 function numericOf(values: number[], fn: AggregationFunction): number | null {
@@ -481,7 +492,13 @@ function derive(expression: DerivedExpression, row: RecordData): number | null {
       return expression.value;
     case DerivedExpressionType.METRIC_REF: {
       const value = row[expression.metric];
-      return typeof value === 'number' && Number.isFinite(value) ? value : null;
+      if (typeof value === 'number')
+        return Number.isFinite(value) ? value : null;
+      if (isExactNumberText(value)) {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? parsed : null;
+      }
+      return null;
     }
     case DerivedExpressionType.BINARY: {
       const left = derive(expression.left, row);
@@ -510,12 +527,17 @@ function exactOperand(operand: number | string): number | `${number}` {
  * Whether one grouped row survives the having. A metric with no number
  * passes no comparison, range or set — there is nothing to compare — and
  * only `IS_NULL` asks about that. A metric is compared as the service
- * compares it (#9037): one this source computed, a `number`, is a double and
- * meets the operand's double; one that is a number's exact text, a `MIN` or
- * `MAX` of a field held so, meets the operand exactly, so `'9007199254740993'`
- * equals the operand `'9007199254740993'` and is past `9007199254740992`.
+ * compares it (#9037, #9136): an exact metric (`COUNT`, `DISTINCT_COUNT`, or
+ * a plain field's `SUM`, `MIN`, `MAX`), or any metric held as exact number
+ * text, meets the operand exactly; a computed double metric (`AVG`, `STDDEV`,
+ * `VARIANCE`, `PERCENTILE`, `DERIVED`, or an expression metric) meets the
+ * operand's double.
  */
-function keeps(having: HavingExpression, row: RecordData): boolean {
+function keeps(
+  having: HavingExpression,
+  row: RecordData,
+  exactMetrics: ReadonlySet<string>,
+): boolean {
   const numberAt = (metric: string) => {
     const value = row[metric];
     if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -523,28 +545,34 @@ function keeps(having: HavingExpression, row: RecordData): boolean {
   };
   /** Whether `value` meets `operand` by `operator`, as the service compares it. */
   const meets = (
+    metric: string,
     operator: ComparisonOperator,
     value: number | `${number}`,
     operand: number | string,
   ) =>
-    typeof value === 'number'
-      ? compares(operator, value, Number(operand))
-      : compares(operator, compareNumbers(value, exactOperand(operand)), 0);
+    exactMetrics.has(metric) || typeof value !== 'number'
+      ? compares(operator, compareNumbers(value, exactOperand(operand)), 0)
+      : compares(operator, value, Number(operand));
   switch (having.type) {
     case HavingExpressionType.AND:
-      return having.operands.every(operand => keeps(operand, row));
+      return having.operands.every(operand =>
+        keeps(operand, row, exactMetrics),
+      );
     case HavingExpressionType.OR:
-      return having.operands.some(operand => keeps(operand, row));
+      return having.operands.some(operand => keeps(operand, row, exactMetrics));
     case HavingExpressionType.CONDITION: {
       const value = numberAt(having.metric);
-      return value !== null && meets(having.operator, value, having.value);
+      return (
+        value !== null &&
+        meets(having.metric, having.operator, value, having.value)
+      );
     }
     case HavingExpressionType.BETWEEN: {
       const value = numberAt(having.metric);
       return (
         value !== null &&
-        meets(ComparisonOperator.GTE, value, having.lower) &&
-        meets(ComparisonOperator.LTE, value, having.upper)
+        meets(having.metric, ComparisonOperator.GTE, value, having.lower) &&
+        meets(having.metric, ComparisonOperator.LTE, value, having.upper)
       );
     }
     case HavingExpressionType.IN: {
@@ -552,7 +580,7 @@ function keeps(having: HavingExpression, row: RecordData): boolean {
       return (
         value !== null &&
         having.values.some(operand =>
-          meets(ComparisonOperator.EQ, value, operand),
+          meets(having.metric, ComparisonOperator.EQ, value, operand),
         )
       );
     }
@@ -569,12 +597,13 @@ function keeps(having: HavingExpression, row: RecordData): boolean {
  * The rows in the query's order, then by each group alias the sort does not
  * name, ascending — Wow appends them so ties come out the same every time.
  * Values compare in MongoDB's order: null before any number, so a null sorts
- * first ascending and last descending.
+ * first ascending and last descending; exact metrics compare numerically.
  */
 function sorted(
   rows: readonly RecordData[],
   sort: readonly FieldSort[],
   groupBy: readonly AggregationGroup[],
+  exactMetrics: ReadonlySet<string>,
 ): RecordData[] {
   const named = new Set(sort.map(({ field }) => field));
   const order = [
@@ -589,7 +618,9 @@ function sorted(
   if (order.length === 0) return [...rows];
   return [...rows].sort((left, right) => {
     for (const { field, sign } of order) {
-      const by = compareValues(left[field], right[field]);
+      const by = exactMetrics.has(field)
+        ? compareNumericValues(left[field], right[field])
+        : compareValues(left[field], right[field]);
       if (by !== 0) return by * sign;
     }
     return 0;

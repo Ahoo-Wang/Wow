@@ -13,6 +13,12 @@
 
 import dayjs from 'dayjs';
 import type { RecordData } from '../model/record.js';
+import {
+  compareNumbers,
+  doubleHolds,
+  exactDecimalSum,
+  isExactNumberText,
+} from '../model/values.js';
 
 /** A field of a document by its dotted path; `undefined` where the path ends early. */
 export function valueAt(document: unknown, path: string): unknown {
@@ -37,13 +43,32 @@ export function instantOf(at: unknown): number | null {
 
 /**
  * The number a metric reads off one value, as `wow-mongo` reads it: a finite
- * number, or the one number of an array that holds exactly one — an array of
- * several is no number; null for anything else.
+ * number, a number's exact text parsed as a finite double, or the one number
+ * of an array that holds exactly one — an array of several is no number; null
+ * for anything else.
  */
 export function numberOf(value: unknown): number | null {
   if (Array.isArray(value))
     return value.length === 1 ? numberOf(value[0]) : null;
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (isExactNumberText(value)) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * A finite number or a number's exact text, or the sole element of a
+ * singleton array holding one; `null` for anything else. Used by plain-field
+ * `SUM`, `MIN` and `MAX` so exact decimals and integers past 2^53 keep their
+ * precision (#9136).
+ */
+export function exactNumberOf(value: unknown): number | `${number}` | null {
+  if (Array.isArray(value))
+    return value.length === 1 ? exactNumberOf(value[0]) : null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  return isExactNumberText(value) ? value : null;
 }
 
 /** MongoDB's order of the BSON types a JSON document holds: null first. */
@@ -71,4 +96,61 @@ export function compareValues(left: unknown, right: unknown): number {
 
 export function mod(value: number, by: number): number {
   return ((value % by) + by) % by;
+}
+
+export function isNumericValue(value: unknown): value is number | `${number}` {
+  return typeof value === 'number' || isExactNumberText(value);
+}
+
+/**
+ * Compares two values for `MIN`/`MAX` or sorting exact metrics: exact numbers
+ * and exact number texts compare as decimals (`compareNumbers`, #9136), and
+ * everything else falls back to MongoDB's value order.
+ */
+export function compareNumericValues(left: unknown, right: unknown): number {
+  if (isNumericValue(left) && isNumericValue(right))
+    return compareNumbers(left, right);
+  return compareValues(left, right);
+}
+
+/**
+ * `SUM` of a plain field in exact decimal arithmetic (#9136): reads numbers
+ * and exact number texts as the decimals they spell, returning a `number` when
+ * a double holds the exact sum and exact text otherwise.
+ */
+export function sumField(
+  members: readonly RecordData[],
+  field: string,
+): number | `${number}` | null {
+  const values: (number | `${number}`)[] = [];
+  for (const unit of members) {
+    const value = exactNumberOf(valueAt(unit, field));
+    if (value !== null) values.push(value);
+  }
+  if (values.length === 0) return null;
+  const total = exactDecimalSum(values);
+  if (total === null) return null;
+  return doubleHolds(total) ? Number(total) : total;
+}
+
+/**
+ * `MIN` / `MAX` of a plain field: exact numbers and exact number texts compare
+ * as decimals (`compareNumbers`, #9136), and other strings (such as ISO
+ * timestamps) compare in MongoDB's order. Null and missing fields are skipped;
+ * an array counts as its one value, or not at all.
+ */
+export function extremeField(
+  members: readonly RecordData[],
+  field: string,
+  greatest: boolean,
+): unknown {
+  let best: number | string | null = null;
+  for (const unit of members) {
+    const raw = valueAt(unit, field);
+    const value = exactNumberOf(raw) ?? (typeof raw === 'string' ? raw : null);
+    if (value === null) continue;
+    const by = best === null ? 1 : compareNumericValues(value, best);
+    if (greatest ? by > 0 : by < 0 || best === null) best = value;
+  }
+  return best;
 }
