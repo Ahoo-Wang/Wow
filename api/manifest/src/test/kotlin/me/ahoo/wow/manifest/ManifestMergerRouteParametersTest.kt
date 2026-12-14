@@ -27,11 +27,14 @@ import org.junit.jupiter.api.assertThrows
 class ManifestMergerRouteParametersTest {
     private val string = mapOf("type" to "string")
 
-    private fun merge(vararg parameters: RouteParameterManifest): Manifest {
+    private fun merge(vararg parameters: RouteParameterManifest): Manifest =
+        mergePath("/shop/entries/{id}", *parameters)
+
+    private fun mergePath(path: String, vararg parameters: RouteParameterManifest): Manifest {
         val fragment = Manifests.fragment().let { fragment ->
             val route = ServiceRouteManifest(
                 "lookup",
-                RouteManifest("GET", "/shop/entries/{id}"),
+                RouteManifest("GET", path),
                 parameters = parameters.toList(),
             )
             fragment.copyWith(contexts = listOf(fragment.contexts.single().copyWith(routes = listOf(route))))
@@ -176,5 +179,97 @@ class ManifestMergerRouteParametersTest {
                     "shop-server.json",
             ),
         )
+    }
+
+    @Test
+    fun `a constrained regex segment and nested quantifiers should extract the variable name`() {
+        mergePath(
+            "/shop/entries/{kind:[a-z]+}/{year:[0-9]{4}}",
+            RouteParameterManifest("kind", Location.PATH, string),
+            RouteParameterManifest("year", Location.PATH, string),
+        ).contexts.single().routes.single().route.path.assert()
+            .isEqualTo("/shop/entries/{kind:[a-z]+}/{year:[0-9]{4}}")
+    }
+
+    @Test
+    fun `an undeclared constrained regex segment should conflict naming only the variable name`() {
+        assertThrows<ManifestConflictException> {
+            mergePath("/shop/entries/{kind:[a-z]+}")
+        }.conflicts.assert().isEqualTo(
+            listOf(
+                "service route shop.lookup (a.json) names the path variable {kind} in " +
+                    "GET /shop/entries/{kind:[a-z]+}, which no path parameter declares: declare a path " +
+                    "parameter for {kind} and rebuild the module that owns the route, or correct what wrote a.json",
+            ),
+        )
+    }
+
+    @Test
+    fun `a catch-all segment should extract the variable name without the leading star`() {
+        mergePath(
+            "/shop/entries/list/{*rest}",
+            RouteParameterManifest("rest", Location.PATH, string),
+        ).contexts.single().routes.single().route.path.assert()
+            .isEqualTo("/shop/entries/list/{*rest}")
+    }
+
+    @Test
+    fun `an undeclared catch-all segment should conflict naming only the variable name`() {
+        assertThrows<ManifestConflictException> {
+            mergePath("/shop/entries/list/{*rest}")
+        }.conflicts.assert().isEqualTo(
+            listOf(
+                "service route shop.lookup (a.json) names the path variable {rest} in " +
+                    "GET /shop/entries/list/{*rest}, which no path parameter declares: declare a path " +
+                    "parameter for {rest} and rebuild the module that owns the route, or correct what wrote a.json",
+            ),
+        )
+    }
+
+    @Test
+    fun `a segment mixing a literal and a variable or stray braces should resolve variables cleanly`() {
+        mergePath(
+            "/shop/entries/by-{kind}/a}b/{}/{*}/{:[a-z]+}",
+            RouteParameterManifest("kind", Location.PATH, string),
+        ).contexts.single().routes.single().parameters.map { it.name }.assert().containsExactly("kind")
+    }
+
+    @Test
+    fun `a declared PATH parameter not named by a static path should conflict`() {
+        assertThrows<ManifestConflictException> {
+            mergePath("/shop/entries", RouteParameterManifest("id", Location.PATH, string))
+        }.conflicts.assert().isEqualTo(
+            listOf(
+                "service route shop.lookup (a.json) lists the path parameter {id}, which the path " +
+                    "GET /shop/entries does not name: remove the path parameter for {id} or add {id} to the path " +
+                    "and rebuild the module that owns the route, or correct what wrote a.json",
+            ),
+        )
+    }
+
+    @Test
+    fun `a route with both an undeclared path variable and an unnamed PATH parameter should report both`() {
+        assertThrows<ManifestConflictException> {
+            mergePath(
+                "/shop/entries/{kind}",
+                RouteParameterManifest("id", Location.PATH, string),
+                RouteParameterManifest("limit", Location.QUERY, string, required = false),
+            )
+        }.conflicts.assert().isEqualTo(
+            listOf(
+                "service route shop.lookup (a.json) names the path variable {kind} in GET /shop/entries/{kind}, " +
+                    "which no path parameter declares: declare a path parameter for {kind} and rebuild the module " +
+                    "that owns the route, or correct what wrote a.json",
+                "service route shop.lookup (a.json) lists the path parameter {id}, which the path " +
+                    "GET /shop/entries/{kind} does not name: remove the path parameter for {id} or add {id} to the " +
+                    "path and rebuild the module that owns the route, or correct what wrote a.json",
+            ),
+        )
+    }
+
+    @Test
+    fun `a QUERY parameter on a static path should merge without conflict`() {
+        val query = RouteParameterManifest("limit", Location.QUERY, string, required = false)
+        mergePath("/shop/entries", query).contexts.single().routes.single().parameters.assert().containsExactly(query)
     }
 }
