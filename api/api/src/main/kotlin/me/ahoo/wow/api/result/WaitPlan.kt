@@ -17,6 +17,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.api.wire.WireNames
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 import kotlin.time.toKotlinDuration
@@ -164,7 +165,9 @@ class WaitPlan @InternalWowApi constructor(
 ) {
     init {
         require(hops.isNotEmpty()) { "A wait plan has at least one hop." }
-        require(timeout.isPositive()) { "A wait timeout is positive." }
+        require(timeout.isFinite() && timeout >= 1.milliseconds) {
+            "A wait timeout is finite and one millisecond or more."
+        }
         require(!isDefault || hops == DEFAULT_HOPS) { "Only the snapshot plan is the default." }
     }
 

@@ -20,7 +20,9 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 class WaitPlanTest {
@@ -63,8 +65,13 @@ class WaitPlanTest {
         val plan = WaitPlan.of(Hop.committed(), Hop.handled("order.payment-saga", "payment"), Hop.committed("stock"))
         plan.hops.size.assert().isEqualTo(3)
         plan.within(3.seconds).timeout.assert().isEqualTo(3.seconds)
+        plan.within(1.milliseconds).timeout.assert().isEqualTo(1.milliseconds)
         assertThrownBy<IllegalArgumentException> { WaitPlan(emptyList()) }
         assertThrownBy<IllegalArgumentException> { WaitPlan.COMMITTED.within(Duration.ZERO) }
+        assertThrownBy<IllegalArgumentException> { WaitPlan.COMMITTED.within((-1).seconds) }
+        assertThrownBy<IllegalArgumentException> { WaitPlan.COMMITTED.within(500.microseconds) }
+        assertThrownBy<IllegalArgumentException> { WaitPlan.COMMITTED.within(999_999.nanoseconds) }
+        assertThrownBy<IllegalArgumentException> { WaitPlan.COMMITTED.within(Duration.INFINITE) }
     }
 
     @Test

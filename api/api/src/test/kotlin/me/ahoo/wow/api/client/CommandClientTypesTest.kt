@@ -38,6 +38,9 @@ import me.ahoo.wow.api.schedule.CancelSchedule
 import me.ahoo.wow.api.wire.WireNames
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** The values of the [CommandClient] (decisions D257, D259): plain values that check their facts. */
@@ -97,6 +100,10 @@ class CommandClientTypesTest {
             timeout = 2.seconds
         ).plan.assert().isEqualTo(WaitPlan.DEFAULT.within(2.seconds))
         assertThrows<IllegalArgumentException> { CommandRequest.of(AddItem("a"), timeout = 0.seconds) }
+        assertThrows<IllegalArgumentException> { CommandRequest.of(AddItem("a"), timeout = 500.microseconds) }
+        assertThrows<IllegalArgumentException> { CommandRequest.of(AddItem("a"), timeout = Duration.INFINITE) }
+        CommandRequest.of(AddItem("a"), timeout = 1.milliseconds).plan.assert()
+            .isEqualTo(WaitPlan.DEFAULT.within(1.milliseconds))
         assertThrows<IllegalArgumentException> { CommandRequest.of(AddItem("a"), requestId = " ") }
         assertThrows<IllegalArgumentException> { CommandRequest.of(AddItem("a"), expectedVersion = -1) }
         assertThrows<IllegalArgumentException> { CommandRequest.of(AddItem("a"), targetScope = TargetScope.of("")) }
