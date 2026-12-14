@@ -65,6 +65,12 @@ class Expectations<S : Any> @InternalWowApi constructor(
     private val stateAt: (Int) -> S,
     private val forker: (String, AggregateModel<S>?, AggregateSpec<S>.() -> Unit) -> Unit,
     private val verifyEvent: (Any) -> Unit = {},
+    /** How many times the kernel ran the command's decide function (1 normally; more after version conflicts). */
+    val attempts: Int = 0,
+    /** How many times the command's append hit a version conflict before settling. */
+    val conflicts: Int = 0,
+    /** How many attempts ran the kernel's `onAppendFailure` compensation path. */
+    private val compensatedAttempts: Int = 0,
 ) {
     private var errorChecked = false
     private var outcomeChecked = false
@@ -235,12 +241,51 @@ class Expectations<S : Any> @InternalWowApi constructor(
         }
     }
 
-    /** The decide function threw nothing and the command was not rejected. */
+    /** The decide function threw nothing and the command was neither rejected nor contended. */
     fun expectNoError() {
         error?.let { throw AssertionError("Expected no error but the command threw $it.", it) }
         val outcome = decidedOutcome
-        if (rejectionOf(outcome) != null) {
+        if (rejectionOf(outcome) != null || outcome is CommandOutcome.Contended) {
             throw AssertionError("Expected no error but it was ${describe(outcome)}.")
+        }
+    }
+
+    /**
+     * At least one attempt of the command failed to append or wrote nothing (a version conflict, rejection, no-op, or
+     * decide failure), so the kernel ran its [me.ahoo.wow.api.decide.DecideScope.onAppendFailure] compensations
+     * ([times] times when given, at least once otherwise); [check] verifies the compensation's side effects.
+     */
+    fun expectCompensated(times: Int? = null, check: () -> Unit = {}) {
+        require(times == null || times >= 1) { "Expected compensation count must be at least 1, not $times." }
+        if (times == null) {
+            if (compensatedAttempts < 1) {
+                throw AssertionError(
+                    "Expected at least one compensated attempt (onAppendFailure) but got 0 " +
+                        "(attempts: $attempts, conflicts: $conflicts, outcome: ${describeResult()}).",
+                )
+            }
+        } else if (compensatedAttempts != times) {
+            throw AssertionError(
+                "Expected $times compensated attempt(s) (onAppendFailure) but got $compensatedAttempts " +
+                    "(attempts: $attempts, conflicts: $conflicts, outcome: ${describeResult()}).",
+            )
+        }
+        check()
+    }
+
+    /**
+     * Every attempt of the command hit a version conflict and exhausted the kernel's retry limit
+     * ([CommandOutcome.Contended]), after [attempts] attempts when given.
+     */
+    fun expectContended(attempts: Int? = null) {
+        require(attempts == null || attempts >= 1) { "Expected attempts must be at least 1, not $attempts." }
+        val outcome = decidedOutcome
+        outcomeChecked = true
+        if (outcome !is CommandOutcome.Contended) {
+            throw AssertionError("Expected contention but it was ${describe(outcome)}.")
+        }
+        if (attempts != null && outcome.attempts != attempts) {
+            throw AssertionError("Expected contention after $attempts attempt(s) but it was ${outcome.attempts}.")
         }
     }
 
@@ -400,14 +445,20 @@ class Expectations<S : Any> @InternalWowApi constructor(
         if (thrown != null && !errorChecked) {
             throw thrown
         }
-        val outcome = result.getOrNull()
-        if (outcome != null && rejectionOf(outcome) != null && !outcomeChecked) {
-            throw AssertionError(
-                "The command was ${describe(outcome)}, which the scenario does not check: " +
-                    "expectRejected checks a rejection.",
-            )
+        val outcome = result.getOrNull() ?: return
+        if (outcomeChecked) return
+        val hint = when {
+            rejectionOf(outcome) != null -> "expectRejected checks a rejection."
+            outcome is CommandOutcome.Contended -> "expectContended checks contention."
+            else -> return
         }
+        throw AssertionError("The command was ${describe(outcome)}, which the scenario does not check: $hint")
     }
+
+    private fun describeResult(): String = result.fold(
+        onSuccess = { describe(it) },
+        onFailure = { "threw $it" },
+    )
 
     private fun describe(outcome: CommandOutcome): String = describe(outcome, model, codec)
 
