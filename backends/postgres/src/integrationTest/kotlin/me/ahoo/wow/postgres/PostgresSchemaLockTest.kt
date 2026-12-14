@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.postgres
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.query.PostgresQueryIndex
 import me.ahoo.wow.postgres.query.PostgresQueryIndexes
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
@@ -21,6 +23,7 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.assertTimeoutPreemptively
@@ -57,6 +60,54 @@ class PostgresSchemaLockTest {
             // A new store, as a replacing node has: its schema step reads the catalog and runs no DDL.
             assertTimeoutPreemptively(10.seconds.toJavaDuration()) {
                 PostgresSnapshotStore(dataSource, context).createTable("order")
+            }
+        }
+    }
+
+    @Test
+    fun `a current schema should not wait on the table's schema lock at a store's first step`() {
+        val context = PostgresFixture.newContext("lock")
+        PostgresSnapshotStore(dataSource, context).createTable("order")
+        val tables = PostgresSnapshotTables(context, "order")
+        val ref = AggregateType(context, "order").ref("t1", "order-1")
+        dataSource.connection.use { holder ->
+            PostgresSchema.locked(holder, tables.snapshot, PostgresSchema.LockWait.DEFAULT) {
+                val startedCreate = TimeSource.Monotonic.markNow()
+                PostgresSnapshotStore(dataSource, context).createTable("order")
+                startedCreate.elapsedNow().assert().isLessThan(PostgresSchema.LockWait.DEFAULT.timeout)
+
+                val startedSave = TimeSource.Monotonic.markNow()
+                val saving = PostgresSnapshotStore(dataSource, context)
+                runBlocking {
+                    saving.save(
+                        SnapshotRecord(
+                            ref,
+                            1,
+                            "fp",
+                            """{"id":"order-1"}""",
+                            firstEventTime = 1L,
+                            lastEventTime = 1L,
+                        ),
+                    ).assert().isTrue()
+                    saving.load(ref)?.version.assert().isEqualTo(1)
+                }
+                startedSave.elapsedNow().assert().isLessThan(PostgresSchema.LockWait.DEFAULT.timeout)
+            }
+        }
+
+        // A store with a side-record (the log's registry row) still runs its side-record under CREATION_LOCK without
+        // waiting for the current table's schema lock (#8519).
+        val logContext = PostgresFixture.newContext("locklog")
+        PostgresEventLog(dataSource, logContext, partitions = 1).also {
+            it.createSchema()
+            it.createTable("order")
+        }
+        val logTable = PostgresEventLogTables(logContext).aggregate("order")
+        dataSource.connection.use { holder ->
+            PostgresSchema.locked(holder, logTable.base, PostgresSchema.LockWait.DEFAULT) {
+                val startedLog = TimeSource.Monotonic.markNow()
+                PostgresEventLog(dataSource, logContext, partitions = 1).createTable("order")
+                startedLog.elapsedNow().assert().isLessThan(PostgresSchema.LockWait.DEFAULT.timeout)
             }
         }
     }

@@ -14,7 +14,11 @@
 package me.ahoo.wow.postgres
 
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.runs
+import io.mockk.unmockkObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -196,6 +200,171 @@ class PostgresFormatGuardTest {
             assertThrownBy<IllegalStateException> {
                 runBlocking { store.parked(owner) }
             }.hasMessageContaining("$futureTable is stored in format 2", "reads format 1")
+        }
+    }
+
+    @Test
+    fun `PostgresFormat schema under ddl auto skips table schema lock when current and uses creation lock only for side-records`() {
+        val table = "wow_log__shop__order"
+        val index = "wow_log__shop__order_ix"
+        val statements = listOf(
+            "CREATE TABLE IF NOT EXISTS $table (id text)",
+            "CREATE INDEX IF NOT EXISTS $index ON $table (id)",
+        )
+        val relations = mapOf(PostgresFormat.TABLE to "r", table to "r", index to "i")
+        val formats = mapOf(table to 1)
+        mockkObject(PostgresKeys)
+        try {
+            every { PostgresKeys.check(any(), any()) } just runs
+
+            // 1. Current schema with no create callback: takes neither table schema lock nor creation lock.
+            val locksNoCallback = mutableListOf<String>()
+            PostgresFormat.schema(
+                schemaConnection(relations, formats, locksNoCallback),
+                Ddl.AUTO,
+                listOf(table to 1),
+                statements,
+            )
+            PostgresFormat.schemaCreated(
+                schemaConnection(relations, formats, locksNoCallback),
+                Ddl.AUTO,
+                listOf(table to 1),
+                statements,
+            )
+            locksNoCallback.assert().isEmpty()
+
+            // 2. Current schema with a create callback: skips table schema lock, runs under creation lock with emptySet().
+            val locksWithCallback = mutableListOf<String>()
+            var callbackCreated: Set<String>? = null
+            PostgresFormat.schemaCreated(
+                schemaConnection(relations, formats, locksWithCallback),
+                Ddl.AUTO,
+                listOf(table to 1),
+                statements,
+            ) { created -> callbackCreated = created }
+            callbackCreated.assert().isEqualTo(emptySet<String>())
+            locksWithCallback.none { "pg_try_advisory_lock" in it }.assert().isTrue()
+            locksWithCallback.any { "pg_advisory_xact_lock" in it }.assert().isTrue()
+
+            // 3. Current schema via schema(..., create = { ... }): invokes callback under creation lock only.
+            val locksSchemaCallback = mutableListOf<String>()
+            var ran = false
+            PostgresFormat.schema(
+                schemaConnection(relations, formats, locksSchemaCallback),
+                Ddl.AUTO,
+                listOf(table to 1),
+                statements,
+            ) { ran = true }
+            ran.assert().isTrue()
+            locksSchemaCallback.none { "pg_try_advisory_lock" in it }.assert().isTrue()
+            locksSchemaCallback.any { "pg_advisory_xact_lock" in it }.assert().isTrue()
+        } finally {
+            unmockkObject(PostgresKeys)
+        }
+    }
+
+    @Test
+    fun `PostgresFormat schema under ddl auto takes table schema lock when an index or table is missing`() {
+        val table = "wow_log__shop__order"
+        val index = "wow_log__shop__order_ix"
+        val statements = listOf(
+            "CREATE TABLE IF NOT EXISTS $table (id text)",
+            "CREATE INDEX IF NOT EXISTS $index ON $table (id)",
+        )
+        mockkObject(PostgresKeys)
+        try {
+            every { PostgresKeys.check(any(), any()) } just runs
+
+            val locksMissingIndex = mutableListOf<String>()
+            val missingIndex = schemaConnection(
+                relations = mapOf(PostgresFormat.TABLE to "r", table to "r"),
+                formats = mapOf(table to 1),
+                lockSqls = locksMissingIndex,
+            )
+            PostgresFormat.schema(missingIndex, Ddl.AUTO, listOf(table to 1), statements)
+            locksMissingIndex.any { "pg_try_advisory_lock" in it }.assert().isTrue()
+            locksMissingIndex.any { "pg_advisory_xact_lock" in it }.assert().isTrue()
+
+            val locksMissingTable = mutableListOf<String>()
+            val relations = mutableMapOf(PostgresFormat.TABLE to "r")
+            val formats = mutableMapOf<String, Int>()
+            var createdTables: Set<String>? = null
+            val missingTable = schemaConnection(
+                relations = relations,
+                formats = formats,
+                lockSqls = locksMissingTable,
+                onInsertFormat = { name, ver -> formats[name] = ver },
+                onExecuteDdl = { sql ->
+                    if ("CREATE TABLE" in sql) relations[table] = "r"
+                    if ("CREATE INDEX" in sql) relations[index] = "i"
+                },
+            )
+            PostgresFormat.schemaCreated(missingTable, Ddl.AUTO, listOf(table to 1), statements) { created ->
+                createdTables = created
+            }
+            createdTables.assert().isEqualTo(setOf(table))
+            locksMissingTable.any { "pg_try_advisory_lock" in it }.assert().isTrue()
+            locksMissingTable.any { "pg_advisory_xact_lock" in it }.assert().isTrue()
+        } finally {
+            unmockkObject(PostgresKeys)
+        }
+    }
+
+    private fun schemaConnection(
+        relations: Map<String, String>,
+        formats: Map<String, Int>,
+        lockSqls: MutableList<String>,
+        onInsertFormat: (String, Int) -> Unit = { _, _ -> },
+        onExecuteDdl: (String) -> Unit = {},
+    ): Connection = mockk(relaxed = true) {
+        var auto = true
+        every { autoCommit } answers { auto }
+        every { autoCommit = any() } answers { auto = firstArg() }
+        every { createStatement() } answers {
+            mockk(relaxed = true) {
+                every { execute(any<String>()) } answers {
+                    onExecuteDdl(firstArg())
+                    false
+                }
+            }
+        }
+        every { prepareStatement(any<String>()) } answers {
+            val sql = firstArg<String>()
+            if ("pg_try_advisory_lock" in sql || "pg_advisory_xact_lock" in sql) {
+                lockSqls += sql
+            }
+            val strings = HashMap<Int, String>()
+            val ints = HashMap<Int, Int>()
+            mockk<PreparedStatement>(relaxed = true) {
+                every { setString(any(), any()) } answers { strings[firstArg()] = secondArg() }
+                every { setInt(any(), any()) } answers { ints[firstArg()] = secondArg() }
+                every { executeUpdate() } answers {
+                    if (sql.startsWith("INSERT INTO ${PostgresFormat.TABLE}")) {
+                        onInsertFormat(strings.getValue(1), ints.getValue(2))
+                    }
+                    1
+                }
+                every { executeQuery() } answers {
+                    when {
+                        "pg_try_advisory_lock" in sql || "pg_advisory_unlock" in sql -> {
+                            mockk(relaxed = true) {
+                                every { next() } returnsMany listOf(true, false)
+                                every { getBoolean(1) } returns true
+                            }
+                        }
+                        "pg_class" in sql -> {
+                            val name = strings[1]?.removeSurrounding("\"")
+                            val kind = relations[name]
+                            if (kind != null) resultSetOf(listOf(kind)) else resultSetOf()
+                        }
+                        sql.startsWith("SELECT version FROM ${PostgresFormat.TABLE}") -> {
+                            val version = formats[strings[1]]
+                            if (version != null) resultSetOf(listOf(version)) else resultSetOf()
+                        }
+                        else -> resultSetOf()
+                    }
+                }
+            }
         }
     }
 }
