@@ -44,6 +44,7 @@ class KafkaTransportTest : TopicTransportSpec() {
             "offset-gap" to "earliest",
             "topics.replication-factor" to "1",
             "topics.min-insync-replicas" to "1",
+            "topics.allow-single-replica" to "true",
             "topics.configs.retention.ms" to "60000",
             "topics.partition-refresh-interval" to "10s",
         ),
