@@ -16,11 +16,13 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.introspect.BeanPropertyDefinition
-import tools.jackson.databind.ser.bean.BeanSerializerBase
+import java.util.Collections
+import java.util.IdentityHashMap
 import kotlin.reflect.KProperty
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
+import me.ahoo.wow.manifest.tools.WrittenNode as Node
 
 /**
  * The build's check of a Kotlin property named with a dash (`` val `card-id` ``, #9077). Kotlin compiles its getter as
@@ -38,30 +40,51 @@ import kotlin.reflect.jvm.javaGetter
  * property has no getter, a getter Jackson does not write is not this check's (a value the reader takes and the writer
  * leaves out is refused by [UnwrittenReads]), and neither is a class Jackson does not write as an object of its
  * properties: an enumeration, a value class, a class with a `@JsonValue`, or one Jackson writes with a serializer of
- * its own (#9179).
+ * its own, at the class or property level (#9179, #9322).
  */
 internal object DashNamedProperties {
-    /** The dash-named properties of the classes [roots] reach, as Wow's JSON writes them ([WrittenTypes]). */
-    fun problems(roots: Collection<Class<*>>): List<Found> = buildList {
-        val seen = HashSet<Class<*>>()
-        lateinit var walk: WrittenTypes
-        walk = WrittenTypes { step ->
-            if (seen.add(step.type)) {
-                // A class Jackson cannot describe is another check's to refuse, as it says.
-                runCatching { describedOf(step.type) }.getOrNull()?.takeIf { writtenAsObject(step.type, it) }?.let {
-                    addAll(of(step.type, it.findProperties()))
-                    // An unwrapped member's class is written into this one's, which the walk does not step into.
-                    unwrappedOf(it).forEach(walk::walk)
+    /** The dash-named properties of the classes [roots] reach, as Wow's JSON writes them ([WrittenModels]). */
+    fun problems(roots: Collection<Class<*>>, models: WrittenModels = WrittenModels()): List<Found> =
+        Walk().also { walk ->
+            roots.distinct().forEach { root -> walk.walk(models.of(root, StateJson.mapper, StateJson.mapper)) }
+        }.found.distinctBy { it.where }
+
+    private class Walk {
+        val found = mutableListOf<Found>()
+        private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+        private val checkedTypes = HashSet<Class<*>>()
+
+        fun walk(model: WrittenModel) = walkNode(model, model.root)
+
+        private fun walkNode(model: WrittenModel, node: Node) {
+            when (node) {
+                is Node.Bean -> walkObject(model, model.objectOf(node))
+                is Node.Object -> walkObject(model, node)
+                is Node.Array -> walkNode(model, node.element)
+                is Node.Map -> walkNode(model, node.value)
+                is Node.Reference -> walkNode(model, node.content)
+                is Node.Union -> node.branches.forEach { walkNode(model, it.node) }
+                is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree, is Node.Unknown -> Unit
+            }
+        }
+
+        private fun walkObject(model: WrittenModel, owner: Node.Object) {
+            if (!seenObjects.add(owner)) return
+            val type = owner.type.rawClass
+            if (!type.isEnum && checkedTypes.add(type)) {
+                found.addAll(of(type, describedOf(type).findProperties()))
+            }
+            for (property in owner.properties) {
+                if (property.written) {
+                    walkNode(model, property.node)
                 }
             }
-            false
         }
-        roots.distinct().forEach(walk::walk)
-    }.distinctBy { it.where }
+    }
 
     /** Fails with [problem] when [problems] finds any. */
-    fun refuse(roots: Collection<Class<*>>) {
-        val found = problems(roots)
+    fun refuse(roots: Collection<Class<*>>, models: WrittenModels = WrittenModels()) {
+        val found = problems(roots, models)
         check(found.isEmpty()) { problem(found) }
     }
 
@@ -98,35 +121,6 @@ internal object DashNamedProperties {
             val backed = runCatching { property.javaField }.getOrNull() != null
             val readAsWritten = !backed || definition.hasField() || definition.hasConstructorParameter()
             if (named && readAsWritten) null else Found(type, property.name, definition.name)
-        }
-    }
-
-    /** Whether Wow's JSON writes a value of [type], described as [described], as an object of its properties. */
-    @Suppress("TooGenericExceptionCaught", "SwallowedException")
-    private fun writtenAsObject(type: Class<*>, described: BeanDescription): Boolean {
-        if (type.isEnum || described.findJsonValueAccessor() != null) return false
-        if (type.isAnnotationPresent(Metadata::class.java) && runCatching { type.kotlin.isValue }.getOrDefault(false)) {
-            return false
-        }
-        val writing = StateJson.mapper._serializationContext()
-        val serializer = try {
-            writing.findValueSerializer(writing.constructType(type))
-        } catch (_: Exception) {
-            StateJson.mapper.clearCaches()
-            return false
-        } catch (_: StackOverflowError) {
-            StateJson.mapper.clearCaches()
-            return false
-        }
-        return serializer is BeanSerializerBase
-    }
-
-    /** The classes of the members [described] writes unwrapped, as their properties among its own. */
-    private fun unwrappedOf(described: BeanDescription): List<Class<*>> {
-        val config = StateJson.mapper.serializationConfig()
-        return described.findProperties().mapNotNull { property ->
-            property.accessor?.takeIf { config.annotationIntrospector.findUnwrappingNameTransformer(config, it) != null }
-                ?.let { property.rawPrimaryType }
         }
     }
 

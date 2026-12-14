@@ -14,8 +14,11 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
@@ -29,6 +32,7 @@ import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.spi.json.StateJson
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
@@ -43,6 +47,8 @@ import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.util.StdConverter
+import java.util.Optional
 
 /**
  * A Kotlin property named with a dash (#9077): jackson-module-kotlin names its getter `getCard-id` by the name cut at
@@ -193,6 +199,106 @@ class DashNamedPropertiesTest {
             return OwnDeserialized(card)
         }
     }
+
+    /** Plain dash-named class reused with property-level serializers, containers, unions, and WRITE_ONLY (#9322). */
+    data class PlainDash(val `card-id`: String)
+
+    class PlainDashSerializer : ValueSerializer<PlainDash>() {
+        override fun serialize(value: PlainDash, generator: JsonGenerator, context: SerializationContext) {
+            generator.writeStartObject()
+            generator.writeStringProperty("card-id", value.`card-id`)
+            generator.writeEndObject()
+        }
+    }
+
+    class PlainDashDeserializer : ValueDeserializer<PlainDash>() {
+        override fun deserialize(parser: JsonParser, context: DeserializationContext): PlainDash {
+            var card = ""
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() == JsonToken.VALUE_STRING && parser.currentName() == "card-id") {
+                    card = parser.string
+                }
+            }
+            return PlainDash(card)
+        }
+    }
+
+    class PlainDashToStringConverter : StdConverter<PlainDash, String>() {
+        override fun convert(value: PlainDash): String = value.`card-id`
+    }
+
+    class StringToPlainDashConverter : StdConverter<String, PlainDash>() {
+        override fun convert(value: String): PlainDash = PlainDash(value)
+    }
+
+    data class HolderWithPropSerializer(
+        val id: String,
+        @field:JsonSerialize(using = PlainDashSerializer::class)
+        @field:JsonDeserialize(using = PlainDashDeserializer::class)
+        val card: PlainDash,
+    )
+
+    data class HolderWithListContentSerializer(
+        val id: String,
+        @field:JsonSerialize(contentUsing = PlainDashSerializer::class)
+        @field:JsonDeserialize(contentUsing = PlainDashDeserializer::class)
+        val cards: List<PlainDash>,
+    )
+
+    data class HolderWithMapContentSerializer(
+        val id: String,
+        @field:JsonSerialize(contentUsing = PlainDashSerializer::class)
+        @field:JsonDeserialize(contentUsing = PlainDashDeserializer::class)
+        val cards: Map<String, PlainDash>,
+    )
+
+    data class HolderWithRefContentSerializer(
+        val id: String,
+        @field:JsonSerialize(contentUsing = PlainDashSerializer::class)
+        @field:JsonDeserialize(contentUsing = PlainDashDeserializer::class)
+        val card: Optional<PlainDash>,
+    )
+
+    data class HolderWithPropConverter(
+        val id: String,
+        @field:JsonSerialize(converter = PlainDashToStringConverter::class)
+        @field:JsonDeserialize(converter = StringToPlainDashConverter::class)
+        val card: PlainDash,
+    )
+
+    data class ResponseWithWriteOnlyDash(
+        val id: String,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        val card: PlainDash = PlainDash("k"),
+    )
+
+    data class HolderWithPlainList(val id: String, val cards: List<PlainDash>)
+
+    data class HolderWithPlainMap(val id: String, val cards: Map<String, PlainDash>)
+
+    data class HolderWithPlainRef(val id: String, val card: Optional<PlainDash>)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(value = DashBranch::class, name = "dash"))
+    sealed interface CardChoice
+
+    data class DashBranch(val `card-id`: String) : CardChoice
+
+    data class HolderWithUnion(val id: String, val choice: CardChoice)
+
+    data class CyclicPlain(val id: String, val next: CyclicPlain? = null)
+
+    data class CyclicWithDash(val id: String, val next: CyclicWithDash? = null, val card: PlainDash? = null)
+
+    data class HolderWithUnwrappedAndNested(
+        val id: String,
+        val direct: PlainDash,
+        @JsonUnwrapped(prefix = "u_")
+        val unwrapped: PlainDash,
+    )
+
+    @JsonFormat(shape = JsonFormat.Shape.OBJECT)
+    enum class ObjectShapedDashEnum(val `display-name`: String) { LOW("low") }
 
     private fun fragment(
         state: Class<*> = Plain::class.java,
@@ -362,14 +468,103 @@ class DashNamedPropertiesTest {
     }
 
     @Test
+    fun `property-level JsonSerialize using, contentUsing, and converter on a dash-named class are accepted when schemas are declared (#9322)`() {
+        val cardSchema =
+            """{"type":"object","properties":{"card-id":{"type":"string"}},"required":["card-id"],"additionalProperties":false}"""
+        val cardsArraySchema = """{"type":"array","items":$cardSchema}"""
+        val cardsMapSchema = """{"type":"object","additionalProperties":$cardSchema}"""
+
+        val propHolder = HolderWithPropSerializer("i", PlainDash("k"))
+        StateJson.mapper.writeValueAsString(propHolder).assert().isEqualTo("""{"id":"i","card":{"card-id":"k"}}""")
+        StateJson.mapper.readValue("""{"id":"i","card":{"card-id":"k"}}""", HolderWithPropSerializer::class.java)
+            .assert().isEqualTo(propHolder)
+        complete(
+            state = HolderWithPropSerializer::class.java,
+            overrides = mapOf("${HolderWithPropSerializer::class.java.name}#card" to cardSchema),
+        ).defs.assert().isNotEmpty()
+
+        val listHolder = HolderWithListContentSerializer("i", listOf(PlainDash("k")))
+        StateJson.mapper.writeValueAsString(listHolder).assert().isEqualTo("""{"id":"i","cards":[{"card-id":"k"}]}""")
+        StateJson.mapper.readValue(
+            """{"id":"i","cards":[{"card-id":"k"}]}""",
+            HolderWithListContentSerializer::class.java,
+        ).assert().isEqualTo(listHolder)
+        complete(
+            state = HolderWithListContentSerializer::class.java,
+            overrides = mapOf("${HolderWithListContentSerializer::class.java.name}#cards" to cardsArraySchema),
+        ).defs.assert().isNotEmpty()
+
+        val mapHolder = HolderWithMapContentSerializer("i", mapOf("a" to PlainDash("k")))
+        StateJson.mapper.writeValueAsString(mapHolder).assert()
+            .isEqualTo("""{"id":"i","cards":{"a":{"card-id":"k"}}}""")
+        StateJson.mapper.readValue(
+            """{"id":"i","cards":{"a":{"card-id":"k"}}}""",
+            HolderWithMapContentSerializer::class.java,
+        ).assert().isEqualTo(mapHolder)
+        complete(
+            state = HolderWithMapContentSerializer::class.java,
+            overrides = mapOf("${HolderWithMapContentSerializer::class.java.name}#cards" to cardsMapSchema),
+        ).defs.assert().isNotEmpty()
+
+        val refHolder = HolderWithRefContentSerializer("i", Optional.of(PlainDash("k")))
+        StateJson.mapper.writeValueAsString(refHolder).assert().isEqualTo("""{"id":"i","card":{"card-id":"k"}}""")
+        StateJson.mapper.readValue("""{"id":"i","card":{"card-id":"k"}}""", HolderWithRefContentSerializer::class.java)
+            .assert().isEqualTo(refHolder)
+        val nullableCardSchema = """{"anyOf":[{"type":"null"},$cardSchema]}"""
+        complete(
+            state = HolderWithRefContentSerializer::class.java,
+            overrides = mapOf("${HolderWithRefContentSerializer::class.java.name}#card" to nullableCardSchema),
+        ).defs.assert().isNotEmpty()
+
+        val converterHolder = HolderWithPropConverter("i", PlainDash("k"))
+        StateJson.mapper.writeValueAsString(converterHolder).assert().isEqualTo("""{"id":"i","card":"k"}""")
+        StateJson.mapper.readValue("""{"id":"i","card":"k"}""", HolderWithPropConverter::class.java)
+            .assert().isEqualTo(converterHolder)
+        complete(
+            state = HolderWithPropConverter::class.java,
+            overrides = mapOf("${HolderWithPropConverter::class.java.name}#card" to """{"type":"string"}"""),
+        ).defs.assert().isNotEmpty()
+    }
+
+    @Test
+    fun `a WRITE_ONLY property holding a dash-named class is not falsely refused (#9322)`() {
+        val read = WowJson.mapper.readValue(
+            """{"id":"i","card":{"card-id":"k"}}""",
+            ResponseWithWriteOnlyDash::class.java,
+        )
+        read.assert().isEqualTo(ResponseWithWriteOnlyDash("i", PlainDash("k")))
+        StateJson.mapper.writeValueAsString(read).assert().isEqualTo("""{"id":"i"}""")
+
+        DashNamedProperties.problems(listOf(ResponseWithWriteOnlyDash::class.java)).assert().isEmpty()
+        complete(response = ResponseWithWriteOnlyDash::class.java).defs.assert().isNotEmpty()
+    }
+
+    @Test
+    fun `normal dash-named classes inside lists, maps, references, unions, and cycles are still refused`() {
+        val plainProperty = "${PlainDash::class.java.name}#card-id (written as 'card')"
+        listOf(
+            "list" to refusal(state = HolderWithPlainList::class.java),
+            "map" to refusal(state = HolderWithPlainMap::class.java),
+            "optional" to refusal(state = HolderWithPlainRef::class.java),
+            "cyclic" to refusal(state = CyclicWithDash::class.java),
+            "direct and unwrapped" to refusal(state = HolderWithUnwrappedAndNested::class.java),
+        ).forEach { (kind, message) ->
+            message.assert().describedAs(kind)
+                .startsWith("Kotlin properties named with a dash")
+                .contains(plainProperty)
+        }
+        refusal(state = HolderWithUnion::class.java).assert()
+            .startsWith("Kotlin properties named with a dash")
+            .contains("${DashBranch::class.java.name}#card-id (written as 'card')")
+        DashNamedProperties.problems(listOf(CyclicPlain::class.java)).assert().isEmpty()
+        DashNamedProperties.problems(listOf(ObjectShapedDashEnum::class.java)).assert().isEmpty()
+    }
+
+    @Test
     fun `non-Kotlin classes and classes whose serializer cannot be resolved are skipped for other checks`() {
         DashNamedProperties.problems(listOf(JavaUnheldEvent::class.java)).assert().isEmpty()
-        assertThrows<tools.jackson.databind.DatabindException> {
-            DashNamedProperties.problems(listOf(WoConflicting::class.java))
-        }.message.assert().contains("Conflicting getter")
-        assertThrows<StackOverflowError> {
-            DashNamedProperties.problems(listOf(WmDeep::class.java))
-        }
+        DashNamedProperties.problems(listOf(WoConflicting::class.java)).assert().isEmpty()
+        DashNamedProperties.problems(listOf(WmDeep::class.java)).assert().isEmpty()
     }
 
     @Test
