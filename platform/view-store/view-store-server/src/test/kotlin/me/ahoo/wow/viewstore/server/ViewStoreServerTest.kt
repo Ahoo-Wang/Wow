@@ -120,6 +120,30 @@ class ViewStoreServerTest {
         }
     }
 
+    @Test
+    fun `ClearDatasetWording without app_id should answer 400 view-store app-required like SetDatasetWording (#9368)`() {
+        startViewStore().use { store ->
+            val noApp = Who.user("admin", null, ViewStoreRoles.SHARED_WRITER).withoutApp
+            store.post(
+                "/view-store/dataset_wording/set-dataset-wording",
+                """{"dataset":"orders","title":"Orders"}""",
+                noApp,
+            ).assertProblem(400, "view-store.app-required")
+
+            store.post(
+                "/view-store/dataset_wording/clear-dataset-wording",
+                """{"dataset":"orders"}""",
+                noApp,
+            ).assertProblem(400, "view-store.app-required")
+
+            store.post(
+                "/view-store/dataset_wording/clear-dataset-wording",
+                """{"dataset":"orders"}""",
+                noApp.inApp(" "),
+            ).assertProblem(400, "view-store.app-required")
+        }
+    }
+
     private companion object {
         const val NOT_FOUND = 404
     }

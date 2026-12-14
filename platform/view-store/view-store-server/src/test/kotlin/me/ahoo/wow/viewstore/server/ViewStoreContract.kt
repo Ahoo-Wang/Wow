@@ -423,7 +423,7 @@ abstract class ViewStoreContract {
         store.post(WORDING_CLEAR, """{"dataset":"$dataset"}""", CAROL).assertOk()
         store.post(WORDING_QUERY, query, BOB).assertOk().json["state"]["title"].isNull.assert().isTrue()
         store.post(WORDING_CLEAR, """{"dataset":"$dataset"}""", CAROL.withoutApp)
-            .assertProblem(NOT_FOUND, "wow.aggregate.not-found")
+            .assertProblem(BAD_REQUEST, ViewStoreRejections.APP_REQUIRED)
     }
 
     @Test

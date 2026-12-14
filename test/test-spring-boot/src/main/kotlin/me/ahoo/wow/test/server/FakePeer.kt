@@ -24,6 +24,7 @@ import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.DeclaredServices
@@ -93,9 +94,9 @@ fun fakePeer(context: String, callers: Map<String, List<String>> = emptyMap()): 
  * service (`Wow-Service`) or no root command (`Wow-Call`) with 403 `wow.auth.forbidden`, and a command the calling
  * service may not call with 403 `wow.call.command-forbidden` ([CallPermits]): as a peer whose configuration lists no
  * `wow.callers`, every system command (`wow.*`, the lifecycle's restore among them). It records neither, as a peer's
- * internal port does. A body that is not JSON, or does not read as its command's class, is 400
- * `wow.command.malformed`, as the peer answers it; a body its command's constraints refuse is accepted by the fake and
- * refused by the real peer (`wow.command.invalid`). Closing it stops its port.
+ * internal port does. A `Wow-Call` that does not parse, or a body that is not JSON or does not read as its command's
+ * class, is 400 `wow.command.malformed`, as the peer answers it; a body its command's constraints refuse is accepted by
+ * the fake and refused by the real peer (`wow.command.invalid`). Closing it stops its port.
  */
 class FakePeer internal constructor(
     val context: String,
@@ -187,6 +188,14 @@ class FakePeer internal constructor(
             val detail = "A call names its service (${WowHeaders.SERVICE}) and its root command (${WowHeaders.CALL})."
             return statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, detail).respond()
         }
+        val root = try {
+            CallHeaders.parse(callHeader)
+        } catch (invalid: IllegalArgumentException) {
+            return statuses.problemOf(
+                FrameworkCodes.COMMAND_MALFORMED,
+                invalid.message ?: "${WowHeaders.CALL} does not parse.",
+            ).respond()
+        }
         val aggregate = command.aggregate
         permits.refusal(DeclaredServices.callerOf(service), aggregate.context, aggregate.name, command.manifest.name)
             ?.let { refusal ->
@@ -219,7 +228,6 @@ class FakePeer internal constructor(
                 "The aggregate the body of ${command.typeName} names cannot be read: ${invalid.message}",
             ).respond()
         }
-        val root = CallHeaders.parse(callHeader)
         val call = PeerCall(
             command = decoded ?: tree,
             commandType = command.typeName,
@@ -272,14 +280,24 @@ class FakePeer internal constructor(
 
         /** The commands [contract] declares for [context], each with its class on [classLoader] when it is there. */
         fun commandsOf(contract: Manifest, context: String, classLoader: ClassLoader): List<PeerCommand> =
-            contract.contexts.filter { it.name == context }.flatMap { it.aggregates }.flatMap { aggregate ->
-                aggregate.commands.map { command ->
+            contract.contexts.filter { it.name == context }.flatMap { ctx ->
+                val aggregateCommands = ctx.aggregates.flatMap { aggregate ->
+                    aggregate.commands.map { command ->
+                        PeerCommand(
+                            AggregateType(context, aggregate.name),
+                            command,
+                            classOf(command.schema, contract.defs, classLoader),
+                        )
+                    }
+                }
+                val jobCommands = ctx.commands.map { command ->
                     PeerCommand(
-                        AggregateType(context, aggregate.name),
+                        ScheduleJobs.typeOf(context),
                         command,
-                        classOf(command.schema, contract.defs, classLoader),
+                        classOf(command.schema, contract.defs, classLoader) ?: ScheduleJobs.COMMANDS[command.name],
                     )
                 }
+                aggregateCommands + jobCommands
             }
 
         fun classOf(schema: String, defs: Map<String, Any?>, classLoader: ClassLoader): Class<*>? {

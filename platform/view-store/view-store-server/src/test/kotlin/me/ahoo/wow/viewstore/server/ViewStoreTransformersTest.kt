@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.runtime.admission.CommandInput
 import me.ahoo.wow.runtime.admission.CommandTransformer
@@ -24,7 +25,9 @@ import me.ahoo.wow.viewstore.api.preferences.SetViewPreferences
 import me.ahoo.wow.viewstore.api.wording.ClearDatasetWording
 import me.ahoo.wow.viewstore.api.wording.SetDatasetWording
 import me.ahoo.wow.viewstore.domain.ScopedIds
+import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /**
  * The derived ids of the preferences and the wording: from the owner, the application, what they are for and the
@@ -67,9 +70,14 @@ class ViewStoreTransformersTest {
     }
 
     @Test
-    fun `without an application nothing should be derived`() {
+    fun `without an application creating commands derive nothing and clear rejects with app-required (#9368)`() {
         PreferencesTarget().target(SetViewPreferences("orders"), null).assert().isNull()
         WordingTarget().target(SetDatasetWording("sales"), " ").assert().isNull()
-        WordingClearTarget().target(ClearDatasetWording("sales"), null).assert().isNull()
+        for (app in listOf(null, " ")) {
+            val rejected = assertThrows<RejectedException> {
+                WordingClearTarget().target(ClearDatasetWording("sales"), app)
+            }
+            rejected.rejection.code.assert().isEqualTo(ViewStoreRejections.APP_REQUIRED)
+        }
     }
 }

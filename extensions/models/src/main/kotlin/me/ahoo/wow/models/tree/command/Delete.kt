@@ -30,7 +30,7 @@ interface Delete<E : Deleted> : TreeCoded {
     override val level: Int
         get() = super.level
 
-    /** The event of the deletion of [previous], the node as it was. */
+    /** The event of the deletion of [previous], the node as it was: it must keep [code]. */
     fun toEvent(previous: Flat): E
 }
 

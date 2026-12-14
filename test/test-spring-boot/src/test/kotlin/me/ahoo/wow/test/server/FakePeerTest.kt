@@ -29,13 +29,19 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.api.schedule.DisableJob
+import me.ahoo.wow.api.schedule.EnableJob
+import me.ahoo.wow.api.schedule.RescheduleJob
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.example.quickstart.BankServer
+import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.PeerContracts
+import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.spi.json.WowJson
@@ -311,6 +317,103 @@ class FakePeerTest {
     }
 
     @Test
+    fun `a malformed Wow-Call header should be refused as malformed, as the peer refuses it, and not recorded (#9382)`(
+        @TempDir contracts: Path,
+    ) {
+        val headers = mapOf(WowHeaders.SERVICE to "shop-service", WowHeaders.CALL to "not-a-call")
+        val (real, manifest) = wowServer<BankServer>("dev").use { bank ->
+            bank.internal.request("POST", DEPOSIT, """{"amount":10}""", headers) to bank.bean<Manifest>()
+        }
+        real.status.assert().describedAs(real.text).isEqualTo(400)
+        real.problem!!.code.assert().isEqualTo("wow.command.malformed")
+
+        val resource = contracts.resolve(PeerContracts.RESOURCE)
+        Files.createDirectories(resource.parent)
+        Files.write(resource, WowJson.mapper.writeValueAsBytes(ManifestTree.write(manifest)))
+        val fake = withContracts(contracts) {
+            fakePeer("bank").use { bank ->
+                WowHttp(bank.url).use { it.post(DEPOSIT, """{"amount":10}""", headers) }
+                    .also { bank.calls.assert().isEmpty() }
+            }
+        }
+        fake.status.assert().describedAs(fake.text).isEqualTo(400)
+        fake.problem!!.code.assert().isEqualTo("wow.command.malformed")
+        fake.problem!!.detail.assert().isEqualTo(real.problem!!.detail)
+    }
+
+    @Test
+    fun `a context's own schedule job commands should be routed, refused when unpermitted and taken when permitted (#9367)`(
+        @TempDir contracts: Path,
+    ) {
+        writeBankJobsContract(contracts)
+        val headers = mapOf(WowHeaders.SERVICE to "shop-service", WowHeaders.CALL to callOf("acme"))
+        val jobsType = ScheduleJobs.typeOf("bank")
+        withContracts(contracts) {
+            fakePeer("bank").use { bank ->
+                WowHttp(bank.url).use { http ->
+                    val refused = http.post(ENABLE_JOB, """{"job":"daily"}""", headers)
+                    refused.status.assert().describedAs(refused.text).isEqualTo(403)
+                    refused.problem!!.code.assert().isEqualTo("wow.call.command-forbidden")
+                    refused.problem!!.detail.assert().contains("bank.schedule.wow.schedule.EnableJob")
+                }
+                bank.calls.assert().isEmpty()
+            }
+
+            val permit = mapOf(
+                "shop-service" to listOf(
+                    ScheduleJobs.ENABLE_JOB,
+                    ScheduleJobs.RESCHEDULE_JOB,
+                    ScheduleJobs.DISABLE_JOB,
+                ),
+            )
+            fakePeer("bank", permit).use { bank ->
+                WowHttp(bank.url).use { http ->
+                    http.post(ENABLE_JOB, """{"job":"daily"}""", headers).status.assert().isEqualTo(200)
+                    http.post(RESCHEDULE_JOB, "{}", headers).status.assert().isEqualTo(200)
+                    http.post(DISABLE_JOB, "{}", headers).status.assert().isEqualTo(200)
+                }
+                val enable = bank.called<EnableJob>()
+                enable.command.assert().isEqualTo(EnableJob.of("daily"))
+                enable.commandType.assert().isEqualTo("bank.schedule.wow.schedule.EnableJob")
+                enable.ref.assert().isEqualTo(jobsType.ref("acme", "daily"))
+                bank.called<RescheduleJob>().ref.id.assert().isEqualTo("daily")
+                bank.called<DisableJob>().ref.id.assert().isEqualTo("daily")
+
+                WowClient.service(
+                    "shop-service",
+                    EndpointResolver.of(emptyMap(), mapOf("bank" to bank.url)),
+                ).use { serviceClient ->
+                    val request = CommandRequest.of(EnableJob.of("nightly"), aggregateId = "nightly", type = jobsType)
+                    val result = runBlocking { serviceClient.commands.of(Caller.owner("alice", "acme")).wait(request) }
+                    result.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                    bank.called<EnableJob>().ref.assert().isEqualTo(jobsType.ref("acme", "nightly"))
+                }
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun writeBankJobsContract(contracts: Path) {
+        val manifest = wowServer<BankServer>("dev").use { it.bean<Manifest>() }
+        val written = ManifestTree.write(
+            Manifest(contexts = listOf(ContextManifest(name = "bank", commands = SystemCommands.jobs("bank")))),
+        )
+        val jobs = (written["contexts"] as List<*>).single().let { it as Map<*, *> }["commands"]
+        val tree = ManifestTree.write(manifest).toMutableMap()
+        tree["contexts"] = (tree["contexts"] as List<*>).map { context ->
+            val map = context as Map<String, Any?>
+            if (map["name"] != "bank") context else map + ("commands" to jobs)
+        }
+        // Include one job schema in defs (DisableJob) and omit the others to cover both defs lookup and fallback.
+        val defs = (tree["\$defs"] as? Map<String, Any?>).orEmpty().toMutableMap()
+        defs[ScheduleJobs.DISABLE_JOB] = mapOf("type" to "object", "x-wow-class" to DisableJob::class.java.name)
+        tree["\$defs"] = defs
+        val resource = contracts.resolve(PeerContracts.RESOURCE)
+        Files.createDirectories(resource.parent)
+        Files.write(resource, WowJson.mapper.writeValueAsBytes(tree))
+    }
+
+    @Test
     fun `a system command the callee's permits do not list should be refused as the real peer refuses it`(
         @TempDir contracts: Path,
     ) {
@@ -518,5 +621,8 @@ class FakePeerTest {
         const val RESTORE = "/bank/account/acc-1/wow.lifecycle.restore-aggregate"
         const val DEPOSIT = "/bank/account/acc-1/deposit"
         const val DELETE = "/bank/account/acc-1"
+        const val ENABLE_JOB = "/bank/schedule/daily/wow.schedule.enable-job"
+        const val RESCHEDULE_JOB = "/bank/schedule/daily/wow.schedule.reschedule-job"
+        const val DISABLE_JOB = "/bank/schedule/daily/wow.schedule.disable-job"
     }
 }

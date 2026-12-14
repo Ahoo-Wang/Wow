@@ -158,7 +158,11 @@ abstract class Tree<T : TreeState<*, *, *, *, *>, C : Create<*>, U : Update<*>, 
             return reject(TreeRejections.NODE_HAS_CHILDREN, hasChildErrorMessage(command), CODE to command.code)
         }
         verifyDelete(command, scope)?.let { return Decision.Rejected(it) }
-        return Decision.events(command.toEvent(previous))
+        val event = command.toEvent(previous)
+        check(event.code == command.code) {
+            "Delete.toEvent() must keep the node's code [${command.code}], not [${event.code}]."
+        }
+        return Decision.events(event)
     }
 
     /**
