@@ -450,7 +450,9 @@ export class DataViewRuntime<
 
   moveBaseline(stored: ViewInstance): void {
     if (this.disposed) return;
-    this.store.setState(this.store.baseline(stored));
+    // Read as opening reads it: under the paths aliases rename (#3519, #9131).
+    const instance = readSaved(stored, this.context.definition, this.kinds);
+    this.store.setState(this.store.baseline(instance));
   }
 
   /**
