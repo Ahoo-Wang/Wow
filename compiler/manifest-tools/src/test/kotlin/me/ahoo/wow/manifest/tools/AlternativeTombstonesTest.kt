@@ -188,6 +188,47 @@ class AlternativeTombstonesTest {
             .assert().containsExactly("anyOf[kind=\"bank\"]")
     }
 
+    @Test
+    fun `generator type-id allOf part handles defaultImpl without required, cyclic refs, and ignores non-discriminator parts (#8981)`() {
+        val defaultCard = mapOf(
+            "allOf" to listOf(
+                mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("scheme" to mapOf("type" to "string", "const" to "VISA")),
+                ),
+                // defaultImpl discriminator has no `required`
+                mapOf("type" to "object", "properties" to mapOf("kind" to mapOf("const" to "card"))),
+                // non-discriminator parts that must be ignored: wrong required, non-const prop, non-map
+                mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("extra" to mapOf("const" to "x")),
+                    "required" to listOf("other"),
+                ),
+                mapOf("type" to "object", "properties" to mapOf("tag" to mapOf("type" to "string"))),
+                true,
+            ),
+        )
+        val cyclicBank = mapOf("\$ref" to "#/\$defs/shop.CyclicBank")
+        val defs = mapOf(
+            "shop.CyclicBank" to mapOf(
+                "allOf" to listOf(
+                    cyclicBank,
+                    mapOf(
+                        "type" to "object",
+                        "properties" to mapOf("scheme" to mapOf("type" to "string", "const" to "SWIFT")),
+                    ),
+                    mapOf(
+                        "type" to "object",
+                        "properties" to mapOf("kind" to mapOf("const" to "bank")),
+                        "required" to listOf("kind"),
+                    ),
+                ),
+            ),
+        )
+        TombstoneAlternatives.of(anyOf(defaultCard, cyclicBank), defs).map { it.key }
+            .assert().containsExactly("anyOf[kind=\"card\"]", "anyOf[kind=\"bank\"]")
+    }
+
     companion object {
         private const val OWNER = "project ':shop-server'"
         private const val KEY = "shop.cart.AddItem"
@@ -246,7 +287,7 @@ class AlternativeTombstonesTest {
             Arguments.of(name, member, releases, refused)
 
         @JvmStatic
-        fun table(): List<Arguments> = members() + includes() + positions() + typeIds() + controls()
+        fun table(): List<Arguments> = members() + includes() + positions() + typeIds() + generatedTypeIds() + controls()
 
         private fun members() = listOf(
             row("B: an event", Member.EVENT, lostAndBack(), Refusal("payment.anyOf[0].number", CARD_NUMBER)),
@@ -429,6 +470,68 @@ class AlternativeTombstonesTest {
                 Refusal("payment.anyOf[1].number", "payment.anyOf[kind=\"card\\\"].number=x\"].number"),
             ),
         )
+
+        private fun generatedTypeIds() = listOf(
+            row(
+                "a const every subtype holds with its own value (one-value enum) beside the generator's type id part (#8981)",
+                Member.EVENT,
+                enumBesideTypeId(existing = false),
+                Refusal("payment.anyOf[0].number", CARD_NUMBER),
+            ),
+            row(
+                "EXISTING_PROPERTY with one-value enums on each subtype reads type id from generator allOf part (#8981)",
+                Member.COMMAND,
+                enumBesideTypeId(existing = true),
+                Refusal("payment.anyOf[0].number", CARD_NUMBER),
+            ),
+            row(
+                "hand-written union with no allOf type-id part keeps today's single-const reading (#8981)",
+                Member.EVENT,
+                handWrittenConstUnion(withSecondConst = false),
+                Refusal("payment.anyOf[0].number", CARD_NUMBER),
+            ),
+            row(
+                "control: hand-written union with two distinct consts and no allOf type-id part is not entered (#8981)",
+                Member.EVENT,
+                handWrittenConstUnion(withSecondConst = true),
+                null,
+            ),
+        )
+
+        private fun enumBesideTypeId(existing: Boolean): List<Release> =
+            listOf(STRING, null, NULLABLE_OBJECT).zip(listOf("10.1.0", "11.0.0", "11.1.0")) { number, version ->
+                val cardProps = listOfNotNull(
+                    "scheme" to mapOf("type" to "string", "const" to "VISA"),
+                    number?.let { "number" to it },
+                ).toTypedArray()
+                val bankProps = arrayOf(
+                    "iban" to STRING,
+                    "scheme" to mapOf("type" to "string", "const" to "SWIFT"),
+                )
+                val first = if (existing) existing("card", *cardProps) else card(*cardProps)
+                val second = if (existing) existing("bank", *bankProps) else alternative("bank", *bankProps)
+                Release(version, anyOf(first, second))
+            }
+
+        private fun handWrittenConstUnion(withSecondConst: Boolean): List<Release> =
+            listOf(STRING, null, NULLABLE_OBJECT).zip(listOf("10.1.0", "11.0.0", "11.1.0")) { number, version ->
+                val cardProps = buildMap<String, Any?> {
+                    put("kind", mapOf("const" to "card"))
+                    if (withSecondConst) put("scheme", mapOf("const" to "VISA"))
+                    if (number != null) put("number", number)
+                }
+                val bankProps = buildMap<String, Any?> {
+                    put("kind", mapOf("const" to "bank"))
+                    if (withSecondConst) put("scheme", mapOf("const" to "SWIFT"))
+                }
+                Release(
+                    version,
+                    anyOf(
+                        mapOf("type" to "object", "properties" to cardProps),
+                        mapOf("type" to "object", "properties" to bankProps),
+                    ),
+                )
+            }
 
         private fun controls() = listOf(
             row(

@@ -21,6 +21,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.ONE_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.SchemaShapes.PROPERTIES
 import me.ahoo.wow.manifest.tools.SchemaShapes.REF
+import me.ahoo.wow.manifest.tools.SchemaShapes.REQUIRED
 import me.ahoo.wow.manifest.tools.SchemaShapes.TYPE
 import me.ahoo.wow.manifest.tools.SchemaShapes.objectProperties
 import me.ahoo.wow.manifest.tools.SchemaShapes.requireList
@@ -36,7 +37,10 @@ import tools.jackson.module.kotlin.jacksonObjectMapper
  * The Manifest's schema does not say which property holds the type id, so it is read from where the generator writes
  * it, the same place in every alternative with a value of its own in each:
  * - `include = PROPERTY` or `EXISTING_PROPERTY`: a property with a `const`, read across the alternative's `allOf`
- *   (`kind="card"`, the property's name, then the value as JSON);
+ *   (`kind="card"`, the property's name, then the value as JSON); where several properties hold a distinct `const` in
+ *   each alternative (such as a one-value enum on each subtype), the generator's own type-id `allOf` part
+ *   ([PolymorphicTypes]) tells which property is the type id (#8981); a hand-written union without such a part keeps
+ *   the single-place reading;
  * - `WRAPPER_ARRAY`: the `const` of the first of its `prefixItems` (`[0]="card"`);
  * - `WRAPPER_OBJECT`: the name of its one property, which it requires (`"card"`).
  *
@@ -53,6 +57,7 @@ internal object TombstoneAlternatives {
     private const val ARRAY = "array"
     private const val WRAPPER_ARRAY_PLACE = "[0]"
     private const val WRAPPER_OBJECT_PLACE = ""
+    private val TYPE_ID_PART_KEYS = setOf(TYPE, PROPERTIES, REQUIRED)
     private val mapper = jacksonObjectMapper()
 
     /**
@@ -90,7 +95,7 @@ internal object TombstoneAlternatives {
             return listOf(Alternative(LONE, "$keyword[$lone]", alternatives[lone], emptyMap()))
         }
         val tags = alternatives.map { tagsOf(it, defs) }
-        val at = place ?: placeOf(tags) ?: return emptyList()
+        val at = place ?: placeOf(tags, alternatives.map { typeIdPartTags(it, defs) }) ?: return emptyList()
         return alternatives.indices.mapNotNull { index ->
             tags[index].firstOrNull { it.place == at }?.let {
                 Alternative("$keyword[${it.key}]", "$keyword[$index]", alternatives[index], it.discriminator, at)
@@ -175,19 +180,25 @@ internal object TombstoneAlternatives {
         SchemaShapes.types(resolve(alternative, defs)) == setOf(SchemaShapes.NULL)
 
     /**
-     * The one place every alternative that holds a type id holds one at, with a value of its own in each; null when
-     * there is none, or several.
+     * The one place every alternative that holds a type id holds one at, with a value of its own in each; when several
+     * places qualify (e.g. each subtype also holds a one-value enum under the same name), narrows to the place written
+     * by the generator's type-id `allOf` part ([preferred], #8981); null when none or still several.
      */
-    private fun placeOf(tags: List<List<Tag>>): String? {
+    private fun placeOf(tags: List<List<Tag>>, preferred: List<List<Tag>>): String? {
         val tagged = tags.filter { it.isNotEmpty() }
-        return tagged.map { tag -> tag.map { it.place }.toSet() }
+        val candidates = tagged.map { tag -> tag.map { it.place }.toSet() }
             .reduceOrNull { left, right -> left.intersect(right) }
             .orEmpty()
             .filter { place ->
                 val keys = tagged.map { tag -> tag.first { it.place == place }.key }
                 keys.size == keys.toSet().size
             }
-            .singleOrNull()
+        if (candidates.size <= 1) return candidates.singleOrNull()
+        val generated = preferred.filter { it.isNotEmpty() }
+            .map { tag -> tag.map { it.place }.toSet() }
+            .reduceOrNull { left, right -> left.intersect(right) }
+            .orEmpty()
+        return candidates.filter { it in generated }.singleOrNull()
     }
 
     /**
@@ -242,6 +253,40 @@ internal object TombstoneAlternatives {
         var index = value + 1
         while (index < key.length && key[index] != '"') index += if (key[index] == '\\') 2 else 1
         return if (key.getOrNull(index + 1) == ']') index + 1 else -1
+    }
+
+    /**
+     * Tags written by the generator's dedicated type-id `allOf` part (`{"type":"object","properties":{name:{"const":id}},"required":[name]}`
+     * or without `required` for `defaultImpl`, [PolymorphicTypes]) anywhere across [alternative]'s `allOf` (#8981).
+     */
+    private fun typeIdPartTags(
+        alternative: Any?,
+        defs: Map<String, Any?>,
+        seen: Set<String> = emptySet(),
+    ): List<Tag> {
+        val ref = (alternative as? Map<*, *>)?.get(REF) as? String
+        if (ref != null && ref in seen) return emptyList()
+        val resolved = resolve(alternative, defs)
+        val parts = requireList(resolved, ALL_OF) ?: return emptyList()
+        val nextSeen = seen + listOfNotNull(ref)
+        return parts.flatMap { part ->
+            typeIdPartTag(part)?.let(::listOf) ?: typeIdPartTags(part, defs, nextSeen)
+        }
+    }
+
+    /** Recognizes the inline `allOf` member the generator writes for a `PROPERTY` / `EXISTING_PROPERTY` type id alone. */
+    @Suppress("UNCHECKED_CAST")
+    private fun typeIdPartTag(part: Any?): Tag? {
+        val map = part as? Map<String, Any?> ?: return null
+        if (map[TYPE] != OBJECT || !map.keys.all { it in TYPE_ID_PART_KEYS }) return null
+        val entry = (map[PROPERTIES] as? Map<*, *>)?.entries?.singleOrNull() ?: return null
+        val name = entry.key as? String ?: return null
+        val required = required(map)
+        if (required.isNotEmpty() && required != setOf(name)) return null
+        val propSchema = entry.value as? Map<*, *> ?: return null
+        if (propSchema.keys != setOf(CONST)) return null
+        val value = propSchema[CONST]
+        return Tag(name, "$name=${json(value)}", mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to propSchema)))
     }
 
     private fun tagsOf(alternative: Any?, defs: Map<String, Any?>): List<Tag> {
