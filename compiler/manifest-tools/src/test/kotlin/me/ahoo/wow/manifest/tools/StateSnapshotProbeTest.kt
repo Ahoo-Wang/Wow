@@ -425,6 +425,8 @@ class StateSnapshotProbeTest {
         var navigableMap: NavigableMap<String, Int> = TreeMap()
         var concurrentMap: ConcurrentMap<String, Int> = ConcurrentHashMap()
         var concurrentNavigableMap: ConcurrentNavigableMap<String, Int> = ConcurrentSkipListMap()
+        var enumSet: EnumSet<Color> = EnumSet.noneOf(Color::class.java)
+        var enumMap: EnumMap<Color, String> = EnumMap(Color::class.java)
         var intArray: IntArray = intArrayOf()
     }
 
@@ -446,6 +448,8 @@ class StateSnapshotProbeTest {
         private var navigableMap: NavigableMap<String, Int> = TreeMap()
         private var nonComparableTreeSet: TreeSet<NonComparableTag> = TreeSet()
         private var nonComparableTreeMap: TreeMap<NonComparableTag, String> = TreeMap()
+        private var noArglessList: StateRoundTripProbeTest.NoArglessList = StateRoundTripProbeTest.NoArglessList("x")
+        private var noArglessMap: StateRoundTripProbeTest.NoArglessMap = StateRoundTripProbeTest.NoArglessMap("x")
         private var enumSet: EnumSet<Color> = EnumSet.noneOf(Color::class.java)
         private var enumMap: EnumMap<Color, String> = EnumMap(Color::class.java)
         private var runnableArray: Array<Runnable> = emptyArray()
@@ -808,6 +812,8 @@ class StateSnapshotProbeTest {
             "deque",
             "navigableMap",
             "starArray",
+            "enumSet",
+            "enumMap",
         ).forEach { name ->
             StateSnapshotProbe.roundTrips(kotlinSlotOf(ConcreteContainersUnseen::class.java, name))
                 .assert().describedAs(name).isEqualTo(false)
@@ -815,8 +821,8 @@ class StateSnapshotProbeTest {
         listOf(
             "nonComparableTreeSet",
             "nonComparableTreeMap",
-            "enumSet",
-            "enumMap",
+            "noArglessList",
+            "noArglessMap",
             "runnableArray",
         ).forEach { name ->
             StateSnapshotProbe.roundTrips(kotlinSlotOf(ConcreteContainersUnseen::class.java, name))
@@ -825,7 +831,7 @@ class StateSnapshotProbeTest {
     }
 
     @Test
-    fun `newEmptyContainer resolves abstract and subinterface fallbacks and rejects unconstructible containers (#9292)`() {
+    fun `newEmptyContainer resolves abstract, enum-parameterized, and subinterface fallbacks and rejects raw enum containers (#9292, #9405)`() {
         StateSnapshotProbe.newEmptyContainer(ConcurrentNavigableMap::class.java)
             .assert().isInstanceOf(ConcurrentSkipListMap::class.java)
         StateSnapshotProbe.newEmptyContainer(AbstractSequentialList::class.java)
@@ -836,6 +842,16 @@ class StateSnapshotProbeTest {
             .assert().isInstanceOf(LinkedBlockingDeque::class.java)
         StateSnapshotProbe.newEmptyContainer(EnumSet::class.java).assert().isNull()
         StateSnapshotProbe.newEmptyContainer(EnumMap::class.java).assert().isNull()
+
+        val tf = StateJson.mapper.typeFactory
+        val colorEnumMap = tf.constructMapType(EnumMap::class.java, Color::class.java, String::class.java)
+        val colorEnumSet = tf.constructCollectionType(EnumSet::class.java, Color::class.java)
+        StateSnapshotProbe.newEmptyContainer(colorEnumMap).assert().isInstanceOf(EnumMap::class.java)
+        StateSnapshotProbe.newEmptyContainer(colorEnumSet).assert().isInstanceOf(EnumSet::class.java)
+        StateSnapshotProbe.newEmptyContainer(StateJson.mapper.constructType(EnumMap::class.java)).assert().isNull()
+        StateSnapshotProbe.newEmptyContainer(StateJson.mapper.constructType(EnumSet::class.java)).assert().isNull()
+        StateSnapshotProbe.newEmptyContainer(StateJson.mapper.constructType(ArrayList::class.java))
+            .assert().isInstanceOf(ArrayList::class.java)
     }
 
     @Test

@@ -29,6 +29,8 @@ import java.time.OffsetDateTime
 import java.time.ZonedDateTime
 import java.util.ArrayDeque
 import java.util.Date
+import java.util.EnumMap
+import java.util.EnumSet
 import java.util.LinkedList
 import java.util.Objects
 import java.util.Optional
@@ -183,7 +185,7 @@ internal object StateSnapshotProbe {
                 val raw = classifier.java
                 val resolved = resolveKClassType(classifier, type, bindings, boxed = false)
                 distinctScalar(raw, current)
-                    ?: distinctKotlinContainer(raw, type, current, depth, bindings)
+                    ?: distinctKotlinContainer(resolved, type, current, depth, bindings)
                     ?: distinctCustom(raw, current, depth, resolved.bindings)
             }
             else -> null
@@ -203,12 +205,13 @@ internal object StateSnapshotProbe {
     }
 
     private fun distinctKotlinContainer(
-        raw: Class<*>,
+        resolved: JavaType,
         type: KType,
         current: Any?,
         depth: Int,
         bindings: TypeBindings,
     ): Any? {
+        val raw = resolved.rawClass
         val args = type.arguments.map { it.type }
         val elemType = args.firstOrNull()
         return when {
@@ -222,10 +225,10 @@ internal object StateSnapshotProbe {
                     nextKotlinElem(elemType, currentElem, depth + 1, bindings, nonEmpty)
                 }
             }
-            Map::class.java.isAssignableFrom(raw) -> distinctKotlinMap(raw, args, current, depth, bindings)
+            Map::class.java.isAssignableFrom(raw) -> distinctKotlinMap(resolved, args, current, depth, bindings)
             Collection::class.java.isAssignableFrom(raw) || raw == Iterable::class.java -> {
                 val nonEmpty = current is Collection<*> && current.isNotEmpty()
-                distinctCollection(raw, current) { currentElem ->
+                distinctCollection(resolved, current) { currentElem ->
                     nextKotlinElem(elemType, currentElem, depth + 1, bindings, nonEmpty)
                 }
             }
@@ -234,7 +237,7 @@ internal object StateSnapshotProbe {
     }
 
     private fun distinctKotlinMap(
-        raw: Class<*>,
+        resolved: JavaType,
         args: List<KType?>,
         current: Any?,
         depth: Int,
@@ -251,7 +254,7 @@ internal object StateSnapshotProbe {
             distinctForKType(valType, currentVal, depth + 1, bindings)
                 ?: if (nonEmpty) null else distinctScalar(Any::class.java, currentVal)
         }
-        return distinctMapResult(raw, key, value, current, nonEmpty)
+        return distinctMapResult(resolved, key, value, current, nonEmpty)
     }
 
     private fun mapKeyForKType(type: KType, depth: Int, bindings: TypeBindings): Any {
@@ -288,12 +291,12 @@ internal object StateSnapshotProbe {
                 val nonEmpty = currentMap != null && currentMap.isNotEmpty()
                 val key = mapKeyArg(type.keyType, depth + 1)
                 val value = elementArg(type.contentType, currentMap?.entries?.firstOrNull()?.value, depth + 1, nonEmpty)
-                distinctMapResult(raw, key, value, current, nonEmpty)
+                distinctMapResult(type, key, value, current, nonEmpty)
             }
             Collection::class.java.isAssignableFrom(raw) || raw == Iterable::class.java -> {
                 val elemType = type.contentType ?: type.findTypeParameters(Iterable::class.java).firstOrNull()
                 val nonEmpty = current is Collection<*> && current.isNotEmpty()
-                distinctCollection(raw, current) { currentElem ->
+                distinctCollection(type, current) { currentElem ->
                     elementArg(elemType, currentElem, depth + 1, nonEmpty)
                 }
             }
@@ -301,10 +304,10 @@ internal object StateSnapshotProbe {
         }
     }
 
-    private fun distinctMapResult(raw: Class<*>, key: Any, value: Any?, current: Any?, nonEmpty: Boolean): Any? {
-        val one = value?.let { populateMap(raw, key, it) }
+    private fun distinctMapResult(containerType: JavaType, key: Any, value: Any?, current: Any?, nonEmpty: Boolean): Any? {
+        val one = value?.let { populateMap(containerType, key, it) }
         if (one != null && !valuesEqual(one, current)) return one
-        return if (nonEmpty) newEmptyContainer(raw) else one
+        return if (nonEmpty) newEmptyContainer(containerType) else one
     }
 
     private fun distinctArray(componentType: Class<*>, current: Any?, elemOf: (Any?) -> Any?): Any? {
@@ -328,24 +331,50 @@ internal object StateSnapshotProbe {
         return Optional.empty<Any>()
     }
 
-    private fun distinctCollection(raw: Class<*>, current: Any?, elemOf: (Any?) -> Any?): Any? {
+    private fun distinctCollection(containerType: JavaType, current: Any?, elemOf: (Any?) -> Any?): Any? {
         val currentElem = (current as? Iterable<*>)?.firstOrNull()
-        val one = elemOf(currentElem)?.let { populateCollection(raw, it) }
+        val one = elemOf(currentElem)?.let { populateCollection(containerType, it) }
         if (one != null && !valuesEqual(one, current)) return one
-        return if (current is Collection<*> && current.isNotEmpty()) newEmptyContainer(raw) else one
+        return if (current is Collection<*> && current.isNotEmpty()) newEmptyContainer(containerType) else one
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun populateCollection(raw: Class<*>, elem: Any): Any? {
-        val container = newEmptyContainer(raw) as? MutableCollection<Any?> ?: return null
+    private fun populateCollection(containerType: JavaType, elem: Any): Any? {
+        val container = newEmptyContainer(containerType) as? MutableCollection<Any?> ?: return null
         return container.takeIf { attempt { it.add(elem) } != null }
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun populateMap(raw: Class<*>, key: Any, value: Any): Any? {
-        val container = newEmptyContainer(raw) as? MutableMap<Any?, Any?> ?: return null
+    private fun populateMap(containerType: JavaType, key: Any, value: Any): Any? {
+        val container = newEmptyContainer(containerType) as? MutableMap<Any?, Any?> ?: return null
         return container.takeIf { attempt { it[key] = value } != null }
     }
+
+    /**
+     * Constructs an empty container assignable to [type], including enum-keyed [EnumMap] and [EnumSet] whose key or
+     * element enum class comes from [type]'s type arguments (#9405), falling back to [newEmptyContainer] on the raw
+     * class.
+     */
+    fun newEmptyContainer(type: JavaType): Any? {
+        val raw = type.rawClass
+        if (raw == EnumMap::class.java) {
+            val keyClass = type.keyType.rawClass
+            if (!keyClass.isEnum) return null
+            return newEnumMap<Nothing>(keyClass)
+        }
+        if (EnumSet::class.java.isAssignableFrom(raw)) {
+            val elemClass = type.contentType.rawClass
+            if (!elemClass.isEnum) return null
+            return newEnumSet<Nothing>(elemClass)
+        }
+        return newEmptyContainer(raw)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <E : Enum<E>> newEnumMap(keyClass: Class<*>): EnumMap<E, Any?> = EnumMap(keyClass as Class<E>)
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <E : Enum<E>> newEnumSet(elemClass: Class<*>): EnumSet<E> = EnumSet.noneOf(elemClass as Class<E>)
 
     /**
      * Constructs an empty container assignable to [type] (concrete JVM `Collection`/`Map` via its no-arg constructor,

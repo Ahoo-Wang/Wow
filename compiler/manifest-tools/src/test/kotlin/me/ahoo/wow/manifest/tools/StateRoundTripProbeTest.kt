@@ -18,6 +18,11 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.Nulls
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.WrittenNode.NullHandling
 import me.ahoo.wow.manifest.tools.WrittenNode.Suppressed
 import me.ahoo.wow.spi.json.StateJson
@@ -484,8 +489,34 @@ class StateRoundTripProbeTest {
         @JsonInclude(content = JsonInclude.Include.NON_NULL)
         var enumMap: EnumMap<Mode, String?> = EnumMap(Mode::class.java)
 
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        var nonNullEnumMap: EnumMap<Mode, String> = EnumMap(Mode::class.java)
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var enumMapNullSkip: EnumMap<Mode, String?> = EnumMap(Mode::class.java)
+
+        @JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        var enumMapNullAsEmpty: EnumMap<Mode, String?> = EnumMap(Mode::class.java)
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var nonNullEnumMapSkip: EnumMap<Mode, String> = EnumMap(Mode::class.java)
+
         @JsonSetter(contentNulls = Nulls.SKIP)
         var enumSet: EnumSet<Mode> = EnumSet.noneOf(Mode::class.java)
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var nonEmptyEnumMapDefault: EnumMap<Mode, String> = EnumMap<Mode, String>(Mode::class.java).apply {
+            put(Mode.FAST, "preset")
+        }
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var emptyEnumMapDefault: EnumMap<Mode, String> = EnumMap(Mode::class.java)
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var nonEmptyEnumSetDefault: EnumSet<Mode> = EnumSet.of(Mode.FAST)
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var emptyEnumSetDefault: EnumSet<Mode> = EnumSet.noneOf(Mode::class.java)
 
         @JsonSetter(contentNulls = Nulls.SKIP)
         var nullableIterableSkip: Iterable<String?> = emptyList()
@@ -548,6 +579,36 @@ class StateRoundTripProbeTest {
     class UninstantiableContentNulls(val missing: Uninstantiable) {
         @JsonSetter(contentNulls = Nulls.AS_EMPTY)
         var items: List<String?> = emptyList()
+    }
+
+    class NoArglessMap(val tag: String) : LinkedHashMap<String, String?>()
+
+    class NoArglessNonNullMap(val tag: String) : LinkedHashMap<String, String>()
+
+    class NoArglessList(val tag: String) : ArrayList<String?>()
+
+    class UnconstructibleContainersState {
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var labels: NoArglessMap = NoArglessMap("init")
+
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        var nonNullLabels: NoArglessNonNullMap = NoArglessNonNullMap("init")
+
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        var suppressedLabels: NoArglessMap = NoArglessMap("init")
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var items: NoArglessList = NoArglessList("init")
+    }
+
+    class EnumMapContentNullsSkipState {
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var labels: EnumMap<Mode, String?> = EnumMap(Mode::class.java)
+    }
+
+    class TreeMapContentNullsSkipState {
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var labels: TreeMap<Mode, String?> = TreeMap()
     }
 
     private inline fun <reified T : Any> slot(property: KMutableProperty1<T, *>): StateRoundTripProbe.Slot {
@@ -815,6 +876,16 @@ class StateRoundTripProbeTest {
         StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::customNonNullMap), Suppressed.NULL)
             .assert().isFalse()
         StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::enumMap), Suppressed.NULL)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::nonNullEnumMap), Suppressed.NULL)
+            .assert().isFalse()
+        StateRoundTripProbe.losesSuppressed(slot(ContentProbeCandidates::nonEmptyEnumMapDefault), Suppressed.EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(ContentProbeCandidates::emptyEnumMapDefault), Suppressed.EMPTY)
+            .assert().isFalse()
+        StateRoundTripProbe.losesSuppressed(slot(ContentProbeCandidates::nonEmptyEnumSetDefault), Suppressed.EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(ContentProbeCandidates::emptyEnumSetDefault), Suppressed.EMPTY)
             .assert().isFalse()
         StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::listNonEmpty), Suppressed.EMPTY)
             .assert().isFalse()
@@ -919,5 +990,57 @@ class StateRoundTripProbeTest {
             StateRoundTripProbe.javaSlot(javaOwnerType, javaOwner, enumSetField),
             NullHandling.SKIP,
         ).assert().isFalse()
+    }
+
+    @Test
+    fun `EnumMap contentNulls and unconstructible containers fail closed without false refusals (#9405)`() {
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::enumMapNullSkip), NullHandling.SKIP)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::enumMapNullAsEmpty), NullHandling.AS_EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::nonNullEnumMapSkip), NullHandling.SKIP)
+            .assert().isFalse()
+
+        StateRoundTripProbe.losesContentNull(slot(UnconstructibleContainersState::labels), NullHandling.SKIP)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentNull(
+            slot(UnconstructibleContainersState::labels),
+            NullHandling.SKIP,
+            fallbackWhenUninstantiable = false,
+        ).assert().isFalse()
+        StateRoundTripProbe.losesContentNull(slot(UnconstructibleContainersState::items), NullHandling.SKIP)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentSuppressed(
+            slot(UnconstructibleContainersState::suppressedLabels),
+            Suppressed.NULL,
+        ).assert().isTrue()
+        StateRoundTripProbe.losesContentSuppressed(
+            slot(UnconstructibleContainersState::suppressedLabels),
+            Suppressed.NULL,
+            fallbackWhenUninstantiable = false,
+        ).assert().isFalse()
+        StateRoundTripProbe.losesContentSuppressed(
+            slot(UnconstructibleContainersState::nonNullLabels),
+            Suppressed.NULL,
+        ).assert().isFalse()
+
+        val state = EnumMapContentNullsSkipState().apply { labels[Mode.FAST] = null }
+        val json = StateJson.mapper.writeValueAsString(state)
+        StateJson.mapper.readValue(json, EnumMapContentNullsSkipState::class.java).labels.assert().isEmpty()
+
+        fun completeState(type: Class<*>) = runCatching {
+            SchemaIntrospector(javaClass.classLoader, emptyMap(), WrittenModels()).complete(
+                Manifest(
+                    contexts = listOf(
+                        ContextManifest(
+                            "shop",
+                            aggregates = listOf(AggregateManifest("plan", state = StateManifest(schemaRef(type.name)))),
+                        ),
+                    ),
+                ),
+            )
+        }
+        completeState(EnumMapContentNullsSkipState::class.java).exceptionOrNull().assert().isNotNull()
+        completeState(TreeMapContentNullsSkipState::class.java).exceptionOrNull().assert().isNotNull()
     }
 }
