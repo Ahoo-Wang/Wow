@@ -122,6 +122,12 @@ if any(step["step"].startswith("cut-") for step in steps):
     print("\n".join(lines))
     sys.exit(0)
 
+def bench_image(name):
+    """The image a MODE=bench step ran: A or B for bench-<run>-<arm>, and B (the candidate) for sweeps and groups."""
+    match = re.fullmatch(r"bench-\d+-([AB])", name)
+    return match.group(1) if match else "B"
+
+
 if any(step["step"].startswith("bench-") for step in steps):
     # MODE=bench: the import of two images, A B B A; nothing else ran after the check.
     seed = data("seed")
@@ -143,7 +149,7 @@ if any(step["step"].startswith("bench-") for step in steps):
     for step in bench:
         container = step["data"].get("containerMillis")
         lines.append(
-            f"| {step['step']} | {step['step'][-1]} | {step['millis'] / 1000:.1f} s | "
+            f"| {step['step']} | {bench_image(step['step'])} | {step['millis'] / 1000:.1f} s | "
             + (f"{container / 1000:.1f} s |" if container is not None else "n/a |")
         )
     lines += [
