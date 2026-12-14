@@ -306,9 +306,8 @@ class GenericPayloadClassTest {
                     "@OnEvent fun onRemote(event: StateTypedEvent<RemoteState, TextRemote>) = Unit",
                     "class RemoteState\ndata class Remote<T>(val value: T)\ntypealias TextRemote = Remote<String>",
                 ),
-                error = "sample.shop.EnvelopeSaga: handler EnvelopeSaga.onRemote takes sample.shop.TextRemote of " +
-                    "the aggregate @OnEvent(aggregates) names: name an event class of its context's api, or a sealed " +
-                    "type of them",
+                error = "sample.shop.EnvelopeSaga: handler EnvelopeSaga.onRemote takes " +
+                    "sample.shop.Remote<kotlin.String>, a class with type parameters: $EVENT_REASON",
             ),
         )
 

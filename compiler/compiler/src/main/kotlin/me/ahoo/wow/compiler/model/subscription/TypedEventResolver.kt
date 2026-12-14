@@ -79,9 +79,11 @@ internal object TypedEventResolver {
         events: ModuleEvents,
         problems: MutableList<String>,
     ): EventParameter? {
-        val typed = first.declaration.qualifiedName?.asString() == STATE_TYPED_EVENT
-        val declaredState = if (typed) first.arguments.firstOrNull()?.type?.resolve()?.expandAliases() else null
-        val event = (if (typed) first.arguments.getOrNull(1)?.type?.resolve() else first)?.makeNotNullable()
+        val expanded = first.expandAliases()
+        val typed = expanded.declaration.qualifiedName?.asString() == STATE_TYPED_EVENT
+        val declaredState = if (typed) expanded.arguments.firstOrNull()?.type?.resolve()?.expandAliases() else null
+        val event = (if (typed) expanded.arguments.getOrNull(1)?.type?.resolve() else expanded)
+            ?.expandAliases()?.makeNotNullable()
         val eventName = event?.declaration?.sourceName()
         if (event == null || eventName == null) {
             problems += "$where takes a StateTypedEvent of no event type: name the event, StateTypedEvent<S, E>"
@@ -100,17 +102,11 @@ internal object TypedEventResolver {
         val state = declaredState?.declaration?.sourceName()
         val nullable = declaredState == null || declaredState.isMarkedNullable
         if (aggregates.isNotEmpty()) {
-            return named(where, typed, event, eventName, state, problems)?.copy(nullableState = nullable)
+            return named(where, typed, event, eventName, state, peer = false, problems)?.copy(nullableState = nullable)
         }
         if (typed && events.bound.none { event.isAssignableFrom(it.type) }) {
             // Another context's events, of its api: the service's Manifest finds their aggregate from its contract.
-            return named(where, typed, event, eventName, state, problems)?.let { parameter ->
-                val classes = (event.declaration as? KSClassDeclaration)?.let(::concreteClasses).orEmpty()
-                parameter.copy(
-                    nullableState = nullable,
-                    peerEvents = classes.map { it.binaryName() }.distinct().sorted()
-                )
-            }
+            return named(where, typed, event, eventName, state, peer = true, problems)?.copy(nullableState = nullable)
         }
         return local(where, typed, event, eventName, state, events.bound, problems)
     }
@@ -170,9 +166,10 @@ internal object TypedEventResolver {
     }
 
     /**
-     * The event parameter of a handler of the aggregate `@OnEvent(aggregates)` names, another context's: `E` is
-     * a class of that context's api, or a sealed type of them, and the events' names are their `@Name`s or simple
-     * names, as the contract names them.
+     * The event parameter of a handler of another context's events: either of the aggregate `@OnEvent(aggregates)`
+     * names ([peer] is false), or of a peer's api event class without naming its aggregate ([peer] is true). `E` is a
+     * concrete class of that context's api, or a sealed type of them, and the events' names are their `@Name`s or
+     * simple names, as the contract names them.
      */
     private fun named(
         where: String,
@@ -180,12 +177,18 @@ internal object TypedEventResolver {
         event: KSType,
         eventName: String,
         state: String?,
+        peer: Boolean,
         problems: MutableList<String>,
     ): EventParameter? {
         val classes = (event.declaration as? KSClassDeclaration)?.let(::concreteClasses).orEmpty()
         if (classes.isEmpty()) {
-            problems += "$where takes $eventName of the aggregate @OnEvent(aggregates) names: name an event class " +
-                "of its context's api, or a sealed type of them"
+            problems += if (peer) {
+                "$where takes $eventName, which is no event class of this module or another context's api: " +
+                    "name an event class of its context's api, or a sealed type of them"
+            } else {
+                "$where takes $eventName of the aggregate @OnEvent(aggregates) names: name an event class " +
+                    "of its context's api, or a sealed type of them"
+            }
             return null
         }
         return EventParameter(
@@ -194,6 +197,7 @@ internal object TypedEventResolver {
             type = typeArgumentOf(event, eventName),
             state = state,
             names = classes.map { nameOf(it, problems) }.distinct().sorted(),
+            peerEvents = if (peer) classes.map { it.binaryName() }.distinct().sorted() else emptyList(),
         )
     }
 
