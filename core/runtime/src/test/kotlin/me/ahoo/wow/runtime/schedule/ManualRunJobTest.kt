@@ -35,6 +35,7 @@ import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
+import me.ahoo.wow.runtime.cluster.Hrw
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.CommandOutcomeStatus
@@ -152,7 +153,7 @@ class ManualRunJobTest {
         channel.bind(it.address, it.forwardHandler)
     }
 
-    /** Two nodes over one backend of [partitions] partitions, started, each partition owned. */
+    /** Two nodes over one backend of [partitions] partitions, started, the rebalance settled to its HRW assignment. */
     private suspend fun cluster(
         handlers: List<ProcessorBinding<*>>,
         clock: Clock,
@@ -160,14 +161,25 @@ class ManualRunJobTest {
         claimTtl: Duration = CLAIM,
     ): List<ServiceNode> {
         val backends = TimedBackends(partitions = partitions)
-        val started = listOf("node-a", "node-b").map { node(it, backends, handlers, clock, claimTtl) }
+        val names = listOf("node-a", "node-b")
+        val started = names.map { node(it, backends, handlers, clock, claimTtl) }
         started.forEach { it.start() }
-        eventually { started.flatMap { it.context(SHOP).ownership.owned }.toSet().size == partitions }
+        eventually {
+            started.all { it.context(SHOP).ownership.owned == Hrw.partitionsOf(it.node, names, partitions) }
+        }
         return started
     }
 
     private fun ServiceNode.owns(ref: AggregateRef, partitions: Int): Boolean =
         Partitioner.partitionOf(ref, partitions) in context(SHOP).ownership.owned
+
+    /** The lease epoch of [ref]'s partition while this node holds it; changes if the partition ever leaves. */
+    private suspend fun ServiceNode.leaseEpoch(ref: AggregateRef, partitions: Int): Long? {
+        val partition = Partitioner.partitionOf(ref, partitions)
+        val ownership = context(SHOP).ownership
+        return context(SHOP).backends.leases.owners(ownership.group)
+            .firstOrNull { it.partition == partition && it.owner == node }?.epoch
+    }
 
     private fun ServiceNode.timers() = context(SHOP).backends.timers!!
 
@@ -209,6 +221,7 @@ class ManualRunJobTest {
             val handler = runs.handler("slow", SLOW, { "slow-item" })
             val cluster = cluster(listOf(handler), clock, PARTITIONS)
             val owner = cluster.first { it.owns(SLOW_REF, PARTITIONS) }
+            val epoch = checkNotNull(owner.leaseEpoch(SLOW_REF, PARTITIONS))
             val other = cluster.first { it !== owner }
             owner.tickDue(SLOW_REF, SLOT_DUE)
 
@@ -237,6 +250,8 @@ class ManualRunJobTest {
             cluster.rounds(5)
             runs.count("slow").assert().isEqualTo(1)
             owner.received("slow-item").assert().isEqualTo(1)
+            owner.owns(SLOW_REF, PARTITIONS).assert().isTrue()
+            owner.leaseEpoch(SLOW_REF, PARTITIONS).assert().isEqualTo(epoch)
         }
 
     @Test
@@ -252,6 +267,7 @@ class ManualRunJobTest {
         val cluster = cluster(listOf(handler), clock, SHARDS)
         val lastRef = ScheduleJobModel.shardRef(SHOP, SHARDED.name, last, SHARDS)
         val owner = cluster.first { it.owns(lastRef, SHARDS) }
+        val epoch = checkNotNull(owner.leaseEpoch(lastRef, SHARDS))
         val runner = cluster.first { it !== owner }
         (0 until SHARDS).forEach { owner.tickDue(ScheduleJobModel.shardRef(SHOP, SHARDED.name, it, SHARDS), SLOT_DUE) }
 
@@ -272,6 +288,8 @@ class ManualRunJobTest {
             runs.count("sharded", shard).assert().isEqualTo(1)
             owner.tick(ScheduleJobModel.shardRef(SHOP, SHARDED.name, shard, SHARDS)).slot.assert().isEqualTo(1L)
         }
+        owner.owns(lastRef, SHARDS).assert().isTrue()
+        owner.leaseEpoch(lastRef, SHARDS).assert().isEqualTo(epoch)
     }
 
     /** One node on a clock standing five seconds after the first slot of the job [SENDING] fell due. */
