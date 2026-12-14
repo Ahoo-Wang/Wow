@@ -31,6 +31,7 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.http.Answer
+import me.ahoo.wow.http.SecurityHeaders
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.answer
 import me.ahoo.wow.http.headerCallers
@@ -43,6 +44,7 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.kernel.schedule.ScheduleJob
+import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -63,6 +65,7 @@ import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.timer.TimerOptions
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -357,7 +360,50 @@ class ScheduleOpsRoutesTest {
         )
         disabled.status.assert().isEqualTo(200)
         disabled.body!!["status"].asString().assert().isEqualTo("disabled")
+        SecurityHeaders.DEFAULTS.forEach { (name, value) ->
+            run.headers.getFirst(name).assert().describedAs(name).isEqualTo(value)
+        }
     }
+
+    @Test
+    fun `run-job route on a due slot should return dispatched with the committed TickJob command (#9026, #8995)`(): Unit =
+        runBlocking {
+            val (node, timers) = startNode()
+            val instanceRef = ScheduleJobModel.refOf("shop", "sweep")
+            awaitUntil { timers.find(instanceRef, ScheduleJobs.TICK_KEY) != null }
+            val existing = timers.find(instanceRef, ScheduleJobs.TICK_KEY)!!
+            val dueAt = Instant.parse("2026-10-01T00:00:00Z").toEpochMilli()
+            timers.settle(
+                listOf(
+                    TimerChange(
+                        existing,
+                        existing.copyWith(
+                            status = TimerStatus.PENDING,
+                            slot = 1L,
+                            slotDueAt = dueAt,
+                            dueAt = dueAt + 60_000,
+                        ),
+                    ),
+                ),
+            ).single().assert().isTrue()
+
+            val web = client(node)
+            val answer = web.postOps(
+                "${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}",
+                """{"context":"shop","job":"sweep"}""",
+                tenant = Caller.DEFAULT_TENANT,
+                crossScope = true,
+            )
+            answer.status.assert().isEqualTo(200)
+            answer.body!!["status"].asString().assert().isEqualTo("dispatched")
+            answer.body!!["commands"].size().assert().isEqualTo(1)
+            answer.body!!["commands"][0]["commandType"].asString().assert().isEqualTo(ScheduleJobs.TICK_JOB)
+            answer.body!!["commands"][0]["status"].asString().assert().isEqualTo("committed")
+            SecurityHeaders.DEFAULTS.forEach { (name, value) ->
+                answer.headers.getFirst(name).assert().describedAs(name).isEqualTo(value)
+            }
+            timers.find(instanceRef, ScheduleJobs.TICK_KEY)!!.slot.assert().isEqualTo(2L)
+        }
 
     @Test
     fun `routes should enforce authentication, operational authorization, and tenant isolation`(): Unit = runBlocking {

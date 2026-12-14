@@ -443,9 +443,11 @@ class ScheduleOpsEdgeCasesTest {
         )
         makeTickDue(n, tenantRef, dueAt)
 
-        n.schedules.runJob(
+        val dispatched = n.schedules.runJob(
             RunJobRequest(SHOP, "tenant-due", tenantId = "t1"),
-        ).status.assert().isEqualTo(TriggerStatus.EXECUTED)
+        )
+        dispatched.status.assert().isEqualTo(TriggerStatus.DISPATCHED)
+        dispatched.commands.single().commandType.assert().isEqualTo(ScheduleJobs.TICK_JOB)
         n.context(SHOP).backends.timers!!.find(tenantRef, ScheduleJobs.TICK_KEY)!!.slot.assert().isEqualTo(2L)
     }
 

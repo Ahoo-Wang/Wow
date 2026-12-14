@@ -15,6 +15,8 @@ package me.ahoo.wow.runtime.node
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -35,6 +37,7 @@ import me.ahoo.wow.kernel.contextOf
 import me.ahoo.wow.kernel.schedule.JobState
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.kernel.schedule.jobStateOf
 import me.ahoo.wow.runtime.binding.DerivedCommands
 import me.ahoo.wow.runtime.binding.SagaReceipts
@@ -42,9 +45,12 @@ import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.call.SagaCalls
 import me.ahoo.wow.runtime.schedule.JobOptions
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
+import me.ahoo.wow.runtime.timer.ContextTimerFirer
 import me.ahoo.wow.runtime.timer.ManualClaimLostException
 import me.ahoo.wow.runtime.timer.ManualTimerClaim
 import me.ahoo.wow.runtime.timer.TimerRunner
+import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
 import java.time.Clock
 import java.time.Instant
@@ -66,15 +72,17 @@ import java.time.Instant
  * found held by another (its node paused, or clocks apart, for longer than two thirds of the claim) stops where it
  * stands and answers [TriggerStatus.FAILED]: the regular tick may run the slot.
  *
- * A manual run's commands carry ids of its own, never the tick's: work that must not be done twice is made idempotent
- * by its target's state, or windowed by the tick's slot; [fireTimer] on the instance's tick timer runs the due slot as
- * the regular tick does, through each subscription, one tick after another, under the tick's ids.
+ * A full run of a slot that is due (no `now`, no filter, and a PENDING tick timer whose `slotDueAt <= realNow`) runs
+ * as the slot's own tick (#8995, #9026): it commits `wow.schedule.TickJob` under the slot's own request id
+ * (`timer#slot`), advances the tick timer to its next slot, and answers [TriggerStatus.DISPATCHED] with the settled
+ * `TickJob` command in `commands`. Every handler bound to the job (one or several) then executes the committed
+ * `JobTicked` through its own subscription under its regular `ExecutionId`, with its own retry policy, parking, and
+ * full deduplication against the regular tick.
  *
- * A run runs every handler bound to the job once, in the order they were registered, on one tick; a handler that fails
- * does not stop the others. A full run of a slot that is due (no `now`, no filter) advances the slot when it succeeded,
- * so it is the slot's run for a job of one handler only: for a job of several it is refused
- * ([TriggerStatus.FAILED], nothing run), and the slot's own tick, sent by [fireTimer] on the job instance's tick
- * timer, runs each handler through its own subscription. Any other run leaves the slot where it is.
+ * Any other run (`now`, a `tenantId` or `aggregateIds` filter, a slot not due yet, or no PENDING tick timer) runs
+ * every handler bound to the job once in-process on a synthetic tick, in the order they were registered, and leaves
+ * the tick timer unmoved: its commands carry `manual-*` ids of their own, and its answer lists those derived commands
+ * with [TriggerStatus.EXECUTED] or [TriggerStatus.NO_WORK].
  */
 @InternalWowApi
 class ScheduleOps internal constructor(
@@ -172,44 +180,173 @@ class ScheduleOps internal constructor(
             val claimed = runner?.manualJobs?.claim(instanceRef, ScheduleJobs.TICK_KEY)
             ManualRunReasons.notClaimed(claimed, job, instanceRef)?.let { return@tryWithLock it }
             val claim = claimed as? ManualTimerClaim.Held
-            val dueSlotRun = shouldAdvanceTimer(claim, scope, job, realNow)
-            // Run in-process, the due slot of a job of several handlers would be lost to a handler that fails, or run
-            // again by the regular tick for the others: it is left to the slot's own tick, nothing run.
-            val refused = dueSlotRun && bindings.size > 1
-            val runs = HandlerRuns(bindings.size)
-            var advanceTimer = false
-            var held = true
-            var ran = false
-            val outcome = try {
-                if (refused) {
-                    ManualRunReasons.refusal(context.context, job, bindings, instanceRef)
-                } else {
-                    // Under the claim, renewed: no tick is sent after the check, however long its reads take.
-                    runner.underClaim(claim) {
-                        PriorTicks.waiting(context, bindings, job, instanceRef, latest, claim) ?: run {
-                            ran = true
-                            val slot = slotOf(claim, state)
-                            val tick = syntheticTickEvent(context, job, state, instanceRef, partition, slot, scope)
-                            runHandlers(context, bindings, tick, runs, scope)
-                            runs.outcome().also { advanceTimer = it.status != TriggerStatus.FAILED && dueSlotRun }
-                        }
-                    }
-                }
-            } catch (lost: ManualClaimLostException) {
-                logger.warn { "Manual run of job '${job.name}' on $instanceRef lost the claim of ${lost.timerId}." }
-                val reason = ManualRunReasons.lost(job, instanceRef)
-                InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                logger.warn(failure) { "Manual run of job '${job.name}' on $instanceRef failed." }
-                val reason = classification.reasonOf(failure)
-                InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
-            } finally {
-                held = runner.release(claim, advanceTimer)
+            if (runner != null && claim != null && isDueSlotRun(claim, scope, job, realNow)) {
+                runDueSlotTick(context, runner, claim, job, instanceRef, realNow)
+            } else {
+                runInProcess(context, runner, claim, bindings, job, instanceRef, partition, latest, state, scope)
             }
-            outcome.released(held, ran, ManualRunReasons.lost(job, instanceRef))
         } ?: ManualRunReasons.alreadyRunning(job, instanceRef)
+    }
+
+    /**
+     * Commits the due slot's own `wow.schedule.TickJob` under [claim] using the slot's request id (`timer#slot`),
+     * advances the tick timer to its next slot, and returns [TriggerStatus.DISPATCHED] so every handler bound to [job]
+     * executes the committed `JobTicked` through its own subscription with full deduplication against regular ticks
+     * (#8995, #9026).
+     */
+    @Suppress("LongParameterList", "TooGenericExceptionCaught")
+    private suspend fun runDueSlotTick(
+        context: ContextNode,
+        runner: TimerRunner,
+        claim: ManualTimerClaim.Held,
+        job: ScheduleJob,
+        instanceRef: AggregateRef,
+        realNow: Long,
+    ): InstanceOutcome {
+        if (PriorTicks.onItsWay(claim)) {
+            runner.release(claim, advance = false)
+            return InstanceOutcome(TriggerStatus.IN_PROGRESS, reason = PriorTicks.resendingReason(job, instanceRef))
+        }
+        val unreadable = probeNextSlotFailure(claim.loaded, realNow)
+        if (unreadable != null) {
+            runner.release(claim, advance = false)
+            val detail = classification.reasonOf(unreadable)
+            val reason = "The rule of job '${job.name}' on $instanceRef cannot be read: $detail"
+            return InstanceOutcome(TriggerStatus.FAILED, reason = reason)
+        }
+        var advanceTimer = false
+        var putBackReason: String? = null
+        return try {
+            runner.underClaim(claim) {
+                val firer = ContextTimerFirer(context.models, context.coordinator, context.admission, context.sender)
+                val fired = firer.fireDetailed(claim.loaded, effectiveNow = null, realNow = realNow)
+                if (fired.failed != null) {
+                    val reason = fired.command.error?.message ?: classification.reasonOf(fired.failed)
+                    putBackReason = reason
+                    InstanceOutcome(TriggerStatus.FAILED, commands = listOf(fired.command), reason = reason)
+                } else {
+                    advanceTimer = true
+                    tickOutcomeOf(job, claim.loaded.slot, fired.command)
+                }
+            }
+        } catch (lost: ManualClaimLostException) {
+            logger.warn { "Manual due-slot tick of job '${job.name}' on $instanceRef lost the claim of ${lost.timerId}." }
+            InstanceOutcome(TriggerStatus.FAILED, reason = ManualRunReasons.lostTick(job, instanceRef))
+        } catch (cancelled: CancellationException) {
+            putBackReason = classification.reasonOf(cancelled)
+            throw cancelled
+        } catch (failure: Exception) {
+            logger.warn(failure) { "Manual due-slot tick of job '${job.name}' on $instanceRef failed." }
+            val reason = classification.reasonOf(failure)
+            putBackReason = reason
+            InstanceOutcome(TriggerStatus.FAILED, reason = reason)
+        } finally {
+            val failed = putBackReason
+            if (failed != null) {
+                putBackFailedTick(runner, claim, failed)
+            } else {
+                runner.release(claim, advanceTimer)
+            }
+        }
+    }
+
+    /** Translates the settled `TickJob` command outcome of a due-slot tick into an [InstanceOutcome]. */
+    private fun tickOutcomeOf(job: ScheduleJob, slot: Long, command: TriggeredCommand): InstanceOutcome =
+        when (command.status) {
+            CommandOutcomeStatus.UNCHANGED -> InstanceOutcome(
+                TriggerStatus.NO_WORK,
+                commands = listOf(command),
+                reason = "Job '${job.name}' tick for slot $slot made no change.",
+            )
+
+            CommandOutcomeStatus.REJECTED -> InstanceOutcome(
+                TriggerStatus.FAILED,
+                commands = listOf(command),
+                reason = command.error?.message ?: "Tick command for job '${job.name}' was rejected.",
+            )
+
+            else -> InstanceOutcome(TriggerStatus.DISPATCHED, commands = listOf(command))
+        }
+
+    /** Probes whether [ScheduleSlots.afterFired] can step [timer]'s rule before sending its due-slot tick. */
+    @Suppress("TooGenericExceptionCaught")
+    private fun probeNextSlotFailure(timer: me.ahoo.wow.spi.timer.Timer, realNow: Long): Throwable? = try {
+        ScheduleSlots.afterFired(timer, realNow)
+        null
+    } catch (failure: Throwable) {
+        if (Fatals.isFatal(failure)) {
+            throw failure
+        }
+        failure
+    }
+
+    /**
+     * Puts a claimed due-slot timer back to PENDING with [reason] recorded in `outcome` when its `TickJob` send failed
+     * or was cancelled: a subsequent manual run sees [PriorTicks.onItsWay] until the partition owner resends and
+     * deduplicates the slot under its own request id.
+     */
+    private suspend fun putBackFailedTick(
+        runner: TimerRunner,
+        claim: ManualTimerClaim.Held,
+        reason: String,
+    ) {
+        val restored = runner.restoredPending(claim.loaded).copyWith(outcome = reason)
+        withContext(NonCancellable) {
+            try {
+                if (runner.store.settle(listOf(TimerChange(claim.claimed, restored))).single()) {
+                    runner.offer(restored)
+                }
+            } finally {
+                claim.part?.sending?.remove(claim.loaded.id)
+            }
+        }
+    }
+
+    /**
+     * Runs every handler bound to [job] once in-process on a synthetic tick, leaving the tick timer unmoved: used for
+     * runs with `now`, filters, slots not due yet, or instances without a PENDING tick timer.
+     */
+    @Suppress("LongParameterList", "TooGenericExceptionCaught")
+    private suspend fun runInProcess(
+        context: ContextNode,
+        runner: TimerRunner?,
+        claim: ManualTimerClaim.Held?,
+        bindings: List<ProcessorBinding<*>>,
+        job: ScheduleJob,
+        instanceRef: AggregateRef,
+        partition: Int?,
+        latest: CachedState?,
+        state: JobState?,
+        scope: RunScope,
+    ): InstanceOutcome {
+        val runs = HandlerRuns(bindings.size)
+        var held = true
+        var ran = false
+        val outcome = try {
+            // Under the claim, renewed: no tick is sent after the check, however long its reads take.
+            runner.underClaim(claim) {
+                PriorTicks.waiting(context, bindings, job, instanceRef, latest, claim) ?: run {
+                    ran = true
+                    val slot = slotOf(claim, state)
+                    val tick = syntheticTickEvent(context, job, state, instanceRef, partition, slot, scope)
+                    runHandlers(context, bindings, tick, runs, scope)
+                    runs.outcome()
+                }
+            }
+        } catch (lost: ManualClaimLostException) {
+            logger.warn { "Manual run of job '${job.name}' on $instanceRef lost the claim of ${lost.timerId}." }
+            val reason = ManualRunReasons.lost(job, instanceRef)
+            InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            logger.warn(failure) { "Manual run of job '${job.name}' on $instanceRef failed." }
+            val reason = classification.reasonOf(failure)
+            InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
+        } finally {
+            held = runner.release(claim, advance = false)
+        }
+        return outcome.released(held, ran, ManualRunReasons.lost(job, instanceRef))
     }
 
     /** Runs each of [bindings] on [tick] in turn, into [runs]. */
@@ -404,13 +541,13 @@ class ScheduleOps internal constructor(
         )
     }
 
-    private fun shouldAdvanceTimer(
-        claim: ManualTimerClaim.Held?,
+    private fun isDueSlotRun(
+        claim: ManualTimerClaim.Held,
         scope: RunScope,
         job: ScheduleJob,
         realNow: Long,
     ): Boolean {
-        if (claim == null || scope.requestedNow != null || scope.aggregateIds != null) {
+        if (scope.requestedNow != null || scope.aggregateIds != null) {
             return false
         }
         if (job.scope != JobScope.TENANT && scope.tenantFilter != null) {
@@ -533,6 +670,7 @@ data class FireTimerRequest(
 @InternalWowApi
 enum class TriggerStatus {
     EXECUTED,
+    DISPATCHED,
     NO_WORK,
     NOT_FOUND,
     DISABLED,

@@ -16,48 +16,88 @@ package me.ahoo.wow.runtime.node
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.schedule.JobScope
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
-import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import org.junit.jupiter.api.Test
 import java.time.Instant
 
 /**
- * A manual run's answer: the refusal of a full run of the due slot of a job of several handlers says what a full run
- * leaves out (#8970); a run of several instances, some held as being run elsewhere, says so (#9014).
+ * A manual run's answer: due-slot tick dispatch, mixed sharded runs (#9026, #8995), and runs where some instances were
+ * held as being run elsewhere (#9014).
  */
 class ManualJobOutcomesTest {
-    private fun refusalOf(scope: JobScope): String {
-        val job = ScheduleJob("pair", ScheduleRule.Cron("0 0 6 * * *"), scope)
-        val bindings = listOf("first", "second").map { name ->
-            ProcessorBinding.schedule("Jobs", name, job) { _, _ -> emptyList() }
-        }
-        val instance = ScheduleJobModel.refOf("shop", job.name, if (scope == JobScope.TENANT) "t1" else "(0)")
-        return ManualRunReasons.refused("shop", job, bindings, instance)
-    }
-
-    @Test
-    fun `for a TENANT job its tenantId selects the instance and is no filter`() {
-        val reason = refusalOf(JobScope.TENANT)
-
-        reason.assert().contains("no 'now' and no 'aggregateIds'")
-        reason.assert().contains("the 'tenantId' of a TENANT job selects its instance, it filters nothing")
-        reason.assert().contains("tenantId 't1'")
-    }
-
-    @Test
-    fun `for a SYSTEM job its tenantId is a filter like aggregateIds`() {
-        val reason = refusalOf(JobScope.SYSTEM)
-
-        reason.assert().contains("no 'now', no 'tenantId' and no 'aggregateIds'")
-        reason.assert().contains("context 'shop'")
-    }
-
     private fun answerOf(vararg outcomes: InstanceOutcome) =
         jobTriggerResultOf("shop", "pair", "(0)", Instant.EPOCH, outcomes.toList())
 
     private val held = InstanceOutcome(TriggerStatus.IN_PROGRESS, reason = "Shard 3 is being run.")
+
+    @Test
+    fun `a due-slot dispatched run answers dispatched with its tick command and no reason when all instances dispatched`() {
+        val tick = TriggeredCommand("t#1", ScheduleJobs.TICK_JOB, JOB_REF, CommandOutcomeStatus.COMMITTED, version = 2)
+        val answer = answerOf(InstanceOutcome(TriggerStatus.DISPATCHED, listOf(tick)))
+        answer.status.assert().isEqualTo(TriggerStatus.DISPATCHED)
+        answer.commands.assert().containsExactly(tick)
+        answer.reason.assert().isNull()
+    }
+
+    @Test
+    fun `a sharded run mixing due-slot dispatch, in-process execution, and held instances reports all counts`() {
+        val tick = TriggeredCommand("t#1", ScheduleJobs.TICK_JOB, JOB_REF, CommandOutcomeStatus.COMMITTED, version = 2)
+        val derived = TriggeredCommand("c1", "shop.stock.ReceiveStock", REF, CommandOutcomeStatus.COMMITTED)
+        val answer = answerOf(
+            InstanceOutcome(TriggerStatus.DISPATCHED, listOf(tick)),
+            InstanceOutcome(TriggerStatus.EXECUTED, listOf(derived)),
+            held,
+        )
+        answer.status.assert().isEqualTo(TriggerStatus.DISPATCHED)
+        answer.commands.assert().containsExactly(tick, derived)
+        answer.reason.assert().isEqualTo(
+            "1 of 3 instances of job 'pair' dispatched their due slot tick to subscriptions and 1 ran in-process. " +
+                "1 of 3 instances of job 'pair' were not run: Shard 3 is being run.",
+        )
+
+        val dispatchedAndNoWork = answerOf(
+            InstanceOutcome(TriggerStatus.DISPATCHED, listOf(tick)),
+            InstanceOutcome(TriggerStatus.NO_WORK),
+        )
+        dispatchedAndNoWork.status.assert().isEqualTo(TriggerStatus.DISPATCHED)
+        dispatchedAndNoWork.reason.assert().isEqualTo(
+            "1 of 2 instances of job 'pair' dispatched their due slot tick to subscriptions and 1 ran in-process.",
+        )
+    }
+
+    @Test
+    fun `a dispatched run with held instances reports how many were held`() {
+        val tick = TriggeredCommand("t#1", ScheduleJobs.TICK_JOB, JOB_REF, CommandOutcomeStatus.COMMITTED, version = 2)
+        val answer = answerOf(InstanceOutcome(TriggerStatus.DISPATCHED, listOf(tick)), held)
+        answer.status.assert().isEqualTo(TriggerStatus.DISPATCHED)
+        answer.commands.assert().containsExactly(tick)
+        answer.reason.assert().isEqualTo("1 of 2 instances of job 'pair' were not run: Shard 3 is being run.")
+    }
+
+    @Test
+    fun `a tick that made no change answers no-work preserving its TickJob command and reason`() {
+        val unchanged = TriggeredCommand("t#1", ScheduleJobs.TICK_JOB, JOB_REF, CommandOutcomeStatus.UNCHANGED)
+        val outcome = InstanceOutcome(
+            status = TriggerStatus.NO_WORK,
+            commands = listOf(unchanged),
+            reason = "Job 'pair' tick for slot 1 made no change.",
+        )
+        val answer = answerOf(outcome)
+        answer.status.assert().isEqualTo(TriggerStatus.NO_WORK)
+        answer.commands.assert().containsExactly(unchanged)
+        answer.reason.assert().isEqualTo("Job 'pair' tick for slot 1 made no change.")
+    }
+
+    @Test
+    fun `lostTick reason explains that the tick shares the slot request id for deduplication`() {
+        val job = ScheduleJob("pair", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SYSTEM)
+        val reason = ManualRunReasons.lostTick(job, JOB_REF)
+        reason.assert().contains("lost the claim of its tick timer")
+        reason.assert().contains("deduplicates")
+    }
 
     @Test
     fun `a run whose other instances ran says how many were held, and why`() {
@@ -89,5 +129,6 @@ class ManualJobOutcomesTest {
 
     private companion object {
         val REF = AggregateType("shop", "stock").ref("(0)", "s-1")
+        val JOB_REF = ScheduleJobModel.refOf("shop", "pair")
     }
 }

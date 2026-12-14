@@ -204,11 +204,11 @@ class ManualRunHeldTickTest {
         // At once: the instance's own stream, written as its job was enabled, holds no tick for a handler to run.
         val result = local(owner, other).schedules.runJob(full)
 
-        result.status.assert().describedAs(result.reason).isEqualTo(TriggerStatus.EXECUTED)
-        probe.runs.get().assert().isEqualTo(1)
-        probe.slots.toList().assert().containsExactly(1L)
+        result.status.assert().describedAs(result.reason).isEqualTo(TriggerStatus.DISPATCHED)
+        result.commands.single().commandType.assert().isEqualTo(ScheduleJobs.TICK_JOB)
         owner.tick().slot.assert().isEqualTo(2L)
-        eventually { owner.received() == 1 }
+        eventually { probe.runs.get() == 1 && owner.received() == 1 }
+        probe.slots.toList().assert().containsExactly(1L)
         owner.stillOwns()
     }
 

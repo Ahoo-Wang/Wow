@@ -14,23 +14,20 @@
 package me.ahoo.wow.runtime.node
 
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.schedule.JobScope
-import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.runtime.timer.ManualTimerClaim
 import java.time.Instant
 
 /**
- * What one job instance's manual run came to ([ScheduleOps.runJob]): a status, its commands, why, and whether the run
- * was [refused] (a full run of the due slot of a job of several handlers), nothing run.
+ * What one job instance's manual run came to ([ScheduleOps.runJob]): a status, its commands, filtered count, and
+ * optional reason.
  */
 internal class InstanceOutcome(
     val status: TriggerStatus,
     val commands: List<TriggeredCommand> = emptyList(),
     val filteredOut: Int = 0,
     val reason: String? = null,
-    val refused: Boolean = false,
 ) {
     /**
      * This outcome once the run's claim was given back: as it is when the claim was still [held], or when nothing [ran]
@@ -91,24 +88,24 @@ internal class HandlerRuns(private val handlers: Int) {
 }
 
 /**
- * How many of a run's several instances were refused and how many ran, before the first failure's reason: none of
- * the run's instances is named by that reason but the first that failed.
+ * How many of a run's several instances dispatched their due slot tick to subscriptions and how many ran in-process,
+ * when both happened in one sharded run.
  */
-private fun refusedCount(job: String, outcomes: List<InstanceOutcome>): String {
-    val refused = outcomes.count { it.refused }
-    if (refused == 0 || outcomes.size == 1) {
+private fun mixedDispatchCount(job: String, outcomes: List<InstanceOutcome>): String {
+    val dispatched = outcomes.count { it.status == TriggerStatus.DISPATCHED }
+    val inProcess = outcomes.count { it.status == TriggerStatus.EXECUTED || it.status == TriggerStatus.NO_WORK }
+    if (dispatched == 0 || inProcess == 0) {
         return ""
     }
-    val ran = outcomes.count {
-        !it.refused && it.status != TriggerStatus.DISABLED && it.status != TriggerStatus.IN_PROGRESS
-    }
-    return "$refused of ${outcomes.size} instances of job '$job' were refused and $ran ran. "
+    return "$dispatched of ${outcomes.size} instances of job '$job' dispatched their due slot tick to subscriptions " +
+        "and $inProcess ran in-process. "
 }
 
 /**
  * The answer of a manual run of the job [job] from its instances' [outcomes]: disabled when every instance is, failed
- * when one failed or one command did, in progress when none ran and one was running, no work when no command was
- * derived, executed otherwise; an answer of instances that ran, some others not run, says how many were not, and why.
+ * when one failed or one command did, in progress when none ran and one was running, dispatched when any instance
+ * committed its due slot's own tick for subscriptions to run, no work when no command was derived (or the tick made no
+ * change), executed otherwise; an answer of instances that ran, some others not run, says how many were not, and why.
  */
 internal fun jobTriggerResultOf(
     context: String,
@@ -140,7 +137,6 @@ internal fun jobTriggerResultOf(
     }
     val failedCommand = commands.firstOrNull { it.status == CommandOutcomeStatus.FAILED }
     val failureReason = outcomes.firstOrNull { it.status == TriggerStatus.FAILED }?.reason
-        ?.let { refusedCount(job, outcomes) + it }
     if (failureReason != null || failedCommand != null) {
         return result(
             TriggerStatus.FAILED,
@@ -150,21 +146,32 @@ internal fun jobTriggerResultOf(
         )
     }
     val inProgressReason = outcomes.firstOrNull { it.status == TriggerStatus.IN_PROGRESS }?.reason
-    val executedAny = outcomes.any { it.status == TriggerStatus.EXECUTED || it.status == TriggerStatus.NO_WORK }
+    val executedAny = outcomes.any {
+        it.status == TriggerStatus.EXECUTED ||
+            it.status == TriggerStatus.DISPATCHED ||
+            it.status == TriggerStatus.NO_WORK
+    }
     if (inProgressReason != null && !executedAny) {
         return result(TriggerStatus.IN_PROGRESS, commands, filteredOut, inProgressReason)
     }
     val notRun = notRunCount(job, outcomes)
-    if (commands.isEmpty()) {
-        val reason = if (filteredOut > 0) {
+    if (outcomes.any { it.status == TriggerStatus.DISPATCHED }) {
+        val summary = (mixedDispatchCount(job, outcomes) + notRun).trimEnd().ifEmpty { null }
+        return result(TriggerStatus.DISPATCHED, commands, filteredOut, summary)
+    }
+    if (outcomes.none { it.status == TriggerStatus.EXECUTED }) {
+        return result(TriggerStatus.NO_WORK, commands, filteredOut, notRun + noWorkReason(job, outcomes, filteredOut))
+    }
+    return result(TriggerStatus.EXECUTED, commands, filteredOut, notRun.trimEnd().ifEmpty { null })
+}
+
+private fun noWorkReason(job: String, outcomes: List<InstanceOutcome>, filteredOut: Int): String =
+    outcomes.firstOrNull { it.status == TriggerStatus.NO_WORK && it.reason != null }?.reason
+        ?: if (filteredOut > 0) {
             "Job '$job' derived $filteredOut command(s), none matching the requested filter."
         } else {
             "Job '$job' derived no commands."
         }
-        return result(TriggerStatus.NO_WORK, resultFiltered = filteredOut, reason = notRun + reason)
-    }
-    return result(TriggerStatus.EXECUTED, commands, filteredOut, notRun.trimEnd().ifEmpty { null })
-}
 
 /**
  * How many of a run's several instances were not run, being run elsewhere ([TriggerStatus.IN_PROGRESS]), and the first
@@ -180,35 +187,6 @@ private fun notRunCount(job: String, outcomes: List<InstanceOutcome>): String {
 
 /** What a manual run of a job instance answers, in words ([ScheduleOps.runJob]). */
 internal object ManualRunReasons {
-    /** The refusal of a full run of the due slot of [job], of several [bindings], on [instanceRef]: nothing run. */
-    fun refusal(
-        context: String,
-        job: ScheduleJob,
-        bindings: List<ProcessorBinding<*>>,
-        instanceRef: AggregateRef,
-    ) = InstanceOutcome(TriggerStatus.FAILED, reason = refused(context, job, bindings, instanceRef), refused = true)
-
-    fun refused(
-        context: String,
-        job: ScheduleJob,
-        bindings: List<ProcessorBinding<*>>,
-        instanceRef: AggregateRef,
-    ): String =
-        "Job '${job.name}' has ${bindings.size} handlers (${bindings.joinToString { it.name }}): a run of the due " +
-            "slot of instance '${instanceRef.id}' with ${fullRunOf(job)} is refused, as it would lose the slot for " +
-            "a handler that fails or have the regular tick run it again for the others. Nothing was run for this " +
-            "instance. Fire the slot's own tick instead: fire-timer on the instance's tick timer (context " +
-            "'$context', " +
-            "aggregate '${ScheduleJobs.AGGREGATE}', tenantId '${instanceRef.tenantId}', id '${instanceRef.id}', " +
-            "key '${ScheduleJobs.TICK_KEY}') runs every handler through its own subscription."
-
-    /** What a full run of a slot of [job] leaves out: what makes a run of its due slot that slot's run. */
-    private fun fullRunOf(job: ScheduleJob): String = if (job.scope == JobScope.TENANT) {
-        "no 'now' and no 'aggregateIds' (the 'tenantId' of a TENANT job selects its instance, it filters nothing)"
-    } else {
-        "no 'now', no 'tenantId' and no 'aggregateIds'"
-    }
-
     fun alreadyRunning(job: ScheduleJob, instanceRef: AggregateRef) = InstanceOutcome(
         TriggerStatus.IN_PROGRESS,
         reason = "Job '${job.name}' instance '${instanceRef.id}' is already running.",
@@ -218,6 +196,10 @@ internal object ManualRunReasons {
         "Job '${job.name}' instance '${instanceRef.id}' lost the claim of its tick timer while it ran, so the regular " +
             "tick may run the same slot. The commands listed were executed; a run stopped before its end may have " +
             "sent commands that are not listed."
+
+    fun lostTick(job: ScheduleJob, instanceRef: AggregateRef): String =
+        "Job '${job.name}' instance '${instanceRef.id}' lost the claim of its tick timer while sending the due slot's " +
+            "tick. The tick shares the slot's request id, so any regular tick deduplicates against it."
 
     /**
      * The answer of a run of [job] on [instanceRef] that did not get the claim of the instance's tick timer, as
