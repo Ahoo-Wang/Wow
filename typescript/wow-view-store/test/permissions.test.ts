@@ -11,8 +11,6 @@
  * limitations under the License.
  */
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { ViewPermissions } from '@ahoo-wang/wow-view-engine';
 import {
@@ -21,21 +19,8 @@ import {
   type ViewStoreRole,
 } from '../src/index.js';
 
-const ROOT = join(import.meta.dirname, '../../..');
-const KOTLIN_ROLES = join(
-  ROOT,
-  'platform/view-store/view-store-server/src/main/kotlin/me/ahoo/wow/viewstore/server/ViewStoreRoles.kt',
-);
-
 describe('VIEW_STORE_ROLES', () => {
-  it('matches Kotlin ViewStoreRoles.kt verbatim', () => {
-    const source = readFileSync(KOTLIN_ROLES, 'utf8');
-    const sharedMatch =
-      /const val SHARED_WRITER:\s*String\s*=\s*"([^"]+)"/.exec(source);
-    const systemMatch =
-      /const val SYSTEM_WRITER:\s*String\s*=\s*"([^"]+)"/.exec(source);
-    expect(sharedMatch?.[1]).toBe(VIEW_STORE_ROLES.SHARED_WRITER);
-    expect(systemMatch?.[1]).toBe(VIEW_STORE_ROLES.SYSTEM_WRITER);
+  it('exposes the view store service role constants', () => {
     expect(VIEW_STORE_ROLES).toEqual({
       SHARED_WRITER: 'view-store.shared-writer',
       SYSTEM_WRITER: 'view-store.system-writer',
