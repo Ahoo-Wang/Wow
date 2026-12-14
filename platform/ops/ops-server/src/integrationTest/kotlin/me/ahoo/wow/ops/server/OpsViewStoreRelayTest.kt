@@ -149,7 +149,8 @@ class OpsViewStoreRelayTest {
         const val CONFIG = "/console-config.json"
         const val VIEWS = "/view-store/view/create-view"
         const val VIEW_QUERY = "/view-store/view/snapshot/query"
-        const val RECORD = """{"kind":"record","columns":["id"]}"""
+        const val RECORD =
+            """{"kind":"record","filter":{"op":"and","children":[]},"sort":[],"table":{"columns":[{"field":"id"}]},"card":{"title":"id","fields":[]}}"""
         const val CONTENT_TYPE = "Content-Type"
         const val PROBLEM_JSON = "application/problem+json"
         const val BAD_REQUEST = 400
