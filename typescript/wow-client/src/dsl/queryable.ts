@@ -158,11 +158,7 @@ type NarrowedQuery<Q, P extends ProjectionInput> = P extends {
 export function singleQuery<
   FIELDS extends string = string,
   const P extends ProjectionInput = ProjectionInput,
->({
-  filter,
-  projection,
-  sort,
-}: QueryOptions<FIELDS, P> = {}): NarrowedQuery<
+>({ filter, projection, sort }: QueryOptions<FIELDS, P> = {}): NarrowedQuery<
   SingleQuery<QueryFields<FIELDS, P>>,
   P
 > {
