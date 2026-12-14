@@ -148,6 +148,11 @@ internal class HttpTransport(
     val maxEventLineBytes: Int = DEFAULT_MAX_EVENT_LINE_BYTES,
     /** Idle read timeout between chunks of a stream without a total request timeout (#7997). */
     val streamIdleTimeout: Duration = DEFAULT_STREAM_IDLE_TIMEOUT,
+    /**
+     * How long an attempt whose bound passed before its response's head waits for the JDK's own verdict, due at
+     * the same instant: whether its connection was made ([within]). Only a timer late by load spends it (#8502).
+     */
+    private val verdictGrace: Duration = VERDICT_GRACE,
 ) {
     init {
         require(timeout.isPositive()) { "A request's timeout is positive." }
@@ -155,6 +160,7 @@ internal class HttpTransport(
         require(maxResponseBytes > 0) { "A response's maximum size is positive." }
         require(maxEventLineBytes > 0) { "An event stream line's maximum size is positive." }
         require(streamIdleTimeout.isPositive()) { "A stream's idle timeout is positive." }
+        require(!verdictGrace.isNegative()) { "A verdict grace is not negative." }
     }
 
     /** How long a request to [context] may take until its peer answers it. */
@@ -271,10 +277,10 @@ internal class HttpTransport(
      * **Until the response's head, the JDK's verdict decides** (#6993). The JDK's own request timeout, which [build]
      * sets to the same bound, says whether the connection was made: an [HttpConnectTimeoutException] when it was not.
      * Both timers are due at once, and either may fire first, as on a loaded machine. So when the bound passes before
-     * the head ([HeadMark]), the attempt waits for the JDK's verdict at most [VERDICT_GRACE]: a connection not made is
-     * thrown as that, unsent, and the request fails over as a refused one does; any other verdict, or none within
-     * the grace, is the request sent and not answered. Once the head is in, the JDK's timer no longer runs, and the
-     * bound alone ends a slow body.
+     * the head ([HeadMark]), the attempt waits for the JDK's verdict at most [verdictGrace] (defaulting to
+     * [VERDICT_GRACE]): a connection not made is thrown as that, unsent, and the request fails over as a refused one
+     * does; any other verdict, or none within the grace, is the request sent and not answered. Once the head is in, the
+     * JDK's timer no longer runs, and the bound alone ends a slow body.
      */
     private suspend fun <T : Any> within(
         request: PeerRequest,
@@ -304,7 +310,7 @@ internal class HttpTransport(
                 return outcome.getOrThrow()
             }
             if (!head.arrived) {
-                val verdict = withTimeoutOrNull(VERDICT_GRACE) { outcomeOf { exchange.copy().await() } }
+                val verdict = withTimeoutOrNull(verdictGrace) { outcomeOf { exchange.copy().await() } }
                 (verdict?.exceptionOrNull() as? HttpConnectTimeoutException)?.let { throw it }
             }
             throw unansweredWithin(request, bound)

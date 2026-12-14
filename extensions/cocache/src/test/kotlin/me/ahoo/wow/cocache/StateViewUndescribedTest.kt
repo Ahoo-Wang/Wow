@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.cocache
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import me.ahoo.cocache.core.CoCacheFactory
 import me.ahoo.cocache.core.memory.InMemoryBackend
@@ -28,6 +32,7 @@ import me.ahoo.wow.query.mask.PayloadMasks
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import tools.jackson.databind.DatabindException
 
 /** A view of `shop.wallet` that keeps whatever it is given, so a test sees what the sink cached. */
@@ -122,10 +127,24 @@ class StateViewUndescribedTest {
                 misses++
                 error("the owner's read leaves the token out too")
             }
-            val sink = sinkOf(TokenView::class.java, manifest, caches)
-            sink.write(listOf(recordOf(wallet.ref("t", "w-1"), 1, """{"note":"n","token":{"secret":"s3cr3t"}}""")))
-            assertThrows<IllegalStateException> { caches.of<TokenView>().get(key) }
-            misses.assert().isOne()
+            val logger = LoggerFactory.getLogger(StateViewSink::class.java.name) as Logger
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(appender)
+            try {
+                val sink = sinkOf(TokenView::class.java, manifest, caches)
+                sink.write(listOf(recordOf(wallet.ref("t", "w-1"), 1, """{"note":"n","token":{"secret":"s3cr3t"}}""")))
+                assertThrows<IllegalStateException> { caches.of<TokenView>().get(key) }
+                misses.assert().isOne()
+                val warnings = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+                warnings.assert().hasSize(1)
+                warnings.single().assert().contains(
+                    TokenView::class.java.name,
+                    "write-only",
+                    "schema does not describe",
+                )
+            } finally {
+                logger.detachAppender(appender)
+            }
         }
 
     @Test

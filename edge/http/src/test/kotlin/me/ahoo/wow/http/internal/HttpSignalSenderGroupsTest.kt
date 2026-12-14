@@ -102,8 +102,9 @@ class HttpSignalSenderGroupsTest {
                 sender.send(origin, signal(1), deadline())
                 sender.sendAll(origin, listOf(signal(2), signal(3)), deadline())
                 sender.close()
-                // The sendAll's two signals are dropped, each counted; w-1, taken for the next request, perhaps too.
-                sender.dropped.assert().isGreaterThanOrEqualTo(2)
+                // w-1 (waiting for the permit or queued) and the sendAll's two signals are all dropped, each counted.
+                eventually { sender.dropped == 3L }
+                sender.dropped.assert().isEqualTo(3L)
             } finally {
                 held.complete(Unit)
                 sender.close()
