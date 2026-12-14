@@ -327,15 +327,27 @@ class HelmServiceTest {
     @Test
     fun `downloading an archive closes its HttpClient on success and failure`() {
         fun httpClientThreads(): Set<Thread> =
-            Thread.getAllStackTraces().keys.filter { it.isAlive && it.name.contains("HttpClient") }.toSet()
+            Thread.getAllStackTraces().keys.filter { it.isAlive && it.name.startsWith("HttpClient-") }.toSet()
 
         val before = httpClientThreads()
+
+        // HttpClient.close() returns once shutdown is initiated; its cached Worker threads can finish exiting shortly after.
+        fun awaitNoLeakedThreads(description: String) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            var leaked = httpClientThreads() - before
+            while (leaked.isNotEmpty() && System.nanoTime() < deadline) {
+                Thread.sleep(20)
+                leaked = httpClientThreads() - before
+            }
+            leaked.assert().describedAs(description).isEmpty()
+        }
+
         val archive = tarGz("linux-amd64", "helm", SCRIPT)
         served["helm-v4.3.1-linux-amd64.tar.gz"] = archive
         service(digests = mapOf("linux-amd64" to sha256(archive)), cache = File(directory, "cache-ok"))
             .executable()
             .readText().assert().isEqualTo(SCRIPT)
-        (httpClientThreads() - before).assert().describedAs("leaked after success").isEmpty()
+        awaitNoLeakedThreads("leaked after success")
 
         assertThrows<GradleException> {
             service(
@@ -344,7 +356,7 @@ class HelmServiceTest {
                 cache = File(directory, "cache-404"),
             ).executable()
         }
-        (httpClientThreads() - before).assert().describedAs("leaked after HTTP 404").isEmpty()
+        awaitNoLeakedThreads("leaked after HTTP 404")
 
         val closed = java.net.ServerSocket(0).use { it.localPort }
         assertThrows<GradleException> {
@@ -354,7 +366,7 @@ class HelmServiceTest {
                 cache = File(directory, "cache-io"),
             ).executable()
         }
-        (httpClientThreads() - before).assert().describedAs("leaked after IOException").isEmpty()
+        awaitNoLeakedThreads("leaked after IOException")
     }
 
     @Test
