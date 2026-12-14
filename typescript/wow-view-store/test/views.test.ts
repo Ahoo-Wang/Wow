@@ -17,6 +17,8 @@ import {
   preferencesInput,
   systemSummary,
   toPreferences,
+  toViewKind,
+  toViewScope,
   viewInstance,
 } from '../src/views.js';
 import { wordingOf } from '../src/wire.js';
@@ -105,6 +107,23 @@ describe('the shapes the store reads', () => {
       lastTabs,
     });
     expect(input.lastTabs).not.toBe(lastTabs);
+  });
+
+  it('degrades unknown wire kinds and audiences safely', () => {
+    expect(toViewScope('personal')).toBe('personal');
+    expect(toViewScope('shared')).toBe('shared');
+    expect(toViewScope('system')).toBe('system');
+    expect(toViewScope('unknown')).toBe('shared');
+    expect(toViewKind('record')).toBe('record');
+    expect(toViewKind('analysis')).toBe('analysis');
+    expect(toViewKind('dashboard')).toBe('dashboard');
+    expect(toViewKind('unknown')).toBe('analysis');
+    expect(viewInstance({ ...configured, scope: 'unknown' }).scope).toBe(
+      'shared',
+    );
+    expect(systemSummary({ ...configured, kind: 'unknown' }).kind).toBe(
+      'analysis',
+    );
   });
 
   it('reads a stored wording as what it stores, nothing more', () => {

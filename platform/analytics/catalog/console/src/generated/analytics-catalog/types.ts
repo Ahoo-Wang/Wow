@@ -427,6 +427,7 @@ export interface SourceState {
   pending: string[];
   references: SourceReference[];
   refusals: string[];
+  reviewedColumns: string[];
   sensitivity: FieldSensitivity[];
   spaceColumn?: string | null;
   status: 'DRAFT' | 'REVIEWED' | 'ADOPTED';
