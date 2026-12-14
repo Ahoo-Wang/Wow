@@ -427,7 +427,7 @@ describe("useLoad and money (#8365)", () => {
     expect(money("invalid")).toBe("$NaN");
   });
 
-  it("shows loading on retry from failure and refreshing on reload of loaded data", async () => {
+  it("keeps failed state with retrying on retry from failure and refreshing on reload of loaded data", async () => {
     let calls = 0;
     let release!: (value: string) => void;
     function Probe() {
@@ -441,7 +441,9 @@ describe("useLoad and money (#8365)", () => {
       const label =
         loaded.status === "loaded"
           ? `${loaded.value}${loaded.refreshing ? ":refreshing" : ""}`
-          : loaded.status;
+          : loaded.status === "failed"
+            ? `failed${loaded.retrying ? ":retrying" : ""}`
+            : loaded.status;
       return (
         <div>
           <span data-testid="state">{label}</span>
@@ -454,7 +456,7 @@ describe("useLoad and money (#8365)", () => {
     render(<Probe />);
     expect(await screen.findByTestId("state")).toHaveTextContent("failed");
     await userEvent.click(screen.getByRole("button", { name: "Reload" }));
-    expect(screen.getByTestId("state")).toHaveTextContent("loading");
+    expect(screen.getByTestId("state")).toHaveTextContent("failed:retrying");
     release("first");
     expect(await screen.findByTestId("state")).toHaveTextContent("first");
     await userEvent.click(screen.getByRole("button", { name: "Reload" }));

@@ -61,6 +61,21 @@ export function catalogSources(fetcher: Fetcher): {
 export function browserViewStore(): ViewStore {
   return new MemoryViewStore({
     snapshot: localStorageSnapshot("wow-analytics-catalog-console:views"),
+    // Nobody else reads this browser's views: nothing is shared, a saved
+    // view has no link, and a copy says it stays here.
+    local: true,
+    permissions: () => ({
+      createPersonal: true,
+      createShared: false,
+      reorder: true,
+      setDefault: true,
+      instance: () => ({
+        save: true,
+        rename: true,
+        delete: true,
+        changeAudience: false,
+      }),
+    }),
   });
 }
 

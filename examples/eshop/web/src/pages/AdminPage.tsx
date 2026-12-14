@@ -123,7 +123,7 @@ export function AdminPage() {
     `admin:${user.id}`,
   );
   const products = lists.status === "loaded" ? lists.value.products : [];
-  const [stocks] = useStocks(
+  const [stocks, reloadStocks] = useStocks(
     products.map((product) => product.aggregateId),
     stockRevision,
   );
@@ -166,7 +166,12 @@ export function AdminPage() {
         </p>
       )}
       {lists.status === "failed" && (
-        <ProblemAlert error={lists.error} service="catalog" onRetry={reload} />
+        <ProblemAlert
+          error={lists.error}
+          service="catalog"
+          retrying={lists.retrying}
+          onRetry={reload}
+        />
       )}
       <div className="grid gap-4 lg:grid-cols-3">
         <NamedList
@@ -280,7 +285,9 @@ export function AdminPage() {
         <ProblemAlert
           error={stocks.error}
           service="inventory"
-          onRetry={() => setStockRevision((revision) => revision + 1)}
+          subject="Inventory stock"
+          retrying={stocks.retrying}
+          onRetry={reloadStocks}
         />
       )}
       {lists.status === "loaded" && lists.value.cut.products && (

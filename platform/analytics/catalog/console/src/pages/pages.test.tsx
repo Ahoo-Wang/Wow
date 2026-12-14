@@ -178,6 +178,9 @@ describe("the rows page", () => {
       }),
     );
     const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("SuspendCustomer · customer on 1 row?"),
+    ).toBeVisible();
     await userEvent.type(within(dialog).getByLabelText(/reason/), "spam");
     await userEvent.click(
       within(dialog).getByRole("button", {

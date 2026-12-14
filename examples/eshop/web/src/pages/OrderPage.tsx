@@ -100,7 +100,12 @@ export function OrderPage() {
     return (
       <div className="flex flex-col gap-4">
         {back}
-        <ProblemAlert error={order.error} service="ordering" onRetry={reload} />
+        <ProblemAlert
+          error={order.error}
+          service="ordering"
+          retrying={order.retrying}
+          onRetry={reload}
+        />
       </div>
     );
   const view = order.value;
@@ -111,7 +116,13 @@ export function OrderPage() {
       {problem !== undefined && <ProblemAlert error={problem} service="ordering" />}
       {/* The items are the order's; their names, the catalog's: shown by id while it does not answer. */}
       {namesRead.status === "failed" && (
-        <ProblemAlert error={namesRead.error} service="catalog" onRetry={retryNames} />
+        <ProblemAlert
+          error={namesRead.error}
+          service="catalog"
+          subject="Catalog product names"
+          retrying={namesRead.retrying}
+          onRetry={retryNames}
+        />
       )}
       <Card>
         <CardHeader>
@@ -186,7 +197,13 @@ export function OrderPage() {
               ))}
           </p>
           {payment.status === "failed" && (
-            <ProblemAlert error={payment.error} service="payment" onRetry={reloadPayment} />
+            <ProblemAlert
+              error={payment.error}
+              service="payment"
+              subject="Payment status"
+              retrying={payment.retrying}
+              onRetry={reloadPayment}
+            />
           )}
           {user.role === "employee" && view.state.status === "PAID" && (
             <div>

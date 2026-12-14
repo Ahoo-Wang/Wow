@@ -52,6 +52,9 @@ class NotJson extends Error {
   }
 }
 
+const JSON_HEX = /[0-9a-fA-F]/;
+const JSON_ESCAPES = '"\\/bfnrt';
+
 /**
  * The index `text` first goes wrong at, read as JSON from the start, or
  * `null` when it is JSON. The browser's own parser knows, but says it in
@@ -59,9 +62,9 @@ class NotJson extends Error {
  */
 export function notJsonAt(text: string): number | null {
   let at = 0;
-  const fail = (): never => {
+  function fail(): never {
     throw new NotJson(at);
-  };
+  }
   const space = () => {
     while (at < text.length && " \t\n\r".includes(text[at])) at++;
   };
@@ -83,56 +86,96 @@ export function notJsonAt(text: string): number | null {
         return;
       }
       if (char < " ") fail();
-      at += char === "\\" ? 2 : 1;
-    }
-    fail();
-  };
-  const number = () => {
-    const found = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(
-      text.slice(at),
-    );
-    if (!found) fail();
-    at += found![0].length;
-  };
-  // Items between `open` and `close`, each read by `item`, comma-separated.
-  const items = (close: string, item: () => void) => {
-    at++;
-    space();
-    if (text[at] === close) {
-      at++;
-      return;
-    }
-    for (;;) {
-      item();
-      space();
-      if (text[at] === close) {
+      if (char === "\\") {
         at++;
-        return;
+        const escaped = text[at];
+        if (escaped === undefined) fail();
+        if (escaped === "u") {
+          at++;
+          for (let i = 0; i < 4; i++) {
+            if (at >= text.length || !JSON_HEX.test(text[at])) fail();
+            at++;
+          }
+        } else if (JSON_ESCAPES.includes(escaped)) {
+          at++;
+        } else {
+          fail();
+        }
+      } else {
+        at++;
       }
-      expect(",");
     }
-  };
-  const value = (): void => {
-    space();
-    const char = text[at];
-    if (char === "{")
-      return items("}", () => {
-        space();
-        if (text[at] !== '"') fail();
-        string();
-        expect(":");
-        value();
-      });
-    if (char === "[") return items("]", value);
-    if (char === '"') return string();
-    if (char === "t") return word("true");
-    if (char === "f") return word("false");
-    if (char === "n") return word("null");
-    if (char === "-" || (char >= "0" && char <= "9")) return number();
     fail();
+  };
+  const numberPattern = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+  const number = () => {
+    numberPattern.lastIndex = at;
+    const found = numberPattern.exec(text);
+    if (!found) fail();
+    at += found[0].length;
+  };
+  const objectKey = () => {
+    space();
+    if (text[at] !== '"') fail();
+    string();
+    expect(":");
   };
   try {
-    value();
+    // Explicit stack of open containers so deeply nested input never overflows
+    // the JS call stack.
+    const containers: ("{" | "[")[] = [];
+    for (;;) {
+      space();
+      const char = text[at];
+      if (char === "{") {
+        at++;
+        space();
+        if (text[at] === "}") {
+          at++;
+        } else {
+          containers.push("{");
+          objectKey();
+          continue;
+        }
+      } else if (char === "[") {
+        at++;
+        space();
+        if (text[at] === "]") {
+          at++;
+        } else {
+          containers.push("[");
+          continue;
+        }
+      } else if (char === '"') {
+        string();
+      } else if (char === "t") {
+        word("true");
+      } else if (char === "f") {
+        word("false");
+      } else if (char === "n") {
+        word("null");
+      } else if (char === "-" || (char >= "0" && char <= "9")) {
+        number();
+      } else {
+        fail();
+      }
+      let nextValue = false;
+      while (containers.length > 0) {
+        space();
+        const container = containers[containers.length - 1];
+        const close = container === "{" ? "}" : "]";
+        if (text[at] === close) {
+          at++;
+          containers.pop();
+          continue;
+        }
+        expect(",");
+        if (container === "{") objectKey();
+        nextValue = true;
+        break;
+      }
+      if (!nextValue) break;
+    }
     space();
     if (at < text.length) fail();
     return null;

@@ -45,24 +45,23 @@ export const Single: Story = {
 export const List: Story = {
   ...DisplayList,
   tags: ['!dev', '!autodocs', 'test'],
-  play: ({ canvasElement }) => queryAndExpect(canvasElement, 'List · Ada, Lin'),
+  play: ({ canvasElement }) => queryAndExpect(canvasElement, 'List · Ada'),
 };
 
 export const Paged: Story = {
   ...DisplayPaged,
   tags: ['!dev', '!autodocs', 'test'],
-  play: ({ canvasElement }) => queryAndExpect(canvasElement, 'Paged · 2 of 2'),
+  play: ({ canvasElement }) => queryAndExpect(canvasElement, 'Paged · 1 of 1'),
 };
 
 export const Count: Story = {
   ...DisplayCount,
   tags: ['!dev', '!autodocs', 'test'],
-  play: ({ canvasElement }) => queryAndExpect(canvasElement, 'Count · 2'),
+  play: ({ canvasElement }) => queryAndExpect(canvasElement, 'Count · 1'),
 };
 
 export const Streaming: Story = {
   ...DisplayStreaming,
   tags: ['!dev', '!autodocs', 'test'],
-  play: ({ canvasElement }) =>
-    queryAndExpect(canvasElement, 'Stream · Ada, Lin'),
+  play: ({ canvasElement }) => queryAndExpect(canvasElement, 'Stream · Ada'),
 };

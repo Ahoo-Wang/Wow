@@ -148,4 +148,30 @@ describe("a problem", () => {
     );
     expect(screen.getByText(/too low/)).toBeInTheDocument();
   });
+
+  it("names the service or subject on every failure, not only a gateway's (#9167)", () => {
+    const { rerender } = render(
+      <ProblemAlert
+        service="catalog"
+        error={
+          new WowProblemError({
+            type: "about:blank",
+            title: "Forbidden",
+            status: 403,
+            code: "wow.auth.forbidden",
+          })
+        }
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Catalog service: Forbidden (403)");
+
+    rerender(
+      <ProblemAlert
+        service="inventory"
+        subject="Inventory stock"
+        error={new TypeError("Failed to fetch")}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Inventory stock: Request failed");
+  });
 });

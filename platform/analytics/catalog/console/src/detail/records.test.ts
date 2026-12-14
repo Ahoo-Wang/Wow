@@ -150,10 +150,34 @@ describe("a dataset's definition", () => {
     expect(where("{} x")).toEqual({
       error: { kind: "json", line: 1, column: 4 },
     });
+    expect(where(String.raw`{"a": "\x"}`)).toEqual({
+      error: { kind: "json", line: 1, column: 9 },
+    });
+    expect(where(String.raw`{"a": "C:\Users"}`)).toEqual({
+      error: { kind: "json", line: 1, column: 11 },
+    });
+    expect(where(String.raw`{"a": "\u123g"}`)).toEqual({
+      error: { kind: "json", line: 1, column: 13 },
+    });
+    expect(where(String.raw`{"a": "\u12"}`)).toEqual({
+      error: { kind: "json", line: 1, column: 12 },
+    });
+    expect(where('{"a": "\\')).toEqual({
+      error: { kind: "json", line: 1, column: 9 },
+    });
+    // Deeply nested invalid JSON never overflows the JS call stack.
+    expect(notJsonAt("[".repeat(5000))).toBe(5000);
+    expect(where("[".repeat(5000))).toEqual({
+      error: { kind: "json", line: 1, column: 5001 },
+    });
+    expect(where('{"a":'.repeat(5000))).toEqual({
+      error: { kind: "json", line: 1, column: 25001 },
+    });
     // What it reads as JSON is what the browser reads as JSON.
     for (const text of [
-      '{"a": [1, -2.5e3, "\\"x\\"", true, null, {}]}',
+      '{"a": [1, -2.5e3, "\\"x\\"", "\\/\\b\\f\\n\\r\\t\\u0041", true, null, {}]}',
       " [] ",
+      `${"[".repeat(5000)}${"]".repeat(5000)}`,
     ])
       expect(notJsonAt(text)).toBeNull();
   });
