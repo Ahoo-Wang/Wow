@@ -172,6 +172,109 @@ class HandlerChecksTest {
     }
 
     @Test
+    fun `SetSchedule receipts should not warn when a saga handler declares Sends schedules (#9390)`() {
+        val handlers = SourceFile.kotlin(
+            "ScheduleReceipts.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.*
+            import me.ahoo.wow.api.client.CommandRequest
+            import me.ahoo.wow.api.schedule.*
+            import me.ahoo.wow.api.subscribe.*
+
+            @Saga
+            class ScheduledByJob {
+                @Sends(schedules = [CancelOrder::class])
+                @OnSchedule(name = "cancel-sweep", cron = "0 0/10 * * * *")
+                fun onTick(tick: ScheduleTick, context: SagaContext) = Unit
+
+                @OnRejected fun onSetScheduleRejected(rejected: CommandReceipt.Rejected<SetSchedule>) = Unit
+                @OnCommitted fun onSetScheduleCommitted(committed: CommandReceipt.Committed<SetSchedule>) = Unit
+            }
+
+            @Saga
+            class ScheduledByEvent {
+                @OnEvent @Sends(schedules = [CancelOrder::class])
+                fun onOrder(event: StateEvent<Order>, context: SagaContext) = Unit
+
+                @OnRejected @OnCommitted
+                fun onSetSchedule(receipt: CommandReceipt<SetSchedule>) = Unit
+            }
+
+            @Saga
+            class ScheduledByReceipt {
+                @OnEvent fun onOrder(event: StateEvent<Order>): CommandRequest<PlaceOrder>? = null
+
+                @OnCommitted @Sends(schedules = [CancelOrder::class])
+                fun onPlaceCommitted(committed: CommandReceipt.Committed<PlaceOrder>, context: SagaContext) = Unit
+
+                @OnRejected fun onSetScheduleRejected(rejected: CommandReceipt.Rejected<SetSchedule>) = Unit
+                @OnCommitted fun onAnyCommitted(committed: CommandReceipt.Committed<Any>) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, model, handlers)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        result.messages.assert()
+            .doesNotContain("ScheduledByJob.onSetScheduleRejected takes")
+            .doesNotContain("ScheduledByJob.onSetScheduleCommitted takes")
+            .doesNotContain("ScheduledByEvent.onSetSchedule takes")
+            .doesNotContain("ScheduledByReceipt.onSetScheduleRejected takes")
+            .doesNotContain("ScheduledByReceipt.onAnyCommitted takes")
+    }
+
+    @Test
+    fun `SetSchedule and unrelated receipts should still warn when not sent by the saga (#9390)`() {
+        val handlers = SourceFile.kotlin(
+            "UnscheduledReceipts.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.*
+            import me.ahoo.wow.api.schedule.*
+            import me.ahoo.wow.api.subscribe.*
+
+            @Saga
+            class UnscheduledSetSchedule {
+                @OnEvent fun onOrder(event: StateEvent<Order>) = Unit
+                @OnRejected fun onSetScheduleRejected(rejected: CommandReceipt.Rejected<SetSchedule>) = Unit
+            }
+
+            @Saga
+            class ScheduledOtherReceipts {
+                @Sends(schedules = [CancelOrder::class])
+                @OnSchedule(name = "expire-sweep", cron = "0 0/10 * * * *")
+                fun onTick(tick: ScheduleTick, context: SagaContext) = Unit
+
+                @OnRejected fun onSetScheduleRejected(rejected: CommandReceipt.Rejected<SetSchedule>) = Unit
+                // Unrelated command: never sent.
+                @OnRejected fun onShipRejected(rejected: CommandReceipt.Rejected<ShipOrder>) = Unit
+                // Scheduled command itself is fired by the timer store, not sent with saga receipts.
+                @OnCommitted fun onCancelCommitted(committed: CommandReceipt.Committed<CancelOrder>) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, model, handlers)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        result.messages.assert()
+            .doesNotContain("ScheduledOtherReceipts.onSetScheduleRejected takes")
+            .contains(
+                "sample.UnscheduledSetSchedule: handler UnscheduledSetSchedule.onSetScheduleRejected takes the " +
+                    "rejections of me.ahoo.wow.api.schedule.SetSchedule, which no handler of the saga derives or " +
+                    "calls: it never runs",
+            )
+            .contains(
+                "sample.ScheduledOtherReceipts: handler ScheduledOtherReceipts.onShipRejected takes the rejections " +
+                    "of sample.ShipOrder, which no handler of the saga derives or calls: it never runs",
+            )
+            .contains(
+                "sample.ScheduledOtherReceipts: handler ScheduledOtherReceipts.onCancelCommitted takes the receipts " +
+                    "of sample.CancelOrder, which no handler of the saga derives or calls: it never runs",
+            )
+    }
+
+    @Test
     fun `a handler should take the context its kind's extends, and no other`() {
         val handlers = SourceFile.kotlin(
             "Handlers.kt",

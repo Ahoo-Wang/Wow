@@ -31,6 +31,7 @@ import me.ahoo.wow.api.annotation.Retry
 import me.ahoo.wow.api.annotation.Saga
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.naming.NameRules
+import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.api.subscribe.SubscriptionContext
@@ -82,7 +83,8 @@ import me.ahoo.wow.compiler.model.symbol.sourceName
  * superclass's, taken whole ([RetryResolver.inherited]).
  *
  * What compiles but is likely wrong is a warning: `@Blocking` on a handler that returns a Reactor publisher, and a
- * receipt handler of a command class no handler of the saga derives or calls ([unsentReceipts]).
+ * receipt handler of a command class no handler of the saga derives or calls (including [SetSchedule] when a handler
+ * declares `@Sends(schedules)`) ([unsentReceipts]).
  */
 internal object SubscriptionResolver {
     private enum class Kind(val annotation: String, val context: Class<*>, val label: String) {
@@ -146,6 +148,12 @@ internal object SubscriptionResolver {
 
     /** Every handler context: none is a handler's first parameter. */
     private val CONTEXTS = setOf(SubscriptionContext::class.java.name, SAGA_CONTEXT)
+
+    /** The system command implicitly derived when a saga handler declares `@Sends(schedules)` (`SagaContext.schedule`). */
+    private val SET_SCHEDULE = CommandClass(
+        binary = SetSchedule::class.java.name,
+        source = SetSchedule::class.java.name,
+    )
 
     /**
      * The problems of the annotations on [processor]'s own functions ([AnnotationSet]): `@Name` names a handler in its
@@ -259,15 +267,19 @@ internal object SubscriptionResolver {
 
     /**
      * The [receipts] handlers of the saga [name] that never run: each takes the receipts of a command class no handler
-     * of the saga ([handlers], [receipts]) derives or calls, nor one of its subclasses. A misspelled or a stale type
-     * compiles, so the handler is silently never called.
+     * of the saga ([handlers], [receipts]) derives or calls, nor one of its subclasses. A handler with `@Sends(schedules)`
+     * implicitly derives [SetSchedule] (for `SagaContext.schedule`), whereas the scheduled command classes themselves are
+     * fired by the timer store rather than producing saga receipts. A misspelled or a stale type compiles, so the
+     * handler is silently never called.
      */
     private fun unsentReceipts(
         name: String,
         handlers: List<HandlerBinding>,
         receipts: List<ReceiptBinding>,
     ): List<String> {
-        val sent = (handlers.map { it.sends } + receipts.map { it.sends }).flatMap { it.derives + it.calls }
+        val sends = handlers.map { it.sends } + receipts.map { it.sends }
+        val scheduled = if (sends.any { it.schedules.isNotEmpty() }) listOf(SET_SCHEDULE) else emptyList()
+        val sent = sends.flatMap { it.derives + it.calls } + scheduled
         return receipts.filter { receipt -> receipt.command != null && sent.none { it.isA(receipt.command) } }
             .groupBy { it.function }.map { (function, unsent) ->
                 val nouns = unsent.singleOrNull()?.receipt?.nouns ?: "receipts"
