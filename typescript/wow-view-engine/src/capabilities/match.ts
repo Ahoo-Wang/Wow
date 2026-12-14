@@ -205,14 +205,15 @@ export function dynamicFieldsOf(
 function matchesPattern(
   pattern: string,
   path: string,
-  excluded: readonly string[],
+  excluded: readonly (readonly string[])[],
 ): boolean {
   const want = pattern.split('.');
   const have = path.split('.');
   if (want.length !== have.length) return false;
-  return want.every((segment, index) =>
-    segment === KEY_SEGMENT
-      ? !excluded.includes(have[index])
-      : segment === have[index],
-  );
+  let slot = 0;
+  return want.every((segment, index) => {
+    if (segment !== KEY_SEGMENT) return segment === have[index];
+    const slotExcluded = excluded[slot++] ?? [];
+    return !slotExcluded.includes(have[index]);
+  });
 }

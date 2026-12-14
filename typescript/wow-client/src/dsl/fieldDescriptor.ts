@@ -283,11 +283,15 @@ export interface DynamicFieldDescriptor {
   /** How a concrete key may be aggregated; absent when it cannot be at all. */
   aggregate?: FieldAggregateDescriptor;
   /**
-   * The map's keys that are declared as fields of their own and so are not
-   * covered by this pattern; absent when there are none. For
+   * The map keys that are declared as fields of their own and so are not
+   * covered by this pattern, one sorted list per `{key}` slot in `pattern`
+   * order; absent when no slot excludes any key (#9162). For
    * `state.attributes.{key}` with `state.attributes.color` declared, it is
-   * `['color']`: a filter on `state.attributes.color` takes that field's
-   * entry in `fields`, with its own operators, not this pattern's.
+   * `[['color']]`: a filter on `state.attributes.color` takes that field's
+   * entry in `fields`, with its own operators, not this pattern's. For a
+   * two-slot pattern `state.a.{key}.b.{key}` where `state.a` declares `x` and
+   * `state.a.*.b` does not, it is `[['x'], []]`, so `state.a.y.b.x` still
+   * matches this pattern.
    */
-  excludedKeys?: string[];
+  excludedKeys?: string[][];
 }

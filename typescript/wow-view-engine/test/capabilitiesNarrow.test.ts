@@ -148,7 +148,7 @@ describe('4.1 fields', () => {
           nullable: false,
           filter: { operators: [FilterOperator.EQ] },
           sort: { paged: false, cursor: false },
-          excludedKeys: ['size'],
+          excludedKeys: [['size']],
         },
         {
           pattern: 'tags.{key}',

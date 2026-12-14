@@ -321,10 +321,32 @@ describe('the number fields under a map key a source reads exactly', () => {
 
   it('are undescribed where the pattern excludes their key', () => {
     const excluding = pattern([QueryValueTypes.DECIMAL], {
-      excludedKeys: ['weight'],
+      excludedKeys: [['weight']],
     });
     expect(flagOf([excluding], { exactNumbers: 'integer' })).toBe('integer');
     expect(flagOf([excluding])).toBe('decimal');
+  });
+
+  it('isolates excludedKeys per slot in two-slot patterns (#9162)', () => {
+    const twoSlot = pattern([QueryValueTypes.INTEGER], {
+      pattern: 'state.a.{key}.b.{key}',
+      excludedKeys: [['x'], []],
+    });
+    const flagged = new ExactNumberFields().of(
+      definition([
+        { name: 'state.a.y.b.x', label: 'Allowed', kind: 'number' },
+        { name: 'state.a.x.b.y', label: 'Excluded', kind: 'number' },
+      ]),
+      recordSource(
+        testSource({
+          readsNumberExactly: path =>
+            path === 'state.a.y.b.x' || path === 'state.a.x.b.y',
+        }),
+      ),
+      ordersDescriptor({ fields: [describedField('id')], dynamic: [twoSlot] }),
+    );
+    expect(flagged.fields[0]!.exactNumbers).toBe('integer');
+    expect(flagged.fields[1]!.exactNumbers).toBe('decimal');
   });
 
   it('are undescribed under a pattern that names no types', () => {

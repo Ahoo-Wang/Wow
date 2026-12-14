@@ -1,6 +1,6 @@
 {
   "model" : "dataset",
-  "version" : "sha256:28766fc8f87b9f72792d2e03923f354876e3344c54a039b59f6d3189e9af50bf",
+  "version" : "sha256:f8d41c7b0cbc96daadf1808b95870575852f2490276a4a6eb13d17269cb657b9",
   "timeZone" : "Z",
   "record" : {
     "identity" : "id",
@@ -231,7 +231,7 @@
       "expressionInput" : true,
       "inMetricFilter" : true
     },
-    "excludedKeys" : [ "count" ]
+    "excludedKeys" : [ [ "count" ] ]
   } ],
   "constraints" : [ {
     "type" : "cursor-unique-sort",

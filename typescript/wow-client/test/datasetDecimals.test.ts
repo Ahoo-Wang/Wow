@@ -182,7 +182,7 @@ describe("a dataset's decimals, read as its descriptor declares them (#9023)", (
                   pattern: 'rates.{key}',
                   types: [QueryValueTypes.DECIMAL],
                   kind: QueryValueKind.SCALAR,
-                  excludedKeys: ['note'],
+                  excludedKeys: [['note']],
                 },
                 {
                   pattern: 'tags.{key}',

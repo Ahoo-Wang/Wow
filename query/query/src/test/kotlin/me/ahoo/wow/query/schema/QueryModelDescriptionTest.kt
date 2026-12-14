@@ -87,7 +87,7 @@ class QueryModelDescriptionTest {
         descriptor.elements.map { it.path }.assert().contains("state.items")
         val attributes = descriptor.dynamic.single { it.pattern == "state.attributes.{key}" }
         // A named property is its own field, so the key pattern does not match it.
-        attributes.excludedKeys.assert().containsExactly("color")
+        attributes.excludedKeys.assert().containsExactly(listOf("color"))
         fields.keys.assert().contains("state.attributes.color")
         // An array-valued pattern is one entry, as admission resolves it: collection operators on the array.
         val labels = descriptor.dynamic.filter { it.pattern == "state.labels.{key}" }
@@ -130,6 +130,52 @@ class QueryModelDescriptionTest {
             nullable.assert().isFalse()
             semantic.assert().isNull()
         }
+    }
+
+    @Test
+    fun `a multi-slot dynamic pattern keeps excluded keys isolated per key slot (#9162)`() {
+        val descriptor = boundSchemaFixture(
+            objectFixture(
+                "aggregateId" to scalarFixture(),
+                "state" to objectFixture(
+                    "firstOnly" to QueryValueSchema(
+                        QueryValueKind.OBJECT,
+                        properties = mapOf("x" to scalarFixture()),
+                        additionalProperties = objectFixture("b" to mapFixture(scalarFixture(QueryValueType.INTEGER))),
+                    ),
+                    "secondOnly" to mapFixture(
+                        objectFixture(
+                            "b" to QueryValueSchema(
+                                QueryValueKind.OBJECT,
+                                properties = mapOf("y" to scalarFixture()),
+                                additionalProperties = scalarFixture(QueryValueType.INTEGER),
+                            ),
+                        ),
+                    ),
+                    "both" to QueryValueSchema(
+                        QueryValueKind.OBJECT,
+                        properties = mapOf("b" to scalarFixture(), "a" to scalarFixture()),
+                        additionalProperties = objectFixture(
+                            "inner" to QueryValueSchema(
+                                QueryValueKind.OBJECT,
+                                properties = mapOf("z" to scalarFixture(), "m" to scalarFixture()),
+                                additionalProperties = scalarFixture(QueryValueType.INTEGER),
+                            ),
+                        ),
+                    ),
+                    "none" to mapFixture(objectFixture("b" to mapFixture(scalarFixture(QueryValueType.INTEGER)))),
+                ),
+            ),
+        ).describe(QueryBudget.HTTP_DEFAULT, defaultListSize = null)
+
+        val dynamicByPattern = descriptor.dynamic.associateBy { it.pattern }
+        dynamicByPattern.getValue("state.firstOnly.{key}.b.{key}").excludedKeys.assert()
+            .containsExactly(listOf("x"), emptyList())
+        dynamicByPattern.getValue("state.secondOnly.{key}.b.{key}").excludedKeys.assert()
+            .containsExactly(emptyList(), listOf("y"))
+        dynamicByPattern.getValue("state.both.{key}.inner.{key}").excludedKeys.assert()
+            .containsExactly(listOf("a", "b"), listOf("m", "z"))
+        dynamicByPattern.getValue("state.none.{key}.b.{key}").excludedKeys.assert().isNull()
     }
 
     @Test
