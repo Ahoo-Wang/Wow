@@ -441,7 +441,8 @@ class ViewStoreCoSecTest {
         const val WORDING = "/view-store/dataset_wording/set-dataset-wording"
         const val WORDING_CLEAR = "/view-store/dataset_wording/clear-dataset-wording"
         const val WORDING_QUERY = "/view-store/dataset_wording/snapshot/query"
-        const val RECORD = """{"kind":"record","columns":["id"]}"""
+        const val RECORD =
+            """{"kind":"record","filter":{"op":"and","children":[]},"sort":[],"table":{"columns":[{"field":"id"}]},"card":{"title":"id","fields":[]}}"""
         const val BAD_REQUEST = 400
         const val UNAUTHORIZED = 401
         const val FORBIDDEN = 403

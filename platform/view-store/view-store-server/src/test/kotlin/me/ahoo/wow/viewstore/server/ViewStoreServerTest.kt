@@ -105,7 +105,8 @@ class ViewStoreServerTest {
             "wow.view-store.system-views[0].id" to "all",
             "wow.view-store.system-views[0].definition-id" to "orders",
             "wow.view-store.system-views[0].title" to "All",
-            "wow.view-store.system-views[0].config" to """{"kind":"analysis"}""",
+            "wow.view-store.system-views[0].config" to
+                """{"kind":"analysis","filter":{"op":"and","children":[]},"groups":[],"metrics":[],"sort":[],"table":{"columns":[]},"chart":{}}""",
         ).use { store ->
             store.get("/view-store/system-views", Who.user("a")).assertOk().json["views"].values()
                 .map { it["id"].asString() }.assert().containsExactly("all")

@@ -216,7 +216,7 @@ abstract class ViewStoreContract {
         // The node's command client, naming the system views with the caller's own tenant written: the same answers.
         val client = store.context.getBean(CommandClient::class.java)
         val system = TargetScope.of(ViewStoreContext.SYSTEM_TENANT_ID, Scope(ViewStoreContext.SYSTEM_OWNER_ID))
-        val view = CreateView(definition, "Client", mapOf("kind" to "record", "columns" to listOf("id")))
+        val view = CreateView(definition, "Client", RECORD_MAP)
         fun request() = CommandRequest.builder(view).targetScope(system).build()
         fun platformCaller(vararg roles: String) = Caller.of(
             tenantId = ViewStoreContext.SYSTEM_TENANT_ID,
@@ -382,6 +382,27 @@ abstract class ViewStoreContract {
             .assertProblem(BAD_REQUEST, "wow.query.malformed")
         store.post(VIEWS, """{"definitionId":"$definition","title":"Open","config":{"kind":"chart"}}""", ALICE)
             .assertProblem(BAD_REQUEST, ViewStoreRejections.INVALID)
+        // Malformed per-kind config skeletons are rejected at write with 400 view-store.invalid (#9142).
+        store.post(
+            VIEWS,
+            """{"definitionId":"$definition","title":"Bad record","config":{"kind":"record","filter":"oops"}}""",
+            ALICE
+        )
+            .assertProblem(BAD_REQUEST, ViewStoreRejections.INVALID)
+        store.post(
+            VIEWS,
+            """{"definitionId":"$definition","title":"Bad analysis","config":{"kind":"analysis"}}""",
+            ALICE
+        )
+            .assertProblem(BAD_REQUEST, ViewStoreRejections.INVALID)
+        store.post(
+            VIEWS,
+            """{"definitionId":"$definition","title":"Bad board","config":{"kind":"dashboard","panels":[{"owned":null}]}}""",
+            ALICE
+        )
+            .assertProblem(BAD_REQUEST, ViewStoreRejections.INVALID)
+        store.post("/view-store/view/$id/save-view", """{"config":{"kind":"record"}}""", ALICE)
+            .assertProblem(BAD_REQUEST, ViewStoreRejections.INVALID)
         // A write that acts as no owner is refused before the aggregate sees it (review R2.3-2).
         store.post(VIEWS, """{"definitionId":"$definition","title":"Nobody's","config":$RECORD}""", Who.ANONYMOUS)
             .assertProblem(FORBIDDEN, "wow.auth.forbidden")
@@ -446,7 +467,7 @@ abstract class ViewStoreContract {
             view["scope"].asString().assert().isEqualTo("system")
             view["version"].isNull.assert().isTrue()
             view["revision"].asString().assert().hasSize(16)
-            view["config"]["columns"][0].asString().assert().isEqualTo("id")
+            view["config"]["table"]["columns"][0]["field"].asString().assert().isEqualTo("id")
         }
         // Another tenant and another application see their own entries.
         store.get("$SYSTEM_VIEWS_PATH?definitionId=$SYSTEM_DEFINITION", ALICE_ELSEWHERE)
@@ -499,7 +520,7 @@ abstract class ViewStoreContract {
             view["scope"].asString().assert().isEqualTo("personal")
             view["revision"].asString().assert().isEqualTo("1")
             view["version"].asInt().assert().isEqualTo(1)
-            view["config"]["columns"][0].asString().assert().isEqualTo("id")
+            view["config"]["table"]["columns"][0]["field"].asString().assert().isEqualTo("id")
             view["source"].isNull.assert().isTrue()
         }
         // Another user's personal view, another application's or another tenant's view reads as none.
@@ -562,10 +583,20 @@ abstract class ViewStoreContract {
         const val WORDING = "/view-store/dataset_wording/set-dataset-wording"
         const val WORDING_CLEAR = "/view-store/dataset_wording/clear-dataset-wording"
         const val WORDING_QUERY = "/view-store/dataset_wording/snapshot/query"
-        const val RECORD = """{"kind":"record","columns":["id"]}"""
-        const val DASHBOARD = """{"kind":"dashboard","panels":[{"instanceId":"v1"}]}"""
+        const val RECORD =
+            """{"kind":"record","filter":{"op":"and","children":[]},"sort":[],"table":{"columns":[{"field":"id"}]},"card":{"title":"id","fields":[]}}"""
+        val RECORD_MAP: Map<String, Any?> = mapOf(
+            "kind" to "record",
+            "filter" to mapOf("op" to "and", "children" to emptyList<Any>()),
+            "sort" to emptyList<Any>(),
+            "table" to mapOf("columns" to listOf(mapOf("field" to "id"))),
+            "card" to mapOf("title" to "id", "fields" to emptyList<Any>()),
+        )
+        const val DASHBOARD =
+            """{"kind":"dashboard","columns":24,"fixed":{"op":"and","children":[]},"tabs":[],"fields":[],"panels":[{"instanceId":"v1"}]}"""
 
-        fun dashboardOf(view: String): String = """{"kind":"dashboard","panels":[{"click":{"instanceId":"$view"}}]}"""
+        fun dashboardOf(view: String): String =
+            """{"kind":"dashboard","columns":24,"fixed":{"op":"and","children":[]},"tabs":[],"fields":[],"panels":[{"click":{"instanceId":"$view"}}]}"""
 
         /** The wait of a share or a claim, until the saga moved the owner and the snapshot holds it. */
         val MOVED: Map<String, String> = mapOf(

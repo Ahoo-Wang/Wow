@@ -37,7 +37,7 @@ class SystemViewsTest {
     private fun entry(
         id: String = "all",
         title: String = "All",
-        config: String = """{"kind":"record"}""",
+        config: String = RECORD_JSON,
         tenantId: String = "",
         appId: String = "",
         definitionId: String = "orders",
@@ -50,7 +50,7 @@ class SystemViewsTest {
                 entry("all"),
                 entry("t1", tenantId = "t1"),
                 entry("a1", appId = "a1"),
-                entry("both", "B", "{\"kind\":\"record\"}", "t1", "a1")
+                entry("both", "B", RECORD_JSON, "t1", "a1")
             ),
         )
         views.systemViews("t1", "a1").map { it.id }.assert().containsExactly("all", "t1", "a1", "both")
@@ -59,10 +59,10 @@ class SystemViewsTest {
 
     @Test
     fun `a revision should change exactly when the content does`() {
-        val one = SystemViews.of("v", "orders", " All ", mapOf("kind" to "record"))
+        val one = SystemViews.of("v", "orders", " All ", RECORD_MAP)
         one.title.assert().isEqualTo("All")
-        SystemViews.of("other-id", "orders", "All", mapOf("kind" to "record")).revision.assert().isEqualTo(one.revision)
-        SystemViews.of("v", "orders", "All", mapOf("kind" to "analysis")).revision.assert().isNotEqualTo(one.revision)
+        SystemViews.of("other-id", "orders", "All", RECORD_MAP).revision.assert().isEqualTo(one.revision)
+        SystemViews.of("v", "orders", "All", ANALYSIS_MAP).revision.assert().isNotEqualTo(one.revision)
     }
 
     @Test
@@ -87,7 +87,7 @@ class SystemViewsTest {
         putObject("state").apply {
             put("definitionId", "orders")
             put("title", title)
-            putObject("config").put("kind", "record")
+            set("config", WowJson.mapper.readTree(RECORD_JSON))
         }
     }
 
@@ -119,5 +119,26 @@ class SystemViewsTest {
         warnings.assert().hasSize(2)
         warnings[0].assert().contains("[system:x] of app is not a valid system view")
         warnings[1].assert().contains("[null] of app is not a valid system view")
+    }
+
+    private companion object {
+        const val RECORD_JSON =
+            """{"kind":"record","filter":{"op":"and","children":[]},"sort":[],"table":{"columns":[{"field":"id"}]},"card":{"title":"id","fields":[]}}"""
+        val RECORD_MAP: Map<String, Any?> = mapOf(
+            "kind" to "record",
+            "filter" to mapOf("op" to "and", "children" to emptyList<Any>()),
+            "sort" to emptyList<Any>(),
+            "table" to mapOf("columns" to listOf(mapOf("field" to "id"))),
+            "card" to mapOf("title" to "id", "fields" to emptyList<Any>()),
+        )
+        val ANALYSIS_MAP: Map<String, Any?> = mapOf(
+            "kind" to "analysis",
+            "filter" to mapOf("op" to "and", "children" to emptyList<Any>()),
+            "groups" to emptyList<Any>(),
+            "metrics" to emptyList<Any>(),
+            "sort" to emptyList<Any>(),
+            "table" to mapOf("columns" to emptyList<Any>()),
+            "chart" to emptyMap<String, Any?>(),
+        )
     }
 }
