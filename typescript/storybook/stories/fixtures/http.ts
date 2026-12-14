@@ -11,7 +11,28 @@
  * limitations under the License.
  */
 
-import { fixturePagedUsers } from './users';
+import {
+  filter,
+  type FilterExpression,
+  type PagedQuery,
+  type Pagination,
+  type Projection,
+} from '@ahoo-wang/wow-client/dsl';
+import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
+import { fixtureUsers } from './users';
+
+interface QueryBody {
+  kind?: string;
+  filter?: FilterExpression;
+  sort?: PagedQuery['sort'];
+  projection?: Projection;
+  pagination?: Pagination;
+  limit?: number;
+}
+
+const usersSource = memorySource(
+  fixtureUsers as unknown as readonly Record<string, unknown>[],
+);
 
 function jsonResponse(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), {
@@ -44,8 +65,8 @@ export const USERS_ROUTE = '/directory/user/snapshot/query';
 
 /**
  * Serves the snapshot query route of a `user` aggregate at
- * `https://api.example.test`, by the `kind` each query names; other origins go
- * to the real fetch.
+ * `https://api.example.test`, honouring the filter, sort, projection, limit
+ * and pagination each query names; other origins go to the real fetch.
  */
 export function installFetchFixture(): () => void {
   const originalFetch = globalThis.fetch;
@@ -57,26 +78,60 @@ export function installFetchFixture(): () => void {
       return originalFetch(input, init);
     request.signal.throwIfAborted();
     if (url.pathname === USERS_ROUTE) {
-      const { kind } = (await request.json()) as { kind?: string };
-      switch (kind) {
-        case 'single':
-          return jsonResponse(fixturePagedUsers.list[0]);
-        case 'list':
+      const body = (await request.json()) as QueryBody;
+      const queryFilter = body.filter ?? filter.matchAll();
+      switch (body.kind) {
+        case 'single': {
+          const { list } = await usersSource.paged({
+            filter: queryFilter,
+            sort: body.sort,
+            projection: body.projection,
+            pagination: { index: 1, size: 1 },
+          });
+          return list[0]
+            ? jsonResponse(list[0])
+            : new Response(null, { status: 204 });
+        }
+        case 'list': {
+          const limit = body.limit ?? fixtureUsers.length;
+          const { list, total } = await usersSource.paged({
+            filter: queryFilter,
+            sort: body.sort,
+            projection: body.projection,
+            pagination: { index: 1, size: Math.max(1, limit) },
+          });
+          const rows = limit <= 0 ? [] : list;
           if (request.headers.get('Accept')?.includes('text/event-stream')) {
             // One row per event, then the end, as a Wow service streams a list.
             return eventStreamResponse([
-              ...fixturePagedUsers.list.map(
+              ...rows.map(
                 (user, id) =>
                   `id:${id}\nevent:row\ndata:${JSON.stringify(user)}\n\n`,
               ),
               `event:end\ndata:${JSON.stringify({ reason: 'complete' })}\n\n`,
             ]);
           }
-          return jsonResponse({ list: fixturePagedUsers.list, limited: false });
-        case 'paged':
-          return jsonResponse({ ...fixturePagedUsers, exact: true });
-        case 'count':
-          return jsonResponse({ count: fixturePagedUsers.total, exact: true });
+          return jsonResponse({
+            list: rows,
+            limited: total !== null && total > rows.length,
+          });
+        }
+        case 'paged': {
+          const paged = await usersSource.paged({
+            filter: queryFilter,
+            sort: body.sort,
+            projection: body.projection,
+            pagination: body.pagination ?? { index: 1, size: 10 },
+          });
+          return jsonResponse(paged);
+        }
+        case 'count': {
+          const { total } = await usersSource.paged({
+            filter: queryFilter,
+            pagination: { index: 1, size: 1 },
+          });
+          return jsonResponse({ count: total ?? 0, exact: true });
+        }
       }
     }
 

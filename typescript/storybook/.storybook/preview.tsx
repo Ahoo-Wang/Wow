@@ -117,7 +117,7 @@ const withDensity: Decorator = (storyFn, context) => {
  * `<html>` as `data-fve-change-colors`, where a host puts it. `semantic` —
  * by whether the change is good — is what no attribute at all means.
  */
-const withChangeColors: Decorator = (storyFn, context) => {
+export const withChangeColors: Decorator = (storyFn, context) => {
   const convention = String(context.globals.fveChangeColors ?? 'semantic');
   // Only a picked convention is written, and taken back when it goes: with
   // the default the attribute is the story's own to set (a story that pins
@@ -131,6 +131,7 @@ const withChangeColors: Decorator = (storyFn, context) => {
   });
   useEffect(() => {
     if (convention === 'semantic') return;
+    document.documentElement.setAttribute('data-fve-change-colors', convention);
     return () =>
       document.documentElement.removeAttribute('data-fve-change-colors');
   }, [convention]);
