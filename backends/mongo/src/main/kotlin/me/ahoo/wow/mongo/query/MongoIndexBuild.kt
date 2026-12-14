@@ -83,7 +83,7 @@ internal class MongoIndexBuild(
 
     /** Runs the build: what it came to. A specification MongoDB counts as another index's refuses it. */
     fun run(): Outcome {
-        log.info("Creating the query index {}.", index)
+        log.info(if (everyShard) "Ensuring the query index {}." else "Creating the query index {}.", index)
         val task = FutureTask { database.runCommand(createIndexes()) }
         Thread.ofVirtual().name("wow-index-build").start(task)
         val watch = if (everyShard) Watch.NONE else watch(task)

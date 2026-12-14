@@ -65,10 +65,12 @@ class CommandAction @InternalWowApi constructor(
 
     /**
      * Whether the command runs the service rather than its domain: a context's schedule jobs
-     * (`wow.schedule.EnableJob`, `RescheduleJob`, `DisableJob`), an aggregate type's snapshot rebuild
-     * (`wow.snapshot.RebuildSnapshot`), and an operator's actions on the failure ledger (`wow.ledger.*`, its read
-     * `wow.ledger.Read` among them). These are the commands Wow allows no caller by default: a node without an
-     * authorizer refuses them to every caller. The commands of an aggregate's own lifecycle are not among them.
+     * (`wow.schedule.EnableJob`, `RescheduleJob`, `DisableJob`, [me.ahoo.wow.api.schedule.ScheduleJobs.RUN_JOB]),
+     * immediate aggregate timer firing ([me.ahoo.wow.api.schedule.Schedules.FIRE_TIMER]), an aggregate type's snapshot
+     * rebuild (`wow.snapshot.RebuildSnapshot`), dropping unplanned query indexes (`wow.query.DropUnplannedIndexes`),
+     * and an operator's actions on the failure ledger (`wow.ledger.*`, its read `wow.ledger.Read` among them). These
+     * are the commands Wow allows no caller by default: a node without an authorizer refuses them to every caller. The
+     * commands of an aggregate's own lifecycle are not among them.
      */
     val isOperational: Boolean get() = isIn(SystemCommandGroups.OPERATIONAL)
 
@@ -155,6 +157,31 @@ fun interface CommandAuthorizer {
         @JvmStatic
         fun operational(decide: suspend (Caller, CommandAction) -> Authorization): CommandAuthorizer =
             Operational(decide)
+
+        /**
+         * An authorizer that decides Wow's operational commands ([CommandAction.isOperational], including
+         * [me.ahoo.wow.api.schedule.ScheduleJobs.RUN_JOB] and [me.ahoo.wow.api.schedule.Schedules.FIRE_TIMER]) by
+         * allowing any authenticated caller (one whose [Caller.subject] is non-null) and denying anonymous callers
+         * with [deniedMessage], while having no objection to non-operational actions.
+         *
+         * Intended for development and staging environments (for example, when `wow.http.ops.enabled=true` is enabled
+         * locally): in production, restrict operational commands by role or policy with [operational] (or CoSec)
+         * rather than allowing every authenticated account to run jobs, fire timers, rebuild snapshots, or act on
+         * parked entries.
+         *
+         * As with [operational], a service identity ([Caller.service]) is not asked about.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun operationalAuthenticated(
+            deniedMessage: String = "Operational commands require an authenticated caller.",
+        ): CommandAuthorizer = operational { caller, _ ->
+            if (caller.subject != null) {
+                Authorization.Allowed
+            } else {
+                Authorization.Denied.of(deniedMessage)
+            }
+        }
 
         /**
          * [authorizers] as one: asked in their order, the first [Authorization.Denied] is the answer and the rest are

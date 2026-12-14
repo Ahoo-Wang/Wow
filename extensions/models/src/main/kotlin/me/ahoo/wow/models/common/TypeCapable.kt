@@ -34,6 +34,25 @@ interface NotBlankTypeCapable : TypeCapable {
 /**
  * The type of a polymorphic value, which a client both reads and writes.
  *
+ * When binding Jackson's polymorphic discriminator to [type] with
+ * `@JsonTypeInfo(include = JsonTypeInfo.As.EXISTING_PROPERTY, property = TypeCapable.TYPE, ...)`, set
+ * `visible = true` so Jackson keeps the discriminator property visible when constructing subtypes instead of
+ * consuming it before deserialization (which would leave `type` at its default value or fail deserialization, and is
+ * rejected by Wow's Manifest schema checks):
+ *
+ * ```kotlin
+ * @JsonTypeInfo(
+ *     use = JsonTypeInfo.Id.NAME,
+ *     include = JsonTypeInfo.As.EXISTING_PROPERTY,
+ *     property = TypeCapable.TYPE,
+ *     visible = true,
+ * )
+ * @JsonSubTypes(
+ *     JsonSubTypes.Type(value = PercentageDiscount::class, name = PercentageDiscount.TYPE),
+ * )
+ * sealed interface DiscountRule : PolymorphicTypeCapable
+ * ```
+ *
  * 9.x marked it read-write for OpenAPI with Swagger's `@Schema(accessMode = READ_WRITE)`; in 10.x the schemas come from
  * the Manifest and only wow-openapi depends on Swagger, so this carries no Swagger annotation.
  */

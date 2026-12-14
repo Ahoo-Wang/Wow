@@ -107,6 +107,16 @@ internal object MongoQueryIndexManagement {
         }
         ensure(pending.first())
         val built = buildEach(database, admin, collection, pending, everyShard)
+        if (everyShard && built.stood.isNotEmpty()) {
+            log.info(
+                "Ensured query indexes of {}: created {} ({}), already present {} ({}).",
+                collection,
+                built.created.size,
+                built.created,
+                built.stood.size,
+                built.stood,
+            )
+        }
         val (created, held) = built.created to built.held
         val after = found(database, admin, collection)
         val answered = created + built.stood + held.map { it.name }
