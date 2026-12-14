@@ -20,7 +20,9 @@ import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.query.annotation.QueryDuration
 import me.ahoo.wow.api.query.annotation.QueryTemporal
 import tools.jackson.databind.node.ObjectNode
+import java.time.DateTimeException
 import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 
@@ -39,6 +41,13 @@ sealed interface ScheduleRule {
      * the rule is evaluated by the runtime, as a [Cron] rule is.
      */
     fun firstDue(commitTime: Long): Long?
+
+    /**
+     * Why this rule cannot run, or null when it can. For a [Cron] rule: an expression that does not parse, a time zone
+     * that is not known on this JVM, or a rule that names no time that ever comes. A domain that builds a rule from
+     * input checks it before scheduling so an invalid rule becomes a domain rejection rather than a handler failure.
+     */
+    fun problem(): String? = null
 
     /**
      * Due once, at [epochMillis].
@@ -123,6 +132,8 @@ sealed interface ScheduleRule {
 
         override fun firstDue(commitTime: Long): Long? = null
 
+        override fun problem(): String? = problem(expression, timeZone)
+
         /** This Cron with the given fields replaced: Wow's own copy, left out of the ABI. */
         @InternalWowApi
         fun copyWith(
@@ -146,6 +157,37 @@ sealed interface ScheduleRule {
             @JvmOverloads
             fun of(expression: String, timeZone: String = UTC, misfire: Misfire = Misfire.COALESCE): Cron =
                 Cron(expression, timeZone, misfire)
+
+            /**
+             * Why a cron [expression] in [timeZone] cannot run: blank, unparseable, an unknown [timeZone], or naming no
+             * time that ever comes; null when it can run. A domain checks a rule from input with this (or [problem])
+             * before calling `schedule(...)` so an invalid rule becomes a domain rejection rather than a 500 (#8922).
+             */
+            @JvmStatic
+            @JvmOverloads
+            fun problem(expression: String, timeZone: String = UTC): String? {
+                if (expression.isBlank()) {
+                    return "A cron rule needs an expression."
+                }
+                if (timeZone.isBlank()) {
+                    return "A cron rule needs a time zone."
+                }
+                val parsed = try {
+                    CronExpression.parse(expression)
+                } catch (invalid: IllegalArgumentException) {
+                    return invalid.message
+                }
+                val zone = try {
+                    ZoneId.of(timeZone)
+                } catch (invalid: DateTimeException) {
+                    return "\"$timeZone\" is not a time zone: ${invalid.message}"
+                }
+                return if (parsed.next(Instant.EPOCH, zone) == null) {
+                    "\"$expression\" in $timeZone names no time that ever comes."
+                } else {
+                    null
+                }
+            }
         }
     }
 

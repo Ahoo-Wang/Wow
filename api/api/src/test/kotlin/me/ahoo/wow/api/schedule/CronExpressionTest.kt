@@ -11,11 +11,10 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.kernel.schedule
+package me.ahoo.wow.api.schedule
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
-import me.ahoo.wow.api.schedule.ScheduleRule
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDateTime
@@ -208,8 +207,8 @@ class CronExpressionTest {
             .isEqualTo(Instant.parse("2026-03-09T06:00:00Z"))
         // And a schedule set just after the gap is first due at the shifted time.
         val setAtGapEnd = shifted.toEpochMilli() - 1_800_000
-        ScheduleSlots.firstDue(ScheduleRule.Cron("0 30 2 * * *", "America/New_York"), setAtGapEnd)
-            .assert().isEqualTo(shifted.toEpochMilli())
+        CronExpression.parse("0 30 2 * * *").next(Instant.ofEpochMilli(setAtGapEnd), newYork)
+            .assert().isEqualTo(shifted)
     }
 
     @Test

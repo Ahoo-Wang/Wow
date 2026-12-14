@@ -1739,6 +1739,7 @@ public abstract interface class me/ahoo/wow/api/schedule/ScheduleRule {
 	public static fun at (Ljava/time/Instant;)Lme/ahoo/wow/api/schedule/ScheduleRule;
 	public static fun cron (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/schedule/Misfire;)Lme/ahoo/wow/api/schedule/ScheduleRule;
 	public abstract fun firstDue (J)Ljava/lang/Long;
+	public fun problem ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/api/schedule/ScheduleRule$After : me/ahoo/wow/api/schedule/ScheduleRule {
@@ -1788,6 +1789,9 @@ public final class me/ahoo/wow/api/schedule/ScheduleRule$Cron : me/ahoo/wow/api/
 	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/api/schedule/ScheduleRule$Cron;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/schedule/ScheduleRule$Cron;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/schedule/Misfire;)Lme/ahoo/wow/api/schedule/ScheduleRule$Cron;
+	public fun problem ()Ljava/lang/String;
+	public static final fun problem (Ljava/lang/String;)Ljava/lang/String;
+	public static final fun problem (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -1796,6 +1800,9 @@ public final class me/ahoo/wow/api/schedule/ScheduleRule$Cron$Companion {
 	public final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/schedule/ScheduleRule$Cron;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/schedule/Misfire;)Lme/ahoo/wow/api/schedule/ScheduleRule$Cron;
 	public static synthetic fun of$default (Lme/ahoo/wow/api/schedule/ScheduleRule$Cron$Companion;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/schedule/Misfire;ILjava/lang/Object;)Lme/ahoo/wow/api/schedule/ScheduleRule$Cron;
+	public final fun problem (Ljava/lang/String;)Ljava/lang/String;
+	public final fun problem (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun problem$default (Lme/ahoo/wow/api/schedule/ScheduleRule$Cron$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/api/schedule/ScheduleSet {

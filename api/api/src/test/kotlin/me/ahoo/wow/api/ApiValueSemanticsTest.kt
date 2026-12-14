@@ -21,5 +21,6 @@ class ApiValueSemanticsTest : ValueSemanticsSpec() {
 
     override val excluded: Map<String, String> = mapOf(
         "me.ahoo.wow.api.decide.Command#schedule" to "read from the headers, which equals compares",
-    )
+    ) + listOf("seconds", "minutes", "hours", "days", "months", "weekdays")
+        .associate { "me.ahoo.wow.api.schedule.CronExpression#$it" to "parsed from the expression, which equals compares" }
 }
