@@ -504,6 +504,19 @@ session_key() {
   echo "backend=$BACKEND;nodes=$NODES;accounts=$ACCOUNTS;heap=$HEAP;install=$(opt install "");args=$(opt server-args "");java=$(opt server-java "");bus=$(opt no-bus false);mode=$(opt mode clean)"
 }
 
+# Builds a reused run's META from the session's S_META (#9080): replaces settleSeconds in place so fields written after
+# it (accounts, tmpfs, mongoCacheGb, mode) stay, and appends session.
+reuse_meta() {
+  local base=$1 settled=$2 session=$3
+  if [[ "$base" == *";settleSeconds="* ]]; then
+    local tail="${base#*;settleSeconds=}"
+    if [[ "$tail" == *";"* ]]; then tail=";${tail#*;}"; else tail=""; fi
+    printf '%s;settleSeconds=%s%s;session=%s\n' "${base%%;settleSeconds=*}" "$settled" "$tail" "$session"
+  else
+    printf '%s;settleSeconds=%s;accounts=%s;session=%s\n' "$base" "$settled" "$ACCOUNTS" "$session"
+  fi
+}
+
 # Takes up the session `up` left (--reuse): its servers and targets, once the nodes are quiet again.
 resume() {
   if [ ! -f "$SESSION" ]; then log "--reuse: no session; run bench.sh up first"; exit 2; fi
@@ -532,7 +545,7 @@ resume() {
   if [ "$S_STORE" = postgres ] && [ "$S_JFR" = true ]; then
     postgres_sql "select pg_stat_statements_reset();" >/dev/null || true
   fi
-  META="${S_META%%;settleSeconds=*};settleSeconds=$((SECONDS - settle_started));accounts=$ACCOUNTS;session=$S_OUT"
+  META="$(reuse_meta "$S_META" "$((SECONDS - settle_started))" "$S_OUT")"
 }
 
 # Starts a session (see the header): the stores and servers stay up for runs with --reuse until `down`.
