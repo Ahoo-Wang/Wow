@@ -630,6 +630,73 @@ test('renovatebot/github-action runs the very Renovate image renovate.yml names'
   );
 });
 
+test('every *_VERSION / *_SHA256 release pin under .github/ has a Renovate manager tracking version and digest (#9445)', () => {
+  const releaseManagers = (RENOVATE.customManagers ?? [])
+    .filter(
+      manager =>
+        manager.customType === 'regex' &&
+        manager.datasourceTemplate === 'github-release-attachments',
+    )
+    .map(manager => ({
+      files: (manager.managerFilePatterns ?? []).map(patternOf),
+      regexes: (manager.matchStrings ?? []).map(s => new RegExp(s, 'g')),
+    }));
+  assert.ok(
+    releaseManagers.length > 0,
+    'renovate.json has no github-release-attachments custom manager',
+  );
+
+  const pins = [];
+  const unmanaged = [];
+  for (const file of FILES.filter(
+    f => f.startsWith('.github/') && f.endsWith('.sh'),
+  )) {
+    const text = readFileSync(`${ROOT}/${file}`, 'utf8');
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const vMatch = /^([A-Z0-9_]+)_VERSION="([^"]+)"\s*$/.exec(lines[i]);
+      if (!vMatch) continue;
+      const prefix = vMatch[1];
+      const shaLine = lines[i + 1] ?? '';
+      const sMatch = new RegExp(`^${prefix}_SHA256="([a-f0-9]{64})"\\s*$`).exec(
+        shaLine,
+      );
+      if (!sMatch) continue;
+      pins.push(`${file}:${i + 1}: ${prefix}_VERSION=${vMatch[2]}`);
+      const block = `${lines[i - 1] ?? ''}\n${lines[i]}\n${shaLine}`;
+      const matched =
+        notIgnored(file) &&
+        releaseManagers.some(
+          manager =>
+            manager.files.some(pattern => pattern.test(file)) &&
+            manager.regexes.some(regex => {
+              regex.lastIndex = 0;
+              const match = regex.exec(block);
+              return (
+                Boolean(match?.groups?.depName) &&
+                match?.groups?.currentValue === vMatch[2] &&
+                match?.groups?.currentDigest === sMatch[1]
+              );
+            }),
+        );
+      if (!matched) {
+        unmanaged.push(`${file}:${i + 1}: ${prefix}_VERSION=${vMatch[2]}`);
+      }
+    }
+  }
+  assert.ok(
+    pins.some(pin =>
+      pin.startsWith('.github/gcp-ci/golden-image/build-image.sh:'),
+    ),
+    'expected actions/runner pin in .github/gcp-ci/golden-image/build-image.sh',
+  );
+  assert.deepEqual(
+    unmanaged,
+    [],
+    'annotate every *_VERSION / *_SHA256 release pin under .github/ with `# renovate: datasource=github-release-attachments depName=<owner/repo>` matched by renovate.json',
+  );
+});
+
 test('the scan runs on every pull request that touches a file it reads, in workflow-lint', () => {
   // Every file the scan reads turns the imagePins scope on, and so does Renovate's configuration.
   const missed = [...FILES, 'renovate.json'].filter(

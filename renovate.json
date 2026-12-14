@@ -68,6 +68,18 @@
         "# renovate: datasource=docker\\s+[\\w-]+\\s*=\\s*\"(?<depName>[^\\s:@\"]+):(?<currentValue>[^\\s@\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Pinned GitHub release archives (`*_VERSION` + `*_SHA256`) in scripts under `.github/`, annotated with `# renovate: datasource=github-release-attachments depName=<owner/repo>` (#9445).",
+      "managerFilePatterns": [
+        "/^\\.github/.+\\.sh$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=github-release-attachments depName=(?<depName>\\S+)\\s+[A-Z0-9_]+_VERSION=\"(?<currentValue>[^\"]+)\"\\s+[A-Z0-9_]+_SHA256=\"(?<currentDigest>[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver"
     }
   ],
   "packageRules": [

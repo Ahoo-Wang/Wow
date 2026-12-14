@@ -28,7 +28,8 @@ BUILDER_VM="wow-ci-image-builder-$(date -u +%Y%m%d%H%M%S)"
 PREWARM_GRADLE="${PREWARM_GRADLE:-true}"
 WOW_REPO_URL="${WOW_REPO_URL:-https://github.com/Ahoo-Wang/Wow.git}"
 
-RUNNER_VERSION="2.339.0"
+# renovate: datasource=github-release-attachments depName=actions/runner
+RUNNER_VERSION="v2.339.0"
 RUNNER_SHA256="f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599"
 
 # Pinned backend images (kept aligned with .github/ga-e2e/ and Renovate-managed).
@@ -110,8 +111,9 @@ su - runner -c "gcloud auth configure-docker ${REGION}-docker.pkg.dev --quiet" |
 mkdir -p /home/runner/actions-runner /opt/hostedtoolcache
 chown -R runner:runner /home/runner/actions-runner /opt/hostedtoolcache
 cd /home/runner/actions-runner
-archive="actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz"
-curl -fsSLo "$archive" "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/$archive"
+runner_semver="${RUNNER_VERSION#v}"
+archive="actions-runner-linux-x64-${runner_semver}.tar.gz"
+curl -fsSLo "$archive" "https://github.com/actions/runner/releases/download/${RUNNER_VERSION}/$archive"
 echo "${RUNNER_SHA256}  $archive" | sha256sum --check --strict
 tar -xzf "$archive"
 rm -f "$archive"
