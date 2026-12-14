@@ -16,16 +16,19 @@ package me.ahoo.wow.migrate
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.migrate.example.NineXCompensationExample
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.ImportCutover
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 
@@ -168,6 +171,32 @@ internal class MigrateDataImportTest : MigrateDataFixtures() {
         run("import", "--config", compensating.toString(), "--final").assert().describedAs(printed)
             .isEqualTo(MigrateData.OK)
         printed.assert().contains("9.x compensation done")
+
+        // #8912: once an operator marks an entry in V10, import --restart and --final refuse unless explicitly overridden.
+        val orderState = SubscriptionId(NineXExample.CONTEXT, NineXCompensationExample.ORDER_STATE)
+        val ref = NineXExample.orderModel.type.ref(NineXCompensationExample.TENANT, NineXCompensationExample.ORDER_ID)
+        ledger.amend(orderState, ref, ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE)).assert().isNotNull()
+
+        output.reset()
+        run("import", "--config", compensating.toString(), "--restart").assert().isEqualTo(MigrateData.FAILED)
+        printed.assert().contains("Refusing to overwrite V10 failure ledger marks")
+            .contains("--overwrite-compensation")
+        ledger.parked(orderState, ref)!!.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
+
+        output.reset()
+        run("import", "--config", compensating.toString(), "--final").assert().isEqualTo(MigrateData.FAILED)
+        printed.assert().contains("Refusing to overwrite V10 failure ledger marks")
+
+        output.reset()
+        run("import", "--config", compensating.toString(), "--final", "--overwrite-compensation")
+            .assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        ledger.parked(orderState, ref)!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+
+        // Also works with --restart --overwrite-compensation.
+        ledger.amend(orderState, ref, ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE)).assert().isNotNull()
+        run("import", "--config", compensating.toString(), "--restart", "--overwrite-compensation")
+            .assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        ledger.parked(orderState, ref)!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
     }
 
     @Test

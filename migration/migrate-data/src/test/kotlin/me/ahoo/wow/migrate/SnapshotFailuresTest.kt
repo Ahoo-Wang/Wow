@@ -97,9 +97,9 @@ class SnapshotFailuresTest {
                 NineXAggregateId("later-1", "(0)"),
                 NineXAggregateId("later-2", "(0)"),
             )
-            walked.render().assert().isEqualTo(
+            walked.render().assert().startsWith(
                 "example-service.order snapshots done: 3 instances, 1 V10 snapshots written, 0 already there, " +
-                    "2 failed: (0)/later-1, (0)/later-2",
+                    "2 failed: (0)/later-1, (0)/later-2, ",
             )
             val heads = checkpoints.load().snapshotsOf(order)!!.also {
                 it.completed.assert().isTrue()
@@ -114,9 +114,9 @@ class SnapshotFailuresTest {
                 it.retried.assert().isEqualTo(2)
                 it.written.assert().isEqualTo(2)
                 it.failed.assert().isEqualTo(0)
-                it.render().assert().isEqualTo(
+                it.render().assert().startsWith(
                     "example-service.order snapshots caught up: 2 instances, 2 that an earlier run could not write " +
-                        "and those the V10 log changed since, 2 V10 snapshots written, 0 already there",
+                        "and those the V10 log changed since, 2 V10 snapshots written, 0 already there, ",
                 )
             }
             log.reads.assert().containsExactlyInAnyOrder("later-1", "later-2")
@@ -195,7 +195,7 @@ class SnapshotFailuresTest {
             writer(source).writeAll(cart).also {
                 it.failed.assert().isEqualTo(1)
                 it.failedInstances.assert().containsExactly(failing)
-                it.render().assert().endsWith(", 1 failed: (0)/cart-null")
+                it.render().assert().contains(", 1 failed: (0)/cart-null, ")
             }
             log.reads.assert().containsExactly("cart-null")
             checkpoints.load().snapshotsOf(cart)!!.failedInstances.assert().containsExactly(failing)
@@ -212,9 +212,9 @@ class SnapshotFailuresTest {
             it.done.assert().isTrue()
             it.failed.assert().isEqualTo(SnapshotWriter.MAX_FAILED + 5L)
             it.failedInstances.assert().isNull()
-            it.render().assert().endsWith(
+            it.render().assert().contains(
                 ", 1005 failed, more than 1000, too many to record: the next run walks every instance again, then " +
-                    "catches up from where this walk started",
+                    "catches up from where this walk started, ",
             )
         }
         val heads = checkpoints.load().snapshotsOf(order)!!.also { it.failedInstances.assert().isNull() }.heads!!

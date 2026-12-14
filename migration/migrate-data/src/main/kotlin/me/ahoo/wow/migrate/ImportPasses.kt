@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import me.ahoo.wow.migrate.MigrateData.Companion.DRY_RUN
 import me.ahoo.wow.migrate.MigrateData.Companion.FAILED
 import me.ahoo.wow.migrate.MigrateData.Companion.OK
+import me.ahoo.wow.migrate.MigrateData.Companion.OVERWRITE_COMPENSATION
 import me.ahoo.wow.migrate.MigrateData.Companion.RESTART
 import java.io.PrintStream
 
@@ -40,8 +41,11 @@ internal class ImportPasses(
         keys: ImportedKeys,
     ): Int {
         val dryRun = DRY_RUN in options
+        val restart = RESTART in options
+        val overwriteCompensation = OVERWRITE_COMPENSATION in options
+        val importOptions = config.options(dryRun, restart, overwriteCompensation)
         val cutover = CutoverRecorder.of(plan, connections)
-        val importer = importer(plan, config.options(dryRun, RESTART in options), connections, checkpoints, cutover)
+        val importer = importer(plan, importOptions, connections, checkpoints, cutover)
         passedOver(plan.aggregates.keys.map { importer.importAll(it) })?.let(out::println)
         if (!dryRun) {
             recordCutover(cutover)
@@ -52,11 +56,12 @@ internal class ImportPasses(
             plan = plan,
             store = connections::reservationStore,
             checkpoints = checkpoints,
-            options = config.options(dryRun, RESTART in options),
+            options = importOptions,
             progress = { out.println(it.render()) },
             report = out::println,
             imported = keys,
             running = running,
+            batchOps = { connections.reservationBatchOps(config.concurrency) },
         )
         plan.reservations.keys.forEach { reservations.importAll(it) }
         connections.compensation?.let { compensation ->
@@ -66,7 +71,7 @@ internal class ImportPasses(
                 logOf = connections::logOf,
                 ledger = connections::failureLedger,
                 checkpoints = checkpoints,
-                options = config.options(dryRun, RESTART in options),
+                options = importOptions,
                 progress = { out.println(it.render()) },
                 report = out::println,
                 running = running,
@@ -88,6 +93,7 @@ internal class ImportPasses(
         connections: MigrationConnections,
         checkpoints: CheckpointRepository,
         keys: ImportedKeys,
+        overwriteCompensation: Boolean = false,
     ): Int {
         val cutover = CutoverRecorder.of(plan, connections)
         val importer = importer(
@@ -105,17 +111,19 @@ internal class ImportPasses(
         }
         plan.aggregates.keys.forEach { importer.tailOnce(it) }
         recordCutover(cutover)
+        val restartOptions = config.options(restart = true, overwriteCompensation = overwriteCompensation)
         ReservationImporter(
             source = connections.source,
             reservations = connections.reservations,
             plan = plan,
             store = connections::reservationStore,
             checkpoints = checkpoints,
-            options = config.options(restart = true),
+            options = restartOptions,
             progress = { out.println(it.render()) },
             report = out::println,
             imported = keys,
             running = running,
+            batchOps = { connections.reservationBatchOps(config.concurrency) },
         ).let { reservations -> plan.reservations.keys.forEach { reservations.importAll(it) } }
         connections.compensation?.let { compensation ->
             CompensationImporter(
@@ -124,7 +132,7 @@ internal class ImportPasses(
                 logOf = connections::logOf,
                 ledger = connections::failureLedger,
                 checkpoints = checkpoints,
-                options = config.options(restart = true),
+                options = restartOptions,
                 progress = { out.println(it.render()) },
                 report = out::println,
                 running = running,

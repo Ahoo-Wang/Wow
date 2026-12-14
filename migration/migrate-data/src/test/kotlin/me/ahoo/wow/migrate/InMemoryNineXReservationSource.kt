@@ -39,6 +39,8 @@ internal class InMemoryNineXReservationSource(
     override fun prepareKeys(): Map<String, Long> =
         keys.groupingBy { it.name }.eachCount().mapValues { it.value.toLong() }.toSortedMap()
 
+    override fun count(name: String): Long = keys.count { it.name == name }.toLong()
+
     override fun keys(name: String, after: String?, limit: Int): List<NineXPreparedKey> =
         keys.filter { it.name == name && (after == null || it.key > after) }.sortedBy { it.key }.take(limit)
 

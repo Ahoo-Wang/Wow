@@ -13,16 +13,12 @@
 
 package me.ahoo.wow.migrate
 
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The 9.x `PrepareKey` [mapping] whose keys instances of [aggregate] own; [exclusionOf] gives the entry excluding an
@@ -39,14 +35,49 @@ internal class ReservationPlan(
      * for a [ReservationTenancy.SYSTEM] mapping. Why it has none when the value holds no id, the map excludes the
      * instance, no stream has the id, or streams of several tenants do.
      */
-    fun ownerOf(key: NineXPreparedKey, source: NineXEventSource): KeyOwner {
-        val id = key.ownerId(mapping.ownerId) ?: return KeyOwner.Unresolved(
-            if (mapping.ownerId == null) "its value is not an id" else "its value has no id at ${mapping.ownerId}",
-        )
-        exclusionOf(aggregate.source, id)?.let { exclusion ->
-            return KeyOwner.Unresolved("its owner, the ${exclusion.subject()}, is excluded: ${exclusion.reason}")
+    fun ownerOf(key: NineXPreparedKey, source: NineXEventSource): KeyOwner =
+        ownersOf(listOf(key), source).single()
+
+    /**
+     * Resolves the V10 owners of all [keys] in one batched 9.x tenant query ([NineXEventSource.tenantsOf], #7954),
+     * preserving the input order and identical unresolved reasons as [ownerOf].
+     */
+    fun ownersOf(keys: List<NineXPreparedKey>, source: NineXEventSource): List<KeyOwner> {
+        if (keys.isEmpty()) {
+            return emptyList()
         }
-        val tenants = source.tenantsOf(aggregate.source, id)
+        val candidateIds = arrayOfNulls<String>(keys.size)
+        val unresolved = arrayOfNulls<KeyOwner.Unresolved>(keys.size)
+        val toLookup = ArrayList<String>(keys.size)
+        keys.forEachIndexed { index, key ->
+            val id = key.ownerId(mapping.ownerId)
+            if (id == null) {
+                unresolved[index] = KeyOwner.Unresolved(
+                    if (mapping.ownerId == null) {
+                        "its value is not an id"
+                    } else {
+                        "its value has no id at ${mapping.ownerId}"
+                    },
+                )
+            } else {
+                val exclusion = exclusionOf(aggregate.source, id)
+                if (exclusion != null) {
+                    unresolved[index] = KeyOwner.Unresolved(
+                        "its owner, the ${exclusion.subject()}, is excluded: ${exclusion.reason}",
+                    )
+                } else {
+                    candidateIds[index] = id
+                    toLookup += id
+                }
+            }
+        }
+        val tenantsById = if (toLookup.isEmpty()) emptyMap() else source.tenantsOf(aggregate.source, toLookup)
+        return keys.indices.map { index ->
+            unresolved[index] ?: ownerForTenant(candidateIds[index]!!, tenantsById[candidateIds[index]!!].orEmpty())
+        }
+    }
+
+    private fun ownerForTenant(id: String, tenants: List<String>): KeyOwner {
         val tenantId = tenants.singleOrNull() ?: return KeyOwner.Unresolved(
             if (tenants.isEmpty()) {
                 "no 9.x stream of ${aggregate.source} has the id $id"
@@ -73,8 +104,28 @@ internal sealed interface KeyOwner {
 }
 
 /**
+ * Where [ReservationImporter] spent its time across a pass (#7955): reading 9.x keys ([readMillis]), batch-querying
+ * 9.x owner tenants ([tenantsMillis]), batch-looking up existing V10 reservations ([lookupMillis]), batch-confirming
+ * V10 reservations ([confirmMillis]), and recording keys/checkpoints ([checkpointMillis]).
+ */
+internal data class ReservationPhases(
+    val readMillis: Long = 0,
+    val tenantsMillis: Long = 0,
+    val lookupMillis: Long = 0,
+    val confirmMillis: Long = 0,
+    val checkpointMillis: Long = 0,
+) {
+    fun render(): String =
+        "worker time: read 9.x ${seconds(readMillis)}, tenants 9.x ${seconds(tenantsMillis)}, " +
+            "lookup V10 ${seconds(lookupMillis)}, confirm V10 ${seconds(confirmMillis)}, " +
+            "checkpoints ${seconds(checkpointMillis)}"
+}
+
+/**
  * The reservation import of one 9.x `PrepareKey` since it started: the confirmed keys [imported] and those [already]
  * reserved alike in V10, the [pending] and [expired] keys skipped, and the [unresolved] ones without a single owner.
+ * Reports rate ([keysPerSecond]), share done and ETA when [total] is known, and elapsed time plus [phases] once [done]
+ * (#7955).
  */
 internal data class ReservationProgress(
     val name: String,
@@ -85,12 +136,32 @@ internal data class ReservationProgress(
     val unresolved: Long,
     val done: Boolean,
     val released: Long = 0,
+    val elapsedMillis: Long = 0,
+    val total: Long? = null,
+    val handledInRun: Long = imported + already + pending + expired + unresolved,
+    val phases: ReservationPhases = ReservationPhases(),
 ) {
-    fun render(): String =
-        "PrepareKey $name reservations${if (done) " done" else ""}: ${imported + already + pending + expired + unresolved} " +
-            "keys, $imported imported, $already already there, $pending pending and $expired expired skipped, " +
-            "$unresolved without an owner" +
-            if (released > 0) "; $released imported keys released, 9.x no longer confirming them to that owner" else ""
+    /** Keys handled per second in this run. */
+    val keysPerSecond: Double get() = ratePerSecond(handledInRun, elapsedMillis)
+
+    fun render(): String {
+        val count = imported + already + pending + expired + unresolved
+        val rate = keysPerSecond
+        return buildString {
+            append("PrepareKey $name reservations${if (done) " done" else ""}: $count keys, ")
+            append("$imported imported, $already already there, $pending pending and $expired expired skipped, ")
+            append("$unresolved without an owner")
+            if (released > 0) {
+                append("; $released imported keys released, 9.x no longer confirming them to that owner")
+            }
+            append(", ${formatRate(rate, "keys")}")
+            if (done) {
+                append(" in ${seconds(elapsedMillis)}; ${phases.render()}")
+            } else {
+                appendProgressEta(count, total, rate)
+            }
+        }
+    }
 }
 
 /**
@@ -127,6 +198,7 @@ internal class ReservationImporter(
     private val clock: () -> Long = System::currentTimeMillis,
     private val imported: ImportedKeys = InMemoryImportedKeys(),
     private val running: () -> Boolean = { true },
+    private val batchOps: (suspend () -> ReservationBatchOps)? = null,
 ) {
     /** Imports the keys of the 9.x `PrepareKey` [name] not yet imported, and marks its import complete. */
     suspend fun importAll(name: String): ReservationProgress {
@@ -139,13 +211,17 @@ internal class ReservationImporter(
                     "the PrepareKey $name.",
             )
         }
+        val startedAt = clock()
+        val total = blocking { reservations.count(name) }
+        val phaseStats = PhaseStats()
+        var handledInRun = 0L
         var checkpoint = checkpoints.load().reservationsOf(name)?.takeUnless { options.restart } ?: ReservationCheckpoint()
         val recorded = HashSet<ImportedKey>()
         if (!options.dryRun && !checkpoint.completed) {
             if (checkpoint.after == null) {
                 // Saved first: a run stopped while it converges walks from the first key again, and so confirms the keys
                 // that moved to another owner after it released them.
-                checkpoints.update { it.with(name, checkpoint) }
+                timedPhase(phaseStats.checkpoint) { checkpoints.update { it.with(name, checkpoint) } }
                 checkpoint = checkpoint.copy(released = converge(name, reservationPlan, recorded))
             } else {
                 // A resumed run walks the interrupted page again; skip re-recording keys already written before the
@@ -153,36 +229,131 @@ internal class ReservationImporter(
                 imported.forEach(name) { recorded += it }
             }
         }
-        val permits = Semaphore(options.concurrency)
+        val batch = if (options.dryRun) null else (batchOps?.invoke() ?: FallbackReservationBatchOps(store(), options.concurrency))
         while (!checkpoint.completed) {
-            val page = blocking { reservations.keys(name, checkpoint.after, options.pageSize) }
+            val page = timedPhase(phaseStats.read) {
+                blocking { reservations.keys(name, checkpoint.after, options.pageSize) }
+            }
             checkpoint = if (page.isEmpty()) {
                 checkpoint.copy(completed = true)
             } else {
-                val resolved = coroutineScope {
-                    page.map { key -> async { permits.withPermit { resolve(reservationPlan, key) } } }.awaitAll()
-                }
-                val confirming = resolved.filterIsInstance<KeyStep.Confirm>()
-                imported.add(
-                    confirming
-                        .map { ImportedKey.of(name, it.key.key, it.owner.scope, it.owner.owner) }
-                        .filter { recorded.add(it) },
-                )
-                coroutineScope {
-                    confirming.map { step -> async { permits.withPermit { confirm(step) } } }.awaitAll()
-                }
-                checkpoint.counted(page.last().key, resolved.map { (it as? KeyStep.Done)?.outcome ?: KeyOutcome.IMPORTED })
+                val outcomes = processPage(name, reservationPlan, page, batch, recorded, phaseStats)
+                handledInRun += page.size
+                checkpoint.counted(page.last().key, outcomes)
             }
-            checkpoints.update { it.with(name, checkpoint) }
+            timedPhase(phaseStats.checkpoint) { checkpoints.update { it.with(name, checkpoint) } }
             if (!checkpoint.completed) {
-                progress(checkpoint.progress(name))
+                progress(checkpoint.progress(name, clock() - startedAt, total, handledInRun, phaseStats.phases()))
                 stopIfAsked(running) {
                     "the PrepareKey $name imported up to the key ${checkpoint.after}, " +
                         importResumes(options.dryRun, options.restart)
                 }
             }
         }
-        return checkpoint.progress(name).also(progress)
+        return checkpoint.progress(name, clock() - startedAt, total, handledInRun, phaseStats.phases()).also(progress)
+    }
+
+    /**
+     * Imports one [page] of [name] in at most three batched round trips (#7954): one 9.x `$in` tenant lookup, one V10
+     * batch read of existing reservations, and one V10 bulk confirm after recording the confirming keys in [imported].
+     */
+    private suspend fun processPage(
+        name: String,
+        reservationPlan: ReservationPlan,
+        page: List<NineXPreparedKey>,
+        batch: ReservationBatchOps?,
+        recorded: MutableSet<ImportedKey>,
+        phaseStats: PhaseStats,
+    ): List<KeyOutcome> {
+        val now = clock()
+        val outcomes = arrayOfNulls<KeyOutcome>(page.size)
+        val confirmedIndices = ArrayList<Int>(page.size)
+        val confirmedKeys = ArrayList<NineXPreparedKey>(page.size)
+        page.forEachIndexed { index, key ->
+            when {
+                key.expired(now) -> outcomes[index] = KeyOutcome.EXPIRED
+                !key.confirmed -> outcomes[index] = KeyOutcome.PENDING
+                else -> {
+                    confirmedIndices += index
+                    confirmedKeys += key
+                }
+            }
+        }
+        if (confirmedKeys.isEmpty()) {
+            return outcomes.map { it!! }
+        }
+        val resolvedOwners = timedPhase(phaseStats.tenants) {
+            blocking { reservationPlan.ownersOf(confirmedKeys, source) }
+        }
+        val found = ArrayList<FoundKey>(confirmedKeys.size)
+        confirmedIndices.forEachIndexed { pos, pageIndex ->
+            val key = confirmedKeys[pos]
+            when (val owner = resolvedOwners[pos]) {
+                is KeyOwner.Unresolved -> {
+                    report("UNRESOLVED PrepareKey $key: ${owner.reason}; the key is not imported")
+                    outcomes[pageIndex] = KeyOutcome.UNRESOLVED
+                }
+                is KeyOwner.Found -> {
+                    if (options.dryRun) {
+                        outcomes[pageIndex] = KeyOutcome.IMPORTED
+                    } else {
+                        found += FoundKey(pageIndex, key, owner)
+                    }
+                }
+            }
+        }
+        if (found.isNotEmpty()) {
+            confirmFoundKeys(name, reservationPlan, found, checkNotNull(batch), recorded, phaseStats, outcomes)
+        }
+        return outcomes.map { it!! }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun confirmFoundKeys(
+        name: String,
+        reservationPlan: ReservationPlan,
+        found: List<FoundKey>,
+        batch: ReservationBatchOps,
+        recorded: MutableSet<ImportedKey>,
+        phaseStats: PhaseStats,
+        outcomes: Array<KeyOutcome?>,
+    ) {
+        val type = reservationPlan.aggregate.target
+        val existing = timedPhase(phaseStats.lookup) {
+            batch.findAll(type, found.map { ReservationKeyRef(it.owner.scope, it.key.key) })
+        }
+        val confirming = ArrayList<FoundKey>(found.size)
+        for (entry in found) {
+            val held = existing[ReservationKeyRef(entry.owner.scope, entry.key.key)]
+            if (held != null && held.confirmed && held.owner == entry.owner.owner) {
+                outcomes[entry.pageIndex] = KeyOutcome.ALREADY
+            } else {
+                confirming += entry
+            }
+        }
+        if (confirming.isEmpty()) {
+            return
+        }
+        timedPhase(phaseStats.checkpoint) {
+            imported.add(
+                confirming
+                    .map { ImportedKey.of(name, it.key.key, it.owner.scope, it.owner.owner) }
+                    .filter { recorded.add(it) },
+            )
+        }
+        val confirmOutcomes = timedPhase(phaseStats.confirm) {
+            batch.confirmAll(type, confirming.map { ReservationConfirm(it.owner.scope, it.key.key, it.owner.owner) })
+        }
+        confirming.zip(confirmOutcomes).forEach { (entry, outcome) ->
+            if (outcome is ConfirmOutcome.Taken) {
+                throw MigrationException(
+                    "The 9.x PrepareKey ${entry.key} of ${entry.owner.owner} is held in V10 by ${outcome.by.owner} " +
+                        "(${entry.owner.scope}), which this import did not confirm: release one of them, or map the " +
+                        "PrepareKey to another namespace or tenancy.",
+                )
+            }
+            outcomes[entry.pageIndex] = KeyOutcome.IMPORTED
+        }
     }
 
     /**
@@ -222,42 +393,6 @@ internal class ReservationImporter(
         return released
     }
 
-    /** What to do with [key]: count it, or confirm it for its owner. */
-    private suspend fun resolve(reservationPlan: ReservationPlan, key: NineXPreparedKey): KeyStep {
-        if (key.expired(clock())) {
-            return KeyStep.Done(KeyOutcome.EXPIRED)
-        }
-        if (!key.confirmed) {
-            return KeyStep.Done(KeyOutcome.PENDING)
-        }
-        val owner = blocking { reservationPlan.ownerOf(key, source) }
-        if (owner is KeyOwner.Unresolved) {
-            report("UNRESOLVED PrepareKey $key: ${owner.reason}; the key is not imported")
-            return KeyStep.Done(KeyOutcome.UNRESOLVED)
-        }
-        owner as KeyOwner.Found
-        if (options.dryRun) {
-            return KeyStep.Done(KeyOutcome.IMPORTED)
-        }
-        val held = store().find(owner.scope, key.key)
-        if (held != null && held.confirmed && held.owner == owner.owner) {
-            return KeyStep.Done(KeyOutcome.ALREADY)
-        }
-        return KeyStep.Confirm(key, owner)
-    }
-
-    private suspend fun confirm(step: KeyStep.Confirm) {
-        val (key, owner) = step
-        val outcome = store().confirm(owner.scope, key.key, owner.owner, ReservationStore.UNVERSIONED)
-        if (outcome is ConfirmOutcome.Taken) {
-            throw MigrationException(
-                "The 9.x PrepareKey $key of ${owner.owner} is held in V10 by ${outcome.by.owner} " +
-                    "(${owner.scope}), which this import did not confirm: release one of them, or map the PrepareKey " +
-                    "to another namespace or tenancy.",
-            )
-        }
-    }
-
     private fun ReservationCheckpoint.counted(after: String, outcomes: List<KeyOutcome>): ReservationCheckpoint {
         fun count(outcome: KeyOutcome) = outcomes.count { it == outcome }.toLong()
         return copy(
@@ -270,15 +405,45 @@ internal class ReservationImporter(
         )
     }
 
-    private fun ReservationCheckpoint.progress(name: String) =
-        ReservationProgress(name, imported, already, pending, expired, unresolved, completed, released)
+    private fun ReservationCheckpoint.progress(
+        name: String,
+        elapsedMillis: Long,
+        total: Long?,
+        handledInRun: Long,
+        phases: ReservationPhases,
+    ) = ReservationProgress(
+        name = name,
+        imported = imported,
+        already = already,
+        pending = pending,
+        expired = expired,
+        unresolved = unresolved,
+        done = completed,
+        released = released,
+        elapsedMillis = elapsedMillis,
+        total = total,
+        handledInRun = handledInRun,
+        phases = phases,
+    )
 
     private enum class KeyOutcome { IMPORTED, ALREADY, PENDING, EXPIRED, UNRESOLVED }
 
-    private sealed interface KeyStep {
-        data class Done(val outcome: KeyOutcome) : KeyStep
+    private class FoundKey(val pageIndex: Int, val key: NineXPreparedKey, val owner: KeyOwner.Found)
 
-        data class Confirm(val key: NineXPreparedKey, val owner: KeyOwner.Found) : KeyStep
+    private class PhaseStats {
+        val read = AtomicLong()
+        val tenants = AtomicLong()
+        val lookup = AtomicLong()
+        val confirm = AtomicLong()
+        val checkpoint = AtomicLong()
+
+        fun phases(): ReservationPhases = ReservationPhases(
+            readMillis = read.get() / NANOS_PER_MILLI,
+            tenantsMillis = tenants.get() / NANOS_PER_MILLI,
+            lookupMillis = lookup.get() / NANOS_PER_MILLI,
+            confirmMillis = confirm.get() / NANOS_PER_MILLI,
+            checkpointMillis = checkpoint.get() / NANOS_PER_MILLI,
+        )
     }
 }
 
@@ -326,12 +491,29 @@ internal data class ReservationComparisonResult(
     val differ: Long,
     val unresolved: Long,
     val stale: Long = 0,
+    val elapsedMillis: Long = 0,
+    val total: Long? = null,
+    val walked: Long = compared + unresolved,
+    val done: Boolean = true,
 ) {
     val passed: Boolean get() = differ == 0L && stale == 0L
 
-    fun render(): String =
-        "PrepareKey $name compared: $compared confirmed keys, $differ differ, $unresolved without an owner; " +
-            "$stale imported keys no longer confirmed to their owner in 9.x"
+    /** Keys walked per second. */
+    val keysPerSecond: Double get() = ratePerSecond(walked, elapsedMillis)
+
+    fun render(): String = buildString {
+        if (done) {
+            append(
+                "PrepareKey $name compared: $compared confirmed keys, $differ differ, $unresolved without an owner; "
+            )
+            append("$stale imported keys no longer confirmed to their owner in 9.x, ")
+            append("${formatRate(keysPerSecond, "keys")} in ${seconds(elapsedMillis)}")
+        } else {
+            append("PrepareKey $name comparing: $walked keys, $compared confirmed, $differ differ, ")
+            append("$unresolved without an owner, ${formatRate(keysPerSecond, "keys")}")
+            appendProgressEta(walked, total, keysPerSecond)
+        }
+    }
 }
 
 /** Compares the 9.x `PrepareKey`s with the V10 reservations, every key on every run. */
@@ -344,17 +526,25 @@ internal class ReservationComparison(
     private val imported: ImportedKeys = InMemoryImportedKeys(),
     private val report: (String) -> Unit = {},
     private val running: () -> Boolean = { true },
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val batchOps: (suspend () -> ReservationBatchOps)? = null,
 ) {
     suspend fun compare(name: String): ReservationComparisonResult {
         val reservationPlan = plan.reservations[name]
             ?: throw MigrationException("migration-map.json does not map the 9.x PrepareKey $name.")
-        var result = ReservationComparisonResult(name, 0, 0, 0)
+        val startedAt = clock()
+        val total = blocking { reservations.count(name) }
+        val batch = batchOps?.invoke() ?: FallbackReservationBatchOps(store(), DEFAULT_CONCURRENCY)
+        var result = ReservationComparisonResult(name, 0, 0, 0, total = total, walked = 0, done = false)
         var after: String? = null
+        var walked = 0L
         do {
             val page = blocking { reservations.keys(name, after, pageSize) }
-            page.filter { it.confirmed }.forEach { key -> result = compare(reservationPlan, key, result) }
-            after = page.lastOrNull()?.key
             if (page.isNotEmpty()) {
+                result = comparePage(reservationPlan, page, batch, result)
+                walked += page.size
+                after = page.last().key
+                report(result.copy(elapsedMillis = clock() - startedAt, walked = walked, done = false).render())
                 stopIfAsked(running) {
                     "the PrepareKey $name compared up to the key $after: its comparison records no position, so the " +
                         "next compare compares it again from the first key"
@@ -378,27 +568,60 @@ internal class ReservationComparison(
                 stale++
             }
         }
-        return result.copy(stale = stale).also { report(it.render()) }
+        return result.copy(
+            stale = stale,
+            elapsedMillis = clock() - startedAt,
+            walked = walked,
+            done = true,
+        ).also { report(it.render()) }
     }
 
-    private suspend fun compare(
+    private suspend fun comparePage(
         reservationPlan: ReservationPlan,
-        key: NineXPreparedKey,
+        page: List<NineXPreparedKey>,
+        batch: ReservationBatchOps,
         result: ReservationComparisonResult,
     ): ReservationComparisonResult {
-        val owner = blocking { reservationPlan.ownerOf(key, source) }
-        if (owner is KeyOwner.Unresolved) {
-            return result.copy(unresolved = result.unresolved + 1)
+        val confirmed = page.filter { it.confirmed }
+        if (confirmed.isEmpty()) {
+            return result
         }
-        owner as KeyOwner.Found
-        val held = store().find(owner.scope, key.key)
-        val v10 = when {
-            held == null -> "(none)"
-            held.owner != owner.owner -> held.owner.toString()
-            !held.confirmed -> "${held.owner} pending"
-            else -> return result.copy(compared = result.compared + 1)
+        val owners = blocking { reservationPlan.ownersOf(confirmed, source) }
+        var compared = result.compared
+        var differ = result.differ
+        var unresolved = result.unresolved
+        val found = ArrayList<Pair<NineXPreparedKey, KeyOwner.Found>>(confirmed.size)
+        confirmed.zip(owners).forEach { (key, owner) ->
+            when (owner) {
+                is KeyOwner.Unresolved -> unresolved++
+                is KeyOwner.Found -> found += key to owner
+            }
         }
-        report("DIFFERS PrepareKey $key: 9.x ${owner.owner}, V10 $v10")
-        return result.copy(compared = result.compared + 1, differ = result.differ + 1)
+        if (found.isNotEmpty()) {
+            val existing = batch.findAll(
+                reservationPlan.aggregate.target,
+                found.map { (key, owner) -> ReservationKeyRef(owner.scope, key.key) },
+            )
+            for ((key, owner) in found) {
+                val held = existing[ReservationKeyRef(owner.scope, key.key)]
+                val v10 = when {
+                    held == null -> "(none)"
+                    held.owner != owner.owner -> held.owner.toString()
+                    !held.confirmed -> "${held.owner} pending"
+                    else -> {
+                        compared++
+                        continue
+                    }
+                }
+                report("DIFFERS PrepareKey $key: 9.x ${owner.owner}, V10 $v10")
+                compared++
+                differ++
+            }
+        }
+        return result.copy(compared = compared, differ = differ, unresolved = unresolved)
+    }
+
+    private companion object {
+        const val DEFAULT_CONCURRENCY = 8
     }
 }

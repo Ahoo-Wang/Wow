@@ -47,6 +47,7 @@ internal data class ImportOptions(
     val lookbackMillis: Long = 300_000,
     val maxUnknownRetries: Int = 3,
     val readParallelism: Int = DEFAULT_READ_PARALLELISM,
+    val overwriteCompensation: Boolean = false,
 ) {
     init {
         require(readParallelism >= 1) { "The walk reads at least one range at a time." }

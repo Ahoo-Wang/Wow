@@ -104,6 +104,9 @@ internal interface NineXSnapshotSource {
     /** How many instances of [aggregate] the 9.x event store holds: the base of the share that has a snapshot. */
     fun instances(aggregate: NineXAggregate): Long
 
+    /** How many 9.x snapshots of [aggregate] exist, for progress percentages and ETA (#7955); null when unknown. */
+    fun count(aggregate: NineXAggregate): Long? = null
+
     /** How many snapshots of [aggregate] mark their instance deleted. */
     fun deleted(aggregate: NineXAggregate): Long
 

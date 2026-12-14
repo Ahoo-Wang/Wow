@@ -396,7 +396,14 @@ internal class MigrateData(
         val roles = setOfNotNull(CheckpointRole.IMPORT, CheckpointRole.SNAPSHOT.takeIf { SNAPSHOTS in options })
         return checkpoints.holding(roles) { repository, keys ->
             val done = if (FINAL in options) {
-                passes.finalPass(plan, config, connections, repository, keys)
+                passes.finalPass(
+                    plan,
+                    config,
+                    connections,
+                    repository,
+                    keys,
+                    overwriteCompensation = OVERWRITE_COMPENSATION in options,
+                )
             } else {
                 passes.importAll(plan, config, connections, options, repository, keys)
             }
@@ -513,6 +520,7 @@ internal class MigrateData(
         private const val CONFIG = "--config"
         internal const val DRY_RUN = "--dry-run"
         internal const val RESTART = "--restart"
+        internal const val OVERWRITE_COMPENSATION = "--overwrite-compensation"
         private const val FINAL = "--final"
         private const val SNAPSHOTS = "--snapshots"
         private const val ONCE = "--once"
@@ -528,7 +536,7 @@ internal class MigrateData(
         private val KNOWN_OPTIONS = mapOf(
             DRAFT_MAP to setOf(CONFIG, OUT, FORCE, DRY_RUN),
             CHECK to setOf(CONFIG, DECODE),
-            IMPORT to setOf(CONFIG, DRY_RUN, RESTART, FINAL, SNAPSHOTS),
+            IMPORT to setOf(CONFIG, DRY_RUN, RESTART, FINAL, SNAPSHOTS, OVERWRITE_COMPENSATION),
             TAIL to setOf(CONFIG, ONCE),
             COMPARE to setOf(CONFIG, SAMPLE, RESTART),
             SNAPSHOT to setOf(CONFIG, RESTART),
@@ -542,9 +550,11 @@ internal class MigrateData(
               check     [--decode]  checks migration-map.json against the 9.x store and the V10 Manifest, then
                         with --decode reads every 9.x event with the V10 models, listing each that fails; writes
                         nothing
-              import    [--dry-run] [--restart | --final] [--snapshots]  imports the 9.x event streams into the V10
-                        log, then writes the V10 snapshots with --snapshots; --final is the final pass after 9.x
-                        stops: the tail from its checkpoint, then the reservations and compensation walked again
+              import    [--dry-run] [--restart | --final] [--snapshots] [--overwrite-compensation]  imports the 9.x
+                        event streams into the V10 log, then writes the V10 snapshots with --snapshots; --final is
+                        the final pass after 9.x stops: the tail from its checkpoint, then the reservations and
+                        compensation walked again; --overwrite-compensation overrides the guard that refuses to
+                        overwrite V10 failure ledger marks once V10 is enabled or operators amended entries
               tail      [--once]  follows what 9.x commits after the import, until stopped
               compare   [--sample <percent>] [--restart]  compares each 9.x snapshot with the V10 state rebuilt
                         from the log at its version, once done those changed since, and checks the log holds every

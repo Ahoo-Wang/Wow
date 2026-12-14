@@ -456,6 +456,35 @@ internal class MongoNineXEventSource(database: MongoDatabase) : NineXEventSource
         .distinct()
         .sorted()
 
+    override fun tenantsOf(aggregate: NineXAggregate, ids: Collection<String>): Map<String, List<String>> {
+        val distinct = ids.distinct()
+        if (distinct.isEmpty()) {
+            return emptyMap()
+        }
+        val byId = HashMap<String, MutableSet<String>>(distinct.size)
+        collectionOf(aggregate)
+            .find(
+                Filters.and(
+                    Filters.`in`(AGGREGATE_ID, distinct),
+                    Filters.eq(CONTEXT_NAME, aggregate.context),
+                    Filters.eq(VERSION, 1),
+                ),
+            )
+            .projection(Document(AGGREGATE_ID, 1).append(TENANT_ID, 1))
+            .cursor()
+            .use { cursor ->
+                while (cursor.hasNext()) {
+                    val doc = cursor.next()
+                    val aggregateId = doc.getString(AGGREGATE_ID)
+                    byId.getOrPut(aggregateId) { HashSet() } += doc.getString(TENANT_ID).orEmpty()
+                }
+            }
+        return distinct.associateWith { id -> byId[id]?.sorted().orEmpty() }
+    }
+
+    override fun countInstances(aggregate: NineXAggregate): Long = collectionOf(aggregate)
+        .countDocuments(Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), Filters.eq(VERSION, 1)))
+
     override fun ownersOtherThanIds(aggregate: NineXAggregate): Map<NineXInstanceOwner, Long> {
         val owner = Document("\$ifNull", listOf("\$$OWNER_ID", ""))
         val id = Document("\$ifNull", listOf("\$$AGGREGATE_ID", ""))

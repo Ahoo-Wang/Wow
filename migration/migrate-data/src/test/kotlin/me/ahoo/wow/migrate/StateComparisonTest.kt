@@ -74,9 +74,11 @@ class StateComparisonTest {
         orderReport.compared.assert().isEqualTo(1)
         comparison.compare(cart).passed.assert().isTrue()
         printed.last().assert()
-            .isEqualTo(
-                "example-service.cart compared: 1 of 1 instances have a 9.x snapshot (100.0%), 1 compared, 0 differ"
+            .startsWith(
+                "example-service.cart compared: 1 of 1 instances have a 9.x snapshot (100.0%), 1 compared, 0 differ, ",
             )
+            .contains("snapshots/s in ")
+            .contains("; worker time: read 9.x ")
         printed.none { it.startsWith("DIFFERS") }.assert().isTrue()
     }
 
@@ -96,7 +98,8 @@ class StateComparisonTest {
                 "DIFFERS example-service.order (0)/0VY3GwaK4OmV00E v4: paid: 9.x 25.00, V10 (none); " +
                     "paidAmount: 9.x (none), V10 25.00",
             )
-        report.render().assert().endsWith("1 compared, 1 differ; differing fields: paid (1), paidAmount (1)")
+        report.render().assert().contains("1 compared, 1 differ; differing fields: paid (1), paidAmount (1), ")
+            .contains("snapshots/s in ")
     }
 
     @Test
@@ -231,10 +234,10 @@ class StateComparisonTest {
                 printed += it
             })
             comparison().compare(order).passed.assert().isTrue()
-            comparison().compare(order).render().assert().isEqualTo(
+            comparison().compare(order).render().assert().startsWith(
                 "example-service.order compared again: 0 instances changed since the last comparison or differing " +
-                    "or failed then, 0 compared; 0 differ in all",
-            )
+                    "or failed then, 0 compared; 0 differ in all, ",
+            ).contains("instances/s in ").contains("; worker time: ")
             // 9.x takes a snapshot that differs: compared again, it is found.
             val original = NineXExample.snapshot("order-snapshot.json")
             source.put(
@@ -423,5 +426,43 @@ class StateComparisonTest {
         assertThrows<IllegalArgumentException> { CompareOptions(sample = 0) }
         assertThrows<IllegalArgumentException> { CompareOptions(sample = 101) }
         assertThrows<IllegalArgumentException> { CompareOptions(lookbackMillis = -1) }
+    }
+
+    @Test
+    fun `compare reports rate, share, ETA on intermediate pages and phase timings when done (#7955)`() = runTest {
+        imported()
+        val extra = (1..3).map { n ->
+            changed("order-snapshot.json") { node ->
+                node.put("aggregateId", "order-p-$n")
+                (node.get("state") as ObjectNode).put("id", "order-p-$n")
+            }
+        }
+        val snapshots = listOf(NineXExample.snapshot("order-snapshot.json")) + extra
+        var now = 20_000L
+        val lines = mutableListOf<String>()
+        val report = StateComparison(
+            snapshots = InMemoryNineXSnapshotSource(snapshots, events),
+            events = events,
+            plan = NineXExample.plan,
+            models = models,
+            logOf = { log },
+            checkpoints = checkpoints,
+            options = CompareOptions(pageSize = 2),
+            report = { lines += it },
+            clock = { now.also { now += 1_000L } },
+        ).compare(order)
+
+        report.total.assert().isEqualTo(4L)
+        report.handledInRun.assert().isEqualTo(4L)
+        lines.assert().anyMatch {
+            it.startsWith("example-service.order: 2 of 1 instances") && it.contains("snapshots/s (50.0% of 4, ETA ")
+        }
+        lines.last().assert()
+            .startsWith("example-service.order compared: 4 of 1 instances")
+            .contains("snapshots/s in ")
+            .contains("; worker time: read 9.x ")
+            .contains("read log ")
+            .contains("compare ")
+            .contains("checkpoints ")
     }
 }

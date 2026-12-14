@@ -89,7 +89,14 @@ class SnapshotWriterTest {
             WowJson.mapper.readTree(NineXExample.resource("order-state.json")),
         ).assert().isTrue()
         reports.last().render().assert()
-            .isEqualTo("example-service.cart snapshots done: 1 instances, 1 V10 snapshots written, 0 already there")
+            .startsWith("example-service.cart snapshots done: 1 instances, 1 V10 snapshots written, 0 already there, ")
+            .contains("instances/s in ")
+            .contains("; worker time: read 9.x ids ")
+            .contains("read log ")
+            .contains("replay ")
+            .contains("save snapshot ")
+            .contains("stamp ")
+            .contains("checkpoints ")
         checkpoints.load().snapshotsOf(cart)!!.completed.assert().isTrue()
     }
 
@@ -212,10 +219,10 @@ class SnapshotWriterTest {
         writer().writeAll(order)
         writer().writeAll(order).also {
             it.caughtUp.assert().isTrue()
-            it.render().assert().isEqualTo(
+            it.render().assert().startsWith(
                 "example-service.order snapshots caught up: 0 instances the V10 log changed since, 0 V10 snapshots " +
-                    "written, 0 already there",
-            )
+                    "written, 0 already there, ",
+            ).contains("instances/s in ").contains("; worker time: ")
         }
         writer(options = ImportOptions(restart = true)).writeAll(order).also {
             it.caughtUp.assert().isFalse()
@@ -288,7 +295,7 @@ class SnapshotWriterTest {
             it.heads.assert().isEqualTo(heads)
             it.failedInstances.assert().containsExactly(failing)
         }
-        caughtUp.render().assert().endsWith(", 1 failed: (0)/cart-null")
+        caughtUp.render().assert().contains(", 1 failed: (0)/cart-null, ").contains("instances/s in ")
         printed.last().assert().startsWith("FAILED example.cart/(0)/cart-null, the 9.x instance ")
     }
 
@@ -320,10 +327,10 @@ class SnapshotWriterTest {
                 it.written.assert().isEqualTo(1)
                 it.failed.assert().isEqualTo(2)
                 it.done.assert().isTrue()
-                it.render().assert().isEqualTo(
+                it.render().assert().startsWith(
                     "example-service.order snapshots done: 3 instances, 1 V10 snapshots written, 0 already there, " +
-                        "2 failed: (0)/later-1, (0)/later-2",
-                )
+                        "2 failed: (0)/later-1, (0)/later-2, ",
+                ).contains("instances/s in ").contains("; worker time: ")
             }
             writer.writeAll(cart).failed.assert().isEqualTo(1)
         }
@@ -346,4 +353,38 @@ class SnapshotWriterTest {
             it.failedInstances!!.map { id -> id.id }.assert().containsExactly("later-1", "later-2")
         }
     }
+
+    @Test
+    fun `snapshot progress reports rate, share, ETA on intermediate pages and phase timings when done (#7955)`() =
+        runTest {
+            val extra = (1..3).map { n ->
+                streams.first { it.aggregate == order && it.version == 1 }
+                    .let { it.copy(id = "extra-$n", aggregateId = it.aggregateId.copy(id = "extra-$n")) }
+            }
+            val many = InMemoryNineXEventSource(streams + extra)
+            imported(many)
+            var now = 10_000L
+            val lines = mutableListOf<String>()
+            val done = SnapshotWriter(
+                source = many,
+                plan = NineXExample.plan,
+                models = models,
+                logOf = { log },
+                storeOf = { store },
+                checkpoints = checkpoints,
+                options = ImportOptions(pageSize = 2),
+                progress = { lines += it.render() },
+                clock = { now.also { now += 1_000L } },
+            ).writeAll(order)
+
+            done.total.assert().isEqualTo(4L)
+            done.handledInRun.assert().isEqualTo(4L)
+            lines.first().assert()
+                .contains("example-service.order snapshots: 2 instances")
+                .contains("instances/s (50.0% of 4, ETA ")
+            lines.last().assert()
+                .contains("example-service.order snapshots done: 4 instances")
+                .contains("instances/s in ")
+                .contains("; worker time: read 9.x ids ")
+        }
 }

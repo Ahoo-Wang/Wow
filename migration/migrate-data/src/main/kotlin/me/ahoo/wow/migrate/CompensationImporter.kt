@@ -294,6 +294,9 @@ internal class CompensationImporter(
             )
         }
         var checkpoint = checkpoints.load().compensation?.takeUnless { options.restart } ?: CompensationCheckpoint()
+        if (!options.dryRun && !checkpoint.completed && !options.overwriteCompensation) {
+            protectTargetMarks()
+        }
         if (!options.dryRun && checkpoint.after == null && !checkpoint.completed) {
             // Saved first: a run stopped while it converges walks from the first execution again, and so parks again
             // what another execution still holds of an aggregate whose entry it resolved.
@@ -319,6 +322,79 @@ internal class CompensationImporter(
             }
         }
         return checkpoint.progress().also(progress)
+    }
+
+    /**
+     * Checks that the target V10 failure ledger does not already hold V10 activity or operator marks (#8912) before
+     * any converge or restate runs: refuses by default unless [ImportOptions.overwriteCompensation] is set.
+     */
+    private suspend fun protectTargetMarks() {
+        val ledger = ledger()
+        val findings = ArrayList<String>()
+        for (subscription in plan.compensation.subscriptions) {
+            var after: AggregateRef? = null
+            do {
+                val page = ledger.list(subscription, after, options.pageSize)
+                for (entry in page) {
+                    protectedReasonOf(entry)?.let { reason ->
+                        findings += "${entry.subscription.name} ${entry.ref}: $reason"
+                    }
+                }
+                after = page.lastOrNull()?.ref
+            } while (page.size == options.pageSize)
+        }
+        if (findings.isNotEmpty()) {
+            val preview = findings.take(MAX_PROTECTED_REPORTED).joinToString("; ")
+            val more = if (findings.size > MAX_PROTECTED_REPORTED) {
+                "; and ${findings.size - MAX_PROTECTED_REPORTED} more"
+            } else {
+                ""
+            }
+            throw MigrationException(
+                "Refusing to overwrite V10 failure ledger marks: the target ledger already holds V10 activity or " +
+                    "operator marks ($preview$more). Run import --final before enabling V10, or pass " +
+                    "${MigrateData.OVERWRITE_COMPENSATION} to overwrite imported compensation entries anyway.",
+            )
+        }
+    }
+
+    /**
+     * Why [entry] in the target V10 failure ledger must not be overwritten by default; null when it is an unmodified
+     * entry imported from 9.x (or one whose 9.x execution advanced during the dual run before V10 was enabled).
+     */
+    private suspend fun protectedReasonOf(entry: ParkedAggregate): String? {
+        val request = entry.request?.name ?: entry.unknownRequest
+        if (request != null) {
+            return "carries an operator request ($request)"
+        }
+        if (entry.nextAttemptAt != null) {
+            return "is already scheduled by a running V10 node"
+        }
+        val origin = CompensationPlan.originOf(entry.reason)
+            ?: return "was parked or re-parked by V10"
+        val execution = blocking { source.execution(origin) } ?: return null
+        return protectedImportedReason(entry, execution)
+    }
+
+    private fun protectedImportedReason(entry: ParkedAggregate, execution: NineXExecutionFailed): String? {
+        val expectedLastRetryAt = execution.retryAt.takeIf { execution.retries > 0 }
+        val newerV10Retry = entry.lastRetryAt != null &&
+            (expectedLastRetryAt == null || entry.lastRetryAt!! > expectedLastRetryAt)
+        if (entry.retries > execution.retries || newerV10Retry) {
+            return "was retried in V10 (${entry.retries} retries vs 9.x ${execution.retries})"
+        }
+        val expectedRecoverable = CompensationPlan.recoverableOf(execution.recoverable)
+        val expectedSpec = ParkedRetrySpec.of(
+            execution.maxRetries,
+            execution.minBackoff.seconds,
+            execution.executionTimeout.seconds,
+        )
+        val marksDiffer = entry.recoverable != expectedRecoverable || entry.retrySpec != expectedSpec
+        val nineXUnchanged = execution.retries <= entry.retries && execution.executeAt <= entry.failedAt
+        if (entry.revision > 0 && marksDiffer && nineXUnchanged) {
+            return "has operator marks modified in V10 (recoverable=${entry.recoverable}, retrySpec=${entry.retrySpec})"
+        }
+        return null
     }
 
     /** Resolves each entry the import parked whose 9.x execution no longer stands for it; returns how many. */
@@ -402,6 +478,10 @@ internal class CompensationImporter(
         CompensationProgress(imported, already, unresolved, others, completed, resolved, restated)
 
     private enum class Outcome { IMPORTED, ALREADY, RESTATED, UNRESOLVED, OTHER }
+
+    private companion object {
+        const val MAX_PROTECTED_REPORTED = 5
+    }
 }
 
 /**
