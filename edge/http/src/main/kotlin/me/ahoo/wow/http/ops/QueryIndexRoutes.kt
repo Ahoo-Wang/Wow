@@ -159,10 +159,12 @@ private class QueryIndexHandler(
         val text = body.get(AGGREGATE)?.takeIf { it.isString }?.asString()
             ?: throw badRequest("The body names one aggregate type: {\"$AGGREGATE\": \"<context>.<aggregate>\"}.")
         val dot = text.lastIndexOf('.')
-        if (dot <= 0 || dot == text.length - 1) {
+        return try {
+            require(dot > 0 && dot < text.length - 1)
+            AggregateType(text.substring(0, dot), text.substring(dot + 1))
+        } catch (_: IllegalArgumentException) {
             throw badRequest("$AGGREGATE is <context>.<aggregate>: '$text'.")
         }
-        return AggregateType(text.substring(0, dot), text.substring(dot + 1))
     }
 
     private suspend fun body(request: ServerRequest): JsonNode {

@@ -648,7 +648,7 @@ class TimerRunner(
         }
         val current = slots.current
         if (slots.expired) {
-            logger.warn { "The timer ${timer.id} was due ${(now - current.dueAt).milliseconds} ago; it expired." }
+            logger.warn { "The timer ${timer.id} was due ${slots.overdue} ago; it expired." }
             part.busy.remove(timer.id)
             val next = slots.next?.copyWith(outcome = TimerOutcomes.EXPIRED)
                 ?: current.copyWith(status = TimerStatus.CANCELLED, outcome = TimerOutcomes.EXPIRED)

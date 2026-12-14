@@ -127,6 +127,22 @@ class QueryIndexRoutesTest {
     }
 
     @Test
+    fun `a body whose aggregate names a blank context or a blank name is malformed`() {
+        listOf(
+            """{"aggregate":" .b"}""",
+            """{"aggregate":"a. "}""",
+            """{"aggregate":" . "}""",
+            """{"aggregate":".b"}""",
+        ).forEach { body ->
+            val refused = client().drop(body)
+            refused.status.assert().describedAs(body).isEqualTo(400)
+            checkNotNull(refused.body)["code"].asString().assert().describedAs(body)
+                .isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        }
+        asked.assert().isEmpty()
+    }
+
+    @Test
     fun `an ops request body with a number past 1000 digits should be refused as malformed JSON`() {
         val digits1001 = "1" + "0".repeat(1000)
         val refused = client().drop(body = """{"aggregate":"shop.cart","extra":$digits1001}""")
