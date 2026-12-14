@@ -136,9 +136,13 @@ internal class ClickHouseAggregationCompiler(
         is AggregationGroup.DatePart -> datePart(group)
     }
 
+    /**
+     * A double-valued histogram bucket: `floor(input / step) * step`, normalized to `NULL` when the bucket leaves
+     * the double range (`+inf`, `-inf`, `nan`) so both overflow directions join the single `NULL` group (#9423).
+     */
     private fun histogram(input: String, interval: Double): String {
         val step = interval.sqlLiteral()
-        return "floor($input / $step) * $step"
+        return "ifNotFinite(floor($input / $step) * $step, NULL)"
     }
 
     /**

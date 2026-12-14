@@ -323,16 +323,18 @@ class ClickHouseSqlCompilerTest {
             .contains(
                 "toDecimal128(`quantity`, 2) - positiveModulo(toDecimal128(`quantity`, 2), toDecimal128('0.25', 2))"
             )
-        // A float column holds doubles, and is bucketed in them.
+        // A float column holds doubles, and is bucketed in them, guarding non-finite overflow into NULL (#9423).
         grouped(AggregationGroup.Histogram(RATE, "g", 0.5)).assert()
-            .contains("floor(toFloat64(`rate`) / toFloat64(0.5)) * toFloat64(0.5) AS __g0")
+            .contains("ifNotFinite(floor(toFloat64(`rate`) / toFloat64(0.5)) * toFloat64(0.5), NULL) AS __g0")
         // A bucket no Decimal256 holds is refused before the store is asked.
         assertThrows<QuerySchemaValidationException> { grouped(AggregationGroup.Histogram(AMOUNT, "g", 1e75)) }
             .violation.assert().isInstanceOf(QueryViolation.StorageUnsupported::class.java)
         grouped(
             AggregationGroup.Histogram(alias = "g", interval = 2.0, expression = AggregationExpression.Field(QUANTITY))
         )
-            .assert().contains("floor(toFloat64(`quantity`) / toFloat64(2.0))").doesNotContain("isNotNull(__g0)")
+            .assert()
+            .contains("ifNotFinite(floor(toFloat64(`quantity`) / toFloat64(2.0)) * toFloat64(2.0), NULL)")
+            .doesNotContain("isNotNull(__g0)")
     }
 
     // One table of every metric's translation reads best as a single list.
