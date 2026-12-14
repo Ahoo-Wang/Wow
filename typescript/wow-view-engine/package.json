@@ -89,7 +89,6 @@
     "test:api": "node scripts/api-report.mjs"
   },
   "dependencies": {
-    "@base-ui/react": "catalog:",
     "@dnd-kit/dom": "catalog:",
     "@dnd-kit/react": "catalog:",
     "@tanstack/react-virtual": "catalog:",
@@ -99,20 +98,27 @@
     "dayjs": "catalog:",
     "dequal": "catalog:",
     "echarts": "catalog:",
-    "lucide-react": "catalog:",
     "react-day-picker": "catalog:",
-    "react-error-boundary": "catalog:",
     "react-grid-layout": "catalog:",
     "react-markdown": "catalog:"
   },
   "peerDependencies": {
     "@ahoo-wang/wow-client": "workspace:~",
+    "@base-ui/react": "catalog:peers",
+    "lucide-react": "catalog:peers",
     "mingo": "catalog:peers",
     "react": "catalog:peers",
     "react-dom": "catalog:peers",
+    "react-error-boundary": "catalog:peers",
     "react-router": "catalog:peers"
   },
   "peerDependenciesMeta": {
+    "@base-ui/react": {
+      "optional": true
+    },
+    "lucide-react": {
+      "optional": true
+    },
     "mingo": {
       "optional": true
     },
@@ -120,6 +126,9 @@
       "optional": true
     },
     "react-dom": {
+      "optional": true
+    },
+    "react-error-boundary": {
       "optional": true
     },
     "react-router": {
@@ -130,6 +139,7 @@
     "@ahoo-wang/fetcher": "catalog:",
     "@ahoo-wang/fetcher-eventstream": "catalog:",
     "@ahoo-wang/wow-client": "workspace:~",
+    "@base-ui/react": "catalog:",
     "@eslint/js": "catalog:",
     "@microsoft/api-extractor": "catalog:",
     "@rolldown/plugin-babel": "catalog:",
@@ -149,12 +159,14 @@
     "eslint-plugin-react-hooks": "catalog:",
     "globals": "catalog:",
     "jsdom": "catalog:",
+    "lucide-react": "catalog:",
     "mingo": "catalog:",
     "postcss": "catalog:",
     "postcss-prefix-selector": "catalog:",
     "prettier": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "react-error-boundary": "catalog:",
     "react-router": "catalog:",
     "shadcn": "catalog:",
     "tailwindcss": "catalog:",

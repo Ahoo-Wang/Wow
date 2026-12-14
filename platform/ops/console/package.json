@@ -27,6 +27,7 @@
     "lucide-react": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "react-error-boundary": "catalog:",
     "react-router": "catalog:",
     "tailwind-merge": "catalog:",
     "tw-animate-css": "catalog:"

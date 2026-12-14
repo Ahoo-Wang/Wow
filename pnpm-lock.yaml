@@ -562,6 +562,9 @@ importers:
       react-dom:
         specifier: 'catalog:'
         version: 19.3.1(react@19.3.1)
+      react-error-boundary:
+        specifier: 'catalog:'
+        version: 6.1.7(@types/react@19.3.3)(react@19.3.1)
       react-router:
         specifier: 'catalog:'
         version: 8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -689,6 +692,9 @@ importers:
       react-dom:
         specifier: 'catalog:'
         version: 19.3.1(react@19.3.1)
+      react-error-boundary:
+        specifier: 'catalog:'
+        version: 6.1.7(@types/react@19.3.3)(react@19.3.1)
       react-router:
         specifier: 'catalog:'
         version: 8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -829,6 +835,9 @@ importers:
       '@ahoo-wang/wow-view-store':
         specifier: workspace:*
         version: link:../wow-view-store
+      '@base-ui/react':
+        specifier: 'catalog:'
+        version: 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@chromatic-com/storybook':
         specifier: 'catalog:'
         version: 5.6.1(storybook@10.6.10(@types/react@19.3.3)(prettier@3.10.2)(react@19.3.1))
@@ -913,6 +922,9 @@ importers:
       react-dom:
         specifier: 'catalog:'
         version: 19.3.1(react@19.3.1)
+      react-error-boundary:
+        specifier: 'catalog:'
+        version: 6.1.7(@types/react@19.3.3)(react@19.3.1)
       storybook:
         specifier: 'catalog:'
         version: 10.6.10(@types/react@19.3.3)(prettier@3.10.2)(react@19.3.1)
@@ -1131,9 +1143,6 @@ importers:
 
   typescript/wow-view-engine:
     dependencies:
-      '@base-ui/react':
-        specifier: 'catalog:'
-        version: 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@dnd-kit/dom':
         specifier: 'catalog:'
         version: 0.5.4
@@ -1161,15 +1170,9 @@ importers:
       echarts:
         specifier: 'catalog:'
         version: 6.1.0
-      lucide-react:
-        specifier: 'catalog:'
-        version: 1.91.0(@types/react@19.3.3)(react@19.3.1)
       react-day-picker:
         specifier: 'catalog:'
         version: 10.0.2(@types/react@19.3.3)(react@19.3.1)
-      react-error-boundary:
-        specifier: 'catalog:'
-        version: 6.1.7(@types/react@19.3.3)(react@19.3.1)
       react-grid-layout:
         specifier: 'catalog:'
         version: 2.4.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1186,6 +1189,9 @@ importers:
       '@ahoo-wang/wow-client':
         specifier: workspace:~
         version: link:../wow-client
+      '@base-ui/react':
+        specifier: 'catalog:'
+        version: 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@eslint/js':
         specifier: 'catalog:'
         version: 10.0.1(eslint@10.17.0(jiti@2.7.0))
@@ -1243,6 +1249,9 @@ importers:
       jsdom:
         specifier: 'catalog:'
         version: 30.1.3
+      lucide-react:
+        specifier: 'catalog:'
+        version: 1.91.0(@types/react@19.3.3)(react@19.3.1)
       mingo:
         specifier: 'catalog:'
         version: 7.2.8
@@ -1261,6 +1270,9 @@ importers:
       react-dom:
         specifier: 'catalog:'
         version: 19.3.1(react@19.3.1)
+      react-error-boundary:
+        specifier: 'catalog:'
+        version: 6.1.7(@types/react@19.3.3)(react@19.3.1)
       react-router:
         specifier: 'catalog:'
         version: 8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

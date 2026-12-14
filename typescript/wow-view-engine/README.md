@@ -13,13 +13,15 @@ It is the presentation layer on top of `@ahoo-wang/wow-client` and the successor
 ```bash
 pnpm add @ahoo-wang/fetcher \
   @ahoo-wang/fetcher-eventstream @ahoo-wang/wow-client @ahoo-wang/wow-view-engine
-# the /react and /ui entries
+# the /react entry
 pnpm add react react-dom
+# the /ui entry (shares one copy with the host application)
+pnpm add react react-dom @base-ui/react lucide-react react-error-boundary
 ```
 
 The version follows Wow, so a minor release may contain breaking changes: keep the Wow packages on one minor with `save-prefix=~` or `--save-exact`, as [version ranges](https://wow.ahoo.me/typescript/compatibility#version-ranges) explains.
 
-Peer dependencies: `@ahoo-wang/wow-client` (and the fetcher packages it needs); `react` and `react-dom` only for the `/react` and `/ui` entries, `react-router` only for `/react-router`, and `mingo` only for `/testing`. The root entry runs in Node. All four are optional peers, but the UI's own dependencies (`@base-ui/react`, `lucide-react`, `@tanstack/react-virtual` and others) require React as a peer, so a package manager that installs peers (pnpm, npm) brings React in even for a host of the root entry alone, and one that does not warns that it is missing; the root entry still never loads it. To keep saved views on a Wow server, add [`@ahoo-wang/wow-view-store`](../wow-view-store/README.md) (on a Wow V10 service, with the V10 query routes as data sources). ES modules only; Node `>=22.12.0` or a current browser; TypeScript 6 or later.
+Peer dependencies: `@ahoo-wang/wow-client` (and the fetcher packages it needs); `react` and `react-dom` only for the `/react` and `/ui` entries; `@base-ui/react`, `lucide-react` and `react-error-boundary` only for `/ui`; `react-router` only for `/react-router`; and `mingo` only for `/testing`. The root entry runs in Node. Every entry-specific peer is optional, so a host using only the root or `/react` entry does not install `@base-ui/react`, `lucide-react` or `react-error-boundary`, and a `/ui` host installs them alongside its own copy to avoid duplicate bundles. The UI's remaining direct dependencies (`@tanstack/react-virtual`, `react-day-picker`, `react-grid-layout`, `react-markdown`) still require React as a peer, so a package manager that installs peers (pnpm, npm) brings React in even for a host of the root entry alone, and one that does not warns that it is missing; the root entry still never loads it. To keep saved views on a Wow server, add [`@ahoo-wang/wow-view-store`](../wow-view-store/README.md) (on a Wow V10 service, with the V10 query routes as data sources). ES modules only; Node `>=22.12.0` or a current browser; TypeScript 6 or later.
 
 ## Quick start
 

@@ -137,10 +137,19 @@ export const bins = version => [
 
 /**
  * Peers the consumer installs itself: npm installs a package's required peers
- * but never its optional ones, and the smoke imports the view engine's
- * `/react-router` (react-router) and `/testing` (mingo) entries.
+ * but never its optional ones, and the smoke imports the view engine's `/react`
+ * and `/ui` (`react-dom`, `@base-ui/react`, `lucide-react`,
+ * `react-error-boundary`), `/react-router` (`react-router`) and `/testing`
+ * (`mingo`) entries (`react` is already a required peer of `wow-react`).
  */
-const OPTIONAL_PEERS = ['react-router', 'mingo'];
+export const OPTIONAL_PEERS = [
+  '@base-ui/react',
+  'lucide-react',
+  'mingo',
+  'react-dom',
+  'react-error-boundary',
+  'react-router',
+];
 
 /**
  * The TypeScript versions every consumer compiles under, installed in the

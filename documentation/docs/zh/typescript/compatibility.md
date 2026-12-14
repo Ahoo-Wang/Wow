@@ -208,6 +208,9 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | 模块格式 | 仅 ES 模块（`"type": "module"`） | 每个发布包都只发布 ES 模块，确保一个应用始终只加载每个包的一份副本。Node.js `>=22.12.0` 上的 CommonJS 代码仍可通过 Node 的 `require(esm)` 无须任何标志直接 `require()` 加载任意包 |
 | 浏览器 | 当前的常青浏览器 | 这些包使用 `fetch`、`ReadableStream`、`TextDecoderStream` 和 `AbortSignal.any`（Chrome 116、Firefox 124、Safari 17.4） |
 | React 和 React DOM（`wow-react`、视图引擎的界面） | `^19.0.0` | 不支持 React 18：构建会导入 `react/compiler-runtime` |
+| `@base-ui/react`（只有 `wow-view-engine/ui`） | `^1.1.0` | 可选的 peer 依赖：只有 `/ui` 入口导入它；`1.1.0` 是首个提供 `@base-ui/react/csp-provider` 的版本。使用 `/ui` 的宿主自行安装以共用一份副本 |
+| `lucide-react`（只有 `wow-view-engine/ui`） | `>=0.518.0 <1.0.0 \|\| ^1.0.0` | 可选的 peer 依赖：只有 `/ui` 入口导入它；`0.518.0` 是首个导出 `/ui` 用到的全部 `*Icon` 符号的版本 |
+| `react-error-boundary`（只有 `wow-view-engine/ui`） | `^6.0.0` | 可选的 peer 依赖：只有 `/ui` 入口导入它 |
 | React Router（只有 `wow-view-engine/react-router`） | `^7.0.0 \|\| ^8.0.0` | 可选的 peer 依赖：只有那个入口导入它 |
 | mingo（只有 `wow-view-engine/testing`） | `^7.2.4` | 可选的 peer 依赖：只有那个入口导入它，用于 `memorySource` 的查询语义；由宿主的测试安装 |
 | TypeScript | `>=6.0` | CI 以使用者的身份，在 TypeScript 6.0 和最新的 7.x 上对打包后的包做类型检查；`moduleResolution` 为 `Bundler`、`NodeNext`（ESM 及经 `require(esm)` 的 CommonJS）或 `Node16`（ESM） |
