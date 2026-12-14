@@ -33,6 +33,17 @@ export const RUNNER_PROFILES = {
     testMaxParallelForks: 4,
     gradlePluginTestMaxParallelForks: 4,
   },
+  'gcp-c3d-16-nocache': {
+    machineType: 'c3d-standard-16',
+    fallbackMachineTypes: ['c2d-standard-16', 'n2-standard-16'],
+    spot: true,
+    noCache: true,
+    diskType: 'pd-ssd',
+    diskSizeGb: 100,
+    maxRunSeconds: 7200,
+    testMaxParallelForks: 4,
+    gradlePluginTestMaxParallelForks: 4,
+  },
   'gcp-c3d-8': {
     machineType: 'c3d-standard-8',
     fallbackMachineTypes: ['c2d-standard-8', 'n2-standard-8'],
@@ -162,10 +173,10 @@ export function authorizeWorkflowRun(
  */
 export function cachePolicyForJob(
   workflowRun,
-  { allowedRepository, cacheReadUrl, cacheWriteUrl },
+  { allowedRepository, cacheReadUrl, cacheWriteUrl, noCache = false },
 ) {
   const tags = ['wow-ci-runner'];
-  if (!authorizeWorkflowRun(workflowRun, allowedRepository).allowed) {
+  if (noCache || !authorizeWorkflowRun(workflowRun, allowedRepository).allowed) {
     return { tags, internalCacheUrl: '', push: false };
   }
   const workflowName = workflowRun?.name ?? '';
@@ -638,6 +649,7 @@ async function createRunnerVm(
     allowedRepository: config.allowedRepository,
     cacheReadUrl: config.cacheReadUrl,
     cacheWriteUrl: config.cacheWriteUrl,
+    noCache: Boolean(profile.noCache),
   });
   const startupScript = buildStartupScript({
     jitConfig,

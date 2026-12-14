@@ -201,6 +201,24 @@ test('cachePolicyForJob enforces authoritative run verification, read-only vs ma
     },
   );
 
+  // noCache profiles never receive cache URLs or writer tags even for trusted cache-writer runs (#8472 / #9442).
+  assert.deepEqual(
+    cachePolicyForJob(
+      sameRepoRun({
+        name: 'GCP Cache Warm',
+        path: CACHE_WRITE_WORKFLOW_PATH,
+        event: 'push',
+        head_branch: 'main',
+      }),
+      { ...urls, noCache: true },
+    ),
+    {
+      tags: ['wow-ci-runner'],
+      internalCacheUrl: '',
+      push: false,
+    },
+  );
+
   // Deploy / Pages workflows NEVER get any cache URL (#8472).
   for (const workflowName of [
     'Documentation Build and Deploy',
@@ -328,6 +346,15 @@ test('CI workflows opt in to GCP runners only via repository variables and isola
       `budget-guarded variable ${name} is unused in workflows`,
     );
   }
+
+  // documentation-deploy.yml is a cold deploy workflow (#8472): it must use the dedicated
+  // cache-free runner label so it never shares a pool with cache-enabled CI VMs (#9442).
+  const dokka = workflowJobs('documentation-deploy.yml').dokka;
+  assert.match(
+    dokka.body,
+    /runs-on:\s*\$\{\{\s*vars\.WOW_GCP_RUNNER_HEAVY != '' && 'gcp-c3d-16-nocache' \|\| 'ubuntu-latest'\s*\}\}/,
+  );
+  assert.equal(RUNNER_PROFILES['gcp-c3d-16-nocache'].noCache, true);
 
   // gcp-cache-warm.yml never runs on pull_request, holds no secrets, disables Actions cache.
   assert.ok(!triggersOf('gcp-cache-warm.yml').includes('pull_request'));
