@@ -105,8 +105,16 @@ internal class RetryWalk(
     private val window = TreeMap<Int, SourcedEntry>()
 
     /** The highest ordinal handled by this walk so far, null before any entry is handled. */
-    var last: Long? = null
-        private set
+    private var last: Long? = null
+
+    /** The highest source sequence covered by this walk through [last], null before any entry is handled. */
+    private var lastSequence: Long? = null
+
+    /** The highest ordinal and source sequence covered by this walk, null before any entry is handled. */
+    val retried: Retried?
+        get() = last?.let { Retried(it, lastSequence!!) }
+
+    internal class Retried(val ordinal: Long, val sequence: Long)
 
     /**
      * Streams [entries] through [handle], stopping on the first failure (or gap / undecodable barrier), returning
@@ -139,7 +147,7 @@ internal class RetryWalk(
         if (failure != null) {
             return RetryStopped(entry, failure, source.sourcePosition(entry))
         }
-        last = ordinal
+        recordHandled(ordinal, entry)
         return null
     }
 
@@ -176,6 +184,7 @@ internal class RetryWalk(
         val ordinal = source.ordinalOf(entry)
         if (last != null && ordinal <= last!!) {
             // A copy the topic holds twice, or a late version past an accepted gap.
+            recordSequence(entry)
             return null
         }
         val version = entry.stream.version
@@ -263,9 +272,19 @@ internal class RetryWalk(
         if (failure != null) {
             return RetryStopped(entry, failure, lowestPosition(entry, extra))
         }
-        last = ordinal
+        recordHandled(ordinal, entry)
         expected = entry.stream.version + 1
         return null
+    }
+
+    private fun recordHandled(ordinal: Long, entry: SourcedEntry) {
+        last = ordinal
+        recordSequence(entry)
+    }
+
+    private fun recordSequence(entry: SourcedEntry) {
+        val sequence = entry.position.sequence
+        lastSequence = lastSequence?.let { maxOf(it, sequence) } ?: sequence
     }
 
     /** Whether a missing [expected] version counts as a gap: always on a gap park, and after the first handled entry. */

@@ -366,8 +366,15 @@ class WowPropertiesTest {
         )
         properties.subscription.options().starts.assert().isEmpty()
         val invalid = bind("wow.subscriptions.[shop.Mail.send].start" to "soon")
-        assertThrows<IllegalArgumentException> { invalid.subscription.options(invalid.subscriptions) }
-            .message.assert().contains("soon")
+        val badStart = assertThrows<WowConfigurationException> { invalid.subscription.options(invalid.subscriptions) }
+        badStart.key.assert().isEqualTo("wow.subscriptions.[shop.Mail.send].start")
+        badStart.message.assert().contains("soon")
+        // Through serviceNodeOptions the outer wow.subscription wrapper must keep the entry's start key (#9001).
+        val nodeBadStart = assertThrows<WowConfigurationException> {
+            invalid.serviceNodeOptions(Routing.PARTITIONED, emptySet(), transport = false)
+        }
+        nodeBadStart.key.assert().isEqualTo("wow.subscriptions.[shop.Mail.send].start")
+        nodeBadStart.message.assert().contains("soon")
         // A name is unique within its context alone: a key without one names no subscription.
         val bare = bind("wow.subscriptions.[Mail].start" to "end")
         val unnamed = assertThrows<WowConfigurationException> { bare.subscription.options(bare.subscriptions) }

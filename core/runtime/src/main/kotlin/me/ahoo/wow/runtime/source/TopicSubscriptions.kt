@@ -64,6 +64,7 @@ import me.ahoo.wow.spi.transport.PartitionedSource
 import java.time.Clock
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 /**
  * The [subscriptions] of one node that read another context's published [topic]: the
@@ -145,6 +146,8 @@ class TopicSubscriptions internal constructor(
      * `num.partitions`; false for receipts topics, which allow any partition count.
      */
     private val requireValidPartitions: Boolean = true,
+    /** Measures partition ownership reconcile and fence durations; a test passes its virtual time (#8501). */
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : SubscriptionPauses {
     /**
      * The subscriptions of a topic of published state events, read as [TopicEntries]; the internal constructor takes
@@ -172,6 +175,7 @@ class TopicSubscriptions internal constructor(
         membership: ServiceMembership? = null,
         catchUps: Semaphore? = null,
         fatals: NodeFatals = NodeFatals.NONE,
+        timeSource: TimeSource = TimeSource.Monotonic,
     ) : this(
         service,
         topic,
@@ -195,6 +199,7 @@ class TopicSubscriptions internal constructor(
         membership,
         catchUps,
         fatals,
+        timeSource = timeSource,
     )
 
     /** The lease group of the topic's partitions: `(service, "topic:<topic>")`. */
@@ -387,6 +392,7 @@ class TopicSubscriptions internal constructor(
             cluster,
             runtime,
             context + fatals.contextOf(Component.OWNERSHIP, group.display),
+            timeSource = timeSource,
             membership = membership,
             observer = observer,
         )

@@ -13,11 +13,14 @@
 
 package me.ahoo.wow.runtime.state
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.testTimeSource
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -44,6 +47,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** [KernelStateReads] and [StateReads.NONE] for what they do not serve. */
 class KernelStateReadsTest {
@@ -199,10 +203,15 @@ class KernelStateReadsTest {
         lost.at(cart, 3)!!.firstEventTime.assert().isEqualTo(7L)
     }
 
-    private fun waiting(wait: Duration, store: SnapshotStore = snapshots) = KernelStateReads(
+    private fun waiting(
+        wait: Duration,
+        store: SnapshotStore = snapshots,
+        timeSource: TimeSource = TimeSource.Monotonic,
+    ) = KernelStateReads(
         registry,
         mapOf(CONTEXT to KernelStateReads.ContextReads(Kernel(log), store)),
         minVersionWait = wait,
+        timeSource = timeSource,
     )
 
     @Test
@@ -275,7 +284,8 @@ class KernelStateReadsTest {
     }
 
     @Test
-    fun `waiting on a snapshot beyond its log warns once instead of once per poll (#7647)`(): Unit = runBlocking {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `waiting on a snapshot beyond its log warns once instead of once per poll (#7647)`(): Unit = runTest {
         // Case 1: snapshot exists, log holds none of its streams.
         snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 1 }, 1, Scope.NONE, 1L, 1L))
         val emptyLogLoads = AtomicInteger()
@@ -284,8 +294,8 @@ class KernelStateReadsTest {
                 snapshots.load(ref).also { emptyLogLoads.incrementAndGet() }
         }
         LoggedEvents.of<Kernel>().use { logged ->
-            waiting(180.milliseconds, countedEmpty).latest(cart, 2).assert().isNull()
-            emptyLogLoads.get().assert().isGreaterThanOrEqualTo(3)
+            waiting(180.milliseconds, countedEmpty, testTimeSource).latest(cart, 2).assert().isNull()
+            emptyLogLoads.get().assert().isEqualTo(5)
             logged.messages.filter { "beyond its log" in it }.assert().hasSize(1)
         }
         // Case 2: snapshot is ahead of the log's highest committed version (v2 snapshot, v1 in log).
@@ -297,8 +307,8 @@ class KernelStateReadsTest {
                 snapshots.load(ref).also { aheadLoads.incrementAndGet() }
         }
         LoggedEvents.of<Kernel>().use { logged ->
-            waiting(180.milliseconds, countedAhead).latest(cart, 3)!!.version.assert().isEqualTo(1)
-            aheadLoads.get().assert().isGreaterThanOrEqualTo(3)
+            waiting(180.milliseconds, countedAhead, testTimeSource).latest(cart, 3)!!.version.assert().isEqualTo(1)
+            aheadLoads.get().assert().isEqualTo(5)
             logged.messages.filter { "beyond its log" in it }.assert().hasSize(1)
         }
     }

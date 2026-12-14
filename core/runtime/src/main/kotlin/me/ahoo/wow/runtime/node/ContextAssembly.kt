@@ -319,6 +319,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             options.cluster,
             logGroups.first().subscriptions,
             wiring.contextOf(Component.OWNERSHIP, group.display),
+            timeSource = wiring.timeSource,
             // Connected ahead of the first forward, so its timeout is not spent opening a connection.
             peers = { peer -> if (options.routing == Routing.PARTITIONED) channel.connect(peer.address) },
             intake = intake,

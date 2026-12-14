@@ -139,6 +139,8 @@ internal class NodeAssembly(
     failureDescribers: List<FailureDescriber> = emptyList(),
     /** Where each type's `events` model is served from, which must keep its history's attributes current. */
     private val eventsSources: EventsSources = EventsSources.NONE,
+    /** Measures partition ownership reconcile and fence durations; a test passes its virtual time (#8501). */
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) {
     /** The jobs of each context's `@OnSchedule` handlers, by the name of the subscription that runs each. */
     private val declaredJobs: Map<String, Map<String, ScheduleJob>> =
@@ -233,6 +235,7 @@ internal class NodeAssembly(
                 leases,
                 options.cluster,
                 Dispatchers.Default + fatals.contextOf(Component.MEMBERSHIP, service),
+                timeSource,
             )
         }
     }
@@ -347,6 +350,7 @@ internal class NodeAssembly(
         fatals,
         replayGate,
         deadlines,
+        timeSource,
     )
 
     private val contextAssembly = ContextAssembly(wiring)

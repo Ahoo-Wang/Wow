@@ -66,6 +66,7 @@ import me.ahoo.wow.spring.boot.node.WowModels
 import me.ahoo.wow.spring.boot.observability.NodeReadinessPart
 import me.ahoo.wow.spring.boot.store.BeanStoreResources
 import me.ahoo.wow.spring.boot.store.HostBackends
+import me.ahoo.wow.spring.boot.store.storeDdlKey
 import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
 import me.ahoo.wow.spring.boot.transport.ProviderSettingsSource
 import org.springframework.beans.factory.ObjectProvider
@@ -580,7 +581,7 @@ class QueryAutoConfiguration {
             ManifestTypes.events(manifest, node.contexts.keys),
             node::launchWorker,
         ) { store ->
-            store?.takeIf { wow.ifAvailable?.stores?.get(it)?.ddl != null }?.let { "wow.stores.$it.ddl" } ?: "wow.ddl"
+            storeDdlKey(wow.ifAvailable, store)
         }
 
         /**

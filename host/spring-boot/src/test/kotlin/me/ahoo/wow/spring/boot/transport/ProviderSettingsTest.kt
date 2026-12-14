@@ -156,4 +156,32 @@ class ProviderSettingsTest {
         assertThrows<WowConfigurationException> { open(mapOf("WOW_STORES_ACME_COLOUR" to "red")) }.key.assert()
             .isEqualTo("wow.stores.acme.colour")
     }
+
+    @Test
+    fun `a dotted store name reads its provider options under brackets and names them on refusal (#9184)`() {
+        val providers = StoreProviders.load(javaClass.classLoader)
+        fun open(name: String, file: Map<String, String>, type: String? = "acme") = StoreInstances.open(
+            WowProperties().apply { stores[name] = StoreProperties().apply { this.type = type } },
+            providers,
+            StoreResources.NONE,
+            settings = ProviderSettingsSource(environment(emptyMap(), file)),
+        ).getValue(name)
+        val dotted = open(
+            "main.store",
+            mapOf("wow.stores.[main.store].type" to "acme", "wow.stores.[main.store].region" to "eu-west"),
+        )
+        dotted.config.settings.option(AcmeStoreProvider.REGION).assert().isEqualTo("eu-west")
+        assertThrows<WowConfigurationException> {
+            open(
+                "main.store",
+                mapOf("wow.stores.[main.store].type" to "acme", "wow.stores.[main.store].colour" to "red"),
+            )
+        }.key.assert().isEqualTo("wow.stores.[main.store].colour")
+        assertThrows<WowConfigurationException> {
+            open("main.store", emptyMap(), type = null)
+        }.key.assert().isEqualTo("wow.stores.[main.store].type")
+        assertThrows<WowConfigurationException> {
+            open("main.store", emptyMap(), type = "auto")
+        }.key.assert().isEqualTo("wow.stores.[main.store].type")
+    }
 }

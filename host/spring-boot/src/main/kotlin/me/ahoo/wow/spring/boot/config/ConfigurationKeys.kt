@@ -474,6 +474,7 @@ class ConfigurationKeys(
          * not on the class path, and the refusal names it.
          */
         val MODULES: Map<String, String> = mapOf(
+            "wow.cocache." to "wow-cocache",
             "wow.cosid." to "wow-cosid",
         )
 

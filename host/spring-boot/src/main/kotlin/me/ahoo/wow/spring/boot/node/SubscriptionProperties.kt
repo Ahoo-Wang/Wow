@@ -119,8 +119,10 @@ class SubscriptionProperties {
             checkpointInterval = checkpointInterval.toKotlinDuration(),
             stopTimeout = stopTimeout.toKotlinDuration(),
             readRetry = readRetry.policy(),
-            starts = byId.mapNotNull { (id, settings) ->
-                settings.start?.takeIf { it.isNotBlank() }?.let { id to SubscriptionStart.parse(it) }
+            starts = subscriptions.mapNotNull { (key, settings) ->
+                settings.start?.takeIf { it.isNotBlank() }?.let { raw ->
+                    subscriptionOf(key) to configured("wow.subscriptions.[$key].start") { SubscriptionStart.parse(raw) }
+                }
             }.toMap(),
             parked = ParkedRetryOptions(
                 spec = spec,

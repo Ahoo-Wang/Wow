@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.config
 
 import me.ahoo.wow.spi.config.ProviderOption
+import me.ahoo.wow.spring.boot.store.storeKey
 import org.springframework.boot.context.properties.bind.AbstractBindHandler
 import org.springframework.boot.context.properties.bind.BindContext
 import org.springframework.boot.context.properties.bind.Bindable
@@ -272,8 +273,9 @@ internal class BoundKeys private constructor(
             }
             // A store's own settings, read by their full keys as the host reads them.
             stores.forEach { store ->
+                val prefix = storeKey(store)
                 storeOptions.forEach { option ->
-                    runCatching { ConfigurationPropertyName.of("$STORES.$store.${option.key}") }.getOrNull()?.let {
+                    runCatching { ConfigurationPropertyName.of("$prefix.${option.key}") }.getOrNull()?.let {
                         binder.bind(it, bindableOf(option), reads)
                     }
                 }
