@@ -95,6 +95,68 @@ test('a unified diff gives the lines each file adds or changes', () => {
   assert.equal(changed.has('gone.kt'), false);
 });
 
+test('diff headers with spaces, non-ASCII octal escapes, quotes, backslashes and tabs decode to repository paths (#8724)', () => {
+  const spacePath = 'typescript/wow-client/src/file with space.ts';
+  const unicodePath = 'typescript/wow-client/src/中文.ts';
+  const unicodeSpacePath = 'typescript/wow-client/src/中文 file.ts';
+  const specialPath = 'typescript/wow-client/src/a"b\\c\td.ts';
+  const diff = [
+    `diff --git a/${spacePath} b/${spacePath}`,
+    `--- a/${spacePath}\t`,
+    `+++ b/${spacePath}\t`,
+    '@@ -1,0 +2,2 @@',
+    '+export const c = 3;',
+    '+export const d = 4;',
+    'diff --git "a/typescript/wow-client/src/\\344\\270\\255\\346\\226\\207.ts" "b/typescript/wow-client/src/\\344\\270\\255\\346\\226\\207.ts"',
+    '--- "a/typescript/wow-client/src/\\344\\270\\255\\346\\226\\207.ts"',
+    '+++ "b/typescript/wow-client/src/\\344\\270\\255\\346\\226\\207.ts"',
+    '@@ -1,0 +2,1 @@',
+    '+export const e = 5;',
+    '--- "a/typescript/wow-client/src/\\344\\270\\255\\346\\226\\207 file.ts"\t',
+    '+++ "b/typescript/wow-client/src/\\344\\270\\255\\346\\226\\207 file.ts"\t',
+    '@@ -1,0 +1 @@',
+    '+export const f = 6;',
+    '--- "a/typescript/wow-client/src/a\\"b\\\\c\\td.ts"',
+    '+++ "b/typescript/wow-client/src/a\\"b\\\\c\\td.ts"',
+    '@@ -1,0 +3 @@',
+    '+export const g = 7;',
+    '--- "a/typescript/wow-client/src/deleted \\344\\270\\255.ts"',
+    '+++ /dev/null',
+    '@@ -1 +0,0 @@',
+    '-gone',
+  ].join('\n');
+
+  const changed = changedLines(diff);
+  assert.deepEqual([...changed.get(spacePath)], [2, 3]);
+  assert.deepEqual([...changed.get(unicodePath)], [2]);
+  assert.deepEqual([...changed.get(unicodeSpacePath)], [1]);
+  assert.deepEqual([...changed.get(specialPath)], [3]);
+  assert.equal(changed.size, 4);
+
+  const coverage = new Map([
+    [
+      spacePath,
+      new Map([
+        [2, 'missed'],
+        [3, 'missed'],
+      ]),
+    ],
+  ]);
+  const verdict = patchVerdict({
+    changed,
+    coverage,
+    kinds: new Set(['wow-client']),
+  });
+  assert.equal(verdict.counted, 2);
+  assert.equal(verdict.state, 'fail');
+  assert.deepEqual(verdict.uncovered, [`${spacePath}:2`, `${spacePath}:3`]);
+  assert.deepEqual(verdict.noData, [
+    unicodePath,
+    unicodeSpacePath,
+    specialPath,
+  ]);
+});
+
 test('main sources are Kotlin and Java main code and the packages’ sources, not tests or types', () => {
   for (const path of [
     KT,
@@ -162,9 +224,17 @@ coverage:
 `);
   const ignored = path => patterns.some(pattern => pattern.test(path));
   assert.ok(ignored('core/spi/src/main/kotlin/me/ahoo/wow/spi/Ddl.kt'));
+  assert.ok(ignored('examples/generated/B.kt'));
   assert.ok(ignored('examples/eshop/a/generated/B.kt'));
+  assert.ok(!ignored('examples/eshop/a/mygenerated/B.kt'));
   assert.ok(!ignored('examples/eshop/a/generated/c/B.kt'));
   assert.ok(!ignored(KT));
+  // Leading `**/` names whole path segments, not a segment suffix (#9121).
+  const leading = ignorePatterns('\nignore:\n  - "**/generated/**"\n');
+  assert.equal(leading[0].test('generated/X.kt'), true);
+  assert.equal(leading[0].test('a/b/generated/X.kt'), true);
+  assert.equal(leading[0].test('mygenerated/X.kt'), false);
+  assert.equal(leading[0].test('a/b/mygenerated/X.kt'), false);
   assert.deepEqual(ignorePatterns('coverage: {}'), []);
   // The repository's own list reads.
   assert.ok(
@@ -256,6 +326,66 @@ test('a file no report instruments warns when its kind ran, and fails when none 
     untested.message,
     /no report of their kind ran, so their tests did not: typescript\/wow-client\/src\/fetcher\.ts/,
   );
+});
+
+test('Kotlin files outside the JVM coverage scope warn instead of failing when only TypeScript ran (#9199)', () => {
+  const fixture =
+    'skills/wow-migrate/evals/h5-inputs/compensation/wow-compensation-domain/src/main/kotlin/me/ahoo/wow/compensation/domain/ExecutionFailed.kt';
+  const axon =
+    'test/benchmarks/axon-server/src/main/kotlin/me/ahoo/wow/benchmark/axon/Account.kt';
+  const diff = [
+    `diff --git a/${TS} b/${TS}`,
+    `--- a/${TS}`,
+    `+++ b/${TS}`,
+    '@@ -1,0 +2 @@',
+    '+export const covered = 2;',
+    `diff --git a/${fixture} b/${fixture}`,
+    `--- a/${fixture}`,
+    `+++ b/${fixture}`,
+    '@@ -10,0 +11 @@',
+    '+    val changed = 1',
+    `diff --git a/${axon} b/${axon}`,
+    `--- a/${axon}`,
+    `+++ b/${axon}`,
+    '@@ -1,0 +2 @@',
+    '+    val changed = 1',
+  ].join('\n');
+  const coverage = new Map([[TS, new Map([[2, 'covered']])]]);
+
+  // Only the TypeScript report ran: the two unbuilt Kotlin trees warn (noData), not fail.
+  const tsOnly = patchVerdict({
+    changed: changedLines(diff),
+    coverage,
+    kinds: new Set(['wow-client']),
+  });
+  assert.equal(tsOnly.state, 'pass');
+  assert.equal(tsOnly.percent, 100);
+  assert.deepEqual(tsOnly.untested, []);
+  assert.deepEqual(tsOnly.noData, [fixture, axon]);
+
+  // With a JVM report present, the verdict is identical.
+  const withJvm = patchVerdict({
+    changed: changedLines(diff),
+    coverage,
+    kinds: new Set(['wow-client', 'jvm']),
+  });
+  assert.equal(withJvm.state, 'pass');
+  assert.deepEqual(withJvm.untested, []);
+  assert.deepEqual(withJvm.noData, [fixture, axon]);
+
+  // A real JVM module or an unknown Kotlin tree still fails when no JVM report ran.
+  const unknown = 'unknown-module/src/main/kotlin/me/ahoo/wow/X.kt';
+  const missingJvm = patchVerdict({
+    changed: new Map([
+      [TS, new Set([2])],
+      [KT, new Set([3])],
+      [unknown, new Set([1])],
+    ]),
+    coverage,
+    kinds: new Set(['wow-client']),
+  });
+  assert.equal(missingJvm.state, 'fail');
+  assert.deepEqual(missingJvm.untested, [KT, unknown]);
 });
 
 test('ci.yml judges the patch in the coverage job and ci-gate reads its verdict', () => {

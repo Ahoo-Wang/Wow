@@ -11,7 +11,9 @@ import {
   compareTotals,
   FLAG_DROP,
   annotations,
+  hasCompleteReport,
   OVERALL_DROP,
+  readRuns,
   readTotals,
   table,
   trend,
@@ -85,20 +87,162 @@ test('a total either side lacks is shown and not compared', () => {
   );
 });
 
-test('the week-old nightly is the newest successful one at least seven days older', () => {
+test('the week-old nightly is the newest one at least seven days older whose Codecov report is complete (#9096)', async () => {
   const at = Date.parse('2026-11-06T19:00:00Z');
-  const run = (day, conclusion = 'success') => ({
+  const run = (day, conclusion = 'success', head_sha = day) => ({
     created_at: `2026-10-${day}T18:31:00Z`,
     conclusion,
-    head_sha: day,
+    head_sha,
   });
-  assert.equal(
-    weekOld([run('29'), run('31'), run('30', 'failure'), run('25')], at)
-      .head_sha,
-    '29',
+  // A failed nightly (e.g. ongoing coverage drop or unrelated flaky job) with
+  // a complete Codecov report is chosen over an older green nightly.
+  const checked = [];
+  const picked = await weekOld(
+    [
+      run('25'),
+      run('31', 'success'), // newer than a week: must not be checked
+      run('30', 'failure'), // 7 days old, failed coverage-trend, complete report
+      run('29', 'success'),
+    ],
+    at,
+    async sha => {
+      checked.push(sha);
+      return sha === '30' || sha === '29' || sha === '25';
+    },
   );
-  assert.equal(weekOld([run('31')], at), null);
+  assert.equal(picked.head_sha, '30');
+  assert.deepEqual(checked, ['30']);
+
+  // A newer failed/cancelled nightly without a complete Codecov report is
+  // skipped, falling back to the next older complete nightly, checking each
+  // commit SHA at most once.
+  const skippedChecked = [];
+  const fallback = await weekOld(
+    [
+      run('30', 'cancelled', 'sha-incomplete'),
+      run('29', 'failure', 'sha-incomplete'), // duplicate SHA: checked once
+      run('28', 'failure', 'sha-complete'),
+      run('25', 'success', 'sha-older'),
+    ],
+    at,
+    async sha => {
+      skippedChecked.push(sha);
+      return sha === 'sha-complete' || sha === 'sha-older';
+    },
+  );
+  assert.equal(fallback.head_sha, 'sha-complete');
+  assert.deepEqual(skippedChecked, ['sha-incomplete', 'sha-complete']);
+
+  // Returns null when no run is old enough or none has a complete report.
+  assert.equal(await weekOld([run('31')], at, async () => true), null);
+  assert.equal(
+    await weekOld([run('29'), run('25')], at, async () => false),
+    null,
+  );
   assert.equal(WEEK_MS, 604_800_000);
+});
+
+test('hasCompleteReport treats 404 and incomplete uploads as false, complete reports as true, and rethrows outages (#9096)', async () => {
+  const builds = { integration: 1 };
+  const merged = [
+    {
+      flags: ['integration'],
+      upload_type: 'uploaded',
+      state: 'merged',
+      name: 'integration',
+    },
+  ];
+  assert.equal(
+    await hasCompleteReport({
+      sha: 'a'.repeat(40),
+      builds,
+      uploadsOf: async () => merged,
+      totalsWithSessionsOf: async () => ({ coverage: 85, sessions: 1 }),
+    }),
+    true,
+  );
+  // A retryable 503 on a flag's totals still counts as complete (unanswered flag).
+  assert.equal(
+    await hasCompleteReport({
+      sha: 'a'.repeat(40),
+      builds,
+      uploadsOf: async () => merged,
+      totalsWithSessionsOf: async () => {
+        throw status(503);
+      },
+    }),
+    true,
+  );
+  // Missing upload on Codecov (404) or incomplete uploads returns false.
+  assert.equal(
+    await hasCompleteReport({
+      sha: 'a'.repeat(40),
+      builds,
+      uploadsOf: async () => {
+        throw status(404);
+      },
+      totalsWithSessionsOf: async () => ({ coverage: 85, sessions: 1 }),
+    }),
+    false,
+  );
+  assert.equal(
+    await hasCompleteReport({
+      sha: 'a'.repeat(40),
+      builds,
+      uploadsOf: async () => [],
+      totalsWithSessionsOf: async () => ({ coverage: 85, sessions: 1 }),
+    }),
+    false,
+  );
+  // Outages (503 on uploads) and auth errors (401) propagate instead of skipping.
+  for (const code of [503, 401]) {
+    await assert.rejects(
+      hasCompleteReport({
+        sha: 'a'.repeat(40),
+        builds,
+        uploadsOf: async () => {
+          throw status(code);
+        },
+        totalsWithSessionsOf: async () => ({ coverage: 85, sessions: 1 }),
+      }),
+      { status: code },
+    );
+  }
+});
+
+test('readRuns retries transient GitHub API errors and fails fast on 4xx (#9100)', async () => {
+  const slept = [];
+  let attempts = 0;
+  const runs = await readRuns({
+    repository: 'Ahoo-Wang/Wow',
+    api: async url => {
+      assert.match(
+        url,
+        /\/repos\/Ahoo-Wang\/Wow\/actions\/workflows\/ci\.yml\/runs\?branch=main&event=workflow_dispatch&status=completed&per_page=100$/,
+      );
+      attempts++;
+      if (attempts === 1) throw status(502);
+      if (attempts === 2)
+        throw Object.assign(new Error('timed out'), { unanswered: true });
+      return { workflow_runs: [{ head_sha: 'a'.repeat(40) }] };
+    },
+    sleep: async ms => slept.push(ms),
+  });
+  assert.deepEqual(runs, [{ head_sha: 'a'.repeat(40) }]);
+  assert.deepEqual(slept, [2_000, 4_000]);
+
+  const refusedSlept = [];
+  await assert.rejects(
+    readRuns({
+      repository: 'Ahoo-Wang/Wow',
+      api: async () => {
+        throw status(401);
+      },
+      sleep: async ms => refusedSlept.push(ms),
+    }),
+    { status: 401 },
+  );
+  assert.deepEqual(refusedSlept, []);
 });
 
 test('the report is waited for, at most 20 minutes', async () => {

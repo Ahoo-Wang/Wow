@@ -159,6 +159,80 @@ test('a Breaking section that does not open with None as a sentence still labels
   assert.equal(isBreakingTitle('fix(client)!: x'), true);
 });
 
+test('indented, nested and tilde code fences hide sample breaking markers without swallowing prose after them (#9200)', () => {
+  // Indented fence under a list item.
+  const indented = [
+    '## Goal',
+    '',
+    '- the template:',
+    '',
+    '  ```',
+    '  ## Breaking',
+    '  wow-client removes `readExact`.',
+    '  BREAKING CHANGE: sample footer',
+    '  - [x] **Breaking**: sample box',
+    '  ```',
+    '',
+    '## Changes',
+    '',
+    'A client fix.',
+  ].join('\n');
+  assert.equal(isBreakingBody(indented), false);
+
+  // Deeper indented fence under a nested list item and tilde fence.
+  const deeper = [
+    '- outer',
+    '  - inner:',
+    '',
+    '    ~~~markdown',
+    '    ## Breaking',
+    '    removed `foo`.',
+    '    ~~~',
+  ].join('\n');
+  assert.equal(isBreakingBody(deeper), false);
+
+  // Four-backtick fence wrapping inner three-backtick fence(s) and ## Breaking.
+  const nestedBalanced = [
+    '````markdown',
+    '```json',
+    '{"kind": "list"}',
+    '```',
+    '',
+    '## Breaking',
+    '',
+    'wow-client removes `readExact`.',
+    '````',
+  ].join('\n');
+  assert.equal(isBreakingBody(nestedBalanced), false);
+
+  // Odd inner three-backtick line must not close the outer four-backtick fence.
+  const nestedOdd = [
+    '````markdown',
+    'Open a fence with:',
+    '```',
+    '## Breaking',
+    'wow-client removes `readExact`.',
+    '````',
+  ].join('\n');
+  assert.equal(isBreakingBody(nestedOdd), false);
+
+  // Positive: a real ## Breaking section after an indented or nested fence still labels.
+  assert.equal(
+    isBreakingBody(`${indented}\n\n## Breaking\n\nRemoves \`oldApi\`.`),
+    true,
+  );
+  assert.equal(
+    isBreakingBody(`${nestedOdd}\n\n## Breaking\n\nRemoves \`oldApi\`.`),
+    true,
+  );
+
+  // Positive: an inline triple-backtick code span on one line does not open a fence.
+  assert.equal(
+    isBreakingBody('```inline```\n\n## Breaking\n\nRemoves `oldApi`.'),
+    true,
+  );
+});
+
 test('the pull request template asks about breaking changes the way the labeler reads them', () => {
   const template = readFileSync(
     join(ROOT, '.github/PULL_REQUEST_TEMPLATE'),

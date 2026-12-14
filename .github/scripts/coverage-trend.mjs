@@ -24,8 +24,9 @@ import {
 //
 // Pull requests judge only their changed lines (patch-coverage.mjs), so a
 // slow loss across many of them shows here. Both totals come from Codecov,
-// which holds every nightly's report; the week-old one is the newest
-// successful dispatch of ci.yml on main at least seven days older. The
+// which holds every nightly's report; the week-old one is the newest dispatch
+// of ci.yml on main at least seven days older whose Codecov report is complete
+// (so an ongoing drop or an unrelated failed job does not age the base). The
 // nightly's own report is read once Codecov holds every flag's sessions
 // (codecov-report.mjs), at most 20 minutes after its uploads. With no
 // week-old nightly, or a flag the older report lacks, there is nothing to
@@ -127,18 +128,61 @@ export async function readTotals({
   };
 }
 
-/** The newest successful run of `runs` at least a week before `at`, or null. */
-export function weekOld(runs, at) {
+/**
+ * The completed `workflow_dispatch` runs of `ci.yml` on `main`, read through
+ * `retrying` so a transient GitHub 5xx, 429 or timeout does not fail the job.
+ */
+export async function readRuns({ repository, api, sleep, log = () => {} }) {
+  const read = retrying(api, { sleep, log });
   return (
-    runs
-      .filter(
-        run =>
-          run.conclusion === 'success' &&
-          Date.parse(run.created_at) <= at - WEEK_MS,
-      )
-      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] ??
-    null
-  );
+    await read(
+      `https://api.github.com/repos/${repository}/actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&status=completed&per_page=100`,
+    )
+  ).workflow_runs;
+}
+
+/**
+ * Whether Codecov holds a commit's complete report: delegates to `reportState`,
+ * treating a 404 (a commit Codecov never received an upload for) as incomplete
+ * and rethrowing any other error.
+ */
+export async function hasCompleteReport({
+  sha,
+  uploadsOf,
+  totalsWithSessionsOf,
+  builds = AFTER_N_BUILDS,
+}) {
+  try {
+    return (await reportState({ sha, uploadsOf, totalsWithSessionsOf, builds }))
+      .complete;
+  } catch (error) {
+    if (error?.status === 404) return false;
+    throw error;
+  }
+}
+
+/**
+ * The newest completed run of `runs` at least a week before `at` whose Codecov
+ * report is complete (`hasReport(sha)`), or null. Runs are tried newest first,
+ * at most once per commit SHA: a nightly whose conclusion is not `success`
+ * (for instance because `coverage-trend` failed on an ongoing drop, or an
+ * unrelated job failed) still qualifies once Codecov holds its full report.
+ */
+export async function weekOld(runs, at, hasReport) {
+  const candidates = runs
+    .filter(
+      run =>
+        (!run.status || run.status === 'completed') &&
+        Date.parse(run.created_at) <= at - WEEK_MS,
+    )
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const seen = new Set();
+  for (const run of candidates) {
+    if (!run.head_sha || seen.has(run.head_sha)) continue;
+    seen.add(run.head_sha);
+    if (await hasReport(run.head_sha)) return run;
+  }
+  return null;
 }
 
 /**
@@ -252,20 +296,28 @@ if (
     repository: GITHUB_REPOSITORY,
     token: GITHUB_TOKEN,
   });
-  const runs = (
-    await api(
-      `https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&status=completed&per_page=100`,
-    )
-  ).workflow_runs;
-  const base = weekOld(runs, Date.now());
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const log = message => console.log(message);
+  const runs = await readRuns({
+    repository: GITHUB_REPOSITORY,
+    api,
+    sleep,
+    log,
+  });
+  const readUploads = retrying(uploadsOf, { sleep, log });
+  const base = await weekOld(runs, Date.now(), sha =>
+    hasCompleteReport({
+      sha,
+      uploadsOf: readUploads,
+      totalsWithSessionsOf,
+    }),
+  );
   if (!base) {
     console.log(
-      '::notice::no successful nightly of a week ago to compare with',
+      '::notice::no nightly of a week ago with a complete Codecov report to compare with',
     );
     process.exit(0);
   }
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const log = message => console.log(message);
   const waited = await waitForReport({
     complete: () =>
       reportState({
