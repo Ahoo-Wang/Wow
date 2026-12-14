@@ -189,6 +189,40 @@ class UnheldEventMembersTest {
         var tier: String = "sub"
     }
 
+    /** Accepted: superclass un-annotated private var shadowed by subclass `@JsonIgnore` computed getter (#9295). */
+    class SubWithIgnoredComputedSameName(level: Int) : HiddenSuperBase(level) {
+        @get:JsonIgnore
+        val tier: String get() = "L$level"
+    }
+
+    /** Refused: conflicting access marks (field READ_ONLY + getter WRITE_ONLY) drop the property from Jackson. */
+    class ConflictingAccessVar(val level: Int) {
+        @field:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        @get:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var tier: String = "default"
+    }
+
+    /** Refused: class-level `@JsonIgnoreProperties` matching `@JvmName`-renamed accessors. */
+    @JsonIgnoreProperties("seen")
+    class IgnoredByInternalNameEvent(val level: Int) {
+        @get:JvmName("getSeen")
+        @set:JvmName("setSeen")
+        var hiddenFlag: Boolean = false
+    }
+
+    /** Refused: class-level `@JsonIgnoreProperties` matching a `@JsonProperty`-renamed wire name. */
+    @JsonIgnoreProperties("wire_tier")
+    class RenamedClassIgnoredEvent(val level: Int) {
+        @JsonProperty("wire_tier")
+        var tier: String = "default"
+    }
+
+    /** Refused: class-level `@JsonIgnoreProperties` on subclass blames only the subclass var, not hidden base var. */
+    @JsonIgnoreProperties("tier")
+    class SubClassIgnoredSameNameAsSuperPrivate(level: Int) : HiddenSuperBase(level) {
+        var tier: String = "sub"
+    }
+
     /** Accepted: ignored backing field bridged by a fieldless getter and setter. */
     class SetterBridgedEvent(val level: Int) {
         @JsonIgnore
@@ -279,12 +313,15 @@ class UnheldEventMembersTest {
     ) {
         val refusal = complete(event = event.javaClass).exceptionOrNull()
         refusal.assert().describedAs(name).isInstanceOf(IllegalStateException::class.java)
-        refusal!!.message.assert().contains(
+        val found = UnheldEventMembers.problems("e", event.javaClass, WrittenModels())
+        found.map { it.toString() }.assert().describedAs("$name: exact refused members").containsExactly(site)
+        refusal!!.message.assert().isEqualTo(
             "Events whose classes hold a value given at construction or assigned after it that Wow's JSON neither " +
-                "writes nor reads: shop.vault event Opened (${event.javaClass.name}): $site",
-            "The committing node evolves from the decided event object, while every replay reads the event back " +
-                "from the log",
-            "Have Wow's JSON write it (remove what ignores it), or derive it as a computed getter.",
+                "writes nor reads: shop.vault event Opened (${event.javaClass.name}): $site. " +
+                "The committing node evolves from the decided event object, while every replay reads the event " +
+                "back from the log, where such a member is not, so the same command can decide one way on the " +
+                "committing node and another after a replay. Have Wow's JSON write it (remove what ignores it), " +
+                "or derive it as a computed getter.",
         )
         valueOf(roundTrip(event)).assert().describedAs("$name: decoded event loses decided value")
             .isNotEqualTo(valueOf(event))
@@ -329,6 +366,16 @@ class UnheldEventMembersTest {
         hiddenBack.shared.assert().isEqualTo("updated")
         hiddenBack.baseTier().assert().isEqualTo("base")
 
+        // Base un-annotated private var shadowed by subclass @JsonIgnore computed getter round-trips losslessly (#9295).
+        val shadowedJson = WowJson.mapper.writeValueAsString(SubWithIgnoredComputedSameName(5))
+        shadowedJson.assert().isEqualTo("""{"level":5,"shared":"base"}""")
+        val shadowedBack = WowJson.mapper.readValue(shadowedJson, SubWithIgnoredComputedSameName::class.java)
+        shadowedBack.tier.assert().isEqualTo("L5")
+        shadowedBack.shared.assert().isEqualTo("base")
+        shadowedBack.baseTier().assert().isEqualTo("base")
+        UnheldEventMembers.problems("e", SubWithIgnoredComputedSameName::class.java, WrittenModels()).assert().isEmpty()
+        complete(event = SubWithIgnoredComputedSameName::class.java).exceptionOrNull().assert().isNull()
+
         // The same ignored member is still allowed on a command (not stored as an event).
         complete(command = Opened::class.java).exceptionOrNull().assert().isNull()
 
@@ -349,7 +396,9 @@ class UnheldEventMembersTest {
         ) = Arguments.of(event.javaClass.simpleName, event, valueOf, "${owner.name}#$member (${why.text})")
 
         @JvmStatic
-        fun refused(): List<Arguments> = listOf(
+        fun refused(): List<Arguments> = refusedDirect() + refusedInheritedAndHeld()
+
+        private fun refusedDirect(): List<Arguments> = listOf(
             row(Opened(1, "gold"), "tier", Why.IGNORED) { (it as Opened).tier },
             row(FieldIgnoredVal(1, "gold"), "tier", Why.IGNORED) { (it as FieldIgnoredVal).tier },
             row(BodyVarIgnored(1).also { it.tier = "gold" }, "tier", Why.IGNORED) { (it as BodyVarIgnored).tier },
@@ -360,7 +409,6 @@ class UnheldEventMembersTest {
             },
             row(IgnoredDelegated(1).also { it.tier = 9 }, "tier", Why.IGNORED) { (it as IgnoredDelegated).tier },
             row(ClassIgnoredVal(1, "gold"), "tier", Why.IGNORED) { (it as ClassIgnoredVal).tier },
-            row(SupertypeIgnored(1, "gold"), "tier", Why.IGNORED) { (it as SupertypeIgnored).tier },
             row(JvmFieldTransientVar(1).also { it.tier = "gold" }, "tier", Why.TRANSIENT) {
                 (it as JvmFieldTransientVar).tier
             },
@@ -382,11 +430,27 @@ class UnheldEventMembersTest {
             row(FieldIgnoredKeptAccessorEvent(1).also { it.tier = "gold" }, "tier", Why.IGNORED) {
                 (it as FieldIgnoredKeptAccessorEvent).tier
             },
+            row(JvmFieldIgnoredVar(1).also { it.tier = "gold" }, "tier", Why.IGNORED) {
+                (it as JvmFieldIgnoredVar).tier
+            },
+        )
+
+        private fun refusedInheritedAndHeld(): List<Arguments> = listOf(
+            row(SupertypeIgnored(1, "gold"), "tier", Why.IGNORED) { (it as SupertypeIgnored).tier },
             row(SubIgnoredSameNameAsSuperPrivate(1).also { it.tier = "gold" }, "tier", Why.IGNORED) {
                 (it as SubIgnoredSameNameAsSuperPrivate).tier
             },
-            row(JvmFieldIgnoredVar(1).also { it.tier = "gold" }, "tier", Why.IGNORED) {
-                (it as JvmFieldIgnoredVar).tier
+            row(SubClassIgnoredSameNameAsSuperPrivate(1).also { it.tier = "gold" }, "tier", Why.IGNORED) {
+                (it as SubClassIgnoredSameNameAsSuperPrivate).tier
+            },
+            row(ConflictingAccessVar(1).also { it.tier = "gold" }, "tier", Why.IGNORED) {
+                (it as ConflictingAccessVar).tier
+            },
+            row(IgnoredByInternalNameEvent(1).also { it.hiddenFlag = true }, "hiddenFlag", Why.IGNORED) {
+                (it as IgnoredByInternalNameEvent).hiddenFlag
+            },
+            row(RenamedClassIgnoredEvent(1).also { it.tier = "gold" }, "tier", Why.IGNORED) {
+                (it as RenamedClassIgnoredEvent).tier
             },
             row(HoldsDetail(1, Detail("c", "gold")), "note", Why.IGNORED, Detail::class.java) {
                 (it as HoldsDetail).detail.note

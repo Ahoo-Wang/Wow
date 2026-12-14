@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.BeanDescription
@@ -102,21 +103,55 @@ internal object UnheldEventMembers {
         val entriesHeld = owner.open?.anyGetter != null && owner.anySetter != null
         val members = carriedOf(type.rawClass)
         val bridging = isBridging(writes, reads, written, read, members)
-        val ignoredNames = reads.ignoredPropertyNames + attempt {
+        val classIgnoredNames = attempt {
             reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
         }.orEmpty()
+        val memberIgnoredNames = reads.ignoredPropertyNames
         val marked = ignoreMarked(reading, reads, writes)
+        val accessMarks = accessMarksOf(reading, reads, writes)
+        val definitions = writes.findProperties() + reads.findProperties()
         return members.mapNotNull { member ->
-            val names = internalNamesOf(member, members, writes, reads)
+            val ownDefinitions = definitions.filter { definition ->
+                membersOf(definition).any { it.member in member.accessors }
+            }
+            val names = internalNamesOf(member, members, ownDefinitions)
             val writtenOrRead = names.any { it in written } || names.any { it in read }
+            val explicitlyIgnored = isExplicitlyIgnored(
+                member = member,
+                ownDefinitions = ownDefinitions,
+                names = names,
+                marked = marked,
+                accessMarks = accessMarks,
+                memberIgnoredNames = memberIgnoredNames,
+                classIgnoredNames = classIgnoredNames,
+            )
             when {
                 writtenOrRead || bridging || entriesHeld -> null
-                member.accessors.any { it in marked } || member.name in ignoredNames || names.any { it in ignoredNames } ->
-                    Triple(member.declaring, member.name, Why.IGNORED)
+                explicitlyIgnored -> Triple(member.declaring, member.name, Why.IGNORED)
                 member.transientField -> Triple(member.declaring, member.name, Why.TRANSIENT)
                 else -> null
             }
         }
+    }
+
+    @Suppress("LongParameterList")
+    private fun isExplicitlyIgnored(
+        member: Carried,
+        ownDefinitions: List<BeanPropertyDefinition>,
+        names: Set<String>,
+        marked: Set<Member>,
+        accessMarks: Map<Member, Set<JsonProperty.Access>>,
+        memberIgnoredNames: Set<String>,
+        classIgnoredNames: Set<String>,
+    ): Boolean {
+        val accesses = member.accessors.flatMapTo(HashSet()) { accessMarks[it].orEmpty() }
+        val conflictingAccess =
+            JsonProperty.Access.READ_ONLY in accesses && JsonProperty.Access.WRITE_ONLY in accesses
+        return member.accessors.any { it in marked } || conflictingAccess ||
+            ownDefinitions.any {
+                it.name in memberIgnoredNames || it.internalName in memberIgnoredNames || it.name in classIgnoredNames
+            } ||
+            names.any { it in classIgnoredNames }
     }
 
     private fun ignoreMarked(reading: DeserializationContext, vararg described: BeanDescription): Set<Member> {
@@ -127,15 +162,30 @@ internal object UnheldEventMembers {
             .mapNotNullTo(HashSet()) { it.member }
     }
 
+    private fun accessMarksOf(
+        reading: DeserializationContext,
+        vararg described: BeanDescription,
+    ): Map<Member, Set<JsonProperty.Access>> {
+        val introspector = reading.annotationIntrospector
+        val marks = HashMap<Member, MutableSet<JsonProperty.Access>>()
+        described.forEach { description ->
+            (description.classInfo.fields() + description.classInfo.memberMethods()).forEach { annotated ->
+                val access = attempt { introspector.findPropertyAccess(reading.config, annotated) }
+                val member = annotated.member
+                if (access != null && member != null) {
+                    marks.getOrPut(member) { HashSet() } += access
+                }
+            }
+        }
+        return marks
+    }
+
     private fun internalNamesOf(
         member: Carried,
         members: List<Carried>,
-        writes: BeanDescription,
-        reads: BeanDescription,
+        ownDefinitions: List<BeanPropertyDefinition>,
     ): Set<String> {
-        val names = (writes.findProperties() + reads.findProperties()).filter { definition ->
-            membersOf(definition).any { it.member in member.accessors }
-        }.mapTo(HashSet()) { it.internalName }
+        val names = ownDefinitions.mapTo(HashSet()) { it.internalName }
         if (names.isNotEmpty()) return names
         val hidden = members.any {
             it.name == member.name && it.declaring != member.declaring && member.declaring.isAssignableFrom(it.declaring)

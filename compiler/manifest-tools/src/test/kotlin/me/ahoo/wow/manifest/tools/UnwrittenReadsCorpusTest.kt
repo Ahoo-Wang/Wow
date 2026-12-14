@@ -42,8 +42,8 @@ class UnwrittenReadsCorpusTest {
             // walk holds it now on an event, its class writing nothing in its owner's place (#9143).
             UcHoldsUnwrappedMarked::class.java,
             // A write-only value unwrapped in an unwrapped value's place (`WoUnwrappedWriteOnly`): Wow's JSON writes
-            // none of it, so an event fails every read (`Knock`'s `note`), and the walk of a command's body-only values
-            // goes below the owner's own properties only, not below it (for step 4).
+            // none of it, so an event fails on `knock`, and a command's body walks below unwrapped write-only values
+            // to `Knock`'s `pin` (#9294).
             UcHoldsUnwrappedWriteOnly::class.java,
             // A platform class is walked at its holder's path and not held itself: `Random` reads a `seed` its writer
             // writes none of.
@@ -187,6 +187,12 @@ class UnwrittenReadsCorpusTest {
                 ),
             )
         } + listOf(
+            Row(
+                UcHoldsUnwrappedWriteOnly::class.java,
+                COMMAND_BODY,
+                emptyList(),
+                listOf("knock.pin, a constructor parameter of UnwrittenReadsTest\$Knock"),
+            ),
             Row(
                 UcHoldsUnwrappedWriteOnly::class.java,
                 WOW_JSON,

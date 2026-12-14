@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -75,6 +76,29 @@ class UnreadableValueTypesTest {
     data class CrateIgnored(val note: String, @JsonIgnore val onArm: () -> Unit = {})
 
     data class CrateSupplied(val note: String, val supply: Supplier<String> = Supplier { "" })
+
+    data class PairOfFn(val id: String, val pair: Pair<String, () -> Unit> = "a" to {})
+
+    data class PairOfArmed(val id: String, val pair: Pair<String, CrateArmed> = "a" to CrateArmed("n"))
+
+    data class TripleOfFn(val id: String, val triple: Triple<String, Int, () -> Unit> = Triple("a", 1, {}))
+
+    data class PairOfFnList(val id: String, val pair: Pair<String, List<() -> Unit>> = "a" to emptyList())
+
+    data class ListOfFnPair(val id: String, val pairs: List<Pair<String, () -> Unit>> = emptyList())
+
+    data class NestedPairOfFn(val id: String, val pair: Pair<Pair<String, () -> Unit>, Int> = ("a" to {}) to 1)
+
+    data class UnwrappedPairOfFn(val id: String, @field:JsonUnwrapped val pair: Pair<String, () -> Unit> = "a" to {})
+
+    data class ValidPlatformWrappers(
+        val id: String,
+        val pair: Pair<String, String> = "a" to "b",
+        val anyPair: Pair<String, Any> = "a" to "b",
+        val triple: Triple<String, Int, Boolean> = Triple("a", 1, true),
+        val intRange: IntRange = 1..3,
+        val longRange: LongRange = 1L..3L,
+    )
 
     private fun fragment(
         state: Class<*> = PlainState::class.java,
@@ -194,5 +218,64 @@ class UnreadableValueTypesTest {
             "java.util.function.Supplier",
             "UnknownSerializer",
         )
+    }
+
+    @Test
+    fun `unreadable values inside platform wrappers like Pair and Triple are refused while valid platform wrappers pass`() {
+        val pairJson = StateJson.mapper.writeValueAsString(PairOfFn("1"))
+        pairJson.assert().isEqualTo("""{"id":"1","pair":{"first":"a","second":{}}}""")
+        assertThrows<InvalidDefinitionException> {
+            StateJson.mapper.readValue(pairJson, PairOfFn::class.java)
+        }
+        val armedJson = StateJson.mapper.writeValueAsString(PairOfArmed("1"))
+        assertThrows<InvalidDefinitionException> {
+            StateJson.mapper.readValue(armedJson, PairOfArmed::class.java)
+        }
+
+        val cases = mapOf(
+            "event Pair<String, () -> Unit>" to assertThrows<IllegalStateException> {
+                complete(event = PairOfFn::class.java)
+            },
+            "state Pair<String, () -> Unit>" to assertThrows<IllegalStateException> {
+                complete(state = PairOfFn::class.java)
+            },
+            "command Pair<String, () -> Unit>" to assertThrows<IllegalStateException> {
+                complete(command = PairOfFn::class.java)
+            },
+            "route response Pair<String, () -> Unit>" to assertThrows<IllegalStateException> {
+                complete(response = PairOfFn::class.java)
+            },
+            "event Pair<String, CrateArmed>" to assertThrows<IllegalStateException> {
+                complete(event = PairOfArmed::class.java)
+            },
+            "event Triple<String, Int, () -> Unit>" to assertThrows<IllegalStateException> {
+                complete(event = TripleOfFn::class.java)
+            },
+            "event Pair<String, List<() -> Unit>>" to assertThrows<IllegalStateException> {
+                complete(event = PairOfFnList::class.java)
+            },
+            "event List<Pair<String, () -> Unit>>" to assertThrows<IllegalStateException> {
+                complete(event = ListOfFnPair::class.java)
+            },
+            "event nested Pair<Pair<String, () -> Unit>, Int>" to assertThrows<IllegalStateException> {
+                complete(event = NestedPairOfFn::class.java)
+            },
+            "event @JsonUnwrapped Pair<String, () -> Unit>" to assertThrows<IllegalStateException> {
+                complete(event = UnwrappedPairOfFn::class.java)
+            },
+        )
+        cases.forEach { (label, error) ->
+            error.message.assert().describedAs(label).contains(
+                "Payloads whose classes read a value Wow's JSON has no reader for",
+                "kotlin.jvm.functions.Function0",
+            )
+        }
+
+        complete(
+            state = ValidPlatformWrappers::class.java,
+            event = ValidPlatformWrappers::class.java,
+            command = ValidPlatformWrappers::class.java,
+            response = ValidPlatformWrappers::class.java,
+        ).defs.assert().isNotEmpty()
     }
 }
