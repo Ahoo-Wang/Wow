@@ -30,8 +30,13 @@ import org.springframework.boot.test.system.OutputCaptureExtension
  */
 @ExtendWith(OutputCaptureExtension::class)
 class StopBoundRefusalTest {
-    private fun refused(setting: Pair<String, Any>, output: CapturedOutput, group: String, reason: String) {
-        val failure = assertThrows<Exception> { startHost(setting) }
+    private fun refused(
+        output: CapturedOutput,
+        group: String,
+        reason: String,
+        vararg settings: Pair<String, Any>,
+    ) {
+        val failure = assertThrows<Exception> { startHost(*settings) }
         val refusal = generateSequence<Throwable>(failure) { it.cause }.filterIsInstance<WowConfigurationException>()
             .single()
         refusal.key.assert().isEqualTo(group)
@@ -41,9 +46,49 @@ class StopBoundRefusalTest {
         output.out.assert().containsPattern("ERROR .*--- \\[bank-service] .*LoggingFailureAnalysisReporter")
     }
 
+    private fun refused(setting: Pair<String, Any>, output: CapturedOutput, group: String, reason: String) =
+        refused(output, group, reason, setting)
+
     @Test
-    fun `a wait maximum that is not positive should be refused naming wow-wait`(output: CapturedOutput) {
-        refused("wow.wait.max-timeout" to "0s", output, "wow.wait", "The maximum wait timeout is positive.")
+    fun `a wait maximum below a millisecond or non-finite should be refused naming wow-wait`(output: CapturedOutput) {
+        refused(
+            "wow.wait.max-timeout" to "0s",
+            output,
+            "wow.wait",
+            "The maximum wait timeout is finite and one millisecond or more, not 0s.",
+        )
+        refused(
+            "wow.wait.max-timeout" to "500us",
+            output,
+            "wow.wait",
+            "The maximum wait timeout is finite and one millisecond or more, not 500us.",
+        )
+        refused(
+            "wow.wait.max-timeout" to "PT9223372036854775807S",
+            output,
+            "wow.wait",
+            "The maximum wait timeout is finite and one millisecond or more, not Infinity.",
+        )
+    }
+
+    @Test
+    fun `a wait default below a millisecond or non-finite should be refused naming wow-wait`(output: CapturedOutput) {
+        val reason = "The default wait timeout is finite and one millisecond or more, not 500us."
+        // Refused by wow.wait before wow.snapshot.load-timeout is checked (#9401).
+        refused("wow.wait.default-timeout" to "500us", output, "wow.wait", reason)
+        refused(
+            output,
+            "wow.wait",
+            reason,
+            "wow.wait.default-timeout" to "500us",
+            "wow.snapshot.load-timeout" to "100us",
+        )
+        refused(
+            "wow.wait.default-timeout" to "PT9223372036854775807S",
+            output,
+            "wow.wait",
+            "The default wait timeout is finite and one millisecond or more, not Infinity.",
+        )
     }
 
     @Test

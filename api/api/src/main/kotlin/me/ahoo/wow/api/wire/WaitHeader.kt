@@ -165,29 +165,33 @@ object WaitHeader {
     }
 
     /**
-     * [timeout] as [parseTimeout] reads it: `<n>s` when whole seconds fit in nine digits, `<n>ms` when milliseconds
-     * fit in nine digits, and an ISO-8601 duration (`PT...S`) beyond nine digits (#9183, aligned with TypeScript #9230).
+     * [timeout] as [parseTimeout] reads it: `<n>s` when whole seconds fit in nine digits, `<n>ms` when whole
+     * milliseconds fit in nine digits, and an ISO-8601 duration (`PT...S`) beyond nine digits or with sub-millisecond
+     * precision (#9183, aligned with TypeScript #9230).
      */
     fun formatTimeout(timeout: Duration): String {
         require(timeout.isFinite() && timeout >= 1.milliseconds) {
             "A wait timeout is finite and one millisecond or more: '$timeout'."
         }
-        val millis = timeout.inWholeMilliseconds
-        val seconds = millis / MILLIS_PER_SECOND
-        val remainder = (millis % MILLIS_PER_SECOND).toInt()
-        if (remainder == 0) {
-            return if (seconds <= MAX_SHORT_TIMEOUT) "${seconds}s" else "PT${seconds}S"
+        return timeout.toComponents { seconds, nanoseconds ->
+            when {
+                nanoseconds == 0 ->
+                    if (seconds <= MAX_SHORT_TIMEOUT) "${seconds}s" else "PT${seconds}S"
+
+                nanoseconds % NANOS_PER_MILLI == 0 && timeout.inWholeMilliseconds <= MAX_SHORT_TIMEOUT ->
+                    "${timeout.inWholeMilliseconds}ms"
+
+                else -> {
+                    val fraction = nanoseconds.toString().padStart(NANO_FRACTION_DIGITS, '0').trimEnd('0')
+                    "PT$seconds.${fraction}S"
+                }
+            }
         }
-        if (millis <= MAX_SHORT_TIMEOUT) {
-            return "${millis}ms"
-        }
-        val fraction = remainder.toString().padStart(FRACTION_DIGITS, '0').trimEnd('0')
-        return "PT$seconds.${fraction}S"
     }
 
-    private const val MILLIS_PER_SECOND = 1000L
+    private const val NANOS_PER_MILLI = 1_000_000
     private const val MAX_SHORT_TIMEOUT = 999_999_999L
-    private const val FRACTION_DIGITS = 3
+    private const val NANO_FRACTION_DIGITS = 9
 
     private val PARENTHESES = charArrayOf('(', ')')
 }

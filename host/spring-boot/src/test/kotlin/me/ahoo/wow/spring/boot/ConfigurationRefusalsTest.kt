@@ -101,8 +101,10 @@ class ConfigurationRefusalsTest {
             "wow.log.max-poll-interval" to "10ms",
             // The callers' tenant.
             "wow.tenant.default" to " ",
-            // The default wait: refused today as wow.cluster's forward timeout, which the operator did not set.
+            // The default and maximum waits: below a millisecond or infinite-saturating are refused by wow.wait (#9401).
             "wow.wait.default-timeout" to "0s",
+            "wow.wait.default-timeout" to "500us",
+            "wow.wait.max-timeout" to "500us",
             // The HTTP edge.
             "wow.http.errors.[wow.command.busy].status" to "200",
             // The query plane.
