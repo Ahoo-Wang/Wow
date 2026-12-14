@@ -91,6 +91,7 @@ export const BUDGET_GUARD_VARIABLES = [
   'WOW_GCP_RUNNER_HEAVY',
   'WOW_GCP_RUNNER_MEDIUM',
   'WOW_GCP_RUNNER_BENCH',
+  'WOW_GCP_E2E_RUNNER',
   'WOW_GCP_CACHE_WARM_ENABLED',
 ];
 
@@ -645,71 +646,101 @@ async function drainQueuedJobs(
   }
 
   let launched = 0;
-  const maxDrainPerCall = Math.min(initialSlots, 12);
-  const deadlineMs = Date.now() + 45_000;
+  const maxDrainPerCall = Math.min(
+    initialSlots,
+    config.drainMaxPerCall || 12,
+  );
+  const batchSize = Math.max(1, config.drainBatchSize || 6);
+  const deadlineMs = Date.now() + (config.drainDeadlineMs || 45_000);
   const quotaExhaustedVcpus = new Set();
+  let instanceQuotaExhausted = false;
 
-  for (const { job, run, selected } of prioritized) {
-    if (launched >= maxDrainPerCall || Date.now() >= deadlineMs) break;
-    const vcpus = profileVcpuCount(selected.profile);
-    if (quotaExhaustedVcpus.has(vcpus)) continue;
-    const availableBooting = bootingByLabel.get(selected.label) || 0;
-    if (availableBooting > 0) {
-      bootingByLabel.set(selected.label, availableBooting - 1);
-      continue;
-    }
-    const baseName = instanceNameForJob(job.id);
-    const suffix = crypto.randomBytes(3).toString('hex');
-    const name = `${baseName}-${suffix}`.slice(0, 63);
-    const reserved = await withCapacityLock(async () => {
-      const currentActive = await listActiveRunners(config, gcpToken);
-      const effectiveSize = new Set([
-        ...currentActive.keys(),
-        ...pendingVms.keys(),
-      ]).size;
-      if (effectiveSize >= config.maxConcurrentRunners) {
-        return false;
+  // Launch queued VMs in parallel batches so empty slots fill in ~8–15s instead
+  // of serially waiting 8s per GCE zone operation.
+  let cursor = 0;
+  while (
+    cursor < prioritized.length &&
+    launched < maxDrainPerCall &&
+    Date.now() < deadlineMs &&
+    !instanceQuotaExhausted
+  ) {
+    const batch = [];
+    while (
+      cursor < prioritized.length &&
+      batch.length < batchSize &&
+      launched + batch.length < maxDrainPerCall
+    ) {
+      const candidate = prioritized[cursor++];
+      const vcpus = profileVcpuCount(candidate.selected.profile);
+      if (quotaExhaustedVcpus.has(vcpus)) continue;
+      const availableBooting = bootingByLabel.get(candidate.selected.label) || 0;
+      if (availableBooting > 0) {
+        bootingByLabel.set(candidate.selected.label, availableBooting - 1);
+        continue;
       }
-      pendingVms.set(name, selected.label);
-      return true;
-    });
-    if (!reserved) break;
-    try {
-      const jitConfig = await generateJitConfig(
-        config,
-        ghToken,
-        name,
-        selected.label,
-      );
-      const result = await createRunnerVm(config, gcpToken, {
-        name,
-        label: selected.label,
-        profile: selected.profile,
-        workflowRun: run,
-        jitConfig,
-      });
-      launched += 1;
-      console.log(
-        `Drained queued job ${name} (${selected.label} / ${result.machineType}) in ${result.zone}`,
-      );
-    } catch (err) {
-      const detail = String(err.message || err);
-      console.error(`Drain failed for ${name}:`, detail);
-      if (detail.includes('QUOTA_EXCEEDED')) {
-        // Instance/IP/disk limits block every machine size; CPU limits on a 16-vCPU
-        // machine still leave room for 8-vCPU jobs to fill the remaining headroom.
-        if (
-          detail.includes('INSTANCES') ||
-          detail.includes('IN_USE_ADDRESSES') ||
-          detail.includes('SSD_TOTAL_GB')
-        ) {
-          return launched;
+      const baseName = instanceNameForJob(candidate.job.id);
+      const suffix = crypto.randomBytes(3).toString('hex');
+      const name = `${baseName}-${suffix}`.slice(0, 63);
+      const reserved = await withCapacityLock(async () => {
+        const currentActive = await listActiveRunners(config, gcpToken);
+        const effectiveSize = new Set([
+          ...currentActive.keys(),
+          ...pendingVms.keys(),
+        ]).size;
+        if (effectiveSize >= config.maxConcurrentRunners) {
+          return false;
         }
-        quotaExhaustedVcpus.add(vcpus);
+        pendingVms.set(name, candidate.selected.label);
+        return true;
+      });
+      if (!reserved) {
+        instanceQuotaExhausted = true;
+        break;
       }
-    } finally {
-      pendingVms.delete(name);
+      batch.push({ ...candidate, name, vcpus });
     }
+
+    if (batch.length === 0) break;
+
+    await Promise.allSettled(
+      batch.map(async ({ job, run, selected, name, vcpus }) => {
+        try {
+          const jitConfig = await generateJitConfig(
+            config,
+            ghToken,
+            name,
+            selected.label,
+          );
+          const result = await createRunnerVm(config, gcpToken, {
+            name,
+            label: selected.label,
+            profile: selected.profile,
+            workflowRun: run,
+            jitConfig,
+          });
+          launched += 1;
+          console.log(
+            `Drained queued job ${name} (${selected.label} / ${result.machineType}) in ${result.zone}`,
+          );
+        } catch (err) {
+          const detail = String(err.message || err);
+          console.error(`Drain failed for ${name} (job ${job.id}):`, detail);
+          if (detail.includes('QUOTA_EXCEEDED')) {
+            if (
+              detail.includes('INSTANCES') ||
+              detail.includes('IN_USE_ADDRESSES') ||
+              detail.includes('SSD_TOTAL_GB')
+            ) {
+              instanceQuotaExhausted = true;
+            } else {
+              quotaExhaustedVcpus.add(vcpus);
+            }
+          }
+        } finally {
+          pendingVms.delete(name);
+        }
+      }),
+    );
   }
   return launched;
 }
@@ -742,11 +773,21 @@ async function createRunnerVm(
     cacheWriteUrl: config.cacheWriteUrl,
     noCache: Boolean(profile.noCache),
   });
+  const effectiveProfile = {
+    ...profile,
+    testMaxParallelForks:
+      (profileVcpuCount(profile) >= 16
+        ? config.testMaxParallelForks16
+        : config.testMaxParallelForks8) || profile.testMaxParallelForks,
+    gradlePluginTestMaxParallelForks:
+      config.gradlePluginTestMaxParallelForks ||
+      profile.gradlePluginTestMaxParallelForks,
+  };
   const startupScript = buildStartupScript({
     jitConfig,
     internalCacheUrl,
     cachePush: push,
-    profile,
+    profile: effectiveProfile,
     allowedRepository: config.allowedRepository,
     expectedWorkflow: workflowRun?.name ?? '',
   });
@@ -979,6 +1020,14 @@ function loadConfig(env = process.env) {
     githubAppInstallationId: env.GITHUB_APP_INSTALLATION_ID || '',
     githubAppPrivateKey: (env.GITHUB_APP_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
     maxConcurrentRunners: Number(env.MAX_CONCURRENT_RUNNERS || 12),
+    drainMaxPerCall: Number(env.DRAIN_MAX_PER_CALL || 12),
+    drainBatchSize: Number(env.DRAIN_BATCH_SIZE || 6),
+    drainDeadlineMs: Number(env.DRAIN_DEADLINE_MS || 45_000),
+    testMaxParallelForks16: Number(env.TEST_MAX_PARALLEL_FORKS_16 || 0),
+    testMaxParallelForks8: Number(env.TEST_MAX_PARALLEL_FORKS_8 || 0),
+    gradlePluginTestMaxParallelForks: Number(
+      env.GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS || 0,
+    ),
     budgetDisableThreshold: Number(env.BUDGET_DISABLE_THRESHOLD || 0.9),
     budgetInvokerSaEmail: env.BUDGET_INVOKER_SA_EMAIL || '',
     reconcileInvokerSaEmail:

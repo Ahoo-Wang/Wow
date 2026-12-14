@@ -44,25 +44,34 @@ function jobOf(workflow, name) {
  * that the JDK legs (`java`) cross them; an `include` entry then adds a shard's own keys (`projects`, `publications`).
  */
 export function matrixShards(job) {
-  const list = /^\s+shard: \[([^\]]*)\]/m.exec(job)?.[1];
+  const list = /^\s+(?:#\s*all-shards|shard): \[([^\]]*)\]/m.exec(job)?.[1];
   return list
     ?.split(',')
     .map(shard => shard.trim())
     .filter(Boolean);
 }
 
-/** The shards of the `integration` job's matrix: `{ shard, projects }`, from its `include` entries. */
+/** The shards of the `integration` job's matrix: `{ shard, projects }`, from its `include` or `INTEGRATION_PROJECTS_*` entries. */
 export function workflowShards(workflow) {
   const job = jobOf(workflow, 'integration');
   if (!job) {
     throw new Error('ci.yml has no integration job');
   }
-  return [...job.matchAll(/- shard: (\S+)\n\s+projects: ([^\n]+)/g)].map(
-    ([, shard, projects]) => ({
-      shard,
-      projects: projects.trim().split(/\s+/),
-    }),
-  );
+  const fromInclude = [
+    ...job.matchAll(/- shard: (\S+)\n\s+projects: ([^\n]+)/g),
+  ].map(([, shard, projects]) => ({
+    shard,
+    projects: projects.trim().split(/\s+/),
+  }));
+  if (fromInclude.length > 0) return fromInclude;
+  return [
+    ...job.matchAll(
+      /INTEGRATION_PROJECTS_([a-z0-9_]+):\s*['"]?([^'"\n]+)['"]?/g,
+    ),
+  ].map(([, key, projects]) => ({
+    shard: key.replaceAll('_', '-'),
+    projects: projects.trim().split(/\s+/),
+  }));
 }
 
 /**

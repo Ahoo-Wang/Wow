@@ -4,8 +4,16 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  gradleCheckShards,
+  workflowCheckShards,
+  workflowShards,
+} from './integration-shards.mjs';
+
+const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 import { PUBLISHED } from './publish-npm.mjs';
 
 // ci.yml: the static checks (format, lint, types, versions).
@@ -511,11 +519,238 @@ export function scopes(paths) {
   return result;
 }
 
+// Modules whose main/plugin outputs are consumed implicitly via KSP or included build-logic
+// by every downstream domain/service module; changes to their main sources run all JVM shards.
+const IMPLICIT_BUILD_MODULES = new Set([':compiler', ':gradle-plugin']);
+
+// Shared test-support modules whose sources (even under src/test/) other modules depend on.
+const SHARED_TEST_MODULES = new Set([
+  ':test-dsl',
+  ':test-query',
+  ':test-spring-boot',
+  ':tck',
+  ':tck-containers',
+  ':test-matrix',
+]);
+
+let cachedJvmGraph = null;
+
+/**
+ * Build the Gradle module reverse-dependency and shard map directly from
+ * `settings.gradle.kts`, `build.gradle.kts`, each module's `build.gradle.kts`,
+ * and `.github/workflows/ci.yml` so shard scoping never drifts from the build.
+ */
+function loadJvmGraph() {
+  if (cachedJvmGraph) return cachedJvmGraph;
+  const settings = readFileSync(join(REPO_ROOT, 'settings.gradle.kts'), 'utf8');
+  const rootBuild = readFileSync(join(REPO_ROOT, 'build.gradle.kts'), 'utf8');
+  const ciWorkflow = readFileSync(
+    join(REPO_ROOT, '.github/workflows/ci.yml'),
+    'utf8',
+  );
+
+  const dirs = new Map();
+  for (const m of settings.matchAll(/include\("(:[^"]+)"\)/g)) {
+    dirs.set(m[1], m[1].slice(1));
+  }
+  for (const m of settings.matchAll(
+    /project\("(:[^"]+)"\)\.projectDir\s*=\s*file\("([^"]+)"\)/g,
+  )) {
+    dirs.set(m[1], m[2]);
+  }
+  // Sort longest directory prefix first so nested modules match before parents.
+  const dirEntries = [...dirs.entries()].sort(
+    (a, b) => b[1].length - a[1].length,
+  );
+
+  const mainRev = new Map();
+  const testRev = new Map();
+  const integRev = new Map();
+  for (const p of dirs.keys()) {
+    mainRev.set(p, new Set());
+    testRev.set(p, new Set());
+    integRev.set(p, new Set());
+  }
+
+  for (const [proj, dir] of dirs) {
+    const buildFile = join(REPO_ROOT, dir, 'build.gradle.kts');
+    if (!existsSync(buildFile)) continue;
+    for (const line of readFileSync(buildFile, 'utf8').split('\n')) {
+      if (/^\s*\/\//.test(line)) continue;
+      const targets = [];
+      for (const m of line.matchAll(/project\("(:[^"]+)"\)/g)) {
+        if (dirs.has(m[1]) && m[1] !== proj) targets.push(m[1]);
+      }
+      for (const m of line.matchAll(/"me\.ahoo\.wow:wow-([a-z0-9-]+)"/g)) {
+        const target = `:${m[1]}`;
+        if (dirs.has(target) && target !== proj) targets.push(target);
+      }
+      if (targets.length === 0) continue;
+      const isInteg = /\bintegrationTest[A-Z]/.test(line);
+      const isTest = !isInteg && /\btest[A-Z]/.test(line);
+      for (const target of targets) {
+        if (isInteg) integRev.get(target).add(proj);
+        else if (isTest) testRev.get(target).add(proj);
+        else mainRev.get(target).add(proj);
+      }
+    }
+  }
+
+  const allCheckShards = workflowCheckShards(ciWorkflow);
+  const integrationDefs = workflowShards(ciWorkflow);
+  const allIntegrationShards = integrationDefs.map(s => s.shard);
+
+  const checkProjectsByShard = new Map(allCheckShards.map(s => [s, new Set()]));
+  const checkBlock = /val checkShards = mapOf\(([\s\S]*?)\n\)/.exec(
+    rootBuild,
+  )?.[1];
+  const explicitlyAssigned = new Set();
+  if (checkBlock) {
+    for (const m of checkBlock.matchAll(
+      /"([\w-]+)" to includedProjects\(([^)]+)\)/g,
+    )) {
+      const shard = m[1];
+      if (!checkProjectsByShard.has(shard)) continue;
+      for (const pm of m[2].matchAll(/"(:[^"]+)"/g)) {
+        checkProjectsByShard.get(shard).add(pm[1]);
+        explicitlyAssigned.add(pm[1]);
+      }
+    }
+  }
+  const restSet = checkProjectsByShard.get('rest') ?? new Set();
+  const nonModuleProjects = new Set([
+    ':bom',
+    ':wow-dependencies',
+    ':code-coverage-report',
+  ]);
+  for (const proj of dirs.keys()) {
+    if (!explicitlyAssigned.has(proj) && !nonModuleProjects.has(proj)) {
+      restSet.add(proj);
+    }
+  }
+
+  const checkShardOf = new Map();
+  for (const [shard, set] of checkProjectsByShard) {
+    for (const proj of set) checkShardOf.set(proj, shard);
+  }
+  const integShardOf = new Map();
+  for (const { shard, projects } of integrationDefs) {
+    for (const proj of projects) integShardOf.set(proj, shard);
+  }
+
+  // Sanity-check against build.gradle.kts so shard lists stay aligned.
+  const declaredCheck = gradleCheckShards(rootBuild);
+  cachedJvmGraph = {
+    dirEntries,
+    mainRev,
+    testRev,
+    integRev,
+    allCheckShards: allCheckShards.length ? allCheckShards : declaredCheck,
+    allIntegrationShards,
+    checkShardOf,
+    integShardOf,
+    nonModuleProjects,
+  };
+  return cachedJvmGraph;
+}
+
+/**
+ * Compute the affected `check` and `integration` shards for a list of changed paths.
+ * Fails safe to all shards on `fullShards`, root build/workflow/dependency changes,
+ * BOM changes, implicit build-plugin/KSP main changes, or unknown paths.
+ */
+export function jvmShards(paths, { fullShards = false } = {}) {
+  const graph = loadJvmGraph();
+  if (!scopes(paths)[JVM]) {
+    return { checkShards: [], integrationShards: [] };
+  }
+  const all = () => ({
+    checkShards: [...graph.allCheckShards],
+    integrationShards: [...graph.allIntegrationShards],
+  });
+  if (fullShards || paths.includes('*')) return all();
+
+  const selectedCheck = new Set();
+  const selectedInteg = new Set();
+
+  const addMainImpact = startProj => {
+    const mainAffected = new Set([startProj]);
+    const queue = [startProj];
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      for (const next of graph.mainRev.get(cur) || []) {
+        if (!mainAffected.has(next)) {
+          mainAffected.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    const checkAffected = new Set(mainAffected);
+    for (const mod of mainAffected) {
+      for (const t of graph.testRev.get(mod) || []) checkAffected.add(t);
+    }
+    const integAffected = new Set(checkAffected);
+    for (const mod of mainAffected) {
+      for (const i of graph.integRev.get(mod) || []) integAffected.add(i);
+    }
+    for (const mod of checkAffected) {
+      const shard = graph.checkShardOf.get(mod);
+      if (shard) selectedCheck.add(shard);
+    }
+    for (const mod of integAffected) {
+      const shard = graph.integShardOf.get(mod);
+      if (shard) selectedInteg.add(shard);
+    }
+  };
+
+  for (const path of paths) {
+    if (!scopes([path])[JVM]) continue;
+    const matched = graph.dirEntries.find(
+      ([, dir]) => path === dir || path.startsWith(`${dir}/`),
+    );
+    if (!matched) {
+      // Root build files, gradle/, build-logic/, config/, .github/, deploy/, etc.
+      return all();
+    }
+    const [proj, dir] = matched;
+    if (graph.nonModuleProjects.has(proj)) {
+      // BOM, wow-dependencies, or coverage report changes affect the whole build.
+      return all();
+    }
+    const rel = path.slice(dir.length + 1);
+    const isTestOnly =
+      rel.startsWith('src/test/') || rel.startsWith('src/integrationTest/');
+    if (IMPLICIT_BUILD_MODULES.has(proj) && !isTestOnly) {
+      return all();
+    }
+    if (isTestOnly && !SHARED_TEST_MODULES.has(proj)) {
+      const checkShard = graph.checkShardOf.get(proj);
+      if (checkShard) selectedCheck.add(checkShard);
+      const integShard = graph.integShardOf.get(proj);
+      if (integShard) selectedInteg.add(integShard);
+      continue;
+    }
+    addMainImpact(proj);
+    // Module build script or ABI dump changes must always run `:architecture:test` and `publicationCheck` (in `rest`).
+    if (rel === 'build.gradle.kts' || rel.startsWith('api/')) {
+      selectedCheck.add('rest');
+    }
+  }
+
+  return {
+    checkShards: graph.allCheckShards.filter(s => selectedCheck.has(s)),
+    integrationShards: graph.allIntegrationShards.filter(s =>
+      selectedInteg.has(s),
+    ),
+  };
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const { BASE_SHA, HEAD_SHA, GITHUB_OUTPUT } = process.env;
+  const { BASE_SHA, HEAD_SHA, GITHUB_OUTPUT, EVENT_NAME, FORCE_FULL_SHARDS } =
+    process.env;
   // No base (manual dispatch, a new branch's first push) runs everything.
   const paths =
     BASE_SHA && HEAD_SHA && !/^0+$/.test(BASE_SHA)
@@ -539,5 +774,14 @@ if (
   appendFileSync(
     GITHUB_OUTPUT,
     `unitPackages=${JSON.stringify(unitPackages(paths))}\n`,
+  );
+  const fullShards =
+    FORCE_FULL_SHARDS === 'true' ||
+    Boolean(EVENT_NAME && EVENT_NAME !== 'pull_request');
+  const { checkShards, integrationShards } = jvmShards(paths, { fullShards });
+  appendFileSync(GITHUB_OUTPUT, `checkShards=${JSON.stringify(checkShards)}\n`);
+  appendFileSync(
+    GITHUB_OUTPUT,
+    `integrationShards=${JSON.stringify(integrationShards)}\n`,
   );
 }
