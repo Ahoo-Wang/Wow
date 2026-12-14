@@ -21,9 +21,12 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.IsEmptyFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
@@ -67,10 +70,11 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The access indexes of a log collection: created as `ddl` says, partial on the streams, and taken by the `events`
- * model's queries under an access policy, a multikey one for a multiple attribute. A built-in attribute's index is the
- * sparse index of its tenant-scoped key (D420): a stream of an aggregate without an owner or a space leaves both out and
- * adds no entry, reads back with both null, and an equality or an `$in` reads the tenant's keys alone.
+ * The access indexes of a log collection: created as `ddl` says, sparse over each attribute's tenant-scoped key
+ * (`access_key.<name>`, D420 / #8919), and taken by the `events` model's queries under an access policy (multikey for
+ * a multiple attribute). Built-in attributes without a value are left out of `access` and `access_key`; declared
+ * attributes without a value stay in `access` as explicit `null` or `[]` (for `isNull`/`isEmpty`, #7370) while adding
+ * no entry to `access_key` or its sparse index.
  */
 class MongoEventQueryIndexesTest {
     private val type = AggregateType("it_" + UUID.randomUUID().toString().replace("-", "").take(12), "order")
@@ -98,11 +102,15 @@ class MongoEventQueryIndexesTest {
 
     /**
      * Stream `n`, the first of its aggregate, of an owner and a space among a hundred, every third of neither (as E1's
-     * aggregates are); every fiftieth not stamped.
+     * aggregates are); every fourth has null `region` and empty `teams` (#8919); every fiftieth not stamped.
      */
-    private fun stream(n: Int, region: String = "R${n % REGIONS}"): EventStreamRecord {
+    private fun stream(
+        n: Int,
+        region: String? = if (n % EMPTY_DECLARED == 0) null else "R${n % REGIONS}",
+        teams: List<String> = if (n % EMPTY_DECLARED == 0) emptyList() else listOf("K${n % REGIONS}"),
+    ): EventStreamRecord {
         val scope = if (n % NO_SCOPE == 0) Scope.NONE else Scope("u-${n % OWNERS}", "s-${n % OWNERS}")
-        val access = AccessValues.ofStream(mapOf("region" to region, "teams" to listOf("K${n % REGIONS}")), scope)
+        val access = AccessValues.ofStream(mapOf("region" to region, "teams" to teams), scope)
         return EventStreamRecord(
             ref = type.ref(if (n % 2 == 0) "t3" else "t4", "o-$n"),
             version = 1,
@@ -189,16 +197,16 @@ class MongoEventQueryIndexesTest {
         Unit = runBlocking {
         val (log, indexes) = planned(create = false)
         indexes.map { it.keys }.assert().containsExactly(
-            listOf("tenant_id", "access.region"),
-            listOf("tenant_id", "access.teams"),
+            listOf("access_key.region"),
+            listOf("access_key.teams"),
             listOf("access_key.owner"),
             listOf("access_key.space"),
         )
         indexes.map { QueryIndexNames.isManaged(it.name) }.distinct().assert().containsExactly(true)
         indexes.filter { it.sparse }.map { it.name.substringBefore(QueryIndexNames.MARK) }
-            .assert().containsExactly("access_owner", "access_space")
+            .assert().containsExactly("access_region", "access_teams", "access_owner", "access_space")
         // A collection an earlier version wrote holds its indexes under the declared names: the owner's of other
-        // keys, the space's not sparse, the region's without its partial filter, and the teams' as planned.
+        // keys, the space's not sparse, the region's on access.region, and the teams' already sparse as planned.
         val partial = Document("version", Document("\$exists", true))
         log.createCollection(type.name)
         val earlier = IndexOptions().name("access_owner").partialFilterExpression(partial)
@@ -208,13 +216,15 @@ class MongoEventQueryIndexesTest {
             Document("tenant_id", 1).append("access.region", 1),
             IndexOptions().name("access_region")
         )
-        val teams = IndexOptions().name("access_teams").partialFilterExpression(partial)
-        collection().createIndex(Document("tenant_id", 1).append("access.teams", 1), teams)
+        collection().createIndex(
+            Document("access_key.teams", 1),
+            IndexOptions().name("access_teams").sparse(true),
+        )
         val name = collection().namespace.collectionName
         fun manage(ddl: Ddl) = MongoQueryIndexManagement.manage(database, admin, ddl, name, indexes)
 
         // MongoDB refuses a second index of one specification: the teams' index stands as the planned one.
-        val built = indexes.filterNot { it.keys.contains("access.teams") }.map { it.name }
+        val built = indexes.filterNot { it.keys.contains("access_key.teams") }.map { it.name }
         manage(
             Ddl.VALIDATE
         ).assert().isEqualTo(QueryIndexReport(emptyList(), built, emptyList(), emptyList(), emptyList()))
@@ -246,6 +256,7 @@ class MongoEventQueryIndexesTest {
             plan(InFilter(single, listOf("R7", "R8"))).assert().contains(uses("access_region"))
             plan(StartsWithFilter(single, "R1")).assert().contains(uses("access_region"))
             plan(EqualFilter(multiple, "K7")).assert().contains(uses("access_teams"))
+            plan(ContainsAllFilter(multiple, listOf("K7"))).assert().contains(uses("access_teams"))
             // A policy ORs its branches: each takes its own attribute's index.
             plan(OrFilter(listOf(EqualFilter(owner, "u-7"), EqualFilter(multiple, "K7"))))
                 .assert().contains(uses("access_owner")).contains(uses("access_teams"))
@@ -283,7 +294,7 @@ class MongoEventQueryIndexesTest {
         }
 
     @Test
-    fun `a stream without an owner or a space adds no entry to their indexes, and every query finds its streams`():
+    fun `a stream without values for built-in or declared attributes adds no entry to their indexes, and every query finds its streams (#8919)`():
         Unit = runBlocking {
         planned()
         val schema = schema()
@@ -291,12 +302,27 @@ class MongoEventQueryIndexesTest {
         val stamped = (0 until ROWS).filter { it % UNSTAMPED != 0 }
         keys["access_owner"].assert().isEqualTo(stamped.count { it % NO_SCOPE != 0 })
         keys["access_space"].assert().isEqualTo(stamped.count { it % NO_SCOPE != 0 })
-        // A declared attribute's index, partial on the streams alone, holds every stream.
-        keys["access_region"].assert().isEqualTo(ROWS)
+        // Empty declared attributes (null / []) stay in `access` for isNull/isEmpty, and add zero index entries (#8919).
+        keys["access_region"].assert().isEqualTo(stamped.count { it % EMPTY_DECLARED != 0 })
+        keys["access_teams"].assert().isEqualTo(stamped.count { it % EMPTY_DECLARED != 0 })
         // The equality finds what it found before: the key is the tenant's and the value's.
         val owner = EqualFilter(QueryField("access.owner"), "u-7")
         collection().countDocuments(compiled(schema, owner)).assert()
             .isEqualTo(stamped.count { it % 2 == 0 && it % NO_SCOPE != 0 && it % OWNERS == 7 }.toLong())
+        val region = QueryField("access.region")
+        val teams = QueryField("access.teams")
+        collection().countDocuments(compiled(schema, EqualFilter(region, "R6"))).assert()
+            .isEqualTo(stamped.count { it % 2 == 0 && it % EMPTY_DECLARED != 0 && it % REGIONS == 6 }.toLong())
+        collection().countDocuments(compiled(schema, StartsWithFilter(region, "R6"))).assert()
+            .isEqualTo(stamped.count { it % 2 == 0 && it % EMPTY_DECLARED != 0 && it % REGIONS == 6 }.toLong())
+        collection().countDocuments(compiled(schema, ContainsAllFilter(teams, listOf("K6")))).assert()
+            .isEqualTo(stamped.count { it % 2 == 0 && it % EMPTY_DECLARED != 0 && it % REGIONS == 6 }.toLong())
+        // Declared IS_NULL (EXISTS AND IS_NULL) matches only stamped streams with explicit null, never unstamped ones.
+        collection().countDocuments(compiled(schema, AndFilter(listOf(ExistsFilter(region), IsNullFilter(region)))))
+            .assert().isEqualTo(stamped.count { it % 2 == 0 && it % EMPTY_DECLARED == 0 }.toLong())
+        // Declared IS_EMPTY matches only stamped streams with explicit [].
+        collection().countDocuments(compiled(schema, AndFilter(listOf(IsNotNullFilter(teams), IsEmptyFilter(teams)))))
+            .assert().isEqualTo(stamped.count { it % 2 == 0 && it % EMPTY_DECLARED == 0 }.toLong())
         // `isNull` matches the attribute left out as a null, as it does a stream not stamped (a policy's query
         // guards those out with `access` IS NOT NULL; this filter is the bare one).
         collection().countDocuments(compiled(schema, IsNullFilter(QueryField("access.space")))).assert()
@@ -308,25 +334,40 @@ class MongoEventQueryIndexesTest {
         val log = MongoLogFixture.log(PARTITIONS, type.context, listOf(type.name))
         fun document(id: String) = checkNotNull(collection().find(Filters.eq("aggregate_id", id)).first())
 
+        // Stream 12 has NO_SCOPE (12 % 3 == 0) and EMPTY_DECLARED (12 % 4 == 0): access_key is omitted completely.
+        val emptyAll = stream(12)
+        log.append(emptyAll)
+        document("o-12").get("access", Document::class.java).keys.assert().containsExactly("region", "teams")
+        document("o-12").containsKey(MongoEventLog.ACCESS_KEY).assert().isFalse()
+        log.read(
+            emptyAll.ref
+        ).toList().single().access.assert().isEqualTo(emptyAll.access).containsKeys("owner", "space")
+
         val appended = stream(6)
         log.append(appended)
         document("o-6").get("access", Document::class.java).keys.assert().containsExactly("region", "teams")
-        document("o-6").containsKey(MongoEventLog.ACCESS_KEY).assert().isFalse()
+        document("o-6").get(MongoEventLog.ACCESS_KEY, Document::class.java).assert().isEqualTo(
+            Document("region", MongoAccess.key("t3", "R6")).append("teams", listOf(MongoAccess.key("t3", "K6"))),
+        )
         suspend fun read() = log.read(appended.ref).toList().single().access
         read().assert().isEqualTo(appended.access).containsKeys("owner", "space")
-        // The stream of an owner and a space keeps their tenant-scoped keys, which the SPI never sees.
-        val owned = stream(8)
+        // The stream of an owner, a space and declared attributes keeps all their tenant-scoped keys, hidden from SPI.
+        val owned = stream(8, region = "R8", teams = listOf("K8"))
         log.append(owned)
-        val keys = Document("owner", MongoAccess.key("t3", "u-8")).append("space", MongoAccess.key("t3", "s-8"))
+        val keys = Document("owner", MongoAccess.key("t3", "u-8"))
+            .append("space", MongoAccess.key("t3", "s-8"))
+            .append("region", MongoAccess.key("t3", "R8"))
+            .append("teams", listOf(MongoAccess.key("t3", "K8")))
         document("o-8").get(MongoEventLog.ACCESS_KEY, Document::class.java).assert().isEqualTo(keys)
         log.read(owned.ref).toList().single().access.assert().isEqualTo(owned.access)
 
-        val restamped = checkNotNull(stream(6, region = "R9").access)
+        val restamped = checkNotNull(stream(6, region = null, teams = emptyList()).access)
         log.stamp(appended.ref, restamped, 1, 1, 2).assert().isEqualTo(1)
         document("o-6").get("access", Document::class.java).keys.assert().containsExactly("region", "teams")
+        document("o-6").containsKey(MongoEventLog.ACCESS_KEY).assert().isFalse()
         read().assert().isEqualTo(restamped)
         val noSpace = compiled(schema(), IsNullFilter(QueryField("access.space")))
-        collection().countDocuments(noSpace).assert().isEqualTo(1L)
+        collection().countDocuments(noSpace).assert().isEqualTo(2L)
 
         // Equality and negation over a built-in access attribute match by tenant-scoped key.
         val ownedBy = EqualFilter(QueryField("access.owner"), "u-8")
@@ -374,5 +415,6 @@ class MongoEventQueryIndexesTest {
         const val REGIONS = 10
         const val UNSTAMPED = 50
         const val NO_SCOPE = 3
+        const val EMPTY_DECLARED = 4
     }
 }

@@ -52,7 +52,9 @@
     },
     "access_key" : {
       "owner" : "2:t1u-owner",
-      "space" : "2:t1sp-1"
+      "space" : "2:t1sp-1",
+      "region" : "2:t1eu",
+      "tags" : [ "2:t1vip", "2:t1gold" ]
     },
     "access_version" : {
       "$numberInt" : "2"

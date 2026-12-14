@@ -21,6 +21,7 @@ import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Job
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.query.schema.LogicalQuerySchema
@@ -60,7 +61,10 @@ import kotlin.time.TimeSource
  *
  * The rewrite reads the index as last refreshed, so the index is refreshed first, and until its task has ended clean
  * the index owes it: [follow], which each query of the index calls, runs it again when it did not end so
- * ([ElasticsearchRewrites], #8953).
+ * ([ElasticsearchRewrites], #8953). The owed fields are persisted in the index mapping's `_meta`
+ * ([ElasticsearchIndices.META_REWRITE]) alongside `wow_index` and `wow_format` when the fields are mapped and removed
+ * once the rewrite ends, so another node or a restarted one resumes an unfinished rewrite instead of recording the
+ * index as managed (#8958).
  */
 internal class ElasticsearchStateMappings(
     private val client: ElasticsearchAsyncClient,
@@ -79,11 +83,13 @@ internal class ElasticsearchStateMappings(
     private val warned = ConcurrentHashMap.newKeySet<String>()
 
     /** The rewrites the indices owe, until their tasks end clean ([follow]). */
-    private val rewrites = ElasticsearchRewrites(client, ::rewrite, ::mapsAny, timeSource)
+    private val rewrites = ElasticsearchRewrites(client, ::rewrite, ::mapsAny, timeSource, clear = ::clearOwed)
 
     /**
      * Maps the payload fields of [schema] that [index] lacks, when [create] (`auto`), else only reports them
-     * (`validate`): the fields it created, and those it found missing or mapped otherwise.
+     * (`validate`): the fields it created, and those it found missing or mapped otherwise. When [create] and the
+     * index's mapping `_meta` persists an unfinished rewrite ([ElasticsearchIndices.META_REWRITE]), it is resumed even
+     * if no new fields are created (#8958).
      */
     suspend fun manage(index: String, schema: LogicalQuerySchema, create: Boolean = true): ElasticsearchMappingReport {
         if (managed[index] === schema) return ElasticsearchMappingReport()
@@ -92,24 +98,47 @@ internal class ElasticsearchStateMappings(
         if (existing.provisional) return ElasticsearchMappingReport()
         val plan = Plan(existing, payload.mergesVariants, payload.keywordLimit)
         val properties = plan.properties(payload.path, payloadValue)
+        val persistedOwed = if (payload.rewrites) existing.owedRewrites else emptyList()
         if (plan.created.isEmpty() || !create) {
-            if (plan.invalid.isEmpty() && plan.created.isEmpty()) managed[index] = schema
-            return ElasticsearchMappingReport(missing = plan.created, invalid = plan.invalid)
+            return reportExisting(index, schema, plan, create, persistedOwed)
         }
         val mapping = payload.mapping(properties)
-        val put: suspend () -> Boolean = {
-            val response = client.indices().putMapping(
-                PutMappingRequest.of {
-                    it.index(index).withJson(StringReader(WowJson.mapper.writeValueAsString(mapping)))
-                },
-            ).awaitElasticsearch()
-            mappingResolver.evict(index)
-            response.acknowledged()
+        val owedFields = if (payload.rewrites) (persistedOwed + plan.created).distinct() else plan.created.toList()
+        if (payload.rewrites) {
+            mapping.set("_meta", ElasticsearchIndexMapping.metaWithRewrites(existing.meta, owedFields))
         }
+        val put: suspend () -> Boolean = { putMapping(index, mapping) }
         // The rewrite is owed before the mapping is put: a mapping applied whose call failed owes it too.
-        if (payload.rewrites) rewrites.owe(index, plan.created.toList(), put) else put()
+        if (payload.rewrites) rewrites.owe(index, owedFields, put) else put()
         managed[index] = schema
         return ElasticsearchMappingReport(created = plan.created, invalid = plan.invalid)
+    }
+
+    private suspend fun reportExisting(
+        index: String,
+        schema: LogicalQuerySchema,
+        plan: Plan,
+        create: Boolean,
+        persistedOwed: List<String>,
+    ): ElasticsearchMappingReport {
+        if (create && persistedOwed.isNotEmpty()) {
+            rewrites.resume(index, persistedOwed)
+        }
+        val fullyManaged = plan.invalid.isEmpty() && plan.created.isEmpty()
+        if (fullyManaged && (create || persistedOwed.isEmpty())) {
+            managed[index] = schema
+        }
+        return ElasticsearchMappingReport(missing = plan.created, invalid = plan.invalid)
+    }
+
+    private suspend fun putMapping(index: String, body: ObjectNode): Boolean {
+        val response = client.indices().putMapping(
+            PutMappingRequest.of {
+                it.index(index).withJson(StringReader(WowJson.mapper.writeValueAsString(body)))
+            },
+        ).awaitElasticsearch()
+        mappingResolver.evict(index)
+        return response.acknowledged()
     }
 
     /**
@@ -165,6 +194,24 @@ internal class ElasticsearchStateMappings(
     private suspend fun mapsAny(index: String, fields: List<String>): Boolean {
         val mapped = mappingResolver.refresh(index).fields
         return fields.any { it in mapped }
+    }
+
+    /**
+     * Removes [fields] from the persisted rewrite debt in [index]'s mapping `_meta`, preserving every other `_meta`
+     * entry (`wow_index`, `wow_format`, ...) and any field added concurrently by another node (#8958).
+     */
+    private suspend fun clearOwed(index: String, fields: List<String>) {
+        val existing = mappingResolver.refresh(index)
+        if (existing.provisional) return
+        val current = existing.owedRewrites
+        val remaining = current.filterNot { it in fields }
+        if (remaining.size == current.size) return
+        val body = nodes.objectNode().also {
+            it.set("_meta", ElasticsearchIndexMapping.metaWithRewrites(existing.meta, remaining))
+        }
+        check(putMapping(index, body)) {
+            "Elasticsearch did not acknowledge clearing the rewrite debt of [$index]."
+        }
     }
 
     /** Whether [index] owes a rewrite of its earlier documents. */

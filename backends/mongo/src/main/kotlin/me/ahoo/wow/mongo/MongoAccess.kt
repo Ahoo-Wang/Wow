@@ -27,10 +27,12 @@ import org.bson.Document
  * How a log stream and a snapshot keep their access attributes ([AccessValues]): a sub-document of each attribute's
  * value by its name, a string, an `int64`, a boolean or null, a multiple one's an array of them.
  *
- * A log stream leaves out a built-in attribute ([AccessValues.OWNER], [AccessValues.SPACE]) that has no value, and
- * keeps each one that has a value a second time, scoped by its tenant, in its own field `access_key` ([keys]): the
- * store's sparse index of each built-in reads that key, so a stream of an aggregate without an owner or a
- * space adds no entry, and an equality reads the tenant's entries alone. Every stamped stream holds both built-ins
+ * A log stream leaves out a built-in attribute ([AccessValues.OWNER], [AccessValues.SPACE]) that has no value, while
+ * keeping declared attributes' explicit `null` and `[]` so `IS_NULL` (`EXISTS AND IS_NULL`, #7370) and `IS_EMPTY`
+ * remain readable. Every attribute — built-in and declared alike — that holds a non-empty value is also stored scoped
+ * by its tenant in `access_key` ([keys], #8919): the store's sparse single-field index of each access attribute reads
+ * that key, so a stream whose attribute is null or empty (`[]`) adds no index entry, and equality, `$in`, prefix and
+ * membership predicates read the tenant's entries alone. Every stamped stream holds both built-ins
  * ([AccessValues.ofStream]), so the readers put a missing one back as null ([restored]) and never read `access_key`:
  * above this store, a null and an absent attribute stay two facts.
  */
@@ -43,19 +45,45 @@ internal object MongoAccess {
     }
 
     /**
-     * The tenant-scoped keys of [access], a stream's attributes in [tenantId]: each built-in attribute with a value by
-     * its name, as [key] writes it; empty when it has neither.
+     * The tenant-scoped keys of [access], a stream's attributes in [tenantId]: every built-in and declared attribute
+     * with a non-empty value by its name, as [keyOrNull] writes it (for a multiple attribute, its non-empty distinct
+     * list of keys); empty when none has a value (#8919).
      */
     fun keys(tenantId: String, access: Map<String, Any?>): Document = Document().also { keys ->
-        BUILT_IN.forEach { name -> (access[name] as? String)?.let { keys[name] = key(tenantId, it) } }
+        access.forEach { (name, value) ->
+            when (value) {
+                null -> Unit
+                is Collection<*> -> {
+                    val encoded = value.mapNotNull { keyOrNull(tenantId, it) }.distinct()
+                    if (encoded.isNotEmpty()) keys[name] = encoded
+                }
+                else -> keyOrNull(tenantId, value)?.let { keys[name] = it }
+            }
+        }
     }
 
     /**
-     * The key of [value] of a built-in attribute in [tenantId]: the tenant's length, a colon, the tenant, then the
-     * value. A tenant id and a value are any non-blank text, so no separator character could tell where the tenant
-     * ends; its length does, so two pairs never make one key.
+     * The tenant prefix of a string key in [tenantId]: the tenant's length, a colon, then the tenant. A tenant id and
+     * a value are any non-blank text, so no separator character could tell where the tenant ends; its length does, so
+     * two pairs never make one key.
      */
-    fun key(tenantId: String, value: String): String = "${tenantId.length}:$tenantId$value"
+    fun prefix(tenantId: String): String = "${tenantId.length}:$tenantId"
+
+    /** The key of string [value] of an access attribute in [tenantId]. */
+    fun key(tenantId: String, value: String): String = "${prefix(tenantId)}$value"
+
+    /**
+     * The tenant-scoped key of an access scalar [value] in [tenantId]: a string starts with the tenant's digit length
+     * ([key]), an integral number with `L`, and a boolean with `B`, so values of different types never collide and
+     * string prefix matches stay strictly within strings; null for `null` or any other runtime type.
+     */
+    fun keyOrNull(tenantId: String, value: Any?): String? = when (value) {
+        is String -> key(tenantId, value)
+        is Long -> "L${prefix(tenantId)}$value"
+        is Int, is Short, is Byte -> "L${prefix(tenantId)}${(value as Number).toLong()}"
+        is Boolean -> "B${prefix(tenantId)}$value"
+        else -> null
+    }
 
     /**
      * [document], a log stream's access sub-document, with each built-in attribute [log] left out (when null) put back

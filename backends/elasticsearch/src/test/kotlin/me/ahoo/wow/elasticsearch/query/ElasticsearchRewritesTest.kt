@@ -586,6 +586,96 @@ class ElasticsearchRewritesTest {
             reads.get().assert().isEqualTo(1)
         }
 
+    @Test
+    fun `resumed debt starts once, deduplicates covered fields, merges new ones, and retries transient clear failures (#8958)`() {
+        val cleared = CopyOnWriteArrayList<List<String>>()
+        var clearFails = 1
+        val persisted = ElasticsearchRewrites(
+            client,
+            { _, fields ->
+                started += fields
+                "node:${started.size}"
+            },
+            { _, _ -> true },
+            time,
+            clear = { _, fields ->
+                if (clearFails > 0) {
+                    clearFails--
+                    throw IOException("clear failed")
+                }
+                cleared += fields
+            },
+        )
+        runBlocking {
+            persisted.resume(INDEX, emptyList())
+            persisted.owes(INDEX).assert().isFalse()
+
+            persisted.resume(INDEX, listOf("state.a", "state.a"))
+            persisted.owes(INDEX).assert().isTrue()
+            started.assert().containsExactly(listOf("state.a"))
+
+            // Already covered by the active debt: no second rewrite is started.
+            persisted.resume(INDEX, listOf("state.a"))
+            started.size.assert().isEqualTo(1)
+
+            // A newly discovered owed field merges with the active debt and starts one rewrite of both.
+            persisted.resume(INDEX, listOf("state.b"))
+            started.last().assert().containsExactly("state.a", "state.b")
+        }
+
+        // Clean end whose clear fails transiently: stays owed, then retries only clear without re-running rewrite.
+        answers += status()
+        time += 10.seconds
+        runBlocking { persisted.follow(INDEX)?.join() }
+        persisted.owes(INDEX).assert().isTrue()
+        cleared.assert().isEmpty()
+        val readsBeforeRetry = reads.get()
+        val startedBeforeRetry = started.size
+
+        time += 10.seconds
+        runBlocking { persisted.follow(INDEX)?.join() }
+        persisted.owes(INDEX).assert().isFalse()
+        cleared.assert().containsExactly(listOf("state.a", "state.b"))
+        reads.get().assert().isEqualTo(readsBeforeRetry)
+        started.size.assert().isEqualTo(startedBeforeRetry)
+    }
+
+    @Test
+    fun `permanent failure clears persisted debt, while a superseded older task does not clear (#8958)`(): Unit =
+        runBlocking {
+            val cleared = CopyOnWriteArrayList<List<String>>()
+            val persisted = ElasticsearchRewrites(
+                client,
+                { _, fields ->
+                    started += fields
+                    "node:${started.size}"
+                },
+                { _, _ -> true },
+                time,
+                clear = { _, fields -> cleared += fields },
+            )
+            // Older task finishes clean after a newer owe replaced the debt: clear is skipped for the superseded debt.
+            val held = CompletableFuture<GetTasksResponse>()
+            answers += { held }
+            answers += status(
+                response = """{"failures":[{"index":"i","id":"8","status":400,"cause":{"type":"mapper","reason":"bad"}}]}""",
+            )
+            persisted.owe(INDEX, listOf("state.a"), mapped)
+            time += 10.seconds
+            val older = checkNotNull(persisted.follow(INDEX))
+            persisted.owe(INDEX, listOf("state.b"), mapped)
+            held.complete(status()().get())
+            older.join()
+            cleared.assert().isEmpty()
+            persisted.owes(INDEX).assert().isTrue()
+
+            // The newer debt hits a 400 permanent refusal: given up and cleared from persisted _meta.
+            time += 10.seconds
+            persisted.follow(INDEX)?.join()
+            persisted.owes(INDEX).assert().isFalse()
+            cleared.assert().containsExactly(listOf("state.a", "state.b"))
+        }
+
     private fun Int.minutes() = (this * 60).seconds
 
     internal companion object {

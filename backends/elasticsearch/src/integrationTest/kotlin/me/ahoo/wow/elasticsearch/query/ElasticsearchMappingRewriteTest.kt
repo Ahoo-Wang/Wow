@@ -27,9 +27,12 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices
+import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import org.junit.jupiter.api.Test
 import java.io.IOException
@@ -199,6 +202,120 @@ class ElasticsearchMappingRewriteTest {
         other.manage(index, schema).created.assert().isEmpty()
         other.owes(index).assert().isFalse()
         verify(exactly = 1) { client.updateByQuery(any<UpdateByQueryRequest>()) }
+    }
+
+    @Test
+    fun `a mapping update without _meta leaves stored _meta intact on Elasticsearch (#8958)`(): Unit = runBlocking {
+        val client = ElasticsearchFixture.client
+        val indices = ElasticsearchIndices(client)
+        indices.ensure(
+            index,
+            ElasticsearchSnapshotIndex.KIND,
+            ElasticsearchSnapshotIndex.FORMAT,
+            ElasticsearchSnapshotIndex.DEFINITION,
+            Ddl.AUTO,
+        )
+        // Put _meta.wow_rewrite alongside wow_index and wow_format, then send a mapping update without _meta.
+        client.indices().putMapping(
+            PutMappingRequest.of {
+                it.index(index).withJson(
+                    StringReader(
+                        """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":["state.name"]},""" +
+                            """"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}""",
+                    ),
+                )
+            },
+        ).get()
+        client.indices().putMapping(
+            PutMappingRequest.of {
+                it.index(index).withJson(
+                    StringReader("""{"properties":{"access":{"properties":{"region":{"type":"keyword"}}}}}"""),
+                )
+            },
+        ).get()
+
+        val stored = checkNotNull(indices.mapping(index))
+        ElasticsearchIndices.checkLayout(
+            index,
+            stored,
+            ElasticsearchSnapshotIndex.KIND,
+            ElasticsearchSnapshotIndex.FORMAT
+        )
+        val parsed = ElasticsearchIndexMapping.from(index, stored)
+        parsed.owedRewrites.assert().containsExactly("state.name")
+        // ddl: validate still accepts the index while wow_rewrite is present in _meta.
+        indices.ensure(
+            index,
+            ElasticsearchSnapshotIndex.KIND,
+            ElasticsearchSnapshotIndex.FORMAT,
+            ElasticsearchSnapshotIndex.DEFINITION,
+            Ddl.VALIDATE,
+        ).assert().isTrue()
+    }
+
+    @Test
+    fun `a rewrite owed when a node stops is resumed by the next node from _meta and cleared once done (#8958)`():
+        Unit = runBlocking {
+        val client = ElasticsearchFixture.client
+        val indices = ElasticsearchIndices(client)
+        indices.ensure(
+            index,
+            ElasticsearchSnapshotIndex.KIND,
+            ElasticsearchSnapshotIndex.FORMAT,
+            ElasticsearchSnapshotIndex.DEFINITION,
+            Ddl.AUTO,
+        )
+        client.indices().putSettings {
+            it.index(index).withJson(StringReader("""{"index":{"refresh_interval":"-1"}}"""))
+        }.get()
+        write("a", "A")
+        client.indices().refresh { it.index(index) }.get()
+        write("b", "B")
+
+        // Node 1 maps state.name, persists _meta.wow_rewrite alongside wow_index/wow_format, and fails before rewriting.
+        val failingClient = spyk(client)
+        every { failingClient.updateByQuery(any<UpdateByQueryRequest>()) } returns
+            CompletableFuture.failedFuture(IOException("node stopping"))
+        val node1 = mappings(failingClient)
+        node1.manage(index, schema).created.assert().containsExactly("state.name")
+        node1.owes(index).assert().isTrue()
+        found("A").assert().isEqualTo(0L)
+        found("B").assert().isEqualTo(0L)
+
+        val duringDebt = checkNotNull(indices.mapping(index))
+        ElasticsearchIndices.checkLayout(
+            index,
+            duringDebt,
+            ElasticsearchSnapshotIndex.KIND,
+            ElasticsearchSnapshotIndex.FORMAT
+        )
+        ElasticsearchIndexMapping.from(index, duringDebt).owedRewrites.assert().containsExactly("state.name")
+
+        // Node 2 starts fresh: state.name is already mapped (plan.created empty), yet it resumes the rewrite from _meta.
+        val node2 = mappings(client)
+        node2.manage(index, schema).created.assert().isEmpty()
+        node2.owes(index).assert().isTrue()
+        node2.followed()
+
+        found("A").assert().isEqualTo(1L)
+        found("B").assert().isEqualTo(1L)
+
+        // _meta.wow_rewrite is cleared, while wow_index and wow_format remain intact.
+        val afterClear = checkNotNull(indices.mapping(index))
+        ElasticsearchIndices.checkLayout(
+            index,
+            afterClear,
+            ElasticsearchSnapshotIndex.KIND,
+            ElasticsearchSnapshotIndex.FORMAT
+        )
+        ElasticsearchIndexMapping.from(index, afterClear).owedRewrites.assert().isEmpty()
+
+        // Node 3 finds no debt and starts no rewrite.
+        val spyClient = spyk(client)
+        val node3 = mappings(spyClient)
+        node3.manage(index, schema).created.assert().isEmpty()
+        node3.owes(index).assert().isFalse()
+        verify(exactly = 0) { spyClient.updateByQuery(any<UpdateByQueryRequest>()) }
     }
 
     private companion object {

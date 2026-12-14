@@ -41,9 +41,15 @@ import co.elastic.clients.elasticsearch.indices.GetIndicesSettingsResponse
 import co.elastic.clients.elasticsearch.indices.GetMappingRequest
 import co.elastic.clients.elasticsearch.indices.IndexSettings
 import co.elastic.clients.json.JsonData
+import co.elastic.clients.json.JsonpMapper
+import co.elastic.clients.json.jackson.JacksonJsonpMapper
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
+import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -143,7 +149,16 @@ internal data class ElasticsearchIndexMapping private constructor(
      * each shard's top buckets, so only then are its first groups exact.
      */
     val singleShard: Boolean = false,
+    /** The index mapping's `_meta` entries, including `wow_index`, `wow_format` and any owed `wow_rewrite` (#8958). */
+    internal val meta: Map<String, JsonNode> = emptyMap(),
 ) {
+    /** The payload fields whose rewrite of earlier documents is persisted as owed in `_meta.wow_rewrite` (#8958). */
+    internal val owedRewrites: List<String>
+        get() = meta[ElasticsearchIndices.META_REWRITE]
+            ?.takeIf { it.isArray }
+            ?.mapNotNull { it.takeIf(JsonNode::isString)?.stringValue() }
+            ?.distinct()
+            .orEmpty()
     val fieldCount: Int
         get() = fields.size
 
@@ -212,7 +227,18 @@ internal data class ElasticsearchIndexMapping private constructor(
             val common = fields.mapValues { (_, field) ->
                 field.copy(multiFields = field.multiFields.filterTo(linkedSetOf()) { it in fields })
             }
-            return first.copy(fields = common, singleShard = false)
+            val mergedOwed = mappings.values.flatMap { it.owedRewrites }.distinct()
+            val mergedMeta = LinkedHashMap(first.meta).apply {
+                if (mergedOwed.isEmpty()) {
+                    remove(ElasticsearchIndices.META_REWRITE)
+                } else {
+                    put(
+                        ElasticsearchIndices.META_REWRITE,
+                        JsonNodeFactory.instance.arrayNode().also { array -> mergedOwed.forEach(array::add) },
+                    )
+                }
+            }
+            return first.copy(fields = common, singleShard = false, meta = mergedMeta)
         }
 
         @Suppress(
@@ -277,6 +303,9 @@ internal data class ElasticsearchIndexMapping private constructor(
                     fields[name] = it.copy(multiFields = emptySet())
                 }
             }
+            val meta = typeMapping.meta().mapValues { (_, value) ->
+                WowJson.mapper.readTree(value.toJson(JSONP_MAPPER).toString())
+            }
             return ElasticsearchIndexMapping(
                 indexName,
                 fields.toMap(),
@@ -286,8 +315,26 @@ internal data class ElasticsearchIndexMapping private constructor(
                 maxResultWindow = maxResultWindow,
                 provisional = provisional,
                 singleShard = singleShard,
+                meta = meta,
             )
         }
+
+        private val JSONP_MAPPER: JsonpMapper = JacksonJsonpMapper()
+
+        /**
+         * Builds a mapping `_meta` object from [base], keeping every existing entry (`wow_index`, `wow_format`, ...)
+         * and setting [ElasticsearchIndices.META_REWRITE] to [fields] when non-empty or omitting it when empty (#8958).
+         */
+        internal fun metaWithRewrites(base: Map<String, JsonNode>, fields: List<String>): ObjectNode =
+            JsonNodeFactory.instance.objectNode().also { node ->
+                base.forEach { (key, value) ->
+                    if (key != ElasticsearchIndices.META_REWRITE) node.set(key, value)
+                }
+                val distinct = fields.distinct()
+                if (distinct.isNotEmpty()) {
+                    node.putArray(ElasticsearchIndices.META_REWRITE).also { array -> distinct.forEach(array::add) }
+                }
+            }
     }
 }
 
