@@ -95,6 +95,9 @@ cat <<'DOCKERCFG' > /etc/docker/daemon.json
 {
   "log-driver": "json-file",
   "log-opts": { "max-size": "10m", "max-file": "3" },
+  "default-ulimits": {
+    "nofile": { "Name": "nofile", "Hard": 65536, "Soft": 65536 }
+  },
   "features": { "buildkit": true }
 }
 DOCKERCFG
@@ -157,6 +160,10 @@ cd "$tmpdir/Wow"
 find "$HOME/.gradle/caches" -name '*.lock' -delete || true
 PREWARM
 fi
+
+# Remove pre-warm JDKs from /usr/lib/jvm so Gradle toolchain auto-detection resolves the
+# exact actions/setup-java JDK (JAVA_HOME / JAVA_HOME_*_X64) at runtime, matching ubuntu-latest.
+rm -rf /usr/lib/jvm/jdk-* /usr/lib/jvm/temurin-*
 
 # Clean temporary apt caches to keep the GCE image snapshot compact (~1 USD/mo).
 apt-get clean

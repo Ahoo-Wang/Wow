@@ -17,6 +17,7 @@ import {
   createGitHubAppJwt,
   instanceNameForJob,
   selectRunnerProfile,
+  selectSafeCleanupTargets,
   verifyGitHubSignature,
 } from '../gcp-ci/dispatcher/server.mjs';
 import { triggersOf, workflowJobs } from './test-support/workflow-jobs.mjs';
@@ -53,6 +54,30 @@ test('instanceNameForJob produces valid GCE instance names within 63 characters'
   const name = instanceNameForJob(123456789012345);
   assert.match(name, /^wow-ci-job-123456789012345$/);
   assert.ok(name.length <= 63);
+});
+
+test('selectSafeCleanupTargets never deletes busy, missing, or non-runner VM names', () => {
+  assert.deepEqual(
+    selectSafeCleanupTargets('wow-ci-job-151394351334-9437d2', {
+      runnerIsBusy: false,
+    }),
+    ['wow-ci-job-151394351334-9437d2'],
+  );
+  assert.deepEqual(
+    selectSafeCleanupTargets('wow-ci-job-151394351334-9437d2', {
+      runnerIsBusy: true,
+    }),
+    [],
+  );
+  assert.deepEqual(selectSafeCleanupTargets('', { runnerIsBusy: false }), []);
+  assert.deepEqual(
+    selectSafeCleanupTargets(undefined, { runnerIsBusy: false }),
+    [],
+  );
+  assert.deepEqual(
+    selectSafeCleanupTargets('wow-ci-cache', { runnerIsBusy: false }),
+    [],
+  );
 });
 
 test('cachePolicyForJob enforces read-only vs main-only cache writer and blocks deploy workflows', () => {
@@ -126,8 +151,14 @@ test('buildStartupScript wipes ~/.gradle when cache is disallowed and exports pa
     cachePush: false,
     profile: RUNNER_PROFILES['gcp-c3d-16'],
   });
-  assert.match(withCache, /WOW_TEST_MAX_PARALLEL_FORKS=8/);
-  assert.match(withCache, /WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=6/);
+  assert.match(withCache, /WOW_TEST_MAX_PARALLEL_FORKS=4/);
+  assert.match(withCache, /WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=4/);
+  assert.match(withCache, /"default-ulimits"/);
+  assert.match(withCache, /"Hard": 65536/);
+  assert.match(
+    withCache,
+    /rm -rf \/usr\/lib\/jvm\/jdk-\* \/usr\/lib\/jvm\/temurin-\*/,
+  );
   assert.match(
     withCache,
     /WOW_GRADLE_CACHE_INTERNAL_URL=http:\/\/10\.128\.0\.10:8080\/cache\//,
