@@ -21,6 +21,7 @@ import com.google.devtools.ksp.symbol.KSTypeAlias
 import com.google.devtools.ksp.symbol.KSTypeParameter
 import com.google.devtools.ksp.symbol.Modifier
 import me.ahoo.wow.compiler.model.symbol.aliased
+import me.ahoo.wow.compiler.model.symbol.iteratedElement
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.sourceName
 
@@ -35,8 +36,14 @@ import me.ahoo.wow.compiler.model.symbol.sourceName
  * its implementations, which the type does not list. [openEvent] finds it, and the function is refused.
  */
 internal object EventYield {
-    private val NOTHING = setOf("kotlin.Unit", "kotlin.Nothing", "java.lang.Void")
-    private val UNKNOWN = setOf("kotlin.Any", "java.lang.Object", "me.ahoo.wow.api.decide.Decision")
+    private const val DECISION = "me.ahoo.wow.api.decide.Decision"
+    private val NOTHING = setOf(
+        "kotlin.Unit",
+        "kotlin.Nothing",
+        "java.lang.Void",
+        "$DECISION.NoOp",
+    )
+    private val UNKNOWN = setOf("kotlin.Any", "java.lang.Object")
     private val CONTAINERS = setOf(
         "kotlin.collections.List",
         "kotlin.collections.MutableList",
@@ -65,12 +72,18 @@ internal object EventYield {
         return when {
             name in NOTHING -> emptyList()
             name in UNKNOWN -> null
-            name in CONTAINERS -> of(type.arguments.single().type?.resolve())
-            // Any Iterable is a container, as the kernel's eventsOf takes it: an ArrayList, a Set, a class of its own.
-            declaration is KSClassDeclaration && declaration.isIterable() -> of(type.iterated(declaration))
-            declaration is KSClassDeclaration && Modifier.SEALED in declaration.modifiers -> sealed(declaration)
+            name in CONTAINERS -> of(type.arguments.singleOrNull()?.type?.resolve())
+            declaration is KSClassDeclaration -> ofClass(type, declaration)
             else -> listOf(declaration.sourceName()!!)
         }
+    }
+
+    private fun ofClass(type: KSType, declaration: KSClassDeclaration): List<String>? = when {
+        declaration.isDecision() -> null
+        // Any Iterable is a container, as the kernel's eventsOf takes it: an ArrayList, a Set, a class of its own.
+        declaration.isIterable() -> of(type.iteratedElement(declaration))
+        Modifier.SEALED in declaration.modifiers -> sealed(declaration)
+        else -> listOf(declaration.sourceName()!!)
     }
 
     /**
@@ -84,8 +97,8 @@ internal object EventYield {
         return when {
             declaration is KSTypeAlias -> openEvent(type.aliased(declaration))
             declaration !is KSClassDeclaration -> null
-            declaration.topLevelName() in CONTAINERS -> openEvent(type.arguments.single().type?.resolve())
-            declaration.isIterable() -> openEvent(type.iterated(declaration))
+            declaration.topLevelName() in CONTAINERS -> openEvent(type.arguments.singleOrNull()?.type?.resolve())
+            declaration.isIterable() -> openEvent(type.iteratedElement(declaration))
             Modifier.SEALED in declaration.modifiers ->
                 declaration.getSealedSubclasses().firstNotNullOfOrNull { openEvent(it.asStarProjectedType()) }
 
@@ -118,10 +131,9 @@ internal object EventYield {
         it.declaration.sourceName() == ITERABLE
     }
 
-    /** The element type of this [Iterable][isIterable] type of [declaration]: what its `iterator()` yields. */
-    private fun KSType.iterated(declaration: KSClassDeclaration): KSType? =
-        declaration.getAllFunctions().first { it.simpleName.asString() == "iterator" && it.parameters.isEmpty() }
-            .asMemberOf(makeNotNullable()).returnType!!.arguments.single().type?.resolve()
+    /** Whether this class is `Decision` or any concrete/sealed subtype of it (`Decision.Events`, `Decision.Rejected`). */
+    private fun KSClassDeclaration.isDecision(): Boolean =
+        sourceName() == DECISION || getAllSuperTypes().any { it.declaration.sourceName() == DECISION }
 
     private const val ITERABLE = "kotlin.collections.Iterable"
 

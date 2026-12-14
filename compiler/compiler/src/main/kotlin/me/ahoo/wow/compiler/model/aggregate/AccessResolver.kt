@@ -25,7 +25,6 @@ import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
-import com.google.devtools.ksp.symbol.KSTypeAlias
 import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Origin
 import me.ahoo.wow.api.annotation.Access
@@ -39,6 +38,7 @@ import me.ahoo.wow.compiler.model.symbol.annotationClass
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.declarationsIn
 import me.ahoo.wow.compiler.model.symbol.directSuperClassesAndInterfaces
+import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
@@ -621,12 +621,8 @@ internal object AccessResolver {
         }
     }
 
-    /** This type with a type alias expanded, its nullability kept. */
-    private fun KSType.expanded(): KSType {
-        val alias = declaration as? KSTypeAlias ?: return this
-        val target = alias.type.resolve().expanded()
-        return if (isMarkedNullable) target.makeNullable() else target
-    }
+    /** This type with a type alias expanded, its type parameters substituted and its nullability kept. */
+    private fun KSType.expanded(): KSType = expandAliases()
 
     private val KSType.qualifiedName: String? get() = declaration.qualifiedName?.asString()
 

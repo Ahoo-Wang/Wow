@@ -20,6 +20,7 @@ import me.ahoo.wow.compiler.model.KotlinNames
 internal data class AggregateBinding(
     val root: String,
     val packageName: String,
+    /** The simple names of the root and its enclosing classes, outermost first, joined (`CartScopeItem`). */
     val rootSimpleName: String,
     val aggregateName: String,
     val state: String,

@@ -41,6 +41,7 @@ import me.ahoo.wow.compiler.model.symbol.beanSetter
 import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
+import me.ahoo.wow.compiler.model.symbol.iteratedElement
 import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterAt
 import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterByField
 import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterByGetter
@@ -106,7 +107,6 @@ internal object QueryPropertiesSource {
     private const val STATE = QueryFieldNames.STATE
     private const val ARRAY = "kotlin.Array"
     private const val SEQUENCE = "kotlin.sequences.Sequence"
-    private const val ITERATOR = "iterator"
 
     /** A class that is one of these, or has one among its supertypes, is a collection Jackson writes as an array. */
     private val COLLECTIONS = setOf("kotlin.collections.Collection", "java.util.Collection")
@@ -375,10 +375,8 @@ internal object QueryPropertiesSource {
         val name = declaration.sourceName()
             ?.takeUnless { declaration is KSTypeParameter }
             ?: return ANY
-        val arguments = if (arguments.isEmpty()) {
-            ""
-        } else {
-            arguments.joinToString(", ", "<", ">") { argument ->
+        val arguments = when {
+            arguments.isNotEmpty() -> arguments.joinToString(", ", "<", ">") { argument ->
                 val type = argument.type?.resolve() ?: return@joinToString "*"
                 when (argument.variance) {
                     Variance.STAR -> "*"
@@ -387,6 +385,12 @@ internal object QueryPropertiesSource {
                     Variance.INVARIANT -> type.kotlinType()
                 }
             }
+
+            // A raw Java generic type carries no type arguments, where Kotlin requires star projections (`<*>`).
+            declaration.typeParameters.isNotEmpty() ->
+                declaration.typeParameters.joinToString(", ", "<", ">") { "*" }
+
+            else -> ""
         }
         return name + arguments + if (nullability == Nullability.NOT_NULL) "" else "?"
     }
@@ -441,15 +445,13 @@ internal object QueryPropertiesSource {
      * its `iterator()` yields as a member of this type, a supertype's type argument substituted.
      */
     private fun KSType.elementOf(type: KSClassDeclaration, qualified: String): KSType? {
-        // Each has one type parameter, a star projection of which has no type.
+        // Each has one type parameter, a star projection or Java raw type of which has no type.
         if (qualified == ARRAY || qualified in ITERATED) {
-            return arguments.single().type?.resolve()
+            return arguments.singleOrNull()?.type?.resolve()
         }
         val collection = qualified in COLLECTIONS ||
             type.getAllSuperTypes().any { it.declaration.qualifiedName!!.asString() in COLLECTIONS }
         if (!collection) return null
-        // Every collection has `iterator()`, which a collection's class declares or inherits.
-        val iterator = type.getAllFunctions().first { it.simpleName.asString() == ITERATOR }
-        return iterator.asMemberOf(makeNotNullable()).returnType!!.arguments.single().type?.resolve()
+        return iteratedElement(type)
     }
 }
