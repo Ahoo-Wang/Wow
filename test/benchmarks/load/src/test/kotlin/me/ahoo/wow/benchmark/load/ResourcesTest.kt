@@ -105,4 +105,253 @@ class ResourcesTest {
             "Anomaly: container CPU not read: wow-e2e-bench-kafka.",
         )
     }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun runKafkaRead(runCommand: (List<String>, Long) -> CommandOutcome): Map<String, Any?> {
+        val resources = Resources(
+            processes = emptyMap(),
+            containers = emptyList(),
+            mongoContainer = null,
+            postgresContainer = null,
+            postgresDatabase = Resources.DEFAULT_DATABASE,
+            kafkaContainer = "wow-e2e-bench-kafka",
+            mode = Resources.Mode.CLEAN,
+            runCommand = runCommand,
+        )
+        resources.prepare()
+        resources.start()
+        resources.stopped.set(resources.stop())
+        resources.complete()
+        val stores = resources.stopped.get()["stores"] as Map<String, Map<String, Any?>>
+        return stores["kafkaEndOffsets"]!!
+    }
+
+    @Test
+    fun `Kafka end offsets record timeout reason when end read passes its bound (#9172)`() {
+        var calls = 0
+        val kafka = runKafkaRead { cmd, _ ->
+            when {
+                cmd.take(2) == listOf("docker", "inspect") -> CommandOutcome.Ok("sha256:kafka\n")
+                cmd.contains("kafka-get-offsets") -> {
+                    calls++
+                    if (calls == 1) {
+                        CommandOutcome.Ok(
+                            "wow.transfer.account.state:0:10\n"
+                        )
+                    } else {
+                        CommandOutcome.TimedOut(60)
+                    }
+                }
+                else -> CommandOutcome.Ok("")
+            }
+        }
+        kafka["before"].assert().isEqualTo(mapOf("wow.transfer.account.state" to 10L))
+        kafka["after"].assert().isNull()
+        kafka["delta"].assert().isNull()
+        kafka["deltaByPartition"].assert().isNull()
+        kafka["missing"].assert().isEqualTo("end read: kafka-get-offsets did not answer within 60s")
+    }
+
+    @Test
+    fun `Kafka end offsets record image inspect and command failure reasons (#9172)`() {
+        var inspectCalls = 0
+        val both = runKafkaRead { cmd, _ ->
+            if (cmd.take(2) == listOf("docker", "inspect")) {
+                inspectCalls++
+                if (inspectCalls == 1) CommandOutcome.Failed("exited 1") else CommandOutcome.TimedOut(30)
+            } else {
+                CommandOutcome.Ok("")
+            }
+        }
+        both["before"].assert().isNull()
+        both["after"].assert().isNull()
+        both["missing"].assert().isEqualTo(
+            "start read: reading Kafka's image failed (exited 1); end read: reading Kafka's image did not answer within 30s",
+        )
+
+        var emptyThenFailed = 0
+        val failed = runKafkaRead { cmd, _ ->
+            when {
+                cmd.take(2) == listOf("docker", "inspect") -> {
+                    emptyThenFailed++
+                    if (emptyThenFailed == 1) CommandOutcome.Ok("   \n") else CommandOutcome.Ok("sha256:kafka\n")
+                }
+                cmd.contains("kafka-get-offsets") -> CommandOutcome.Failed("exited 2")
+                else -> CommandOutcome.Ok("")
+            }
+        }
+        failed["missing"].assert().isEqualTo(
+            "start read: reading Kafka's image returned empty; end read: kafka-get-offsets failed (exited 2)",
+        )
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `missing ps end read yields null cpuSeconds and averageCores with reason instead of negative (#9173)`() {
+        var psCalls = 0
+        val clean = Resources(
+            processes = mapOf("node-1" to 42L, "node-2" to 43L),
+            containers = emptyList(),
+            mongoContainer = null,
+            postgresContainer = null,
+            postgresDatabase = Resources.DEFAULT_DATABASE,
+            kafkaContainer = null,
+            mode = Resources.Mode.CLEAN,
+            useProc = false,
+            runCommand = { cmd, _ ->
+                if (cmd.firstOrNull() == "ps") {
+                    psCalls++
+                    if (psCalls == 1) {
+                        CommandOutcome.Ok("42 10240 00:01:30.00\n43 20480 1-00:00:10.00\nbad line\n")
+                    } else {
+                        CommandOutcome.TimedOut(30)
+                    }
+                } else {
+                    CommandOutcome.Ok("")
+                }
+            },
+        )
+        clean.edge()
+        clean.start()
+        val cleanProcesses = clean.stop()["processes"] as Map<String, Map<String, Any?>>
+        val node1 = cleanProcesses["node-1"]!!
+        node1["cpuSeconds"].assert().isNull()
+        node1["averageCores"].assert().isNull()
+        node1["cpuMissing"].assert().isEqualTo("end read: ps did not answer within 30s")
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `missing ps pid or failed ps end read yields null cpuSeconds with reason in diagnostic mode (#9173)`() {
+        var psFailCalls = 0
+        val diagnostic = Resources(
+            processes = mapOf("node-1" to 42L, "node-2" to 99L),
+            containers = emptyList(),
+            mongoContainer = null,
+            postgresContainer = null,
+            postgresDatabase = Resources.DEFAULT_DATABASE,
+            kafkaContainer = null,
+            mode = Resources.Mode.DIAGNOSTIC,
+            useProc = false,
+            runCommand = { cmd, _ ->
+                if (cmd.firstOrNull() == "ps") {
+                    psFailCalls++
+                    if (psFailCalls == 1) {
+                        CommandOutcome.Ok(
+                            "42 10240 00:00:10.00\n"
+                        )
+                    } else {
+                        CommandOutcome.Failed("exited 1")
+                    }
+                } else {
+                    CommandOutcome.Ok("")
+                }
+            },
+        )
+        diagnostic.start()
+        val diagProcesses = diagnostic.stop()["processes"] as Map<String, Map<String, Any?>>
+        diagProcesses["node-1"]!!["cpuSeconds"].assert().isNull()
+        diagProcesses["node-1"]!!["averageCores"].assert().isNull()
+        diagProcesses["node-1"]!!["cpuMissing"].assert().isEqualTo("end read: ps failed (exited 1)")
+        diagProcesses["node-2"]!!["cpuMissing"].assert()
+            .isEqualTo("start read: pid 99 was not in ps output; end read: ps failed (exited 1)")
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `missing or unparseable proc stat yields null cpuSeconds with reason (#9173)`() {
+        var procCalls = 0
+        val validStat = "42 (java) S " + List(10) { "0" }.joinToString(" ") + " 100 50 " +
+            List(8) { "0" }.joinToString(" ") + " 2560 0"
+        val procResources = Resources(
+            processes = mapOf("ok" to 42L, "unreadable" to 43L, "unparseable" to 44L),
+            containers = emptyList(),
+            mongoContainer = null,
+            postgresContainer = null,
+            postgresDatabase = Resources.DEFAULT_DATABASE,
+            kafkaContainer = null,
+            mode = Resources.Mode.CLEAN,
+            useProc = true,
+            procStat = { pid ->
+                procCalls++
+                when (pid) {
+                    42L -> validStat
+                    43L -> if (procCalls <= 3) validStat else null
+                    else -> "not-a-valid-stat"
+                }
+            },
+        )
+        procResources.edge()
+        procResources.start()
+        val procProcesses = procResources.stop()["processes"] as Map<String, Map<String, Any?>>
+        (procProcesses["ok"]!!["cpuSeconds"] as Double).assert().isEqualTo(0.0)
+        procProcesses["ok"]!!["cpuMissing"].assert().isNull()
+        procProcesses["unreadable"]!!["cpuSeconds"].assert().isNull()
+        procProcesses["unreadable"]!!["averageCores"].assert().isNull()
+        procProcesses["unreadable"]!!["cpuMissing"].assert().isEqualTo("end read: /proc/43/stat could not be read")
+        procProcesses["unparseable"]!!["cpuSeconds"].assert().isNull()
+        procProcesses["unparseable"]!!["cpuMissing"].assert()
+            .isEqualTo("start read: /proc/44/stat could not be parsed; end read: /proc/44/stat could not be parsed")
+    }
+
+    @Test
+    fun `Report summary renders missing server CPU and missing Kafka offsets without failing (#9172, #9173)`() {
+        val result = mapOf(
+            "label" to "run",
+            "scenario" to "E1",
+            "scenarioDescription" to "deposit",
+            "load" to mapOf(
+                "rate" to 100.0,
+                "warmUpSeconds" to 1,
+                "measureSeconds" to 5,
+                "keys" to mapOf("distribution" to "uniform", "accounts" to 1000),
+            ),
+            "results" to mapOf(
+                "throughput" to 100.0,
+                "ok" to 500L,
+                "failed" to 0L,
+                "errors" to emptyMap<String, Long>(),
+                "latencyMs" to mapOf("p50" to 1.0, "p95" to 2.0, "p99" to 3.0, "p999" to 4.0, "max" to 5.0),
+                "worstSecondP99Ms" to 3.0,
+            ),
+            "meta" to mapOf("backend" to "postgres"),
+            "resources" to mapOf(
+                "mode" to "clean",
+                "processes" to mapOf(
+                    "node-1" to mapOf(
+                        "cpuSeconds" to null,
+                        "averageCores" to null,
+                        "cpuMissing" to "end read: ps did not answer within 30s",
+                        "rssEndMb" to 128.0,
+                        "gc" to mapOf("missing" to "a collector read failed"),
+                    ),
+                    "node-2" to mapOf(
+                        "cpuSeconds" to null,
+                        "averageCores" to null,
+                        "rssEndMb" to null,
+                        "gc" to emptyMap<String, Any?>(),
+                    ),
+                ),
+                "stores" to mapOf(
+                    "kafkaEndOffsets" to mapOf(
+                        "delta" to null,
+                        "missing" to "end read: kafka-get-offsets did not answer within 60s",
+                    ),
+                    "postgres" to mapOf(
+                        "fromSecond" to 0.0,
+                        "toSecond" to 5.0,
+                        "delta" to mapOf("xact_commit" to 500L),
+                    ),
+                ),
+            ),
+        )
+        val md = Report.summary(result)
+        md.assert()
+            .contains("| node-1 | missing (end read: ps did not answer within 30s) |")
+            .contains("| node-2 | - |")
+            .contains(
+                "Store operations, kafkaEndOffsets: missing (end read: kafka-get-offsets did not answer within 60s)",
+            )
+            .contains("Store operations, postgres (seconds 0.0 to 5.0): {xact_commit=500}")
+    }
 }

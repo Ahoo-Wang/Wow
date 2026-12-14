@@ -42,7 +42,8 @@ export function runMetrics(result) {
     'p99 ms': results.latencyMs.p99,
   };
   for (const [name, node] of Object.entries(resources.processes ?? {})) {
-    metrics[`${name} CPU ms`] = (node.cpuSeconds * 1000) / ops;
+    if (node.cpuSeconds != null)
+      metrics[`${name} CPU ms`] = (node.cpuSeconds * 1000) / ops;
     if (node.allocatedBytes != null)
       metrics[`${name} KB allocated`] = node.allocatedBytes / ops / 1024;
   }

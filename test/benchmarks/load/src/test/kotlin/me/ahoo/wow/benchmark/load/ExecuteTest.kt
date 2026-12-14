@@ -151,6 +151,16 @@ class ExecuteTest {
         output.assert().isEqualTo("done\n")
     }
 
+    @Test
+    fun `executeOutcome distinguishes ok, non-zero exit, start failure, and timeout`() {
+        executeOutcome("sh", "-c", "echo ok").assert().isEqualTo(CommandOutcome.Ok("ok\n"))
+        executeOutcome("sh", "-c", "exit 3").assert().isEqualTo(CommandOutcome.Failed("exited 3"))
+        executeOutcome("/no/such/command-9172").assert().isEqualTo(CommandOutcome.Failed("failed to start"))
+        val timedOut = executeOutcome("sh", "-c", "sleep 30", timeoutSeconds = 1)
+        timedOut.assert().isEqualTo(CommandOutcome.TimedOut(1))
+        (timedOut as CommandOutcome.TimedOut).reason.assert().isEqualTo("did not answer within 1s")
+    }
+
     private fun alive(pids: List<Long>): List<Long> =
         pids.filter { pid -> ProcessHandle.of(pid).map { it.isAlive }.orElse(false) }
 

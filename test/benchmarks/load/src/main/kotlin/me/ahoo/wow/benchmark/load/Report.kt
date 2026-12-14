@@ -199,14 +199,19 @@ object Report {
         }
         appendContainers(resources["containers"] as Map<String, Map<String, Any?>>?)
         // Each store's counters between the samples nearest the measured phase's edges (Kafka's: the warm-up to the
-        // drain), and the seconds they cover.
-        val stores = (resources["stores"] as Map<String, Map<String, Any?>?>?)?.filterValues { it?.get("delta") != null }
+        // drain), and the seconds they cover, or why a read was missing (#9172).
+        val stores = (resources["stores"] as Map<String, Map<String, Any?>?>?)
+            ?.filterValues { it?.get("delta") != null || it?.get("missing") != null }
         if (!stores.isNullOrEmpty()) {
             appendLine()
             stores.forEach { (store, counters) ->
-                appendLine(
-                    "Store operations, $store (seconds ${counters!!["fromSecond"]} to ${counters["toSecond"]}): ${counters["delta"]}",
-                )
+                if (counters!!["delta"] != null) {
+                    appendLine(
+                        "Store operations, $store (seconds ${counters["fromSecond"]} to ${counters["toSecond"]}): ${counters["delta"]}",
+                    )
+                } else {
+                    appendLine("Store operations, $store: missing (${counters["missing"]})")
+                }
             }
         }
         (resources["publishedStream"] as Map<String, Any?>?)?.let { stream ->
@@ -307,7 +312,10 @@ object Report {
         val heap = peakOrEnd(gc["heapUsedMaxMb"] as Double?, gc["heapUsedEndMb"] as Double?)
         val time = delta?.get("GCT")?.let { "%.3f s".format(it) } ?: "-"
         val rss = peakOrEnd(process["rssMaxMb"] as Double?, process["rssEndMb"] as Double?)
-        return "| $name | ${"%.2f".format(process["averageCores"] as Double)} | " +
+        val cores = (process["averageCores"] as Number?)?.toDouble()?.let { "%.2f".format(it) }
+            ?: (process["cpuMissing"] as String?)?.let { "missing ($it)" }
+            ?: "-"
+        return "| $name | $cores | " +
             "$rss | $heap | ${count?.let { "%.0f".format(it) } ?: "-"} | $time |"
     }
 
