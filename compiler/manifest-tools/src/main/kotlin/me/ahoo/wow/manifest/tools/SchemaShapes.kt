@@ -19,7 +19,10 @@ import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.SensitiveSchemas
 
 /** A schema in [source] that is malformed (wrong JSON type for a keyword, or a cyclic `$ref`). */
-internal class MalformedSchemaException(val source: String, message: String) : IllegalStateException(message)
+internal class MalformedSchemaException(
+    val source: String,
+    override val message: String,
+) : IllegalStateException(message)
 
 /**
  * How [SchemaCompatibility] reads a JSON Schema of the Manifest: a `$ref` resolved into its side's `$defs` with the

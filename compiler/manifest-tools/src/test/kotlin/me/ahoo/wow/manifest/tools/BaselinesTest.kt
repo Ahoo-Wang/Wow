@@ -242,7 +242,13 @@ class BaselinesTest {
         Baseline.of(cyclic, 10).write(baseline)
         assertThrows<IllegalStateException> {
             ManifestTools.checkCompatibility(baseline, current, report, owner)
-        }.message.assert().contains("baseline.json", "commands[AddItem].schema", "Cyclic \$ref", "non-cyclic")
+        }.message.assert().contains(
+            "has an unreadable Manifest baseline (baseline.json)",
+            "commands[AddItem].schema",
+            "Cyclic \$ref",
+            "non-cyclic",
+            "run updateWowManifestBaseline of project ':shop-server'",
+        )
         ManifestTools.recordBaseline(current, baseline, true, recordReport, owner, discardHistory = true)
         ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
 
@@ -254,6 +260,48 @@ class BaselinesTest {
         ManifestJson.write(malformedCurrent, current)
         assertThrows<MalformedSchemaException> {
             ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
+        }.also { failure ->
+            failure.source.assert().isEqualTo(current.name)
+            failure.message.assert().contains(current.name, "allOf")
+        }
+    }
+
+    @Test
+    fun `a baseline with a wrong-type schema keyword fails the gate with the unreadable-baseline remedy`(
+        @TempDir directory: File,
+    ) {
+        val baseline = File(directory, "manifest/baseline.json")
+        val current = File(directory, "build/manifest.json")
+        val report = File(directory, "build/report/compatibility.txt")
+        val recordReport = File(directory, "build/report/baseline.txt")
+        val owner = "project ':shop-server'"
+        ManifestJson.write(BASELINE.copyWith(service = ServiceInfo("shop-service", "10.1.0")), current)
+        val wrongShape = BASELINE.copyWith(
+            defs = BASELINE.defs + (
+                "shop.AddItem" to linkedMapOf("properties" to "not an object", "type" to "object")
+                ),
+        )
+        Baseline.of(wrongShape, 10).write(baseline)
+        assertThrows<IllegalStateException> {
+            ManifestTools.checkCompatibility(baseline, current, report, owner)
+        }.message.assert().contains(
+            "project ':shop-server' has an unreadable Manifest baseline (baseline.json): Invalid JSON Schema in " +
+                "baseline.json at contexts[shop].aggregates[cart].commands[AddItem].schema.properties: expected a " +
+                "JSON object, got string. Expected a valid Manifest baseline JSON object",
+            "run updateWowManifestBaseline of project ':shop-server'",
+            "-Pwow.manifest.allowBreaking -Pwow.manifest.discardHistory",
+        )
+        ManifestTools.recordBaseline(current, baseline, true, recordReport, owner, discardHistory = true)
+        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+
+        // A malformed schema in the current manifest (not the baseline) is not blamed on the baseline.
+        val malformedCurrent = BASELINE.copyWith(
+            service = ServiceInfo("shop-service", "10.1.0"),
+            defs = BASELINE.defs + ("shop.AddItem" to mapOf("type" to "object", "allOf" to "bad-current")),
+        )
+        ManifestJson.write(malformedCurrent, current)
+        assertThrows<MalformedSchemaException> {
+            ManifestTools.checkCompatibility(baseline, current, report, owner)
         }.also { failure ->
             failure.source.assert().isEqualTo(current.name)
             failure.message.assert().contains(current.name, "allOf")
