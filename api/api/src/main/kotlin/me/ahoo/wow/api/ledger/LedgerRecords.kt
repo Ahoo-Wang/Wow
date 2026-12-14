@@ -125,7 +125,7 @@ class LedgerEntry @InternalWowApi constructor(
 
     @InternalWowApi
     companion object {
-        const val UNKNOWN: String = "UNKNOWN"
+        const val UNKNOWN: String = "unknown"
     }
 }
 

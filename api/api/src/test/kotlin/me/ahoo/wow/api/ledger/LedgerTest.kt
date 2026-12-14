@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateIdLimits
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.wire.WireNames
 import org.junit.jupiter.api.Test
 
 /** The failure ledger's names, ids and records across services (decision D141). */
@@ -96,5 +97,27 @@ class LedgerTest {
             .containsExactly(listOf("eshop-payment", "payment", "(0)", "alice-1"))
         RetryParked.of("s", "eshop-payment", "payment", "(0)", "alice-1").assert().isEqualTo(RetryParked.of("s", ref))
         ApplyParkedRetrySpec.of("s", ref).initialBackoff.assert().isNull()
+    }
+
+    @Test
+    fun `a ledger entry's default recoverable mark spells the wire name of Recoverable-UNKNOWN (#9186)`() {
+        val spelled = WireNames.of(Recoverable.UNKNOWN)
+        spelled.assert().isEqualTo("unknown")
+        LedgerEntry.UNKNOWN.assert().isEqualTo(spelled)
+        val entry = LedgerEntry(
+            service = "eshop-payment-service",
+            context = "eshop-payment",
+            subscription = "PaymentGatewaySaga.onPaymentRequested",
+            aggregate = LedgerAggregate.of(ref),
+            fromVersion = 1,
+            reason = "down",
+            failedAt = 1L,
+            retrySpec = LedgerRetrySpec.of(3, "PT1M", "PT2M"),
+            status = "scheduled",
+            recordedAt = 2L,
+        )
+        entry.recoverable.assert().isEqualTo(spelled)
+        WireNames.of(Recoverable.RECOVERABLE).assert().isEqualTo("recoverable")
+        WireNames.of(Recoverable.UNRECOVERABLE).assert().isEqualTo("unrecoverable")
     }
 }
