@@ -229,9 +229,13 @@ internal object MongoQueryIndexManagement {
      */
     private fun MongoQueryIndex.isExactly(spec: Document): Boolean {
         val key = spec["key"] as Document
+        val expected = keyDocument()
         val options = spec.filter { (field, value) -> field !in IGNORED && !(field in FLAGS && value == false) }.keys
         return (options - IDENTITY_FIELDS - PLANNED_OPTIONS).isEmpty() &&
-            key.keys.toList() == keys && key.values.all { (it as? Number)?.toDouble() == 1.0 } &&
+            key.keys.toList() == keys &&
+            expected.all { (field, direction) ->
+                (key[field] as? Number)?.toDouble() == (direction as Number).toDouble()
+            } &&
             spec.get("partialFilterExpression", Document::class.java) == partialFilter() &&
             spec.getBoolean("sparse", false) == sparse
     }

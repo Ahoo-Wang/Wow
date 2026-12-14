@@ -127,7 +127,8 @@
             "type": "object",
             "properties": {
               "name": { "type": "string", "minLength": 1 },
-              "keys": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 }
+              "keys": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
+              "descending": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "uniqueItems": true }
             },
             "required": ["name", "keys"],
             "additionalProperties": false

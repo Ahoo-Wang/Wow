@@ -16,6 +16,7 @@ package me.ahoo.wow.query.index
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryCardinality
@@ -48,23 +49,27 @@ class QueryIndexPlan @InternalWowApi constructor(
     /**
      * One key of an index: the logical [field] the declaration names, the [physicalField] the storage keeps it at for
      * a sort, a range or an exact match (in that order of preference), its native [storageTypes] there (`null` when
-     * the storage does not know them), and whether it holds one value per record or many ([cardinality], `null`
-     * when unknown).
+     * the storage does not know them), whether it holds one value per record or many ([cardinality], `null`
+     * when unknown), and its sort [direction] ([Sort.Direction.ASC] by default; only keys after the leading one may be
+     * [Sort.Direction.DESC]).
      */
     class Key @InternalWowApi constructor(
         val field: QueryField<*>,
         val physicalField: QueryField<*>,
         val storageTypes: Set<QueryStorageType>?,
         val cardinality: QueryCardinality?,
+        val direction: Sort.Direction = Sort.Direction.ASC,
     ) {
         override fun equals(other: Any?): Boolean = this === other ||
             other is Key && field == other.field && physicalField == other.physicalField &&
-            storageTypes == other.storageTypes && cardinality == other.cardinality
+            storageTypes == other.storageTypes && cardinality == other.cardinality &&
+            direction == other.direction
 
-        override fun hashCode(): Int = listOf(field, physicalField, storageTypes, cardinality).hashCode()
+        override fun hashCode(): Int = listOf(field, physicalField, storageTypes, cardinality, direction).hashCode()
 
         override fun toString(): String =
-            "Key(field=$field, physicalField=$physicalField, storageTypes=$storageTypes, cardinality=$cardinality)"
+            "Key(field=$field, physicalField=$physicalField, storageTypes=$storageTypes, cardinality=$cardinality, " +
+                "direction=$direction)"
     }
 
     @InternalWowApi
@@ -79,18 +84,36 @@ class QueryIndexPlan @InternalWowApi constructor(
             QueryIndexPlan(
                 schema.definition,
                 declarations.map { declaration ->
-                    Index(declaration.name, declaration.keys.map { key(schema, declaration, it) })
+                    Index(
+                        declaration.name,
+                        declaration.keys.map { path ->
+                            val direction =
+                                if (path in declaration.descending) Sort.Direction.DESC else Sort.Direction.ASC
+                            key(schema, declaration, path, direction)
+                        },
+                    )
                 },
             )
 
-        private fun key(schema: QueryModelSchema, declaration: QueryIndexDeclaration, key: String): Key {
+        private fun key(
+            schema: QueryModelSchema,
+            declaration: QueryIndexDeclaration,
+            key: String,
+            direction: Sort.Direction,
+        ): Key {
             val field = requireNotNull(schema.field(QueryField(key))) {
                 "Index [${declaration.name}] has the key [$key], which the query model does not know."
             }
             val binding = requireNotNull(INDEXED.firstNotNullOfOrNull(field::binding)) {
                 "Index [${declaration.name}] has the key [$key], which the storage neither matches, ranges nor sorts."
             }
-            return Key(field.logicalField, binding.physicalField, binding.storageTypes, field.value.cardinality)
+            return Key(
+                field.logicalField,
+                binding.physicalField,
+                binding.storageTypes,
+                field.value.cardinality,
+                direction,
+            )
         }
     }
 }

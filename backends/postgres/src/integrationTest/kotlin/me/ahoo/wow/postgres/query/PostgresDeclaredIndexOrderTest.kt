@@ -88,6 +88,49 @@ class PostgresDeclaredIndexOrderTest {
             .contains("Index Scan Backward using ${index("status_created")}").doesNotContain("Sort")
     }
 
+    @Test
+    fun `a descending key after the leading one gives mixed-direction sorts forward and backward without Sort (#8864)`(): Unit =
+        runBlocking {
+            val type = AggregateType("it_" + UUID.randomUUID().toString().replace("-", "").take(12), "order")
+            val storage = PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).also {
+                PostgresFixture.snapshotStore(type.context).createTable(type.name)
+            }
+            val schema = QueryFixtures.schema(type, PostgresSnapshotStorageAdapter)
+            val declared = listOf(
+                QueryIndexDeclaration(
+                    "status_latest_desc",
+                    listOf("state.status", "lastEventTime"),
+                    setOf("lastEventTime"),
+                ),
+                QueryIndexDeclaration(
+                    "status_created_desc",
+                    listOf("state.status", "state.createdAt"),
+                    setOf("state.createdAt"),
+                ),
+            )
+            val planned = PostgresQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, declared))
+            storage.manageIndexes(type.name, planned)
+            fun index(name: String): String = planned[declared.indexOfFirst { it.name == name }].name
+            val table = storage.table(type.name)
+            seed(table)
+            val compiler = PostgresSnapshotSqlCompiler(table)
+            val active = listOf(TenantIdFilter("t1"), DeletionFilter(DeletionState.ACTIVE))
+            fun plan(sort: List<Sort>): String {
+                val query = ListQuery(AndFilter(active), sort = sort, limit = PAGE)
+                return explain(compiler.list(QueryAdmission.Trusted.list(query, schema)))
+            }
+            val statusAsc = Sort(QueryField("state.status"), Sort.Direction.ASC)
+            val statusDesc = Sort(QueryField("state.status"), Sort.Direction.DESC)
+            plan(listOf(statusAsc, Sort(QueryField("lastEventTime"), Sort.Direction.DESC)))
+                .assert().contains("Index Scan using ${index("status_latest_desc")}").doesNotContain("Sort")
+            plan(listOf(statusDesc, Sort(QueryField("lastEventTime"), Sort.Direction.ASC)))
+                .assert().contains("Index Scan Backward using ${index("status_latest_desc")}").doesNotContain("Sort")
+            plan(listOf(statusAsc, Sort(QueryField("state.createdAt"), Sort.Direction.DESC)))
+                .assert().contains("Index Scan using ${index("status_created_desc")}").doesNotContain("Sort")
+            plan(listOf(statusDesc, Sort(QueryField("state.createdAt"), Sort.Direction.ASC)))
+                .assert().contains("Index Scan Backward using ${index("status_created_desc")}").doesNotContain("Sort")
+        }
+
     /** The plan of [statement] with no sort and no sequential scan the planner may choose while another way exists. */
     private fun explain(statement: SqlStatement): String = PostgresFixture.dataSource.connection.use { connection ->
         connection.autoCommit = false

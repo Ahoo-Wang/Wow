@@ -89,6 +89,40 @@ class PostgresQueryIndexesTest {
             .isEqualTo("(tenant_id, owner_id NULLS FIRST, space_id NULLS FIRST, aggregate_id)")
     }
 
+    @Test
+    fun `descending keys after the leading one emit DESC NULLS LAST for nullable keys, DESC for NOT NULL, and match the tie-breaker (#8864)`() {
+        fun plan(name: String, keys: List<String>, descending: Set<String> = emptySet()) = PostgresQueryIndexes.plan(
+            "shop",
+            "order",
+            QueryIndexPlan.of(schema, listOf(QueryIndexDeclaration(name, keys, descending))),
+        ).single()
+        fun columns(keys: List<String>, descending: Set<String> = emptySet()): String =
+            plan(
+                "ix",
+                keys,
+                descending
+            ).ddl.substringAfter(" ON \"wow_snapshot__shop__order\" ").substringBefore(" WHERE ")
+
+        val name = PostgresSnapshotQueryExpressions.value(QueryField("state.name"), PostgresQueryType.TEXT)
+        val amount = PostgresSnapshotQueryExpressions.value(QueryField("state.amount"), PostgresQueryType.NUMERIC)
+        // Nullable descending last key -> DESC NULLS LAST + aggregate_id DESC.
+        columns(listOf("state.name", "state.amount"), setOf("state.amount")).assert()
+            .isEqualTo("(tenant_id, ($name) NULLS FIRST, ($amount) DESC NULLS LAST, aggregate_id DESC)")
+        // NOT NULL descending last key -> plain DESC + aggregate_id DESC.
+        columns(listOf("state.name", "lastEventTime"), setOf("lastEventTime")).assert()
+            .isEqualTo("(tenant_id, ($name) NULLS FIRST, last_event_time DESC, aggregate_id DESC)")
+        // Descending middle key, ascending last key -> tie-breaker stays ascending.
+        columns(listOf("state.name", "state.amount", "lastEventTime"), setOf("state.amount")).assert()
+            .isEqualTo("(tenant_id, ($name) NULLS FIRST, ($amount) DESC NULLS LAST, last_event_time, aggregate_id)")
+        // Explicit aggregateId descending -> no duplicate aggregate_id tie-breaker.
+        columns(listOf("state.name", "aggregateId"), setOf("aggregateId")).assert()
+            .isEqualTo("(tenant_id, ($name) NULLS FIRST, aggregate_id DESC)")
+        // Changing direction changes the index fingerprint.
+        val asc = plan("ix_mixed", listOf("state.name", "lastEventTime"))
+        val desc = plan("ix_mixed", listOf("state.name", "lastEventTime"), setOf("lastEventTime"))
+        desc.name.assert().isNotEqualTo(asc.name)
+    }
+
     /** The `events` model of `shop.order`, whose Manifest declares a single and a multiple access attribute. */
     private val events: QueryModelSchema by lazy {
         val type = AggregateType("shop", "order")

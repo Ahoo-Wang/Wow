@@ -244,4 +244,43 @@ class MongoQueryIndexManagementAnswersTest {
         listFailure = failure(13, "not authorized")
         assertThrownBy<MongoCommandException> { manage(create = false) }
     }
+
+    @Test
+    fun `standing-in matches per-key sort directions and rejects mismatched directions (#8864)`() {
+        val planned = MongoQueryIndex.managed(
+            "ctx",
+            "order",
+            "ix_status_time_desc",
+            listOf("tenant_id", "state.status", "last_event_time", "_id"),
+            descending = setOf("last_event_time", "_id"),
+        )
+        val sameSpecOtherName = planned.copy(name = "hand_made_desc")
+        listed = standing(sameSpecOtherName)
+        MongoQueryIndexManagement.manage(database, admin, Ddl.AUTO, name, listOf(planned), create = false).assert()
+            .isEqualTo(QueryIndexReport.NONE)
+
+        // Same keys all ascending does NOT stand in for a descending plan.
+        val ascendingSameKeys = MongoQueryIndex(
+            "ctx",
+            "order",
+            "hand_made_asc",
+            listOf("tenant_id", "state.status", "last_event_time", "_id"),
+        )
+        listed = standing(ascendingSameKeys)
+        MongoQueryIndexManagement.manage(database, admin, Ddl.AUTO, name, listOf(planned), create = false)
+            .missing.assert().containsExactly(planned.name)
+
+        // Same keys with a non-numeric key type (such as "hashed") does NOT stand in either.
+        val hashed = Document("tenant_id", 1)
+            .append("state.status", 1)
+            .append("last_event_time", "hashed")
+            .append("_id", -1)
+        val hashedKey = Document("v", 2)
+            .append("key", hashed)
+            .append("name", "hand_made_hashed")
+            .append("partialFilterExpression", planned.partialFilter())
+        listed = listOf(Document("spec", hashedKey))
+        MongoQueryIndexManagement.manage(database, admin, Ddl.AUTO, name, listOf(planned), create = false)
+            .missing.assert().containsExactly(planned.name)
+    }
 }

@@ -22,17 +22,33 @@ import me.ahoo.wow.spi.json.query.SnapshotFields
 
 /**
  * One `x-wow-index` entry of an aggregate's state schema, or the index of one of its access attributes ([accessOf],
- * [BUILT_IN_ACCESS]): its name and its keys, logical paths. Each query backend plans its own index from it, on its
- * snapshots or, for the access attributes, its log.
+ * [BUILT_IN_ACCESS]): its [name], its [keys] (logical paths), and the subset of keys after the leading one ordered
+ * [descending]. Each query backend plans its own index from it, on its snapshots or, for the access attributes, its
+ * log.
  */
 @WowSpi
-class QueryIndexDeclaration @InternalWowApi constructor(val name: String, val keys: List<String>) {
+class QueryIndexDeclaration @InternalWowApi constructor(
+    val name: String,
+    val keys: List<String>,
+    val descending: Set<String> = emptySet(),
+) {
     init {
         require(name.isNotEmpty()) { "An index needs a name." }
         require(NAME_PATTERN.matches(name)) {
             "Index name [$name] must contain only ASCII letters, digits, and underscores ([A-Za-z0-9_]+)."
         }
         require(keys.isNotEmpty()) { "Index [$name] needs at least one key." }
+        val leading = keys.first()
+        val tail = keys.drop(1).toSet()
+        descending.forEach { key ->
+            require(key != leading) {
+                "Index [$name] cannot order its leading key [$key] descending: " +
+                    "the store reads an index in both directions."
+            }
+            require(key in tail) {
+                "Index [$name] lists descending key [$key], which is not among its keys after the leading one."
+            }
+        }
     }
 
     companion object {
@@ -77,7 +93,20 @@ class QueryIndexDeclaration @InternalWowApi constructor(val name: String, val ke
                 require(name is String && keys is List<*> && keys.all { it is String }) {
                     "An entry of $KEYWORD of $context.$aggregate needs a name and string keys."
                 }
-                QueryIndexDeclaration(name, keys.map { it as String })
+                val descending = entry["descending"]
+                val descendingKeys = if (descending == null) {
+                    emptySet()
+                } else {
+                    require(descending is List<*> && descending.all { it is String }) {
+                        "descending of $KEYWORD of $context.$aggregate must be an array of strings."
+                    }
+                    val unique = descending.mapTo(LinkedHashSet()) { it as String }
+                    require(unique.size == descending.size) {
+                        "descending of $KEYWORD of $context.$aggregate repeats a key."
+                    }
+                    unique
+                }
+                QueryIndexDeclaration(name, keys.map { it as String }, descendingKeys)
             }
         }
     }
@@ -87,9 +116,13 @@ class QueryIndexDeclaration @InternalWowApi constructor(val name: String, val ke
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "QueryIndexDeclaration(name=$name, keys=$keys)"
+    override fun toString(): String = if (descending.isEmpty()) {
+        "QueryIndexDeclaration(name=$name, keys=$keys)"
+    } else {
+        "QueryIndexDeclaration(name=$name, keys=$keys, descending=$descending)"
+    }
 
-    private fun valueFields(): List<Any?> = listOf(name, keys)
+    private fun valueFields(): List<Any?> = listOf(name, keys, descending)
 }
 
 /** Valid characters for an index declaration name: ASCII letters, digits, and underscores. */

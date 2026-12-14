@@ -14,6 +14,7 @@
 package me.ahoo.wow.mongo.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
@@ -26,9 +27,10 @@ import org.bson.Document
 
 /**
  * A planned query index of [aggregate] in [context]: its [name], unique within its [collection], and its [keys] in
- * order, each ascending, over the documents its [partial] filter keeps: on the snapshot collection, the snapshots that
- * are not deleted; on the log collection ([MongoQueryIndexes.planLog]), the streams. A [sparse] one has no partial
- * filter and holds the documents that have its key: a built-in access attribute's tenant-scoped key on a log.
+ * order, each ascending unless listed in [descending], over the documents its [partial] filter keeps: on the snapshot
+ * collection, the snapshots that are not deleted; on the log collection ([MongoQueryIndexes.planLog]), the streams. A
+ * [sparse] one has no partial filter and holds the documents that have its key: a built-in access attribute's
+ * tenant-scoped key on a log.
  */
 @InternalWowApi
 data class MongoQueryIndex(
@@ -41,13 +43,18 @@ data class MongoQueryIndex(
     private val partial: Document? = MongoSnapshotStore.notDeleted(),
     /** Whether the index holds only the documents that have its key, with no partial filter. */
     val sparse: Boolean = false,
+    /** The keys in [keys] ordered descending (`-1`); every other key is ascending (`1`). */
+    val descending: Set<String> = emptySet(),
 ) {
     init {
         require(!sparse || partial == null) { "Index [$name] is sparse or partial, not both." }
+        require(descending.all { it in keys }) { "Index [$name] has descending keys not in its keys." }
     }
 
-    /** The key document of the index: `{tenant_id: 1, <key>: 1, ...}`. */
-    fun keyDocument(): Document = Document().also { document -> keys.forEach { document[it] = 1 } }
+    /** The key document of the index: `{tenant_id: 1, <key>: 1 | -1, ...}`. */
+    fun keyDocument(): Document = Document().also { document ->
+        keys.forEach { document[it] = if (it in descending) -1 else 1 }
+    }
 
     /**
      * The partial filter of the index: `{deleted: false}` on the snapshots, `{version: {$exists: true}}` on a log; none
@@ -72,8 +79,9 @@ data class MongoQueryIndex(
             collection: String = MongoSnapshotStore.collectionName(context, aggregate),
             partial: Document? = MongoSnapshotStore.notDeleted(),
             sparse: Boolean = false,
+            descending: Set<String> = emptySet(),
         ): MongoQueryIndex {
-            val spec = MongoQueryIndex(context, aggregate, declared, keys, collection, partial, sparse)
+            val spec = MongoQueryIndex(context, aggregate, declared, keys, collection, partial, sparse, descending)
             val name = QueryIndexNames.managed("", declared, "$collection ${spec.definition()}", declared)
             return spec.copy(name = name)
         }
@@ -93,9 +101,9 @@ data class MongoQueryIndex(
  * deleted, its default scope: a query whose filter holds `deleted: false` can use it. A key is the document path the
  * filter, sort and aggregation compilers read for it ([MongoSnapshotDocuments]), so the planner matches the two.
  * A declared index ends with the tie-breakers every snapshot sort ends with ([MongoSnapshotDocuments.tieBreakers],
- * `_id`), so a sort by its keys under the tenant's equality whose tie-breaker runs in the same direction is the index's
- * order, forward or backward, with no sort stage: every sort ends with the tie-breaker in the direction of its last
- * field ([me.ahoo.wow.query.backend.tieBreakerDirection]): a sort by the keys in one direction is read in index order.
+ * `_id`) in the direction of its last key, so a sort by its keys in their declared directions (or all reversed) under
+ * the tenant's equality is the index's order, forward or backward, with no sort stage: every sort ends with the
+ * tie-breaker in the direction of its last field ([me.ahoo.wow.query.backend.tieBreakerDirection]).
  *
  * MongoDB names indexes per collection; a planned index's name is its declared one, then the fingerprint of its
  * definition ([QueryIndexNames]): a changed definition is another index, built beside the one it replaces
@@ -127,14 +135,21 @@ object MongoQueryIndexes {
             require(index.keys.count { it.cardinality != QueryCardinality.SINGLE } <= 1) {
                 "Index [${index.name}] has more than one key with many values: MongoDB cannot index parallel arrays."
             }
-            // Ended by the tie-breakers the snapshot documents end a sort with: a sort by the keys whose tie-breaker
-            // runs in the same direction is the index's order, forward or backward.
-            val paths = listOf(MongoSnapshotDocuments.TENANT_ID) + index.keys.map { key ->
-                // A planned key, not an admitted query: no admission resolved it, so its physical field is read directly.
-                val physical = key.physicalField
-                MongoSnapshotDocuments.checked(physical.path)
-            } + MongoSnapshotDocuments.tieBreakers
-            MongoQueryIndex.managed(context, aggregate, index.name, paths.distinct())
+            // Ended by the tie-breakers the snapshot documents end a sort with, in the last key's direction: a sort by
+            // the keys in their declared directions (or all reversed) is the index's order, forward or backward.
+            val tieDirection = index.keys.last().direction
+            val ordered = (
+                listOf(MongoSnapshotDocuments.TENANT_ID to Sort.Direction.ASC) +
+                    index.keys.map { key ->
+                        // A planned key, not an admitted query: no admission resolved it, so its physical field is read directly.
+                        val physical = key.physicalField
+                        MongoSnapshotDocuments.checked(physical.path) to key.direction
+                    } +
+                    MongoSnapshotDocuments.tieBreakers.map { it to tieDirection }
+                ).distinctBy { it.first }
+            val paths = ordered.map { it.first }
+            val descending = ordered.filter { it.second == Sort.Direction.DESC }.mapTo(LinkedHashSet()) { it.first }
+            MongoQueryIndex.managed(context, aggregate, index.name, paths, descending = descending)
         }
         return declared + markerOf(context, aggregate, plan)
     }
@@ -175,14 +190,14 @@ object MongoQueryIndexes {
             require(index.keys.count { it.cardinality != QueryCardinality.SINGLE } <= 1) {
                 "Index [${index.name}] has more than one key with many values: MongoDB cannot index parallel arrays."
             }
-            val keyPaths = index.keys.map { key ->
+            val keyEntries = index.keys.map { key ->
                 // A planned key, not an admitted query: no admission resolved it, so its physical field is read directly.
                 val physical = key.physicalField
-                MongoSnapshotDocuments.checked(physical.path)
+                MongoSnapshotDocuments.checked(physical.path) to key.direction
             }
             // Every access attribute's log index is its tenant-scoped key's, sparse: an `$or` branch can use it, its
             // bounds stay in the tenant, and a stream whose attribute is null or `[]` adds no entry (#8919).
-            keyPaths.singleOrNull()?.let { accessAttributeName(it) }?.let { attribute ->
+            keyEntries.singleOrNull()?.let { accessAttributeName(it.first) }?.let { attribute ->
                 val key = "${MongoEventLog.ACCESS_KEY}.$attribute"
                 return@map MongoQueryIndex.managed(
                     context,
@@ -194,8 +209,10 @@ object MongoQueryIndexes {
                     sparse = true,
                 )
             }
-            val paths = (listOf(MongoEventLog.TENANT_ID) + keyPaths).distinct()
-            MongoQueryIndex.managed(context, aggregate, index.name, paths, collection, streams)
+            val ordered = (listOf(MongoEventLog.TENANT_ID to Sort.Direction.ASC) + keyEntries).distinctBy { it.first }
+            val paths = ordered.map { it.first }
+            val descending = ordered.filter { it.second == Sort.Direction.DESC }.mapTo(LinkedHashSet()) { it.first }
+            MongoQueryIndex.managed(context, aggregate, index.name, paths, collection, streams, descending = descending)
         }
     }
 

@@ -354,6 +354,66 @@ class QueryIndexesTest {
     @QueryIndex(on = "state.pair.code")
     class TupleState
 
+    @QueryIndex(on = "state.status", with = ["state.createdAt desc", "lastEventTime ASC"])
+    @QueryIndex(name = "by_mixed", on = "ownerId", with = ["state.createdAt DESC", "version desc"])
+    data class DirectedState(
+        @field:QueryIndex(with = ["state.createdAt"])
+        @field:QueryIndex(with = ["state.createdAt desc"])
+        val status: String,
+        val createdAt: Long,
+    )
+
+    @QueryIndex(on = "state.status desc")
+    data class LeadingDesc(val status: String)
+
+    @QueryIndex(on = "state.status ASC")
+    data class LeadingAsc(val status: String)
+
+    data class RepeatedDirectedKey(@field:QueryIndex(name = "twice", with = ["state.status desc"]) val status: String)
+
+    @QueryIndex(on = "state.status", with = ["state.createdAt down"])
+    data class UnknownDirection(val status: String, val createdAt: Long)
+
+    @Test
+    fun `keys after the leading one may declare descending order, written as optional descending in the Manifest (#8864)`() {
+        state(DirectedState::class.java)["x-wow-index"].assert().isEqualTo(
+            listOf(
+                mapOf(
+                    "name" to "ix_order_state_status_state_created_at_desc_last_event_time",
+                    "keys" to listOf("state.status", "state.createdAt", "lastEventTime"),
+                    "descending" to listOf("state.createdAt"),
+                ),
+                mapOf(
+                    "name" to "by_mixed",
+                    "keys" to listOf("ownerId", "state.createdAt", "version"),
+                    "descending" to listOf("state.createdAt", "version"),
+                ),
+                index("ix_order_state_status_state_created_at", "state.status", "state.createdAt"),
+                mapOf(
+                    "name" to "ix_order_state_status_state_created_at_desc",
+                    "keys" to listOf("state.status", "state.createdAt"),
+                    "descending" to listOf("state.createdAt"),
+                ),
+            ),
+        )
+        // Derived names distinguish ascending and descending directions on the same keys.
+        QueryIndexes.defaultName("order", listOf("state.status", "state.createdAt"), setOf("state.createdAt"))
+            .assert().isEqualTo("ix_order_state_status_state_created_at_desc")
+    }
+
+    @Test
+    fun `a leading key takes no direction, and a directed key still rejects duplicates and unknown directions (#8864)`() {
+        failure(LeadingDesc::class.java).assert().isEqualTo(
+            "@QueryIndex on the state class ${LeadingDesc::class.java.name}: the leading key [state.status desc] " +
+                "takes no sort direction (the store reads an index in both directions); put a direction on a key in " +
+                "with instead.",
+        )
+        failure(LeadingAsc::class.java).assert().contains("takes no sort direction")
+        failure(RepeatedDirectedKey::class.java).assert()
+            .isEqualTo("@QueryIndex(twice) of ${RepeatedDirectedKey::class.java.name} repeats the key state.status.")
+        failure(UnknownDirection::class.java).assert().contains("has the unknown key [state.createdAt down]")
+    }
+
     private val introspector = SchemaIntrospector(javaClass.classLoader)
 
     private fun aggregate(name: String, state: Class<*>) =

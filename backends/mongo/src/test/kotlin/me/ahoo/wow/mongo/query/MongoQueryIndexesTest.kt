@@ -53,6 +53,41 @@ class MongoQueryIndexesTest {
     }
 
     @Test
+    fun `descending keys after the leading one emit -1 in keyDocument and align _id with the last key (#8864)`() {
+        val descLast = plan(
+            QueryIndexDeclaration(
+                "ix_status_amount_desc",
+                listOf("state.status", "state.amount"),
+                setOf("state.amount")
+            ),
+        ).single()
+        descLast.spec().assert().isEqualTo(
+            """wow_snapshot__shop__order.ix_status_amount_desc__wq_* """ +
+                """{"tenant_id": 1, "state.status": 1, "state.amount": -1, "_id": -1} """ +
+                """partialFilterExpression {"deleted": false}""",
+        )
+        // Middle key descending, last key ascending -> _id stays ascending (1).
+        val ascLast = plan(
+            QueryIndexDeclaration(
+                "ix_mixed",
+                listOf("state.status", "state.amount", "state.name"),
+                setOf("state.amount"),
+            ),
+        ).single()
+        ascLast.spec().assert().isEqualTo(
+            """wow_snapshot__shop__order.ix_mixed__wq_* """ +
+                """{"tenant_id": 1, "state.status": 1, "state.amount": -1, "state.name": 1, "_id": 1} """ +
+                """partialFilterExpression {"deleted": false}""",
+        )
+        // Changing direction produces a distinct managed name (fingerprint).
+        val asc = plan(QueryIndexDeclaration("ix_status_amount", listOf("state.status", "state.amount"))).single()
+        val desc = plan(
+            QueryIndexDeclaration("ix_status_amount", listOf("state.status", "state.amount"), setOf("state.amount")),
+        ).single()
+        desc.name.assert().isNotEqualTo(asc.name)
+    }
+
+    @Test
     fun `a name is its declared one and the fingerprint of its definition, the same for the same definition`() {
         val name = plan(QueryIndexDeclaration("ix_name", listOf("state.name"))).single().name
         plan(QueryIndexDeclaration("ix_name", listOf("state.name"))).single().name.assert().isEqualTo(name)
@@ -104,6 +139,15 @@ class MongoQueryIndexesTest {
             index.sparse.assert().isFalse()
             index.keys.assert().containsExactly("tenant_id", "access.region", "state.name")
         }
+        planLog(
+            QueryIndexDeclaration("compound_desc", listOf("access.region", "state.name"), setOf("state.name")),
+        ).single().let { index ->
+            index.sparse.assert().isFalse()
+            index.spec().assert().isEqualTo(
+                """wow_log__shop__order.compound_desc__wq_* {"tenant_id": 1, "access.region": 1, "state.name": -1} """ +
+                    """partialFilterExpression {"version": {"${'$'}exists": true}}""",
+            )
+        }
         assertThrownBy<IllegalArgumentException> {
             planLog(QueryIndexDeclaration("ix", listOf("state.keywords", "state.scores")))
         }
@@ -122,6 +166,10 @@ class MongoQueryIndexesTest {
         // A sparse index has no partial filter.
         assertThrownBy<IllegalArgumentException> {
             MongoQueryIndex("shop", "order", "ix", listOf("access_key.owner"), partial = Document(), sparse = true)
+        }
+        // Descending keys must belong to keys.
+        assertThrownBy<IllegalArgumentException> {
+            MongoQueryIndex("shop", "order", "ix", listOf("tenant_id", "state.name"), descending = setOf("state.other"))
         }
     }
 

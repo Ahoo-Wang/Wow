@@ -50,35 +50,27 @@ class MongoDeclaredIndexOrderTest {
         // The profiler this reads runs on a shard's members, not on a mongos.
         assumeFalse(MongoLogFixture.sharded, "The profiler is not on a mongos.")
         val type = AggregateType("it_" + UUID.randomUUID().toString().replace("-", "").take(12), "order")
-        val collection = MongoSnapshotStore.ensure(database, type.context, type.name)
-        collection.insertMany(
-            (0 until DOCUMENTS).map { i ->
-                Document("_id", MongoSnapshotStore.keyOf(AggregateRef(type, "t0", "id-%04d".format(i))))
-                    .append("tenant_id", "t0")
-                    .append("aggregate_id", "id-%04d".format(i))
-                    .append("version", 1)
-                    .append("schema_fingerprint", "it")
-                    .append("state", Document("status", "S${i % STATUSES}"))
-                    .append("deleted", false)
-                    .append("first_event_time", 0L)
-                    .append("last_event_time", i.toLong())
-            },
-        )
+        seed(type)
         val storage = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
         val binding = checkNotNull(storage.binding(type))
         val schema = QueryFixtures.schema(type, binding.storage)
         val status = QueryIndexDeclaration("ix_status", listOf("state.status"))
+        val mixed = QueryIndexDeclaration(
+            "ix_status_latest_desc",
+            listOf("state.status", "lastEventTime"),
+            setOf("lastEventTime"),
+        )
         storage.manageIndexes(
             type.name,
-            MongoQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, listOf(status)))
+            MongoQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, listOf(status, mixed)))
         )
         val namespace = "${MongoLogFixture.DATABASE}.${storage.collection(type.name)}"
 
-        // The backend's own find of a page sorted by the declared field in [direction], as the profiler saw it.
-        suspend fun profiled(direction: Sort.Direction): Pair<List<String>, Document> {
+        // The backend's own find of a page sorted by [sort], as the profiler saw it.
+        suspend fun profiled(sort: List<Sort>): Pair<List<String>, Document> {
             val query = ListQuery(
                 AndFilter(listOf(TenantIdFilter("t0"), DeletionFilter(DeletionState.ACTIVE))),
-                sort = listOf(Sort(QueryField("state.status"), direction)),
+                sort = sort,
                 limit = PAGE,
             )
             database.getCollection("system.profile").drop()
@@ -94,14 +86,60 @@ class MongoDeclaredIndexOrderTest {
             return rows.map { it.path("aggregateId").stringValue() } to find
         }
         // Ascending, the index read forward; descending, the key descends too, so the index read backward.
-        val (ascending, forward) = profiled(Sort.Direction.ASC)
+        val (ascending, forward) = profiled(listOf(Sort(QueryField("state.status"), Sort.Direction.ASC)))
         ascending.assert().containsExactlyElementsOf((0 until PAGE).map { "id-%04d".format(it * STATUSES) })
-        val (descending, backward) = profiled(Sort.Direction.DESC)
+        val (descending, backward) = profiled(listOf(Sort(QueryField("state.status"), Sort.Direction.DESC)))
         descending.assert().containsExactlyElementsOf(
             (0 until PAGE).map { "id-%04d".format(DOCUMENTS - 1 - it * STATUSES) },
         )
-        listOf(forward, backward).forEach { find ->
-            find.getString("planSummary").assert().isEqualTo("IXSCAN { tenant_id: 1, state.status: 1, _id: 1 }")
+        assertIndexed(
+            listOf(forward, backward),
+            "IXSCAN { tenant_id: 1, state.status: 1, _id: 1 }",
+        )
+
+        // Mixed-direction compound sort reads the descending-key index forward and backward with no sort stage (#8864).
+        val ascDesc = listOf(
+            Sort(QueryField("state.status"), Sort.Direction.ASC),
+            Sort(QueryField("lastEventTime"), Sort.Direction.DESC),
+        )
+        val (mixedForwardIds, mixedForward) = profiled(ascDesc)
+        mixedForwardIds.assert().containsExactlyElementsOf(
+            (0 until PAGE).map { "id-%04d".format(DOCUMENTS - STATUSES - it * STATUSES) },
+        )
+        val descAsc = listOf(
+            Sort(QueryField("state.status"), Sort.Direction.DESC),
+            Sort(QueryField("lastEventTime"), Sort.Direction.ASC),
+        )
+        val (mixedBackwardIds, mixedBackward) = profiled(descAsc)
+        mixedBackwardIds.assert().containsExactlyElementsOf(
+            (0 until PAGE).map { "id-%04d".format(STATUSES - 1 + it * STATUSES) },
+        )
+        assertIndexed(
+            listOf(mixedForward, mixedBackward),
+            "IXSCAN { tenant_id: 1, state.status: 1, last_event_time: -1, _id: -1 }",
+        )
+    }
+
+    private fun seed(type: AggregateType) {
+        val collection = MongoSnapshotStore.ensure(database, type.context, type.name)
+        collection.insertMany(
+            (0 until DOCUMENTS).map { i ->
+                Document("_id", MongoSnapshotStore.keyOf(AggregateRef(type, "t0", "id-%04d".format(i))))
+                    .append("tenant_id", "t0")
+                    .append("aggregate_id", "id-%04d".format(i))
+                    .append("version", 1)
+                    .append("schema_fingerprint", "it")
+                    .append("state", Document("status", "S${i % STATUSES}"))
+                    .append("deleted", false)
+                    .append("first_event_time", 0L)
+                    .append("last_event_time", i.toLong())
+            },
+        )
+    }
+
+    private fun assertIndexed(finds: List<Document>, planSummary: String) {
+        finds.forEach { find ->
+            find.getString("planSummary").assert().isEqualTo(planSummary)
             find.getBoolean("hasSortStage", false).assert().isFalse()
             find.get("docsExamined", Number::class.java).toLong().assert().isLessThanOrEqualTo(PAGE.toLong())
         }
