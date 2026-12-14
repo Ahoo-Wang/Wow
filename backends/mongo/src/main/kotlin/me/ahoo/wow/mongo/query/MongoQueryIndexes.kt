@@ -177,7 +177,8 @@ object MongoQueryIndexes {
             }
             val keyPaths = index.keys.map { key ->
                 // A planned key, not an admitted query: no admission resolved it, so its physical field is read directly.
-                MongoSnapshotDocuments.checked(key.physicalField.path)
+                val physical = key.physicalField
+                MongoSnapshotDocuments.checked(physical.path)
             }
             // Every access attribute's log index is its tenant-scoped key's, sparse: an `$or` branch can use it, its
             // bounds stay in the tenant, and a stream whose attribute is null or `[]` adds no entry (#8919).
