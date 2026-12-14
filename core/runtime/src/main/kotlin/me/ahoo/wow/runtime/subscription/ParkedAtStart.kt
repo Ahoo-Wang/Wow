@@ -103,15 +103,16 @@ internal class ParkedAtStart(
                         ?.takeIf { it.partition == moved.entry.partition && it.failedAt == moved.entry.failedAt }
                     if (current != null) {
                         val entry = rehomed(checkNotNull(source.topic), current, moved.now)
-                            .copyWith(subscription = subscription.id, nextAttemptAt = null, revision = 0)
-                        ledger.park(entry)
+                            .copyWith(subscription = subscription.id)
+                        ledger.adopt(entry)
                         ledger.resolve(moved.member, current.ref, current.partition, current.failedAt)
                         logger.warn {
                             "${subscription.name} re-homes adopted ${entry.ref} to partition ${moved.now}: " +
                                 entry.reason
                         }
-                        ledger.parked(subscription.id, entry.ref)?.let {
-                            parked.getOrPut(moved.now) { HashMap() }[entry.ref] = it
+                        ledger.parked(subscription.id, entry.ref)?.let { standing ->
+                            logDroppedAdoptedState(subscription.name, moved.member.name, current, standing)
+                            parked.getOrPut(moved.now) { HashMap() }[entry.ref] = standing
                         }
                     }
                 }

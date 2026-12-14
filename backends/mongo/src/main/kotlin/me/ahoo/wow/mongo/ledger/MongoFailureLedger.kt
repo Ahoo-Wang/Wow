@@ -47,6 +47,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.amendByRevision
+import me.ahoo.wow.spi.ledger.asAdopted
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -161,6 +162,128 @@ class MongoFailureLedger(
             }
         }
     }
+
+    override suspend fun adopt(entry: ParkedAggregate): Boolean = dispatcher.mongo {
+        keys.beforeWrite(ledger)
+        val adopted = entry.asAdopted()
+        val incomingRequest = adopted.request?.let(WireNames::of) ?: adopted.unknownRequest
+        val incomingSpec = specOf(adopted.retrySpec)
+        val filter = adoptFilter(adopted, incomingRequest, incomingSpec)
+        val merged = adoptDocument(adopted, incomingRequest, incomingSpec)
+        keys.hinted(ledger) {
+            conditionalUpsert { upsert ->
+                val options = UpdateOptions().upsert(upsert).hintString(LEDGER_KEY)
+                val result = ledger.updateOne(filter, listOf(Document("\$set", merged)), options)
+                result.matchedCount > 0 || result.upsertedId != null
+            }
+        }
+    }
+
+    private fun adoptFilter(adopted: ParkedAggregate, incomingRequest: String?, incomingSpec: Document?): Bson {
+        val guards = ArrayList<Bson>(4)
+        guards += Filters.gt(FROM_VERSION, adopted.fromVersion)
+        if (incomingRequest != null) {
+            guards += Filters.eq(REQUEST, null)
+        }
+        if (adopted.recoverable != Recoverable.UNKNOWN) {
+            guards += Filters.eq(RECOVERABLE, UNKNOWN_RECOVERABLE)
+        }
+        if (incomingSpec != null) {
+            guards += Filters.eq(RETRY_SPEC, null)
+        }
+        val guard = if (guards.size == 1) guards.single() else Filters.or(guards)
+        return Filters.and(keyFilter(adopted.subscription, adopted.ref), guard)
+    }
+
+    private fun adoptDocument(adopted: ParkedAggregate, incomingRequest: String?, incomingSpec: Document?): Document {
+        val inserting = Document("\$eq", listOf(Document("\$type", "\$$RECOVERABLE"), "missing"))
+        val earlier = Document("\$gt", listOf("\$$FROM_VERSION", literal(adopted.fromVersion)))
+        val takeIncoming = Document("\$or", listOf(inserting, earlier))
+        fun place(field: String, incoming: Any?) = cond(takeIncoming, incoming, "\$$field")
+        return Document()
+            .append(PARTITION, place(PARTITION, literal(adopted.partition)))
+            .append(FROM_VERSION, place(FROM_VERSION, literal(adopted.fromVersion)))
+            .append(REASON, place(REASON, literal(adopted.reason)))
+            .append(FAILED_AT, adoptedFailedAt(inserting, earlier, adopted.failedAt))
+            .append(FROM_POSITION, place(FROM_POSITION, literal(adopted.fromPosition)))
+            .append(SKIP_ONLY, place(SKIP_ONLY, literal(adopted.skipOnly)))
+            .append(FROM_INCARNATION, place(FROM_INCARNATION, incarnationOf(adopted)))
+            .append(RETRIES, place(RETRIES, literal(adopted.retries)))
+            .append(LAST_RETRY_AT, place(LAST_RETRY_AT, literal(adopted.lastRetryAt)))
+            .appendAdoptedOperatorState(adopted, incomingRequest, incomingSpec, inserting, earlier, takeIncoming)
+            .append(REVISION, cond(inserting, 0L, Document("\$add", listOf(STORED_REVISION, 1L))))
+    }
+
+    private fun adoptedFailedAt(inserting: Document, earlier: Document, failedAt: Long): Document = cond(
+        inserting,
+        literal(failedAt),
+        cond(
+            earlier,
+            cond(
+                Document("\$eq", listOf("\$$FAILED_AT", literal(failedAt))),
+                Document("\$add", listOf("\$$FAILED_AT", 1L)),
+                literal(failedAt),
+            ),
+            "\$$FAILED_AT",
+        ),
+    )
+
+    private fun Document.appendAdoptedOperatorState(
+        adopted: ParkedAggregate,
+        incomingRequest: String?,
+        incomingSpec: Document?,
+        inserting: Document,
+        earlier: Document,
+        takeIncoming: Document,
+    ): Document {
+        val incomingRecoverable = WireNames.of(adopted.recoverable)
+        val storedHasRequest = Document("\$ne", listOf(Document("\$ifNull", listOf("\$$REQUEST", null)), null))
+        val storedHasSpec = Document("\$ne", listOf(Document("\$ifNull", listOf("\$$RETRY_SPEC", null)), null))
+        val earlierSpec = if (incomingSpec != null) literal(incomingSpec) else "\$$RETRY_SPEC"
+        val earlierRecoverable =
+            if (adopted.recoverable != Recoverable.UNKNOWN) literal(incomingRecoverable) else "\$$RECOVERABLE"
+        val mergedNext = if (incomingRequest != null) literal(adopted.nextAttemptAt) else literal(null)
+        return append(
+            RETRY_SPEC,
+            cond(
+                inserting,
+                literal(incomingSpec),
+                cond(earlier, earlierSpec, cond(storedHasSpec, "\$$RETRY_SPEC", literal(incomingSpec))),
+            ),
+        ).append(
+            RECOVERABLE,
+            cond(
+                inserting,
+                literal(incomingRecoverable),
+                cond(
+                    earlier,
+                    earlierRecoverable,
+                    cond(
+                        Document("\$eq", listOf("\$$RECOVERABLE", UNKNOWN_RECOVERABLE)),
+                        literal(incomingRecoverable),
+                        "\$$RECOVERABLE",
+                    ),
+                ),
+            ),
+        ).append(
+            REQUEST,
+            cond(
+                takeIncoming,
+                literal(incomingRequest),
+                cond(storedHasRequest, "\$$REQUEST", literal(incomingRequest))
+            ),
+        ).append(
+            NEXT_ATTEMPT_AT,
+            cond(
+                takeIncoming,
+                literal(adopted.nextAttemptAt),
+                cond(storedHasRequest, "\$$NEXT_ATTEMPT_AT", mergedNext)
+            ),
+        )
+    }
+
+    private fun cond(condition: Any, onTrue: Any?, onFalse: Any?): Document =
+        Document("\$cond", listOf(condition, onTrue, onFalse))
 
     override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean = dispatcher.mongo {
         // A pipeline, so the request is kept only while the failure time is: one stage reads the entry as stored.
@@ -590,6 +713,9 @@ class MongoFailureLedger(
 
         /** Gives the entry the next revision. */
         val NEXT_REVISION: Bson = Updates.inc(REVISION, 1L)
+
+        /** Wire name of [Recoverable.UNKNOWN], the unset recoverability mark. */
+        val UNKNOWN_RECOVERABLE: String = WireNames.of(Recoverable.UNKNOWN)
 
         /** In a pipeline update, the revision stored. */
         const val STORED_REVISION: String = "\$$REVISION"

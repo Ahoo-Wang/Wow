@@ -85,6 +85,70 @@ internal class PostgresFailureLedgerTables(val name: String) {
     """.trimIndent()
 
     /**
+     * Inserts the adopted entry (at revision 0), or atomically merges it into an existing entry (#8961): an earlier
+     * from version replaces the place, reason, failure time (advancing by 1 ms on equality, #8988), retry history,
+     * request and claim TTL while falling back to the standing entry's retry spec and recoverability when unset; an
+     * equal or later from version keeps the standing place and retry history and adopts any missing request (with its
+     * claim TTL), recoverability mark, or retry spec. Returns a row only when the ledger changed.
+     */
+    val adopt = """
+        INSERT INTO $table AS parked ($KEY, $PLACE, $RETRY_STATE)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT ($KEY) DO UPDATE
+        SET partition = CASE WHEN excluded.from_version < parked.from_version THEN excluded.partition ELSE parked.partition END,
+            from_version = CASE WHEN excluded.from_version < parked.from_version THEN excluded.from_version ELSE parked.from_version END,
+            reason = CASE WHEN excluded.from_version < parked.from_version THEN excluded.reason ELSE parked.reason END,
+            failed_at = CASE
+                WHEN excluded.from_version < parked.from_version THEN
+                    CASE WHEN excluded.failed_at = parked.failed_at THEN parked.failed_at + 1 ELSE excluded.failed_at END
+                ELSE parked.failed_at
+            END,
+            from_position = CASE WHEN excluded.from_version < parked.from_version THEN excluded.from_position ELSE parked.from_position END,
+            skip_only = CASE WHEN excluded.from_version < parked.from_version THEN excluded.skip_only ELSE parked.skip_only END,
+            from_incarnation = CASE WHEN excluded.from_version < parked.from_version THEN excluded.from_incarnation ELSE parked.from_incarnation END,
+            retries = CASE WHEN excluded.from_version < parked.from_version THEN excluded.retries ELSE parked.retries END,
+            last_retry_at = CASE WHEN excluded.from_version < parked.from_version THEN excluded.last_retry_at ELSE parked.last_retry_at END,
+            retry_max_retries = CASE
+                WHEN excluded.from_version < parked.from_version THEN COALESCE(excluded.retry_max_retries, parked.retry_max_retries)
+                ELSE COALESCE(parked.retry_max_retries, excluded.retry_max_retries)
+            END,
+            retry_initial_backoff_millis = CASE
+                WHEN excluded.from_version < parked.from_version THEN
+                    CASE WHEN excluded.retry_max_retries IS NOT NULL THEN excluded.retry_initial_backoff_millis ELSE parked.retry_initial_backoff_millis END
+                ELSE
+                    CASE WHEN parked.retry_max_retries IS NULL THEN excluded.retry_initial_backoff_millis ELSE parked.retry_initial_backoff_millis END
+            END,
+            retry_claim_ttl_millis = CASE
+                WHEN excluded.from_version < parked.from_version THEN
+                    CASE WHEN excluded.retry_max_retries IS NOT NULL THEN excluded.retry_claim_ttl_millis ELSE parked.retry_claim_ttl_millis END
+                ELSE
+                    CASE WHEN parked.retry_max_retries IS NULL THEN excluded.retry_claim_ttl_millis ELSE parked.retry_claim_ttl_millis END
+            END,
+            recoverable = CASE
+                WHEN excluded.from_version < parked.from_version THEN
+                    CASE WHEN excluded.recoverable <> '$UNKNOWN_RECOVERABLE' THEN excluded.recoverable ELSE parked.recoverable END
+                ELSE
+                    CASE WHEN parked.recoverable = '$UNKNOWN_RECOVERABLE' THEN excluded.recoverable ELSE parked.recoverable END
+            END,
+            request = CASE
+                WHEN excluded.from_version < parked.from_version THEN excluded.request
+                ELSE COALESCE(parked.request, excluded.request)
+            END,
+            next_attempt_at = CASE
+                WHEN excluded.from_version < parked.from_version THEN excluded.next_attempt_at
+                WHEN parked.request IS NOT NULL THEN parked.next_attempt_at
+                WHEN excluded.request IS NOT NULL THEN excluded.next_attempt_at
+                ELSE NULL
+            END,
+            revision = parked.revision + 1
+        WHERE excluded.from_version < parked.from_version
+           OR (parked.request IS NULL AND excluded.request IS NOT NULL)
+           OR (parked.recoverable = '$UNKNOWN_RECOVERABLE' AND excluded.recoverable <> '$UNKNOWN_RECOVERABLE')
+           OR (parked.retry_max_retries IS NULL AND excluded.retry_max_retries IS NOT NULL)
+        RETURNING from_version
+    """.trimIndent()
+
+    /**
      * Replaces the parked entry's partition, from version, reason, time, position and whether it can only be skipped,
      * only while it is parked in that partition and is the parking of the failure time given last (any, when null),
      * at the next revision and unscheduled, clearing an operator's request left for a parking of another failure
@@ -279,6 +343,9 @@ internal class PostgresFailureLedgerTables(val name: String) {
 
         /** A tenant's entries in [ORDER]: the tenant, then the rest of the key, the tenant named once. */
         private const val TENANT_ORDER = "tenant_id, context, aggregate, aggregate_id"
+
+        /** Wire name of [Recoverable.UNKNOWN], the unset recoverability mark. */
+        private val UNKNOWN_RECOVERABLE = WireNames.of(Recoverable.UNKNOWN)
 
         /**
          * A `recoverable` written in place of the stored one only when this version knows the stored one: a later

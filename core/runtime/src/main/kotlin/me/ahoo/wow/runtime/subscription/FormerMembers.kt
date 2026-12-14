@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -37,18 +38,21 @@ internal class FormerMemberEntries(
     private val ledger: FailureLedger,
 ) {
     /**
-     * Parks every entry of [partitions] parked under a former member name of [subscription] under [subscription], then
-     * resolves it under the member's name, naming the parking it took, so that one a node of the release before parked
-     * there since stays for a later run, and returns how many each member left, those with none left out. Run twice,
-     * it converges on one entry: a crash between the two writes leaves both, and the next run parks again, which the
-     * ledger keeps from the earlier from version, then resolves. A failed resolve leaves the member's entry, which a
-     * later run parks again: an aggregate retried and resolved meanwhile is parked once more, and its commits from the
-     * member's version are handled again, which their request ids deduplicate. Reads one page of the ledger per member,
-     * over all of [partitions] at once, and one more for each further page; logs only when it took any.
+     * Adopts every entry of [partitions] parked under a former member name of [subscription] into [subscription]
+     * ([FailureLedger.adopt]), preserving operator state (request, unrecognized wire request, recoverability, retry
+     * spec) and any claimed request's claim TTL (#8961), then resolves it under the member's name, naming the parking
+     * it took, so that one a node of the release before parked there since stays for a later run, and returns how many
+     * each member left, those with none left out. Run twice, it converges on one entry: a crash between the two writes
+     * leaves both, and the next run adopts again, which the ledger keeps from the earlier from version without losing
+     * operator state, then resolves. A failed resolve leaves the member's entry, which a later run adopts again: an
+     * aggregate retried and resolved meanwhile is parked once more, and its commits from the member's version are
+     * handled again, which their request ids deduplicate. Reads one page of the ledger per member, over all of
+     * [partitions] at once, and one more for each further page; logs only when it took any, and warns per entry if
+     * conflicting operator state on the member entry was dropped in favour of the standing shared entry.
      *
      * Where a worker of [subscription] already runs an entry's partition ([workerOf]), an entry of an aggregate it
      * retries now is left to a later scan, without waiting, so that a retry whose handler does not return holds no
-     * scan. A retry or skip that starts after that check does not erase what the park merged: its resolve names the
+     * scan. A retry or skip that starts after that check does not erase what the adopt merged: its resolve names the
      * parking it ran from, and the ledger gives the merged parking a distinct failure time (#8988). The worker is told
      * of every entry taken, so it holds the aggregate's later commits at once, as a rejection receipt's park does
      * (#7456).
@@ -76,24 +80,9 @@ internal class FormerMemberEntries(
                     emptyMap()
                 }
                 page.forEach { entry ->
-                    val now = targets[entry.ref] ?: entry.partition
-                    val moved = now != entry.partition
-                    val worker = workerOf(now)
-                    if (worker?.retrying(entry.ref) != null) {
-                        return@forEach
+                    if (adoptEntry(subscription, memberId, entry, targets[entry.ref] ?: entry.partition, workerOf)) {
+                        count++
                     }
-                    val adoptedEntry = (if (moved) rehomed(checkNotNull(source.topic), entry, now) else entry)
-                        .copyWith(subscription = subscription.id, nextAttemptAt = null, revision = 0)
-                    ledger.park(adoptedEntry)
-                    ledger.resolve(memberId, entry.ref, entry.partition, entry.failedAt)
-                    if (moved) {
-                        logger.warn {
-                            "${subscription.name} re-homes adopted ${entry.ref} to partition $now: " +
-                                adoptedEntry.reason
-                        }
-                    }
-                    worker?.let { ledger.parked(subscription.id, entry.ref)?.let(it::parkedExternally) }
-                    count++
                 }
                 after = page.lastOrNull()?.let(DueCursor::of)
             } while (page.size == FailureLedger.DEFAULT_PAGE)
@@ -109,6 +98,40 @@ internal class FormerMemberEntries(
             }
         }
         return adopted
+    }
+
+    private suspend fun adoptEntry(
+        subscription: Subscription,
+        memberId: SubscriptionId,
+        entry: ParkedAggregate,
+        targetPartition: Int,
+        workerOf: (partition: Int) -> SubscriptionWorker?,
+    ): Boolean {
+        val moved = targetPartition != entry.partition
+        val worker = workerOf(targetPartition)
+        if (worker?.retrying(entry.ref) != null) {
+            return false
+        }
+        val adoptedEntry = (if (moved) rehomed(checkNotNull(source.topic), entry, targetPartition) else entry)
+            .copyWith(subscription = subscription.id)
+        ledger.adopt(adoptedEntry)
+        ledger.resolve(memberId, entry.ref, entry.partition, entry.failedAt)
+        if (moved) {
+            logger.warn {
+                "${subscription.name} re-homes adopted ${entry.ref} to partition $targetPartition: " +
+                    adoptedEntry.reason
+            }
+        }
+        val standing = if (worker != null || entry.hasOperatorState()) {
+            ledger.parked(subscription.id, entry.ref)
+        } else {
+            null
+        }
+        if (standing != null) {
+            logDroppedAdoptedState(subscription.name, memberId.name, entry, standing)
+            worker?.parkedExternally(standing)
+        }
+        return true
     }
 
     /**
@@ -131,6 +154,41 @@ internal class FormerMemberEntries(
                     "of group ${shown().display}; retrying on the next scan."
             }
         }
+    }
+}
+
+/** Whether [this] carries any operator state that could conflict with a standing shared entry on adoption. */
+internal fun ParkedAggregate.hasOperatorState(): Boolean =
+    request != null || unknownRequest != null || recoverable != Recoverable.UNKNOWN || retrySpec != null
+
+/** Logs a warning naming any operator state from [entry] that did not land on [standing] during adoption (#8961). */
+internal fun logDroppedAdoptedState(
+    sharedName: String,
+    member: String,
+    entry: ParkedAggregate,
+    standing: ParkedAggregate,
+) {
+    val dropped = droppedAdoptedState(entry, standing)
+    if (dropped.isNotEmpty()) {
+        logger.warn {
+            "Subscription $sharedName adopted ${entry.ref} from former member $member and dropped conflicting " +
+                "operator state: ${dropped.joinToString()}."
+        }
+    }
+}
+
+/** Descriptions of operator state on [entry] that differs from what now stands on [standing]. */
+internal fun droppedAdoptedState(entry: ParkedAggregate, standing: ParkedAggregate): List<String> = buildList {
+    val memberRequest = entry.request?.name ?: entry.unknownRequest
+    val standingRequest = standing.request?.name ?: standing.unknownRequest
+    if (memberRequest != null && standingRequest != memberRequest) {
+        add("request=$memberRequest (kept ${standingRequest ?: "none"})")
+    }
+    if (entry.recoverable != Recoverable.UNKNOWN && standing.recoverable != entry.recoverable) {
+        add("recoverable=${entry.recoverable} (kept ${standing.recoverable})")
+    }
+    if (entry.retrySpec != null && standing.retrySpec != entry.retrySpec) {
+        add("retrySpec=${entry.retrySpec} (kept ${standing.retrySpec})")
     }
 }
 
