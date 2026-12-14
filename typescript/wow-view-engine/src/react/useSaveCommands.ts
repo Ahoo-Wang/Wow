@@ -24,6 +24,7 @@ import type {
   ViewRuntime,
   WriteState,
 } from '../runtime/index.js';
+import type { ReadOptions } from '../store/ViewStore.js';
 import type { SaveAsInput } from '../runtime/viewRuntimeTypes.js';
 import { stopsSave } from '../runtime/dashboard/panels.js';
 import { instanceAbilities, mayCreate } from '../runtime/permissions.js';
@@ -166,6 +167,16 @@ export interface DashboardChoice {
 }
 
 /**
+ * What `SaveCommands.dashboards` read across the engine's dashboard
+ * definitions: every saved board this reader may save in place, beside the
+ * failures of any definition whose list could not be read.
+ */
+export interface DashboardListing {
+  items: readonly DashboardChoice[];
+  failed: readonly Issue[];
+}
+
+/**
  * The commands `useSaveCommands` offers: save, save as, rename and the rest.
  */
 export interface SaveCommands {
@@ -180,10 +191,11 @@ export interface SaveCommands {
   changeAudience?(audience: ViewAudience): Promise<ViewInstance | null>;
   /**
    * The saved boards this reader may save in place, by every dashboard
-   * definition of the engine — where 「放进仪表盘…」 offers to put the open
-   * view (R2-98). A definition whose list could not be read offers none.
+   * definition of the engine, beside the failure of any definition whose
+   * list could not be read — where 「放进仪表盘…」 offers to put the open
+   * view (R2-98).
    */
-  dashboards?(): Promise<readonly DashboardChoice[]>;
+  dashboards?(options?: ReadOptions): Promise<DashboardListing>;
   /**
    * 放进仪表盘: the open view as one more panel on the board `boardId`
    * (`engine.addToDashboard`) — the board as saved, or `null` where it did
@@ -620,25 +632,41 @@ function useInstanceWrites(
         : Promise.resolve(null),
     [engine, instanceId, run],
   );
-  const dashboards = useCallback(() => boardsOf(engine), [engine]);
+  const dashboards = useCallback(
+    (options?: ReadOptions) => boardsOf(engine, options),
+    [engine],
+  );
   return { rename, changeAudience, remove, addToDashboard, dashboards };
 }
 
-/** Every saved board this reader may save in place, definition by definition. */
-async function boardsOf(engine: ViewEngine): Promise<DashboardChoice[]> {
-  const found: DashboardChoice[] = [];
+/**
+ * Every saved board this reader may save in place, definition by definition,
+ * beside the failure of any definition whose list could not be read.
+ */
+async function boardsOf(
+  engine: ViewEngine,
+  options?: ReadOptions,
+): Promise<DashboardListing> {
+  const items: DashboardChoice[] = [];
+  const failed: Issue[] = [];
   for (const definition of engine.definitions.values()) {
     if (definition.kind !== 'dashboard') continue;
-    const permissions = engine.permissions(definition.id);
-    const listing = await engine.list(definition.id);
-    for (const item of listing.items)
-      if (instanceAbilities(item, permissions).save)
-        found.push({
-          id: item.id,
-          title: item.title,
-          definitionId: definition.id,
-          definitionTitle: definition.title,
-        });
+    try {
+      const permissions = engine.permissions(definition.id);
+      const listing = await engine.list(definition.id, options);
+      if (listing.failed) failed.push(listing.failed);
+      for (const item of listing.items)
+        if (instanceAbilities(item, permissions).save)
+          items.push({
+            id: item.id,
+            title: item.title,
+            definitionId: definition.id,
+            definitionTitle: definition.title,
+          });
+    } catch (error) {
+      if (options?.signal?.aborted) throw error;
+      failed.push(toIssue(error, 'view.list.failed'));
+    }
   }
-  return found;
+  return { items, failed };
 }

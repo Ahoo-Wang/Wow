@@ -1086,6 +1086,14 @@ interface DashboardLink {
 }
 
 // @public
+interface DashboardListing {
+    // (undocumented)
+    failed: readonly Issue[];
+    // (undocumented)
+    items: readonly DashboardChoice[];
+}
+
+// @public
 interface DashboardOrigin {
     // (undocumented)
     back: DashboardTarget;
@@ -1812,6 +1820,7 @@ const enCatalogue: {
     'definition.analysis.limit-invalid': string;
     'definition.analysis.no-metric': string;
     'definition.field.cell-invalid': string;
+    'definition.field.element-match-unsortable': string;
     'definition.field.element-title-unknown': string;
     'definition.field.element-title-not-a-value': string;
     'definition.field.editor-removed': string;
@@ -6065,7 +6074,7 @@ interface SaveCommands {
     // (undocumented)
     can: SaveAbilities;
     changeAudience?(audience: ViewAudience): Promise<ViewInstance | null>;
-    dashboards?(): Promise<readonly DashboardChoice[]>;
+    dashboards?(options?: ReadOptions): Promise<DashboardListing>;
     // (undocumented)
     delete(): Promise<boolean>;
     // (undocumented)

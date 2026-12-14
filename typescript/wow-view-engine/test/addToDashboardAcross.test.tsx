@@ -134,14 +134,17 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     const sent = deferred<null>();
     const issue = { code: 'view.addToDashboard.full', params: { max: 1 } };
     const commands = {
-      dashboards: async () => [
-        {
-          id: 'board-1',
-          title: 'Daily',
-          definitionId: 'overview',
-          definitionTitle: 'Overview',
-        },
-      ],
+      dashboards: async () => ({
+        items: [
+          {
+            id: 'board-1',
+            title: 'Daily',
+            definitionId: 'overview',
+            definitionTitle: 'Overview',
+          },
+        ],
+        failed: [],
+      }),
       addToDashboard: () => sent.promise,
       state: { error: issue } as never,
     };

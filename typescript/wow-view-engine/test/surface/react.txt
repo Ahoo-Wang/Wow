@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/react — 103 names, from src/react/index.ts.
+# @ahoo-wang/wow-view-engine/react — 104 names, from src/react/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ActionFailureContext
@@ -17,6 +17,7 @@ type  BulkRunning
 type  BulkSelection
 type  DashboardChoice
 type  DashboardController
+type  DashboardListing
 type  DashboardOpening
 type  DashboardPanelView
 type  DatasetsState

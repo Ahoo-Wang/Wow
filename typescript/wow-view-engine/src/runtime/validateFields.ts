@@ -217,6 +217,20 @@ export function validateFields(
         ),
       );
 
+    // An array of objects (`elementMatch`) has no single value to order by,
+    // and no Wow storage sorts it: admitting `sortable: true` would offer a
+    // column sort the service refuses (#9147).
+    if (field.kind === 'elementMatch' && field.sortable === true)
+      issues.push(
+        issue(
+          'definition.field.element-match-unsortable',
+          [...at, 'sortable'],
+          {
+            field: field.name,
+          },
+        ),
+      );
+
     // An element's names are its own scope: they may repeat a root field's,
     // because every reference to one is written `field.element`. Checking
     // them here is what makes a nested declaration self-contained — there is

@@ -142,6 +142,7 @@ describe('a definition built from one store’s snapshot', () => {
       elastic.analysis?.fields.find(entry => entry.field === 'amount')?.groups,
     ).toEqual([AggregationGroupType.TERMS, AggregationGroupType.HISTOGRAM]);
     expect(field(narrowed(MONGO), 'noted')?.sortable).toBeUndefined();
+    expect(field(elastic, 'lines')?.sortable).toBeUndefined();
   });
 
   it('keeps the host’s narrowing within what the store grants', () => {

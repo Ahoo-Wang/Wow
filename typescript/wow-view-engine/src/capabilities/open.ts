@@ -268,6 +268,7 @@ export function reopened(
     let next = compared.has(path) ? without(field, 'operators') : field;
     if (
       scope === undefined &&
+      field.kind !== 'elementMatch' &&
       sorted.has(field.name) &&
       field.sortable !== true &&
       sortsAt(descriptor, field.name, paging)

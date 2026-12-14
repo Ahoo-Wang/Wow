@@ -199,14 +199,17 @@ describe('放进仪表盘 with no engine in reach (#8104 not-place)', () => {
         title="Mine"
         onAdded={() => {}}
         commands={{
-          dashboards: async () => [
-            {
-              id: 'board-1',
-              title: 'Daily',
-              definitionId: 'overview',
-              definitionTitle: 'Overview',
-            },
-          ],
+          dashboards: async () => ({
+            items: [
+              {
+                id: 'board-1',
+                title: 'Daily',
+                definitionId: 'overview',
+                definitionTitle: 'Overview',
+              },
+            ],
+            failed: [],
+          }),
           addToDashboard: async () => null,
           state: { error: issue } as never,
         }}

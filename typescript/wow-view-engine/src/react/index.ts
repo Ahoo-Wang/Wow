@@ -111,6 +111,7 @@ export {
   type SaveAbilities,
   type SaveCommandState,
   type DashboardChoice,
+  type DashboardListing,
   type SaveCommands,
   useSaveCommands,
 } from './useSaveCommands.js';

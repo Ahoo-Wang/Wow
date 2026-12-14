@@ -14,10 +14,16 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { isViewPanel } from '../../dashboard/panels.js';
 import type { DashboardViewConfig, Issue } from '../../model/index.js';
-import type { DashboardChoice, SaveCommands } from '../../react/index.js';
+import type {
+  DashboardChoice,
+  DashboardListing,
+  SaveCommands,
+} from '../../react/index.js';
 import { usePendingWrites } from '../../react/pendingWrites.js';
 import { blocksNewIntent, letGo } from '../../react/writes.js';
+import { toIssue } from '../../runtime/failure/issues.js';
 import type { ViewEngine, WriteState } from '../../runtime/index.js';
+import { AlertTitle } from '../components/alert.js';
 import { Button } from '../components/button.js';
 import {
   Dialog,
@@ -28,6 +34,7 @@ import {
   DialogTitle,
 } from '../components/dialog.js';
 import { Spinner } from '../components/spinner.js';
+import { LineAlert } from '../kit/alerts.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { DialogContent } from '../kit/popups.js';
 import { InReachContext } from './engineInReach.js';
@@ -280,7 +287,7 @@ export function AddToDashboardDialog({
   onAdded(board: DashboardChoice): void;
 }) {
   const messages = useViewMessages();
-  const [boards, setBoards] = useState<readonly DashboardChoice[] | null>(null);
+  const [listing, setListing] = useState<DashboardListing | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const { dashboards: read } = commands;
@@ -293,7 +300,7 @@ export function AddToDashboardDialog({
   if (shown !== open) {
     setShown(open);
     if (open) {
-      setBoards(null);
+      setListing(null);
       setFailed(null);
       setOpening({});
     }
@@ -304,14 +311,29 @@ export function AddToDashboardDialog({
   }, [opening]);
   useEffect(() => {
     if (!open) return;
-    let live = true;
-    void read().then(found => {
-      if (live) setBoards(found);
-    });
+    let active = true;
+    const reading = new AbortController();
+    void read({ signal: reading.signal }).then(
+      found => {
+        if (active) setListing(found);
+      },
+      // Closing the dialog aborts this read on purpose; any other refusal
+      // while open surfaces as a list failure (#8732).
+      (error: unknown) => {
+        if (!active) return;
+        setListing({
+          items: [],
+          failed: [toIssue(error, 'view.list.failed')],
+        });
+      },
+    );
     return () => {
-      live = false;
+      active = false;
+      reading.abort();
     };
   }, [open, read]);
+  const boards = listing?.items ?? null;
+  const listFailed = listing?.failed ?? [];
   const { ledger, rowOf, forget, unlisted, answered } = useHeldAdds(
     open,
     boards,
@@ -376,46 +398,62 @@ export function AddToDashboardDialog({
             <Spinner />
             {messages.label('label.board-pick.loading')}
           </p>
-        ) : boards.length + unlisted.length === 0 ? (
-          <p className="fve:text-sm">
-            {messages.label('label.board-pick.none')}
-          </p>
         ) : (
-          <ul
-            className="fve:flex fve:flex-col fve:gap-2"
-            data-slot="board-choices"
-          >
-            {boards.map(board => (
-              <BoardRow
-                key={board.id}
-                board={board}
-                name={
-                  several
-                    ? messages.label('label.board-pick.of', {
-                        board: board.title,
-                        definition: messages.say(board.definitionTitle),
-                      })
-                    : board.title
-                }
-                row={rowOf(board.id)}
-                ledger={ledger}
-                adding={adding}
-                onAdd={() => add(board)}
-                onAnswered={held(board)}
-              />
+          <>
+            {listFailed.map((found, index) => (
+              <LineAlert
+                key={`${found.code}-${index}`}
+                tone="warning"
+                frame="bare"
+                data-slot="board-pick-list-failed"
+              >
+                <AlertTitle>{messages.issue(found)}</AlertTitle>
+              </LineAlert>
             ))}
-            {unlisted.map(board => (
-              <BoardRow
-                key={board.id}
-                board={board}
-                name={board.title}
-                row={rowOf(board.id)}
-                ledger={ledger}
-                adding={adding}
-                onAnswered={held(board)}
-              />
-            ))}
-          </ul>
+            {boards.length + unlisted.length === 0 ? (
+              listFailed.length === 0 && (
+                <p className="fve:text-sm">
+                  {messages.label('label.board-pick.none')}
+                </p>
+              )
+            ) : (
+              <ul
+                className="fve:flex fve:flex-col fve:gap-2"
+                data-slot="board-choices"
+              >
+                {boards.map(board => (
+                  <BoardRow
+                    key={board.id}
+                    board={board}
+                    name={
+                      several
+                        ? messages.label('label.board-pick.of', {
+                            board: board.title,
+                            definition: messages.say(board.definitionTitle),
+                          })
+                        : board.title
+                    }
+                    row={rowOf(board.id)}
+                    ledger={ledger}
+                    adding={adding}
+                    onAdd={() => add(board)}
+                    onAnswered={held(board)}
+                  />
+                ))}
+                {unlisted.map(board => (
+                  <BoardRow
+                    key={board.id}
+                    board={board}
+                    name={board.title}
+                    row={rowOf(board.id)}
+                    ledger={ledger}
+                    adding={adding}
+                    onAnswered={held(board)}
+                  />
+                ))}
+              </ul>
+            )}
+          </>
         )}
         {refusal && (
           <p role="alert" className="fve:text-sm fve:text-destructive">

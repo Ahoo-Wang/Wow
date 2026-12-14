@@ -44,6 +44,8 @@ export const definitionZhCN = {
   'definition.analysis.limit-invalid': '分析上限必须是正整数。',
   'definition.analysis.no-metric': '分析能力没有给出可以起步的指标。',
   'definition.field.cell-invalid': '{field} 声明了未知的单元格读法：{value}。',
+  'definition.field.element-match-unsortable':
+    '{field} 存放的是对象数组，不能排序。',
   'definition.field.element-title-unknown':
     '{field} 以 {title} 作为元素的标题，但它的元素没有声明这个字段。',
   'definition.field.element-title-not-a-value':

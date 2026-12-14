@@ -92,7 +92,9 @@ export function defineView(
   // narrows (`reopened`), the snapshot's written here for a source that
   // has none.
   const sort = fields.flatMap(({ field, spec: given, described }) =>
-    described && given.sortable !== false ? [field.name] : [],
+    described && field.kind !== 'elementMatch' && given.sortable !== false
+      ? [field.name]
+      : [],
   );
   const operators = openComparisons(fields);
   definition.fields = withSnapshotComparisons(

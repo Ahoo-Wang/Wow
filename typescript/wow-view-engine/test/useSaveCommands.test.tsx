@@ -20,13 +20,24 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  MemoryViewStore,
   ViewCommandError,
+  ViewEngine,
   ViewStoreError,
   issue,
   type ViewInstance,
 } from '../src/index.js';
 import { useOpenView, useSaveCommands } from '../src/react/index.js';
-import { deferred, mine, recordConfig } from './fixtures.js';
+import {
+  dashboardConfig,
+  deferred,
+  mine,
+  ordersDefinition,
+  overviewDefinition,
+  recordConfig,
+  resourcesOf,
+  testSource,
+} from './fixtures.js';
 import { engineWith } from './fixtures/hooks.js';
 
 afterEach(cleanup);
@@ -625,5 +636,85 @@ describe('useSaveCommands', () => {
       rename: false,
       delete: false,
     });
+  });
+
+  it('lists editable dashboards alongside any definition list failures (#8732)', async () => {
+    const secondBoard: ViewInstance = {
+      id: 'board-2',
+      definitionId: 'ops',
+      title: 'Ops board',
+      scope: 'personal',
+      revision: '1',
+      config: dashboardConfig(),
+    };
+    const store = new MemoryViewStore({ instances: [mine, secondBoard] });
+    const list = store.list.bind(store);
+    vi.spyOn(store, 'list').mockImplementation(
+      async (definitionId, options) => {
+        if (definitionId === 'overview')
+          throw new ViewStoreError('UNAVAILABLE', 'The store is down.');
+        return list(definitionId, options);
+      },
+    );
+    const opsOverview = {
+      ...overviewDefinition(),
+      id: 'ops',
+      title: 'Ops',
+    };
+    const engine = new ViewEngine({
+      resources: resourcesOf(
+        [ordersDefinition(), overviewDefinition(), opsOverview],
+        () => testSource(),
+      ),
+      store,
+    });
+    const { result } = renderHook(() => {
+      const opened = useOpenView(engine, 'orders-1');
+      return { opened, commands: useSaveCommands(engine, opened.runtime) };
+    });
+    await waitFor(() => expect(result.current.opened.runtime).not.toBeNull());
+
+    const listing = await result.current.commands.dashboards!();
+    expect(listing.items).toEqual([
+      {
+        id: 'board-2',
+        title: 'Ops board',
+        definitionId: 'ops',
+        definitionTitle: 'Ops',
+      },
+    ]);
+    expect(listing.failed).toMatchObject([
+      { code: 'view.list.failed.unavailable' },
+    ]);
+  });
+
+  it('turns an unexpected engine.list rejection into a list failure, while rethrowing aborts (#8732)', async () => {
+    const store = new MemoryViewStore({ instances: [mine] });
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
+        testSource(),
+      ),
+      store,
+    });
+    const { result } = renderHook(() => {
+      const opened = useOpenView(engine, 'orders-1');
+      return { opened, commands: useSaveCommands(engine, opened.runtime) };
+    });
+    await waitFor(() => expect(result.current.opened.runtime).not.toBeNull());
+
+    vi.spyOn(engine, 'list').mockRejectedValueOnce(new Error('unregistered'));
+    const failed = await result.current.commands.dashboards!();
+    expect(failed.items).toEqual([]);
+    expect(failed.failed).toMatchObject([{ code: 'view.list.failed' }]);
+
+    const controller = new AbortController();
+    const abortError = new Error('called off');
+    vi.spyOn(engine, 'list').mockImplementationOnce(async () => {
+      controller.abort();
+      throw abortError;
+    });
+    await expect(
+      result.current.commands.dashboards!({ signal: controller.signal }),
+    ).rejects.toBe(abortError);
   });
 });
