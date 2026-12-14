@@ -26,6 +26,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
@@ -145,6 +146,48 @@ class SinkWritesTest {
         written.forEach { it.failure.assert().isInstanceOf(StorageUnavailableException::class.java) }
         sink.writes.size.assert().isEqualTo(1)
     }
+
+    @Test
+    fun `a batch failing for an unavailable transport fails every run of it, none written alone`(): Unit = runBlocking {
+        val writes = SinkWrites(sink, 8)
+        sink.failAll = TransportUnavailableException("broker down")
+        val written = listOf(run("a", 1, 2), run("b", 1)).map { async { writes.write(it) } }.awaitAll()
+        written.map { it.done }.assert().containsExactly(0, 0)
+        written.forEach { it.failure.assert().isInstanceOf(TransportUnavailableException::class.java) }
+        sink.writes.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a single run failing with TransportUnavailableException during batch isolation stops immediately`(): Unit =
+        runBlocking {
+            val gate = CompletableDeferred<Unit>()
+            val batchingSink = object : Sink {
+                var count = 0
+                override suspend fun write(records: List<StateEventRecord>) {
+                    count++
+                    if (count == 1) {
+                        gate.await()
+                        return
+                    }
+                    require(count != 2) { "batch rejected" }
+                    throw TransportUnavailableException("broker down")
+                }
+            }
+            val w = SinkWrites(batchingSink, 8)
+            val first = async { w.write(run("init", 1)) }
+            eventually { batchingSink.count == 1 }
+            val waiting = listOf(run("a", 1, 2), run("b", 1, 2)).map { async { w.write(it) } }
+            eventually { w.waiting == 2 }
+            gate.complete(Unit)
+            first.await().done.assert().isEqualTo(1)
+            val results = waiting.awaitAll()
+            results.forEach {
+                it.done.assert().isEqualTo(0)
+                it.failure.assert().isInstanceOf(TransportUnavailableException::class.java)
+            }
+            // 1 init + 1 failed batch + 2 alone calls (not 4 record-by-record calls).
+            batchingSink.count.assert().isEqualTo(4)
+        }
 
     @Test
     fun `a cancellation the sink met fails the runs, not the lanes waiting`(): Unit = runBlocking {

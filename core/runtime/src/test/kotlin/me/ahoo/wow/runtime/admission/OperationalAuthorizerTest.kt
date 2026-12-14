@@ -125,4 +125,41 @@ class OperationalAuthorizerTest {
         val denied = custom.authorize(Caller.ANONYMOUS, runJob) as Authorization.Denied
         denied.message.assert().isEqualTo("Sign in first.")
     }
+
+    @OptIn(ExperimentalWowApi::class)
+    @Test
+    fun `operationalTenant allows authenticated tenant-level callers and denies anonymous or owner-scoped callers`():
+        Unit = runBlocking {
+        val authorizer = CommandAuthorizer.operationalTenant()
+        authorizer.decidesOperational.assert().isTrue()
+
+        val runJob = CommandAction.of(
+            CommandType.of(ScheduleJobs.RUN_JOB, Any::class.java),
+            ScheduleJobs.typeOf("shop").ref("t", "daily-job"),
+            Scope.NONE,
+            Creation.NONE,
+        )
+        val tenantEmployee = Caller.of(tenantId = "t", subject = "emp-1")
+        val ownerBuyer = Caller.owner("alice")
+        val tenantAnonymous = Caller.of(tenantId = "t", subject = null)
+
+        listOf(rebuild, runJob).forEach { action ->
+            authorizer.authorize(tenantEmployee, action).assert().isEqualTo(Authorization.Allowed)
+            authorizer.authorize(Caller.ofService("ops-service"), action).assert().isEqualTo(Authorization.Allowed)
+
+            listOf(Caller.ANONYMOUS, tenantAnonymous, ownerBuyer).forEach { deniedCaller ->
+                val result = authorizer.authorize(deniedCaller, action)
+                result.assert().isInstanceOf(Authorization.Denied::class.java)
+                (result as Authorization.Denied).message.assert()
+                    .isEqualTo("Operational command ${action.type.name} requires an authenticated tenant-level caller.")
+            }
+        }
+
+        authorizer.authorize(ownerBuyer, place).assert().isEqualTo(Authorization.Allowed)
+        authorizer.authorize(Caller.ANONYMOUS, place).assert().isEqualTo(Authorization.Allowed)
+
+        val custom = CommandAuthorizer.operationalTenant { action -> "Only an employee sends ${action.type.name}." }
+        val denied = custom.authorize(ownerBuyer, rebuild) as Authorization.Denied
+        denied.message.assert().isEqualTo("Only an employee sends ${rebuild.type.name}.")
+    }
 }

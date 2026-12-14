@@ -16,6 +16,12 @@ package me.ahoo.wow.api.schedule
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.toKotlinDuration
+import java.time.Duration as JavaDuration
 
 /**
  * Who a job of [me.ahoo.wow.api.annotation.OnSchedule] runs for.
@@ -264,11 +270,31 @@ class JobTicked @InternalWowApi constructor(val timer: String, val slot: Long, v
 }
 
 /**
+ * How a [ScheduleTick] reached an [me.ahoo.wow.api.annotation.OnSchedule] handler.
+ *
+ * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
+ */
+enum class TickOrigin {
+    /** A live scheduled tick committed by the job's schedule and handled on its normal delivery. */
+    LIVE,
+
+    /**
+     * A previously committed tick replayed to the handler — for example, when a parked job instance is retried
+     * (unparked) or when a subscription catches up over historical ticks committed before it opened.
+     */
+    REPLAYED,
+
+    /** A tick triggered on demand by an operator through `wow.schedule.RunJob` (`/wow/ops/schedules/.../run-job`). */
+    MANUAL,
+}
+
+/**
  * What an [me.ahoo.wow.api.annotation.OnSchedule] handler receives: the [tenantId] of the instance
  * (the default tenant for a [JobScope.SYSTEM] or a [JobScope.SHARDED] job), the [job], the [slot] that was due at [due]
- * (epoch milliseconds), how many slots before it were [skipped] (coalesced, none by default), and, for a
- * [JobScope.SHARDED] job, the log [partition] whose aggregates this tick is for. A slot counts from 1. The slot's fields
- * are in [ScheduleContext]'s order: slot, due, skipped.
+ * (epoch milliseconds), how many slots before it were [skipped] (coalesced, none by default), for a
+ * [JobScope.SHARDED] job the log [partition] whose aggregates this tick is for, and the tick's [origin] (live,
+ * replayed, or manually triggered). A slot counts from 1. The slot's fields are in [ScheduleContext]'s order: slot,
+ * due, skipped.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -279,6 +305,7 @@ class ScheduleTick @InternalWowApi constructor(
     val due: Long,
     val skipped: Long = 0,
     val partition: Int? = null,
+    val origin: TickOrigin = TickOrigin.LIVE,
 ) {
     init {
         require(slot >= 1) { "A tick's slot counts from 1, not $slot." }
@@ -286,19 +313,68 @@ class ScheduleTick @InternalWowApi constructor(
         require(skipped >= 0) { "A tick skips no slot or some, not $skipped." }
     }
 
+    /** Whether this tick was triggered on demand by an operator ([TickOrigin.MANUAL]). */
+    val isManual: Boolean get() = origin == TickOrigin.MANUAL
+
+    /** Whether this tick was replayed from a previously committed tick ([TickOrigin.REPLAYED]). */
+    val isReplayed: Boolean get() = origin == TickOrigin.REPLAYED
+
+    /**
+     * How late this tick is at [now] (epoch milliseconds, defaulting to [System.currentTimeMillis]): `(now - due)`
+     * clamped to [Duration.ZERO] when [now] is at or before [due].
+     */
+    fun age(now: Long = System.currentTimeMillis()): Duration = (now - due).coerceAtLeast(0L).milliseconds
+
+    /**
+     * Whether this tick is older than [maxLateness] at [now] (epoch milliseconds, defaulting to
+     * [System.currentTimeMillis]).
+     *
+     * A [TickOrigin.MANUAL] tick is never considered stale unless [includeManual] is true, so operators can trigger
+     * historical slots on demand without tripping a freshness guard.
+     */
+    fun isStale(
+        maxLateness: Duration,
+        now: Long = System.currentTimeMillis(),
+        includeManual: Boolean = false,
+    ): Boolean {
+        require(!maxLateness.isNegative()) { "A freshness guard's maxLateness is not negative, not $maxLateness." }
+        if (isManual && !includeManual) {
+            return false
+        }
+        return age(now) > maxLateness
+    }
+
+    /** [isStale] taking a [java.time.Duration], for Java callers. */
+    @JvmOverloads
+    fun isStale(
+        maxLateness: JavaDuration,
+        now: Long = System.currentTimeMillis(),
+        includeManual: Boolean = false,
+    ): Boolean = isStale(maxLateness.toKotlinDuration(), now, includeManual)
+
+    /**
+     * Whether this tick's [due] time falls on the same calendar date as [now] (epoch milliseconds, defaulting to
+     * [System.currentTimeMillis]) in [zone].
+     */
+    @JvmOverloads
+    fun isSameDay(zone: ZoneId, now: Long = System.currentTimeMillis()): Boolean =
+        Instant.ofEpochMilli(due).atZone(zone).toLocalDate() == Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+
     override fun equals(other: Any?): Boolean =
         this === other || other is ScheduleTick && valueFields() == other.valueFields()
 
     override fun hashCode(): Int = valueFields().hashCode()
 
     override fun toString(): String =
-        "ScheduleTick(tenantId=$tenantId, job=$job, slot=$slot, due=$due, skipped=$skipped, partition=$partition)"
+        "ScheduleTick(tenantId=$tenantId, job=$job, slot=$slot, due=$due, skipped=$skipped, partition=$partition, " +
+            "origin=$origin)"
 
-    private fun valueFields(): List<Any?> = listOf(tenantId, job, slot, due, skipped, partition)
+    private fun valueFields(): List<Any?> = listOf(tenantId, job, slot, due, skipped, partition, origin)
 
     companion object {
         /** A ScheduleTick of the given fields; parameters added later come last, with a default. */
         @JvmStatic
+        @JvmOverloads
         fun of(
             tenantId: String,
             job: String,
@@ -306,7 +382,8 @@ class ScheduleTick @InternalWowApi constructor(
             due: Long,
             skipped: Long = 0,
             partition: Int? = null,
-        ): ScheduleTick = ScheduleTick(tenantId, job, slot, due, skipped, partition)
+            origin: TickOrigin = TickOrigin.LIVE,
+        ): ScheduleTick = ScheduleTick(tenantId, job, slot, due, skipped, partition, origin)
     }
 }
 
@@ -337,6 +414,10 @@ object ScheduleJobs {
     const val JOB_RESCHEDULED: String = "wow.schedule.JobRescheduled"
     const val JOB_DISABLED: String = "wow.schedule.JobDisabled"
     const val JOB_TICKED: String = "wow.schedule.JobTicked"
+
+    /** Internal header carrying the derived [TickOrigin] during schedule tick dispatch. */
+    @InternalWowApi
+    const val TICK_ORIGIN: String = "wow.schedule.tick-origin"
 
     /** The job system commands, by their names. */
     @InternalWowApi

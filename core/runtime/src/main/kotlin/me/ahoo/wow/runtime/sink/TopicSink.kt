@@ -31,11 +31,21 @@ import me.ahoo.wow.spi.transport.TopicProducer
  * nothing. Each carries the log's count in the `wow-partitions` header ([EnvelopeHeaders.PARTITIONS]), so a reader
  * takes each where its header says ([EnvelopeCodec.placed]). The topic has at least the log's partitions, which
  * the node checks at its start.
+ *
+ * [maxBatch] defaults to [DEFAULT_MAX_BATCH] (64) so catch-ups and bursts publish up to 64 records per broker round
+ * trip through [SinkWrites] instead of one record per acknowledgement (#7952), while [TopicProducer.send] keeps each
+ * aggregate's records in order and [SinkWrites] isolates a single refused record to its own aggregate.
  */
-internal class TopicSink(private val producer: TopicProducer, val topic: String, private val partitions: Int) : Sink {
+internal class TopicSink(
+    private val producer: TopicProducer,
+    val topic: String,
+    private val partitions: Int,
+    override val maxBatch: Int = DEFAULT_MAX_BATCH,
+) : Sink {
     init {
         require(topic.isNotBlank()) { "A topic sink names its topic." }
         Partitioner.requirePartitions(partitions)
+        require(maxBatch >= 1) { "A topic sink batch holds at least one record, not $maxBatch." }
     }
 
     override suspend fun write(records: List<StateEventRecord>) {
@@ -46,4 +56,9 @@ internal class TopicSink(private val producer: TopicProducer, val topic: String,
     }
 
     override fun toString(): String = "TopicSink($topic)"
+
+    companion object {
+        /** Default records per [TopicProducer.send] batch (#7952). */
+        const val DEFAULT_MAX_BATCH: Int = 64
+    }
 }

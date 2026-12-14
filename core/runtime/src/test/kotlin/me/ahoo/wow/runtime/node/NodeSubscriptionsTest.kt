@@ -19,9 +19,16 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ManifestFragment
+import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.source.orderRecord
 import me.ahoo.wow.runtime.subscription.OrphanCheckpoints
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -33,8 +40,10 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.transport.EnvelopeCodec
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.milliseconds
 
 /** What an operator reads of a node's subscriptions (decision D372 S7): where each stands, and what is left behind. */
 class NodeSubscriptionsTest {
@@ -150,6 +159,110 @@ class NodeSubscriptionsTest {
             snapshot.partitions.assert().containsExactly(PartitionView(2, 7))
             snapshot.partitions.single().lag.assert().isNull()
             view.orphans.assert().isEmpty()
+        }
+
+    private fun stalledNode(
+        topics: InMemoryTopics,
+        topicName: String,
+        peerType: AggregateType,
+        logGate: CompletableDeferred<Unit>,
+        topicGate: CompletableDeferred<Unit>,
+    ): ServiceNode {
+        val ownManifest = accountsManifest(BANK)
+        val peerFragment = ManifestFragment(
+            source = "sales",
+            manifest = Manifest(
+                contexts = listOf(
+                    ContextManifest(
+                        name = "sales",
+                        published = listOf(PublishedManifest("order", topicName)),
+                    ),
+                ),
+            ),
+        )
+        return ServiceNode(
+            NODE_SERVICE,
+            "node-stalled",
+            "node-stalled.internal:9090",
+            listOf(accountModel(BANK)),
+            ownManifest,
+            InMemoryBackends(PARTITIONS),
+            LoopbackClusterChannel(),
+            topics = SourceTopics(topics),
+            contracts = ContractDirectory(ownManifest, listOf(peerFragment)),
+            options = fastNodeOptions().copyWith(
+                subscription = fastNodeOptions().subscription.copyWith(stalledAfter = 20.milliseconds),
+            ),
+            subscriptions = object : SubscriptionFactory {
+                override fun subscriptions(context: ContextNode): List<Subscription> = listOf(
+                    Subscription("Slow.log", SubscriptionFilter(BANK)) { logGate.await() },
+                )
+
+                override fun sourced(context: ContextNode): List<SourcedSubscription> = listOf(
+                    SourcedSubscription(
+                        Subscription("Slow.topic", SubscriptionFilter("sales", setOf("order")), context = BANK) {
+                            topicGate.await()
+                        },
+                        setOf(peerType),
+                    ),
+                )
+            },
+        )
+    }
+
+    @Test
+    fun `a stalled log partition and a stalled topic partition report stalledFor without aggregate id`(): Unit =
+        runBlocking {
+            val topics = InMemoryTopics(PARTITIONS)
+            val topicGate = CompletableDeferred<Unit>()
+            val logGate = CompletableDeferred<Unit>()
+            val topicName = "wow.sales.order.state"
+            val peerType = AggregateType("sales", "order")
+            val stalledNode = stalledNode(topics, topicName, peerType, logGate, topicGate)
+            try {
+                topics.create(topicName, PARTITIONS)
+                stalledNode.start()
+                stalledNode.topicSubscriptions.getValue(topicName).awaitStarted()
+                val ref = AggregateType(BANK, "account").ref("t", "secret-account-id")
+                stalledNode.gateway.execute(
+                    ServerCommandRequest(
+                        context = BANK,
+                        aggregate = "account",
+                        command = "Deposit",
+                        body = CommandBody.of("""{"amount":1}"""),
+                        caller = Caller("t"),
+                        aggregateId = ref.id,
+                        wait = WaitPlan.COMMITTED,
+                    ),
+                )
+                val logPartition = Partitioner.partitionOf(ref, PARTITIONS)
+                val record = orderRecord("secret-order-id", 1)
+                topics.send(topicName, listOf(EnvelopeCodec.placed(record, PARTITIONS)))
+                val topicPartition = Partitioner.partitionOf(record.ref, PARTITIONS)
+
+                eventually {
+                    val v = stalledNode.subscriptionsView(NodeSample.EMPTY, maxParked = 10)
+                    val logView = v.subscriptions.single { it.id == SubscriptionId(BANK, "Slow.log") }
+                    val topicView = v.subscriptions.single { it.id == SubscriptionId(BANK, "Slow.topic") }
+                    logView.partitions.any { it.partition == logPartition && it.stalledFor != null } &&
+                        topicView.partitions.any { it.partition == topicPartition && it.stalledFor != null }
+                }
+
+                val view = stalledNode.subscriptionsView(NodeSample.EMPTY, maxParked = 10)
+                val logPart = view.subscriptions.single { it.id == SubscriptionId(BANK, "Slow.log") }
+                    .partitions.single { it.partition == logPartition }
+                logPart.stalledFor!!.isPositive().assert().isTrue()
+                logPart.toString().assert().doesNotContain("secret-account-id")
+
+                val topicParts = view.subscriptions.single { it.id == SubscriptionId(BANK, "Slow.topic") }.partitions
+                topicParts.map { it.partition }.assert().containsExactly(topicPartition)
+                topicParts.single().stalledFor!!.isPositive().assert().isTrue()
+                topicParts.single().toString().assert().doesNotContain("secret-order-id")
+            } finally {
+                logGate.complete(Unit)
+                topicGate.complete(Unit)
+                stalledNode.stop()
+            }
         }
 
     private companion object {

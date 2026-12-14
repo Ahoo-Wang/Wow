@@ -115,6 +115,7 @@ internal class ContextTimerFirer(
     private val admission: ServiceCommandAdmission,
     private val sender: CommandSender? = null,
     private val observer: Observer = Observer.NONE,
+    private val extraHeaders: Map<String, String> = emptyMap(),
 ) : DetailedTimerFirer {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val contexts: Set<String> = models.mapTo(HashSet()) { it.type.context }
@@ -167,7 +168,7 @@ internal class ContextTimerFirer(
             requestId = timer.requestId,
             ref = timer.target,
             body = ClusterCodec.mapper.readTree(timer.body),
-            headers = RequestFacts.propagatedOf(timer.headers) + scheduleContext.headers(),
+            headers = RequestFacts.propagatedOf(timer.headers) + scheduleContext.headers() + extraHeaders,
             scope = timer.scope,
             causation = timer.causation,
             operator = timer.operator,

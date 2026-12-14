@@ -21,6 +21,7 @@ import me.ahoo.wow.runtime.subscription.ThrottledPartition
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import kotlin.time.Duration
 
 /**
  * What an operator reads of the node's subscriptions, the built-in ones included, each by the group it runs in, and
@@ -29,9 +30,9 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * - A subscription of a context's log ([SubscriptionView.Source.LOG]) stands in every partition its group saved a checkpoint
  *   of, read with one [me.ahoo.wow.spi.subscription.CheckpointStore.list] of the group. In a partition this node
  *   runs, its position is its live watermark, with the head [sample] read of the partition and whether the partition
- *   is paused or throttled.
+ *   is paused, throttled, or stalled (without naming any aggregate id).
  * - A subscription of a topic ([SubscriptionView.Source.TOPIC]: a context's command intake, another context's published
- *   topic) lists only the partitions this node runs that are paused or throttled.
+ *   topic) lists only the partitions this node runs that are paused, throttled, or stalled.
  * - Its parked entries are [sample]'s count ([NodeSampler]), null when the sample has none.
  * - The orphans are each log group's and each joined topic's ([SubscriptionRuntime.orphans]: an application's names,
  *   not Wow's own), their parked entries counted up to [maxParked], as the sampler counts. A node registers its
@@ -86,6 +87,7 @@ private fun logViews(
     val watermarks = runtime.positions().associate { (it.subscription to it.partition) to it.watermark }
     val paused = runtime.paused().associateBy { it.subscription to it.partition }
     val throttled = runtime.throttled().associateBy { it.subscription to it.partition }
+    val stalled = runtime.stalled().associateBy { it.subscription to it.partition }
     return runtime.subscriptionIds.map { id ->
         val name = id.name
         val partitions = (checkpoints.keys + watermarks.keys).filter { it.first == name }.map { it.second }.sorted()
@@ -100,6 +102,7 @@ private fun logViews(
                     head = sample.heads[runtime.shown() to partition],
                     paused = paused[key],
                     throttled = throttled[key],
+                    stalledFor = stalled[key]?.stalledFor,
                 )
             }
         }
@@ -125,11 +128,12 @@ private fun topicViews(runtime: SubscriptionRuntime, sample: NodeSample): List<S
         )
     }
 
-/** The partitions of [subscription] that [runtime] runs on this node and holds back: paused or throttled. */
+/** The partitions of [subscription] that [runtime] runs on this node and holds back: paused, throttled, or stalled. */
 private fun topicPartitions(runtime: SubscriptionRuntime, subscription: String): List<PartitionView> {
     val paused = runtime.paused().filter { it.subscription == subscription }.associateBy { it.partition }
     val throttled = runtime.throttled().filter { it.subscription == subscription }.associateBy { it.partition }
-    val held = paused.keys + throttled.keys
+    val stalled = runtime.stalled().filter { it.subscription == subscription }.associateBy { it.partition }
+    val held = paused.keys + throttled.keys + stalled.keys
     return runtime.positions().filter { it.subscription == subscription && it.partition in held }
         .sortedBy { it.partition }
         .map {
@@ -138,7 +142,8 @@ private fun topicPartitions(runtime: SubscriptionRuntime, subscription: String):
                 it.watermark,
                 true,
                 paused = paused[it.partition],
-                throttled = throttled[it.partition]
+                throttled = throttled[it.partition],
+                stalledFor = stalled[it.partition]?.stalledFor,
             )
         }
 }
@@ -175,8 +180,8 @@ data class SubscriptionView(
 /**
  * Where a subscription stands in [partition]: every entry up to [position] is complete. In a partition this node
  * [runs], [position] is its live watermark, [head] the head the last sample read (null when it read none), and the
- * partition may be [paused] on a systemic failure or [throttled] by backpressure; in another, [position] is its saved
- * checkpoint, which the node that runs it moves.
+ * partition may be [paused] on a systemic failure, [throttled] by backpressure, or stalled for [stalledFor] (carrying
+ * no aggregate id); in another, [position] is its saved checkpoint, which the node that runs it moves.
  */
 @InternalWowApi
 data class PartitionView(
@@ -186,6 +191,7 @@ data class PartitionView(
     val head: Long? = null,
     val paused: PausedPartition? = null,
     val throttled: ThrottledPartition? = null,
+    val stalledFor: Duration? = null,
 ) {
     /** How many entries of the log the subscription is behind [head]; null without one. */
     val lag: Long? get() = head?.let { (it - position).coerceAtLeast(0) }

@@ -135,6 +135,12 @@ class Subscription private constructor(
      * subscription takes over when it starts without its own checkpoint in a partition.
      */
     internal val memberNames: List<String> = emptyList(),
+    /**
+     * Whether this subscription writes to an external sink (transport, ClickHouse, Elasticsearch, custom `PublishedSinks`):
+     * when a partition also runs store-bound subscriptions, its catch-up permit is released once the store-bound
+     * subscriptions catch up, so a slow external sink never starves other partitions' store-bound catch-ups (#7953).
+     */
+    internal val externalSink: Boolean = false,
 ) {
     /**
      * With a [handler] that reports nothing of what it did: a saga, which reports what it derived, is made with [saga].
@@ -313,6 +319,7 @@ class Subscription private constructor(
                 context = context,
                 retry = retry,
                 takesEventless = takesEventless,
+                externalSink = true,
             )
         }
 
@@ -339,6 +346,7 @@ class Subscription private constructor(
                 HandledEntry.NOTHING
             },
             takesEventless = takesEventless,
+            externalSink = true,
         )
 
         /**
@@ -516,6 +524,7 @@ data class SubscribedEntry(
     val published: StateEventRecord? = null,
     val message: Any? = null,
     val imported: Boolean = false,
+    val replayed: Boolean = false,
 ) {
     val ref: AggregateRef get() = stream.ref
     val version: Int get() = stream.version
@@ -532,7 +541,7 @@ data class SubscribedEntry(
     // The events named by their classes: they hold the domain's data.
     override fun toString(): String =
         "SubscribedEntry(stream=$stream, position=$position, events=${events.map { it.javaClass.name }}, " +
-            "transport=$transport, published=$published, message=$message, imported=$imported)"
+            "transport=$transport, published=$published, message=$message, imported=$imported, replayed=$replayed)"
 }
 
 /**

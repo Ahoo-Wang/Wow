@@ -33,16 +33,11 @@ import org.springframework.context.annotation.Configuration
 class PaymentAuthorization {
     /**
      * Wow's operational commands (a scheduled job's, the snapshot rebuild, an operator's action on a parked entry) are
-     * an employee's alone, a tenant-level caller with a subject ([CommandAuthorizer.operational]).
+     * an employee's alone, a tenant-level caller with a subject ([CommandAuthorizer.operationalTenant]).
      */
     @Bean
-    fun paymentOperators(): CommandAuthorizer = CommandAuthorizer.operational { caller, action ->
-        if (caller.subject != null && caller.scope.ownerId == null) {
-            Authorization.Allowed
-        } else {
-            Authorization.Denied.of("Only an employee sends ${action.type.name}.")
-        }
-    }
+    fun paymentOperators(): CommandAuthorizer =
+        CommandAuthorizer.operationalTenant { "Only an employee sends ${it.type.name}." }
 
     /**
      * A buyer may not request a payment, refund one, or post a gateway chargeback callback.

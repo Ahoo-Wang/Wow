@@ -505,8 +505,57 @@ class PublishedSinksTest {
         sink.write(emptyList())
         topics.messages("t").assert().isEmpty()
         sink.toString().assert().isEqualTo("TopicSink(t)")
+        sink.maxBatch.assert().isEqualTo(TopicSink.DEFAULT_MAX_BATCH)
         assertThrows<IllegalArgumentException> { TopicSink(topics, " ", PARTITIONS) }
+        assertThrows<IllegalArgumentException> { TopicSink(topics, "t", PARTITIONS, maxBatch = 0) }
     }
+
+    @Test
+    fun `the transport sink batches waiting records into one broker send and isolates a single refused record`(): Unit =
+        runBlocking {
+            val gate = CompletableDeferred<Unit>()
+            val batches = CopyOnWriteArrayList<List<String>>()
+            val gated = object : TopicProducer {
+                override suspend fun send(topic: String, messages: List<TopicMessage>) {
+                    val keys = messages.map { EnvelopeCodec.stateEventOf(it.value).id }
+                    batches += keys
+                    if (batches.size == 1) {
+                        gate.await()
+                    }
+                    require(keys.none { it.startsWith("shop.order/t/bad@") }) { "record too large" }
+                    topics.send(topic, messages)
+                }
+            }
+            val node = node(gated)
+            node.start()
+            node.place("first")
+            eventually { batches.size == 1 }
+            // While the first write is held, queue multiple aggregates including one that will fail.
+            listOf("ok-1", "bad", "ok-2", "ok-3").forEach { node.place(it) }
+            // Give lanes a moment to queue behind the in-flight send, then release.
+            eventually {
+                backends.opened.getValue(SHOP).log.head(0)?.let { h0 ->
+                    backends.opened.getValue(SHOP).log.head(1)?.let { h1 -> h0 + h1 >= 5 }
+                } == true
+            }
+            gate.complete(Unit)
+            // All good aggregates succeed and are published; only the bad aggregate is parked.
+            eventually {
+                records("dev.wow.shop.order.state").map { it.ref.id }.toSet() == setOf("first", "ok-1", "ok-2", "ok-3")
+            }
+            eventually {
+                backends.opened.getValue(SHOP).ledger.isParked(
+                    SubscriptionId(SHOP, "wow.transport-sink.order"),
+                    ORDER.ref(TENANT, "bad"),
+                )
+            }
+            // At least one send after the first carried multiple records in a single batch.
+            batches.any { it.size > 1 }.assert().isTrue()
+            backends.opened.getValue(SHOP).ledger.isParked(
+                SubscriptionId(SHOP, "wow.transport-sink.order"),
+                ORDER.ref(TENANT, "ok-1"),
+            ).assert().isFalse()
+        }
 
     @Test
     fun `a record goes to its aggregate's partition in the log, whatever partitions the topic has`(): Unit = runBlocking {

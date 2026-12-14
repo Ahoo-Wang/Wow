@@ -63,6 +63,8 @@ internal class EntryHandling(
     private val importedThrough: Long,
     /** The worker's handlings as its stop sees them: what is given up as it stops leaves them ([giveUp]). */
     private val running: RunningHandlings = RunningHandlings(),
+    /** Epoch millisecond when this worker opened its partition: earlier commits are historical replays. */
+    private val startedAt: Long = Long.MIN_VALUE,
 ) {
     /**
      * What times out an attempt that outlasts the budget's timeout, null when it has none: the lanes' watch, which the
@@ -83,9 +85,10 @@ internal class EntryHandling(
         sourced: SourcedEntry,
         slot: AttemptSlot,
         observed: Observation = observation(sourced),
+        replayed: Boolean = false,
     ): Result<HandledEntry> {
         return observed.observe {
-            retried(sourced, slot).also { handled -> handled.exceptionOrNull()?.let { observed.failed(it) } }
+            retried(sourced, slot, replayed).also { handled -> handled.exceptionOrNull()?.let { observed.failed(it) } }
         }
     }
 
@@ -151,14 +154,18 @@ internal class EntryHandling(
      * pauses the partition, which would only slow the overloaded downstream's recovery further.
      */
     @Suppress("TooGenericExceptionCaught", "CyclomaticComplexMethod", "LongMethod")
-    private suspend fun retried(sourced: SourcedEntry, slot: AttemptSlot): Result<HandledEntry> {
+    private suspend fun retried(
+        sourced: SourcedEntry,
+        slot: AttemptSlot,
+        replayed: Boolean = false
+    ): Result<HandledEntry> {
         val ref = sourced.stream.ref
         var failures = 0
         var pushedBack = 0
         while (true) {
             val probing = enter(ref)
             val failure = try {
-                val handled = attempt(sourced, slot)
+                val handled = attempt(sourced, slot, replayed)
                 succeeded(ref)
                 return Result.success(handled)
             } catch (rejected: HandlingRejectedException) {
@@ -260,25 +267,32 @@ internal class EntryHandling(
         } ?: failure.javaClass.name
 
     /** One attempt of the handler, recorded in [slot], within the budget's timeout when it has one. */
-    private suspend fun attempt(sourced: SourcedEntry, slot: AttemptSlot): HandledEntry {
-        val watch = watch ?: return AttemptWatch.unwatched(slot) { decodeAndHandle(sourced) }
-        return watch.run(slot) { decodeAndHandle(sourced) } ?: throw timeoutOf(sourced)
+    private suspend fun attempt(sourced: SourcedEntry, slot: AttemptSlot, replayed: Boolean = false): HandledEntry {
+        val watch = watch ?: return AttemptWatch.unwatched(slot) { decodeAndHandle(sourced, replayed) }
+        return watch.run(slot) { decodeAndHandle(sourced, replayed) } ?: throw timeoutOf(sourced)
     }
 
     private fun timeoutOf(sourced: SourcedEntry) =
         HandlerTimeoutException(subscription.name, sourced.stream.ref, sourced.stream.version, retry.timeout)
 
-    private suspend fun decodeAndHandle(sourced: SourcedEntry): HandledEntry = subscription.handle(decode(sourced))
+    private suspend fun decodeAndHandle(sourced: SourcedEntry, replayed: Boolean = false): HandledEntry =
+        subscription.handle(decode(sourced, replayed))
 
-    /** [sourced] as its subscription's handler gets it: decoded, with its message, publication and import marked. */
-    suspend fun decode(sourced: SourcedEntry): SubscribedEntry {
+    /** [sourced] as its subscription's handler gets it: decoded, with its message, publication, import and replay marked. */
+    suspend fun decode(sourced: SourcedEntry, replayed: Boolean = false): SubscribedEntry {
         (sourced.message as? UndecodableMessage)?.let { throw UndecodableEntryException(it.failure) }
         val decoded = subscription.decoder.decode(sourced.stream, sourced.position, sourced.transport)
         val imported = sourced.published?.imported ?: (sourced.position.sequence <= importedThrough)
-        return if (sourced.published == null && sourced.message == null && !imported) {
+        val isReplayed = replayed || imported || sourced.stream.commitTime < startedAt
+        return if (sourced.published == null && sourced.message == null && !isReplayed) {
             decoded
         } else {
-            decoded.copy(published = sourced.published, message = sourced.message, imported = imported)
+            decoded.copy(
+                published = sourced.published,
+                message = sourced.message,
+                imported = imported,
+                replayed = isReplayed,
+            )
         }
     }
 }

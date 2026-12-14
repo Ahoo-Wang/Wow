@@ -21,6 +21,7 @@ import me.ahoo.wow.runtime.subscription.LeaderBatches
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
@@ -49,7 +50,8 @@ internal class Written(val done: Int, val failure: Throwable?)
  * - **Durable before it returns**: a run's write returns once the [Sink.write] covering its records returned, so its
  *   entries are signalled and checkpointed only once their records are durable. The records of one aggregate keep
  *   their order: its lane writes its next run only after this one returned.
- * - **Failures stay each aggregate's**: a batch the sink failed with [StorageUnavailableException] fails every run of
+ * - **Failures stay each aggregate's**: a batch the sink failed with [StorageUnavailableException] or
+ *   [TransportUnavailableException] fails every run of
  *   it (systemic: the partitions pause). Any other failure of a batch of several runs writes each run alone, and a
  *   run that fails alone is written record by record: it answers the records written before the one that failed, and
  *   that one's failure, so only its aggregate is retried and parked, from that record. A fatal error fails every run.
@@ -82,6 +84,9 @@ internal class SinkWrites(
         } catch (unavailable: StorageUnavailableException) {
             currentCoroutineContext().ensureActive()
             batch.forEach { it.end(Written(0, unavailable)) }
+        } catch (unavailable: TransportUnavailableException) {
+            currentCoroutineContext().ensureActive()
+            batch.forEach { it.end(Written(0, unavailable)) }
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             when {
@@ -98,6 +103,9 @@ internal class SinkWrites(
         sink.write(records)
         Written(records.size, null)
     } catch (unavailable: StorageUnavailableException) {
+        currentCoroutineContext().ensureActive()
+        Written(0, unavailable)
+    } catch (unavailable: TransportUnavailableException) {
         currentCoroutineContext().ensureActive()
         Written(0, unavailable)
     } catch (failure: Throwable) {

@@ -28,6 +28,7 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.JobTicked
 import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.api.schedule.TickOrigin
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CachedState
@@ -218,7 +219,13 @@ class ScheduleOps internal constructor(
         var putBackReason: String? = null
         return try {
             runner.underClaim(claim) {
-                val firer = ContextTimerFirer(context.models, context.coordinator, context.admission, context.sender)
+                val firer = ContextTimerFirer(
+                    context.models,
+                    context.coordinator,
+                    context.admission,
+                    context.sender,
+                    extraHeaders = mapOf(ScheduleJobs.TICK_ORIGIN to TickOrigin.MANUAL.name),
+                )
                 val fired = firer.fireDetailed(claim.loaded, effectiveNow = null, realNow = realNow)
                 if (fired.failed != null) {
                     val reason = fired.command.error?.message ?: classification.reasonOf(fired.failed)
@@ -502,6 +509,7 @@ class ScheduleOps internal constructor(
             events = listOf(JobTicked("$instanceRef#${ScheduleJobs.TICK_KEY}@manual", slot, effectiveNow, 0)),
             state = syntheticState,
             scope = Scope.NONE,
+            headers = mapOf(ScheduleJobs.TICK_ORIGIN to TickOrigin.MANUAL.name),
             operator = operator,
         )
     }

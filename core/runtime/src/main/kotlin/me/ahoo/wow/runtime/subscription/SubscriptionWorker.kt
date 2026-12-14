@@ -180,6 +180,7 @@ internal class SubscriptionWorker(
         random,
         importedThrough,
         running,
+        startedAt = clock.millis(),
     )
 
     /** How a lane runs its live entries together, null for a subscription that runs each alone. */

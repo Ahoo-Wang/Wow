@@ -33,6 +33,8 @@ import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessStamp
+import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -240,6 +242,63 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         assertThrows<UnreplayableHistoryException> { runBlocking { walking.maintain() } }
 
         walking.walks().getValue(type).completed.assert().isFalse()
+    }
+
+    @Test
+    fun `a batched target failure with skips isolates and parks only the unrecoverable aggregate`() {
+        val log = InMemoryEventLog()
+        unstamped(log, listOf("a", "b", "c"), "finance")
+        val stampedRefs = ArrayList<String>()
+        val target = object : AccessStamps {
+            override suspend fun stamp(
+                ref: AggregateRef,
+                access: Map<String, Any?>,
+                asOf: Int,
+                from: Int,
+                until: Int,
+            ): Int = 0
+
+            override suspend fun stampAll(stamps: List<AccessStamp>): Int {
+                if (stamps.any { it.ref.id == "b" }) {
+                    throw StorageRefusedException("bad mapping for b")
+                }
+                stampedRefs += stamps.map { it.ref.id }
+                return stamps.size
+            }
+        }
+        val walking = walkingOf(log)
+        walking.target(type, target)
+
+        val walk = completed(walking)
+        walk.completed.assert().isTrue()
+        stampedRefs.assert().containsExactlyInAnyOrder("a", "c")
+        runBlocking { ledger.isParked(parked, poisoned) }.assert().isTrue()
+        runBlocking { ledger.isParked(parked, type.ref("tenant", "a")) }.assert().isFalse()
+    }
+
+    @Test
+    fun `a single-aggregate page target failure with skips parks the aggregate and completes the walk`() {
+        val log = InMemoryEventLog()
+        unstamped(log, listOf("b"), "finance")
+        val target = object : AccessStamps {
+            override suspend fun stamp(
+                ref: AggregateRef,
+                access: Map<String, Any?>,
+                asOf: Int,
+                from: Int,
+                until: Int,
+            ): Int = 0
+
+            override suspend fun stampAll(stamps: List<AccessStamp>): Int {
+                throw StorageRefusedException("bad mapping for single aggregate page")
+            }
+        }
+        val walking = walkingOf(log)
+        walking.target(type, target)
+
+        val walk = completed(walking)
+        walk.completed.assert().isTrue()
+        runBlocking { ledger.isParked(parked, poisoned) }.assert().isTrue()
     }
 
     private companion object {

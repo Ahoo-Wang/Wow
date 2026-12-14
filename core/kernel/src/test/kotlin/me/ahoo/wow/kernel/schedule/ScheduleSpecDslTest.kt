@@ -32,8 +32,10 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.schedule.JobRule
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.JobTicked
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleTick
+import me.ahoo.wow.api.schedule.TickOrigin
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.contextOf
@@ -270,5 +272,40 @@ class ScheduleSpecDslTest {
             advanceTime(5.minutes)
             now.assert().isEqualTo(Instant.parse("2026-01-01T00:05:00Z"))
         }
+    }
+
+    @Test
+    fun `schedule binding derives TickOrigin from headers or manual timer suffix`(): Unit = runBlocking {
+        val seen = mutableListOf<ScheduleTick>()
+        val binding = ProcessorBinding.schedule("Billing", "onInvoice", invoice) { tick, _ ->
+            seen += tick
+            emptyList()
+        }
+        val ref = ScheduleJobModel.refOf("billing", "invoice", "acme")
+        val state = JobState().apply { job = "invoice" }
+        val base = stateEvent(ref, state, JobTicked("t", 1, 100L, 0))
+
+        // Default: LIVE
+        binding.invoke(base, contextOf(FunctionKind.SAGA, "billing", binding.name, base))
+        // Explicit REPLAYED header
+        val replayed = base.copyWith(headers = mapOf(ScheduleJobs.TICK_ORIGIN to TickOrigin.REPLAYED.name))
+        binding.invoke(replayed, contextOf(FunctionKind.SAGA, "billing", binding.name, replayed))
+        // Explicit MANUAL header
+        val manual = base.copyWith(headers = mapOf(ScheduleJobs.TICK_ORIGIN to TickOrigin.MANUAL.name))
+        binding.invoke(manual, contextOf(FunctionKind.SAGA, "billing", binding.name, manual))
+        // Fallback: @manual timer suffix without header
+        val manualSuffix = stateEvent(ref, state, JobTicked("$ref#tick@manual", 2, 200L, 0))
+        binding.invoke(manualSuffix, contextOf(FunctionKind.SAGA, "billing", binding.name, manualSuffix))
+        // Unknown header falls back to LIVE
+        val unknown = base.copyWith(headers = mapOf(ScheduleJobs.TICK_ORIGIN to "UNKNOWN"))
+        binding.invoke(unknown, contextOf(FunctionKind.SAGA, "billing", binding.name, unknown))
+
+        seen.map { it.origin }.assert().containsExactly(
+            TickOrigin.LIVE,
+            TickOrigin.REPLAYED,
+            TickOrigin.MANUAL,
+            TickOrigin.MANUAL,
+            TickOrigin.LIVE,
+        )
     }
 }

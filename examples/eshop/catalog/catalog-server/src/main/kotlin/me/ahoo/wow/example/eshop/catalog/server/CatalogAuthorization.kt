@@ -29,16 +29,11 @@ class CatalogAuthorization {
     /**
      * Wow's operational commands (a scheduled job's, the snapshot rebuild, an operator's action on a parked entry) are
      * an employee's alone, a tenant-level caller with a subject: this authorizer decides them, so the public port and
-     * the operator's routes serve them ([CommandAuthorizer.operational]).
+     * the operator's routes serve them ([CommandAuthorizer.operationalTenant]).
      */
     @Bean
-    fun catalogOperators(): CommandAuthorizer = CommandAuthorizer.operational { caller, action ->
-        if (caller.subject != null && caller.scope.ownerId == null) {
-            Authorization.Allowed
-        } else {
-            Authorization.Denied.of("Only an employee sends ${action.type.name}.")
-        }
-    }
+    fun catalogOperators(): CommandAuthorizer =
+        CommandAuthorizer.operationalTenant { "Only an employee sends ${it.type.name}." }
 
     /**
      * Only an employee, or the anonymous caller of a service tried out, changes the catalog: a buyer reads it. Wow's

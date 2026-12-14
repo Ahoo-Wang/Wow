@@ -24,6 +24,8 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
@@ -347,5 +349,95 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             walking.target(AggregateType("hr", "document"), index)
             walking.maintain()
             stamped.assert().containsExactly(Triple(type.ref("tenant", "d-1"), access("legal"), 2))
+        }
+
+    @Test
+    fun `a walk batches a page's target stamps through stampAll instead of stamping one aggregate at a time`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            unstamped(log, listOf("d-1", "d-2", "d-3", "d-4"), "sales", "legal")
+            val batches = ArrayList<List<AccessStamp>>()
+            var singleCalls = 0
+            val index = object : AccessStamps {
+                override suspend fun stamp(
+                    ref: AggregateRef,
+                    access: Map<String, Any?>,
+                    asOf: Int,
+                    from: Int,
+                    until: Int,
+                ): Int {
+                    singleCalls++
+                    return until - from
+                }
+
+                override suspend fun stampAll(stamps: List<AccessStamp>): Int {
+                    batches += stamps
+                    return stamps.sumOf { it.until - it.from }
+                }
+            }
+            val walking = walkingOf(
+                log,
+                options = AccessStampOptions(
+                    walkBatch = 10,
+                    walkRate = 1_000_000,
+                    interval = 1.seconds,
+                    stampBatch = 100
+                ),
+            )
+            walking.target(type, index)
+            walking.maintain()
+
+            // First page probes pace with 1 aggregate; second page batches all remaining 3 in one stampAll call.
+            singleCalls.assert().isZero()
+            batches.size.assert().isEqualTo(2)
+            batches[0].size.assert().isEqualTo(1)
+            batches[1].size.assert().isEqualTo(3)
+            batches.flatten().map { it.ref.id to it.asOf }.assert().containsExactlyInAnyOrder(
+                "d-1" to 2,
+                "d-2" to 2,
+                "d-3" to 2,
+                "d-4" to 2,
+            )
+
+            // Direct single-aggregate stampCurrent also delegates through stampAllIn.
+            walking.stampCurrent(model, type.ref("tenant", "d-1"), ObservedEvent.AccessStamped.Cause.CATCH_UP)
+            singleCalls.assert().isZero()
+            batches.size.assert().isEqualTo(3)
+            batches.last().map { it.ref.id }.assert().containsExactly("d-1")
+        }
+
+    @Test
+    fun `a failing batched target stamp rethrows systemic failure without advancing the walk`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            unstamped(log, listOf("d-1", "d-2"), "sales")
+            val index = object : AccessStamps {
+                override suspend fun stamp(
+                    ref: AggregateRef,
+                    access: Map<String, Any?>,
+                    asOf: Int,
+                    from: Int,
+                    until: Int,
+                ): Int = 0
+
+                override suspend fun stampAll(stamps: List<AccessStamp>): Int {
+                    throw StorageUnavailableException("search cluster down")
+                }
+            }
+            val walking = walkingOf(
+                log,
+                options = AccessStampOptions(
+                    walkBatch = 10,
+                    walkRate = 1_000_000,
+                    interval = 1.seconds,
+                    stampBatch = 100
+                ),
+            )
+            walking.target(type, index)
+
+            org.junit.jupiter.api.assertThrows<StorageUnavailableException> {
+                walking.maintain()
+            }
+            walking.walks().getValue(type).completed.assert().isFalse()
         }
 }
