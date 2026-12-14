@@ -35,7 +35,9 @@ import me.ahoo.wow.api.wire.WireNames
  * - an aggregate's system commands are not names it declares: every aggregate may list the same ones (the lifecycle
  *   commands, the snapshot rebuild), and an aggregate keeps them as its one fragment declares them; a domain
  *   command never takes a system name, nor a system command a domain one;
- * - a schema key of `$defs` declared by two fragments holds the same schema in both (a type shared by two modules);
+ * - a schema key of `$defs` declared by two fragments holds the same schema in both (a type shared by two modules),
+ *   compared after resolving `$ref`s into each fragment's own `$defs` so a nested type inlined in one fragment and
+ *   referenced in another does not conflict (#8433);
  * - a route, a method and a path, belongs to one command, one query model or one service route only, two paths whose
  *   variables alone are named apart (`{id}`, `{key}`) being one; an aggregate lists a query model once, a context
  *   names a service route once, and a service route lists a parameter once per name and location (a path variable
@@ -90,17 +92,8 @@ object ManifestMerger {
         conflicts += topicConflicts(contexts)
         conflicts += fragments.flatMap(::frameworkErrorConflicts)
 
-        val defs = sortedMapOf<String, Any?>()
-        val defSources = mutableMapOf<String, String>()
-        fragments.forEach { fragment ->
-            fragment.manifest.defs.forEach { (key, schema) ->
-                val previous = defSources.putIfAbsent(key, fragment.source)
-                if (previous == null) {
-                    defs[key] = schema
-                } else if (defs[key] != schema) {
-                    conflicts += "schema $key differs between $previous and ${fragment.source}"
-                }
-            }
+        val defs = SchemaEquivalence.mergeDefs(fragments) { key, previous, current ->
+            conflicts += "schema $key differs between $previous and $current"
         }
         if (conflicts.isNotEmpty()) {
             throw ManifestConflictException(conflicts)
