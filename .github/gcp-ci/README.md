@@ -15,8 +15,8 @@ See [README.zh-CN.md](README.zh-CN.md) for the Chinese guide.
 
 | Variable | Example Value | Purpose |
 | --- | --- | --- |
-| `WOW_GCP_RUNNER_HEAVY` | `gcp-c3d-16` | 16 vCPU / 64 GB Spot VMs for heaviest shards (`gradle-plugin`, `compiler`, `host`, `manifest-tools`, `integration` heavy shards, `ga-e2e`, `dokka`, `gcp-cache-warm`). |
-| `WOW_GCP_RUNNER_MEDIUM` | `gcp-c3d-8` | 8 vCPU / 32 GB Spot VMs for medium shards (`apps`, `runtime`, `rest`, `platform`, `kafka-elasticsearch-clickhouse`, E2E jobs). Leave unset to keep those on `ubuntu-latest`. |
+| `WOW_GCP_RUNNER_HEAVY` | `gcp-c3d-16` | 16 vCPU / 64 GB Spot VMs for heaviest shards (`gradle-plugin`, `runtime`, `rest`, `host`, `integration` heavy shards, `ga-e2e`, `dokka`, `gcp-cache-warm`). |
+| `WOW_GCP_RUNNER_MEDIUM` | `gcp-c3d-8` | 8 vCPU / 32 GB Spot VMs for medium JVM/integration shards (`apps`, `compiler`, `manifest-tools`, `platform`, `kafka-elasticsearch-clickhouse`). Leave unset to keep those on `ubuntu-latest`. |
 | `WOW_GCP_RUNNER_BENCH` | `gcp-c3d-8-ondemand` | Dedicated non-Spot 8 vCPU VM for low-noise `bench.yml` measurements. |
 | `WOW_GCP_CACHE_WARM_ENABLED` | `true` | Enables `.github/workflows/gcp-cache-warm.yml` on pushes to `main`. |
 | `WOW_GRADLE_CACHE_URL` | `https://cache.example.com/cache/` | Optional public read-only HTTPS cache URL for GitHub-hosted fallback runners (VPC runners automatically use `$0`-egress `WOW_GRADLE_CACHE_INTERNAL_URL`). |

@@ -24,6 +24,7 @@ import {
   createServer,
   instanceNameForJob,
   isTrustedCacheWriterRun,
+  prioritizeQueuedJobs,
   selectRunnerProfile,
   selectSafeCleanupTargets,
   verifyGitHubSignature,
@@ -880,5 +881,163 @@ test('cache-node.tf startup script handles bcrypt hashes ($2a$/$2b$) safely unde
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test('prioritizeQueuedJobs places cache-writer runs first and drains remaining jobs FIFO', () => {
+  const ordered = prioritizeQueuedJobs([
+    {
+      job: { id: 30, created_at: '2026-12-14T07:20:00Z' },
+      run: { created_at: '2026-12-14T07:20:00Z' },
+      selected: { label: 'gcp-c3d-16', profile: RUNNER_PROFILES['gcp-c3d-16'] },
+    },
+    {
+      job: { id: 10, created_at: '2026-12-14T07:10:00Z' },
+      run: { created_at: '2026-12-14T07:10:00Z' },
+      selected: { label: 'gcp-c3d-8', profile: RUNNER_PROFILES['gcp-c3d-8'] },
+    },
+    {
+      job: { id: 20, created_at: '2026-12-14T07:25:00Z' },
+      run: { created_at: '2026-12-14T07:25:00Z' },
+      selected: {
+        label: 'gcp-c3d-16-cache-writer',
+        profile: RUNNER_PROFILES['gcp-c3d-16-cache-writer'],
+      },
+    },
+    {
+      job: { id: 15, created_at: '2026-12-14T07:10:00Z' },
+      run: { created_at: '2026-12-14T07:10:00Z' },
+      selected: { label: 'gcp-c3d-16', profile: RUNNER_PROFILES['gcp-c3d-16'] },
+    },
+  ]);
+  assert.deepEqual(
+    ordered.map(entry => entry.job.id),
+    [20, 10, 15, 30],
+  );
+});
+
+test('dispatcher enforces maxConcurrentRunners strictly under concurrent queued bursts', async () => {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+  const secret = 'burst-webhook-secret';
+  const launchedVms = [];
+  const realFetch = globalThis.fetch;
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('metadata.google.internal')) {
+      return new Response(JSON.stringify({ access_token: 'gcp-tok' }), {
+        status: 200,
+      });
+    }
+    if (u.includes('/access_tokens')) {
+      return new Response(JSON.stringify({ token: 'gh-tok' }), { status: 201 });
+    }
+    if (/\/actions\/runs\/\d+$/.test(u)) {
+      return new Response(
+        JSON.stringify({
+          id: 77701,
+          name: 'CI',
+          path: '.github/workflows/ci.yml',
+          event: 'pull_request',
+          head_branch: 'feat/test',
+          repository: { full_name: 'Ahoo-Wang/Wow' },
+          head_repository: { full_name: 'Ahoo-Wang/Wow' },
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.includes('/generate-jitconfig')) {
+      return new Response(JSON.stringify({ encoded_jit_config: 'JIT' }), {
+        status: 201,
+      });
+    }
+    if (
+      u.includes('compute.googleapis.com') &&
+      (opts.method ?? 'GET') === 'GET'
+    ) {
+      return new Response(
+        JSON.stringify({
+          items: launchedVms.map(name => ({
+            name,
+            status: 'RUNNING',
+            labels: { 'wow-ci-runner': 'true', 'wow-ci-profile': 'gcp-c3d-16' },
+          })),
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.includes('compute.googleapis.com') && opts.method === 'POST') {
+      // Simulate GCE VM creation latency to expose concurrent reservation races.
+      await new Promise(resolve => setTimeout(resolve, 40));
+      const body = JSON.parse(opts.body);
+      launchedVms.push(body.name);
+      return new Response(JSON.stringify({ name: '' }), { status: 200 });
+    }
+    return new Response('{}', { status: 200 });
+  };
+
+  const server = createServer({
+    projectId: 'wow-ci',
+    region: 'us-central1',
+    runnerZones: ['us-central1-a'],
+    subnetwork: 'projects/wow-ci/regions/us-central1/subnetworks/wow-ci-subnet',
+    runnerSaEmail: 'wow-ci-runner-sa@wow-ci.iam.gserviceaccount.com',
+    runnerImageFamily: 'wow-ci-runner',
+    cacheReadUrl: 'http://10.128.0.10:8080/cache/',
+    cacheWriteUrl: 'http://10.128.0.10:8081/cache/',
+    allowedRepository: 'Ahoo-Wang/Wow',
+    githubAppId: '12345',
+    githubAppInstallationId: '67890',
+    githubAppPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    githubWebhookSecret: secret,
+    budgetInvokerSaEmail: '',
+    budgetDisableThreshold: 0.9,
+    maxConcurrentRunners: 2,
+  });
+
+  try {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+
+    const sendQueued = jobId => {
+      const body = JSON.stringify({
+        action: 'queued',
+        repository: { full_name: 'Ahoo-Wang/Wow' },
+        workflow_job: {
+          id: jobId,
+          run_id: 77701,
+          workflow_name: 'CI',
+          head_branch: 'feat/test',
+          labels: ['gcp-c3d-16'],
+        },
+      });
+      const sig =
+        'sha256=' +
+        crypto.createHmac('sha256', secret).update(body).digest('hex');
+      return realFetch(`http://127.0.0.1:${port}/webhook`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'workflow_job',
+          'x-hub-signature-256': sig,
+        },
+        body,
+      });
+    };
+
+    const responses = await Promise.all([
+      sendQueued(801001),
+      sendQueued(801002),
+      sendQueued(801003),
+      sendQueued(801004),
+    ]);
+    const statuses = responses.map(r => r.status).sort();
+    assert.deepEqual(statuses, [200, 200, 202, 202]);
+    assert.equal(launchedVms.length, 2);
+  } finally {
+    globalThis.fetch = realFetch;
+    await new Promise(resolve => server.close(resolve));
   }
 });

@@ -13,8 +13,8 @@
 
 | 变量名 | 推荐值 | 说明 |
 | --- | --- | --- |
-| `WOW_GCP_RUNNER_HEAVY` | `gcp-c3d-16` | 16 vCPU / 64 GB Spot VM，承接最重的分片（`gradle-plugin`、`compiler`、`host`、`manifest-tools`、重型 `integration` 分片、`ga-e2e`、`dokka`、`gcp-cache-warm`）。 |
-| `WOW_GCP_RUNNER_MEDIUM` | `gcp-c3d-8` | 8 vCPU / 32 GB Spot VM，承接中等负载分片与 E2E（如不设置则继续跑免费 `ubuntu-latest`）。 |
+| `WOW_GCP_RUNNER_HEAVY` | `gcp-c3d-16` | 16 vCPU / 64 GB Spot VM，承接最重的分片（`gradle-plugin`、`runtime`、`rest`、`host`、重型 `integration` 分片、`ga-e2e`、`dokka`、`gcp-cache-warm`）。 |
+| `WOW_GCP_RUNNER_MEDIUM` | `gcp-c3d-8` | 8 vCPU / 32 GB Spot VM，承接中等 JVM/集成测试分片（`apps`、`compiler`、`manifest-tools`、`platform`、`kafka-elasticsearch-clickhouse`；轻量 E2E/Helm/镜像任务保留在免费 `ubuntu-latest` 以避免挤占 GCP 并发槽位）。 |
 | `WOW_GCP_RUNNER_BENCH` | `gcp-c3d-8-ondemand` | 独享非 Spot 8 vCPU VM，用于 `bench.yml` 低噪声性能基准测试（可充分消化 `$300` 一次性赠金）。 |
 | `WOW_GCP_CACHE_WARM_ENABLED` | `true` | 开启 `main` 分支合入后的共享 Gradle Build Cache 预热工作流（`.github/workflows/gcp-cache-warm.yml`）。 |
 | `WOW_GRADLE_CACHE_URL` | `https://cache.你的域名/cache/` | 可选：供 GitHub-hosted 回退 Runner 读取的公网 HTTPS 只读缓存地址（GCP 内网 Runner 自动优先走 `$0` 流量的 `WOW_GRADLE_CACHE_INTERNAL_URL`）。 |
