@@ -88,10 +88,18 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
      * `read_overflow_mode`, ...), which answers part of a result as if it were all of it.
      */
     val settings: Map<String, String> = emptyMap(),
+    /**
+     * The furthest record an offset page may reach (`offset + limit`): [DEFAULT_MAX_OFFSET_WINDOW] by default, matching
+     * the default query budget and Elasticsearch's `index.max_result_window`; `null` removes the storage bound so only
+     * the query budget applies. Deep pages should use cursor pagination instead, as ClickHouse must sort and discard
+     * every skipped row.
+     */
+    val maxOffsetWindow: Int? = DEFAULT_MAX_OFFSET_WINDOW,
 ) {
     init {
         require(database.isNotBlank()) { "database must not be blank." }
         require(!metadataTtl.isNegative) { "metadataTtl must not be negative." }
+        require(maxOffsetWindow == null || maxOffsetWindow >= 1) { "maxOffsetWindow must be greater than 0." }
         require(settings.keys.none { it in ClickHouseExecutor.timeoutSettings(Duration.ofSeconds(1)).keys }) {
             "The execution time comes from each query's budget, not from settings."
         }
@@ -115,13 +123,17 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
     override fun hashCode(): Int = valueFields().hashCode()
 
     override fun toString(): String =
-        "ClickHouseDatasetOptions(database=$database, metadataTtl=$metadataTtl, settings=$settings)"
+        "ClickHouseDatasetOptions(database=$database, metadataTtl=$metadataTtl, settings=$settings, " +
+            "maxOffsetWindow=$maxOffsetWindow)"
 
-    private fun valueFields(): List<Any?> = listOf(database, metadataTtl, settings)
+    private fun valueFields(): List<Any?> = listOf(database, metadataTtl, settings, maxOffsetWindow)
 
-    private companion object {
-        const val OUTPUT_FORMAT = "output_format_"
-        const val OVERFLOW_MODE = "_overflow_mode"
-        const val THROW = "throw"
+    companion object {
+        /** The default maximum offset page window (`offset + limit`). */
+        const val DEFAULT_MAX_OFFSET_WINDOW: Int = 10_000
+
+        private const val OUTPUT_FORMAT = "output_format_"
+        private const val OVERFLOW_MODE = "_overflow_mode"
+        private const val THROW = "throw"
     }
 }

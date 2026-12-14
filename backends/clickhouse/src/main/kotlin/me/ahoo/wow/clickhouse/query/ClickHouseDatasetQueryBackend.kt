@@ -14,8 +14,6 @@
 package me.ahoo.wow.clickhouse.query
 
 import com.clickhouse.client.api.Client
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -75,8 +73,8 @@ class ClickHouseDatasetBindings @JvmOverloads constructor(
             ClickHouseDatasetAccess(key, options.database, columns)
         }
         return QueryBackendBinding(
-            ClickHouseDatasetQueryBackend(key, storage, executor, metadata, access),
-            ClickHouseQuerySchemaAdapter(key, storage, metadata),
+            ClickHouseDatasetQueryBackend(key, storage, executor, metadata, access, options.maxOffsetWindow),
+            ClickHouseQuerySchemaAdapter(key, storage, metadata, options.maxOffsetWindow),
         )
     }
 }
@@ -102,6 +100,8 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     private val metadata: ClickHouseTableMetadata,
     /** The current access records of the aggregate the dataset is bound to; null for a dataset bound to none. */
     private val access: ClickHouseDatasetAccess? = null,
+    /** The furthest record an offset page may reach (`offset + limit`); `null` removes the storage bound. */
+    private val maxOffsetWindow: Int? = ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
 ) : QueryBackend {
     override val aggregateType: AggregateType = dataset.name
     override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
@@ -119,23 +119,54 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage {
+        if (window is PageWindow.Offset) requireOffsetWindow(window)
         val table = table()
         val select = Select(query, table)
         return when (window) {
-            is PageWindow.Offset -> coroutineScope {
-                val total = if (window.withTotal) {
-                    async { count(query, query.query.filter, window.totalLimit, table) }
-                } else {
-                    null
-                }
-                val rows = executor.all(select.records(window.limit, window.offset), query.timeout)
-                BackendPage(rows.map(select::record), total?.await())
-            }
+            is PageWindow.Offset -> offsetPage(query, window, table, select)
             is PageWindow.Keyset -> {
                 val rows = executor.all(select.keyset(window), query.timeout)
                 val positions = rows.map(select::position)
                 BackendPage(rows.map(select::record), positions = positions)
             }
+        }
+    }
+
+    /**
+     * An offset page in a single scan when [PageWindow.Offset.withTotal] is set: `count() OVER ()` carries the total on
+     * each returned row, avoiding a second table scan (and a second `FINAL` merge or access semi-join). An empty page
+     * at offset 0 proves the total is 0 without a count query; only an empty page past a positive offset, or a zero
+     * limit, falls back to [count].
+     */
+    private suspend fun offsetPage(
+        query: AdmittedQuery<Queryable<*>>,
+        window: PageWindow.Offset,
+        table: ClickHouseTable,
+        select: Select,
+    ): BackendPage {
+        if (window.limit == 0) {
+            val total = if (window.withTotal) count(query, query.query.filter, window.totalLimit, table) else null
+            return BackendPage(emptyList(), total)
+        }
+        val rows = executor.all(select.records(window.limit, window.offset, window.withTotal), query.timeout)
+        val total = if (!window.withTotal) {
+            null
+        } else {
+            rows.firstOrNull()?.let(select::total) ?: if (window.offset == 0L) {
+                0L
+            } else {
+                count(query, query.query.filter, window.totalLimit, table)
+            }
+        }
+        return BackendPage(rows.map(select::record), total)
+    }
+
+    private fun requireOffsetWindow(window: PageWindow.Offset) {
+        val max = maxOffsetWindow?.toLong() ?: return
+        val limit = window.limit.toLong()
+        if (window.offset > max - limit) {
+            val end = if (window.offset <= Long.MAX_VALUE - limit) window.offset + limit else Long.MAX_VALUE
+            throw QueryViolation.SizeOutOfRange("Storage", "page window", end, null, max, PAGINATION).rejection()
         }
     }
 
@@ -192,6 +223,7 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
             filters.columnOf(it.field) to it.direction
         }
         private val positionAliases: List<String> = sort.indices.map { table.ownName("__position$it") }
+        private val totalAlias: String = table.ownName("__total")
 
         /** The one column a statement selects when the projection keeps none: a `SELECT` lists at least one. */
         private val placeholder: String? = if (columns.isEmpty()) table.ownName("__record") else null
@@ -201,8 +233,8 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
          * rows that tie on the sort keep one order from page to page. A dataset without an identity has no unique
          * key to end it with.
          */
-        fun records(limit: Int?, offset: Long): ClickHouseStatement =
-            statement(filters.compile(query.filter), limit, offset, order = sort + tieBreaker())
+        fun records(limit: Int?, offset: Long, withTotal: Boolean = false): ClickHouseStatement =
+            statement(filters.compile(query.filter), limit, offset, withTotal = withTotal, order = sort + tieBreaker())
 
         private fun tieBreaker(): List<Pair<TypedColumn, Sort.Direction>> {
             val identity = dataset.identity?.let { table.column(it.path) } ?: return emptyList()
@@ -224,13 +256,16 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
 
         /**
          * [row] as the dataset returns it: the projected columns, without the columns this statement selected for
-         * itself. A keyset page reads its [position] first.
+         * itself. A keyset page reads its [position] first, and a counted offset page reads its [total] first.
          */
         fun record(row: ObjectNode): ObjectNode {
             placeholder?.let(row::remove)
+            row.remove(totalAlias)
             positionAliases.forEach(row::remove)
             return row
         }
+
+        fun total(row: ObjectNode): Long = row.get(totalAlias).longValue()
 
         fun position(row: ObjectNode): CursorPosition =
             CursorPosition(positionAliases.map { alias -> row.get(alias).positionValue() })
@@ -240,6 +275,7 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
             limit: Int?,
             offset: Long,
             positions: Boolean = false,
+            withTotal: Boolean = false,
             order: List<Pair<TypedColumn, Sort.Direction>> = sort,
         ): ClickHouseStatement {
             val selected = columns.map(::quoteIdentifier) + if (positions) {
@@ -248,7 +284,10 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
                 }
             } else {
                 emptyList()
-            } + listOfNotNull(placeholder?.let { "1 AS ${quoteIdentifier(it)}" })
+            } + listOfNotNull(
+                if (withTotal) "count() OVER () AS ${quoteIdentifier(totalAlias)}" else null,
+                placeholder?.let { "1 AS ${quoteIdentifier(it)}" },
+            )
             val sql = buildString {
                 append("SELECT ").append(selected.joinToString(", "))
                 append(" FROM ").append(source(table))
@@ -297,6 +336,8 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     }
 
     private companion object {
+        const val PAGINATION = "pagination"
+
         fun positionExpression(column: TypedColumn): String {
             val quoted = quoteIdentifier(column.name)
             return when (column.family) {

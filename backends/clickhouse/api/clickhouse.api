@@ -21,12 +21,18 @@ public final class me/ahoo/wow/clickhouse/query/ClickHouseDatasetBindings : me/a
 }
 
 public final class me/ahoo/wow/clickhouse/query/ClickHouseDatasetOptions {
+	public static final field Companion Lme/ahoo/wow/clickhouse/query/ClickHouseDatasetOptions$Companion;
+	public static final field DEFAULT_MAX_OFFSET_WINDOW I
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDatabase ()Ljava/lang/String;
+	public final fun getMaxOffsetWindow ()Ljava/lang/Integer;
 	public final fun getMetadataTtl ()Ljava/time/Duration;
 	public final fun getSettings ()Ljava/util/Map;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/clickhouse/query/ClickHouseDatasetOptions$Companion {
 }
 
 public final class me/ahoo/wow/clickhouse/sink/AggregateSinkOptions {
