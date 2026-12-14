@@ -403,4 +403,234 @@ class ServiceRouteTest {
             .contains("service route same is declared twice")
             .doesNotContain("scalars")
     }
+
+    @Suppress("LongMethod") // Aliased service route fixture and Manifest checks, whole.
+    @Test
+    fun `typealiases on service route bodies, answers, collections, trees and parameters should match their targets`() {
+        val aliasedRoutes = SourceFile.kotlin(
+            "AliasedRoutes.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.RouteMethod
+            import me.ahoo.wow.api.annotation.RouteQuery
+            import me.ahoo.wow.api.annotation.ServiceRoute
+            import me.ahoo.wow.api.route.RouteCall
+            import tools.jackson.databind.node.ObjectNode
+
+            data class RouteItem(val sku: String)
+
+            typealias Items = List<RouteItem>
+            typealias Boxed<T> = Set<T>
+            typealias MaybeItem = RouteItem?
+            typealias NullableItems = List<MaybeItem>?
+            typealias TreeAlias = ObjectNode
+            typealias TreeList = List<TreeAlias>
+            typealias Amount = Int
+            typealias OptionalAmount = Int?
+            typealias MyCall = RouteCall
+            typealias NoAnswer = Unit
+
+            class AliasedRoutes {
+                @ServiceRoute(method = RouteMethod.GET, path = "items")
+                suspend fun listItems(): Items = emptyList()
+
+                @ServiceRoute(method = RouteMethod.POST, path = "items")
+                suspend fun addItems(items: Items): Items = items
+
+                @ServiceRoute(method = RouteMethod.PUT, path = "boxed")
+                suspend fun boxed(items: Boxed<RouteItem>): Boxed<MaybeItem> = items
+
+                @ServiceRoute(method = RouteMethod.POST, path = "nullable")
+                suspend fun nullable(items: NullableItems): NullableItems = items
+
+                @ServiceRoute(method = RouteMethod.POST, path = "trees")
+                suspend fun trees(body: TreeAlias): TreeList = listOf(body)
+
+                @ServiceRoute(method = RouteMethod.GET, path = "count/{amount}")
+                suspend fun count(call: MyCall, amount: Amount, @RouteQuery limit: OptionalAmount): NoAnswer = Unit
+            }
+            """.trimIndent(),
+        )
+        val (compilation, result) = compileModel("generate", options, aliasedRoutes)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        val file = compilation.workingDir.walkTopDown().first { it.isFile && it.name == "shop-server.json" }
+        val routes = ManifestFragmentFixtures.read(file).contexts.single().routes.associateBy { it.name }
+        val item = Manifest.refSchema("sample.RouteItem")
+        val nullableItem = Manifest.nullableSchema(item)
+        val tree = mapOf("type" to "object")
+
+        routes.getValue("listItems").response.assert().isEqualTo(Manifest.arraySchema(item))
+        routes.getValue("addItems").request.assert().isEqualTo(Manifest.arraySchema(item))
+        routes.getValue("addItems").response.assert().isEqualTo(Manifest.arraySchema(item))
+        routes.getValue("boxed").request.assert().isEqualTo(Manifest.arraySchema(item, unique = true))
+        routes.getValue("boxed").response.assert().isEqualTo(Manifest.arraySchema(nullableItem, unique = true))
+        routes.getValue("nullable").request.assert()
+            .isEqualTo(Manifest.nullableSchema(Manifest.arraySchema(nullableItem)))
+        routes.getValue("nullable").response.assert().isEqualTo(Manifest.arraySchema(nullableItem))
+        routes.getValue("nullable").responseOptional.assert().isTrue()
+        routes.getValue("trees").request.assert().isEqualTo(tree)
+        routes.getValue("trees").response.assert().isEqualTo(Manifest.arraySchema(tree))
+        val count = routes.getValue("count")
+        count.response.assert().isNull()
+        count.responseOptional.assert().isFalse()
+        count.parameters.assert().containsExactly(
+            RouteParameterManifest(
+                "amount",
+                RouteParameterManifest.Location.PATH,
+                mapOf("type" to "integer", "format" to "int32")
+            ),
+            RouteParameterManifest(
+                "limit",
+                RouteParameterManifest.Location.QUERY,
+                mapOf("type" to "integer", "format" to "int32"),
+                required = false
+            ),
+        )
+    }
+
+    @Test
+    fun `typealiases of forbidden route types should be refused as their target types are`() {
+        val jackson2 = SourceFile.kotlin(
+            "Jackson2Stub.kt",
+            """
+            package com.fasterxml.jackson.databind.node
+
+            class ObjectNode
+            """.trimIndent(),
+        )
+        val broken = SourceFile.kotlin(
+            "ForbiddenAliasedRoutes.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.RouteMethod
+            import me.ahoo.wow.api.annotation.ServiceRoute
+
+            interface LooseAnswer
+            typealias Amount = Int
+            typealias LooseAlias = LooseAnswer
+            typealias NullableId = String?
+            typealias LegacyNode = com.fasterxml.jackson.databind.node.ObjectNode
+            typealias LegacyList = List<LegacyNode>
+
+            class ForbiddenAliasedRoutes {
+                @ServiceRoute(method = RouteMethod.GET, path = "amount")
+                suspend fun amount(): Amount = 1
+
+                @ServiceRoute(method = RouteMethod.POST, path = "amount")
+                suspend fun setAmount(amount: Amount) = Unit
+
+                @ServiceRoute(method = RouteMethod.GET, path = "loose")
+                suspend fun loose(): LooseAlias = error("no")
+
+                @ServiceRoute(method = RouteMethod.GET, path = "by/{id}")
+                suspend fun byId(id: NullableId) = Unit
+
+                @ServiceRoute(method = RouteMethod.GET, path = "legacy")
+                suspend fun legacy(): LegacyNode = error("no")
+
+                @ServiceRoute(method = RouteMethod.GET, path = "legacy-list")
+                suspend fun legacyList(): LegacyList = emptyList()
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, jackson2, broken)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert()
+            .contains("ForbiddenAliasedRoutes.amount: its answer is a kotlin.Int")
+            .contains("ForbiddenAliasedRoutes.setAmount: its body is a kotlin.Int")
+            .contains("ForbiddenAliasedRoutes.loose: its answer is a sample.LooseAnswer")
+            .contains("ForbiddenAliasedRoutes.byId: path variable {id} is nullable")
+            .contains(
+                "ForbiddenAliasedRoutes.legacy: its answer is a com.fasterxml.jackson.databind.node.ObjectNode, a Jackson 2 tree"
+            )
+            .contains(
+                "ForbiddenAliasedRoutes.legacyList: its answer is a kotlin.collections.List<sample.LegacyNode>, a Jackson 2 tree"
+            )
+    }
+
+    @Suppress("LongMethod") // Non-ObjectNode Jackson tree fixtures and assertions, whole.
+    @Test
+    fun `Jackson JsonNode subclasses other than ObjectNode should be refused bare, in collections, and through aliases`() {
+        val broken = SourceFile.kotlin(
+            "TreeNodeRoutes.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.RouteMethod
+            import me.ahoo.wow.api.annotation.ServiceRoute
+            import tools.jackson.databind.node.ArrayNode
+            import tools.jackson.databind.node.BaseJsonNode
+            import tools.jackson.databind.node.BooleanNode
+            import tools.jackson.databind.node.IntNode
+            import tools.jackson.databind.node.JsonNodeFactory
+            import tools.jackson.databind.node.NullNode
+            import tools.jackson.databind.node.ObjectNode
+            import tools.jackson.databind.node.POJONode
+            import tools.jackson.databind.node.StringNode
+            import tools.jackson.databind.node.ValueNode
+
+            typealias NodeArrayAlias = ArrayNode
+            class CustomObjectNode : ObjectNode(JsonNodeFactory.instance)
+
+            class TreeNodeRoutes {
+                @ServiceRoute(method = RouteMethod.GET, path = "array-one")
+                suspend fun arrayOne(): ArrayNode? = null
+
+                @ServiceRoute(method = RouteMethod.GET, path = "array-many")
+                suspend fun arrayMany(): List<ArrayNode> = emptyList()
+
+                @ServiceRoute(method = RouteMethod.GET, path = "string-one")
+                suspend fun stringOne(): StringNode? = null
+
+                @ServiceRoute(method = RouteMethod.GET, path = "string-many")
+                suspend fun stringMany(): Set<StringNode> = emptySet()
+
+                @ServiceRoute(method = RouteMethod.POST, path = "int-node")
+                suspend fun intNode(body: IntNode): BooleanNode = error("no")
+
+                @ServiceRoute(method = RouteMethod.GET, path = "base-node")
+                suspend fun baseNode(): BaseJsonNode = error("no")
+
+                @ServiceRoute(method = RouteMethod.GET, path = "value-node")
+                suspend fun valueNode(): Collection<ValueNode> = emptyList()
+
+                @ServiceRoute(method = RouteMethod.GET, path = "null-node")
+                suspend fun nullNode(): NullNode = error("no")
+
+                @ServiceRoute(method = RouteMethod.GET, path = "pojo-node")
+                suspend fun pojoNode(): POJONode = error("no")
+
+                @ServiceRoute(method = RouteMethod.GET, path = "alias-node")
+                suspend fun aliasNode(): List<NodeArrayAlias> = emptyList()
+
+                @ServiceRoute(method = RouteMethod.GET, path = "custom-node")
+                suspend fun customNode(): CustomObjectNode = error("no")
+            }
+            """.trimIndent(),
+        )
+        val (compilation, result) = compileModel("generate", options, broken)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        ManifestFragmentFixtures.fragments(compilation).assert().isEmpty()
+        result.messages.assert()
+            .contains("TreeNodeRoutes.arrayOne: its answer is a tools.jackson.databind.node.ArrayNode")
+            .contains(
+                "TreeNodeRoutes.arrayMany: its answer is a kotlin.collections.List<tools.jackson.databind.node.ArrayNode>"
+            )
+            .contains("TreeNodeRoutes.stringOne: its answer is a tools.jackson.databind.node.StringNode")
+            .contains(
+                "TreeNodeRoutes.stringMany: its answer is a kotlin.collections.Set<tools.jackson.databind.node.StringNode>"
+            )
+            .contains("TreeNodeRoutes.intNode: its body is a tools.jackson.databind.node.IntNode")
+            .contains("TreeNodeRoutes.intNode: its answer is a tools.jackson.databind.node.BooleanNode")
+            .contains("TreeNodeRoutes.baseNode: its answer is a tools.jackson.databind.node.BaseJsonNode")
+            .contains(
+                "TreeNodeRoutes.valueNode: its answer is a kotlin.collections.Collection<tools.jackson.databind.node.ValueNode>"
+            )
+            .contains("TreeNodeRoutes.nullNode: its answer is a tools.jackson.databind.node.NullNode")
+            .contains("TreeNodeRoutes.pojoNode: its answer is a tools.jackson.databind.node.POJONode")
+            .contains("TreeNodeRoutes.aliasNode: its answer is a kotlin.collections.List<sample.NodeArrayAlias>")
+            .contains("TreeNodeRoutes.customNode: its answer is a sample.CustomObjectNode")
+    }
 }
