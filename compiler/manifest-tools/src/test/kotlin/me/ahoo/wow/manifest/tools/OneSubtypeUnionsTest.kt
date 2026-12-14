@@ -168,6 +168,69 @@ class OneSubtypeUnionsTest {
         asUnionAgainst(annotated, card).assert().isSameAs(annotated)
     }
 
+    @Test
+    fun `a nullable one-subtype type made a nullable plain class passes as its non-null form does`(
+        @TempDir directory: File,
+    ) {
+        val build = Build(directory)
+        build.write(Member.EVENT.manifest(GrowNullableFieldOneHolder::class.java, "10.1.0"))
+        build.record()
+        // Same fields, nullable plain class: stored values read (plain class ignores `kind`), so no UNREADABLE (#8982).
+        build.write(Member.EVENT.manifest(GrowNullablePlainLessHolder::class.java, "11.0.0"))
+        build.record()
+        build.recordReport.readText().assert()
+            .contains("BREAKING", "payment.kind: field removed")
+            .doesNotContain("UNREADABLE", "type narrowed from any")
+
+        // A nullable one-subtype type made non-null plain is still refused as unreadable (stored `null` cannot read).
+        val narrowed = Build(File(directory, "narrowed"))
+        narrowed.write(Member.EVENT.manifest(GrowNullableFieldOneHolder::class.java, "10.1.0"))
+        narrowed.record()
+        narrowed.write(Member.EVENT.manifest(GrowPlainHolderOfHolder::class.java, "11.0.0"))
+        assertThrows<IllegalStateException> { narrowed.record() }.message.assert()
+            .contains(UNREADABLE, "type narrowed from [null, object] to [object]")
+
+        // A nullable two-subtype type made plain is still refused as unreadable.
+        val twoToPlain = Build(File(directory, "two-to-plain"))
+        twoToPlain.write(Member.EVENT.manifest(GrowNullableTwoHolder::class.java, "10.1.0"))
+        twoToPlain.record()
+        twoToPlain.write(Member.EVENT.manifest(GrowNullablePlainLessHolder::class.java, "11.0.0"))
+        assertThrows<IllegalStateException> { twoToPlain.record() }.message.assert().contains(UNREADABLE)
+    }
+
+    @Test
+    fun `asNullableAgainst should only collapse a lone non-null alternative beside null against a non-union`() {
+        val card = mapOf("type" to "object", "properties" to mapOf("number" to STRING))
+        val poly = mapOf("allOf" to listOf(card), CLASS_KEYWORD to "shop.Payment")
+        val defs = mapOf("P" to poly, "U" to mapOf("anyOf" to listOf(card, mapOf("type" to "string"))))
+        val nullSchema = SchemaShapes.NULL_SCHEMA
+        val plain = mapOf("type" to listOf("null", "object"), "properties" to mapOf("number" to STRING))
+        val union = mapOf("anyOf" to listOf(nullSchema, card, mapOf("type" to "object")))
+        val nullablePoly = mapOf("anyOf" to listOf(nullSchema, mapOf("\$ref" to "#/\$defs/P")), "title" to "Pay")
+
+        asNullableAgainst(nullablePoly, defs, "b", "p", plain).assert().isEqualTo(
+            poly + mapOf("title" to "Pay", "type" to listOf("null", "object")),
+        )
+        // Against FALSE or another union: unchanged.
+        asNullableAgainst(nullablePoly, defs, "b", "p", SchemaShapes.FALSE).assert().isSameAs(nullablePoly)
+        asNullableAgainst(nullablePoly, defs, "b", "p", union).assert().isSameAs(nullablePoly)
+        // Not a union, both anyOf and oneOf, or ruled beside the union: unchanged.
+        asNullableAgainst(plain, defs, "b", "p", plain).assert().isSameAs(plain)
+        val both = mapOf("anyOf" to listOf(nullSchema, card), "oneOf" to listOf(nullSchema, card))
+        asNullableAgainst(both, defs, "b", "p", plain).assert().isSameAs(both)
+        val ruled = mapOf("anyOf" to listOf(nullSchema, mapOf("\$ref" to "#/\$defs/P")), "minProperties" to 1)
+        asNullableAgainst(ruled, defs, "b", "p", plain).assert().isSameAs(ruled)
+        // Single non-null alternative (not nullable) or two non-null alternatives: unchanged.
+        val nonNullOnly = mapOf("anyOf" to listOf(mapOf("\$ref" to "#/\$defs/P")))
+        asNullableAgainst(nonNullOnly, defs, "b", "p", plain).assert().isSameAs(nonNullOnly)
+        asNullableAgainst(union, defs, "b", "p", plain).assert().isSameAs(union)
+        // One alternative that resolves to a union or has no known type: unchanged.
+        val nestedUnion = mapOf("oneOf" to listOf(nullSchema, mapOf("\$ref" to "#/\$defs/U")))
+        asNullableAgainst(nestedUnion, defs, "b", "p", plain).assert().isSameAs(nestedUnion)
+        val untyped = mapOf("anyOf" to listOf(nullSchema, mapOf("const" to "x")))
+        asNullableAgainst(untyped, defs, "b", "p", plain).assert().isSameAs(untyped)
+    }
+
     companion object {
         private const val HOLDER = "Holder"
         private const val CARD_NUMBER = "payment.anyOf[kind=\"card\"].number"

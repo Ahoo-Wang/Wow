@@ -16,6 +16,7 @@ package me.ahoo.wow.compiler.model
 import com.google.devtools.ksp.processing.SymbolProcessor
 import com.google.devtools.ksp.processing.SymbolProcessorEnvironment
 import com.google.devtools.ksp.processing.SymbolProcessorProvider
+import me.ahoo.wow.compiler.model.subscription.PeerTargets
 import me.ahoo.wow.compiler.model.symbol.QueryLeaves
 
 /**
@@ -42,7 +43,8 @@ class ModelSymbolProcessorProvider : SymbolProcessorProvider {
             language = environment.kotlinVersion,
         )
         val leaves = QueryLeaves.parse(environment.options[QUERY_LEAVES_OPTION])
-        return ModelSymbolProcessor(mode, environment.codeGenerator, environment.logger, manifest, leaves)
+        val peers = PeerTargets.parse(environment.options[PEER_CONTRACTS_OPTION])
+        return ModelSymbolProcessor(mode, environment.codeGenerator, environment.logger, manifest, leaves, peers)
     }
 
     internal companion object {
@@ -60,5 +62,11 @@ class ModelSymbolProcessorProvider : SymbolProcessorProvider {
          * continues into or below ([QueryLeaves]), `wow { queryLeaves }` and the keys of `wow { schemaOverrides }`.
          */
         internal const val QUERY_LEAVES_OPTION = "wow.query.leaves"
+
+        /**
+         * The KSP option listing peer contract files, directories or jars (separated by [java.io.File.pathSeparator]),
+         * so the compiler knows which peer aggregate owns each command and event (#7454).
+         */
+        internal const val PEER_CONTRACTS_OPTION = "wow.peer.contracts"
     }
 }

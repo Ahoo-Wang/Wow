@@ -221,6 +221,125 @@ class UnboundHandlersTest {
             .contains(unbound("sample.onAdd", "OnCommand", "its @AggregateRoot class, or the aggregate's state"))
     }
 
+    @Test
+    fun `an unannotated onCommand on a concrete class without @AggregateRoot should emit a warning`() {
+        val (_, result) = compileModel(
+            "generate",
+            options,
+            cart(
+                """
+                class ForgottenAggregate {
+                    fun onCommand(command: Add): Added = Added(command.item)
+                }
+
+                class MultiForgottenAggregate {
+                    fun onCommand(command: Create): Created = Created(command.id)
+                    fun onCommand(command: Add): Added = Added(command.item)
+                }
+                """.trimIndent(),
+            ),
+        )
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        result.messages.assert()
+            .contains(
+                "class sample.ForgottenAggregate declares onCommand without @AggregateRoot: it is not compiled into " +
+                    "an aggregate model. Annotate it @AggregateRoot, or silence with " +
+                    "@Suppress(\"UnboundOnCommand\") if it is not an aggregate.",
+            )
+            .contains(
+                "class sample.MultiForgottenAggregate declares onCommand (2 functions) without @AggregateRoot: it is " +
+                    "not compiled into an aggregate model. Annotate it @AggregateRoot, or silence with " +
+                    "@Suppress(\"UnboundOnCommand\") if it is not an aggregate.",
+            )
+            .doesNotContain("sample.Cart declares onCommand")
+    }
+
+    @Test
+    fun `non-aggregate helpers, overrides, open bases and suppressed onCommand classes should not warn`() {
+        val (_, result) = compileModel(
+            "generate",
+            options,
+            cart(
+                """
+                interface CommandListener { fun onCommand(command: Add) }
+                class ListenerImpl : CommandListener { override fun onCommand(command: Add) {} }
+                open class OpenBase { fun onCommand(command: Add): Added = Added(command.item) }
+                object UtilityObject { fun onCommand(command: Add): Added = Added(command.item) }
+                class NonHandlerHelpers {
+                    fun onCommand() {}
+                    private fun onCommand(command: Add): Added = Added(command.item)
+                    fun String.onCommand(command: Add): Added = Added(command.item)
+                }
+                @Suppress("UnboundOnCommand")
+                class SuppressedByClass { fun onCommand(command: Add): Added = Added(command.item) }
+                class SuppressedByFunction {
+                    @Suppress("UnboundOnCommand")
+                    fun onCommand(command: Add): Added = Added(command.item)
+                }
+                @me.ahoo.wow.api.annotation.WowGenerated
+                class GeneratedHolder { fun onCommand(command: Add): Added = Added(command.item) }
+                @Projection
+                class NamedProjection { @OnEvent fun onCommand(event: StateEvent<CartState>) {} }
+                """.trimIndent(),
+            ),
+        )
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        result.messages.assert().doesNotContain("without @AggregateRoot")
+    }
+
+    @Test
+    fun `an aggregate whose onCommand lives on its state class should not warn`() {
+        val source = SourceFile.kotlin(
+            "StateCommand.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateId
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.CreateAggregate
+
+            @CreateAggregate
+            data class Open(@AggregateId val id: String)
+            data class Opened(val id: String)
+
+            @AggregateRoot
+            class Ledger(private val state: LedgerState) {
+                fun onCommand(command: Open): Opened = Opened(command.id)
+            }
+
+            class LedgerState {
+                fun onSourcing(event: Opened) {}
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, source)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        result.messages.assert().doesNotContain("without @AggregateRoot")
+
+        // Even a module with no @AggregateRoot at all warns when a class declares onCommand without @AggregateRoot.
+        val lonely = SourceFile.kotlin(
+            "Lonely.kt",
+            """
+            package sample
+
+            data class Ping(val id: String)
+            data class Pong(val id: String)
+
+            object Container {
+                class ForgottenNested {
+                    fun onCommand(command: Ping): Pong = Pong(command.id)
+                }
+            }
+            """.trimIndent(),
+        )
+        val (_, lonelyResult) = compileModel("generate", emptyMap(), lonely)
+        lonelyResult.exitCode.assert().withFailMessage { lonelyResult.messages }
+            .isEqualTo(KotlinCompilation.ExitCode.OK)
+        lonelyResult.messages.assert().contains(
+            "class sample.Container.ForgottenNested declares onCommand without @AggregateRoot",
+        )
+    }
+
     /** Generates `sample.GeneratedNames` in its first round, a constant of the context's name. */
     private class GeneratedNamesProvider : SymbolProcessorProvider {
         override fun create(environment: SymbolProcessorEnvironment): SymbolProcessor = object : SymbolProcessor {

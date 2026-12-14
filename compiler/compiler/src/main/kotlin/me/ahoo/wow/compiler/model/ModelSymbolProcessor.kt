@@ -48,8 +48,10 @@ import me.ahoo.wow.compiler.model.source.QueryPropertiesSource
 import me.ahoo.wow.compiler.model.source.SubscriptionSource
 import me.ahoo.wow.compiler.model.subscription.ModuleEvent
 import me.ahoo.wow.compiler.model.subscription.ModuleEvents
+import me.ahoo.wow.compiler.model.subscription.PeerTargets
 import me.ahoo.wow.compiler.model.subscription.ProcessorBases
 import me.ahoo.wow.compiler.model.subscription.ProcessorHandler
+import me.ahoo.wow.compiler.model.subscription.SagaTargets
 import me.ahoo.wow.compiler.model.subscription.ScheduleJobResolver
 import me.ahoo.wow.compiler.model.subscription.SubscriptionBinding
 import me.ahoo.wow.compiler.model.subscription.SubscriptionResolver
@@ -136,6 +138,7 @@ internal class ModelSymbolProcessor(
     private val logger: KSPLogger,
     private val manifest: ManifestOptions,
     private val queryLeaves: QueryLeaves = QueryLeaves.parse(null),
+    private val peerTargets: PeerTargets = PeerTargets.EMPTY,
 ) : SymbolProcessor {
     enum class Mode { OFF, GENERATE, REPORT }
 
@@ -463,11 +466,12 @@ internal class ModelSymbolProcessor(
             }
         }
         val moduleEvents = ModuleEvents(events, bindings.flatMap { it.genericEvents }.toSet())
+        val sagaTargets = SagaTargets.of(contexts.context(), bindings, peerTargets)
         processors.filter { it.isValid() }.forEach { processor ->
             unbound.bindProcessor(processor)
             sources += declarationFiles(processor)
             packages += processor.packageName.asString()
-            val resolved = SubscriptionResolver.resolve(processor, REACTOR_TYPES, moduleEvents)
+            val resolved = SubscriptionResolver.resolve(processor, REACTOR_TYPES, moduleEvents, sagaTargets)
             val publishers = resolved.handlers.filter { it.reactor }.map { it.function } +
                 (resolved.rejections + resolved.commits).filter { it.reactor }.map { it.function }
             val binding = resolved.copy(problems = resolved.problems + reactorProblems(publishers))

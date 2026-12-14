@@ -15,11 +15,17 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.tools.SchemaCompatibility.Comparison
 import me.ahoo.wow.manifest.tools.SchemaShapes.ALL_OF
+import me.ahoo.wow.manifest.tools.SchemaShapes.FALSE
+import me.ahoo.wow.manifest.tools.SchemaShapes.NULL
 import me.ahoo.wow.manifest.tools.SchemaShapes.ONE_OF
+import me.ahoo.wow.manifest.tools.SchemaShapes.TYPE
 import me.ahoo.wow.manifest.tools.SchemaShapes.covers
 import me.ahoo.wow.manifest.tools.SchemaShapes.discriminators
 import me.ahoo.wow.manifest.tools.SchemaShapes.effectiveTypes
+import me.ahoo.wow.manifest.tools.SchemaShapes.ownOrObjectTypes
 import me.ahoo.wow.manifest.tools.SchemaShapes.requireList
+import me.ahoo.wow.manifest.tools.SchemaShapes.resolve
+import me.ahoo.wow.manifest.tools.SchemaShapes.types
 
 /**
  * The one member of [schema] when it is an `allOf` of exactly one member with nothing beside it but annotations
@@ -41,6 +47,31 @@ internal fun asUnionAgainst(schema: Map<String, Any?>, other: Map<String, Any?>)
     val keyword = SchemaCompatibility.ALTERNATIVES.firstOrNull { it in other } ?: return schema
     val member = soleMember(schema) ?: return schema
     return schema - ALL_OF + (keyword to listOf(member))
+}
+
+/**
+ * [schema] as it compares with [other] when [schema] is a union (`anyOf` or `oneOf`) of one alternative beside `null`
+ * (with nothing beside the union but annotations) and [other] is no union: that alternative resolved and made nullable
+ * (its effective JSON types with `null`), so that a nullable one-subtype polymorphic type compares with a plain class
+ * as its non-null form does (#8982); else [schema] as it is.
+ */
+internal fun asNullableAgainst(
+    schema: Map<String, Any?>,
+    defs: Map<String, Any?>,
+    source: String,
+    path: String,
+    other: Map<String, Any?>,
+): Map<String, Any?> {
+    if (other === FALSE || SchemaCompatibility.ALTERNATIVES.any { it in other }) return schema
+    val keyword = SchemaCompatibility.ALTERNATIVES.singleOrNull { it in schema } ?: return schema
+    if (!schema.keys.all { it == keyword || SchemaShapes.annotates(it) }) return schema
+    val alternatives = requireList(schema, keyword, source, path) ?: return schema
+    val nonNull = alternatives.filterNot { types(resolve(it, defs, source = source, path = path)) == setOf(NULL) }
+    if (nonNull.size != 1 || alternatives.size == 1) return schema
+    val resolved = resolve(nonNull.single(), defs, source = source, path = path)
+    if (SchemaCompatibility.ALTERNATIVES.any { it in resolved }) return schema
+    val types = ownOrObjectTypes(resolved, defs, source, path) ?: return schema
+    return resolved + (schema - keyword) + (TYPE to (types + NULL).sorted())
 }
 
 /**

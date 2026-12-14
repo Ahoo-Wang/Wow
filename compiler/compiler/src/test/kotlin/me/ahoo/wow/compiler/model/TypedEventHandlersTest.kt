@@ -432,4 +432,73 @@ class TypedEventHandlersTest {
                 "class of its context's api, or a sealed type of them",
         )
     }
+
+    @Test
+    fun `a typed handler of a type alias of a peer event should resolve through the alias`() {
+        val aliasSource = SourceFile.kotlin(
+            "PeerAlias.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.annotation.Saga
+            import me.ahoo.wow.api.subscribe.StateTypedEvent
+
+            class RemoteState
+            data class Remote(val value: String)
+            typealias TextRemote = Remote
+            typealias RemoteEnvelope = StateTypedEvent<RemoteState, TextRemote>
+
+            @Saga
+            class EnvelopeSaga {
+                @OnEvent
+                fun onRemote(event: StateTypedEvent<RemoteState, TextRemote>) = Unit
+
+                @OnEvent
+                fun onAliased(event: RemoteEnvelope) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (compilation, result) = compileModel("generate", options, model, aliasSource)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        val fragment = compilation.workingDir.walkTopDown().first { it.isFile && it.name == "shop-domain.json" }
+        val sources = ManifestTree.read(jacksonObjectMapper().readValue(fragment, Map::class.java), ManifestTree.REFUSE)
+            .contexts.single().subscriptions.associate { it.name to it.source }
+        sources.getValue("EnvelopeSaga.onRemote").events.assert().containsExactly("Remote")
+        sources.getValue("EnvelopeSaga.onRemote").eventSchemas.assert().containsExactly("#/\$defs/sample.Remote")
+        sources.getValue("EnvelopeSaga.onAliased").events.assert().containsExactly("Remote")
+        sources.getValue("EnvelopeSaga.onAliased").eventSchemas.assert().containsExactly("#/\$defs/sample.Remote")
+    }
+
+    @Test
+    fun `a non-class peer event without @OnEvent(aggregates) should not mention @OnEvent(aggregates)`() {
+        val loosePeer = SourceFile.kotlin(
+            "LoosePeer.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.annotation.Saga
+            import me.ahoo.wow.api.subscribe.StateTypedEvent
+
+            class RemoteState
+            interface LooseRemote
+            typealias LooseAlias = LooseRemote
+
+            @Saga
+            class LooseSaga {
+                @OnEvent
+                fun onLoose(event: StateTypedEvent<RemoteState, LooseAlias>) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (_, refused) = compileModel("generate", options, model, loosePeer)
+        refused.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        refused.messages.assert()
+            .contains(
+                "handler LooseSaga.onLoose takes sample.LooseRemote, which is no event class of this module or " +
+                    "another context's api: name an event class of its context's api, or a sealed type of them",
+            )
+            .doesNotContain("@OnEvent(aggregates)")
+    }
 }

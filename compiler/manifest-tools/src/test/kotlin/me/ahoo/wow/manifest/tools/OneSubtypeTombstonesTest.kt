@@ -429,14 +429,13 @@ class OneSubtypeTombstonesTest {
                 emptyList(),
                 null,
             ),
-            // A nullable one-subtype type made plain as it loses `number`, kept at the type's own key; and its type id.
+            // A nullable one-subtype type made plain as it loses `number`, kept at the type's own key; and its type id (#8982).
             Row(
                 "nullable one made plain, plain back",
                 listOf(NULLABLE_ONE, GrowNullablePlainLessHolder::class.java, GrowNullablePlainBackHolder::class.java),
                 listOf(NUMBER, "payment.kind"),
                 NUMBER,
                 names = listOf(NUMBER),
-                discard = true,
             ),
         )
 

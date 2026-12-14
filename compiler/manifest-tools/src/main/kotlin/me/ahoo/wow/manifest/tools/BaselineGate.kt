@@ -41,28 +41,14 @@ internal object BaselineGate {
         val recorded = try {
             Baseline.read(baseline)
         } catch (unreadable: UnreadableBaselineException) {
-            throw IllegalStateException(
-                "$owner has an unreadable Manifest baseline (${baseline.name}): ${unreadable.reason}. " +
-                    "Expected a valid Manifest baseline JSON object; fix or delete ${baseline.name} and run $update, " +
-                    "or run $update with -P$ALLOW_BREAKING -P$DISCARD_HISTORY to record anew over it, which compares " +
-                    "nothing with it.",
-                unreadable,
-            )
+            throw unreadableBaseline(owner, baseline.name, unreadable.reason, update, unreadable)
         }
         val manifest = ManifestJson.read(current)
         val version = manifest.service?.version
         val builtManifest = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
         checkGeneratorRevision(recorded, builtManifest, owner, baseline.name, update, report)
         val peers = peerContracts(classpath)
-        val result = ManifestCompatibility.compare(
-            recorded.manifest,
-            builtManifest.manifest,
-            peers,
-            baseline.name,
-            current.name,
-            recorded.eventTombstones,
-            recorded.storedCommands,
-        )
+        val result = compareForGate(recorded, builtManifest, peers, baseline, current, owner, update)
         val built = builtManifest.copy(
             eventTombstones = EventTombstones.next(recorded, builtManifest.manifest),
             storedCommands = StoredCommands.next(recorded, builtManifest.manifest, peers),
@@ -324,6 +310,44 @@ internal object BaselineGate {
             "${recorded.generatorRevision}: recorded $baseline without comparing against the earlier generator " +
             "revision; review the diff."
     }
+
+    private fun compareForGate(
+        recorded: Baseline,
+        built: Baseline,
+        peers: List<Manifest>,
+        baseline: File,
+        current: File,
+        owner: String,
+        update: String,
+    ): CompatibilityReport = try {
+        ManifestCompatibility.compare(
+            recorded.manifest,
+            built.manifest,
+            peers,
+            baseline.name,
+            current.name,
+            recorded.eventTombstones,
+            recorded.storedCommands,
+        )
+    } catch (malformed: MalformedSchemaException) {
+        if (malformed.source != baseline.name) throw malformed
+        throw unreadableBaseline(owner, baseline.name, malformed.message.removeSuffix("."), update, malformed)
+    }
+
+    /** The refusal of an unreadable or schema-malformed baseline, naming [reason] and the remedies. */
+    private fun unreadableBaseline(
+        owner: String,
+        baseline: String,
+        reason: String,
+        update: String,
+        cause: Throwable,
+    ): IllegalStateException = IllegalStateException(
+        "$owner has an unreadable Manifest baseline ($baseline): $reason. " +
+            "Expected a valid Manifest baseline JSON object; fix or delete $baseline and run $update, " +
+            "or run $update with -P$ALLOW_BREAKING -P$DISCARD_HISTORY to record anew over it, which compares " +
+            "nothing with it.",
+        cause,
+    )
 
     private const val UPDATE_BASELINE_TASK = "updateWowManifestBaseline"
 }

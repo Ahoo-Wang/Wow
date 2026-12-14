@@ -54,6 +54,7 @@ import me.ahoo.wow.compiler.model.symbol.javaTypeOf
 import me.ahoo.wow.compiler.model.symbol.namesModuleInternal
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.sourceName
+import me.ahoo.wow.compiler.model.symbol.suppresses
 import me.ahoo.wow.compiler.model.symbol.unreachableReason
 
 /**
@@ -172,6 +173,7 @@ internal object SubscriptionResolver {
         processor: KSClassDeclaration,
         reactorTypes: Set<String>,
         events: ModuleEvents,
+        targets: SagaTargets,
     ): SubscriptionBinding {
         val className = processor.simpleName.asString()
         val problems = AnnotationSet.problems(processor, "processor $className", processor = true).toMutableList()
@@ -199,8 +201,10 @@ internal object SubscriptionResolver {
         val (rejections, commits) = Receipt.entries.map { receipt ->
             receiptHandlers(className, name, receipt, receiptFunctions.getValue(receipt), reactorTypes, problems)
         }
+        val sagaSuppressed = kind == Kind.SAGA && processor.suppresses(UNORDERED_SAGA_HANDLERS, problems)
         val warnings = blockingPublishers(functions + receiptFunctions.values.flatten() + jobFunctions, reactorTypes) +
-            unsentReceipts(name, handlers, rejections + commits)
+            unsentReceipts(name, handlers, rejections + commits) +
+            if (kind == Kind.SAGA) UnorderedSagaHandlers.warnings(handlers, targets, sagaSuppressed) else emptyList()
         val isObject = processor.classKind == ClassKind.OBJECT
         val dependencies = resolveDependencies(processor, className, isObject, problems)
         return SubscriptionBinding(
@@ -408,6 +412,7 @@ internal object SubscriptionResolver {
             start = first.start,
             retry = first.retry,
             members = members,
+            suppressUnordered = members.any { it.suppressUnordered },
         )
     }
 
@@ -580,6 +585,7 @@ internal object SubscriptionResolver {
         val retry = RetryResolver.read(function.annotatedIn(RETRY) ?: function, where, problems)
         // BEGINNING or END when the handler declares it, null for DEFAULT.
         val start = onEvent?.enumName(START)?.takeIf { it != OnEvent.Start.DEFAULT.name }
+        val suppressUnordered = kind == Kind.SAGA && function.suppresses(UNORDERED_SAGA_HANDLERS, problems)
         if (problems.size > count) {
             return null
         }
@@ -597,6 +603,7 @@ internal object SubscriptionResolver {
             start = start,
             retry = retry,
             sharedSubscription = sharedSubscription,
+            suppressUnordered = suppressUnordered,
         )
         if (first!!.qualifiedName() != STATE_EVENT) {
             // A handler of each event of a type, of the aggregate whose events they are.

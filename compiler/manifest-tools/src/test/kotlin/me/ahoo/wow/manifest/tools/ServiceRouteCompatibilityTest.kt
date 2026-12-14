@@ -363,4 +363,29 @@ class ServiceRouteCompatibilityTest {
             "ADDITIVE contexts[shop].routes[summary].errors: refusal code shop.summary.closed no longer listed",
         )
     }
+
+    @Test
+    fun `a baseline listing a route parameter twice should report each change of it once`() {
+        val duplicateLimit = RouteParameterManifest("limit", RouteParameterManifest.Location.QUERY, INTEGER, false)
+        val duplicatedBaseline = route { it.copyWith(parameters = it.parameters + duplicateLimit) }
+        // Still readable and unchanged when current lists it once with the same shape (#9138).
+        ManifestCompatibility.compare(duplicatedBaseline, routeBaseline).changes.assert().isEmpty()
+        // Schema change on the duplicated parameter is reported once, not twice.
+        val narrowed = route {
+            it.copyWith(
+                parameters = it.parameters.map { parameter ->
+                    if (parameter.name == "limit") parameter.copyWith(schema = STRING) else parameter
+                },
+            )
+        }
+        ManifestCompatibility.compare(duplicatedBaseline, narrowed).changes.map { it.toString() }.assert()
+            .containsExactly(
+                "BREAKING contexts[shop].routes[summary].parameters[query:limit]: type narrowed from [integer] to " +
+                    "[string]",
+            )
+        // Removal of the duplicated parameter is reported once, not twice.
+        val removed = route { it.copyWith(parameters = it.parameters.filterNot { p -> p.name == "limit" }) }
+        ManifestCompatibility.compare(duplicatedBaseline, removed).changes.map { it.toString() }.assert()
+            .containsExactly("BREAKING contexts[shop].routes[summary].parameters[query:limit]: parameter removed")
+    }
 }

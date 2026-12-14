@@ -101,6 +101,8 @@ internal data class HandlerBinding(
     val sharedSubscription: String? = null,
     /** The member handlers of a shared ordered saga subscription, in source order; empty for standalone. */
     val members: List<HandlerBinding> = emptyList(),
+    /** Whether `@Suppress("UnorderedSagaHandlers")` silences the unordered-handlers warning for this handler (#7454). */
+    val suppressUnordered: Boolean = false,
 ) {
     /** The context of the aggregates it reads, when `@OnEvent(aggregates)` names them. */
     val sourceContext: String? get() = aggregates.firstOrNull()?.substringBefore('.')
