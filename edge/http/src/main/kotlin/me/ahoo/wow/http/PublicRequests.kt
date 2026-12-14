@@ -69,8 +69,8 @@ internal class PublicRequests(
     private val query = RouteQuery(statuses)
 
     override fun filter(request: ServerRequest, next: HandlerFunction<ServerResponse>): Mono<ServerResponse> {
-        val refusal = refusal(request) ?: return next.handle(request)
-        return mono { refusal.respond() }
+        val response = refusal(request)?.let { mono { it.respond() } } ?: next.handle(request)
+        return response.map(SecurityHeaders::wrap)
     }
 
     /** The problem [request] is refused with, or null when it goes on to its route. */

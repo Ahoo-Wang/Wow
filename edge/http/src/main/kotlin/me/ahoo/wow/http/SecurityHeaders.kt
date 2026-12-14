@@ -1,0 +1,72 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.http
+
+import org.springframework.http.HttpHeaders
+import org.springframework.web.reactive.function.server.ServerResponse
+import org.springframework.web.server.ServerWebExchange
+import reactor.core.publisher.Mono
+
+/**
+ * Default security response headers emitted directly by Wow's public HTTP routes and global error handler (#9268).
+ * Each header is applied only when absent so an explicit header set by a route or upstream filter is preserved.
+ *
+ * `Strict-Transport-Security` is intentionally omitted here because transport security depends on the deployment's TLS
+ * boundary (gateway or Ingress).
+ */
+internal object SecurityHeaders {
+    const val CONTENT_TYPE_OPTIONS: String = "X-Content-Type-Options"
+    const val CONTENT_TYPE_OPTIONS_VALUE: String = "nosniff"
+    const val FRAME_OPTIONS: String = "X-Frame-Options"
+    const val FRAME_OPTIONS_VALUE: String = "DENY"
+    const val REFERRER_POLICY: String = "Referrer-Policy"
+    const val REFERRER_POLICY_VALUE: String = "no-referrer"
+    const val CONTENT_SECURITY_POLICY: String = "Content-Security-Policy"
+    const val CONTENT_SECURITY_POLICY_VALUE: String = "default-src 'none'; frame-ancestors 'none'"
+
+    val DEFAULTS: Map<String, String> = linkedMapOf(
+        CONTENT_TYPE_OPTIONS to CONTENT_TYPE_OPTIONS_VALUE,
+        FRAME_OPTIONS to FRAME_OPTIONS_VALUE,
+        REFERRER_POLICY to REFERRER_POLICY_VALUE,
+        CONTENT_SECURITY_POLICY to CONTENT_SECURITY_POLICY_VALUE,
+    )
+
+    /** Sets each default security header on [headers] that is not already present. */
+    fun applyDefaults(headers: HttpHeaders) {
+        DEFAULTS.forEach { (name, value) ->
+            if (headers.getFirst(name) == null) {
+                headers.set(name, value)
+            }
+        }
+    }
+
+    /** Wraps [response] so [DEFAULTS] are present in both its [ServerResponse.headers] and the written exchange. */
+    fun wrap(response: ServerResponse): ServerResponse =
+        if (response is SecurityHeadersResponse) response else SecurityHeadersResponse(response)
+}
+
+private class SecurityHeadersResponse(private val delegate: ServerResponse) : ServerResponse by delegate {
+    override fun headers(): HttpHeaders = HttpHeaders().apply {
+        addAll(delegate.headers())
+        SecurityHeaders.applyDefaults(this)
+    }
+
+    override fun writeTo(exchange: ServerWebExchange, context: ServerResponse.Context): Mono<Void> {
+        exchange.response.beforeCommit {
+            SecurityHeaders.applyDefaults(exchange.response.headers)
+            Mono.empty()
+        }
+        return delegate.writeTo(exchange, context)
+    }
+}
