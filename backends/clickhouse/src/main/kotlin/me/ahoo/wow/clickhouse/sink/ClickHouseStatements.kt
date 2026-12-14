@@ -20,6 +20,7 @@ import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
 import me.ahoo.wow.spi.VirtualThreads
@@ -71,6 +72,9 @@ internal interface ClickHouseStatements {
      * when `wow_catalog` does not exist, cannot be read, or names no single owner for it.
      */
     suspend fun catalogOwner(database: String, name: String): CatalogOwner? = null
+
+    /** The server version string reported by ClickHouse (`SELECT version()`), or null if unavailable. */
+    suspend fun serverVersion(): String? = null
 }
 
 /**
@@ -156,6 +160,10 @@ internal class ClientStatements(
             "SELECT comment FROM system.tables WHERE database = {database:String} AND name = {name:String}",
             mapOf<String, Any>("database" to database, "name" to name),
         ).firstOrNull()?.getString("comment")
+    }
+
+    override suspend fun serverVersion(): String? = dispatcher.clickhouse {
+        client.queryAll(ClickHouseServerVersion.VERSION_QUERY).firstOrNull()?.getString("version")
     }
 
     override suspend fun engine(database: String, name: String): ClickHouseEngine? = dispatcher.clickhouse {

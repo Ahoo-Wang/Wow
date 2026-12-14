@@ -40,6 +40,7 @@ import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.TimerStore
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.sql.DataSource
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -180,17 +181,28 @@ internal class PostgresStore(
         snapshotStores[context]?.covered = true
     }
 
+    private val versionChecked = AtomicBoolean(false)
+
+    internal fun checkServerVersionOnce() {
+        PostgresServerVersion.checkOnce(versionChecked, timed, name)
+    }
+
+    private fun <P : Any> opened(port: P, createSchema: () -> Unit): Opened<P> = Opened.of(port) {
+        checkServerVersionOnce()
+        createSchema()
+    }
+
     override fun openCheckpoints(): Opened<CheckpointStore> =
-        PostgresCheckpointStore(timed, ddl = ddl).let { Opened.of(it, it::createSchema) }
+        PostgresCheckpointStore(timed, ddl = ddl).let { opened(it, it::createSchema) }
 
     override fun openLeases(): Opened<LeaseStore> =
-        PostgresLeaseStore(timed, clock = config.clock, ddl = ddl).let { Opened.of(it, it::createSchema) }
+        PostgresLeaseStore(timed, clock = config.clock, ddl = ddl).let { opened(it, it::createSchema) }
 
     override fun openLedger(): Opened<FailureLedger> =
-        PostgresFailureLedger(timed, service = config.service, ddl = ddl).let { Opened.of(it, it::createSchema) }
+        PostgresFailureLedger(timed, service = config.service, ddl = ddl).let { opened(it, it::createSchema) }
 
     override fun openReservations(): Opened<ReservationStore> =
-        PostgresReservationStore(timed, clock = config.clock, ddl = ddl).let { Opened.of(it, it::createSchema) }
+        PostgresReservationStore(timed, clock = config.clock, ddl = ddl).let { opened(it, it::createSchema) }
 
     private val logs = ConcurrentHashMap<String, PostgresEventLog>()
     private val snapshotStores = ConcurrentHashMap<String, PostgresSnapshotStore>()
@@ -210,16 +222,16 @@ internal class PostgresStore(
 
     override fun openLog(context: String, partitions: Int): Opened<EventLog> =
         PostgresEventLog(timed, context, partitions, options = logOptions)
-            .also { logs[context] = it }.let { Opened.of(it, it::createSchema) }
+            .also { logs[context] = it }.let { opened(it, it::createSchema) }
 
     override fun openSnapshots(context: String): Opened<SnapshotStore> =
         PostgresSnapshotStore(timed, context, ddl = ddl, store = name).also {
             it.covered = context in covered
             snapshotStores[context] = it
-        }.let { Opened.of(it, it::createSchema) }
+        }.let { opened(it, it::createSchema) }
 
     override fun openTimers(context: String, partitions: Int): Opened<TimerStore> =
-        PostgresTimerStore(timed, context, ddl = ddl).let { Opened.of(it, it::createSchema) }
+        PostgresTimerStore(timed, context, ddl = ddl).let { opened(it, it::createSchema) }
 
     private companion object {
         /** How long a probe's connection has to prove valid, in seconds. */

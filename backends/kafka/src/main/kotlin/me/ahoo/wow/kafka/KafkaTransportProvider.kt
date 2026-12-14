@@ -36,6 +36,7 @@ import org.apache.kafka.common.config.ConfigException
 import org.apache.kafka.common.config.TopicConfig
 import org.slf4j.LoggerFactory
 import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -118,10 +119,16 @@ class KafkaTransportProvider : TransportProvider {
         override val admin: KafkaTopicAdmin,
         private val durability: Durability,
     ) : TopicTransport {
+        private val versionChecked = AtomicBoolean(false)
+
         override suspend fun warnings(topics: Set<String>): List<String> = coroutineScope {
             val topicDurability = async { durability.checkQuietly { admin.durability(topics) } }
             val brokerAutoCreate = async { durability.checkAutoCreateQuietly { admin.autoCreateTopicsEnabled() } }
-            durability.configured() + topicDurability.await() + brokerAutoCreate.await()
+            val brokerVersion = async {
+                KafkaServerVersion.checkOnce(versionChecked, CHECK_TIMEOUT) { admin.brokerVersion() }
+            }
+            durability.configured() + topicDurability.await() + brokerAutoCreate.await() +
+                listOfNotNull(brokerVersion.await())
         }
 
         override fun close() {

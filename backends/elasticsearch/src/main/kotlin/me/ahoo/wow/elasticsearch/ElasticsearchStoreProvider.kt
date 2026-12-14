@@ -17,6 +17,7 @@ import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.json.jackson.Jackson3JsonpMapper
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client
+import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.elasticsearch.query.ElasticsearchPool
 import me.ahoo.wow.elasticsearch.query.ElasticsearchQueries
@@ -38,6 +39,7 @@ import me.ahoo.wow.spi.store.StoreProvider
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.TimerStore
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 
 /**
@@ -237,9 +239,22 @@ internal class ElasticsearchStore(
     /** The client of Wow's JSON: a state's numbers are read and written exactly; each request [operationTimeout]. */
     val client: ElasticsearchAsyncClient by lazy { client(restClient, operationTimeout) }
 
+    private val versionChecked = AtomicBoolean(false)
+    private val versionProbeTimeout: Duration
+        get() = minOf(operationTimeout, ElasticsearchServerVersion.PROBE_TIMEOUT)
+
+    internal suspend fun checkServerVersionOnce() {
+        ElasticsearchServerVersion.checkOnce(versionChecked, name, versionProbeTimeout) {
+            client.info().awaitElasticsearch().version()?.number()
+        }
+    }
+
     /** The cluster's info, a `GET /`: the store answers. */
     override suspend fun probe() {
-        client.info().awaitElasticsearch()
+        val info = client.info().awaitElasticsearch()
+        ElasticsearchServerVersion.checkOnce(versionChecked, name, versionProbeTimeout) {
+            info.version()?.number()
+        }
     }
 
     /** The client of the store's queries: its own pool's when it has one, else [client]. */
@@ -268,7 +283,12 @@ internal class ElasticsearchStore(
 
     override fun openSnapshots(context: String): Opened<SnapshotStore> =
         ElasticsearchSnapshotStore(client, names, context, ddl = config.ddl, refresh = refresh, store = name)
-            .let { Opened.of(it, it::createSchema) }
+            .let {
+                Opened.of(it) {
+                    runBlocking { checkServerVersionOnce() }
+                    it.createSchema()
+                }
+            }
 
     override fun openCheckpoints(): Opened<CheckpointStore> = throw noLog()
 

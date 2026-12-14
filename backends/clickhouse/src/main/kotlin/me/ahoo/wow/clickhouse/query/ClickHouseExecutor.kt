@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.ClickHouseFailures
+import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
@@ -116,6 +117,10 @@ internal class ClickHouseExecutor(
 
     suspend fun all(statement: ClickHouseStatement, timeout: Duration? = null): List<ObjectNode> =
         rows(statement, timeout).toList()
+
+    /** Reads ClickHouse's server version string via `SELECT version() AS version`. */
+    suspend fun serverVersion(): String? =
+        all(ClickHouseStatement(ClickHouseServerVersion.VERSION_QUERY)).firstOrNull()?.get("version")?.stringValue()
 
     /** Reads the engine and the columns of a table or view; one that does not exist is unavailable. */
     suspend fun table(database: String, name: String): ClickHouseTable {

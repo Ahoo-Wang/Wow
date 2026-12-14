@@ -85,6 +85,8 @@ class ClickHouseSink internal constructor(
     private val maxBatchBytes: Int = ClickHouseSinkOptions.DEFAULT_MAX_BATCH_BYTES,
     /** Former names shared by several aggregates of the Manifest ([FormerTables.ambiguousOf]). */
     private val ambiguousFormer: Map<String, List<AggregateType>> = emptyMap(),
+    /** One-shot advisory server version check run on first preparation. */
+    private val checkServerVersion: suspend () -> Unit = {},
 ) : Sink {
     private val preparation = Mutex()
     private val catalog by lazy(catalog)
@@ -184,6 +186,7 @@ class ClickHouseSink internal constructor(
      * since the last time.
      */
     suspend fun prepare() {
+        checkServerVersion()
         if (!ddl.checks && !catalogTried) {
             preparation.withLock {
                 if (!catalogTried && describe()) {
