@@ -268,6 +268,13 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
 
         const val META_INDEX = "wow_index"
         const val META_FORMAT = "wow_format"
+
+        /**
+         * The mapping `_meta` key listing payload fields whose rewrite of earlier documents has not ended yet (#8958):
+         * written alongside [META_INDEX] and [META_FORMAT] when a payload field is mapped, and removed once its
+         * rewrite ends. [checkLayout] and [ElasticsearchMappingShape] ignore it.
+         */
+        const val META_REWRITE = "wow_rewrite"
         private const val RESOURCE_ALREADY_EXISTS = "resource_already_exists_exception"
 
         /** Elasticsearch's answer to an alias whose name an index already has. */

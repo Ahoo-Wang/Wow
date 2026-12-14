@@ -208,4 +208,34 @@ class ParkStatesTest {
         parking.holdsInLane(z, 4).assert().isFalse()
         parking.holdsInLane(z, 5).assert().isTrue()
     }
+
+    @Test
+    fun `retriedInRun marks handled copies during an active retry and preserves them across a park (#8967)`() {
+        val parking = parking(x to 3L)
+        // Ignored when not retrying.
+        parking.retriedInRun(x, 3L, 4L)
+        parking.retriedCopy(x, 3L).assert().isFalse()
+
+        val result = CompletableDeferred<RetryOutcome>()
+        parking.retrying(x, result, fromOrdinal = 3L)
+        parking.retriedCopy(x, 3L).assert().isFalse()
+
+        parking.retriedInRun(x, 3L, 4L)
+        parking.retriedCopy(x, 2L).assert().isFalse()
+        parking.retriedCopy(x, 3L).assert().isTrue()
+        parking.retriedCopy(x, 4L).assert().isTrue()
+        parking.retriedCopy(x, 5L).assert().isFalse()
+
+        // Widening the range and lowering heldInLaneFrom via park() preserves the handled range.
+        parking.retriedInRun(x, 2L, 6L)
+        parking.park(x, 1L, entry(x, 1))
+        parking.retriedCopy(x, 1L).assert().isFalse()
+        parking.retriedCopy(x, 2L).assert().isTrue()
+        parking.retriedCopy(x, 6L).assert().isTrue()
+        parking.retriedCopy(x, 7L).assert().isFalse()
+
+        // Restoring parked clears the active retry range.
+        parking.parkedAgain(x, result, 4L, entry(x, 4))
+        parking.retriedCopy(x, 3L).assert().isFalse()
+    }
 }

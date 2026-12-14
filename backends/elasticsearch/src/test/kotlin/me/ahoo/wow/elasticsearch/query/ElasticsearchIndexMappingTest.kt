@@ -317,4 +317,49 @@ class ElasticsearchIndexMappingTest {
             eventsError.cause?.message.assert().contains("events/2", "reads events/1")
         }
     }
+
+    @Test
+    fun `mapping _meta reads owed rewrites, merges them across indices, and preserves wow_index and wow_format (#8958)`() {
+        val first = ElasticsearchIndexMapping.from(
+            "a",
+            jacksonMapping(
+                """{"_meta":{"wow_index":"snapshot","wow_format":1,"custom":"keep","wow_rewrite":["state.a","state.a",42]},"properties":{"x":{"type":"keyword"}}}""",
+            ),
+        )
+        val second = ElasticsearchIndexMapping.from(
+            "b",
+            jacksonMapping(
+                """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":["state.b"]},"properties":{"x":{"type":"keyword"}}}""",
+            ),
+        )
+        val invalidRewrite = ElasticsearchIndexMapping.from(
+            "c",
+            jacksonMapping(
+                """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":"not-an-array"},"properties":{"x":{"type":"keyword"}}}"""
+            ),
+        )
+        first.owedRewrites.assert().containsExactly("state.a")
+        invalidRewrite.owedRewrites.assert().isEmpty()
+
+        val merged = ElasticsearchIndexMapping.common("alias", mapOf("a" to first, "b" to second))
+        merged.owedRewrites.assert().containsExactly("state.a", "state.b")
+        merged.meta["wow_index"]?.stringValue().assert().isEqualTo("snapshot")
+        merged.meta["wow_format"]?.intValue().assert().isEqualTo(1)
+
+        val noDebt = ElasticsearchIndexMapping.common("alias", mapOf("c" to invalidRewrite, "d" to invalidRewrite))
+        noDebt.owedRewrites.assert().isEmpty()
+        noDebt.meta.containsKey("wow_rewrite").assert().isFalse()
+
+        val withDebt = ElasticsearchIndexMapping.metaWithRewrites(first.meta, listOf("state.a", "state.b", "state.a"))
+        withDebt["wow_index"]?.stringValue().assert().isEqualTo("snapshot")
+        withDebt["wow_format"]?.intValue().assert().isEqualTo(1)
+        withDebt["custom"]?.stringValue().assert().isEqualTo("keep")
+        withDebt["wow_rewrite"]?.toList()?.map { it.stringValue() }.assert().containsExactly("state.a", "state.b")
+
+        val cleared = ElasticsearchIndexMapping.metaWithRewrites(first.meta, emptyList())
+        cleared["wow_index"]?.stringValue().assert().isEqualTo("snapshot")
+        cleared["wow_format"]?.intValue().assert().isEqualTo(1)
+        cleared["custom"]?.stringValue().assert().isEqualTo("keep")
+        cleared.has("wow_rewrite").assert().isFalse()
+    }
 }

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.Deferred
 import me.ahoo.wow.api.aggregate.AggregateRef
 
 /**
@@ -74,6 +75,33 @@ internal class LaneHolds(
         }
         try {
             saves.awaitStored(sequence)
+        } finally {
+            synchronized(monitor) {
+                holding -= ref
+                waiting -= ref
+            }
+        }
+    }
+
+    /**
+     * Holds [ref]'s lane while an active retry waits to see [sequence] stored before running the next entry (#8967):
+     * asks for a save once the watermark reaches [sequence], and returns false when [stop] or [wake] completes first
+     * so a stopping worker does not wait for the checkpoint store and an earlier live entry can run first.
+     */
+    suspend fun holdWhileRunning(
+        ref: AggregateRef,
+        sequence: Long,
+        stop: Deferred<Unit>,
+        wake: Deferred<Unit>? = null,
+    ): Boolean {
+        synchronized(monitor) {
+            if (stop.isCompleted || wake?.isCompleted == true) return false
+            holding[ref] = sequence
+            waiting += ref
+            if (sequence <= watermark()) saveSoon()
+        }
+        return try {
+            saves.awaitStored(sequence, stop, wake)
         } finally {
             synchronized(monitor) {
                 holding -= ref

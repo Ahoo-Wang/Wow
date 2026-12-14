@@ -72,7 +72,7 @@ class MongoStoredFieldNamesTest {
         val rawTimer = database.getCollection(MongoNames.of("wow_timer", context, type.name))
             .find(Document("key", "remind")).first()!!
 
-        camelCaseKeys(rawLog, skip = setOf("events.body", "access", "headers")).assert().isEmpty()
+        camelCaseKeys(rawLog, skip = setOf("events.body", "access", "access_key", "headers")).assert().isEmpty()
         camelCaseKeys(rawSnapshot, skip = setOf("state", "access", "schedules")).assert().isEmpty()
         camelCaseKeys(rawTimer, skip = setOf("rule", "body", "headers")).assert().isEmpty()
 

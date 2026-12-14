@@ -325,6 +325,51 @@ class HelmServiceTest {
     }
 
     @Test
+    fun `downloading an archive closes its HttpClient on success and failure`() {
+        fun httpClientThreads(): Set<Thread> =
+            Thread.getAllStackTraces().keys.filter { it.isAlive && it.name.startsWith("HttpClient-") }.toSet()
+
+        val before = httpClientThreads()
+
+        // HttpClient.close() returns once shutdown is initiated; its cached Worker threads can finish exiting shortly after.
+        fun awaitNoLeakedThreads(description: String) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            var leaked = httpClientThreads() - before
+            while (leaked.isNotEmpty() && System.nanoTime() < deadline) {
+                Thread.sleep(20)
+                leaked = httpClientThreads() - before
+            }
+            leaked.assert().describedAs(description).isEmpty()
+        }
+
+        val archive = tarGz("linux-amd64", "helm", SCRIPT)
+        served["helm-v4.3.1-linux-amd64.tar.gz"] = archive
+        service(digests = mapOf("linux-amd64" to sha256(archive)), cache = File(directory, "cache-ok"))
+            .executable()
+            .readText().assert().isEqualTo(SCRIPT)
+        awaitNoLeakedThreads("leaked after success")
+
+        assertThrows<GradleException> {
+            service(
+                platform = "darwin-arm64",
+                digests = mapOf("darwin-arm64" to "0".repeat(64)),
+                cache = File(directory, "cache-404"),
+            ).executable()
+        }
+        awaitNoLeakedThreads("leaked after HTTP 404")
+
+        val closed = java.net.ServerSocket(0).use { it.localPort }
+        assertThrows<GradleException> {
+            service(
+                digests = mapOf("linux-amd64" to "0".repeat(64)),
+                mirror = "http://127.0.0.1:$closed",
+                cache = File(directory, "cache-io"),
+            ).executable()
+        }
+        awaitNoLeakedThreads("leaked after IOException")
+    }
+
+    @Test
     fun `interrupting a hanging local binary probe should destroy its process tree and preserve the interrupt flag`() {
         val readyPid = File(directory, "interrupt.pid")
         val tmpPid = File(directory, "interrupt.pid.tmp")

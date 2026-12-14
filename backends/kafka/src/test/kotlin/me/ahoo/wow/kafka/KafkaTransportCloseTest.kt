@@ -38,6 +38,8 @@ import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -135,6 +137,187 @@ class KafkaTransportCloseTest {
             asked.await().exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
                 .hasMessage("The Kafka source is closed.")
         }
+
+    @Test
+    fun `interrupted close before and during lock wait still closes the metadata consumer and preserves interrupt`(): Unit =
+        runBlocking {
+            val preInterrupted = object : MockConsumer<String, ByteArray>("earliest") {
+                val asking = CountDownLatch(1)
+                val woken = CountDownLatch(1)
+
+                override fun partitionsFor(topic: String): List<PartitionInfo> {
+                    asking.countDown()
+                    if (woken.await(UNWOKEN_SECONDS, TimeUnit.SECONDS)) throw WakeupException()
+                    return emptyList()
+                }
+
+                override fun wakeup() {
+                    Thread.currentThread().interrupt()
+                    woken.countDown()
+                }
+            }
+            val firstSource = KafkaPartitionedSource({ preInterrupted }, dispatcher = Dispatchers.IO)
+            val firstAsked = async(Dispatchers.Default) { runCatching { firstSource.partitions("orders") } }
+            preInterrupted.asking.await(UNWOKEN_SECONDS, TimeUnit.SECONDS).assert().isTrue()
+            val firstInterrupted = AtomicBoolean(false)
+            val firstCloser = Thread {
+                firstSource.close()
+                firstInterrupted.set(Thread.currentThread().isInterrupted)
+            }
+            firstCloser.start()
+            firstCloser.join(TimeUnit.SECONDS.toMillis(UNWOKEN_SECONDS))
+            firstCloser.isAlive.assert().isFalse()
+            firstAsked.await()
+            preInterrupted.closed().assert().isTrue()
+            firstInterrupted.get().assert().isTrue()
+
+            val midWait = object : MockConsumer<String, ByteArray>("earliest") {
+                val asking = CountDownLatch(1)
+                val wakeupCalled = CountDownLatch(1)
+                val release = CountDownLatch(1)
+
+                override fun partitionsFor(topic: String): List<PartitionInfo> {
+                    asking.countDown()
+                    if (release.await(UNWOKEN_SECONDS, TimeUnit.SECONDS)) throw WakeupException()
+                    return emptyList()
+                }
+
+                override fun wakeup() = wakeupCalled.countDown()
+            }
+            val secondSource = KafkaPartitionedSource({ midWait }, dispatcher = Dispatchers.IO)
+            val secondAsked = async(Dispatchers.Default) { runCatching { secondSource.partitions("orders") } }
+            midWait.asking.await(UNWOKEN_SECONDS, TimeUnit.SECONDS).assert().isTrue()
+            val secondInterrupted = AtomicBoolean(false)
+            val secondCloser = Thread {
+                secondSource.close()
+                secondInterrupted.set(Thread.currentThread().isInterrupted)
+            }
+            secondCloser.start()
+            midWait.wakeupCalled.await(UNWOKEN_SECONDS, TimeUnit.SECONDS).assert().isTrue()
+            awaitParked(secondCloser)
+            secondCloser.interrupt()
+            awaitClearedInterrupt(secondCloser)
+            midWait.release.countDown()
+            secondCloser.join(TimeUnit.SECONDS.toMillis(UNWOKEN_SECONDS))
+            secondCloser.isAlive.assert().isFalse()
+            secondAsked.await()
+            midWait.closed().assert().isTrue()
+            secondInterrupted.get().assert().isTrue()
+        }
+
+    @Test
+    fun `a failing tail close does not skip closing remaining tails and metadata consumer`(): Unit = runBlocking {
+        val metadata = MockConsumer<String, ByteArray>("earliest")
+        val failingTail = object : MockConsumer<String, ByteArray>("earliest") {
+            val polling = CountDownLatch(1)
+            private val release = CountDownLatch(1)
+
+            override fun poll(timeout: Duration): ConsumerRecords<String, ByteArray> {
+                polling.countDown()
+                if (release.await(UNWOKEN_SECONDS, TimeUnit.SECONDS)) throw WakeupException()
+                return ConsumerRecords.empty()
+            }
+
+            override fun wakeup() {
+                release.countDown()
+                throw IllegalStateException("wakeup failed")
+            }
+        }.apply {
+            val tp = TopicPartition("orders", 0)
+            updateBeginningOffsets(mapOf(tp to 0L))
+            updateEndOffsets(mapOf(tp to 0L))
+        }
+        val healthyTail = WaitingConsumer().apply {
+            val tp = TopicPartition("payments", 0)
+            updateBeginningOffsets(mapOf(tp to 0L))
+            updateEndOffsets(mapOf(tp to 0L))
+        }
+        val source = KafkaPartitionedSource(
+            consumers = { name ->
+                when {
+                    name.startsWith("metadata") -> metadata
+                    name.startsWith("tail.orders") -> failingTail
+                    else -> healthyTail
+                }
+            },
+            pollTimeout = 1.milliseconds,
+            dispatcher = Dispatchers.IO,
+        )
+        source.partitions("orders")
+        val readingOrders = async(Dispatchers.Default) { runCatching { source.read("orders", 0, 0).toList() } }
+        val readingPayments = async(Dispatchers.Default) { runCatching { source.read("payments", 0, 0).toList() } }
+        failingTail.polling.await(UNWOKEN_SECONDS, TimeUnit.SECONDS).assert().isTrue()
+        healthyTail.polling.await(UNWOKEN_SECONDS, TimeUnit.SECONDS).assert().isTrue()
+
+        val failure = assertThrows<IllegalStateException> { source.close() }
+        failure.message.assert().isEqualTo("wakeup failed")
+        readingOrders.await()
+        readingPayments.await()
+        healthyTail.closed().assert().isTrue()
+        metadata.closed().assert().isTrue()
+    }
+
+    @Test
+    fun `close while the metadata consumer is being constructed does not start a broker call without wakeup`(): Unit =
+        runBlocking {
+            val making = CountDownLatch(1)
+            val closedSet = CountDownLatch(1)
+            val brokerCalledAfterClose = AtomicBoolean(false)
+            val metadata = object : MockConsumer<String, ByteArray>("earliest") {
+                override fun partitionsFor(topic: String): List<PartitionInfo> {
+                    brokerCalledAfterClose.set(true)
+                    return emptyList()
+                }
+            }
+            val source = KafkaPartitionedSource(
+                consumers = {
+                    making.countDown()
+                    closedSet.await(UNWOKEN_SECONDS, TimeUnit.SECONDS)
+                    metadata
+                },
+                dispatcher = Dispatchers.IO,
+            )
+            val asked = async(Dispatchers.Default) { runCatching { source.partitions("orders") } }
+            making.await(UNWOKEN_SECONDS, TimeUnit.SECONDS).assert().isTrue()
+            val closeError = AtomicReference<Throwable?>()
+            val closer = Thread {
+                try {
+                    source.close()
+                } catch (failure: Throwable) {
+                    closeError.set(failure)
+                }
+            }
+            closer.start()
+            awaitParked(closer)
+            closedSet.countDown()
+            closer.join(TimeUnit.SECONDS.toMillis(UNWOKEN_SECONDS))
+            closer.isAlive.assert().isFalse()
+            closeError.get().assert().isNull()
+            asked.await().exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
+                .hasMessage("The Kafka source is closed.")
+            brokerCalledAfterClose.get().assert().isFalse()
+            metadata.closed().assert().isTrue()
+        }
+
+    private fun awaitParked(thread: Thread) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(UNWOKEN_SECONDS)
+        while (thread.state != Thread.State.WAITING && thread.state != Thread.State.TIMED_WAITING &&
+            System.nanoTime() < deadline
+        ) {
+            Thread.onSpinWait()
+        }
+        (thread.state == Thread.State.WAITING || thread.state == Thread.State.TIMED_WAITING).assert()
+            .describedAs("thread parked state: ${thread.state}")
+            .isTrue()
+    }
+
+    private fun awaitClearedInterrupt(thread: Thread) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(UNWOKEN_SECONDS)
+        while (thread.isInterrupted && System.nanoTime() < deadline) {
+            Thread.onSpinWait()
+        }
+        thread.isInterrupted.assert().isFalse()
+    }
 
     @Test
     fun `a topic's shared consumer closed should refuse a join, as a read that took it before the close makes`() {

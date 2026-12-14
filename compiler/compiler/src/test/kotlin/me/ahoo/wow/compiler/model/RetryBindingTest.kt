@@ -255,4 +255,53 @@ class RetryBindingTest {
             .contains("handler Legacy.onEvent is annotated @Retry(enabled), a 9.x setting Wow 10 does not have")
             .contains("handler Legacy.onEvent is annotated @Retry(maxRetries), a 9.x setting Wow 10 does not have")
     }
+
+    @Test
+    fun `a non-finite @Retry multiplier should fail with a KSP error instead of emitting uncompilable Kotlin`() {
+        val nonFinite = SourceFile.kotlin(
+            "NonFiniteRetry.kt",
+            """
+            package sample.shop
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.CreateAggregate
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.annotation.Projection
+            import me.ahoo.wow.api.annotation.Retry
+            import me.ahoo.wow.api.subscribe.StateEvent
+
+            @CreateAggregate
+            data class Ping(val owner: String)
+            data class Ponged(val owner: String)
+
+            @AggregateRoot
+            class Pinger {
+                fun onCommand(command: Ping): Ponged = Ponged(command.owner)
+                fun onSourcing(event: Ponged) = Unit
+            }
+
+            @Projection
+            class PingerProjection {
+                @OnEvent
+                @Retry(maxAttempts = 3, multiplier = Double.POSITIVE_INFINITY)
+                fun positiveInfinity(event: StateEvent<Pinger>) = Unit
+
+                @OnEvent
+                @Retry(maxAttempts = 3, multiplier = Double.NEGATIVE_INFINITY)
+                fun negativeInfinity(event: StateEvent<Pinger>) = Unit
+
+                @OnEvent
+                @Retry(maxAttempts = 3, multiplier = Double.NaN)
+                fun notANumber(event: StateEvent<Pinger>) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, nonFinite)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert()
+            .contains("handler PingerProjection.positiveInfinity is annotated @Retry(multiplier = Infinity)")
+            .contains("handler PingerProjection.negativeInfinity is annotated @Retry(multiplier = -Infinity)")
+            .contains("handler PingerProjection.notANumber is annotated @Retry(multiplier = NaN)")
+            .doesNotContain("Unresolved reference")
+    }
 }

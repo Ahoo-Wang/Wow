@@ -266,13 +266,21 @@ internal class ModelSymbolProcessor(
             root to analyzer.analyze(root)
         }
         // Former names two types claim are found across the module, the aggregates of earlier rounds included.
-        val duplicates = AliasCheck.duplicates(bindings + analyzed.map { it.second }, contexts.context())
+        val all = bindings + analyzed.map { it.second }
+        val duplicates = AliasCheck.duplicates(all, contexts.context())
+        val modelNameDuplicates = all.groupBy { it.packageName to it.rootSimpleName }
+            .values.filter { it.size > 1 }
+            .flatMap { same ->
+                val names = same.joinToString(" and ") { it.root }
+                same.map { it.root to "generated model name ${it.rootSimpleName}Model is shared by $names" }
+            }.toMap()
         analyzed.forEach { (root, analyzedBinding) ->
             unbound.bindAggregate(root)
             val publishers = analyzedBinding.commands.filter { it.reactor }.map { it.function } +
                 analyzedBinding.afters.filter { it.reactor }.map { it.function }
             val binding = analyzedBinding.copy(
                 problems = analyzedBinding.problems + duplicates[analyzedBinding.root].orEmpty() +
+                    listOfNotNull(modelNameDuplicates[analyzedBinding.root]) +
                     reactorProblems(publishers),
             )
             bindings += binding

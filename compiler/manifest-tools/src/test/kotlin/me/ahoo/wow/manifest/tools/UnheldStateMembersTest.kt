@@ -45,11 +45,15 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
+import java.time.OffsetDateTime
 import java.util.ArrayDeque
+import java.util.Date
 import java.util.LinkedList
 import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.properties.Delegates
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A state's member a sourcing function can assign is held by its snapshot only when Wow's JSON writes it and reads it
@@ -786,6 +790,248 @@ class UnheldStateMembersTest {
         }
     }
 
+    // --- #9319 fixtures ---
+
+    @JsonIgnoreType
+    data class SecretTag(val value: String = "s")
+
+    @JsonIgnoreType
+    class UninstantiableSecretTag {
+        val value: String
+
+        constructor(@JsonProperty("value") value: String) {
+            this.value = value
+        }
+    }
+
+    class GenericBox<T>(val label: String = "b") {
+        var payload: T? = null
+    }
+
+    class StateWithGenericIgnored(val id: String = "i") {
+        var box: GenericBox<SecretTag> = GenericBox()
+    }
+
+    class StateWithUninstantiableGenericIgnored(val id: String = "i") {
+        var box: GenericBox<UninstantiableSecretTag> = GenericBox()
+    }
+
+    class StateWithGenericHeld(val id: String = "i") {
+        var box: GenericBox<String> = GenericBox()
+    }
+
+    class StateWithJavaGenericIgnored(val id: String = "i") {
+        var box: JavaSnapshotProbeFixtures.JavaGenericBox<SecretTag> = JavaSnapshotProbeFixtures.JavaGenericBox()
+    }
+
+    open class BaseNonEmpty<T>(initial: T) {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var item: T = initial
+    }
+
+    class SubNonEmptyString : BaseNonEmpty<String>("WELCOME")
+
+    @JvmInline
+    value class RetryLimit(val value: Int)
+
+    @JvmInline
+    value class PositiveLimit(val value: Int) {
+        init {
+            require(value > 0) { "limit must be positive" }
+        }
+    }
+
+    @JvmInline
+    value class BannerText(val value: String)
+
+    class ValueClassNonDefaultState {
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        var retries: RetryLimit = RetryLimit(3)
+    }
+
+    class ValidatedValueClassNonDefaultState {
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        var retries: PositiveLimit = PositiveLimit(3)
+    }
+
+    class ValueClassNonEmptyState {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var banner: BannerText = BannerText("WELCOME")
+    }
+
+    class KotlinDurationNonDefaultState {
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        var timeout: Duration = 5.seconds
+    }
+
+    class DelegatedNonEmptyState {
+        @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var banner: String by Delegates.observable("WELCOME") { _, _, _ -> }
+    }
+
+    class DelegatedNonDefaultState {
+        @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        var retries: Int by Delegates.observable(3) { _, _, _ -> }
+    }
+
+    class ValidatedIdNonNullState(val id: String) {
+        init {
+            require(id.isNotBlank()) { "id must not be blank" }
+        }
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        var banner: String? = "WELCOME"
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    class ClassNonDefaultRequiredCtor(val id: String) {
+        var retries: Int = 3
+    }
+
+    class NonDefaultJavaDateState {
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        var at: Date = Date(1000L)
+    }
+
+    class PrivateListFromRequiredCtor(val id: String, val initialTags: List<String>) {
+        private var activeTags: MutableList<String> = initialTags.toMutableList()
+
+        fun addTag(tag: String) {
+            activeTags.add(tag)
+        }
+
+        fun activeTagsOf(): List<String> = activeTags.toList()
+    }
+
+    class PrivateSetFromRequiredCtor(val id: String, val initialTags: Set<String>) {
+        private var activeTags: MutableSet<String> = initialTags.toMutableSet()
+
+        fun addTag(tag: String) {
+            activeTags.add(tag)
+        }
+
+        fun activeTagsOf(): Set<String> = activeTags.toSet()
+    }
+
+    class PrivateMapFromRequiredCtor(val id: String, val initialMeta: Map<String, String>) {
+        private var activeMeta: MutableMap<String, String> = initialMeta.toMutableMap()
+
+        fun putMeta(k: String, v: String) {
+            activeMeta[k] = v
+        }
+
+        fun activeMetaOf(): Map<String, String> = activeMeta.toMap()
+    }
+
+    data class Money(val amount: Long, val currency: String)
+
+    class PrivateDataFromRequiredCtor(val id: String, val initialBalance: Money) {
+        private var currentBalance: Money = initialBalance
+
+        fun credit(delta: Long) {
+            currentBalance = currentBalance.copy(amount = currentBalance.amount + delta)
+        }
+
+        fun balanceOf(): Money = currentBalance
+    }
+
+    class PrivateOffsetDateTimeFromRequiredCtor(val id: String, val createdAt: OffsetDateTime) {
+        private var updatedAt: OffsetDateTime = createdAt
+
+        fun touch(at: OffsetDateTime) {
+            updatedAt = at
+        }
+
+        fun updatedAtOf(): OffsetDateTime = updatedAt
+    }
+
+    enum class OnlyChoice { ONLY }
+
+    class PrivateNullableOnlyEnumState(val id: String = "i") {
+        private var choice: OnlyChoice? = OnlyChoice.ONLY
+
+        fun clear() {
+            choice = null
+        }
+
+        fun choiceOf(): OnlyChoice? = choice
+    }
+
+    // --- #9320 fixtures ---
+
+    class MapContentNonNullState {
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        var labels: Map<String, String?> = emptyMap()
+    }
+
+    class MapContentNonEmptyState {
+        @JsonInclude(content = JsonInclude.Include.NON_EMPTY)
+        var labels: Map<String, String> = emptyMap()
+    }
+
+    class ListContentNullsSkipState {
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var items: List<String?> = emptyList()
+    }
+
+    class ListContentNullsAsEmptyState {
+        @JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        var items: List<String?> = emptyList()
+    }
+
+    class MapContentNullsSkipState {
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var labels: Map<String, String?> = emptyMap()
+    }
+
+    class MapContentNullsAsEmptyState {
+        @JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        var labels: Map<String, String?> = emptyMap()
+    }
+
+    class BridgedMapContentNonNullState(val id: String = "i", labels: Map<String, String?> = emptyMap()) {
+        private var _labels: MutableMap<String, String?> = labels.toMutableMap()
+
+        @get:JsonInclude(content = JsonInclude.Include.NON_NULL)
+        val labels: Map<String, String?> get() = _labels
+    }
+
+    class BridgedListContentNullsSkipState(val id: String = "i") {
+        private var _items: List<String?> = emptyList()
+
+        @set:JsonSetter(contentNulls = Nulls.SKIP)
+        var items: List<String?>
+            get() = _items
+            set(value) {
+                _items = value
+            }
+    }
+
+    class CustomContentFilterState {
+        @JsonInclude(content = JsonInclude.Include.CUSTOM)
+        var labels: Map<String, String?> = emptyMap()
+    }
+
+    class HarmlessNonNullContentConstraintsState {
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        var mapNonNull: Map<String, String> = emptyMap()
+
+        @JsonInclude(content = JsonInclude.Include.NON_EMPTY)
+        var listNonEmpty: List<String> = emptyList()
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var listNonNullSkip: List<String> = emptyList()
+
+        @JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        var listNonNullAsEmpty: List<String> = emptyList()
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var mapNonNullSkip: Map<String, String> = emptyMap()
+
+        @JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        var mapNonNullAsEmpty: Map<String, String> = emptyMap()
+    }
+
     @Test
     fun `snapshot reload failures on required ctor and lateinit members are refused without false positives (#9290)`() {
         UnheldStateMembers.problems("s", RequiredCtorNonEmpty::class.java, WrittenModels())
@@ -888,6 +1134,89 @@ class UnheldStateMembersTest {
         UnheldStateMembers.problems("s", StaticConflictingAccessState::class.java, WrittenModels())
             .associate { it.name to it.why }
             .assert().isEqualTo(mapOf("secret" to Why.IGNORED))
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("probeBlindSpots9319")
+    fun `states losing values on snapshot reload via generic erasure, value class, delegated var, or sample collision are refused (#9319)`(
+        name: String,
+        mutatedState: Any,
+        valueOf: (Any) -> Any?,
+        expectedMember: String,
+        expectedWhy: String,
+    ) {
+        val back = runCatching { roundTrip(mutatedState) }
+        (back.isFailure || valueOf(back.getOrThrow()) != valueOf(mutatedState)).assert()
+            .describedAs("$name: real StateJson snapshot round trip loses mutated value")
+            .isTrue()
+
+        val problems = UnheldStateMembers.problems("s", mutatedState.javaClass, WrittenModels())
+        problems.associate { it.name to it.why.name }.assert()
+            .describedAs(name)
+            .isEqualTo(mapOf(expectedMember to expectedWhy))
+        complete(mutatedState.javaClass).exceptionOrNull().assert()
+            .describedAs("$name: SchemaIntrospector.complete should refuse unheld state member")
+            .isInstanceOf(IllegalStateException::class.java)
+    }
+
+    @Test
+    fun `generic held boxes and validated value class constructors are accepted without false refusal (#9319)`() {
+        complete(StateWithGenericHeld::class.java).exceptionOrNull().assert().isNull()
+        complete(ValidatedValueClassNonDefaultState::class.java).exceptionOrNull().assert().isNull()
+
+        UnheldStateMembers.problems("s", StateWithUninstantiableGenericIgnored::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("payload" to Why.IGNORED_TYPE))
+        UnheldStateMembers.problems("s", StateWithJavaGenericIgnored::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("payload" to Why.IGNORED_TYPE))
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("contentConstraints9320")
+    fun `states losing or mutating container entries via content inclusion or contentNulls are refused (#9320)`(
+        name: String,
+        mutatedState: Any,
+        valueOf: (Any) -> Any?,
+        expectedMember: String,
+        expectedWhy: String,
+    ) {
+        val back = roundTrip(mutatedState)
+        valueOf(back).assert()
+            .describedAs("$name: real StateJson snapshot round trip loses or mutates container content")
+            .isNotEqualTo(valueOf(mutatedState))
+
+        UnheldStateMembers.problems("s", mutatedState.javaClass, WrittenModels())
+            .associate { it.name to it.why.name }
+            .assert().describedAs(name).isEqualTo(mapOf(expectedMember to expectedWhy))
+        complete(mutatedState.javaClass).exceptionOrNull().assert()
+            .describedAs("$name: SchemaIntrospector.complete should refuse content-level suppression/null handling")
+            .isInstanceOf(IllegalStateException::class.java)
+    }
+
+    @Test
+    fun `non-nullable container element types under content NON_NULL or contentNulls are accepted without false refusal (#9320)`() {
+        complete(HarmlessNonNullContentConstraintsState::class.java).exceptionOrNull().assert().isNull()
+        UnheldStateMembers.problems("s", BridgedMapContentNonNullState::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("_labels" to Why.PARTIAL_INCLUDE))
+        UnheldStateMembers.problems("s", BridgedListContentNullsSkipState::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(mapOf("_items" to Why.NULLS_HANDLING))
+        UnheldStateMembers.problems("s", CustomContentFilterState::class.java, WrittenModels())
+            .assert().isEmpty()
+        UnheldStateMembers.problems("s", GenericBox::class.java, WrittenModels())
+            .assert().isEmpty()
+        UnheldStateMembers.problems("s", JavaSnapshotProbeFixtures.JavaContentNullsState::class.java, WrittenModels())
+            .associate { it.name to it.why }
+            .assert().isEqualTo(
+                mapOf(
+                    "labels" to Why.PARTIAL_INCLUDE,
+                    "items" to Why.NULLS_HANDLING,
+                    "arrayItems" to Why.NULLS_HANDLING,
+                    "rawIterable" to Why.NULLS_HANDLING,
+                ),
+            )
     }
 
     companion object {
@@ -1003,6 +1332,175 @@ class UnheldStateMembersTest {
             accepted(Account().also { it.deposit(3) }) { (it as Account).balance },
             accepted(JavaWallet(0).also { it.credit(3) }) { (it as JavaWallet).balance },
             accepted(JavaCountState().also { it.count = 3 }) { (it as JavaCountState).count },
+        )
+
+        @JvmStatic
+        fun probeBlindSpots9319(): List<Arguments> =
+            probeGenericAndValueClassCases9319() + probeCurrentAndNullableCases9319()
+
+        private fun probeGenericAndValueClassCases9319(): List<Arguments> = listOf(
+            Arguments.of(
+                "GenericBox<SecretTag> erased by StateSnapshotProbe",
+                StateWithGenericIgnored().also { it.box.payload = SecretTag("live") },
+                { s: Any -> (s as StateWithGenericIgnored).box.payload },
+                "payload",
+                Why.IGNORED_TYPE.name,
+            ),
+            Arguments.of(
+                "SubNonEmptyString erased generic field.type in StateRoundTripProbe",
+                SubNonEmptyString().also { it.item = "" },
+                { s: Any -> (s as SubNonEmptyString).item },
+                "item",
+                Why.PARTIAL_INCLUDE.name,
+            ),
+            Arguments.of(
+                "ValueClassNonDefaultState unboxed int field.type in StateRoundTripProbe",
+                ValueClassNonDefaultState().also { it.retries = RetryLimit(0) },
+                { s: Any -> (s as ValueClassNonDefaultState).retries },
+                "retries",
+                Why.PARTIAL_INCLUDE.name,
+            ),
+            Arguments.of(
+                "ValueClassNonEmptyState unboxed String field.type in StateRoundTripProbe",
+                ValueClassNonEmptyState().also { it.banner = BannerText("") },
+                { s: Any -> (s as ValueClassNonEmptyState).banner },
+                "banner",
+                Why.PARTIAL_INCLUDE.name,
+            ),
+            Arguments.of(
+                "KotlinDurationNonDefaultState unboxed long field.type in StateRoundTripProbe",
+                KotlinDurationNonDefaultState().also { it.timeout = Duration.ZERO },
+                { s: Any -> (s as KotlinDurationNonDefaultState).timeout },
+                "timeout",
+                Why.PARTIAL_INCLUDE.name,
+            ),
+            Arguments.of(
+                "DelegatedNonEmptyState ReadWriteProperty field.type in StateRoundTripProbe",
+                DelegatedNonEmptyState().also { it.banner = "" },
+                { s: Any -> (s as DelegatedNonEmptyState).banner },
+                "banner",
+                Why.PARTIAL_INCLUDE.name,
+            ),
+            Arguments.of(
+                "DelegatedNonDefaultState ReadWriteProperty field.type in StateRoundTripProbe",
+                DelegatedNonDefaultState().also { it.retries = 0 },
+                { s: Any -> (s as DelegatedNonDefaultState).retries },
+                "retries",
+                Why.PARTIAL_INCLUDE.name,
+            ),
+            Arguments.of(
+                "ValidatedIdNonNullState non-blank ctor sample",
+                ValidatedIdNonNullState("i").also { it.banner = null },
+                { s: Any -> (s as ValidatedIdNonNullState).banner },
+                "banner",
+                Why.PARTIAL_INCLUDE.name,
+            ),
+        )
+
+        private fun probeCurrentAndNullableCases9319(): List<Arguments> = listOf(
+            Arguments.of(
+                "ClassNonDefaultRequiredCtor class-level NON_DEFAULT with required ctor",
+                ClassNonDefaultRequiredCtor("i").also { it.retries = 0 },
+                { s: Any -> (s as ClassNonDefaultRequiredCtor).retries },
+                "retries",
+                Why.PARTIAL_INCLUDE.name,
+            ),
+            Arguments.of(
+                "NonDefaultJavaDateState Date(0L) omitted under NON_DEFAULT",
+                NonDefaultJavaDateState().also { it.at = Date(0L) },
+                { s: Any -> (s as NonDefaultJavaDateState).at },
+                "at",
+                Why.PARTIAL_INCLUDE.name,
+            ),
+            Arguments.of(
+                "PrivateListFromRequiredCtor distinctKotlinContainer respects current",
+                PrivateListFromRequiredCtor("i", listOf("a")).also { it.addTag("b") },
+                { s: Any -> (s as PrivateListFromRequiredCtor).activeTagsOf() },
+                "activeTags",
+                Why.UNSEEN.name,
+            ),
+            Arguments.of(
+                "PrivateSetFromRequiredCtor distinctKotlinContainer respects current",
+                PrivateSetFromRequiredCtor("i", setOf("a")).also { it.addTag("b") },
+                { s: Any -> (s as PrivateSetFromRequiredCtor).activeTagsOf() },
+                "activeTags",
+                Why.UNSEEN.name,
+            ),
+            Arguments.of(
+                "PrivateMapFromRequiredCtor distinctKotlinMap respects current",
+                PrivateMapFromRequiredCtor("i", mapOf("k" to "v")).also { it.putMeta("k2", "v2") },
+                { s: Any -> (s as PrivateMapFromRequiredCtor).activeMetaOf() },
+                "activeMeta",
+                Why.UNSEEN.name,
+            ),
+            Arguments.of(
+                "PrivateDataFromRequiredCtor distinctCustom respects current",
+                PrivateDataFromRequiredCtor("i", Money(10, "USD")).also { it.credit(5) },
+                { s: Any -> (s as PrivateDataFromRequiredCtor).balanceOf() },
+                "currentBalance",
+                Why.UNSEEN.name,
+            ),
+            Arguments.of(
+                "PrivateOffsetDateTimeFromRequiredCtor scalar generator respects current",
+                PrivateOffsetDateTimeFromRequiredCtor("i", OffsetDateTime.parse("2025-01-01T00:00:00Z"))
+                    .also { it.touch(OffsetDateTime.parse("2026-01-01T00:00:00Z")) },
+                { s: Any -> (s as PrivateOffsetDateTimeFromRequiredCtor).updatedAtOf() },
+                "updatedAt",
+                Why.UNSEEN.name,
+            ),
+            Arguments.of(
+                "PrivateNullableOnlyEnumState Slot.nullable fallback in StateSnapshotProbe",
+                PrivateNullableOnlyEnumState().also { it.clear() },
+                { s: Any -> (s as PrivateNullableOnlyEnumState).choiceOf() },
+                "choice",
+                Why.UNSEEN.name,
+            ),
+        )
+
+        @JvmStatic
+        fun contentConstraints9320(): List<Arguments> = listOf(
+            Arguments.of(
+                "@JsonInclude(content = NON_NULL) on Map<String, String?>",
+                MapContentNonNullState().also { it.labels = mapOf("k" to null) },
+                { s: Any -> (s as MapContentNonNullState).labels },
+                "labels",
+                Why.PARTIAL_INCLUDE.name,
+            ),
+            Arguments.of(
+                "@JsonInclude(content = NON_EMPTY) on Map<String, String>",
+                MapContentNonEmptyState().also { it.labels = mapOf("k" to "") },
+                { s: Any -> (s as MapContentNonEmptyState).labels },
+                "labels",
+                Why.PARTIAL_INCLUDE.name,
+            ),
+            Arguments.of(
+                "@JsonSetter(contentNulls = SKIP) on List<String?>",
+                ListContentNullsSkipState().also { it.items = listOf("a", null, "b") },
+                { s: Any -> (s as ListContentNullsSkipState).items },
+                "items",
+                Why.NULLS_HANDLING.name,
+            ),
+            Arguments.of(
+                "@JsonSetter(contentNulls = AS_EMPTY) on List<String?>",
+                ListContentNullsAsEmptyState().also { it.items = listOf(null) },
+                { s: Any -> (s as ListContentNullsAsEmptyState).items },
+                "items",
+                Why.NULLS_HANDLING.name,
+            ),
+            Arguments.of(
+                "@JsonSetter(contentNulls = SKIP) on Map<String, String?>",
+                MapContentNullsSkipState().also { it.labels = mapOf("k" to null) },
+                { s: Any -> (s as MapContentNullsSkipState).labels },
+                "labels",
+                Why.NULLS_HANDLING.name,
+            ),
+            Arguments.of(
+                "@JsonSetter(contentNulls = AS_EMPTY) on Map<String, String?>",
+                MapContentNullsAsEmptyState().also { it.labels = mapOf("k" to null) },
+                { s: Any -> (s as MapContentNullsAsEmptyState).labels },
+                "labels",
+                Why.NULLS_HANDLING.name,
+            ),
         )
     }
 }

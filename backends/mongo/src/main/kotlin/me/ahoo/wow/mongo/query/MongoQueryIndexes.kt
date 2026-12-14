@@ -22,7 +22,6 @@ import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryCardinality
 import me.ahoo.wow.query.store.QueryIndexNames
-import me.ahoo.wow.spi.access.AccessValues
 import org.bson.Document
 
 /**
@@ -111,8 +110,8 @@ object MongoQueryIndexes {
     /** The declared names the store keeps for itself. */
     private val RESERVED = setOf(ACCESS_NULL_INDEX)
 
-    /** The paths of the built-in access attributes in a log stream, which a stream leaves out without a value. */
-    private val BUILT_IN_ACCESS = listOf(AccessValues.OWNER, AccessValues.SPACE).map { "${MongoEventLog.ACCESS}.$it" }
+    /** The prefix of every access attribute's physical path on a log stream. */
+    private const val ACCESS_PREFIX = "${MongoEventLog.ACCESS}."
 
     /**
      * The indexes of the snapshot collection of [aggregate] in [context], those of [plan], keyed by its keys'
@@ -159,17 +158,15 @@ object MongoQueryIndexes {
     }
 
     /**
-     * The indexes of [plan], the access attributes of [aggregate] in [context], on its log collection: led by the
-     * tenant, each attribute's document path (multikey for a multiple one), partial on the streams
-     * (`{version: {$exists: true}}`), which every `events` query asks for, so it can use them; the log's placeholders
-     * hold no version. No tie-breaker ends them: they narrow the streams an access policy lets a reader see, and are not
-     * read for an order, which for an `events` query ends with the stream key (tenant, aggregate, version).
+     * The indexes of [plan], the access attributes of [aggregate] in [context], on its log collection.
      *
-     * A built-in attribute's index (`owner`, `space`) is instead the sparse index of its tenant-scoped key
-     * (`access_key.owner`, [me.ahoo.wow.mongo.MongoAccess.keys]): a stream without the attribute adds no
-     * entry, an equality or an `$in` the compiler maps to the key reads the tenant's entries alone, and an `$or` branch
-     * can use it, which a partial index whose filter only the branch implies it cannot. A negation and `isNull` read
-     * the attribute itself, by no index of its own.
+     * Every access attribute's index — built-in (`owner`, `space`) and user-declared alike — is the sparse single-field
+     * index of its tenant-scoped key (`access_key.<name>`, [me.ahoo.wow.mongo.MongoAccess.keys], #8919): a stream
+     * whose attribute is null or empty (`[]`), or not stamped, adds no entry; equality, `$in`, prefix and membership
+     * predicates the compiler maps to the key read the tenant's entries alone, and an `$or` branch can use it, which a
+     * partial index whose filter only the branch implies cannot. Negation, `isNull` and `isEmpty` read `access.<name>`
+     * directly, with no index of their own. Any other planned log index leads with the tenant and is partial on the
+     * streams (`{version: {$exists: true}}`), which excludes placeholders.
      */
     fun planLog(context: String, aggregate: String, plan: QueryIndexPlan): List<MongoQueryIndex> {
         val collection = logCollection(context, aggregate)
@@ -178,15 +175,15 @@ object MongoQueryIndexes {
             require(index.keys.count { it.cardinality != QueryCardinality.SINGLE } <= 1) {
                 "Index [${index.name}] has more than one key with many values: MongoDB cannot index parallel arrays."
             }
-            val paths = listOf(MongoEventLog.TENANT_ID) + index.keys.map { key ->
+            val keyPaths = index.keys.map { key ->
                 // A planned key, not an admitted query: no admission resolved it, so its physical field is read directly.
                 val physical = key.physicalField
                 MongoSnapshotDocuments.checked(physical.path)
             }
-            // A built-in attribute's index is its tenant-scoped key's, sparse: an `$or` branch can use it, its
-            // bounds stay in the tenant, and a stream without the attribute adds no entry.
-            paths.singleOrNull { it in BUILT_IN_ACCESS }?.let { path ->
-                val key = MongoEventLog.ACCESS_KEY + "." + path.substringAfter('.')
+            // Every access attribute's log index is its tenant-scoped key's, sparse: an `$or` branch can use it, its
+            // bounds stay in the tenant, and a stream whose attribute is null or `[]` adds no entry (#8919).
+            keyPaths.singleOrNull()?.let { accessAttributeName(it) }?.let { attribute ->
+                val key = "${MongoEventLog.ACCESS_KEY}.$attribute"
                 return@map MongoQueryIndex.managed(
                     context,
                     aggregate,
@@ -197,8 +194,14 @@ object MongoQueryIndexes {
                     sparse = true,
                 )
             }
-            MongoQueryIndex.managed(context, aggregate, index.name, paths.distinct(), collection, streams)
+            val paths = (listOf(MongoEventLog.TENANT_ID) + keyPaths).distinct()
+            MongoQueryIndex.managed(context, aggregate, index.name, paths, collection, streams)
         }
+    }
+
+    private fun accessAttributeName(path: String): String? {
+        val name = path.removePrefix(ACCESS_PREFIX)
+        return name.takeIf { it != path && it.isNotEmpty() && '.' !in it }
     }
 
     /** The log collection of [aggregate] in [context]: the collection [planLog]'s indexes are on. */

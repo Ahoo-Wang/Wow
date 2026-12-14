@@ -82,15 +82,27 @@ class MongoQueryIndexesTest {
     }
 
     @Test
-    fun `a log's index leads with the tenant over the streams, a multi-valued key alone`() {
+    fun `a log's access indexes are sparse over tenant-scoped keys, while non-access indexes stay partial over streams (#8919)`() {
         fun planLog(vararg declarations: QueryIndexDeclaration) =
             MongoQueryIndexes.planLog("shop", "order", QueryIndexPlan.of(schema, declarations.toList()))
+        planLog(QueryIndexDeclaration("access_region", listOf("access.region"))).single().let { index ->
+            index.collection.assert().isEqualTo("wow_log__shop__order")
+            index.sparse.assert().isTrue()
+            index.spec().assert().isEqualTo(
+                """wow_log__shop__order.access_region__wq_* {"access_key.region": 1} sparse""",
+            )
+        }
         planLog(QueryIndexDeclaration("access_keywords", listOf("state.keywords"))).single().let { index ->
             index.collection.assert().isEqualTo("wow_log__shop__order")
+            index.sparse.assert().isFalse()
             index.spec().assert().isEqualTo(
                 """wow_log__shop__order.access_keywords__wq_* {"tenant_id": 1, "state.keywords": 1} """ +
                     """partialFilterExpression {"version": {"${'$'}exists": true}}""",
             )
+        }
+        planLog(QueryIndexDeclaration("compound", listOf("access.region", "state.name"))).single().let { index ->
+            index.sparse.assert().isFalse()
+            index.keys.assert().containsExactly("tenant_id", "access.region", "state.name")
         }
         assertThrownBy<IllegalArgumentException> {
             planLog(QueryIndexDeclaration("ix", listOf("state.keywords", "state.scores")))

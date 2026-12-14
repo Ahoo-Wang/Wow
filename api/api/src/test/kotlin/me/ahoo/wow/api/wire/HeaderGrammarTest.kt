@@ -25,9 +25,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.time.Duration
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration as KotlinDuration
 
 /** The grammars of `Wow-Wait`, `Wow-Wait-Timeout` (decision D99) and `Wow-Scope` (decision D95). */
 class HeaderGrammarTest {
@@ -121,9 +124,49 @@ class HeaderGrammarTest {
         WaitHeader.formatTimeout(10.seconds).assert().isEqualTo("10s")
         WaitHeader.formatTimeout(1500.milliseconds).assert().isEqualTo("1500ms")
         WaitHeader.parseTimeout("1ms").assert().isEqualTo(1.milliseconds)
-        // One form for each unit, with no space before it; nothing below a millisecond.
-        listOf("0s", "PT0S", "-PT1S", "10", "ten seconds", "10h", "10 s", "500 ms", "PT0.0001S").forEach { value ->
+        // One form for each unit, with no space before it; nothing below a millisecond or non-finite.
+        listOf(
+            "0s", "PT0S", "-PT1S", "10", "ten seconds", "10h", "10 s", "500 ms", "PT0.0001S",
+            "1000000001ms", "1000000000s", "PT9223372036854775807S",
+        ).forEach { value ->
             assertThrownBy<IllegalArgumentException> { WaitHeader.parseTimeout(value) }
+        }
+    }
+
+    @Test
+    fun `formatTimeout writes what parseTimeout reads across the 9-digit boundary and rejects invalid durations (#9183)`() {
+        val cases = listOf(
+            1.milliseconds to "1ms",
+            999_999_999.milliseconds to "999999999ms",
+            1_000_000_000.milliseconds to "1000000s",
+            999_999_999.seconds to "999999999s",
+            30.days to "2592000s",
+            1_000_000_001.milliseconds to "PT1000000.001S",
+            1_000_000_010.milliseconds to "PT1000000.01S",
+            1_000_000_500.milliseconds to "PT1000000.5S",
+            (30.days + 500.milliseconds) to "PT2592000.5S",
+            1_000_000_000.seconds to "PT1000000000S",
+            9_007_199_254_740_991.milliseconds to "PT9007199254740.991S",
+        )
+        cases.forEach { (timeout, expected) ->
+            val formatted = WaitHeader.formatTimeout(timeout)
+            formatted.assert().isEqualTo(expected)
+            WaitHeader.parseTimeout(formatted).assert().isEqualTo(timeout)
+        }
+        // Round-trip ISO-8601 inputs accepted by parseTimeout.
+        listOf("P30DT0.5S", "P400D", "16666m", "999999999ms", "1000000s").forEach { sent ->
+            val parsed = WaitHeader.parseTimeout(sent)
+            val again = WaitHeader.formatTimeout(parsed)
+            WaitHeader.parseTimeout(again).assert().isEqualTo(parsed)
+        }
+        // Sub-millisecond, zero, negative and infinite durations are refused by formatTimeout.
+        listOf(
+            KotlinDuration.ZERO,
+            (-1).seconds,
+            500.microseconds,
+            KotlinDuration.INFINITE,
+        ).forEach { invalid ->
+            assertThrownBy<IllegalArgumentException> { WaitHeader.formatTimeout(invalid) }
         }
     }
 

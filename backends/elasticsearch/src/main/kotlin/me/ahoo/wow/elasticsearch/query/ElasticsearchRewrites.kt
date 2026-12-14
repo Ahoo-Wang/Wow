@@ -46,7 +46,8 @@ import kotlin.time.TimeSource
  * task runs in the background ([rewrite] starts it and answers its id); [follow], which each query of the index calls,
  * looks at it at most once each [FOLLOW_INTERVAL], apart from the query, and runs it again, after a back-off, when it
  * did not end clean and a run again may end otherwise. Nothing looks at a debt while no query comes: the queries are
- * what need it. A debt lives as long as this node: one owed when the node stops is lost (#8958).
+ * what need it. A debt persisted in the index mapping's `_meta` is resumed by another node or after a restart
+ * ([resume]) and cleared once its task ends ([clear], #8958).
  */
 internal class ElasticsearchRewrites(
     private val client: ElasticsearchAsyncClient,
@@ -61,6 +62,8 @@ internal class ElasticsearchRewrites(
      */
     private val scope: CoroutineScope =
         CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineName("wow-elasticsearch-rewrites")),
+    /** Clears the persisted rewrite debt for [fields] on [index] once the rewrite has ended (#8958). */
+    private val clear: suspend (index: String, fields: List<String>) -> Unit = { _, _ -> },
 ) {
     private val owed = ConcurrentHashMap<String, Debt>()
 
@@ -102,6 +105,30 @@ internal class ElasticsearchRewrites(
     }
 
     /**
+     * Resumes a rewrite debt persisted in [index]'s mapping `_meta` for [fields] (for example after a restart or on
+     * another node, #8958): if this node already tracks a debt covering every field in [fields], does nothing;
+     * otherwise records the merged debt, refreshes the index and starts the rewrite.
+     */
+    suspend fun resume(index: String, fields: List<String>) {
+        if (fields.isEmpty()) return
+        var added: Debt? = null
+        owed.compute(index) { _, existing ->
+            if (existing != null && fields.all { it in existing.fields }) {
+                existing
+            } else {
+                val merged = if (existing == null) fields.distinct() else (existing.fields + fields).distinct()
+                Debt(merged, timeSource).also { added = it }
+            }
+        }
+        val debt = added ?: return
+        try {
+            start(index, debt)
+        } finally {
+            debt.release()
+        }
+    }
+
+    /**
      * Has the rewrite [index] owes looked at, if any, when it is due and no other look holds it; returns the look it
      * launched, or null. An index that owes nothing costs one map read. The look runs apart from the caller, a query of
      * the index, and never fails it, delays it or changes its answer: the rewrite is done once its task ended clean;
@@ -120,6 +147,7 @@ internal class ElasticsearchRewrites(
     @Suppress("TooGenericExceptionCaught") // Whatever fails a look leaves the rewrite owed, for a later look.
     private suspend fun look(index: String, debt: Debt) {
         try {
+            if (debt.done) return finish(index, debt)
             val task = debt.task ?: return start(index, debt)
             val status = read(task)
             if (status != null && !status.completed()) return
@@ -148,14 +176,15 @@ internal class ElasticsearchRewrites(
         null
     }
 
-    private fun ended(index: String, debt: Debt, ended: Ended?) {
+    private suspend fun ended(index: String, debt: Debt, ended: Ended?) {
         when {
             ended == null -> {
-                owed.remove(index, debt)
+                debt.markDone()
                 log.info { "Elasticsearch index [$index] indexed its earlier documents again for ${debt.fields}." }
+                finish(index, debt)
             }
             !ended.again -> {
-                owed.remove(index, debt)
+                debt.markDone()
                 log.error {
                     "Elasticsearch index [$index]: the rewrite of its earlier documents for ${debt.fields} " +
                         "${ended.why}. It is not run again: a document whose value does not fit the mapping of these " +
@@ -164,6 +193,7 @@ internal class ElasticsearchRewrites(
                         "aggregate's snapshots, an events index by raising its store's sink generation (Operate, " +
                         "Elasticsearch, Rebuild)."
                 }
+                finish(index, debt)
             }
             else -> {
                 val wait = debt.backOff(clear = true)
@@ -173,6 +203,13 @@ internal class ElasticsearchRewrites(
                 }
             }
         }
+    }
+
+    /** Clears the persisted debt for [debt] on [index] and drops it from [owed], unless a newer debt replaced it. */
+    private suspend fun finish(index: String, debt: Debt) {
+        if (owed[index] !== debt) return
+        clear(index, debt.fields)
+        owed.remove(index, debt)
     }
 
     /**
@@ -298,6 +335,15 @@ internal class ElasticsearchRewrites(
         @Volatile
         var unconfirmed: Boolean = false
             private set
+
+        /** Whether the rewrite itself ended (clean or given up), leaving only clearing the persisted `_meta` debt. */
+        @Volatile
+        var done: Boolean = false
+            private set
+
+        fun markDone() {
+            done = true
+        }
 
         /** Its mapping's call failed: no task, and the mapping is read before a rewrite, after a back-off. */
         fun mapFailed() {

@@ -266,6 +266,46 @@ class ServiceRouteTest {
     }
 
     @Test
+    fun `a collection of ObjectNode should emit the inline object tree schema, never a dangling ref`() {
+        val treeRoutes = SourceFile.kotlin(
+            "TreeCollectionRoutes.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.RouteMethod
+            import me.ahoo.wow.api.annotation.ServiceRoute
+            import tools.jackson.databind.node.ObjectNode
+
+            class TreeCollectionRoutes {
+                @ServiceRoute(method = RouteMethod.GET, path = "list")
+                suspend fun listItems(): List<ObjectNode> = emptyList()
+
+                @ServiceRoute(method = RouteMethod.POST, path = "set")
+                suspend fun uniqueItems(body: Set<ObjectNode>): Set<ObjectNode> = body
+
+                @ServiceRoute(method = RouteMethod.PUT, path = "bag")
+                suspend fun bagItems(body: Collection<ObjectNode?>): Collection<ObjectNode> = body.filterNotNull()
+            }
+            """.trimIndent(),
+        )
+        val (compilation, result) = compileModel("generate", options, treeRoutes)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        val file = compilation.workingDir.walkTopDown().first { it.isFile && it.name == "shop-server.json" }
+        file.readText().assert().doesNotContain("tools.jackson.databind.node.ObjectNode")
+        val parsed = ManifestFragmentFixtures.read(file)
+        parsed.defs.assert().isEmpty()
+        val routes = parsed.contexts.single().routes.associateBy { it.name }
+        val tree = mapOf("type" to "object")
+        routes.getValue("listItems").response.assert().isEqualTo(Manifest.arraySchema(tree))
+        routes.getValue("uniqueItems").request.assert().isEqualTo(Manifest.arraySchema(tree, unique = true))
+        routes.getValue("uniqueItems").response.assert().isEqualTo(Manifest.arraySchema(tree, unique = true))
+        routes.getValue("bagItems").request.assert().isEqualTo(
+            Manifest.arraySchema(mapOf("type" to listOf("object", "null"))),
+        )
+        routes.getValue("bagItems").response.assert().isEqualTo(Manifest.arraySchema(tree))
+    }
+
+    @Test
     fun `a route that binds wrongly, streams or answers a collection should fail the compilation`() {
         val broken = SourceFile.kotlin(
             "Broken.kt",

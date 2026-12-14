@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.runtime.command
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -360,6 +362,255 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         node.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
         reparks.get().assert().isEqualTo(0)
         innerLedger.parked(intakeId, ref).assert().isNull()
+        requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
+    }
+
+    @Test
+    fun `a rejection a retry settled stays rejected after a crash after resolve (#8967)`(): Unit = runBlocking {
+        val store = Checkpoints()
+        val options = fastNodeOptions(maxAttempts = 1).let {
+            it.copyWith(subscription = it.subscription.copyWith(checkpointInterval = 1.hours, stopTimeout = 1.hours))
+        }
+        val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(checkpoints = store) }
+        val first = stockNode("stock-1", backends = backends, options = options, models = listOf(items.model)).also {
+            items.node = it
+            it.start()
+        }
+        val intakeId = SubscriptionId(STOCK, CommandIntake.NAME)
+        val ledger = stockBackends.backends(STOCK).ledger
+        reserve("c-0", 1, item)
+        items.failCommand = "c-r"
+        reserve("c-r", AVAILABLE, item)
+        eventually { ledger.parked(intakeId, ref) != null }
+        restock("c-s")
+        eventually { handled(first) == 3L }
+        items.failCommand = null
+        first.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+        requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
+        ledger.parked(intakeId, ref).assert().isNull()
+        items.stored.getValue("c-s").assert().isGreaterThanOrEqualTo(2L)
+        crash(first, store)
+        val second = node("stock-2")
+        eventually { handled(second) == 3L }
+        requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
+    }
+
+    @Test
+    fun `a rejection a retry settled stays rejected after a crash after commit and before resolve (#8967)`(): Unit =
+        runBlocking {
+            val store = Checkpoints()
+            val innerLedger = stockBackends.backends(STOCK).ledger
+            val failResolve = AtomicBoolean(false)
+            val ledger = object : FailureLedger by innerLedger {
+                override suspend fun resolve(
+                    subscription: SubscriptionId,
+                    ref: AggregateRef,
+                    partition: Int,
+                    parking: Long?,
+                ): ParkedAggregate? {
+                    if (failResolve.get()) {
+                        error("crashed before resolve")
+                    }
+                    return innerLedger.resolve(subscription, ref, partition, parking)
+                }
+            }
+            val backends = BackendFactory { context ->
+                stockBackends.backends(context).copyWith(checkpoints = store, ledger = ledger)
+            }
+            val options = fastNodeOptions(maxAttempts = 1).let {
+                it.copyWith(
+                    subscription = it.subscription.copyWith(checkpointInterval = 1.hours, stopTimeout = 1.hours)
+                )
+            }
+            val first = stockNode(
+                "stock-1",
+                backends = backends,
+                options = options,
+                models = listOf(items.model)
+            ).also {
+                items.node = it
+                it.start()
+            }
+            val intakeId = SubscriptionId(STOCK, CommandIntake.NAME)
+            reserve("c-0", 1, item)
+            items.failCommand = "c-r"
+            reserve("c-r", AVAILABLE, item)
+            eventually { innerLedger.parked(intakeId, ref) != null }
+            restock("c-s")
+            eventually { handled(first) == 3L }
+            items.failCommand = null
+            failResolve.set(true)
+            runCatching { first.context(STOCK).intake!!.retry(CommandIntake.NAME, ref) }.exceptionOrNull()
+                .assert().isNotNull()
+            requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
+            innerLedger.parked(intakeId, ref)!!.fromPosition.assert().isEqualTo(2L)
+            crash(first, store)
+            val second = node("stock-2")
+            second.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+            eventually { handled(second) == 3L }
+            requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
+        }
+
+    @Test
+    fun `a trailing rejection in a retry holds a later live command until the checkpoint passes it (#8967)`(): Unit =
+        runBlocking {
+            val store = Checkpoints()
+            val options = fastNodeOptions(maxAttempts = 1).let {
+                it.copyWith(
+                    subscription = it.subscription.copyWith(checkpointInterval = 1.hours, stopTimeout = 1.hours)
+                )
+            }
+            val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(checkpoints = store) }
+            val first = stockNode(
+                "stock-1",
+                backends = backends,
+                options = options,
+                models = listOf(items.model)
+            ).also {
+                items.node = it
+                it.start()
+            }
+            val intakeId = SubscriptionId(STOCK, CommandIntake.NAME)
+            val ledger = stockBackends.backends(STOCK).ledger
+            reserve("c-0", 1, item)
+            items.failCommand = "c-r"
+            reserve("c-r", AVAILABLE, item)
+            eventually { ledger.parked(intakeId, ref) != null }
+            items.failCommand = null
+            // Retry settles c-r alone (unrecorded) and resolves before c-s arrives live.
+            first.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+            ledger.parked(intakeId, ref).assert().isNull()
+            // Live c-s must wait until the checkpoint passes c-r (position >= 2) before committing.
+            restock("c-s")
+            eventually { items.stored.containsKey("c-s") }
+            items.stored.getValue("c-s").assert().isGreaterThanOrEqualTo(2L)
+            eventually { handled(first) == 3L }
+            crash(first, store)
+            val second = node("stock-2")
+            eventually { handled(second) == 3L }
+            requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
+        }
+
+    @Test
+    fun `a retry waiting past an unrecorded command does not pass another aggregate or deadlock on queued live copies (#8967)`():
+        Unit = runBlocking {
+        val other = generateSequence(0) { it + 1 }.map { "i-$it" }
+            .first { Partitioner.partitionOf(ITEM.ref(TENANT, it), PARTITIONS) == Partitioner.partitionOf(ref, PARTITIONS) }
+        val store = Checkpoints()
+        val innerLedger = stockBackends.backends(STOCK).ledger
+        val currentEntryReached = CompletableDeferred<Unit>()
+        val currentEntryContinue = CompletableDeferred<Unit>()
+        val retryReads = AtomicInteger()
+        val armed = AtomicBoolean(false)
+        val ledger = object : FailureLedger by innerLedger {
+            override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
+                // Read #1 = placeOf, #2 = worker.retry (sets State.Retrying), #3 = ParkedRetryRun.currentEntry
+                // (after State.Retrying is set, before retryEntries reads offsets.end).
+                if (armed.get() && ref == this@IntakeUnrecordedHoldTest.ref && retryReads.incrementAndGet() == 3) {
+                    currentEntryReached.complete(Unit)
+                    currentEntryContinue.await()
+                }
+                return innerLedger.parked(subscription, ref)
+            }
+        }
+        val options = fastNodeOptions(maxAttempts = 1).let {
+            it.copyWith(subscription = it.subscription.copyWith(checkpointInterval = 1.hours, stopTimeout = 1.hours))
+        }
+        val backends = BackendFactory { context ->
+            stockBackends.backends(context).copyWith(checkpoints = store, ledger = ledger)
+        }
+        val first = stockNode("stock-1", backends = backends, options = options, models = listOf(items.model)).also {
+            items.node = it
+            it.start()
+        }
+        val intakeId = SubscriptionId(STOCK, CommandIntake.NAME)
+        // c-0 (seq 1) commits; c-r (seq 2) fails transiently and parks.
+        reserve("c-0", 1, item)
+        items.failCommand = "c-r"
+        reserve("c-r", 1, item)
+        eventually { innerLedger.parked(intakeId, ref) != null }
+        items.failCommand = null
+
+        val otherEntered = CompletableDeferred<Unit>()
+        val otherGate = CompletableDeferred<Unit>()
+        items.gates[other] = otherGate
+        items.onDecide = { cmd ->
+            if (cmd.id == "c-g") otherEntered.complete(Unit)
+        }
+
+        // Start retry and hold right inside ParkedRetryRun.currentEntry so State.Retrying is active.
+        armed.set(true)
+        val retrying = async { first.context(STOCK).intake!!.retry(CommandIntake.NAME, ref) }
+        currentEntryReached.await()
+
+        // seq 3: other aggregate (gated); seq 4: c-u (unrecorded); seq 5: c-s (restock).
+        // Because ref is in State.Retrying, live admission enqueues c-u and c-s behind the retry in ref's lane.
+        reserve("c-g", 1, other)
+        reserve("c-u", AVAILABLE, item)
+        restock("c-s")
+        // Wait for live admission to reach seq 5 (inFlight == 3: c-g, c-u, c-s) before retryEntries reads offsets.end.
+        eventually {
+            first.context(STOCK).intake!!.positions()
+                .firstOrNull { it.partition == Partitioner.partitionOf(ref, PARTITIONS) }?.inFlight == 3
+        }
+
+        // Let retryEntries read c-r (commits), c-u (rejected, unrecorded), and wait before c-s.
+        currentEntryContinue.complete(Unit)
+        eventually { "c-u" in items.decided }
+
+        // While c-g holds the watermark at 2, the checkpoint must not pass c-g and c-s must not run yet.
+        checkpoint(first, ref).assert().isLessThan(3L)
+        ("c-s" in items.decided).assert().isFalse()
+
+        // Releasing other's c-g lets the watermark pass c-u (whose queued live copy was drained), saves checkpoint >= 4,
+        // and lets c-s commit and the retry resolve without deadlocking.
+        otherGate.complete(Unit)
+        withTimeout(10.seconds) { retrying.await() }.assert().isEqualTo(RetryOutcome.RESOLVED)
+        items.stored.getValue("c-s").assert().isGreaterThanOrEqualTo(4L)
+        requestsOf(ref).assert().containsExactly("r-c-0", "r-c-r", "r-c-s")
+
+        crash(first, store)
+        val second = node("stock-2")
+        eventually { handled(second) == 5L }
+        requestsOf(ref).assert().containsExactly("r-c-0", "r-c-r", "r-c-s")
+    }
+
+    @Test
+    fun `a stop does not wait for a retry waiting on a down checkpoint store (#8967)`(): Unit = runBlocking {
+        val store = Checkpoints()
+        val options = fastNodeOptions(maxAttempts = 1).let {
+            it.copyWith(subscription = it.subscription.copyWith(checkpointInterval = 1.hours, stopTimeout = 1.hours))
+        }
+        val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(checkpoints = store) }
+        val first = stockNode("stock-1", backends = backends, options = options, models = listOf(items.model)).also {
+            items.node = it
+            it.start()
+        }
+        val intakeId = SubscriptionId(STOCK, CommandIntake.NAME)
+        val ledger = stockBackends.backends(STOCK).ledger
+        reserve("c-0", 1, item)
+        items.failCommand = "c-r"
+        reserve("c-r", AVAILABLE, item)
+        eventually { ledger.parked(intakeId, ref) != null }
+        restock("c-s")
+        eventually { handled(first) == 3L }
+        items.failCommand = null
+        store.down = true
+
+        val retrying = async { runCatching { first.context(STOCK).intake!!.retry(CommandIntake.NAME, ref) } }
+        eventually { store.asked.any { it >= 2L } }
+        // c-s must not commit while the checkpoint store is unreachable.
+        ("c-s" in items.decided).assert().isFalse()
+        // Stopping must not block for the 1-hour stopTimeout.
+        withTimeout(10.seconds) { first.stop() }
+        nodes -= first
+        retrying.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+        requestsOf(ref).assert().containsExactly("r-c-0")
+
+        store.down = false
+        val second = node("stock-2")
+        second.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+        eventually { handled(second) == 3L }
         requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
     }
 

@@ -69,7 +69,6 @@ import me.ahoo.wow.query.resolve.operandValue
 import me.ahoo.wow.query.resolve.requiredOperandValue
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryViolation
-import me.ahoo.wow.spi.access.AccessValues
 import org.bson.BsonType
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -180,7 +179,7 @@ internal object MongoMatchCompiler {
             filter.value,
             filter.stringComparison,
         )
-        is StartsWithFilter -> regex(
+        is StartsWithFilter -> tenantKeyedStartsWith(filter, admitted, scope) ?: regex(
             filter.field.resolve(admitted, scope),
             filter.field,
             filter.value,
@@ -203,7 +202,8 @@ internal object MongoMatchCompiler {
             Filters.gte(filter.field.resolve(admitted, scope), filter.lowerBound.requiredOperand()),
             Filters.lte(filter.field.resolve(admitted, scope), filter.upperBound.requiredOperand()),
         )
-        is ContainsAllFilter -> Filters.all(filter.field.resolve(admitted, scope), filter.values.map { it.operand() })
+        is ContainsAllFilter -> tenantKeyedAll(filter.field, filter.values, admitted, scope)
+            ?: Filters.all(filter.field.resolve(admitted, scope), filter.values.map { it.operand() })
         is IsEmptyFilter -> Filters.size(filter.field.resolve(admitted, scope), 0)
         is IsNullFilter -> isNull(filter.field, admitted, scope)
         is IsNotNullFilter -> isNotNull(filter.field, admitted, scope)
@@ -273,11 +273,11 @@ internal object MongoMatchCompiler {
     }
 
     /**
-     * An equality or an `$in` of a stream's built-in access attribute ([AccessValues.OWNER], [AccessValues.SPACE]) on
-     * the `events` model, as the match of its tenant-scoped key (`access_key.<attribute>`), whose sparse
-     * index the log keeps instead of the attribute's: one key for each tenant the query requires and each value. Null,
-     * the attribute's own path, for a query that requires no tenant (`tenant=*`), which then reads the attribute by no
-     * index, a scan; and for any other field, model, operand or element scope.
+     * An equality or an `$in` of a stream's access attribute (built-in or declared, #8919) on the `events` model, as
+     * the match of its tenant-scoped key (`access_key.<attribute>`), whose sparse index the log keeps: one key for
+     * each tenant the query requires and each scalar value (`String`, integral, `Boolean`). Null, the attribute's own
+     * path, for a query that requires no tenant (`tenant=*`), which then reads the attribute by no index, a scan; and
+     * for any other field, model, operand (`null`, list, decimal) or element scope.
      */
     private fun tenantKeyed(
         field: QueryField<*>,
@@ -285,17 +285,81 @@ internal object MongoMatchCompiler {
         admitted: AdmittedQuery<*>,
         scope: String?,
     ): Bson? {
-        if (scope != ROOT || admitted.model != QueryModel.EVENTS) return null
-        val attribute = field.resolve(admitted, scope).removePrefix(MongoEventLog.ACCESS + ".")
-            .takeIf { it == AccessValues.OWNER || it == AccessValues.SPACE } ?: return null
-        // An operand that is not a string, an equality to null or to a list, reads the attribute itself: by no index,
-        // never a lost or added row.
-        val tenants = (admitted.query as? FilterCapable<*>)?.filter?.let(::requiredTenants) ?: return null
-        val strings = values.map { it.operandValue() as? String ?: return null }
-        val keys = tenants.flatMap { tenant -> strings.map { MongoAccess.key(tenant, it) } }.distinct()
-        val path = MongoEventLog.ACCESS_KEY + "." + attribute
+        val attribute = accessAttribute(field, admitted, scope) ?: return null
+        val tenants = requiredTenantsOf(admitted) ?: return null
+        val perTenant = encodeAll(tenants, values.map { it.operandValue() }) ?: return null
+        val keys = perTenant.flatten().distinct()
+        val path = "${MongoEventLog.ACCESS_KEY}.$attribute"
         return keys.singleOrNull()?.let { Filters.eq(path, it) } ?: Filters.`in`(path, keys)
     }
+
+    /**
+     * A `ContainsAllFilter` (`CONTAINS` / `CONTAINS_ANY`) of a stream's access attribute on the `events` model, as the
+     * match of `access_key.<attribute>` (#8919): one value delegates to [tenantKeyed] (`eq` / `$in`), several values
+     * use `$all` per required tenant (OR'd across multiple tenants). Empty values or non-keyable operands fall back to
+     * `access.<attribute>`.
+     */
+    private fun tenantKeyedAll(
+        field: QueryField<*>,
+        values: List<Any?>,
+        admitted: AdmittedQuery<*>,
+        scope: String?,
+    ): Bson? {
+        if (values.size == 1) return tenantKeyed(field, values, admitted, scope)
+        val attribute = accessAttribute(field, admitted, scope) ?: return null
+        val tenants = requiredTenantsOf(admitted) ?: return null
+        val perTenant = encodeAll(tenants, values.map { it.operandValue() }) ?: return null
+        if (perTenant.isEmpty()) return MATCH_NONE_FILTER
+        val path = "${MongoEventLog.ACCESS_KEY}.$attribute"
+        val branches = perTenant.map { Filters.all(path, it) }
+        return branches.singleOrNull() ?: Filters.or(branches)
+    }
+
+    private fun encodeAll(tenants: Set<String>, operands: List<Any?>): List<List<String>>? {
+        if (tenants.isEmpty()) {
+            return if (operands.all { MongoAccess.keyOrNull("", it) != null }) emptyList() else null
+        }
+        return tenants.map { tenant ->
+            operands.map { MongoAccess.keyOrNull(tenant, it) ?: return null }
+        }
+    }
+
+    /**
+     * A `StartsWithFilter` of a stream's string access attribute on the `events` model, as a rooted prefix regex on
+     * `access_key.<attribute>` (`^<tenantPrefix><escapedPrefix>`, #8919), which bounds the sparse index scan to the
+     * required tenant(s) and matches strings only (never `L`- or `B`-prefixed non-string keys).
+     */
+    private fun tenantKeyedStartsWith(
+        filter: StartsWithFilter,
+        admitted: AdmittedQuery<*>,
+        scope: String?,
+    ): Bson? {
+        val attribute = accessAttribute(filter.field, admitted, scope) ?: return null
+        val tenants = requiredTenantsOf(admitted) ?: return null
+        if (tenants.isEmpty()) return MATCH_NONE_FILTER
+        val path = "${MongoEventLog.ACCESS_KEY}.$attribute"
+        val branches = tenants.map { tenant ->
+            regex(
+                path,
+                filter.field,
+                filter.value,
+                filter.stringComparison,
+                before = "^" + MongoAccess.prefix(tenant).escapeRegex(),
+            )
+        }
+        return branches.singleOrNull() ?: Filters.or(branches)
+    }
+
+    /** Top-level `access.<name>` attribute name on the `events` model at root scope, or null otherwise. */
+    private fun accessAttribute(field: QueryField<*>, admitted: AdmittedQuery<*>, scope: String?): String? {
+        if (scope != ROOT || admitted.model != QueryModel.EVENTS) return null
+        val path = field.resolve(admitted, scope)
+        val name = path.removePrefix(MongoEventLog.ACCESS + ".")
+        return name.takeIf { it != path && it.isNotEmpty() && '.' !in it }
+    }
+
+    private fun requiredTenantsOf(admitted: AdmittedQuery<*>): Set<String>? =
+        (admitted.query as? FilterCapable<*>)?.filter?.let(::requiredTenants)
 
     /**
      * The tenants every record [filter] matches belongs to, as admission requires them: a tenant's equality, an `OR`

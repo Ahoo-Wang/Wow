@@ -289,6 +289,16 @@ class Expectations<S : Any> @InternalWowApi constructor(
         val schedules = scheduleEvents()
         val set = schedules.filterIsInstance<ScheduleSet>().firstOrNull { it.key == key }
             ?: throw AssertionError("Expected a schedule $key but got ${StructuralDiff.texts(schedules)}.")
+        val expectedTarget = target ?: stream.ref
+        if (set.target != expectedTarget) {
+            throw AssertionError("Expected $key for $expectedTarget but it is for ${set.target}.")
+        }
+        val expectedType = ClassPathCommandTypes.of().withModels { listOf(model) }
+            .nameOf(expectedTarget.type, command.javaClass)
+        if (set.commandType != expectedType) {
+            val expected = expectedType ?: command.javaClass.name
+            throw AssertionError("Expected $key to schedule $expected but it scheduled ${set.commandType}.")
+        }
         val scheduled = codec.decodeTree(set.command, command.javaClass)
         // Compared as its target reads it, and named without its write-only values ([StructuralDiff.ofCommands]).
         val differences = StructuralDiff.ofCommands(command, scheduled, "command")
@@ -297,10 +307,6 @@ class Expectations<S : Any> @InternalWowApi constructor(
         }
         if (rule != null && set.rule != rule) {
             throw AssertionError("Expected $key due as $rule but it is due as ${set.rule}.")
-        }
-        val expectedTarget = target ?: stream.ref
-        if (set.target != expectedTarget) {
-            throw AssertionError("Expected $key for $expectedTarget but it is for ${set.target}.")
         }
     }
 

@@ -155,9 +155,9 @@ internal object RetryResolver {
                 "or 0 for not given"
         }
         val multiplier = arguments.double(MULTIPLIER)
-        if (multiplier != 0.0 && multiplier < 1.0) {
-            problems += "$where is annotated @Retry(multiplier = $multiplier): a backoff never shrinks, so it is at " +
-                "least 1, or 0 for not given"
+        if (!multiplier.isFinite() || (multiplier != 0.0 && multiplier < 1.0)) {
+            problems += "$where is annotated @Retry(multiplier = $multiplier): a backoff never shrinks, so it is a " +
+                "finite number at least 1, or 0 for not given"
         }
         return RetryBinding(
             maxAttempts = maxAttempts.takeIf { it > 0 },
@@ -166,7 +166,7 @@ internal object RetryResolver {
             timeout = duration(where, TIMEOUT, arguments, problems),
             recoverable = classes(arguments.types(RECOVERABLE)),
             unrecoverable = classes(arguments.types(UNRECOVERABLE)),
-            multiplier = multiplier.takeIf { it >= 1.0 },
+            multiplier = multiplier.takeIf { it.isFinite() && it >= 1.0 },
             systemic = classes(arguments.types(SYSTEMIC)),
         ).takeUnless { it.isEmpty }
     }

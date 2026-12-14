@@ -171,8 +171,18 @@ class ArchitectureTest {
         )
         root.writeSource(
             ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/Jackson2Defaults.kt",
+            "package me.ahoo.wow.runtime\nprivate val mapper = JsonMapper.builderWithJackson2Defaults().build()\n",
+        )
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
+            "me/ahoo/wow/runtime/DirectBuilder.kt",
+            "package me.ahoo.wow.runtime\nprivate val mapper = JsonMapper.Builder(JsonFactory()).build()\n",
+        )
+        root.writeSource(
+            ArchitectureRules.RUNTIME.dir,
             "me/ahoo/wow/runtime/SafeUse.kt",
-            "package me.ahoo.wow.runtime\nfun wowJsonMapper(): JsonMapper = WowJson.mapper\n",
+            "package me.ahoo.wow.runtime\nfun wowJsonMapper(builder: JsonMapper.Builder): JsonMapper = WowJson.mapper\n",
         )
         root.writeSource(
             ArchitectureRules.COMPILER.dir,
@@ -185,6 +195,8 @@ class ArchitectureTest {
             "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/DirectJsonMapper.kt",
             "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/DirectObjectMapper.kt",
             "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/SharedMapper.kt",
+            "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/Jackson2Defaults.kt",
+            "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/DirectBuilder.kt",
         )
     }
 

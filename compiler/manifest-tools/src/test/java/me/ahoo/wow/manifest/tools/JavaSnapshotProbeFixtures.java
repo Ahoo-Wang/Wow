@@ -16,9 +16,13 @@ package me.ahoo.wow.manifest.tools;
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -68,6 +72,9 @@ public final class JavaSnapshotProbeFixtures {
         public Runnable[] interfaceArray = new Runnable[0];
 
         @JsonIgnore
+        public Runnable[] nullInterfaceArray = null;
+
+        @JsonIgnore
         public Iterable<String> iterableField = new ArrayList<>();
 
         @JsonIgnore
@@ -84,6 +91,53 @@ public final class JavaSnapshotProbeFixtures {
 
         @JsonIgnore
         public PlainJavaValue plainBean = new PlainJavaValue();
+
+        @JsonIgnore
+        public PlainJavaValue nullPlainBean = null;
+    }
+
+    public static class JavaGenericBox<T> {
+        public String label = "b";
+        public T payload = null;
+    }
+
+    public static class JavaContentNullsState {
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        public Map<String, String> labels = new LinkedHashMap<>();
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        public List<String> items = new ArrayList<>();
+
+        @JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        public String[] arrayItems = new String[0];
+
+        @SuppressWarnings("rawtypes")
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        public Iterable rawIterable = new ArrayList();
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        public java.util.EnumSet<StateSnapshotProbeTest.Color> enumSet =
+            java.util.EnumSet.noneOf(StateSnapshotProbeTest.Color.class);
+    }
+
+    public static class JavaSingleChoiceContainers {
+        public String id = "i";
+
+        @JsonIgnore
+        public StateSnapshotProbeTest.SingleChoice[] choiceArray =
+            new StateSnapshotProbeTest.SingleChoice[]{StateSnapshotProbeTest.SingleChoice.ONLY};
+
+        @JsonIgnore
+        public List<StateSnapshotProbeTest.SingleChoice> choiceList =
+            Collections.singletonList(StateSnapshotProbeTest.SingleChoice.ONLY);
+
+        @JsonIgnore
+        public Map<String, StateSnapshotProbeTest.SingleChoice> choiceMap =
+            Collections.singletonMap("__wow_probe__", StateSnapshotProbeTest.SingleChoice.ONLY);
+
+        @JsonIgnore
+        public Optional<StateSnapshotProbeTest.SingleChoice> choiceOpt =
+            Optional.of(StateSnapshotProbeTest.SingleChoice.ONLY);
     }
 
     public static class PrivateNoArgWithCreator {

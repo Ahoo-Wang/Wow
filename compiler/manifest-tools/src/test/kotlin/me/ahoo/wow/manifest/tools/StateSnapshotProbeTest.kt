@@ -15,12 +15,15 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonIgnoreType
 import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.UnheldStateMembers.Why
+import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.type.TypeBindings
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.time.Duration
@@ -32,6 +35,7 @@ import java.time.ZonedDateTime
 import java.util.AbstractQueue
 import java.util.AbstractSequentialList
 import java.util.ArrayDeque
+import java.util.Date
 import java.util.Deque
 import java.util.EnumMap
 import java.util.EnumSet
@@ -53,6 +57,8 @@ import java.util.concurrent.LinkedBlockingDeque
 import kotlin.reflect.KMutableProperty1
 import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.jvm.javaField
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration as KotlinDuration
 
 class StateSnapshotProbeTest {
     enum class Color { RED, BLUE }
@@ -463,42 +469,109 @@ class StateSnapshotProbeTest {
 
     class NonEmptyReadableState(var tag: String = "init")
 
+    @JsonIgnoreType
+    data class SecretTag(val value: String = "s")
+
+    class GenericBox<T>(val label: String = "b") {
+        var payload: T? = null
+        var items: List<T> = emptyList()
+        var keyed: Map<T, T> = emptyMap()
+    }
+
+    class GenericRequiredCtorBox<T>(val item: T) {
+        var held: Int = 0
+    }
+
+    class BoundGenericLateinit<T : Any> {
+        lateinit var item: T
+        var tag: String = ""
+    }
+
+    data class ChoiceAndName(val choice: SingleChoice, val name: String)
+
+    data class GenericPair<A, B>(val first: A, val second: B)
+
+    class CurrentAwareScalars {
+        var fixedLocalDateTime: LocalDateTime = LocalDateTime.of(2025, 1, 2, 3, 4)
+        var fixedOffsetDateTime: OffsetDateTime = OffsetDateTime.parse("2025-01-02T03:04:05Z")
+        var fixedZonedDateTime: ZonedDateTime = ZonedDateTime.parse("2025-01-02T03:04:05Z")
+        var fixedDate: Date = Date(1000L)
+        var otherDate: Date = Date(5000L)
+        var nullableOnlyEnum: SingleChoice? = SingleChoice.ONLY
+        var choiceAndName: ChoiceAndName = ChoiceAndName(SingleChoice.ONLY, "-wow-probe")
+        var genericPair: GenericPair<String, Int> = GenericPair("-wow-probe", 7)
+    }
+
+    class KotlinDurationHolder(
+        var kotlinDur: KotlinDuration = 5.seconds,
+        var kotlinDurNull: KotlinDuration? = null,
+    )
+
+    class SingleChoiceContainers {
+        var id: String = "i"
+
+        @JsonIgnore
+        var choiceArray: Array<SingleChoice> = arrayOf(SingleChoice.ONLY)
+
+        @JsonIgnore
+        var choiceOpt: Optional<SingleChoice> = Optional.of(SingleChoice.ONLY)
+
+        @JsonIgnore
+        var choiceList: List<SingleChoice> = listOf(SingleChoice.ONLY)
+
+        @JsonIgnore
+        var choiceMap: Map<String, SingleChoice> = mapOf("__wow_probe__" to SingleChoice.ONLY)
+    }
+
     private fun kotlinSlotOf(owner: Class<*>, propertyName: String): StateSnapshotProbe.Slot {
         val prop = owner.kotlin.declaredMemberProperties
             .filterIsInstance<KMutableProperty1<*, *>>()
             .first { it.name == propertyName }
-        return StateSnapshotProbe.kotlinSlot(owner, prop, requireNotNull(prop.javaField))
+        return StateSnapshotProbe.kotlinSlot(
+            StateJson.mapper.constructType(owner),
+            owner,
+            prop,
+            requireNotNull(prop.javaField),
+        )
     }
 
     private fun javaSlotOf(owner: Class<*>, fieldName: String): StateSnapshotProbe.Slot =
-        StateSnapshotProbe.javaSlot(owner, owner.getDeclaredField(fieldName))
+        StateSnapshotProbe.javaSlot(StateJson.mapper.constructType(owner), owner, owner.getDeclaredField(fieldName))
 
     @Test
     fun `roundTrips covers every supported scalar type in primitive, boxed, null, and non-null forms`() {
         val props = AllScalars::class.declaredMemberProperties
             .filterIsInstance<KMutableProperty1<*, *>>()
+        val ownerType = StateJson.mapper.constructType(AllScalars::class.java)
         props.forEach { prop ->
-            val slot = StateSnapshotProbe.kotlinSlot(AllScalars::class.java, prop, requireNotNull(prop.javaField))
+            val slot = StateSnapshotProbe.kotlinSlot(
+                ownerType,
+                AllScalars::class.java,
+                prop,
+                requireNotNull(prop.javaField),
+            )
             StateSnapshotProbe.roundTrips(slot).assert().describedAs(prop.name).isEqualTo(true)
         }
     }
 
     @Test
-    fun `roundTrips returns null when probe cannot construct a value distinct from current`() {
+    fun `roundTrips generates distinct values for date-time and Any while returning null for non-null single-constant enum`() {
         StateSnapshotProbe.roundTrips(kotlinSlotOf(SameAsProbeScalars::class.java, "fixedDateTime"))
-            .assert().isNull()
+            .assert().isEqualTo(true)
         StateSnapshotProbe.roundTrips(kotlinSlotOf(SameAsProbeScalars::class.java, "onlyEnum"))
             .assert().isNull()
         StateSnapshotProbe.roundTrips(kotlinSlotOf(SameAsProbeScalars::class.java, "anySame"))
-            .assert().isNull()
+            .assert().isEqualTo(true)
     }
 
     @Test
     fun `roundTrips verifies held Kotlin containers, arrays, optionals, and identity-equals objects`() {
         val props = KotlinContainersHeld::class.declaredMemberProperties
             .filterIsInstance<KMutableProperty1<*, *>>()
+        val ownerType = StateJson.mapper.constructType(KotlinContainersHeld::class.java)
         props.forEach { prop ->
             val slot = StateSnapshotProbe.kotlinSlot(
+                ownerType,
                 KotlinContainersHeld::class.java,
                 prop,
                 requireNotNull(prop.javaField),
@@ -576,17 +649,19 @@ class StateSnapshotProbeTest {
         listOf(
             "ignoredArray",
             "ignoredSameLenArray",
+            "interfaceArray",
             "iterableField",
             "interfaceList",
             "wildcardList",
             "deepList",
             "interfaceKeyMap",
+            "plainBean",
         ).forEach { field ->
             StateSnapshotProbe.roundTrips(
                 javaSlotOf(JavaSnapshotProbeFixtures.JavaIgnoredContainers::class.java, field),
             ).assert().describedAs(field).isEqualTo(false)
         }
-        listOf("interfaceArray", "plainBean").forEach { field ->
+        listOf("nullInterfaceArray", "nullPlainBean").forEach { field ->
             StateSnapshotProbe.roundTrips(
                 javaSlotOf(JavaSnapshotProbeFixtures.JavaIgnoredContainers::class.java, field),
             ).assert().describedAs(field).isNull()
@@ -597,12 +672,13 @@ class StateSnapshotProbeTest {
     fun `roundTrips exercises instantiation fallbacks, uninstantiable types, and lateinit initialization`() {
         val dummySlot = kotlinSlotOf(AbstractHolder::class.java, "count")
         StateSnapshotProbe.roundTrips(dummySlot).assert().isNull()
+        val intType = StateJson.mapper.constructType(Int::class.javaPrimitiveType!!)
         StateSnapshotProbe.roundTrips(
             StateSnapshotProbe.Slot(
-                ownerType = MarkerFace::class.java,
-                rawType = Int::class.javaPrimitiveType!!,
+                ownerType = StateJson.mapper.constructType(MarkerFace::class.java),
+                valueType = intType,
                 kotlinType = null,
-                genericType = Int::class.javaPrimitiveType!!,
+                memberBindings = TypeBindings.emptyBindings(),
                 nullable = false,
                 read = { 0 },
                 write = { _, _ -> },
@@ -610,10 +686,10 @@ class StateSnapshotProbeTest {
         ).assert().isNull()
         StateSnapshotProbe.roundTrips(
             StateSnapshotProbe.Slot(
-                ownerType = Color::class.java,
-                rawType = Int::class.javaPrimitiveType!!,
+                ownerType = StateJson.mapper.constructType(Color::class.java),
+                valueType = intType,
                 kotlinType = null,
-                genericType = Int::class.javaPrimitiveType!!,
+                memberBindings = TypeBindings.emptyBindings(),
                 nullable = false,
                 read = { 0 },
                 write = { _, _ -> },
@@ -704,8 +780,10 @@ class StateSnapshotProbeTest {
     fun `roundTrips supports concrete collections, queues, and maps without crashing on non-comparable TreeSet (#9292)`() {
         val heldProps = ConcreteContainersHeld::class.declaredMemberProperties
             .filterIsInstance<KMutableProperty1<*, *>>()
+        val concreteOwnerType = StateJson.mapper.constructType(ConcreteContainersHeld::class.java)
         heldProps.forEach { prop ->
             val slot = StateSnapshotProbe.kotlinSlot(
+                concreteOwnerType,
                 ConcreteContainersHeld::class.java,
                 prop,
                 requireNotNull(prop.javaField),
@@ -764,10 +842,10 @@ class StateSnapshotProbeTest {
     fun `roundTrips handles non-uninitialized read-back errors, no-arg bean ctor and lateinit fallbacks (#9290)`() {
         var reads = 0
         val throwingReadSlot = StateSnapshotProbe.Slot(
-            ownerType = NonEmptyReadableState::class.java,
-            rawType = String::class.java,
+            ownerType = StateJson.mapper.constructType(NonEmptyReadableState::class.java),
+            valueType = StateJson.mapper.constructType(String::class.java),
             kotlinType = null,
-            genericType = String::class.java,
+            memberBindings = TypeBindings.emptyBindings(),
             nullable = false,
             read = { target ->
                 reads++
@@ -784,5 +862,87 @@ class StateSnapshotProbeTest {
             .assert().isEqualTo(true)
         StateSnapshotProbe.roundTrips(kotlinSlotOf(RequiredNoArgBeanCtor::class.java, "tag"))
             .assert().isEqualTo(true)
+    }
+
+    private fun genericSlotOf(
+        ownerType: tools.jackson.databind.JavaType,
+        propertyName: String,
+    ): StateSnapshotProbe.Slot {
+        val owner = ownerType.rawClass
+        val prop = owner.kotlin.declaredMemberProperties
+            .filterIsInstance<KMutableProperty1<*, *>>()
+            .first { it.name == propertyName }
+        return StateSnapshotProbe.kotlinSlot(ownerType, owner, prop, prop.javaField!!)
+    }
+
+    @Test
+    fun `roundTrips preserves bound generic JavaType arguments for Kotlin and Java holders (#9319)`() {
+        val tf = StateJson.mapper.typeFactory
+        val ignoredBoxType = tf.constructParametricType(GenericBox::class.java, SecretTag::class.java)
+        StateSnapshotProbe.roundTrips(genericSlotOf(ignoredBoxType, "payload")).assert().isEqualTo(false)
+
+        val stringBoxType = tf.constructParametricType(GenericBox::class.java, String::class.java)
+        StateSnapshotProbe.roundTrips(genericSlotOf(stringBoxType, "payload")).assert().isEqualTo(true)
+        StateSnapshotProbe.roundTrips(genericSlotOf(stringBoxType, "items")).assert().isEqualTo(true)
+        StateSnapshotProbe.roundTrips(genericSlotOf(stringBoxType, "keyed")).assert().isEqualTo(true)
+
+        val intBoxType = tf.constructParametricType(GenericBox::class.java, Int::class.javaObjectType)
+        StateSnapshotProbe.roundTrips(genericSlotOf(intBoxType, "keyed")).assert().isEqualTo(true)
+
+        val genericCtorType = tf.constructParametricType(GenericRequiredCtorBox::class.java, String::class.java)
+        StateSnapshotProbe.roundTrips(genericSlotOf(genericCtorType, "held")).assert().isEqualTo(true)
+
+        val genericLateinitType = tf.constructParametricType(BoundGenericLateinit::class.java, String::class.java)
+        StateSnapshotProbe.roundTrips(genericSlotOf(genericLateinitType, "tag")).assert().isEqualTo(true)
+
+        val javaIgnoredBox = tf.constructParametricType(
+            JavaSnapshotProbeFixtures.JavaGenericBox::class.java,
+            SecretTag::class.java,
+        )
+        StateSnapshotProbe.roundTrips(
+            StateSnapshotProbe.javaSlot(
+                javaIgnoredBox,
+                JavaSnapshotProbeFixtures.JavaGenericBox::class.java,
+                JavaSnapshotProbeFixtures.JavaGenericBox::class.java.getDeclaredField("payload"),
+            ),
+        ).assert().isEqualTo(false)
+    }
+
+    @Test
+    fun `roundTrips propagates current across date-time, custom, nullable enum, and single-choice containers (#9319)`() {
+        val currentAwareType = StateJson.mapper.constructType(CurrentAwareScalars::class.java)
+        CurrentAwareScalars::class.declaredMemberProperties
+            .filterIsInstance<KMutableProperty1<*, *>>()
+            .forEach { prop ->
+                val slot = StateSnapshotProbe.kotlinSlot(
+                    currentAwareType,
+                    CurrentAwareScalars::class.java,
+                    prop,
+                    prop.javaField!!,
+                )
+                StateSnapshotProbe.roundTrips(slot).assert().describedAs(prop.name).isEqualTo(true)
+            }
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(KotlinDurationHolder::class.java, "kotlinDur"))
+            .assert().isEqualTo(true)
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(KotlinDurationHolder::class.java, "kotlinDurNull"))
+            .assert().isEqualTo(true)
+
+        listOf("choiceArray", "choiceOpt", "choiceList", "choiceMap").forEach { name ->
+            StateSnapshotProbe.roundTrips(kotlinSlotOf(SingleChoiceContainers::class.java, name))
+                .assert().describedAs("kotlin:$name").isEqualTo(false)
+            val javaSlot = javaSlotOf(JavaSnapshotProbeFixtures.JavaSingleChoiceContainers::class.java, name)
+            StateSnapshotProbe.roundTrips(javaSlot)
+                .assert().describedAs("java:$name").isEqualTo(false)
+        }
+
+        val strType = StateJson.mapper.constructType(String::class.java)
+        val anyType = StateJson.mapper.constructType(Any::class.java)
+        val intType = StateJson.mapper.constructType(Int::class.javaObjectType)
+        val runnableType = StateJson.mapper.constructType(Runnable::class.java)
+        StateSnapshotProbe.mapKeyFor(null).assert().isEqualTo("__wow_probe__")
+        StateSnapshotProbe.mapKeyFor(strType).assert().isEqualTo("__wow_probe__")
+        StateSnapshotProbe.mapKeyFor(anyType).assert().isEqualTo("__wow_probe__")
+        StateSnapshotProbe.mapKeyFor(intType).assert().isEqualTo(7)
+        StateSnapshotProbe.mapKeyFor(runnableType).assert().isEqualTo("__wow_probe__")
     }
 }
