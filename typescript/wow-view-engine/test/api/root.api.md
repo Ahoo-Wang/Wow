@@ -2909,7 +2909,20 @@ export interface ReferenceBand {
 }
 
 // @public
+export interface ReferenceFilterValue {
+    // (undocumented)
+    items: ReferenceItem[];
+}
+
+// @public
 export type ReferenceId = string | number;
+
+// @public
+export interface ReferenceItem {
+    // (undocumented)
+    id: string | number;
+    label: string;
+}
 
 // @public
 export type ReferenceLabel = {

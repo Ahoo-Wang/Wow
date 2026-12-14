@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine exports, generated from its 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine` exports — 440 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine` exports — 442 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -302,7 +302,9 @@ Every name `@ahoo-wang/wow-view-engine` exports — 440 — with its kind and th
 | `RecordViewConfig` | interface | Every layout's settings are stored together, so switching between them keeps the others'; `layout` only records the current choice. | — |
 | `RecordViewRuntime` | interface | Paging and selection belong to Record alone. | — |
 | `ReferenceBand` | interface | A stretch of one value axis, `from` below `to`, shaded behind the marks. | — |
+| `ReferenceFilterValue` | interface | Stored value of a `reference` condition: the selected items and their label snapshots. | — |
 | `ReferenceId` | type | A reference id, as a row holds it and `OptionSource.resolve` is asked. | — |
+| `ReferenceItem` | interface | One selected item of a `reference` condition. | — |
 | `ReferenceLabel` | type | What a reference id reads as right now. | — |
 | `ReferenceLabelReader` | interface | How a view reads reference ids as names: what one id reads as now, and a subscription that says when that may have changed. | — |
 | `ReferenceLabelTimeoutError` | class | A lookup that took longer than `RuntimeLimits.referenceTimeout`. | — |

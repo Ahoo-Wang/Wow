@@ -247,6 +247,8 @@ export {
 export {
   type DateTimePreset,
   type ComparisonOperatorName,
+  type ReferenceFilterValue,
+  type ReferenceItem,
   type RelativeDateDirection,
   type RelativeDateUnit,
 } from './filter/values.js';

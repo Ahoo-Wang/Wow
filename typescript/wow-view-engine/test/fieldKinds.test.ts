@@ -30,6 +30,9 @@ import {
   type FilterLeaf,
   type FilterOperatorName,
   type FilterTree,
+  type FilterValue,
+  type ReferenceFilterValue,
+  type ReferenceItem,
 } from '../src/index.js';
 import { booleanFieldKind } from '../src/filter/kinds/boolean.js';
 import {
@@ -827,6 +830,13 @@ describe('value guards', () => {
     // question, and it has its own sentence for the answer.
     expect(isNumberRange([2, 1])).toBe(true);
     expect(isReferenceFilterValue({ items: 'no' })).toBe(false);
+    const item: ReferenceItem = { id: 'u-1', label: 'Alice' };
+    const referenceValue: ReferenceFilterValue = { items: [item] };
+    expect(isReferenceFilterValue(referenceValue)).toBe(true);
+    const asFilterValue: FilterValue = {
+      items: [{ id: 'u-1', label: 'Alice' }],
+    } satisfies ReferenceFilterValue;
+    expect(isReferenceFilterValue(asFilterValue)).toBe(true);
     expect(isDateTimeFilterValue({ type: 'other' })).toBe(false);
     expect(isDateTimeFilterValue('today')).toBe(false);
     expect(isDateTimeFilterValue({ type: 'preset', preset: 'nope' })).toBe(
