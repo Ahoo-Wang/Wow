@@ -223,10 +223,16 @@ const Hop: {
 };
 
 // @public
+export function httpStatusOf(error: unknown): number | undefined;
+
+// @public
 export function isCommandFailedError(error: unknown): error is CommandFailedError;
 
 // @public
 export function isCommandRejectedError(error: unknown): error is CommandRejectedError;
+
+// @public
+export function isNotFoundProblem(error: unknown): boolean;
 
 // @public
 export function isProblem(value: unknown): value is Problem;
@@ -258,6 +264,9 @@ export interface Problem {
     // (undocumented)
     readonly violations?: readonly Violation[];
 }
+
+// @public
+export function problemOf(error: unknown): Problem | undefined;
 
 // @public
 export function readProblem(response: Response): Promise<Problem>;
@@ -331,6 +340,9 @@ export interface Violation {
     readonly message: string;
     readonly path: string;
 }
+
+// @public
+export function violationsMessage(source: unknown, separator?: string): string | undefined;
 
 // @public
 export class WowProblemError extends Error {

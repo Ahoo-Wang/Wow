@@ -10,8 +10,8 @@
       "reason": "Raised 2026-11-10 to 13,700 B, about 17% over the 11,731 B measured then, as typescript/AGENTS.md sets a ceiling: the module boundaries of X-88 (descriptor.ts split into descriptor.ts, fieldDescriptor.ts and semanticTypes.ts, content unchanged) cost 34 B over the 11,697 B measured before, which the 1.6% margin left would not hold across the splits to come. Raised 2026-09-25, about 18% over the 10,075 B measured then: N3 expression builders, intended growth."
     },
     "./errors": {
-      "gzip": 4500,
-      "reason": "Set 2026-12-12 at 4,500 B, about 17% over the 3,828 B measured then, as typescript/AGENTS.md sets a ceiling: the error classes (WowProblemError, CommandRejectedError), type guards, framework error codes and RFC 9457 problem helpers without CommandClient or Fetcher (#9053)."
+      "gzip": 5800,
+      "reason": "Raised 2026-12-14 to 5,800 B, about 17% over the 4,943 B measured, as typescript/AGENTS.md sets a ceiling: added cycle-safe cause-chain helpers (httpStatusOf, problemOf, violationsMessage, isNotFoundProblem) in src/errorHelpers.ts (#9483). Set 2026-12-12 at 4,500 B, about 17% over the 3,828 B measured then, as typescript/AGENTS.md sets a ceiling: the error classes (WowProblemError, CommandRejectedError), type guards, framework error codes and RFC 9457 problem helpers without CommandClient or Fetcher (#9053)."
     },
     "./routes": {
       "gzip": 11500,

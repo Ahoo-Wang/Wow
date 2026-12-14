@@ -3,6 +3,7 @@
 export * from './client.js';
 export * from './contract.js';
 export * from './dataset_wording/index.js';
+export * from './enums.js';
 export * from './manifest.js';
 export * from './routes.js';
 export * from './types.js';

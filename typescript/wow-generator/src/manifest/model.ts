@@ -214,6 +214,16 @@ export interface AccessModel {
   readonly integer: boolean;
 }
 
+/** A string enumeration wording key of a bounded context (`<TypeName>` or `<TypeName>.<property>...`). */
+export interface EnumWordingModel {
+  /** The constant member name in `<Context>EnumWordingKeys` (e.g. `ORDER_STATE__STATUS`). */
+  readonly constant: string;
+  /** The wording lookup key (e.g. `OrderState.status`, `SalesBillingAfterSale.refundStatus`, `TaskStatus`). */
+  readonly key: string;
+  /** The string literal values of the enumeration, in schema order. */
+  readonly values: readonly string[];
+}
+
 /** A bounded context and what its modules declare. */
 export interface ContextModel {
   readonly name: string;
@@ -236,6 +246,8 @@ export interface ContextModel {
   readonly commands: readonly RoutingCommandModel[];
   /** Its service routes, in the Manifest's order. */
   readonly routes: readonly ServiceRouteModel[];
+  /** The string enumeration wording keys reachable from this context, sorted by key. */
+  readonly enums: readonly EnumWordingModel[];
   /** The marks of the recursive types declared in it, its `textNumbers.ts`. */
   readonly textNumbers: readonly TextNumbersDeclaration[];
 }

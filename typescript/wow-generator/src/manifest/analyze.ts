@@ -40,6 +40,7 @@ import {
   memberName,
 } from './names';
 import { type Position, SchemaTypes, wordsOf } from './schemaTypes';
+import { collectEnumWordings } from './enums';
 import { knownValues } from './knownValues';
 import { serviceRouteModel } from './serviceRoutes';
 import { TextNumbers } from './textNumbers';
@@ -66,6 +67,7 @@ export function analyzeManifest(document: ManifestDocument): {
   const types = new SchemaTypes(manifest.$defs ?? {});
   const contexts = manifest.contexts;
   const reach = new Map<string, string>();
+  const contextReach = new Map<string, string[]>();
   for (const context of contexts) {
     const roots = [
       ...(context.aggregates ?? []).flatMap(aggregate =>
@@ -77,7 +79,9 @@ export function analyzeManifest(document: ManifestDocument): {
         ...types.references(route.parameters),
       ]),
     ];
-    for (const key of types.closure(roots).sort(compareNames)) {
+    const closure = types.closure(roots).sort(compareNames);
+    contextReach.set(context.name, closure);
+    for (const key of closure) {
       if (!reach.has(key)) reach.set(key, context.name);
     }
   }
@@ -166,7 +170,15 @@ export function analyzeManifest(document: ManifestDocument): {
     file: `${reach.get(key)}/textNumbers.ts`,
   }));
   const contextModels = contexts
-    .map(context => contextModel(types, numbers, context))
+    .map(context =>
+      contextModel(
+        types,
+        numbers,
+        context,
+        (contextReach.get(context.name) ?? []).filter(key => declared.has(key)),
+        sent,
+      ),
+    )
     // Declared once every mark that refers to one is known.
     .map(context => ({
       ...context,
@@ -323,6 +335,8 @@ function contextModel(
   types: SchemaTypes,
   numbers: TextNumbers,
   context: ManifestContext,
+  declaredKeys: readonly string[],
+  sent: ReadonlySet<string>,
 ): Omit<ContextModel, 'textNumbers'> {
   return {
     name: context.name,
@@ -348,6 +362,7 @@ function contextModel(
     routes: (context.routes ?? []).map(route =>
       serviceRouteModel(types, numbers, context, route),
     ),
+    enums: collectEnumWordings(types, declaredKeys, sent),
   };
 }
 

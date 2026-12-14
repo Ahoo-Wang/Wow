@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 139 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 143 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -134,8 +134,10 @@ Every name `@ahoo-wang/wow-client` exports — 139 — with its kind and the fir
 | `formatWaitPlan` | function | A wait plan as the `Wow-Wait` header spells it: its hops, in order, separated by `>`; the inverse of `parseWaitPlan`. | — |
 | `formatWaitTimeout` | function | A wait timeout as the `Wow-Wait-Timeout` header spells it: milliseconds as `<n>s` when whole seconds, else `<n>ms`. | — |
 | `getWowClientOptions` | function | Returns the default `WowClientOptions` resolved for `fetcher`, or for `@ahoo-wang/fetcher`'s default fetcher when `fetcher` is omitted. | — |
+| `httpStatusOf` | function | Finds the HTTP status code associated with `error` by walking its `cause` (and Fetcher `exchange.error`) chain with cycle protection. | — |
 | `isCommandFailedError` | function | Whether `error` is a `CommandFailedError`. | — |
 | `isCommandRejectedError` | function | Whether `error` is a `CommandRejectedError`. | — |
+| `isNotFoundProblem` | function | Whether `error` (or any entry in its cycle-safe `cause` chain) represents a not-found failure: HTTP `404`, `FrameworkErrorCodes.QUERY_NOT_FOUND`, or `FrameworkErrorCodes.AGGREGATE_NOT_FOUND`. | — |
 | `isProblem` | function | Whether `value` reads as a problem: an object with a numeric `status`. | — |
 | `isWowProblemError` | function | Whether `error` is a `WowProblemError`. | — |
 | `iterateAll` | function | Iterates all records matching `query` page by page, narrowing each yielded record to `query.projection.include` (`Projected`). | — |
@@ -143,6 +145,7 @@ Every name `@ahoo-wang/wow-client` exports — 139 — with its kind and the fir
 | `parseHop` | function | The hop one part of a `Wow-Wait` value spells; see `parseWaitPlan`: a keyword of ASCII letters, then, after optional white space, an argument in parentheses that holds none, white space around it ignored. | — |
 | `parseJson` | function | `text` read as `JSON.parse` reads it, but each number `marks` marks comes back as its exact text, a string. | — |
 | `parseWaitPlan` | function | The plan a `Wow-Wait` value spells, as the service reads it: hops separated by `>`, each `accepted`, `committed`, `snapshot`, `queryable` or `handled(subscription)`, with its context in parentheses (`committed(ctx)`, `handled(ctx/subscription)`); the inverse of `formatWaitPlan`. | — |
+| `problemOf` | function | Finds the RFC 9457 `Problem` associated with `error` by walking its `cause` (and Fetcher `exchange.error`) chain with cycle protection. | — |
 | `readAllPages` | function | Collects all records matching `query` across pages into an array, narrowing each record to `query.projection.include` (`Projected`). | — |
 | `readProblem` | function | The problem a response that did not succeed carries: its body when it is a problem (or a code the `type` names), else one made of its status. | — |
 | `requestIdOf` | function | The request id (`Wow-Request-Id`) a command or service route call that failed with `error` was sent with: also after a failure no server answered (the network, a proxy, an abort), so the request can be retried with the same id. | — |
@@ -154,5 +157,6 @@ Every name `@ahoo-wang/wow-client` exports — 139 — with its kind and the fir
 | `textNumbersMap` | function | The marks of a map's values (an object's dynamic keys), optionally beside declared `members`: `textNumbersMap(true)` reads every value of a `Record<string, int64>` as its exact text; `textNumbersMap(true, { color: {} })` keeps the declared `color` property unmarked while reading every other key as its exact text (#9030). | — |
 | `textNumbersOr` | function | The marks of a value that is either an exact number or an object or array marked `marks`: `textNumbersOr({ amount: true })` reads `12.50` and `{ "amount": 12.50 }` both as their text. | — |
 | `toWowProblemError` | function | The `WowProblemError` of an error a request rejected with: the fetcher's `ExchangeError` of a response that is not 2xx, read as a problem. | — |
+| `violationsMessage` | function | Extracts and joins deduplicated, trimmed field-violation messages from `source`, preserving first-seen order. | — |
 
 :::
