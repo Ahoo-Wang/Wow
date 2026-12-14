@@ -100,6 +100,8 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 忽略大小写的 `contains`、`starts-with` 或 `ends-with` 以 `regexp` 发送，`value` 的每个字母成为与它折叠在一起的所有字符组成的字符类（`äR` 即 `[Ää][Rr]`），因为 Elasticsearch 自己的 `case_insensitive` 只折叠 ASCII 字母。它与每个后端的比较方式相同，都按 Unicode 的简单大小写折叠（[查询语言](../reference/query-language#strings)）。它的模式最多 1,000 个字符，即 Elasticsearch 默认的 `index.max_regex_length`，约合 `value` 的 250 个字母：更长的 `value` 在发出任何请求之前就被回答 `storage-unsupported`。调高索引设置不会调高这个上限。
 
+**`contains` 与 `ends-with` 的前导通配符代价。** 区分大小写的 `contains` 和 `ends-with` 过滤会翻译为 `keyword` 字段上的前导通配符 `wildcard` 查询（`*value*` 或 `*value`），忽略大小写的 `contains` 和 `ends-with` 则翻译为带前导通配符的 `regexp` 查询。与 `eq` 或区分大小写的 `starts-with`（编译为 `prefix` 查询）不同，前导通配符必须在每个分片上扫描该字段的整个词项字典，查询代价随字段不同取值的数量增长，在高基数字段和大索引上可能变慢或消耗大量 CPU。大规模场景下，精确匹配优先使用 `eq`，前缀匹配优先使用区分大小写的 `starts-with`，自然语言文本检索则优先在 `@QueryText` 字段上使用按词 `search`（[全文检索](#full-text-search)）。
+
 在聚合的 `elements` 作用域内（Elasticsearch 在只保存各元素字段、不保存根记录键的嵌套文档上求值），`ANY`、`FIRST` 和 `LAST` 无法按根记录的键（`tenantId`、`aggregateId` 或 `version`）打破并列：`ANY` 返回匹配元素中出现次数最多的值，而非按记录键排序的第一个值；`FIRST` 和 `LAST` 在 `orderBy` 并列时按分片的内部顺序决定结果（不同分片数下可能不同）。在根记录层级上，三者均遵循标准的并列打破规则。
 
 状态和事件 body 中的字符串字段映射为带 `ignore_above: 8191` 的 `keyword`，以免超过 Lucene 32,766 字节词项上限的值导致写入失败。超过 8,191 个字符的字符串仍保存在 `_source` 中，快照加载和列表行均可原样读回，根层级的 `exists` 与 `isNull` 过滤也仍通过 `_ignored` 识别它；但它不会被索引，也没有 doc value：等值、范围、字面匹配、排序、`TERMS` 分组、表达式以及基于 doc value 的 `ANY`、`FIRST` 和 `LAST` 聚合都会跳过它。
@@ -159,7 +161,7 @@ Sink 所用的账号在事件索引上需要：`index`（或 `write`），用于
 
 每个 Sink 都作为名为 `wow.elasticsearch-sink.<aggregate>` 的订阅运行，所以它从检查点续读；它的新一代，即存储的 `sink.generation` 调到 n 之后的 `wow.elasticsearch-sink@<n>.<aggregate>`，从日志开头开始（[重建](#rebuild)）。宿主会自行启动这些 Sink，只有存储的这一项配置：对 `query.events.store` 指向的每个 Elasticsearch 存储，它把正好这些聚合的流写入该存储，不论服务是否发布它们。
 
-**索引只增不减**：每次提交一个文档，Wow 不删除任何文档。它没有保留期限，也不能滚动：事件别名只指向一个索引（[索引及其别名](#indices-and-aliases)），所以不能给它挂 ILM 滚动策略。运维可以按 `commit_time`（提交时间，epoch 毫秒）清理旧提交：对别名执行 `POST /<alias>/_delete_by_query`，用 `commit_time` 上的 `range` 查询。被清理的提交从该索引服务的 `events` 查询中消失；日志仍保留它，访问属性的盖章会跳过索引中不再有的文档。Sink 的新一代会重新写入每次提交，包括被清理的那些（[重建](#rebuild)）。
+**索引只增不减**：每次提交一个文档，Wow 不删除任何文档。在 `ddl: auto` 下，Wow 不声明 `number_of_shards`，因此 Elasticsearch 默认以单个主分片创建 `<name>--1`，且没有保留期限或自动滚动：事件别名只指向一个索引（[索引及其别名](#indices-and-aliases)），所以不能给它挂 ILM 滚动策略，除非提前规划分片，否则该聚合的每次提交都会落在这一个主分片上。由于具体索引的主分片数无法原地修改，高写入量的事件索引应在增长变大前规划好分片数——可以在 `ddl: validate` 下预先以所需的 `number_of_shards` 创建 `<name>--1` 及其写别名 `<name>`，或者在 `ddl: auto` 建索引前配置匹配 `[<prefix>_]wow_events__*` 的 Elasticsearch 索引模板（`number_of_shards` 不在 Wow 的布局检查范围内）。运维可以按 `commit_time`（提交时间，epoch 毫秒）清理旧提交：对别名执行 `POST /<alias>/_delete_by_query`，用 `commit_time` 上的 `range` 查询。被清理的提交从该索引服务的 `events` 查询中消失；日志仍保留它，访问属性的盖章会跳过索引中不再有的文档。Sink 的新一代会重新写入每次提交，包括被清理的那些（[重建](#rebuild)）。
 
 ## 作聚合唯一的快照存储 {#only-snapshot-store}
 
