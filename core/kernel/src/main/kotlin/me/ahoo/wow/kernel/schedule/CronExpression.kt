@@ -232,7 +232,14 @@ class CronExpression private constructor(
             return bits
         }
 
-        private fun addPart(bits: BitSet, part: String, min: Int, max: Int, names: Map<String, Int>) {
+        private fun addPart(
+            bits: BitSet,
+            part: String,
+            min: Int,
+            max: Int,
+            names: Map<String, Int>,
+            wrapZeroEnd: Boolean = false,
+        ) {
             require(part.isNotEmpty()) { "an empty entry in a list" }
             val (range, step) = part.split('/', limit = 2).let { it[0] to it.getOrNull(1) }
             val every = step?.let {
@@ -242,10 +249,7 @@ class CronExpression private constructor(
             } ?: 1
             val (start, end) = when {
                 range == "*" || range == "?" -> min to max
-                '-' in range -> {
-                    val (low, high) = range.split('-', limit = 2)
-                    value(low, min, max, names) to value(high, min, max, names)
-                }
+                '-' in range -> rangeBounds(range, min, max, names, wrapZeroEnd)
                 // `x/n` runs from x to the end of the field.
                 step != null -> value(range, min, max, names) to max
                 else -> value(range, min, max, names).let { it to it }
@@ -254,6 +258,21 @@ class CronExpression private constructor(
             for (value in start..end step every) {
                 bits.set(value)
             }
+        }
+
+        private fun rangeBounds(
+            range: String,
+            min: Int,
+            max: Int,
+            names: Map<String, Int>,
+            wrapZeroEnd: Boolean,
+        ): Pair<Int, Int> {
+            val (low, high) = range.split('-', limit = 2)
+            val from = value(low, min, max, names)
+            val rawTo = value(high, min, max, names)
+            // In day-of-week fields both 0 and 7 are Sunday, so ranges ending in SUN/0 run through 7 (#9354).
+            val to = if (wrapZeroEnd && from > 0 && rawTo == 0) max else rawTo
+            return from to to
         }
 
         private fun value(text: String, min: Int, max: Int, names: Map<String, Int>): Int {
@@ -310,7 +329,7 @@ class CronExpression private constructor(
                         }
                     }
 
-                    else -> addPart(cron, part, 0, MAX_WEEKDAY, DAY_NAMES)
+                    else -> addPart(cron, part, 0, MAX_WEEKDAY, DAY_NAMES, wrapZeroEnd = true)
                 }
             }
             val iso = BitSet(MAX_WEEKDAY + 1)

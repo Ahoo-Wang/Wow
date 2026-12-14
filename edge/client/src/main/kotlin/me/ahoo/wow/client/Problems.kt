@@ -30,6 +30,7 @@ import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.time.format.ResolverStyle
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -226,14 +227,24 @@ object Problems {
 
     private fun JsonNode.text(field: String): String? = get(field)?.takeIf { it.isString }?.asString()
 
+    /**
+     * Largest `Retry-After` delay-seconds accepted: `Number.MAX_SAFE_INTEGER / 1000`, aligned with TypeScript
+     * `parseRetryAfter` so neither client saturates to `Duration.INFINITE` or overflows safe millisecond integers (#9348).
+     */
+    private const val MAX_DELAY_SECONDS = 9_007_199_254_740L
+
+    /** Strict RFC 1123 HTTP-date parser, rejecting impossible calendar dates (`31 Apr`) and `24:00:00` (#9349). */
+    private val HTTP_DATE_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.RFC_1123_DATE_TIME.withResolverStyle(ResolverStyle.STRICT)
+
     /** A `Retry-After` (RFC 9110): delay seconds (`1*DIGIT`), or an HTTP date, as the time left until it; null when neither. */
     internal fun retryAfterOf(value: String, now: Instant = Instant.now()): Duration? {
         val trimmed = value.trim()
         if (trimmed.isNotEmpty() && trimmed.all { it in '0'..'9' }) {
-            return trimmed.toLongOrNull()?.seconds
+            return trimmed.toLongOrNull()?.takeIf { it <= MAX_DELAY_SECONDS }?.seconds
         }
         return try {
-            val at = ZonedDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()
+            val at = ZonedDateTime.parse(trimmed, HTTP_DATE_FORMATTER).toInstant()
             (at.toEpochMilli() - now.toEpochMilli()).coerceAtLeast(0).milliseconds
         } catch (_: DateTimeParseException) {
             null

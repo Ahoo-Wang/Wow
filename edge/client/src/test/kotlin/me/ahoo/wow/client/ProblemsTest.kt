@@ -148,12 +148,18 @@ class ProblemsTest {
             "5.5" to null,
             "1e3" to null,
             "2147483648" to 2_147_483_648L.seconds,
+            "9007199254740" to 9_007_199_254_740L.seconds,
+            "9007199254741" to null,
+            "4611686018427388" to null,
+            "1797120000000000000" to null,
+            Long.MAX_VALUE.toString() to null,
             "99999999999999999999" to null,
             "9".repeat(400) to null,
             "Tue, 20 Oct 2026 10:00:05 GMT" to 5.seconds,
             "TUE, 20 OCT 2026 10:00:05 GMT" to 5.seconds,
             "tue, 20 oct 2026 10:00:05 gmt" to 5.seconds,
             "Tue, 20 Oct 2026 10:00:05 +0000" to 5.seconds,
+            "Tue, 20 Oct 2026 09:00:05 -0100" to 5.seconds,
             "Tue, 20 Oct 2026 10:00:05 +00:00" to null,
             "Tue, 20 Oct 2026 10:00 GMT" to 0.seconds,
             "Tue, 20 Oct 2026 10:00:05 UTC" to null,
@@ -161,10 +167,43 @@ class ProblemsTest {
             "20 oct 2026 10:00:05 gmt" to 5.seconds,
             "Tue, 20 Oct 202610:00:05 GMT" to null,
             "Tue, 20 Oct 2026 09:00:00 GMT" to 0.seconds,
+            "Mon, 20 Oct 2026 10:00:05 GMT" to null,
+            "Tue, 20 Oct 2026 10:00:05 -1900" to null,
+            "Tue, 20 Oct 2026 10:00:05 +1801" to null,
+            "Tue, 20 Oct 2026 10:00:05 +0160" to null,
+            "Tue, 20 Oct 2026 10:00:60 GMT" to null,
+            "Tue, 20 Oct 2026 10:60:00 GMT" to null,
+            "Tue, 20 Oct 2026 24:00:00 GMT" to null,
+            "31 Apr 2026 10:00:05 GMT" to null,
+            "29 Feb 2026 10:00:05 GMT" to null,
+            "00 Oct 2026 10:00:05 GMT" to null,
             "soon" to null,
         )
         cases.forEach { (value, expected) ->
-            Problems.retryAfterOf(value, now).assert().isEqualTo(expected)
+            Problems.retryAfterOf(value, now).assert()
+                .describedAs("retryAfterOf($value)")
+                .isEqualTo(expected)
+        }
+    }
+
+    @Test
+    fun `Retry-After should handle leap days, offsets, and fall back to catalog wait on overflowing delay-seconds (#9348, #9349)`() {
+        Problems.retryAfterOf("Tue, 29 Feb 2028 10:00:05 GMT", Instant.parse("2028-02-29T10:00:00Z"))
+            .assert().isEqualTo(5.seconds)
+        Problems.retryAfterOf("Tue, 20 Oct 2026 00:30:05 +0100", Instant.parse("2026-10-19T23:30:00Z"))
+            .assert().isEqualTo(5.seconds)
+        // Overflowing 16-to-19-digit delay-seconds fall back to the error catalog wait instead of Duration.INFINITE.
+        val busy = """{"type":"urn:wow:error:wow.query.busy","title":"Busy","status":429,"code":"wow.query.busy"}"""
+        val overflowing = listOf(
+            "9007199254741",
+            "4611686018427388",
+            "1797120000000000000",
+            Long.MAX_VALUE.toString(),
+        )
+        overflowing.forEach { header ->
+            read(429, busy, header).retryAfter.assert()
+                .describedAs("fallback for Retry-After: $header")
+                .isEqualTo(1.seconds)
         }
     }
 

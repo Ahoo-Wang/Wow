@@ -654,14 +654,15 @@ object ArchitectureRules {
         }
 
     private val JSON_MAPPER_FACTORY = Regex(
-        """\b(?:JsonMapper\.(?:builder|shared)|ObjectMapper\.builder|JsonMapper|ObjectMapper|jacksonObjectMapper|jsonMapper|jacksonMapperBuilder)\s*[({]""",
+        """\b(?:JsonMapper\.(?:builder|builderWithJackson2Defaults|Builder|shared)|ObjectMapper\.builder|JsonMapper|ObjectMapper|jacksonObjectMapper|jsonMapper|jacksonMapperBuilder)\s*[({]""",
     )
     private val JSON_MAPPER_TOOLING = listOf("compiler/", "test/")
 
     /**
      * Production sources outside build/test tooling ([JSON_MAPPER_TOOLING]) that construct a Jackson JSON mapper
-     * directly (through `JsonMapper.builder(`, `JsonMapper.shared(`, `JsonMapper(`, `ObjectMapper(`,
-     * `ObjectMapper.builder(`, `jacksonObjectMapper(`, `jsonMapper(` / `jsonMapper {`, or `jacksonMapperBuilder(`).
+     * directly (through `JsonMapper.builder(`, `JsonMapper.builderWithJackson2Defaults(`, `JsonMapper.Builder(`,
+     * `JsonMapper.shared(`, `JsonMapper(`, `ObjectMapper(`, `ObjectMapper.builder(`, `jacksonObjectMapper(`,
+     * `jsonMapper(` / `jsonMapper {`, or `jacksonMapperBuilder(`).
      */
     fun jsonMapperBuilders(repositoryRoot: File): Set<String> =
         repositoryRoot.walkTopDown()
