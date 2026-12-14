@@ -96,10 +96,73 @@ class OpsConsoleViewStoreTest {
             "http://bad host:8086",
             "http://view-store:8086?x=1",
             "http://view-store:8086#frag",
+            "http://admin:secret@view-store:8086",
+            "https://user@view-store:8086",
+            "http://@view-store:8086",
+            "http://user:pass@[::1]:8086",
         ).forEach { bad ->
             assertThrows<IllegalArgumentException> {
                 ConsoleProperties(ConsoleProperties.ViewStore(upstreamUrl = bad)).viewStore.validate()
             }
+        }
+    }
+
+    @Test
+    fun `refusing invalid console view-store urls or base-path must not echo credentials in message or cause`() {
+        val secret = "s3cret-relay-pw"
+        val token = "tok-9911"
+        listOf(
+            "syntax" to "http://admin:$secret@bad host:8086",
+            "scheme" to "ftp://admin:$secret@view-store:8086",
+            "user-info" to "https://admin:$secret@view-store:8086",
+            "user-info-no-host" to "http://admin:$secret@/path",
+            "query" to "https://view-store:8086?apiKey=$token",
+            "fragment" to "https://view-store:8086#$token",
+            "user-info-and-query" to "https://admin:$secret@view-store:8086?apiKey=$token",
+        ).forEach { (kind, badUrl) ->
+            val failure = assertThrows<IllegalArgumentException> {
+                ConsoleProperties(ConsoleProperties.ViewStore(upstreamUrl = badUrl)).viewStore.validate()
+            }
+            failure.cause.assert().describedAs("$kind cause must be omitted").isNull()
+            val exposed = generateSequence<Throwable>(failure) { it.cause }
+                .joinToString("\n") { it.message.orEmpty() }
+            exposed.assert()
+                .describedAs("Validation failure for upstream-url ($kind)")
+                .doesNotContain(secret, token, "view-store:8086", "bad host")
+        }
+
+        val basePathSecret = "s3cret-basepath-pw"
+        val basePathFailure = assertThrows<IllegalArgumentException> {
+            ConsoleProperties(
+                ConsoleProperties.ViewStore(basePath = "https://admin:$basePathSecret@view-store.internal/vs"),
+            ).viewStore.validate()
+        }
+        basePathFailure.cause.assert().isNull()
+        basePathFailure.message.orEmpty().assert()
+            .describedAs("Validation failure for wow.console.view-store.base-path")
+            .doesNotContain(basePathSecret, "view-store.internal")
+    }
+
+    @Test
+    fun `starting ops-server with an invalid upstream-url must not leak credentials in the startup exception chain`() {
+        val secret = "s3cret-startup-pw"
+        val token = "tok-startup-42"
+        listOf(
+            "https://admin:$secret@view-store:8086?token=$token",
+            "https://admin:$secret@view-store:8086",
+            "http://admin:$secret@bad host:8086",
+        ).forEach { badUrl ->
+            val failure = assertThrows<Exception> {
+                startOps(
+                    "wow.console.view-store.enabled" to true,
+                    "wow.console.view-store.upstream-url" to badUrl,
+                )
+            }
+            val chain = generateSequence<Throwable>(failure) { it.cause }
+                .joinToString("\n") { it.message.orEmpty() }
+            chain.assert()
+                .describedAs("ops-server startup failure chain for invalid wow.console.view-store.upstream-url")
+                .doesNotContain(secret, token)
         }
     }
 

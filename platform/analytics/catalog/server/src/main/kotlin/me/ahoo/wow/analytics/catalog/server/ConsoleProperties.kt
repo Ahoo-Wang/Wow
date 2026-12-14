@@ -53,36 +53,45 @@ class ConsoleProperties(
                     !trimmed.contains('#') &&
                     trimmed.none { it.isWhitespace() || it.isISOControl() },
             ) {
-                "Invalid $PREFIX.view-store.base-path '$basePath': " +
-                    "must be empty or a same-origin path starting with '/'."
+                "Invalid $PREFIX.view-store.base-path: " +
+                    "must be empty or a same-origin path starting with '/'; " +
+                    "the value is not shown, as it may hold a credential."
             }
             return trimmed.trimEnd('/')
         }
 
         /**
-         * Validated and normalized internal upstream base URL (HTTP or HTTPS with host, trailing slashes removed, no
-         * query or fragment), or null when blank.
+         * Validated and normalized internal upstream base URL (HTTP or HTTPS with host, no user info, trailing slashes
+         * removed, no query or fragment), or null when blank.
          */
         fun normalizedUpstreamUrl(): String? {
             val trimmed = upstreamUrl.trim()
             if (trimmed.isEmpty()) return null
             val uri = try {
                 URI(trimmed)
-            } catch (ex: URISyntaxException) {
+            } catch (_: URISyntaxException) {
+                // Omit the URISyntaxException cause and raw value: both repeat the configured URL (#9309).
                 throw IllegalArgumentException(
-                    "Invalid $PREFIX.view-store.upstream-url '$upstreamUrl': must be a valid HTTP or HTTPS URI.",
-                    ex,
+                    "Invalid $PREFIX.view-store.upstream-url: must be a valid HTTP or HTTPS URI; " +
+                        "it is not shown, as a URL may hold a credential.",
                 )
             }
             val scheme = uri.scheme?.lowercase()
             require(scheme == "http" || scheme == "https") {
-                "Invalid $PREFIX.view-store.upstream-url '$upstreamUrl': scheme must be http or https."
+                "Invalid $PREFIX.view-store.upstream-url: scheme must be http or https; " +
+                    "it is not shown, as a URL may hold a credential."
+            }
+            require(uri.rawUserInfo == null && uri.rawAuthority?.contains('@') != true) {
+                "Invalid $PREFIX.view-store.upstream-url: must not contain user info; " +
+                    "it is not shown, as a URL may hold a credential."
             }
             require(!uri.host.isNullOrBlank()) {
-                "Invalid $PREFIX.view-store.upstream-url '$upstreamUrl': host is required."
+                "Invalid $PREFIX.view-store.upstream-url: host is required; " +
+                    "it is not shown, as a URL may hold a credential."
             }
             require(uri.rawQuery == null && uri.rawFragment == null) {
-                "Invalid $PREFIX.view-store.upstream-url '$upstreamUrl': must not contain query or fragment."
+                "Invalid $PREFIX.view-store.upstream-url: must not contain query or fragment; " +
+                    "it is not shown, as a URL may hold a credential."
             }
             return trimmed.trimEnd('/')
         }
