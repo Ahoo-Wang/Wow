@@ -14,6 +14,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PlusIcon } from 'lucide-react';
 import type { DashboardTab } from '../../model/index.js';
+import { MAX_DASHBOARD_TABS } from '../../model/dashboard.js';
 import type { DashboardController } from '../../react/index.js';
 import type { DashboardEditing } from '../../runtime/index.js';
 import { useSurfaceAnnouncer } from '../kit/Announcer.js';
@@ -108,7 +109,14 @@ export function DashboardTabs({
       }),
       messages.label('label.tabs.first-title'),
     );
-    if (id === null) return;
+    if (id === null) {
+      say(
+        messages.label('dashboard.tabs.too-many', {
+          max: MAX_DASHBOARD_TABS,
+        }),
+      );
+      return;
+    }
     // A new tab is where the author is going: shown, and its name ready to
     // be typed over.
     show(id);

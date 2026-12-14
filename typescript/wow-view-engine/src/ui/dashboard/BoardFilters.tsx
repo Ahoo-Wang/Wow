@@ -19,6 +19,7 @@ import {
   type DashboardField,
   type Issue,
 } from '../../model/index.js';
+import { MAX_DASHBOARD_FILTERS } from '../../model/dashboard.js';
 import type { DashboardController } from '../../react/index.js';
 import {
   Alert,
@@ -193,7 +194,17 @@ export function useBoardFilters({
       </>
     ),
     add: building && (
-      <AddFilterMenu dashboard={dashboard} onAdded={setSettingsOf} />
+      <AddFilterMenu
+        dashboard={dashboard}
+        onAdded={setSettingsOf}
+        onFull={() =>
+          say(
+            messages.label('dashboard.fields.too-many', {
+              max: MAX_DASHBOARD_FILTERS,
+            }),
+          )
+        }
+      />
     ),
     wiring: filter && (
       <WiringBar
