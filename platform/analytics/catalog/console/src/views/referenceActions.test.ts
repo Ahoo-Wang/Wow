@@ -21,6 +21,7 @@ import {
   bodyOf,
   formOf,
   REFERENCE_WORDS,
+  referenceActionMessages,
   referenceActions,
   referenceRoutes,
   textNumbersOf,
@@ -139,6 +140,25 @@ describe("the row actions on referenced aggregates", () => {
     expect(harness.form("customer.Wake")).toBeNull();
     expect(harness.state("customer.Wake", "o-2")).toMatchObject({
       reason: "此行没有引用 crm.customer。",
+    });
+    expect(
+      referenceActionMessages({ "shop.order_wide": ORDER_ACTIONS }),
+    ).toEqual({
+      "referenceActions.shop.order_wide.customer.SuspendCustomer.confirm":
+        "SuspendCustomer · customer on {count} rows?",
+      "referenceActions.shop.order_wide.customer.SuspendCustomer.confirm-one":
+        "SuspendCustomer · customer on {count} row?",
+    });
+    expect(
+      referenceActionMessages(
+        { "shop.order_wide": ORDER_ACTIONS },
+        REFERENCE_WORDS["zh-CN"],
+      ),
+    ).toEqual({
+      "referenceActions.shop.order_wide.customer.SuspendCustomer.confirm":
+        "对 {count} 行执行 SuspendCustomer · customer？",
+      "referenceActions.shop.order_wide.customer.SuspendCustomer.confirm-one":
+        "对 {count} 行执行 SuspendCustomer · customer？",
     });
   });
 

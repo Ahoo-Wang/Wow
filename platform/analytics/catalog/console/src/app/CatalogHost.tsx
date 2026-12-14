@@ -22,6 +22,7 @@ import { consoleBindings } from "@/views/bindings.ts";
 import { engineMessages } from "@/views/messages.ts";
 import {
   REFERENCE_WORDS,
+  referenceActionMessages,
   referenceActions,
   type ReferenceActions,
 } from "@/views/referenceActions.ts";
@@ -137,13 +138,20 @@ export function CatalogHost({ children }: { children: ReactNode }) {
       settings,
     ],
   );
+  const messages = useMemo(
+    () => ({
+      ...engineMessages(locale),
+      ...referenceActionMessages(served.references, REFERENCE_WORDS[locale]),
+    }),
+    [locale, served.references],
+  );
   return (
     <ServedProvider served={served}>
       <ViewHost
         engine={engine}
         router={useReactRouter()}
         locale={locale}
-        messages={engineMessages(locale)}
+        messages={messages}
         bindings={bindings}
         brand={BRAND}
         rememberColorMode={COLOR_MODE_STORAGE_KEY}

@@ -12,6 +12,10 @@
  */
 
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
+import {
+  defaultRecordConfig,
+  type DataViewDefinition,
+} from "@ahoo-wang/wow-view-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { catalogViewStorePermissions } from "@/views/engine.ts";
 import { SOURCES } from "@/views/sources.ts";
@@ -246,6 +250,19 @@ describe("catalog services viewStore wiring", () => {
     await services.engine.list(SOURCES);
     await services.datasets.refresh();
     expect(urls.some((url) => url.includes("/view-store/"))).toBe(false);
+    const permissions = services.engine.permissions(SOURCES);
+    expect(permissions.local).toBe(true);
+    expect(permissions.createPersonal).toBe(true);
+    expect(permissions.createShared).toBe(false);
+    expect(permissions.instance("personal:1").changeAudience).toBe(false);
+    const shared = services.engine.create(SOURCES, {
+      title: "Shared sources",
+      audience: "shared",
+      config: defaultRecordConfig(
+        services.engine.definitions.get(SOURCES) as DataViewDefinition,
+      ),
+    });
+    await expect(services.engine.save(shared)).rejects.toThrow();
   });
 
   it("wires WowViewStore and WowDatasetWordings with basePath when viewStore is enabled", async () => {

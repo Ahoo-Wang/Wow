@@ -15,6 +15,7 @@ import type { Fetcher } from "@ahoo-wang/fetcher";
 import { stringifyJson, type TextNumbers } from "@ahoo-wang/wow-client";
 import {
   actions,
+  text,
   type ActionForm,
   type ActionInput,
   type RecordActions,
@@ -70,6 +71,7 @@ export type ReferenceSend = (
 export const REFERENCE_WORDS = {
   en: {
     confirm: "{action} on {count} rows?",
+    "confirm-one": "{action} on {count} row?",
     body: "The catalog sends it to {aggregate}, as you: that service decides whether you may.",
     noReference: "This row refers to no {aggregate}.",
     rounded:
@@ -79,6 +81,7 @@ export const REFERENCE_WORDS = {
   },
   "zh-CN": {
     confirm: "对 {count} 行执行 {action}？",
+    "confirm-one": "对 {count} 行执行 {action}？",
     body: "目录以你的身份将其发送给 {aggregate}：由该服务决定你是否可以执行。",
     noReference: "此行没有引用 {aggregate}。",
     rounded:
@@ -243,13 +246,42 @@ function rounded(row: RecordRow, field: string): boolean {
   );
 }
 
+/** Message key for a reference action's confirmation title (with its `-one` plural form). */
+function confirmKey(dataset: string, field: string, command: string): string {
+  return `referenceActions.${dataset}.${field}.${command}.confirm`;
+}
+
+/**
+ * Confirmation title messages for served datasets' reference actions, in `t`'s
+ * language, so the view engine resolves the `-one` form for a single row while
+ * naming each service command.
+ */
+export function referenceActionMessages(
+  references: Readonly<Record<string, ReferenceActions>>,
+  t: (typeof REFERENCE_WORDS)["en"] = REFERENCE_WORDS.en,
+): Record<string, string> {
+  const messages: Record<string, string> = {};
+  for (const served of Object.values(references)) {
+    for (const field of served.fields) {
+      for (const command of field.commands) {
+        const action = `${command.name} · ${field.field}`;
+        const key = confirmKey(served.dataset, field.field, command.name);
+        messages[key] = t.confirm.replace("{action}", action);
+        messages[`${key}-one`] = t["confirm-one"].replace("{action}", action);
+      }
+    }
+  }
+  return messages;
+}
+
 /**
  * A served dataset's row actions (D238 ⑤, D257): each command a REFERENCE
  * field offers, on the aggregate whose id the row holds there, sent through
  * the catalog's relay (`send`), which sends it to the owning service as the
  * caller. That service authorizes it, and its refusal is said in its words.
  * Its words are `t`, the console's language's: the commands are the
- * services', not the definition's, so they are text, not keys.
+ * services', not the definition's, so their confirmation titles are keyed per
+ * command in `referenceActionMessages` so plural forms apply.
  */
 export function referenceActions(
   served: ReferenceActions,
@@ -275,7 +307,7 @@ export function referenceActions(
             ? { form: formOf(command.inputs, t) }
             : {}),
           confirm: {
-            title: t.confirm.replace("{action}", action),
+            title: text(confirmKey(served.dataset, field.field, command.name)),
             body: command.description
               ? `${command.description} ${t.body.replace("{aggregate}", aggregate)}`
               : t.body.replace("{aggregate}", aggregate),
