@@ -112,8 +112,13 @@ jobs:
           MEDIUM_RUNNER: ${{ vars.WOW_GCP_RUNNER_MEDIUM }}
         run: |
           # External fork pull requests never run on self-hosted runners (public repo safety).
+          # Keep `push` to `main` on free `ubuntu-latest` so back-to-back merges (whose older
+          # main runs get cancelled by concurrency) never steal GCP runner capacity from PRs
+          # waiting to merge; `gcp-cache-warm.yml` warms main's shared Gradle Build Cache.
           trusted=false
-          if [ "$EVENT_NAME" != "pull_request" ] || [ "$PR_HEAD_REPO" = "$REPOSITORY" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$PR_HEAD_REPO" = "$REPOSITORY" ]; then
+            trusted=true
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             trusted=true
           fi
           heavy="ubuntu-latest"

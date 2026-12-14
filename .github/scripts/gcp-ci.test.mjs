@@ -884,36 +884,127 @@ test('cache-node.tf startup script handles bcrypt hashes ($2a$/$2b$) safely unde
   }
 });
 
-test('prioritizeQueuedJobs places cache-writer runs first and drains remaining jobs FIFO', () => {
+test('prioritizeQueuedJobs places cache-writer first, drains oldest run completely (Run-Completion-First), and schedules heaviest jobs first within a run', () => {
   const ordered = prioritizeQueuedJobs([
     {
-      job: { id: 30, created_at: '2026-12-14T07:20:00Z' },
-      run: { created_at: '2026-12-14T07:20:00Z' },
+      job: { id: 30, run_id: 2, created_at: '2026-12-14T07:20:00Z' },
+      run: { id: 2, created_at: '2026-12-14T07:20:00Z' },
       selected: { label: 'gcp-c3d-16', profile: RUNNER_PROFILES['gcp-c3d-16'] },
     },
     {
-      job: { id: 10, created_at: '2026-12-14T07:10:00Z' },
-      run: { created_at: '2026-12-14T07:10:00Z' },
+      job: { id: 10, run_id: 1, created_at: '2026-12-14T07:10:00Z' },
+      run: { id: 1, created_at: '2026-12-14T07:10:00Z' },
       selected: { label: 'gcp-c3d-8', profile: RUNNER_PROFILES['gcp-c3d-8'] },
     },
     {
-      job: { id: 20, created_at: '2026-12-14T07:25:00Z' },
-      run: { created_at: '2026-12-14T07:25:00Z' },
+      job: { id: 20, run_id: 3, created_at: '2026-12-14T07:25:00Z' },
+      run: { id: 3, created_at: '2026-12-14T07:25:00Z' },
       selected: {
         label: 'gcp-c3d-16-cache-writer',
         profile: RUNNER_PROFILES['gcp-c3d-16-cache-writer'],
       },
     },
     {
-      job: { id: 15, created_at: '2026-12-14T07:10:00Z' },
-      run: { created_at: '2026-12-14T07:10:00Z' },
+      job: { id: 15, run_id: 1, created_at: '2026-12-14T07:10:05Z' },
+      run: { id: 1, created_at: '2026-12-14T07:10:00Z' },
       selected: { label: 'gcp-c3d-16', profile: RUNNER_PROFILES['gcp-c3d-16'] },
     },
   ]);
+  // Cache-writer (20) first; then run 1 with 16-vCPU (15) before 8-vCPU (10); then run 2 (30).
   assert.deepEqual(
     ordered.map(entry => entry.job.id),
-    [20, 10, 15, 30],
+    [20, 15, 10, 30],
   );
+});
+
+test('POST /reconcile requires valid OIDC identity and sweeps/drains on authorized calls', async () => {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+  const realFetch = globalThis.fetch;
+  let sweptTerminated = false;
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('oauth2.googleapis.com/tokeninfo')) {
+      if (u.includes('good-token')) {
+        return new Response(
+          JSON.stringify({
+            email: 'wow-ci-reconcile-sa@wow-ci.iam.gserviceaccount.com',
+            email_verified: 'true',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 400 });
+    }
+    if (u.includes('metadata.google.internal')) {
+      return new Response(JSON.stringify({ access_token: 'gcp-tok' }), {
+        status: 200,
+      });
+    }
+    if (u.includes('/access_tokens')) {
+      return new Response(JSON.stringify({ token: 'gh-tok' }), { status: 201 });
+    }
+    if (u.includes('TERMINATED')) {
+      sweptTerminated = true;
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    }
+    if (
+      u.includes('compute.googleapis.com') &&
+      (opts.method ?? 'GET') === 'GET'
+    ) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    }
+    if (u.includes('/actions/runs')) {
+      return new Response(JSON.stringify({ workflow_runs: [] }), {
+        status: 200,
+      });
+    }
+    return new Response('{}', { status: 200 });
+  };
+
+  const server = createServer({
+    projectId: 'wow-ci',
+    region: 'us-central1',
+    runnerZones: ['us-central1-a'],
+    subnetwork: 'projects/wow-ci/regions/us-central1/subnetworks/wow-ci-subnet',
+    runnerSaEmail: 'wow-ci-runner-sa@wow-ci.iam.gserviceaccount.com',
+    runnerImageFamily: 'wow-ci-runner',
+    cacheReadUrl: 'http://10.128.0.10:8080/cache/',
+    cacheWriteUrl: 'http://10.128.0.10:8081/cache/',
+    allowedRepository: 'Ahoo-Wang/Wow',
+    githubAppId: '12345',
+    githubAppInstallationId: '67890',
+    githubAppPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    githubWebhookSecret: 'secret',
+    budgetInvokerSaEmail: '',
+    reconcileInvokerSaEmail:
+      'wow-ci-reconcile-sa@wow-ci.iam.gserviceaccount.com',
+    budgetDisableThreshold: 0.9,
+    maxConcurrentRunners: 15,
+  });
+
+  try {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+
+    const unauth = await realFetch(`http://127.0.0.1:${port}/reconcile`, {
+      method: 'POST',
+    });
+    assert.equal(unauth.status, 401);
+
+    const ok = await realFetch(`http://127.0.0.1:${port}/reconcile`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer good-token' },
+    });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { reconciled: true, drained: 0 });
+    assert.equal(sweptTerminated, true);
+  } finally {
+    globalThis.fetch = realFetch;
+    await new Promise(resolve => server.close(resolve));
+  }
 });
 
 test('dispatcher enforces maxConcurrentRunners strictly under concurrent queued bursts', async () => {

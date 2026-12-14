@@ -46,7 +46,7 @@ export const RUNNER_PROFILES = {
   },
   'gcp-c3d-8': {
     machineType: 'c3d-standard-8',
-    fallbackMachineTypes: ['c2d-standard-8', 'n2-standard-8'],
+    fallbackMachineTypes: ['c3-standard-8', 'c2d-standard-8', 'n2-standard-8'],
     spot: true,
     diskType: 'pd-balanced',
     diskSizeGb: 100,
@@ -518,23 +518,46 @@ async function listActiveRunners(config, gcpToken) {
   return runners;
 }
 
+/** Extract the vCPU count of a profile's primary GCE machineType (e.g. `c3d-standard-16` -> 16). */
+function profileVcpuCount(profile) {
+  const match = /-(\d+)$/.exec(profile?.machineType || '');
+  return match ? Number(match[1]) : 8;
+}
+
 /**
- * Order queued jobs for draining: cache-writer jobs run first so main's shared
- * Gradle Build Cache stays fresh for every subsequent PR, and all remaining jobs
- * drain in strict FIFO order (oldest created_at first) to prevent starvation.
+ * Order queued jobs for draining to maximize overall repo iteration throughput:
+ *   1. Cache-writer jobs (`gcp-c3d-16-cache-writer`) always go first so main's
+ *      shared Gradle Build Cache stays fresh for every PR.
+ *   2. Run-Completion-First: drain all queued jobs of the oldest active run
+ *      (`run.created_at` ascending) before spreading VMs across newer PRs,
+ *      cutting Mean Time to Merge instead of stalling all PRs at 80%.
+ *   3. Longest-Processing-Time-First within a run: 16-vCPU jobs launch before
+ *      8-vCPU jobs so the critical-path shards start immediately.
  */
 export function prioritizeQueuedJobs(queuedJobs) {
   return [...queuedJobs].sort((a, b) => {
     const aWriter = a.selected?.profile?.cacheWriterOnly ? 0 : 1;
     const bWriter = b.selected?.profile?.cacheWriterOnly ? 0 : 1;
     if (aWriter !== bWriter) return aWriter - bWriter;
-    const aTime =
-      Date.parse(a.job?.created_at || a.run?.created_at || '') ||
+    const aRunTime =
+      Date.parse(a.run?.created_at || a.job?.created_at || '') ||
       Number.MAX_SAFE_INTEGER;
-    const bTime =
-      Date.parse(b.job?.created_at || b.run?.created_at || '') ||
+    const bRunTime =
+      Date.parse(b.run?.created_at || b.job?.created_at || '') ||
       Number.MAX_SAFE_INTEGER;
-    if (aTime !== bTime) return aTime - bTime;
+    if (aRunTime !== bRunTime) return aRunTime - bRunTime;
+    const aRunId = Number(a.run?.id || a.job?.run_id) || 0;
+    const bRunId = Number(b.run?.id || b.job?.run_id) || 0;
+    if (aRunId !== bRunId) return aRunId - bRunId;
+    const vcpuDiff =
+      profileVcpuCount(b.selected?.profile) -
+      profileVcpuCount(a.selected?.profile);
+    if (vcpuDiff !== 0) return vcpuDiff;
+    const aJobTime =
+      Date.parse(a.job?.created_at || '') || Number.MAX_SAFE_INTEGER;
+    const bJobTime =
+      Date.parse(b.job?.created_at || '') || Number.MAX_SAFE_INTEGER;
+    if (aJobTime !== bJobTime) return aJobTime - bJobTime;
     return (Number(a.job?.id) || 0) - (Number(b.job?.id) || 0);
   });
 }
@@ -622,11 +645,14 @@ async function drainQueuedJobs(
   }
 
   let launched = 0;
-  const maxDrainPerCall = Math.min(initialSlots, 4);
+  const maxDrainPerCall = Math.min(initialSlots, 12);
   const deadlineMs = Date.now() + 45_000;
+  const quotaExhaustedVcpus = new Set();
 
   for (const { job, run, selected } of prioritized) {
     if (launched >= maxDrainPerCall || Date.now() >= deadlineMs) break;
+    const vcpus = profileVcpuCount(selected.profile);
+    if (quotaExhaustedVcpus.has(vcpus)) continue;
     const availableBooting = bootingByLabel.get(selected.label) || 0;
     if (availableBooting > 0) {
       bootingByLabel.set(selected.label, availableBooting - 1);
@@ -667,9 +693,19 @@ async function drainQueuedJobs(
         `Drained queued job ${name} (${selected.label} / ${result.machineType}) in ${result.zone}`,
       );
     } catch (err) {
-      console.error(`Drain failed for ${name}:`, err.message);
-      if (String(err.message).includes('QUOTA_EXCEEDED')) {
-        return launched;
+      const detail = String(err.message || err);
+      console.error(`Drain failed for ${name}:`, detail);
+      if (detail.includes('QUOTA_EXCEEDED')) {
+        // Instance/IP/disk limits block every machine size; CPU limits on a 16-vCPU
+        // machine still leave room for 8-vCPU jobs to fill the remaining headroom.
+        if (
+          detail.includes('INSTANCES') ||
+          detail.includes('IN_USE_ADDRESSES') ||
+          detail.includes('SSD_TOTAL_GB')
+        ) {
+          return launched;
+        }
+        quotaExhaustedVcpus.add(vcpus);
       }
     } finally {
       pendingVms.delete(name);
@@ -945,6 +981,8 @@ function loadConfig(env = process.env) {
     maxConcurrentRunners: Number(env.MAX_CONCURRENT_RUNNERS || 12),
     budgetDisableThreshold: Number(env.BUDGET_DISABLE_THRESHOLD || 0.9),
     budgetInvokerSaEmail: env.BUDGET_INVOKER_SA_EMAIL || '',
+    reconcileInvokerSaEmail:
+      env.RECONCILE_INVOKER_SA_EMAIL || env.BUDGET_INVOKER_SA_EMAIL || '',
   };
 }
 
@@ -1134,6 +1172,26 @@ export function createServer(config = loadConfig()) {
         }
 
         res.writeHead(202).end('ignored action');
+        return;
+      }
+
+      if (req.method === 'POST' && req.url === '/reconcile') {
+        const expectedEmail =
+          config.reconcileInvokerSaEmail || config.budgetInvokerSaEmail;
+        const ok = await verifyPubSubOidcToken(
+          req.headers.authorization,
+          expectedEmail,
+        );
+        if (!ok) {
+          res.writeHead(401).end('unauthorized reconcile');
+          return;
+        }
+        const gcpToken = await getGcpAccessToken();
+        const ghToken = await getGitHubInstallationToken(config);
+        await deleteRunnerVmIfPresent(config, gcpToken, []);
+        const drained = await triggerCoalescedDrain(gcpToken, ghToken);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ reconciled: true, drained }));
         return;
       }
 

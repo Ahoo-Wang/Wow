@@ -13,6 +13,7 @@ locals {
     "billingbudgets.googleapis.com",
     "iam.googleapis.com",
     "logging.googleapis.com",
+    "cloudscheduler.googleapis.com",
   ]
 }
 
