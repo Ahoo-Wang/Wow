@@ -79,8 +79,8 @@ import kotlin.coroutines.CoroutineContext
  *   scope this coordinator owns, so a wait that times out before the command's outcome is known answers at ACCEPTED
  *   while the execution goes on, not cancelled half-way through a commit. Its outcome is then only logged; a retry
  *   with the same request id finds it, as the kernel deduplicates by request id. A command withdrawn because the
- *   deadline passed while it waited in its lane or before it was forwarded ends the
- *   wait the same way, whichever noticed the deadline first.
+ *   deadline passed while it waited in its lane, before it was forwarded or before its execution was handed off ends
+ *   the wait the same way, whichever noticed the deadline first.
  * - The deadline is the wait's, not its caller's: the runtime's own deadline thread ([deadlines]) ends the wait when
  *   it passes, whatever the caller's coroutine context. A caller's own timers, such as a WebFlux handler's, run in
  *   `Dispatchers.Unconfined` on kotlinx's one `DefaultExecutor` thread, which also runs inline whatever such a
@@ -508,7 +508,11 @@ class WaitCoordinator(
         }
     }
 
-    /** Routes and executes [command]; logs its outcome when its waiter has gone ([taken] already set). */
+    /**
+     * Routes and executes [command]; logs its outcome when its waiter has gone ([taken] already set). The hand-off to
+     * [executions] is a suspension: past the wait's deadline the command is not started, but withdrawn
+     * ([notStarted]), as one still waiting in its lane at the deadline is.
+     */
     @Suppress("TooGenericExceptionCaught") // What the execution throws is the waiter's, or logged once it has gone.
     private suspend fun routeReporting(
         model: AggregateModel<*>,
@@ -517,7 +521,11 @@ class WaitCoordinator(
         taken: AtomicBoolean,
     ): Settlement {
         val settlement = try {
-            router.route(model, command, wait) { executeHere(model, command, wait) }
+            if (wait.deadline <= clock.millis()) {
+                notStarted(model, command)
+            } else {
+                router.route(model, command, wait) { executeHere(model, command, wait) }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -534,6 +542,27 @@ class WaitCoordinator(
             }
         }
         return settlement
+    }
+
+    /**
+     * The settlement of [command], whose wait's deadline passed before its execution was handed off: FAILED with
+     * [ResultCodes.WAIT_TIMEOUT] at COMMITTED, nothing committed, as that of a command withdrawn from its lane's queue.
+     */
+    private fun notStarted(model: AggregateModel<*>, command: Command<*>): Settlement {
+        logger.debug {
+            "Command ${command.id} on ${command.ref} was not started: its wait ended before its execution was " +
+                "handed off. It is withdrawn."
+        }
+        observer.observed(ObservedEvent.Refused(command.ref.type, ResultCodes.WAIT_TIMEOUT))
+        val function = commandFunction(model, command)
+        val hop = Hop.committed(command.ref.type.context)
+        return Settlement(
+            reachedResult(command, function, hop, clock.millis()).failed(
+                ResultCodes.WAIT_TIMEOUT,
+                "The wait timed out before command ${command.id} on ${command.ref} started; it was withdrawn, not " +
+                    "executed.",
+            ),
+        )
     }
 
     /**
