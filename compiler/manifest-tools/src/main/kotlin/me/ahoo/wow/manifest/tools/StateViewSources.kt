@@ -29,7 +29,10 @@ import me.ahoo.wow.manifest.PeerContracts
  *   name, which a server module sees beside it. The view carries `@StateView` naming its aggregate,
  *   `context.aggregate`, so a typed read of it finds the aggregate's snapshots; a state two aggregates share fails the
  *   generation, since a view is of one aggregate.
- * - Fields only: a field the state schema requires is non-null, any other nullable and `null` by default. Reading
+ * - Fields only: a field the state schema requires is non-null, any other nullable and `null` by default (unless its
+ *   schema declares a renderable `default`, #9049); non-null `List`, `Set`, and `Map` fields without an explicit schema
+ *   `default` default to `emptyList()`, `emptySet()`, and `emptyMap()` (#9487) so additive collection fields stay
+ *   source-compatible for downstream named-argument callers. Reading
  *   ignores a field the view does not know (Wow's JSON does), so a field the producer adds breaks no reader.
  *   A field whose JSON name holds a dash names its getter, `@get:JsonProperty("first-name")`: Jackson would
  *   name the getter of `` `first-name` `` by its name cut at the dash, `first`, which no state holds (#9077).
@@ -141,7 +144,7 @@ internal class StateViewSources(
                 val type = typeOf(property, "$binary.$field")
                 val defaultExpr = StateViewDefaults.render(property, type, defs, KEYWORDS, ::literal)
                 val nullable = type.nullable || (field !in required && defaultExpr == null)
-                val default = defaultExpr ?: if (nullable) "null" else null
+                val default = defaultExpr ?: StateViewDefaults.fallback(property, type, nullable)
                 buildString {
                     append(kdoc(words(property), "$indent    "))
                     // Jackson names a dash-named property's getter by its name cut at the dash (#9077).

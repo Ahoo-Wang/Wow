@@ -14,6 +14,8 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.tschuchort.compiletesting.KotlinCompilation
+import com.tschuchort.compiletesting.SourceFile
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CLASS_KEYWORD
@@ -23,7 +25,14 @@ import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.spi.json.WowJson
+import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.cfg.EnumFeature
+import java.math.BigDecimal
+import java.net.URLClassLoader
 
 /**
  * Default parameter values on generated `@StateView` constructors (#9049).
@@ -459,5 +468,120 @@ class StateViewDefaultsTest {
             "val overULong: kotlin.ULong,",
             "val nanBigDec: java.math.BigDecimal,",
         )
+    }
+
+    /** A domain value object copied into a generated view, carrying collection and nullable fields (#9487). */
+    data class PurchaseOrderLine(
+        val sku: String,
+        val tags: Set<String>,
+        val metadata: Map<String, String>,
+        val remark: String?,
+    )
+
+    /** Upstream state that adds collection and nullable fields without explicit `@JsonProperty(defaultValue = …)` (#9487). */
+    class InvoiceSourceState(val id: String) {
+        var allocations: List<PurchaseOrderLine> = emptyList()
+        var amount: BigDecimal = BigDecimal.ZERO
+        var codes: Set<String> = emptySet()
+        var labels: Map<String, String> = emptyMap()
+        var memo: String? = null
+        var nullableTags: List<String>? = null
+    }
+
+    private fun invoiceSourceView(): ContractSources.Source {
+        val context = ContextManifest(
+            "finance",
+            aggregates = listOf(
+                AggregateManifest(
+                    name = "invoice-source",
+                    state = StateManifest(Manifest.schemaRef(InvoiceSourceState::class.java.name)),
+                    commands = listOf(CommandManifest("Create", schema = Manifest.schemaRef("finance.api.Create"))),
+                    events = listOf(EventManifest("Created", schema = Manifest.schemaRef("finance.api.Created"))),
+                ),
+            ),
+        )
+        val fragment = Manifest(contexts = listOf(context)).copyWith(
+            defs = mapOf(
+                "finance.api.Create" to mapOf("type" to "object", CLASS_KEYWORD to "finance.api.Create"),
+                "finance.api.Created" to mapOf("type" to "object", CLASS_KEYWORD to "finance.api.Created"),
+            ),
+        )
+        val completed = SchemaIntrospector(javaClass.classLoader).complete(fragment)
+        return StateViewSources(completed.defs, mapOf("finance" to "finance.contract")) {
+            it.startsWith("java.")
+        }.of(completed.contexts.single()).single()
+    }
+
+    @Test
+    fun `emits empty collection defaults on views and nested copied value objects (#9487)`() {
+        invoiceSourceView().text.assert().contains(
+            "val allocations: kotlin.collections.List<InvoiceSourceStateView.PurchaseOrderLine> = kotlin.collections.emptyList(),",
+            "val amount: java.math.BigDecimal,",
+            "val codes: kotlin.collections.Set<kotlin.String> = kotlin.collections.emptySet(),",
+            "val id: kotlin.String,",
+            "val labels: kotlin.collections.Map<kotlin.String, kotlin.String> = kotlin.collections.emptyMap(),",
+            "val memo: kotlin.String? = null,",
+            "val nullableTags: kotlin.collections.List<kotlin.String>? = null,",
+            "val metadata: kotlin.collections.Map<kotlin.String, kotlin.String> = kotlin.collections.emptyMap(),",
+            "val remark: kotlin.String? = null,",
+            "val sku: kotlin.String,",
+            "val tags: kotlin.collections.Set<kotlin.String> = kotlin.collections.emptySet(),",
+        )
+    }
+
+    @OptIn(ExperimentalCompilerApi::class)
+    @Test
+    fun `keeps legacy named-argument callers compiling and preserves Jackson required semantics (#9487)`() {
+        val source = invoiceSourceView()
+        val fixture = SourceFile.kotlin(
+            "DownstreamFixture.kt",
+            """
+            package procurement.test
+
+            import finance.api.InvoiceSourceStateView
+            import java.math.BigDecimal
+
+            object DownstreamFixture {
+                fun buildLegacyView(): InvoiceSourceStateView = InvoiceSourceStateView(
+                    id = "src-1",
+                    amount = BigDecimal("12.50"),
+                )
+
+                fun buildLegacyLine(): InvoiceSourceStateView.PurchaseOrderLine =
+                    InvoiceSourceStateView.PurchaseOrderLine(sku = "SKU-1")
+            }
+            """.trimIndent(),
+        )
+        val compilation = KotlinCompilation().apply {
+            inheritClassPath = true
+            sources = listOf(SourceFile.kotlin(source.path.substringAfterLast('/'), source.text), fixture)
+            jvmTarget = "21"
+        }.compile()
+        compilation.exitCode.assert().withFailMessage { compilation.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+
+        val loader = URLClassLoader(arrayOf(compilation.outputDirectory.toURI().toURL()), javaClass.classLoader)
+        val fixtureClass = Class.forName("procurement.test.DownstreamFixture", true, loader)
+        val instance = fixtureClass.getField("INSTANCE").get(null)
+        val legacyView = fixtureClass.getMethod("buildLegacyView").invoke(instance)
+        legacyView.toString().assert().isEqualTo(
+            "InvoiceSourceStateView(allocations=[], amount=12.50, codes=[], id=src-1, labels={}, memo=null, nullableTags=null)",
+        )
+        fixtureClass.getMethod("buildLegacyLine").invoke(instance).toString().assert()
+            .isEqualTo("PurchaseOrderLine(metadata={}, remark=null, sku=SKU-1, tags=[])")
+
+        val viewClass = Class.forName(source.path.removeSuffix(".kt").replace('/', '.'), true, loader)
+        val codec = WowJson.readerBuilder().enable(EnumFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE).build()
+        val fullJson =
+            """{"id":"src-1","amount":12.50,"allocations":[{"sku":"SKU-1","tags":["t1"],"metadata":{"k":"v"},"remark":"ok"}],"codes":["c1"],"labels":{"env":"prod"},"memo":"hi","nullableTags":["a"]}"""
+        val full = codec.readValue(fullJson, viewClass)
+        codec.readTree(codec.writeValueAsString(full)).assert().isEqualTo(codec.readTree(fullJson))
+        codec.readValue("""{"id":"src-1","amount":12.50}""", viewClass).assert().isEqualTo(legacyView)
+        assertThrows<JacksonException> { codec.readValue("""{"amount":12.50}""", viewClass) }
+        assertThrows<JacksonException> {
+            codec.readValue("""{"id":"src-1","amount":12.50,"allocations":null}""", viewClass)
+        }
+        StateViewDefaults.hasDefault(null).assert().isFalse()
+        StateViewDefaults.hasDefault("not-a-map").assert().isFalse()
+        StateViewDefaults.hasDefault(mapOf("default" to "x")).assert().isTrue()
     }
 }

@@ -119,10 +119,10 @@ class StateViewSourcesTest {
                 /** Where the cart goes. */
                 val address: CartStateView.Address? = null,
                 val amount: java.math.BigDecimal,
-                val codes: kotlin.collections.Set<kotlin.String>,
-                val counts: kotlin.collections.Map<kotlin.String, kotlin.Long>,
+                val codes: kotlin.collections.Set<kotlin.String> = kotlin.collections.emptySet(),
+                val counts: kotlin.collections.Map<kotlin.String, kotlin.Long> = kotlin.collections.emptyMap(),
                 val id: kotlin.String,
-                val items: kotlin.collections.List<me.ahoo.wow.manifest.tools.StateViewSourcesTest.Item>,
+                val items: kotlin.collections.List<me.ahoo.wow.manifest.tools.StateViewSourcesTest.Item> = kotlin.collections.emptyList(),
                 val offsetAt: java.time.OffsetDateTime? = null,
                 val parent: CartStateView? = null,
                 val placedAt: java.time.Instant? = null,
@@ -280,18 +280,23 @@ class StateViewSourcesTest {
                 "java.time.ZonedDateTime",
             mapOf("type" to "string", "x-wow-class" to "java.lang.Character") to "kotlin.Char",
             mapOf("type" to "boolean") to "kotlin.Boolean",
-            mapOf("type" to "array", "items" to mapOf("type" to "string")) to "kotlin.collections.List<kotlin.String>",
-            mapOf("type" to "array", "items" to mapOf("type" to "string"), "uniqueItems" to true) to "kotlin.collections.Set<kotlin.String>",
-            mapOf("type" to "array", "items" to mapOf("type" to listOf("string", "null"))) to "kotlin.collections.List<kotlin.String?>",
-            mapOf("type" to "object", "additionalProperties" to mapOf("type" to "boolean")) to "kotlin.collections.Map<kotlin.String, kotlin.Boolean>",
+            mapOf("type" to "array", "items" to mapOf("type" to "string")) to
+                "kotlin.collections.List<kotlin.String> = kotlin.collections.emptyList()",
+            mapOf("type" to "array", "items" to mapOf("type" to "string"), "uniqueItems" to true) to
+                "kotlin.collections.Set<kotlin.String> = kotlin.collections.emptySet()",
+            mapOf("type" to "array", "items" to mapOf("type" to listOf("string", "null"))) to
+                "kotlin.collections.List<kotlin.String?> = kotlin.collections.emptyList()",
+            mapOf("type" to "object", "additionalProperties" to mapOf("type" to "boolean")) to
+                "kotlin.collections.Map<kotlin.String, kotlin.Boolean> = kotlin.collections.emptyMap()",
             emptyMap<String, Any?>() to "tools.jackson.databind.JsonNode",
             mapOf("type" to "object") to "tools.jackson.databind.node.ObjectNode",
             mapOf("type" to "object", "additionalProperties" to true) to "tools.jackson.databind.node.ObjectNode",
             mapOf("type" to "object", "additionalProperties" to emptyMap<String, Any?>()) to
                 "tools.jackson.databind.node.ObjectNode",
             mapOf("type" to "object", "additionalProperties" to mapOf("type" to "integer", "format" to "int32")) to
-                "kotlin.collections.Map<kotlin.String, kotlin.Int>",
-            mapOf("type" to "array", "items" to emptyMap<String, Any?>()) to "kotlin.collections.List<tools.jackson.databind.JsonNode>",
+                "kotlin.collections.Map<kotlin.String, kotlin.Int> = kotlin.collections.emptyMap()",
+            mapOf("type" to "array", "items" to emptyMap<String, Any?>()) to
+                "kotlin.collections.List<tools.jackson.databind.JsonNode> = kotlin.collections.emptyList()",
         ).forEach { (schema, type) ->
             fieldOf(schema).assert().describedAs(schema.toString()).isEqualTo("val field: $type,")
         }
@@ -309,11 +314,11 @@ class StateViewSourcesTest {
     fun `an element or a value should be nullable in the view where its Kotlin type argument is`() {
         val text = views(contract(ReadingsState::class.java, "readings")).single().text
         text.assert().contains(
-            "val addresses: kotlin.collections.List<kotlin.collections.Map<kotlin.String, ReadingsStateView.Address?>>,",
+            "val addresses: kotlin.collections.List<kotlin.collections.Map<kotlin.String, ReadingsStateView.Address?>> = kotlin.collections.emptyList(),",
             "val itemsOrNull: kotlin.collections.List<kotlin.Long>? = null,",
-            "val nullableItems: kotlin.collections.List<kotlin.Long?>,",
-            "val nullableValues: kotlin.collections.Map<kotlin.String, kotlin.String?>,",
-            "val values: kotlin.collections.Map<kotlin.String, kotlin.Long>,",
+            "val nullableItems: kotlin.collections.List<kotlin.Long?> = kotlin.collections.emptyList(),",
+            "val nullableValues: kotlin.collections.Map<kotlin.String, kotlin.String?> = kotlin.collections.emptyMap(),",
+            "val values: kotlin.collections.Map<kotlin.String, kotlin.Long> = kotlin.collections.emptyMap(),",
         )
     }
 
@@ -439,7 +444,10 @@ class StateViewSourcesTest {
         views(contract, onClassPath).single().text.assert()
             .contains("    val main: me.ahoo.wow.manifest.tools.StateViewSourcesTest.Shape,")
             .contains("    val spare: me.ahoo.wow.manifest.tools.StateViewSourcesTest.Shape? = null,")
-            .contains("    val shapes: kotlin.collections.List<me.ahoo.wow.manifest.tools.StateViewSourcesTest.Shape>,")
+            .contains(
+                "    val shapes: kotlin.collections.List<me.ahoo.wow.manifest.tools.StateViewSourcesTest.Shape> = " +
+                    "kotlin.collections.emptyList(),",
+            )
             // The published state holds what Jackson writes: a computed property too.
             .contains("    val sides: kotlin.Int,")
         // A view cannot copy a class hierarchy.

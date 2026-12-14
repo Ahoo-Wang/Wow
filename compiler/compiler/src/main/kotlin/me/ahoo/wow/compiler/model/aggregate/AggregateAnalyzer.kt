@@ -213,6 +213,7 @@ internal class AggregateAnalyzer(
         problems += LifecycleCompositions.problems(commands, afters, ownership, idSource)
         val eventTypes = sourcingFunctions.mapNotNull { firstParameterClass(it, unwrapCommand = false) }
         problems += annotationProblems(root, state, kinds, commandTypes, eventTypes)
+        warnings += InternalSerializedProperties.warnings(root, state, commandTypes, eventTypes, problems)
         return Handlers(commands, sourcing, afters, genericEvents.keys.map { it.binaryName() })
     }
 
