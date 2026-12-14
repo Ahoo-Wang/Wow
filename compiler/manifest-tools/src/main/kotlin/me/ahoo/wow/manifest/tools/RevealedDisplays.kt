@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SchemaWalk
+import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
  * The build's check of the published streams declared to reveal their `DISPLAY` values
@@ -48,8 +49,29 @@ internal object RevealedDisplays {
     private fun holdsDisplay(ref: String, defs: Map<String, Any?>): Boolean {
         if (!Manifest.isSchemaRef(ref)) return false
         val root = defs[Manifest.schemaKey(ref)] ?: return false
-        return SchemaWalk.anySchema(root, defs) { schema ->
-            (schema[QueryKeywords.SENSITIVE_KEYWORD] as? Map<*, *>)?.get(LEVEL) == DISPLAY
+        val visitedDefs = mutableSetOf<String>()
+        fun visit(current: Any?): Boolean = when (current) {
+            is Map<*, *> -> {
+                val sensitive = current[QueryKeywords.SENSITIVE_KEYWORD]
+                if (sensitive != null) {
+                    (sensitive as? Map<*, *>)?.get(LEVEL) == DISPLAY
+                } else {
+                    current.entries.any { (key, value) ->
+                        val name = key.toString()
+                        if (name in SensitiveSchemas.REFERENCES) {
+                            value is String && Manifest.isSchemaRef(value) &&
+                                Manifest.schemaKey(value).let { target ->
+                                    target in defs && visitedDefs.add(target) && visit(defs[target])
+                                }
+                        } else {
+                            SchemaWalk.children(name, value).any(::visit)
+                        }
+                    }
+                }
+            }
+            is List<*> -> current.any(::visit)
+            else -> false
         }
+        return visit(root)
     }
 }

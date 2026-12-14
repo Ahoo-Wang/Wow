@@ -105,10 +105,27 @@ class RevealedDisplaysTest {
             objectOf("note" to mapOf("type" to "string", "examples" to listOf(Manifest.schemaRef("shop.Phone")))),
             objectOf("fallback" to mapOf("type" to "object", "default" to Manifest.refSchema("shop.Phone"))),
             objectOf("meta" to mapOf("type" to "object", "default" to level("display"))),
+            // Tightening a DISPLAY value type to CONFIDENTIAL on the property does not publish a DISPLAY value.
+            objectOf(
+                "params" to mapOf(
+                    "type" to "object",
+                    "additionalProperties" to Manifest.refSchema("shop.Phone"),
+                    "x-wow-sensitive" to mapOf("level" to "confidential"),
+                ),
+            ),
+            // Malformed x-wow-sensitive metadata or unresolvable nested references never count as DISPLAY.
+            objectOf("malformed" to mapOf("type" to "string", "x-wow-sensitive" to "display")),
+            objectOf("nonStringRef" to mapOf("\$ref" to 123)),
+            objectOf("externalRef" to mapOf("\$ref" to "https://example.com/phone.json")),
+            objectOf("missingRef" to Manifest.refSchema("shop.Missing")),
         ).forEach { schema ->
             RevealedDisplays.problems(contract(schema, objectOf(), extra = extra)).assert()
                 .describedAs(schema.toString())
-                .hasSize(1)
+                .containsExactly(
+                    "shop.card declares @AggregateRoot(revealsDisplay = true), but its published state and events " +
+                        "hold no DISPLAY value: remove revealsDisplay, or mark the value " +
+                        "@Sensitive(SensitivityLevel.DISPLAY).",
+                )
         }
         // Non-local refs and refs absent from $defs never match a DISPLAY value.
         val nonLocal = Manifest(

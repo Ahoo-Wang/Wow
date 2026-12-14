@@ -324,8 +324,9 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
     /**
      * The scalar JSON Schema auto-derived for a concrete class written by an enabled `@JsonValue` member whose return
      * type is a known platform scalar ([WireTypes.SCALARS]), unless the class declares a custom serializer or object
-     * identity of its own (#9052). Null for enumerations, interfaces, abstract classes, value classes without
-     * `@JsonValue`, or `@JsonValue` members returning non-scalar types.
+     * identity of its own (#9052). Sensitive value types also carry their `x-wow-sensitive` and `x-wow-mask` keywords
+     * (#9389). Null for enumerations, interfaces, abstract classes, value classes without `@JsonValue`, or `@JsonValue`
+     * members returning non-scalar types.
      */
     private fun jsonValueScalarSchemaOf(rawClass: Class<*>): ObjectNode? {
         if (!isApplicationClass(rawClass) || hasOwnSerializer(rawClass) || hasObjectIdentity(rawClass)) return null
@@ -337,6 +338,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         val schema = mapper.createObjectNode().put(TYPE, scalar.type.keyword)
         scalar.format?.let { schema.put(WireTypes.FORMAT, it) }
         WireTypes.BOUNDS[scalarClass]?.let { WireTypes.putBounds(schema, it) }
+        QueryFieldKeywords.writeSensitiveValueType(schema, rawClass)
         return schema
     }
 

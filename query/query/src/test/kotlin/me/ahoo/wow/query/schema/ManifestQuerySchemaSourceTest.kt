@@ -544,4 +544,108 @@ class ManifestQuerySchemaSourceTest {
             assertThrows<QuerySchemaConflictException> { schemaOf(ManifestQuerySchemaSource(manifest)) }
         }
     }
+
+    @Test
+    fun `enclosing property sensitivity overrides referenced sensitive value type in arrays and maps`() {
+        runTest {
+            val display = mapOf("level" to "display")
+            val confidential = mapOf("level" to "confidential")
+            val manifest = stateManifest(
+                mapOf(
+                    "items" to mapOf(
+                        "type" to "array",
+                        "items" to mapOf("\$ref" to "#/\$defs/MaskedText"),
+                        ManifestQueryKeywords.SENSITIVE to confidential,
+                    ),
+                    "params" to mapOf(
+                        "type" to "object",
+                        "additionalProperties" to mapOf("\$ref" to "#/\$defs/MaskedText"),
+                        ManifestQueryKeywords.SENSITIVE to confidential,
+                    ),
+                ),
+                extra = mapOf(
+                    "MaskedText" to mapOf(
+                        "type" to "string",
+                        ManifestQueryKeywords.SENSITIVE to display,
+                        ManifestQueryKeywords.MASK to mapOf("keepPrefix" to 2, "keepSuffix" to 2),
+                    ),
+                ),
+            )
+            val schema = schemaOf(ManifestQuerySchemaSource(manifest))
+            schema.value("state.items").maskRule?.level.assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
+            schema.value("state.items").items?.maskRule.assert().isNull()
+            schema.value("state.params").additionalProperties?.maskRule?.level.assert()
+                .isEqualTo(SensitivityLevel.CONFIDENTIAL)
+            val payload = me.ahoo.wow.spi.json.WowJson.mapper.readTree(
+                """{"state":{"items":["secret1"],"params":{"a":"secret2"}}}"""
+            ) as tools.jackson.databind.node.ObjectNode
+            val masked = me.ahoo.wow.query.mask.SchemaMasker.create(schema)!!.mask(payload).path("state")
+            masked.path("items").isEmpty.assert().isTrue()
+            masked.path("params").isEmpty.assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `enclosing property sensitivity clears descendant mask rules across nested arrays and string-domain unions`() {
+        runTest {
+            val display = mapOf("level" to "display")
+            val confidential = mapOf("level" to "confidential")
+            val manifest = stateManifest(
+                mapOf(
+                    "matrix" to mapOf(
+                        "type" to "array",
+                        "items" to mapOf(
+                            "type" to "array",
+                            "items" to mapOf("\$ref" to "#/\$defs/MaskedText"),
+                        ),
+                        ManifestQueryKeywords.SENSITIVE to confidential,
+                    ),
+                    "contact" to mapOf(
+                        "anyOf" to listOf(
+                            mapOf("\$ref" to "#/\$defs/MaskedText"),
+                            mapOf(
+                                "type" to "array",
+                                "items" to mapOf("\$ref" to "#/\$defs/MaskedText"),
+                            ),
+                            mapOf("type" to "null"),
+                        ),
+                        ManifestQueryKeywords.SENSITIVE to confidential,
+                    ),
+                ),
+                extra = mapOf(
+                    "MaskedText" to mapOf(
+                        "type" to "string",
+                        ManifestQueryKeywords.SENSITIVE to display,
+                        ManifestQueryKeywords.MASK to mapOf("keepPrefix" to 2, "keepSuffix" to 2),
+                    ),
+                ),
+            )
+            val schema = schemaOf(ManifestQuerySchemaSource(manifest))
+            val matrix = schema.value("state.matrix")
+            matrix.maskRule?.level.assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
+            matrix.items?.maskRule.assert().isNull()
+            matrix.items?.items?.maskRule.assert().isNull()
+
+            val contact = schema.value("state.contact")
+            contact.maskRule?.level.assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
+            contact.alternatives.forEach { branch ->
+                branch.maskRule.assert().isNull()
+                branch.items?.maskRule.assert().isNull()
+            }
+
+            val masker = me.ahoo.wow.query.mask.SchemaMasker.create(schema)!!
+            val scalarPayload = me.ahoo.wow.spi.json.WowJson.mapper.readTree(
+                """{"state":{"matrix":[["secret1"]],"contact":"secret2"}}"""
+            ) as tools.jackson.databind.node.ObjectNode
+            val maskedScalar = masker.mask(scalarPayload).path("state")
+            maskedScalar.path("matrix").isEmpty.assert().isTrue()
+            maskedScalar.path("contact").stringValue().assert().isEqualTo("*******")
+
+            val arrayPayload = me.ahoo.wow.spi.json.WowJson.mapper.readTree(
+                """{"state":{"contact":["secret3"]}}"""
+            ) as tools.jackson.databind.node.ObjectNode
+            val maskedArray = masker.mask(arrayPayload).path("state")
+            maskedArray.path("contact").isEmpty.assert().isTrue()
+        }
+    }
 }
