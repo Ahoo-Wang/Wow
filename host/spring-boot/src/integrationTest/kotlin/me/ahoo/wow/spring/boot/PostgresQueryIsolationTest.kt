@@ -41,9 +41,9 @@ import javax.sql.DataSource
 
 /**
  * A HikariCP pool whose query statements wait at a [gate] while it is set, holding their connections as a slow query
- * does: a query transaction is the one whose first statement starts with `SET TRANSACTION` ([QUERY_START]). It says
- * its size and the threads awaiting a connection as HikariCP does, so the store derives its queries' bound and its
- * write pressure from it.
+ * does: a query transaction is the one whose first statement starts with
+ * `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY` ([QUERY_START]). It says its size and the threads
+ * awaiting a connection as HikariCP does, so the store derives its queries' bound and its write pressure from it.
  */
 class GatedDataSource(private val pool: HikariDataSource) : DataSource by pool, AutoCloseable {
     /** While set, every query waits until it is counted down. */
@@ -113,11 +113,12 @@ class GatedDataSource(private val pool: HikariDataSource) : DataSource by pool, 
 
     private companion object {
         /**
-         * How a query's transaction starts: `SET TRANSACTION` (one snapshot, read-only), with its bounds, in the text
-         * of its first statement. Every transaction of the stores bounds itself with `SET LOCAL` alone
-         * (`statement_timeout`), so only a query's starts with `SET TRANSACTION`.
+         * How a query's transaction starts: `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY` (one snapshot,
+         * read-only), with its bounds, in the text of its first statement. Every write transaction of the stores pins
+         * `SET TRANSACTION ISOLATION LEVEL READ COMMITTED` instead (#8446), so only a query's starts with
+         * [QUERY_START].
          */
-        const val QUERY_START = "SET TRANSACTION"
+        const val QUERY_START = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
         const val HOLD_SECONDS = 30L
     }
 }
