@@ -12,7 +12,7 @@ ARG APP_NAME=migrate-data
 ARG WORK_HOME=/opt/${APP_NAME}
 
 # JDK 25, as Wow recommends to run on, pinned by digest.
-FROM dragonwell-registry.cn-hangzhou.cr.aliyuncs.com/dragonwell/dragonwell:25-ubuntu@sha256:6490a55d94a6ba1dcf88f8a1de8a5d67f5cf0fac717c1d84f18933516bd27b1a AS base
+FROM dragonwell-registry.cn-hangzhou.cr.aliyuncs.com/dragonwell/dragonwell:25-ubuntu@sha256:0b4865cf58cfd0bbbfc6e0194c6b5be0da4ef11dd9e636a46f462c25dc2efd45 AS base
 
 FROM base AS build
 ARG WORK_HOME
