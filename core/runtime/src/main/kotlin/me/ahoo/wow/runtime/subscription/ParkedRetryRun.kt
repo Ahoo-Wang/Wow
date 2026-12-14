@@ -43,6 +43,8 @@ internal class ParkedRetryRun(
     private val drainRetried: (Lane<LaneItem>, Long, Long) -> List<SourcedEntry>,
     /** Signals wait hops of drained skipped live entries outside the monitor (#8967). */
     private val signalSkipped: (List<SourcedEntry>) -> Unit,
+    /** Records the highest ordinal handled by a retry on a repeating source so later duplicates stay skipped (#8426). */
+    private val rememberRetried: (AggregateRef, Long) -> Unit,
     private val parking: ParkStates,
     private val lock: Any,
 ) {
@@ -90,12 +92,12 @@ internal class ParkedRetryRun(
                 item.result.complete(RetryOutcome.PARKED)
                 return null
             }
-            val last = walk.last
+            val retried = walk.retried
             if (stopped != null) {
-                parked = finishStopped(ref, item, parked, stopped, last)
+                parked = finishStopped(ref, item, parked, stopped, retried)
                 return null
             }
-            return finishResolved(ref, item, lane, parked, last, unrecorded)
+            return finishResolved(ref, item, lane, parked, retried, unrecorded)
         } catch (cancelled: CancellationException) {
             restoreParked(ref, item, parked)
             item.result.cancel(cancelled)
@@ -117,7 +119,7 @@ internal class ParkedRetryRun(
         item: LaneItem.Retry,
         lane: Lane<LaneItem>,
         parked: ParkedAggregate,
-        last: Long?,
+        retried: RetryWalk.Retried?,
         unrecorded: SourcedEntry?,
     ): Long? {
         // In the partition read, and the parking it ran from: an entry re-homed meanwhile stays parked, its entries
@@ -131,7 +133,10 @@ internal class ParkedRetryRun(
         }
         val signaled = synchronized(lock) {
             parking.resolved(ref)
-            parking.retried(ref, last)
+            retried?.let {
+                parking.retried(ref, it.ordinal, it.sequence)
+                rememberRetried(ref, it.ordinal)
+            }
             unrecorded?.let { drainRetried(lane, Long.MIN_VALUE, source.ordinalOf(it)) }.orEmpty()
         }
         signalSkipped(signaled)
@@ -174,12 +179,15 @@ internal class ParkedRetryRun(
         item: LaneItem.Retry,
         parked: ParkedAggregate,
         stopped: RetryStopped,
-        last: Long?,
+        retried: RetryWalk.Retried?,
     ): ParkedAggregate {
         val from = (stopped.failure as? VersionGapException)?.missing ?: stopped.entry.stream.version
         synchronized(lock) {
             // Copies of the entries handled here that the tail delivers later are skipped.
-            parking.retried(ref, last)
+            retried?.let {
+                parking.retried(ref, it.ordinal, it.sequence)
+                rememberRetried(ref, it.ordinal)
+            }
             if (item.replay) {
                 // Once the new parking is visible in the ledger, a retry starts its own run (#8119).
                 parking.stopping(ref)

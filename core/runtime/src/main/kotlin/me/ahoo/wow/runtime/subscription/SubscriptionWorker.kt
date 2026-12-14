@@ -209,7 +209,10 @@ internal class SubscriptionWorker(
     )
 
     /** The aggregates parked here, and the retry or skip running on each. Guarded by the monitor. */
-    private val parking = ParkStates(parked, source::ordinalOf)
+    private val parking = ParkStates(parked, source::ordinalOf, checkpoint)
+
+    /** Number of retried aggregates still tracked for duplicate skipping; internal for tests (#8426). */
+    internal val retriedCount: Int get() = synchronized(this) { parking.retriedCount }
 
     /** Of a source that [EntrySource.repeats], the last ordinal handled of the aggregates handled most recently. */
     private val handledThrough: LinkedHashMap<AggregateRef, Long>? = if (source.repeats) recentlySeen() else null
@@ -230,6 +233,7 @@ internal class SubscriptionWorker(
         ::awaitUnrecordedInRetry,
         ::drainRetriedLocked,
         ::signalSkipped,
+        ::rememberRetried,
         parking,
         this,
     )
@@ -398,6 +402,7 @@ internal class SubscriptionWorker(
     private fun complete(slot: LaneSlot) {
         slot.done = true
         completeAbove++
+        val before = watermark
         while (pending.firstOrNull()?.done == true) {
             val finished = pending.removeFirst()
             watermark = finished.sequence
@@ -406,6 +411,9 @@ internal class SubscriptionWorker(
             }
             completeAbove--
             permits.release()
+        }
+        if (watermark > before) {
+            parking.advanceWatermark(watermark)
         }
         holds.moved()
         outstanding.set(pending.size)
@@ -624,8 +632,11 @@ internal class SubscriptionWorker(
     }
 
     /** Called under the monitor: [entry] is handled, so a copy of it, or of an earlier one, is dropped. */
-    private fun remember(entry: SourcedEntry) {
-        handledThrough?.merge(entry.stream.ref, source.ordinalOf(entry), ::maxOf)
+    private fun remember(entry: SourcedEntry) = rememberRetried(entry.stream.ref, source.ordinalOf(entry))
+
+    /** Called under the monitor: [ref] was handled through [ordinal], so later copies on a repeating source drop. */
+    private fun rememberRetried(ref: AggregateRef, ordinal: Long) {
+        handledThrough?.merge(ref, ordinal, ::maxOf)
     }
 
     /** Tells the [notifier] that [entry] parked, its ledger entry new or changed: a live park's, or a replay's. */

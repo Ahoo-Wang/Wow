@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import java.util.PriorityQueue
 
 /**
  * The aggregates a [SubscriptionWorker] holds back in its partition, and the operator's action running on each:
@@ -37,7 +38,11 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
  *
  * Not thread-safe: the worker calls it under its monitor, and nothing in it suspends.
  */
-internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf: (ParkedAggregate) -> Long) {
+internal class ParkStates(
+    parked: Map<AggregateRef, ParkedAggregate>,
+    ordinalOf: (ParkedAggregate) -> Long,
+    watermark: Long = 0L,
+) {
     private val states = HashMap<AggregateRef, State>(parked.mapValues { State.Parked(ordinalOf(it.value), it.value) })
 
     /**
@@ -49,8 +54,17 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
     /** How many times [heldBack] was called. */
     private var checks = 0L
 
-    /** Per aggregate, the ordinal of the last entry a retry handled: a later copy of one of those is skipped. */
-    private val retriedThrough = HashMap<AggregateRef, Long>()
+    /** The worker's watermark: every entry at or below it is complete. */
+    private var watermark: Long = watermark
+
+    /** Per aggregate, the ordinal of the last entry a retry handled and the sequence past which no copy can arrive. */
+    private val retriedThrough = HashMap<AggregateRef, Retried>()
+
+    /** Entries of [retriedThrough] ordered by their sequence, dropped as [advanceWatermark] passes each (#8426). */
+    private val retriedExpiries = PriorityQueue<Retried>(compareBy(Retried::sequence))
+
+    /** Number of aggregates currently tracked in [retriedThrough]; internal for tests (#8426). */
+    internal val retriedCount: Int get() = retriedThrough.size
 
     /** Whether [ref]'s entry at [ordinal] is held back: its aggregate is parked at or before it. Marked if it is. */
     fun holds(ref: AggregateRef, ordinal: Long): Boolean {
@@ -116,7 +130,7 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
      * active retry waiting for the checkpoint past it (#8967).
      */
     fun retriedCopy(ref: AggregateRef, ordinal: Long): Boolean = when (val state = states[ref]) {
-        null -> retriedThrough[ref]?.let { ordinal <= it } ?: false
+        null -> retriedThrough[ref]?.let { ordinal <= it.ordinal } ?: false
         is State.Retrying -> {
             val from = state.handledFrom
             val through = state.handledThrough
@@ -141,7 +155,7 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
      */
     fun retriedCopyInLane(ref: AggregateRef, ordinal: Long): Boolean {
         val retried = retriedThrough[ref] ?: return false
-        if (ordinal <= retried) {
+        if (ordinal <= retried.ordinal) {
             return true
         }
         retriedThrough.remove(ref)
@@ -238,10 +252,30 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
         }
     }
 
-    /** [ref]'s retry handled its entries up to [last] (null for none): later copies of those are skipped. */
-    fun retried(ref: AggregateRef, last: Long?) {
-        if (last != null) {
-            retriedThrough[ref] = last
+    /**
+     * [ref]'s retry handled its entries up to [last] through partition sequence [throughSequence]: later copies of
+     * those are skipped until [advanceWatermark] reaches [throughSequence] or a newer entry arrives in its lane (#8426).
+     */
+    fun retried(ref: AggregateRef, last: Long, throughSequence: Long) {
+        if (throughSequence <= watermark) {
+            return
+        }
+        val entry = Retried(ref, last, throughSequence)
+        retriedThrough[ref] = entry
+        retriedExpiries.add(entry)
+    }
+
+    /**
+     * Records the worker's new [watermark] and drops every [retriedThrough] entry at or below it: every entry at or
+     * below the watermark is already complete, so no copy of those retried entries can arrive (#8426).
+     */
+    fun advanceWatermark(watermark: Long) {
+        this.watermark = watermark
+        while (retriedExpiries.isNotEmpty() && retriedExpiries.peek().sequence <= watermark) {
+            val head = retriedExpiries.poll()
+            if (retriedThrough[head.ref] === head) {
+                retriedThrough.remove(head.ref)
+            }
         }
     }
 
@@ -270,6 +304,8 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
         val parked = (states[ref] as? State.Skipping ?: return).parked
         if (resolved || parked == null) states.remove(ref) else states[ref] = parked
     }
+
+    private class Retried(val ref: AggregateRef, val ordinal: Long, val sequence: Long)
 
     private sealed interface State {
         /** The ordinal the aggregate's entries are skipped from, null when none is. */

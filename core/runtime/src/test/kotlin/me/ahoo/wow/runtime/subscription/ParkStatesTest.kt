@@ -14,12 +14,23 @@
 package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
+import java.time.Clock
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The parking of a worker's aggregates: what it holds back, and the retry or skip running on each. */
 class ParkStatesTest {
@@ -31,9 +42,10 @@ class ParkStatesTest {
         ParkedAggregate(SubscriptionId("shop", "parking"), ref, 0, ordinal, "failed", 0)
 
     private fun parking(vararg parked: Pair<AggregateRef, Long>) =
-        ParkStates(parked.associate { (ref, ordinal) -> ref to entry(ref, ordinal.toInt()) }) {
-            it.fromVersion.toLong()
-        }
+        ParkStates(
+            parked.associate { (ref, ordinal) -> ref to entry(ref, ordinal.toInt()) },
+            { it.fromVersion.toLong() },
+        )
 
     @Test
     fun `a parked aggregate is held from its parked ordinal on, an earlier parking keeping the earlier one`() {
@@ -102,22 +114,121 @@ class ParkStatesTest {
         val parking = parking(x to 3L)
         parking.retrying(x, CompletableDeferred())
         parking.resolved(x)
-        parking.retried(x, null)
         parking.retriedCopy(x, 1).assert().isFalse()
-        parking.retried(x, 5)
+        parking.retried(x, 5, throughSequence = 10)
+        parking.retriedCount.assert().isEqualTo(1)
         parking.retriedCopy(x, 5).assert().isTrue()
         parking.retriedCopy(x, 6).assert().isFalse()
         parking.retriedCopyInLane(x, 4).assert().isTrue()
         parking.retriedCopyInLane(x, 6).assert().isFalse()
         // Every later entry is newer than what the retry read: no copy any more.
         parking.retriedCopy(x, 5).assert().isFalse()
+        parking.retriedCount.assert().isEqualTo(0)
+        // Advancing past the old sequence does not fail when the entry was already dropped in-lane.
+        parking.advanceWatermark(10)
+        parking.retriedCount.assert().isEqualTo(0)
         parking.retriedCopyInLane(y, 1).assert().isFalse()
     }
 
     @Test
+    fun `retriedThrough drops entries once the watermark reaches their sequence (#8426)`() {
+        val parking = ParkStates(emptyMap(), { it.fromVersion.toLong() }, watermark = 5L)
+        // Already at or below the current watermark: never inserted.
+        parking.retried(x, last = 2, throughSequence = 5)
+        parking.retriedCount.assert().isEqualTo(0)
+        parking.retriedCopy(x, 2).assert().isFalse()
+
+        // Tracked while watermark is below their sequences, dropped in sequence order as watermark moves.
+        parking.retried(x, last = 3, throughSequence = 10)
+        parking.retried(y, last = 4, throughSequence = 20)
+        // A second retry of x replaces its entry with a higher sequence: expiring 10 must keep 15.
+        parking.retried(x, last = 5, throughSequence = 15)
+        parking.retriedCount.assert().isEqualTo(2)
+
+        parking.advanceWatermark(10)
+        parking.retriedCount.assert().isEqualTo(2)
+        parking.retriedCopy(x, 5).assert().isTrue()
+
+        parking.advanceWatermark(15)
+        parking.retriedCount.assert().isEqualTo(1)
+        parking.retriedCopy(x, 5).assert().isFalse()
+        parking.retriedCopy(y, 4).assert().isTrue()
+
+        parking.advanceWatermark(25)
+        parking.retriedCount.assert().isEqualTo(0)
+        parking.retriedCopy(y, 4).assert().isFalse()
+    }
+
+    @Test
+    fun `a worker drops retriedThrough entries once its watermark passes the retried sequence (#8426)`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 1)
+            val appender = Appender(log)
+            val ledger = InMemoryFailureLedger()
+            val fail = AtomicBoolean(true)
+            val handled = Handled()
+            val subscription = Subscription(
+                "retried-bound",
+                SubscriptionFilter("shop", events = setOf(ADDED)),
+            ) { entry ->
+                if (fail.get()) error("boom")
+                handled.record(entry)
+            }
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val worker = SubscriptionWorker(
+                    testGroup("group"),
+                    subscription,
+                    partition = 0,
+                    LogSource(log),
+                    ledger,
+                    testOptions(maxAttempts = 1),
+                    Clock.systemUTC(),
+                    scope,
+                    SignalSender.NONE,
+                    checkpoint = 0L,
+                    parked = emptyMap(),
+                )
+                // Append v1 of x and let it park at seq 1, then v2 (filtered out) and v3 (taken).
+                appender.append("x")
+                worker.accept(SourcedEntry(log.tail(0, null).first()))
+                eventually { worker.watermark == 1L }
+                appender.append("x", events = listOf(EventRecord("shop.cart.Ignored", 1, "{}")))
+                appender.append("x")
+
+                // Retry x while watermark is still 1: handles v1 and v3, records throughSequence = 3.
+                fail.set(false)
+                worker.retry(x, acceptGaps = false).assert().isEqualTo(RetryOutcome.RESOLVED)
+                worker.retriedCount.assert().isEqualTo(1)
+                handled.versionsOf("x").assert().containsExactly(1, 3)
+
+                // Deliver seq 2 (filtered out) and seq 3 (retried copy): watermark passes 3 and drops x.
+                worker.accept(SourcedEntry(log.tail(0, 1L).first()))
+                eventually { worker.watermark == 2L }
+                worker.retriedCount.assert().isEqualTo(1)
+                worker.accept(SourcedEntry(log.tail(0, 2L).first()))
+                eventually { worker.watermark == 3L }
+                worker.retriedCount.assert().isEqualTo(0)
+                handled.versionsOf("x").assert().containsExactly(1, 3)
+
+                // Retrying an aggregate whose entries are already below the watermark leaves retriedThrough empty.
+                fail.set(true)
+                appender.append("y")
+                worker.accept(SourcedEntry(log.tail(0, 3L).first()))
+                eventually { worker.watermark == 4L }
+                fail.set(false)
+                worker.retry(y, acceptGaps = false).assert().isEqualTo(RetryOutcome.RESOLVED)
+                worker.retriedCount.assert().isEqualTo(0)
+                handled.versionsOf("y").assert().containsExactly(1)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
     fun `a retry's copies are not skipped on admission while the aggregate is parked again`() {
         val parking = parking()
-        parking.retried(x, 5)
+        parking.retried(x, 5, throughSequence = 10)
         parking.park(x, 7, entry(x, 7))
         parking.retriedCopy(x, 4).assert().isFalse()
         parking.holds(x, 7).assert().isTrue()
