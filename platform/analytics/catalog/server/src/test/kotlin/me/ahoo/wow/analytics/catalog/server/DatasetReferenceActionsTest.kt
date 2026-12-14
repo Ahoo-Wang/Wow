@@ -22,11 +22,14 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetVersion
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
@@ -62,25 +65,38 @@ class DatasetReferenceActionsTest {
     )
     private val reference = DatasetReference("crm", "member")
 
-    private fun state(status: DatasetStatus = DatasetStatus.PUBLISHED, current: Int = 1): DatasetState {
-        val version = DatasetVersion(
-            DatasetArtifact(
-                context = "shop",
-                name = "invoices",
-                version = 1,
-                database = "wow_datasets",
-                view = "ds_shop_invoices_v1",
-                ddl = "",
-                scope = DatasetScope(tenant = "tenant"),
-                fields = listOf(DatasetField("member", reference = reference), DatasetField("total")),
-                sources = emptyList(),
-            ),
-            DatasetDefinition(emptyList(), "i", emptyList()),
+    private fun state(
+        status: DatasetStatus = DatasetStatus.PUBLISHED,
+        current: Int = 1,
+        stillServing: Boolean = false,
+    ): DatasetState {
+        val definition = DatasetDefinition(emptyList(), "i", emptyList())
+        val artifact = DatasetArtifact(
+            context = "shop",
+            name = "invoices",
+            version = 1,
+            database = "wow_datasets",
+            view = "ds_shop_invoices_v1",
+            ddl = "",
+            scope = DatasetScope(tenant = "tenant"),
+            fields = listOf(DatasetField("member", reference = reference), DatasetField("total")),
+            sources = emptyList(),
         )
-        return mockk {
-            every { exists } returns true
-            every { this@mockk.status } returns status
-            every { published() } returns version.takeIf { current == 1 }
+        return DatasetState().apply {
+            onSourcing(DatasetDrafted("shop", "invoices", definition, emptyList()))
+            if (current == 1) onSourcing(DatasetPublished(artifact, definition))
+            when (status) {
+                DatasetStatus.DRAFT, DatasetStatus.PUBLISHED -> Unit
+                DatasetStatus.RETIRED -> onSourcing(DatasetRetired(1))
+                DatasetStatus.NEEDS_REVISION -> onSourcing(
+                    DatasetNeedsRevision(
+                        problems = listOf(
+                            "The source cannot be read: the access policy of crm.member decides its rows.",
+                        ),
+                        serving = stillServing,
+                    ),
+                )
+            }
         }
     }
 
@@ -93,9 +109,60 @@ class DatasetReferenceActionsTest {
     @Test
     fun `a dataset not served, or retired, offers nothing`(): Unit = runBlocking {
         actions(dataset = null).actionsOf("shop.invoices", caller).assert().isNull()
+        actions(dataset = DatasetState()).actionsOf("shop.invoices", caller).assert().isNull()
         actions(dataset = state(DatasetStatus.RETIRED)).actionsOf("shop.invoices", caller).assert().isNull()
         actions(dataset = state(DatasetStatus.DRAFT, current = 0)).actionsOf("shop.invoices", caller).assert().isNull()
+        actions(dataset = state(DatasetStatus.NEEDS_REVISION, stillServing = false))
+            .actionsOf("shop.invoices", caller).assert().isNull()
     }
+
+    @Test
+    fun `an unavailable NEEDS_REVISION dataset refuses reference actions and relays nothing, while a still-serving one serves`(): Unit =
+        runBlocking {
+            val suspended = state(DatasetStatus.NEEDS_REVISION, stillServing = false)
+            suspended.serving().assert().isNull()
+            val commands = mockk<CommandClient> {
+                every { of(any()) } returns this
+                coEvery { wait(any()) } returns mockk(relaxed = true)
+            }
+            val relayCall = routeCall(caller = caller, queries = mockk(), commands = commands, requestId = "r-1")
+            val suspendedActions = actions(dataset = suspended)
+
+            val listRefusal = assertThrownBy<RouteRefusal> {
+                runBlocking { suspendedActions.referenceActions(relayCall, "shop.invoices") }
+            }.actual()
+            listRefusal.code.assert().isEqualTo(ReferenceActionErrors.DATASET_NOT_SERVED)
+
+            val sendRefusal = assertThrownBy<RouteRefusal> {
+                runBlocking {
+                    suspendedActions.sendReferenceAction(
+                        relayCall,
+                        "shop.invoices",
+                        "member",
+                        "m-1",
+                        "Bare",
+                        WowJson.mapper.createObjectNode(),
+                    )
+                }
+            }.actual()
+            sendRefusal.code.assert().isEqualTo(ReferenceActionErrors.DATASET_NOT_SERVED)
+            coVerify(exactly = 0) { commands.wait(any()) }
+
+            val stillServing = state(DatasetStatus.NEEDS_REVISION, stillServing = true)
+            stillServing.serving().assert().isNotNull()
+            val servingActions = actions(dataset = stillServing)
+            servingActions.referenceActions(relayCall, "shop.invoices").fields.single().commands.map { it.name }
+                .assert().containsExactly("Bare", "Searched")
+            servingActions.sendReferenceAction(
+                relayCall,
+                "shop.invoices",
+                "member",
+                "m-1",
+                "Bare",
+                WowJson.mapper.createObjectNode(),
+            )
+            coVerify(exactly = 1) { commands.wait(any()) }
+        }
 
     @Test
     fun `a context not described, or whose Manifest cannot be read now, offers no commands`(): Unit = runBlocking {
