@@ -183,6 +183,7 @@ CREATE TABLE IF NOT EXISTS wow_checkpoint (
     subscription text COLLATE "C" NOT NULL,
     partition integer NOT NULL,
     position bigint NOT NULL,
+    leader_epoch integer,
     CONSTRAINT "wow_checkpoint__pkey" PRIMARY KEY (service, lease_group, incarnation, subscription, partition)
 );
 

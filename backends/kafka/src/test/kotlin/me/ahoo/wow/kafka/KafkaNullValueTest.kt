@@ -99,4 +99,23 @@ class KafkaNullValueTest {
         withTimeout(10.seconds) { reader.read(topic, 0, 0, 1).toList() }.single().value.assert().isEmpty()
         reader.close()
     }
+
+    @Test
+    fun `sourceMessageOf preserves the Kafka record leader epoch when present`() {
+        val withEpoch = ConsumerRecord<String, ByteArray>(
+            topic,
+            0,
+            4L,
+            0L,
+            TimestampType.CREATE_TIME,
+            0,
+            0,
+            "k",
+            "v".toByteArray(),
+            RecordHeaders(),
+            Optional.of(5),
+        )
+        sourceMessageOf(withEpoch).leaderEpoch.assert().isEqualTo(5)
+        sourceMessageOf(record(0, "v".toByteArray(), partition = 0)).leaderEpoch.assert().isNull()
+    }
 }

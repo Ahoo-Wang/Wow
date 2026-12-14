@@ -270,6 +270,74 @@ abstract class CheckpointStoreSpec {
     }
 
     @Test
+    fun `a checkpoint persists leader epoch, advances monotonically, and fences lower epochs`(): Unit = runBlocking {
+        val store = createStore()
+        // First saved without an epoch, then epoch 0 recorded at the same position.
+        store.save(group, "projection", 0, 10)
+        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 10, null))
+        store.save(group, "projection", 0, 10, leaderEpoch = 0)
+        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 10, 0))
+
+        // Higher epoch at same position advances; higher position with higher epoch advances.
+        store.save(group, "projection", 0, 10, leaderEpoch = 2)
+        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 10, 2))
+        store.save(group, "projection", 0, 15, leaderEpoch = 3)
+        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 15, 3))
+
+        // Epoch fence: a lower leader epoch is ignored even at a higher or equal position.
+        store.save(group, "projection", 0, 99, leaderEpoch = 2)
+        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 15, 3))
+        store.save(group, "projection", 0, 15, leaderEpoch = 1)
+        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 15, 3))
+
+        // Lower position with higher epoch is also ignored (position never regresses).
+        store.save(group, "projection", 0, 12, leaderEpoch = 5)
+        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 15, 3))
+
+        // Advancing position with null epoch preserves the stored leader epoch.
+        store.save(group, "projection", 0, 20, leaderEpoch = null)
+        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 20, 3))
+        store.list(group).assert().containsExactly(Checkpoint.of("projection", 0, 20, 3))
+        store.list(group, "projection").assert().containsExactly(Checkpoint.of("projection", 0, 20, 3))
+    }
+
+    @Test
+    fun `saveAll persists leader epochs, fences regressions, and coalesces duplicate keys`(): Unit = runBlocking {
+        val store = createStore()
+        store.saveAll(
+            group,
+            listOf(
+                Checkpoint.of("projection", 0, 10, leaderEpoch = 2),
+                Checkpoint.of("projection", 1, 5, leaderEpoch = null),
+                Checkpoint.of("saga", 0, 3, leaderEpoch = 1),
+            ),
+        )
+        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 10, 2))
+        store.loadCheckpoint(group, "projection", 1).assert().isEqualTo(Checkpoint.of("projection", 1, 5, null))
+        store.loadCheckpoint(group, "saga", 0).assert().isEqualTo(Checkpoint.of("saga", 0, 3, 1))
+
+        store.saveAll(
+            group,
+            listOf(
+                Checkpoint.of("projection", 0, 50, leaderEpoch = 1), // fenced by lower epoch 1 < 2
+                Checkpoint.of("projection", 1, 5, leaderEpoch = 0), // records epoch 0 at same position
+                Checkpoint.of("saga", 0, 8, leaderEpoch = null), // moves forward, keeps epoch 1
+                Checkpoint.of("saga", 1, 4, leaderEpoch = 2), // duplicate key: first sets (4, 2)
+                Checkpoint.of("saga", 1, 9, leaderEpoch = 1), // duplicate key: fenced by epoch 2
+                Checkpoint.of("saga", 1, 6, leaderEpoch = 3), // duplicate key: advances to (6, 3)
+            ),
+        )
+        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 10, 2))
+        store.loadCheckpoint(group, "projection", 1).assert().isEqualTo(Checkpoint.of("projection", 1, 5, 0))
+        store.loadCheckpoint(group, "saga", 0).assert().isEqualTo(Checkpoint.of("saga", 0, 8, 1))
+        store.loadCheckpoint(group, "saga", 1).assert().isEqualTo(Checkpoint.of("saga", 1, 6, 3))
+        store.list(group, "saga").assert().containsExactlyInAnyOrder(
+            Checkpoint.of("saga", 0, 8, 1),
+            Checkpoint.of("saga", 1, 6, 3),
+        )
+    }
+
+    @Test
     fun `concurrent batches leave the highest positions`(): Unit = runBlocking {
         val store = createStore()
         val positions = (1L..CONCURRENT_SAVES).shuffled()

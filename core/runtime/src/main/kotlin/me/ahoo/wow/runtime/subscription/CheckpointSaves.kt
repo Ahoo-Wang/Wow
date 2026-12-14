@@ -35,27 +35,32 @@ internal class CheckpointSaves(
     private val subscription: Subscription,
     private val partition: Int,
     checkpoint: Long,
-    /** The worker's watermark now. */
-    private val watermark: () -> Long,
+    leaderEpoch: Int? = null,
+    /** The worker's watermark checkpoint now (atomic position and leader epoch). */
+    private val watermark: () -> Checkpoint,
 ) {
     private val lock = Mutex()
 
     /** The last position stored. Written under `lock`. */
     private val saved = MutableStateFlow(checkpoint)
 
+    /** The last checkpoint stored (position and leader epoch). Written under `lock`. */
+    @Volatile
+    private var savedCheckpoint = Checkpoint.of(subscription.name, partition, checkpoint, leaderEpoch)
+
     /**
-     * The watermark when it moved since the last save, else null: what the runtime's saves store, periodic or on a
-     * stop, several workers at once ([CheckpointStore.saveAll]), then report with [saved].
+     * The watermark when it moved since the last save (higher position, or a new/higher leader epoch at the same
+     * position), else null: what the runtime's saves store, periodic or on a stop, several workers at once
+     * ([CheckpointStore.saveAll]), then report with [saved].
      */
-    fun unsaved(): Checkpoint? {
-        val position = watermark()
-        return if (position > saved.value) Checkpoint.of(subscription.name, partition, position) else null
-    }
+    fun unsaved(): Checkpoint? = Checkpoint.advance(savedCheckpoint, watermark())
 
     /** Records that [checkpoint], from [unsaved], is stored. */
     suspend fun saved(checkpoint: Checkpoint) = lock.withLock {
-        if (checkpoint.position > saved.value) {
-            saved.value = checkpoint.position
+        val advanced = Checkpoint.advance(savedCheckpoint, checkpoint) ?: return@withLock
+        savedCheckpoint = advanced
+        if (advanced.position > saved.value) {
+            saved.value = advanced.position
         }
     }
 

@@ -197,6 +197,9 @@ class SubscriptionCheckpointTest {
         override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
             delegate.load(group, subscription, partition).also { loads.incrementAndGet() }
 
+        override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
+            delegate.loadCheckpoint(group, subscription, partition).also { loads.incrementAndGet() }
+
         override suspend fun list(group: CheckpointGroup): List<Checkpoint> =
             delegate.list(group).also { lists.incrementAndGet() }
 

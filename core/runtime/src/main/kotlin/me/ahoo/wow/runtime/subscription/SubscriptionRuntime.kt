@@ -603,6 +603,7 @@ class SubscriptionRuntime internal constructor(
             importedThrough = workerStarts.importedThroughOf(partition),
             fatals = fatals,
             saveSoon = { run.saveRequests.trySend(Unit) },
+            leaderEpoch = start.leaderEpoch,
         ).also {
             part.workers += it
             run.workers[subscription.name to partition] = it

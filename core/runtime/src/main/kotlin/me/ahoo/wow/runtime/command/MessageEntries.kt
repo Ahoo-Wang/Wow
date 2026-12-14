@@ -168,6 +168,7 @@ internal class MessageEntries private constructor(
             stream,
             envelope.transport,
             message = decoded.message,
+            leaderEpoch = message.leaderEpoch,
         )
     }
 
@@ -181,7 +182,12 @@ internal class MessageEntries private constructor(
             return null
         }
         logger.error(failure) { "Parking $ref at $at: it holds no $kind this version reads." }
-        return UndecodableMessage.entryOf(ref, LogPosition(partition, message.offset + 1), failure)
+        return UndecodableMessage.entryOf(
+            ref,
+            LogPosition(partition, message.offset + 1),
+            failure,
+            leaderEpoch = message.leaderEpoch,
+        )
     }
 
     companion object {

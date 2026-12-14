@@ -28,22 +28,36 @@ import java.util.concurrent.ConcurrentHashMap
  */
 @InternalWowApi
 class InMemoryCheckpointStore : CheckpointStore {
-    private val checkpoints = ConcurrentHashMap<Key, ConcurrentHashMap<Int, Long>>()
+    private val checkpoints = ConcurrentHashMap<Key, ConcurrentHashMap<Int, Checkpoint>>()
     private val incarnations = ConcurrentHashMap<LeaseGroup, ConcurrentHashMap<String, Long>>()
 
     override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
+        loadCheckpoint(group, subscription, partition)?.position
+
+    override suspend fun loadCheckpoint(group: CheckpointGroup, subscription: String, partition: Int): Checkpoint? =
         checkpoints[Key(group, subscription)]?.get(partition)
 
     override suspend fun list(group: CheckpointGroup): List<Checkpoint> = checkpoints.entries
         .filter { it.key.group == group }
-        .flatMap { (key, positions) -> checkpointsOf(key.subscription, positions) }
+        .flatMap { (_, stored) -> stored.values }
 
     override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> =
-        checkpoints[Key(group, subscription)]?.let { checkpointsOf(subscription, it) }.orEmpty()
+        checkpoints[Key(group, subscription)]?.values?.toList().orEmpty()
 
     override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
-        val positions = checkpoints.computeIfAbsent(Key(group, subscription)) { ConcurrentHashMap() }
-        positions.merge(partition, position, ::maxOf)
+        save(group, subscription, partition, position, null)
+    }
+
+    override suspend fun save(
+        group: CheckpointGroup,
+        subscription: String,
+        partition: Int,
+        position: Long,
+        leaderEpoch: Int?,
+    ) {
+        val next = Checkpoint.of(subscription, partition, position, leaderEpoch)
+        val stored = checkpoints.computeIfAbsent(Key(group, subscription)) { ConcurrentHashMap() }
+        stored.compute(partition) { _, existing -> Checkpoint.advance(existing, next) ?: existing }
     }
 
     override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) {
@@ -53,9 +67,6 @@ class InMemoryCheckpointStore : CheckpointStore {
     override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = incarnations[group].orEmpty()
         .map { (incarnation, at) -> RecordedIncarnation.of(incarnation, at) }
         .sortedWith(compareBy({ it.recordedAt }, { it.incarnation }))
-
-    private fun checkpointsOf(subscription: String, positions: Map<Int, Long>): List<Checkpoint> =
-        positions.map { (partition, position) -> Checkpoint.of(subscription, partition, position) }
 
     private data class Key(val group: CheckpointGroup, val subscription: String)
 }

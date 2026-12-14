@@ -37,6 +37,8 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import java.time.Clock
 import kotlin.random.Random
 
@@ -123,6 +125,8 @@ internal class SubscriptionWorker(
     private val fatals: NodeFatals = NodeFatals.NONE,
     /** Asks the runtime to save the checkpoints now: a held lane has an entry waiting. */
     private val saveSoon: () -> Unit = {},
+    /** The broker leader epoch persisted with [checkpoint], or null when none was recorded. */
+    leaderEpoch: Int? = null,
 ) {
     private val permits = Semaphore(options.maxInFlight)
 
@@ -234,7 +238,9 @@ internal class SubscriptionWorker(
     private val skipRun = ParkedSkipRun(subscription, ledger, partition, parking, this)
 
     /** Where the worker's watermark is stored, and up to where it was. */
-    val saves = CheckpointSaves(subscription, partition, checkpoint) { watermark }
+    val saves = CheckpointSaves(subscription, partition, checkpoint, leaderEpoch) {
+        synchronized(this) { Checkpoint.of(subscription.name, partition, watermark, watermarkLeaderEpoch) }
+    }
 
     /** The lanes waiting for the checkpoint to be stored past an unrecorded entry. */
     private val holds = LaneHolds(saves, this, { watermark }, saveSoon)
@@ -254,10 +260,16 @@ internal class SubscriptionWorker(
     var cursor: Long = checkpoint
         private set
 
+    /** The highest broker leader epoch observed at or before [cursor], or null when none. Guarded by the monitor. */
+    private var cursorLeaderEpoch: Int? = leaderEpoch
+
     /** The highest sequence such that every entry at or below it is complete. */
     @Volatile
     var watermark: Long = checkpoint
         private set
+
+    /** The broker leader epoch at [watermark], or null when none. Guarded by the monitor. */
+    private var watermarkLeaderEpoch: Int? = leaderEpoch
 
     /**
      * The entries taken and not yet below the [watermark]: the window [SubscriptionOptions.maxInFlight] bounds, whose
@@ -276,11 +288,22 @@ internal class SubscriptionWorker(
     val progress: Long
         get() = synchronized(this) { watermark + completeAbove }
 
+    /**
+     * Refuses [entry] when it lies past [cursor] and carries a broker leader epoch lower than the epoch already
+     * persisted or observed by this worker.
+     */
+    fun requireLeaderEpoch(entry: SourcedEntry) = synchronized(this) {
+        if (entry.position.sequence > cursor) {
+            requireLeaderEpochLocked(entry)
+        }
+    }
+
     /** Takes [entry] if there is room, without waiting; false when the in-flight bound is reached. */
     fun tryAccept(entry: SourcedEntry): Boolean {
         if (entry.position.sequence <= cursor) {
             return true
         }
+        requireLeaderEpoch(entry)
         if (!permits.tryAcquire()) {
             return false
         }
@@ -293,14 +316,19 @@ internal class SubscriptionWorker(
         if (entry.position.sequence <= cursor) {
             return
         }
+        requireLeaderEpoch(entry)
         permits.acquire()
         admit(entry)
     }
 
     private fun admit(entry: SourcedEntry) = synchronized(this) {
+        requireLeaderEpochLocked(entry)
         val stream = entry.stream
         cursor = entry.position.sequence
-        val slot = LaneSlot(entry.position.sequence)
+        if (entry.leaderEpoch != null) {
+            cursorLeaderEpoch = entry.leaderEpoch
+        }
+        val slot = LaneSlot(entry.position.sequence, entry.leaderEpoch)
         pending.addLast(slot)
         outstanding.set(pending.size)
         // A gap parks its aggregate, whatever the subscription takes of the entry: an earlier version may be one it does.
@@ -350,12 +378,32 @@ internal class SubscriptionWorker(
         }
     }
 
+    /** Called under the monitor: rejects an entry whose broker leader epoch regressed below [cursorLeaderEpoch]. */
+    private fun requireLeaderEpochLocked(entry: SourcedEntry) {
+        val entryEpoch = entry.leaderEpoch ?: return
+        val knownEpoch = cursorLeaderEpoch ?: return
+        if (entryEpoch < knownEpoch) {
+            throw LeaderEpochRegressionException(
+                group = group,
+                subscription = subscription.name,
+                partition = partition,
+                sequence = entry.position.sequence,
+                epoch = entryEpoch,
+                expected = knownEpoch,
+            )
+        }
+    }
+
     /** Called under the monitor. */
     private fun complete(slot: LaneSlot) {
         slot.done = true
         completeAbove++
         while (pending.firstOrNull()?.done == true) {
-            watermark = pending.removeFirst().sequence
+            val finished = pending.removeFirst()
+            watermark = finished.sequence
+            if (finished.leaderEpoch != null) {
+                watermarkLeaderEpoch = finished.leaderEpoch
+            }
             completeAbove--
             permits.release()
         }
@@ -796,5 +844,22 @@ internal class SubscriptionWorker(
         }
     }
 }
+
+/**
+ * An entry in [partition] of [group] arrived at [sequence] with broker leader epoch [epoch], below the epoch
+ * [expected] already persisted or observed for [subscription]. A partition's leader epochs never decrease along its
+ * offsets, so the topic was recreated or truncated across a leader change.
+ */
+internal class LeaderEpochRegressionException(
+    val group: CheckpointGroup,
+    val subscription: String,
+    val partition: Int,
+    val sequence: Long,
+    val epoch: Int,
+    val expected: Int,
+) : IllegalStateException(
+    "Subscription $subscription of group ${group.display} partition $partition received sequence $sequence at leader " +
+        "epoch $epoch, below expected epoch $expected: the topic was recreated or truncated across a leader change.",
+)
 
 private val logger = KotlinLogging.logger {}

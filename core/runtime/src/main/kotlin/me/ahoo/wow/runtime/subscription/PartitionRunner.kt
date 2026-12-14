@@ -97,6 +97,7 @@ internal class PartitionRunner(
     /** Hands [entry] to the joined workers; one without room for it is detached and catches up on its own. */
     private suspend fun fanOut(entry: SourcedEntry) = lock.withLock {
         if (entry.position.sequence > head) {
+            joined.forEach { it.requireLeaderEpoch(entry) }
             val iterator = joined.iterator()
             while (iterator.hasNext()) {
                 val worker = iterator.next()

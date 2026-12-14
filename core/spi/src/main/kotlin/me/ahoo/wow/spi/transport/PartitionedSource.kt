@@ -19,27 +19,50 @@ import kotlinx.coroutines.flow.transformWhile
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 
-/** A message read from a partition of a topic at its [offset], with its [key] (null when it has none). */
+/**
+ * A message read from a partition of a topic at its [offset], with its [key] (null when it has none) and optional
+ * broker [leaderEpoch] (null when the source reports none).
+ */
 @WowSpi
 class SourceMessage @InternalWowApi constructor(
     val offset: Long,
     val key: String?,
     val headers: Map<String, String>,
     val value: ByteArray,
+    val leaderEpoch: Int? = null,
 ) {
+    init {
+        require(leaderEpoch == null || leaderEpoch >= 0) { "A leader epoch is never negative: $leaderEpoch." }
+    }
+
     override fun equals(other: Any?): Boolean =
         this === other || other is SourceMessage && offset == other.offset && key == other.key &&
-            headers == other.headers && value.contentEquals(other.value)
+            headers == other.headers && value.contentEquals(other.value) && leaderEpoch == other.leaderEpoch
 
-    override fun hashCode(): Int = listOf(offset, key, headers, value.contentHashCode()).hashCode()
+    override fun hashCode(): Int = listOf(offset, key, headers, value.contentHashCode(), leaderEpoch).hashCode()
 
-    override fun toString(): String = "SourceMessage(offset=$offset, key=$key, headers=$headers, ${value.size} bytes)"
+    override fun toString(): String = buildString {
+        append("SourceMessage(offset=").append(offset)
+        append(", key=").append(key)
+        append(", headers=").append(headers)
+        append(", ").append(value.size).append(" bytes")
+        if (leaderEpoch != null) {
+            append(", leaderEpoch=").append(leaderEpoch)
+        }
+        append(')')
+    }
 
     companion object {
-        /** The message read at [offset], keyed [key], with [headers] and [value]. */
+        /** The message read at [offset], keyed [key], with [headers], [value] and optional [leaderEpoch]. */
         @JvmStatic
-        fun of(offset: Long, key: String?, headers: Map<String, String>, value: ByteArray): SourceMessage =
-            SourceMessage(offset, key, headers, value)
+        @JvmOverloads
+        fun of(
+            offset: Long,
+            key: String?,
+            headers: Map<String, String>,
+            value: ByteArray,
+            leaderEpoch: Int? = null,
+        ): SourceMessage = SourceMessage(offset, key, headers, value, leaderEpoch)
     }
 }
 

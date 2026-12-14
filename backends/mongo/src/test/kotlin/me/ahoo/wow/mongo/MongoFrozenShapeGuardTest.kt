@@ -508,41 +508,19 @@ class MongoFrozenShapeGuardTest {
     }
 
     private fun captureCheckpointWrites(): Map<String, Any?> {
-        var checkpointFilter: Bson? = null
-        var checkpointUpdate: Bson? = null
-        var incarnationFilter: Bson? = null
-        var incarnationUpdate: Bson? = null
-        val cpCol = mockk<MongoCollection<Document>>(relaxed = true) {
-            every { listIndexes() } returns listIndexesOf(
-                listOf(
-                    Document("name", "checkpoint_key").append("unique", true).append(
-                        "key",
-                        Document("service", 1).append("lease_group", 1).append("incarnation", 1)
-                            .append("subscription", 1).append("partition", 1),
-                    ),
-                ),
-            )
-            every { updateOne(any<Bson>(), any<Bson>(), any<UpdateOptions>()) } answers {
-                checkpointFilter = firstArg()
-                checkpointUpdate = secondArg()
-                UpdateResult.acknowledged(1L, 1L, null)
-            }
-        }
-        val incCol = mockk<MongoCollection<Document>>(relaxed = true) {
-            every { listIndexes() } returns listIndexesOf(
-                listOf(
-                    Document("name", "topic_incarnation_key").append("unique", true).append(
-                        "key",
-                        Document("service", 1).append("lease_group", 1).append("incarnation", 1),
-                    ),
-                ),
-            )
-            every { updateOne(any<Bson>(), any<Bson>(), any<UpdateOptions>()) } answers {
-                incarnationFilter = firstArg()
-                incarnationUpdate = secondArg()
-                UpdateResult.acknowledged(1L, 1L, null)
-            }
-        }
+        val checkpointCaptures = mutableListOf<Pair<Bson, Bson>>()
+        val incarnationCaptures = mutableListOf<Pair<Bson, Bson>>()
+        val cpCol = checkpointCollectionMock(
+            indexName = "checkpoint_key",
+            keys = Document("service", 1).append("lease_group", 1).append("incarnation", 1)
+                .append("subscription", 1).append("partition", 1),
+            captures = checkpointCaptures,
+        )
+        val incCol = checkpointCollectionMock(
+            indexName = "topic_incarnation_key",
+            keys = Document("service", 1).append("lease_group", 1).append("incarnation", 1),
+            captures = incarnationCaptures,
+        )
         val (client, _) = mockClientWithCollections(
             mapOf("wow_checkpoint" to cpCol, "wow_topic_incarnation" to incCol),
         )
@@ -550,14 +528,31 @@ class MongoFrozenShapeGuardTest {
         val leaseGroup = LeaseGroup("shop-service", "shop.log")
         runBlocking {
             store.save(CheckpointGroup(leaseGroup, "inc-1"), "shop.projector", 2, 42L)
+            store.save(CheckpointGroup(leaseGroup, "inc-1"), "shop.projector", 2, 43L, leaderEpoch = 7)
             store.recordIncarnation(leaseGroup, "inc-1", 1_760_950_800_000L)
         }
         return linkedMapOf(
-            "checkpoint_filter" to extendedJson(checkNotNull(checkpointFilter)),
-            "checkpoint_update" to extendedJson(checkNotNull(checkpointUpdate)),
-            "incarnation_filter" to extendedJson(checkNotNull(incarnationFilter)),
-            "incarnation_update" to extendedJson(checkNotNull(incarnationUpdate)),
+            "checkpoint_filter" to extendedJson(checkpointCaptures[0].first),
+            "checkpoint_update" to extendedJson(checkpointCaptures[0].second),
+            "checkpoint_epoch_filter" to extendedJson(checkpointCaptures[1].first),
+            "checkpoint_epoch_update" to extendedJson(checkpointCaptures[1].second),
+            "incarnation_filter" to extendedJson(incarnationCaptures[0].first),
+            "incarnation_update" to extendedJson(incarnationCaptures[0].second),
         )
+    }
+
+    private fun checkpointCollectionMock(
+        indexName: String,
+        keys: Document,
+        captures: MutableList<Pair<Bson, Bson>>,
+    ): MongoCollection<Document> = mockk(relaxed = true) {
+        every { listIndexes() } returns listIndexesOf(
+            listOf(Document("name", indexName).append("unique", true).append("key", keys)),
+        )
+        every { updateOne(any<Bson>(), any<Bson>(), any<UpdateOptions>()) } answers {
+            captures += firstArg<Bson>() to secondArg<Bson>()
+            UpdateResult.acknowledged(1L, 1L, null)
+        }
     }
 
     private fun captureLeaseWrites(): Map<String, Any?> {
