@@ -58,7 +58,7 @@ private fun Changes.compareParameters(path: String, baseline: ServiceRouteManife
     val newKey = identity(newVariables)
     val currentByKey = current.parameters.associateBy(newKey)
     val matched = mutableSetOf<String>()
-    baseline.parameters.forEach { old ->
+    baseline.parameters.distinctBy(oldKey).forEach { old ->
         val entry = "$path[${parameter(old)}]"
         val new = currentByKey[oldKey(old)]
         if (new == null) {
