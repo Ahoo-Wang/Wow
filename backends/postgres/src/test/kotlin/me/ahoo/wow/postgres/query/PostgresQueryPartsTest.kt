@@ -16,12 +16,17 @@ package me.ahoo.wow.postgres.query
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
+import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -38,12 +43,16 @@ import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.sql.Array
 import java.sql.Connection
 import java.sql.PreparedStatement
+import java.sql.SQLException
 import java.sql.Types
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.sql.DataSource
 
 class PostgresQueryPartsTest {
     private val nodes = PostgresFilterCompiler.nodes
@@ -80,6 +89,79 @@ class PostgresQueryPartsTest {
             statement.setString(9, "{}")
             statement.setArray(10, array)
         }
+    }
+
+    @Test
+    fun `SqlStatement prepare closes PreparedStatement on Throwable during parameter binding and suppresses close errors (#9304)`() {
+        val failures = listOf<Throwable>(
+            SQLException("failed to create SQL array", "0A000"),
+            AssertionError("fatal bind error"),
+            CancellationException("cancelled bind"),
+        )
+        failures.forEach { primary ->
+            val closeError = SQLException("statement close failed", "08003")
+            val closed = AtomicBoolean(false)
+            val connection = mockk<Connection>()
+            val statement = mockk<PreparedStatement>(relaxed = true) {
+                every { this@mockk.connection } returns connection
+                every { close() } answers {
+                    closed.set(true)
+                    throw closeError
+                }
+            }
+            every { connection.prepareStatement("SELECT ?") } returns statement
+            every { connection.createArrayOf("text", any()) } throws primary
+
+            val thrown = assertThrows<Throwable> {
+                SqlStatement("SELECT ?", listOf(SqlParameter.Array("text", listOf("a")))).prepare(connection)
+            }
+
+            thrown.assert().isSameAs(primary)
+            thrown.suppressed.toList().assert().containsExactly(closeError)
+            closed.get().assert()
+                .describedAs("PreparedStatement must be closed when parameter binding fails")
+                .isTrue()
+        }
+    }
+
+    @Test
+    fun `PostgresQueryBackend count closes PreparedStatement when SqlStatement parameter binding throws (#9304)`() {
+        val bindError = SQLException("failed to create SQL array", "0A000")
+        val statementClosed = AtomicBoolean(false)
+        val connection = mockk<Connection>(relaxed = true)
+        val prepared = mockk<PreparedStatement>(relaxed = true) {
+            every { this@mockk.connection } returns connection
+            every { close() } answers { statementClosed.set(true) }
+        }
+        every { connection.autoCommit } returns true
+        every { connection.networkTimeout } returns 0
+        every { connection.prepareStatement(any()) } returns prepared
+        every { connection.createArrayOf(any(), any()) } throws bindError
+        val dataSource = mockk<DataSource> {
+            every { this@mockk.connection } returns connection
+        }
+
+        val backend = PostgresQueryBackend(
+            aggregateType = QueryTestSchemas.TYPE,
+            dataSource = dataSource,
+            table = QueryTestSchemas.TABLE,
+            options = PostgresQueryOptions(),
+            dispatcher = Dispatchers.Unconfined,
+        )
+        val admitted = QueryAdmission.Trusted.count(
+            CountQuery(filter = InFilter(QueryField.of<String>("aggregateId"), listOf("a", "b"))),
+            QueryTestSchemas.SCHEMA,
+        )
+
+        val thrown = assertThrows<SQLException> {
+            runBlocking { backend.count(admitted) }
+        }
+        (thrown as Throwable).assert().isSameAs(bindError)
+        statementClosed.get().assert()
+            .describedAs(
+                "PreparedStatement allocated by SqlStatement.prepare must be closed when parameter binding fails",
+            )
+            .isTrue()
     }
 
     @Test

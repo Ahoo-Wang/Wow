@@ -19,6 +19,7 @@ import com.zaxxer.hikari.HikariDataSource
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
@@ -152,6 +153,155 @@ class ConfiguredConnectionsTest {
             )
         }
         thrown.assert().isSameAs(boom)
+        closed.assert().containsExactly("target", "source")
+    }
+
+    @Test
+    fun `partial init failure when source getDatabase fails closes all opened clients in reverse and suppresses close errors (#9304)`() {
+        val closed = mutableListOf<String>()
+        val primary = IllegalArgumentException("Database name cannot contain '.'")
+        val targetCloseFailure = IllegalStateException("target close failed")
+        val sourceClient = mockk<MongoClient>(relaxed = true) {
+            every { getDatabase("bad.db") } throws primary
+            every { close() } answers { closed += "source" }
+        }
+        val targetClient = mockk<MongoClient>(relaxed = true) {
+            every { close() } answers {
+                closed += "target"
+                throw targetCloseFailure
+            }
+        }
+        val compClient = mockk<MongoClient>(relaxed = true) {
+            every { close() } answers { closed += "compensation" }
+        }
+        val cfg = config().copy(
+            source = SourceConfig("mongodb://source", "env:SOURCE_DB"),
+            target = TargetConfig(TargetConfig.MONGO, uri = "mongodb://target", database = "wow"),
+            compensation = CompensationConfig("comp_db", "svc", uri = "mongodb://comp"),
+        )
+
+        val thrown = assertThrows<IllegalArgumentException> {
+            ConfiguredConnections(
+                cfg,
+                mongoClient = { uri ->
+                    when (uri) {
+                        "mongodb://source" -> sourceClient
+                        "mongodb://target" -> targetClient
+                        "mongodb://comp" -> compClient
+                        else -> error("unexpected $uri")
+                    }
+                },
+                environment = { key -> if (key == "SOURCE_DB") "bad.db" else null },
+            )
+        }
+
+        thrown.assert().isSameAs(primary)
+        thrown.suppressed.toList().assert().containsExactly(targetCloseFailure)
+        closed.assert().containsExactly("compensation", "target", "source")
+    }
+
+    @Test
+    fun `partial init failure when compensation getDatabase fails closes all opened clients across Throwable kinds (#9304)`() {
+        val throwables = listOf<Throwable>(
+            IllegalArgumentException("bad comp db"),
+            AssertionError("fatal comp db error"),
+            CancellationException("cancelled comp db"),
+        )
+        throwables.forEach { primary ->
+            val closed = mutableListOf<String>()
+            val sourceCloseFailure = IllegalStateException("source close failed")
+            val sourceClient = mockk<MongoClient>(relaxed = true) {
+                every { getDatabase("example_db") } returns mockk(relaxed = true)
+                every { close() } answers {
+                    closed += "source"
+                    throw sourceCloseFailure
+                }
+            }
+            val targetClient = mockk<MongoClient>(relaxed = true) {
+                every { close() } answers { closed += "target" }
+            }
+            val compClient = mockk<MongoClient>(relaxed = true) {
+                every { getDatabase("bad.comp") } throws primary
+                every { close() } answers { closed += "compensation" }
+            }
+            val cfg = config().copy(
+                target = TargetConfig(TargetConfig.MONGO, uri = "mongodb://target", database = "wow"),
+                compensation = CompensationConfig("bad.comp", "svc", uri = "mongodb://comp"),
+            )
+
+            val thrown = assertThrows<Throwable> {
+                ConfiguredConnections(
+                    cfg,
+                    mongoClient = { uri ->
+                        when (uri) {
+                            "mongodb://target" -> targetClient
+                            "mongodb://comp" -> compClient
+                            else -> sourceClient
+                        }
+                    },
+                )
+            }
+
+            thrown.assert().isSameAs(primary)
+            thrown.suppressed.toList().assert().containsExactly(sourceCloseFailure)
+            closed.assert().containsExactly("compensation", "target", "source")
+        }
+    }
+
+    @Test
+    fun `partial init failure when shared sourceClient compensation getDatabase fails closes target and source (#9304)`() {
+        val closed = mutableListOf<String>()
+        val primary = IllegalArgumentException("bad shared comp db")
+        val sourceClient = mockk<MongoClient>(relaxed = true) {
+            every { getDatabase("example_db") } returns mockk(relaxed = true)
+            every { getDatabase("bad.comp") } throws primary
+            every { close() } answers { closed += "source" }
+        }
+        val targetClient = mockk<MongoClient>(relaxed = true) {
+            every { close() } answers { closed += "target" }
+        }
+        val cfg = config().copy(
+            target = TargetConfig(TargetConfig.MONGO, uri = "mongodb://target", database = "wow"),
+            compensation = CompensationConfig("bad.comp", "svc", uri = null),
+        )
+
+        val thrown = assertThrows<IllegalArgumentException> {
+            ConfiguredConnections(
+                cfg,
+                mongoClient = { uri -> if (uri == "mongodb://target") targetClient else sourceClient },
+            )
+        }
+
+        thrown.assert().isSameAs(primary)
+        closed.assert().containsExactly("target", "source")
+    }
+
+    @Test
+    fun `partial init failure when 9x handle construction fails closes all opened clients in reverse (#9304)`() {
+        val closed = mutableListOf<String>()
+        val primary = IllegalStateException("codec registry failure")
+        val badDatabase = mockk<MongoDatabase>(relaxed = true) {
+            every { withCodecRegistry(any()) } throws primary
+        }
+        val sourceClient = mockk<MongoClient>(relaxed = true) {
+            every { getDatabase("example_db") } returns badDatabase
+            every { close() } answers { closed += "source" }
+        }
+        val targetClient = mockk<MongoClient>(relaxed = true) {
+            every { close() } answers { closed += "target" }
+        }
+        val cfg = config().copy(
+            target = TargetConfig(TargetConfig.MONGO, uri = "mongodb://target", database = "wow"),
+        )
+
+        val thrown = assertThrows<IllegalStateException> {
+            ConfiguredConnections(
+                cfg,
+                mongoClient = { uri -> if (uri == "mongodb://target") targetClient else sourceClient },
+            )
+        }
+
+        thrown.assert().isSameAs(primary)
         closed.assert().containsExactly("target", "source")
     }
 
