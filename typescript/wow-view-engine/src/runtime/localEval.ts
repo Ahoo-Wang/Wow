@@ -28,6 +28,8 @@ import {
   FilterOperators,
   SortDirections,
   StringComparisons,
+  compareNumbers,
+  isExactNumberText,
   type RecordData,
 } from '../model/index.js';
 import { readPath } from '../record/path.js';
@@ -361,6 +363,17 @@ function fieldOfMetric(metric: AggregationMetric): string | undefined {
   return undefined;
 }
 
+function isNumericValue(value: unknown): value is number | `${number}` {
+  return typeof value === 'number' || isExactNumberText(value);
+}
+
+function compareMetricValue(left: unknown, right: unknown): number {
+  if (isNumericValue(left) && isNumericValue(right)) {
+    return compareNumbers(left, right);
+  }
+  return compareScalar(left, right);
+}
+
 function computeMetric(
   rows: readonly RecordData[],
   metric: AggregationMetric,
@@ -391,7 +404,7 @@ function computeMetric(
   if (values.length === 0) {
     return metric.function === AggregationFunctions.SUM ? 0 : null;
   }
-  const nums = values.filter((v): v is number => typeof v === 'number');
+  const nums = values.filter(isNumericValue).map(Number);
   switch (metric.function) {
     case AggregationFunctions.SUM:
       return nums.reduce((acc, n) => acc + n, 0);
@@ -401,11 +414,11 @@ function computeMetric(
         : nums.reduce((acc, n) => acc + n, 0) / nums.length;
     case AggregationFunctions.MIN:
       return values.reduce((best, cur) =>
-        compareScalar(cur, best) < 0 ? cur : best,
+        compareMetricValue(cur, best) < 0 ? cur : best,
       );
     case AggregationFunctions.MAX:
       return values.reduce((best, cur) =>
-        compareScalar(cur, best) > 0 ? cur : best,
+        compareMetricValue(cur, best) > 0 ? cur : best,
       );
     default:
       return null;
