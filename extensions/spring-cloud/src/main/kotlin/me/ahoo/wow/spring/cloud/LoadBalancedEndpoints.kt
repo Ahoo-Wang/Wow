@@ -19,8 +19,10 @@ import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.Port
 import org.springframework.cloud.client.ServiceInstance
+import org.springframework.cloud.client.loadbalancer.Response
 import org.springframework.cloud.client.loadbalancer.reactive.ReactiveLoadBalancer
 import java.net.URI
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -36,8 +38,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * [loadBalancers] is the application's `ReactiveLoadBalancer.Factory<ServiceInstance>`, the bean
  * spring-cloud-starter-loadbalancer gives. A context that is not listed has no endpoint: the call fails as the code's
- * mistake. A listed service with no instance to choose, or whose chosen instance names no internal port, is an outage
- * for the moment: the call fails as `wow.peer.unavailable` and is retried.
+ * mistake. A listed service with no instance to choose, whose lookup fails, or whose chosen instance names no internal
+ * port, is an outage for the moment: the call fails as `wow.peer.unavailable` and is retried.
  */
 @ExperimentalWowApi
 class LoadBalancedEndpoints private constructor(
@@ -48,7 +50,7 @@ class LoadBalancedEndpoints private constructor(
 
     override suspend fun resolve(context: String, port: Port): URI? {
         val service = services[context] ?: return null
-        val chosen = loadBalancers.getInstance(service)?.choose()?.awaitFirstOrNull()
+        val chosen = choose(service)
         val instance = chosen?.takeIf { it.hasServer() }?.server ?: return null
         return when (port) {
             Port.PUBLIC -> instance.uri
@@ -62,6 +64,17 @@ class LoadBalancedEndpoints private constructor(
                 }
             }
         }
+    }
+
+    /** An instance of [service] chosen by the load balancer; null when none is listed or choosing fails. */
+    @Suppress("TooGenericExceptionCaught") // Whatever the load balancer fails with is an outage for the moment.
+    private suspend fun choose(service: String): Response<ServiceInstance>? = try {
+        loadBalancers.getInstance(service)?.choose()?.awaitFirstOrNull()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        logger.debug(failure) { "Choosing an instance of $service failed." }
+        null
     }
 
     /** Whether [context] is listed, without choosing an instance: a listed service need not be up at startup. */

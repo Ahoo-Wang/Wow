@@ -42,6 +42,8 @@ import org.springframework.cloud.client.loadbalancer.Response
 import org.springframework.cloud.client.loadbalancer.reactive.ReactiveLoadBalancer
 import reactor.core.publisher.Mono
 import java.net.URI
+import java.util.concurrent.CancellationException
+import java.util.concurrent.TimeoutException
 import kotlin.time.Duration.Companion.seconds
 
 /** A WowClient's endpoints through Spring Cloud LoadBalancer (decision D396): `lb://<service>`, an instance per call. */
@@ -158,6 +160,59 @@ class LoadBalancedEndpointsTest {
         // A context the endpoints do not list has no URL at all: the code's mistake, the cause of its failure.
         val unlisted = LoadBalancedEndpoints.of(loadBalancers, emptyMap())
         failureOf(unlisted)!!.cause.assert().isInstanceOf(Misuse.State::class.java)
+    }
+
+    @Test
+    fun `a load balancer whose choose fails should answer peer unavailable, not command failed (#9379)`(): Unit =
+        runBlocking {
+            val bankService = mapOf("bank" to URI.create("lb://bank-service"))
+            val failingAsync = loadBalancerFactory {
+                ReactiveLoadBalancer { _: Request<*> -> Mono.error(TimeoutException("registry read timed out")) }
+            }
+            val asyncEndpoints = LoadBalancedEndpoints.of(failingAsync, bankService)
+            asyncEndpoints.resolve("bank", Port.INTERNAL).assert().isNull()
+            val asyncThrown = failureOf(asyncEndpoints)
+            asyncThrown.assert().isInstanceOf(WowProblemException::class.java)
+            (asyncThrown as WowProblemException).code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+
+            val failingSync = loadBalancerFactory {
+                ReactiveLoadBalancer { _: Request<*> -> error("registry client broke") }
+            }
+            val syncEndpoints = LoadBalancedEndpoints.of(failingSync, bankService)
+            syncEndpoints.resolve("bank", Port.INTERNAL).assert().isNull()
+            val syncThrown = failureOf(syncEndpoints)
+            syncThrown.assert().isInstanceOf(WowProblemException::class.java)
+            (syncThrown as WowProblemException).code.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+
+            val missingEndpoints = LoadBalancedEndpoints.of(loadBalancerFactory { null }, bankService)
+            missingEndpoints.resolve("bank", Port.INTERNAL).assert().isNull()
+
+            val emptyMono = loadBalancerFactory {
+                ReactiveLoadBalancer { _: Request<*> -> Mono.empty() }
+            }
+            val emptyEndpoints = LoadBalancedEndpoints.of(emptyMono, bankService)
+            emptyEndpoints.resolve("bank", Port.INTERNAL).assert().isNull()
+        }
+
+    @Test
+    fun `a cancelled lookup should rethrow CancellationException (#9379)`(): Unit = runBlocking {
+        val cancelling = loadBalancerFactory {
+            ReactiveLoadBalancer { _: Request<*> -> Mono.error(CancellationException("cancelled")) }
+        }
+        val endpoints = LoadBalancedEndpoints.of(cancelling, mapOf("bank" to URI.create("lb://bank-service")))
+        assertThrows<CancellationException> {
+            endpoints.resolve("bank", Port.INTERNAL)
+        }.message.assert().isEqualTo("cancelled")
+    }
+
+    private fun loadBalancerFactory(
+        instanceOf: (String) -> ReactiveLoadBalancer<ServiceInstance>?,
+    ): ReactiveLoadBalancer.Factory<ServiceInstance> = object : ReactiveLoadBalancer.Factory<ServiceInstance> {
+        override fun getInstance(serviceId: String): ReactiveLoadBalancer<ServiceInstance>? = instanceOf(serviceId)
+
+        override fun <X : Any?> getInstances(name: String, type: Class<X>): Map<String, X> = emptyMap()
+
+        override fun <X : Any?> getInstance(name: String, clazz: Class<*>, vararg generics: Class<*>): X? = null
     }
 
     @Test
