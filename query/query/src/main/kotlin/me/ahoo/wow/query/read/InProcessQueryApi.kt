@@ -158,10 +158,8 @@ class InProcessQueryApi @InternalWowApi constructor(
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> {
             // The caller is admitted before the dataset's visibility is asked of it, as every read admits it first.
             mapped(name.context) { QueryTargets.checkSubject(caller) }
-            val gateway = engine.datasets[AggregateType(name.context, name.name)]?.takeIf {
-                engine.datasetVisibility.visible(it.dataset, caller)
-            } ?: throw Misuse.Argument("No dataset $name is served.")
-            return Rows(gateway, { caller }) { decode(it, rowType) }
+            datasetGateway(name, caller)
+            return Rows(name.context, { datasetGateway(name, it) }, { caller }) { decode(it, rowType) }
         }
     }
 
@@ -183,11 +181,8 @@ class InProcessQueryApi @InternalWowApi constructor(
         @OptIn(ExperimentalWowApi::class)
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> {
             val type = AggregateType(name.context, name.name)
-            val admitted = admit(type)
-            val gateway = engine.datasets[type]?.takeIf {
-                engine.datasetVisibility.visible(it.dataset, admitted)
-            } ?: throw Misuse.Argument("No dataset $name is served.")
-            return Rows(gateway, { admitted }) { decode(it, rowType) }
+            datasetGateway(name, admit(type))
+            return Rows(name.context, { datasetGateway(name, it) }, { admit(type) }) { decode(it, rowType) }
         }
 
         private fun admit(type: AggregateType): QueryCaller = mapped(type.context) {
@@ -228,23 +223,36 @@ class InProcessQueryApi @InternalWowApi constructor(
             if (caller.revealsDisplay) this else TenantScoped(tenantId, revealsDisplay = true)
     }
 
-    /** The queries of [gateway] for [callerOf], each record read by [row]; refused by [check] first when typed. */
+    /**
+     * The queries of the gateway [gatewayOf] resolves for each query's [callerOf], each record read by [row];
+     * refused by [check] first when typed.
+     */
     private open inner class Rows<R : Any>(
-        val gateway: QueryGateway,
+        protected val context: String,
+        protected val gatewayOf: (QueryCaller) -> QueryGateway,
         val callerOf: () -> QueryCaller,
         private val check: (Any) -> Unit = {},
         private val row: (ObjectNode) -> R,
     ) : RowQueries<R> {
-        private val context: String = gateway.aggregateType.context
+        constructor(
+            gateway: QueryGateway,
+            callerOf: () -> QueryCaller,
+            check: (Any) -> Unit = {},
+            row: (ObjectNode) -> R,
+        ) : this(gateway.aggregateType.context, { gateway }, callerOf, check, row)
 
         override suspend fun single(query: SingleQuery): R? {
             check(query)
-            return mapped(context) { gateway.single(query, callerOf()) }?.let(row)
+            return mapped(context) {
+                val caller = callerOf()
+                gatewayOf(caller).single(query, caller)
+            }?.let(row)
         }
 
         override fun list(query: ListQuery): Flow<R> = flow {
             check(query)
             val caller = callerOf()
+            val gateway = mapped(context) { gatewayOf(caller) }
             val default = gateway.entryPolicy.budget(caller.entry)?.listDefault(defaultListSize)
             emitAll(gateway.list(query.withDefaultLimit(default), caller).mapped(context).map(row))
         }
@@ -252,6 +260,7 @@ class InProcessQueryApi @InternalWowApi constructor(
         override fun stream(query: ListQuery, after: String?): Flow<Positioned<R>> = flow {
             check(query)
             val caller = callerOf()
+            val gateway = mapped(context) { gatewayOf(caller) }
             if (mapped(context) { gateway.resumes(query, caller) }) {
                 emitAll(
                     gateway.stream(query, caller, after, chunkSize).mapped(context)
@@ -267,29 +276,37 @@ class InProcessQueryApi @InternalWowApi constructor(
 
         override suspend fun paged(query: PagedQuery): PagedList<R> {
             check(query)
-            val page = mapped(context) { gateway.paged(query, callerOf()) }
+            val page = mapped(context) {
+                val caller = callerOf()
+                gatewayOf(caller).paged(query, caller)
+            }
             return PagedList(page.total, page.list.map(row), page.exact)
         }
 
         override suspend fun cursor(query: CursorQuery): CursorPage<R> {
             check(query)
             val caller = callerOf()
-            val page = mapped(context) { gateway.cursor(query.withCursorDefault(caller), caller) }
+            val gateway = mapped(context) { gatewayOf(caller) }
+            val page = mapped(context) { gateway.cursor(query.withCursorDefault(gateway, caller), caller) }
             return CursorPage(page.list.map(row), page.nextCursor)
         }
 
-        override suspend fun count(query: CountQuery): CountResult =
-            mapped(context) { gateway.count(query, callerOf()) }
+        override suspend fun count(query: CountQuery): CountResult = mapped(context) {
+            val caller = callerOf()
+            gatewayOf(caller).count(query, caller)
+        }
 
         override fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): Flow<G> = flow {
-            emitAll(gateway.aggregate(query, callerOf()).mapped(context).map { decode(it, groupType) })
+            val caller = callerOf()
+            val gateway = mapped(context) { gatewayOf(caller) }
+            emitAll(gateway.aggregate(query, caller).mapped(context).map { decode(it, groupType) })
         }
 
         /**
          * This cursor query with a page of the default list size, at most the budget's page size, when it names none
          * (`null`), as the public port runs it; [defaultListSize] itself without a budget.
          */
-        private fun CursorQuery.withCursorDefault(caller: QueryCaller): CursorQuery {
+        private fun CursorQuery.withCursorDefault(gateway: QueryGateway, caller: QueryCaller): CursorQuery {
             val budget = gateway.entryPolicy.budget(caller.entry)
             val default = if (budget == null) {
                 defaultListSize.takeIf { it > 0 }
@@ -309,7 +326,7 @@ class InProcessQueryApi @InternalWowApi constructor(
         TenantSnapshotQueries<S> {
         override fun <T : Any> dynamic(
             rowType: Class<T>
-        ): RowQueries<T> = Rows(gateway, callerOf) { decode(it, rowType) }
+        ): RowQueries<T> = Rows(context, gatewayOf, callerOf) { decode(it, rowType) }
 
         override suspend fun state(id: String): Snapshot<S>? {
             val caller = callerOf()
@@ -427,7 +444,7 @@ class InProcessQueryApi @InternalWowApi constructor(
         EventQueries {
         override fun <T : Any> dynamic(
             rowType: Class<T>
-        ): RowQueries<T> = Rows(gateway, callerOf) { decode(it, rowType) }
+        ): RowQueries<T> = Rows(context, gatewayOf, callerOf) { decode(it, rowType) }
     }
 
     /**
@@ -463,6 +480,12 @@ class InProcessQueryApi @InternalWowApi constructor(
 
     /** This flow, its failures as [problemOf] maps them. */
     private fun <T> Flow<T>.mapped(context: String? = null): Flow<T> = catch { throw problemOf(it, context) }
+
+    @OptIn(ExperimentalWowApi::class)
+    private fun datasetGateway(name: DatasetName, caller: QueryCaller): QueryGateway =
+        engine.datasets[AggregateType(name.context, name.name)]?.takeIf {
+            engine.datasetVisibility.visible(it.dataset, caller)
+        } ?: throw Misuse.Argument("No dataset $name is served.")
 
     private fun snapshotGateway(type: AggregateType): QueryGateway =
         engine.snapshots(type) ?: throw QueryNotServedException(type, QueryModel.SNAPSHOT)
