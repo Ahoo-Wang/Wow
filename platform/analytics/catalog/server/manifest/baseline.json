@@ -1016,6 +1016,9 @@
                           "description" : {
                             "type" : [ "string", "null" ]
                           },
+                          "format" : {
+                            "type" : [ "string", "null" ]
+                          },
                           "name" : {
                             "type" : "string"
                           },

@@ -23,7 +23,9 @@ import {
   REFERENCE_WORDS,
   referenceActions,
   referenceRoutes,
+  textNumbersOf,
   type CommandInput,
+  type ReferenceActions,
 } from "./referenceActions.ts";
 
 function row(key: string, customer: string | null): RecordRow {
@@ -223,5 +225,105 @@ describe("the catalog's relay", () => {
         {},
       ),
     ).rejects.toMatchObject({ code: "wow.command.unhandled" });
+  });
+
+  it("sends exact decimals and 64-bit integers past double precision as unquoted JSON numbers", async () => {
+    const exactInputs: CommandInput[] = [
+      {
+        name: "price",
+        type: "number",
+        format: "decimal",
+        required: true,
+        nullable: true,
+      },
+      { name: "limit", type: "integer", format: "int64", required: false },
+      { name: "sequence", type: "integer", format: "bigint", required: false },
+      { name: "days", type: "integer", format: "int32", required: false },
+      { name: "reason", type: "string", required: false },
+    ];
+    const form = formOf(exactInputs);
+    expect(form.price.input).toBeUndefined();
+    expect(form.limit.input).toBeUndefined();
+    expect(form.sequence.input).toBeUndefined();
+    expect(form.days.input).toBe("number");
+    expect(form.price.check?.("9999999999999999.99")).toBe(true);
+    expect(form.price.check?.("10.1234567890123456789")).toBe(true);
+    expect(form.price.check?.("10.25")).toBe(true);
+    expect(form.price.check?.("not-a-number")).toBe("Enter a valid number.");
+    expect(form.price.check?.("01")).toBe("Enter a valid number.");
+    expect(form.limit.check?.("9007199254740993")).toBe(true);
+    expect(form.limit.check?.("-9223372036854775808")).toBe(true);
+    expect(form.limit.check?.("10.5")).toBe("Enter a whole number.");
+    expect(form.sequence.check?.("123456789012345678901234567890")).toBe(true);
+    expect(form.sequence.check?.("1e5")).toBe("Enter a whole number.");
+
+    const zhForm = formOf(exactInputs, REFERENCE_WORDS["zh-CN"]);
+    expect(zhForm.price.check?.("bad")).toBe("请输入有效的数字。");
+    expect(zhForm.limit.check?.("1.5")).toBe("请输入整数。");
+
+    expect(textNumbersOf(INPUTS)).toBeUndefined();
+    expect(textNumbersOf(exactInputs)).toEqual({
+      price: true,
+      limit: true,
+      sequence: true,
+    });
+
+    expect(
+      bodyOf(exactInputs, {
+        price: " 9999999999999999.99 ",
+        limit: "9007199254740993",
+        sequence: "123456789012345678901234567890",
+        days: "3",
+        reason: "reprice",
+      }),
+    ).toEqual({
+      price: "9999999999999999.99",
+      limit: "9007199254740993",
+      sequence: "123456789012345678901234567890",
+      days: 3,
+      reason: "reprice",
+    });
+    expect(bodyOf(exactInputs, { price: "   ", limit: "  " })).toEqual({
+      price: null,
+    });
+
+    const served: ReferenceActions = {
+      dataset: "shop.order_wide",
+      fields: [
+        {
+          field: "customer",
+          context: "eshop-catalog",
+          aggregate: "product",
+          commands: [{ name: "ChangeProductPrice", inputs: exactInputs }],
+        },
+      ],
+    };
+    const sent = service(200, {});
+    const routes = referenceRoutes(fetcher());
+    const harness = actionHarness(referenceActions(served, routes.send), ROWS);
+
+    await harness.run("customer.ChangeProductPrice", "o-1", {
+      price: "9999999999999999.99",
+      limit: "9007199254740993",
+      sequence: "123456789012345678901234567890",
+      days: 3,
+      reason: "promo",
+    });
+    await harness.run("customer.ChangeProductPrice", "o-1", {
+      price: "10.1234567890123456789",
+    });
+    await harness.run("customer.ChangeProductPrice", "o-1", {
+      price: "10.25",
+    });
+    await harness.run("customer.ChangeProductPrice", "o-1", {
+      price: "",
+    });
+
+    expect(await Promise.all(sent.map((request) => request.text()))).toEqual([
+      '{"price":9999999999999999.99,"limit":9007199254740993,"sequence":123456789012345678901234567890,"days":3,"reason":"promo"}',
+      '{"price":10.1234567890123456789}',
+      '{"price":10.25}',
+      '{"price":null}',
+    ]);
   });
 });

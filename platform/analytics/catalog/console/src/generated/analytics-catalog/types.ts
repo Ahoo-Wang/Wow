@@ -270,7 +270,7 @@ export type PublishDataset = Record<string, never>;
 /** - key: `analytics-catalog.ReferenceActions` */
 export interface ReferenceActions {
   dataset: string;
-  fields: { aggregate: string; commands: { description?: string | null; inputs: { description?: string | null; name: string; nullable?: boolean; options?: string[] | null; required: boolean; type: string; }[]; name: string; }[]; context: string; field: string; }[];
+  fields: { aggregate: string; commands: { description?: string | null; inputs: { description?: string | null; format?: string | null; name: string; nullable?: boolean; options?: string[] | null; required: boolean; type: string; }[]; name: string; }[]; context: string; field: string; }[];
 }
 
 

@@ -44,7 +44,8 @@ data class ReferenceCommand(val name: String, val description: String?, val inpu
 
 /**
  * One input of a [ReferenceCommand]: a property of the command's body, its JSON [type] (`string`, `number`,
- * `integer` or `boolean`), whether it is [required] and may be [nullable], and the [options] of an enumeration.
+ * `integer` or `boolean`), its JSON Schema [format] when declared (such as `int64`, `bigint`, `decimal`), whether it
+ * is [required] and may be [nullable], and the [options] of an enumeration.
  */
 data class CommandInput(
     val name: String,
@@ -53,6 +54,7 @@ data class CommandInput(
     val nullable: Boolean = false,
     val options: List<String>? = null,
     val description: String? = null,
+    val format: String? = null,
 )
 
 /** A REFERENCE field of a dataset, the aggregate it refers to, and the commands its rows offer on it. */
@@ -307,6 +309,7 @@ class DatasetReferenceActions(
                     nullable = "null" in types,
                     options = options,
                     description = spec["description"] as? String,
+                    format = spec["format"] as? String,
                 )
             }
         }

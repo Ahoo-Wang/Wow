@@ -12,6 +12,7 @@
  */
 
 import type { Fetcher } from "@ahoo-wang/fetcher";
+import { stringifyJson, type TextNumbers } from "@ahoo-wang/wow-client";
 import {
   actions,
   type ActionForm,
@@ -31,6 +32,7 @@ export interface CommandInput {
   nullable?: boolean;
   options?: string[] | null;
   description?: string | null;
+  format?: string | null;
 }
 
 /** A command a row offers on the aggregate a reference field holds the id of. */
@@ -61,6 +63,7 @@ export type ReferenceSend = (
   id: string,
   command: string,
   body: Record<string, unknown>,
+  textNumbers?: TextNumbers,
 ) => Promise<unknown>;
 
 /** The words of the reference actions, per language. */
@@ -71,6 +74,8 @@ export const REFERENCE_WORDS = {
     noReference: "This row refers to no {aggregate}.",
     rounded:
       "This row's id of {aggregate} was read as a number past 2^53, which may be another aggregate's: it is not sent.",
+    invalidNumber: "Enter a valid number.",
+    invalidInteger: "Enter a whole number.",
   },
   "zh-CN": {
     confirm: "对 {count} 行执行 {action}？",
@@ -78,8 +83,54 @@ export const REFERENCE_WORDS = {
     noReference: "此行没有引用 {aggregate}。",
     rounded:
       "此行的 {aggregate} 标识被读成了超过 2^53 的数字，可能是另一个聚合的标识：不会发送。",
+    invalidNumber: "请输入有效的数字。",
+    invalidInteger: "请输入整数。",
   },
 } satisfies Words;
+
+/** JSON Schema formats whose numbers JavaScript `Number` can round (`int64`, `bigint`, `decimal`). */
+const EXACT_NUMBER_FORMATS = new Set(["int64", "bigint", "decimal"]);
+
+/** JSON number grammar, matching `stringifyJson`. */
+const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+/** JSON integer grammar (no fraction or exponent). */
+const JSON_INTEGER = /^-?(?:0|[1-9]\d*)$/;
+
+/** Whether `input` is a numeric field whose digits JS `Number` would lose past double precision. */
+function isExactNumber(input: CommandInput): boolean {
+  return (
+    (input.type === "number" || input.type === "integer") &&
+    input.format != null &&
+    EXACT_NUMBER_FORMATS.has(input.format)
+  );
+}
+
+/** Whether `input` requires an exact whole number (not a fraction or exponent). */
+function isExactInteger(input: CommandInput): boolean {
+  return (
+    input.type === "integer" &&
+    (input.format === "int64" || input.format === "bigint")
+  );
+}
+
+/**
+ * Exact-number marks for `inputs`, or `undefined` when no input needs exact
+ * unquoted JSON number serialization (`int64`, `bigint`, `decimal`).
+ */
+export function textNumbersOf(
+  inputs: readonly CommandInput[],
+): TextNumbers | undefined {
+  const marks: Record<string, true> = {};
+  let any = false;
+  for (const input of inputs) {
+    if (isExactNumber(input)) {
+      marks[input.name] = true;
+      any = true;
+    }
+  }
+  return any ? marks : undefined;
+}
 
 /**
  * The catalog's reference routes, through its generated client: the commands
@@ -95,13 +146,21 @@ export function referenceRoutes(fetcher: Fetcher): {
   return {
     actions: (dataset) =>
       routes.referenceActions(dataset) as Promise<ReferenceActions>,
-    send: (dataset, field, id, command, body) =>
-      routes.sendReferenceAction(dataset, field, id, command, body),
+    send: (dataset, field, id, command, body, textNumbers) =>
+      textNumbers
+        ? routes.routes.call("analytics-catalog", "sendReferenceAction", {
+            path: { dataset, field, id, command },
+            body: stringifyJson(body, textNumbers),
+          })
+        : routes.sendReferenceAction(dataset, field, id, command, body),
   };
 }
 
 /** The form of `inputs`: a choice for an enumeration, a number, a yes/no or a line of text. */
-export function formOf(inputs: readonly CommandInput[]): ActionForm {
+export function formOf(
+  inputs: readonly CommandInput[],
+  t: (typeof REFERENCE_WORDS)["en"] = REFERENCE_WORDS.en,
+): ActionForm {
   return Object.fromEntries(
     inputs.map((input) => [
       input.name,
@@ -114,7 +173,16 @@ export function formOf(inputs: readonly CommandInput[]): ActionForm {
             ? { input: "boolean" as const }
             : input.type === "string"
               ? {}
-              : { input: "number" as const }),
+              : isExactNumber(input)
+                ? {
+                    check: (value: unknown) => {
+                      const text = String(value).trim();
+                      return isExactInteger(input)
+                        ? JSON_INTEGER.test(text) || t.invalidInteger
+                        : JSON_NUMBER.test(text) || t.invalidNumber;
+                    },
+                  }
+                : { input: "number" as const }),
       },
     ]),
   );
@@ -123,19 +191,28 @@ export function formOf(inputs: readonly CommandInput[]): ActionForm {
 /**
  * The body a filled form gives: each value as its input's type takes it, one
  * left blank out (or `null`, where the input may be null and is required).
+ * Exact-number fields (`int64`, `bigint`, `decimal`) stay exact decimal text so
+ * `stringifyJson` writes their digits unquoted without passing through `Number`.
  */
 export function bodyOf(
   inputs: readonly CommandInput[],
   input: ActionInput,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {};
-  for (const { name, type, required, nullable } of inputs) {
+  for (const field of inputs) {
+    const { name, type, required, nullable } = field;
     const value = input[name];
-    if (value === undefined || value === null || value === "") {
+    if (
+      value === undefined ||
+      value === null ||
+      value === "" ||
+      (isExactNumber(field) && typeof value === "string" && value.trim() === "")
+    ) {
       if (required && nullable) body[name] = null;
       continue;
     }
     if (type === "boolean") body[name] = value === true || value === "true";
+    else if (isExactNumber(field)) body[name] = String(value).trim();
     else if (type === "number" || type === "integer")
       body[name] = Number(value);
     else body[name] = String(value);
@@ -184,6 +261,7 @@ export function referenceActions(
       field.commands.map((command) => {
         const aggregate = `${field.context}.${field.aggregate}`;
         const action = `${command.name} · ${field.field}`;
+        const marks = textNumbersOf(command.inputs);
         return {
           id: `${field.field}.${command.name}`,
           label: action,
@@ -193,7 +271,9 @@ export function referenceActions(
               : rounded(row, field.field)
                 ? t.rounded.replace("{aggregate}", aggregate)
                 : true,
-          ...(command.inputs.length ? { form: formOf(command.inputs) } : {}),
+          ...(command.inputs.length
+            ? { form: formOf(command.inputs, t) }
+            : {}),
           confirm: {
             title: t.confirm.replace("{action}", action),
             body: command.description
@@ -208,6 +288,7 @@ export function referenceActions(
                 idIn(row, field.field)!,
                 command.name,
                 bodyOf(command.inputs, input),
+                ...(marks ? [marks] : []),
               ),
             ),
         };
