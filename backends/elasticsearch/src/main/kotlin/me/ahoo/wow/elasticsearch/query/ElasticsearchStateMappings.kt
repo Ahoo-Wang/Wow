@@ -104,10 +104,11 @@ internal class ElasticsearchStateMappings(
         }
         val mapping = payload.mapping(properties)
         val owedFields = if (payload.rewrites) (persistedOwed + plan.created).distinct() else plan.created.toList()
-        if (payload.rewrites) {
-            mapping.set("_meta", ElasticsearchIndexMapping.metaWithRewrites(existing.meta, owedFields))
+        val put: suspend () -> Boolean = if (payload.rewrites) {
+            { putMappingWithRewrites(index, mapping, plan.created) }
+        } else {
+            { putMapping(index, mapping) }
         }
-        val put: suspend () -> Boolean = { putMapping(index, mapping) }
         // The rewrite is owed before the mapping is put: a mapping applied whose call failed owes it too.
         if (payload.rewrites) rewrites.owe(index, owedFields, put) else put()
         managed[index] = schema
@@ -129,6 +130,82 @@ internal class ElasticsearchStateMappings(
             managed[index] = schema
         }
         return ElasticsearchMappingReport(missing = plan.created, invalid = plan.invalid)
+    }
+
+    /**
+     * Writes [mapping] with `_meta.wow_rewrite` merged from the latest cluster mapping, then reconciles the stored
+     * `_meta` after the write lands so a concurrent mapping write on another node never loses rewrite debt (#9416).
+     */
+    private suspend fun putMappingWithRewrites(
+        index: String,
+        mapping: ObjectNode,
+        created: List<String>,
+    ): Boolean {
+        val fresh = mappingResolver.refresh(index)
+        if (fresh.provisional) return false
+        val initialOwed = (fresh.owedRewrites + created).distinct()
+        val body = mapping.deepCopy().also {
+            it.set("_meta", ElasticsearchIndexMapping.metaWithRewrites(fresh.meta, initialOwed))
+        }
+        if (!putMapping(index, body)) return false
+        return reconcileOwed(
+            index = index,
+            initialFields = fresh.fields.keys,
+            mustKeep = created.toSet(),
+            excluded = emptySet(),
+            requiredFields = created,
+        )
+    }
+
+    /**
+     * Verifies `_meta.wow_rewrite` after a write that set `_meta`: if another node concurrently mapped payload fields
+     * or replaced `_meta` while the write was in flight, re-merges [mustKeep] and any concurrently mapped payload
+     * fields (outside [excluded]) into `_meta.wow_rewrite` (#9416).
+     */
+    private suspend fun reconcileOwed(
+        index: String,
+        initialFields: Set<String>,
+        mustKeep: Set<String>,
+        excluded: Set<String>,
+        requiredFields: List<String>,
+    ): Boolean {
+        var beforeFields = initialFields
+        var kept = mustKeep
+        repeat(MAX_META_MERGE_ATTEMPTS) {
+            val after = mappingResolver.refresh(index)
+            if (after.provisional || !requiredFields.all { it in after.fields }) return true
+            val concurrentFields = after.concurrentlyMapped(payload.path, beforeFields, excluded + kept)
+            kept = kept + concurrentFields
+            val needed = (after.owedRewrites + kept).distinct()
+            if (needed.size == after.owedRewrites.size) return true
+            val repair = nodes.objectNode().also {
+                it.set("_meta", ElasticsearchIndexMapping.metaWithRewrites(after.meta, needed))
+            }
+            if (!putMapping(index, repair)) return false
+            beforeFields = after.fields.keys
+        }
+        return true
+    }
+
+    /**
+     * Payload fields mapped in `this` under [payloadPath] that were absent in [beforeFields] and are not in
+     * [excluded], omitting multi-fields whose newly mapped parent already carries the rewrite debt.
+     */
+    private fun ElasticsearchIndexMapping.concurrentlyMapped(
+        payloadPath: String,
+        beforeFields: Set<String>,
+        excluded: Set<String>,
+    ): List<String> {
+        val prefix = "$payloadPath."
+        val newlyMapped = fields.entries
+            .filter { (path, field) ->
+                path.startsWith(prefix) && field.kind != Property.Kind.Object && path !in beforeFields
+            }
+            .mapTo(linkedSetOf()) { it.key }
+        val coveredMultiFields = newlyMapped.flatMapTo(hashSetOf()) { path ->
+            fields.getValue(path).multiFields
+        }
+        return newlyMapped.filterNot { it in excluded || it in coveredMultiFields }
     }
 
     private suspend fun putMapping(index: String, body: ObjectNode): Boolean {
@@ -198,7 +275,7 @@ internal class ElasticsearchStateMappings(
 
     /**
      * Removes [fields] from the persisted rewrite debt in [index]'s mapping `_meta`, preserving every other `_meta`
-     * entry (`wow_index`, `wow_format`, ...) and any field added concurrently by another node (#8958).
+     * entry (`wow_index`, `wow_format`, ...) and any field added concurrently by another node (#8958, #9416).
      */
     private suspend fun clearOwed(index: String, fields: List<String>) {
         val existing = mappingResolver.refresh(index)
@@ -211,6 +288,17 @@ internal class ElasticsearchStateMappings(
         }
         check(putMapping(index, body)) {
             "Elasticsearch did not acknowledge clearing the rewrite debt of [$index]."
+        }
+        check(
+            reconcileOwed(
+                index = index,
+                initialFields = existing.fields.keys,
+                mustKeep = emptySet(),
+                excluded = fields.toSet(),
+                requiredFields = emptyList(),
+            ),
+        ) {
+            "Elasticsearch did not acknowledge preserving concurrent rewrite debt of [$index]."
         }
     }
 
@@ -331,6 +419,7 @@ internal class ElasticsearchStateMappings(
     internal companion object {
         /** How many documents a second a rewrite indexes again by default (`reindex-requests-per-second`). */
         const val DEFAULT_REWRITE_RATE = 1000
+        private const val MAX_META_MERGE_ATTEMPTS = 3
 
         private val log = KotlinLogging.logger {}
         private val nodes: JsonNodeFactory = JsonNodeFactory.instance
