@@ -137,8 +137,8 @@ resource "google_compute_instance" "cache_node" {
       }
       CADDY
 
-      if [ -n "${var.cache_domain}" ] && [ "${var.enable_public_cache_https}" = "true" ]; then
-        cat <<'PUBLIC_CADDY' >> /etc/wow-cache/Caddyfile
+%{ if var.cache_domain != "" && var.enable_public_cache_https ~}
+      cat <<'PUBLIC_CADDY' >> /etc/wow-cache/Caddyfile
 
       ${var.cache_domain} {
         @read {
@@ -153,25 +153,21 @@ resource "google_compute_instance" "cache_node" {
           path /cache/*
         }
         handle @write {
-      PUBLIC_CADDY
-        if [ -n "${var.cache_basic_auth_bcrypt}" ]; then
-          cat <<'AUTH_CADDY' >> /etc/wow-cache/Caddyfile
+%{ if var.cache_basic_auth_bcrypt != "" ~}
           basic_auth {
             ${var.cache_basic_auth_user} ${var.cache_basic_auth_bcrypt}
           }
           reverse_proxy 127.0.0.1:5071
-      AUTH_CADDY
-        else
-          echo "          respond 403" >> /etc/wow-cache/Caddyfile
-        fi
-        cat <<'END_CADDY' >> /etc/wow-cache/Caddyfile
+%{ else ~}
+          respond 403
+%{ endif ~}
         }
         handle {
           respond 403
         }
       }
-      END_CADDY
-      fi
+      PUBLIC_CADDY
+%{ endif ~}
 
       docker rm -f gradle-build-cache-node wow-cache-proxy >/dev/null 2>&1 || true
 
