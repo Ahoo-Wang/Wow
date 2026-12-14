@@ -55,7 +55,8 @@ jobs:
       group: docs-dokka-${{ github.ref }}
       cancel-in-progress: true
     name: Dokka
-    runs-on: ubuntu-latest
+    # Optional high-CPU GCP runner (cold build: dispatcher wipes ~/.gradle and injects no cache env, preserving #8472).
+    runs-on: ${{ vars.WOW_GCP_RUNNER_HEAVY || 'ubuntu-latest' }}
     # Cold (no cache, below): with the cache the slowest successful runs took 20 to 25 minutes (47972463008 spent
     # 1302 s generating), and the cold time is unmeasured until the first push to main after this change: the timeout
     # is a bound.

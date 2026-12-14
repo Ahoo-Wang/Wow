@@ -233,9 +233,14 @@ val daemonJdk = homeOf(toolchainService.launcherFor(java.toolchain))
 val moduleJdk = homeOf(toolchainService.launcherFor { languageVersion = JavaLanguageVersion.of(toolchainTestVersion) })
 
 tasks.test {
-    // Cap TestKit concurrency at 2 forks even on wider machines so nested TestKit daemons (-Xmx1g each) stay well
-    // within CI's 16 GiB RAM budget while halving wall-clock time vs a single fork.
-    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
+    // Cap TestKit concurrency at 2 forks by default so nested TestKit daemons (-Xmx1g each) stay well
+    // within standard 16 GiB CI RAM while halving wall-clock time vs a single fork; wider high-memory runners
+    // can raise the cap via -Pwow.gradlePlugin.test.maxParallelForks or WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS.
+    val maxGradlePluginTestForks = providers.gradleProperty("wow.gradlePlugin.test.maxParallelForks").orNull?.toIntOrNull()
+        ?: providers.environmentVariable("WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS").orNull?.toIntOrNull()
+        ?: 2
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2)
+        .coerceIn(1, maxGradlePluginTestForks.coerceAtLeast(1))
     dependsOn(fixtureRepository)
     inputs.files(fixtureCompileClasspath, fixtureProcessorClasspath, fixtureToolsClasspath)
         .withPropertyName("fixtureClasspath")

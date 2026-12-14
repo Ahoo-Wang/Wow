@@ -59,7 +59,7 @@ jobs:
     name: GA e2e on ${{ matrix.backend }}
     if: github.repository == 'Ahoo-Wang/Wow'
     timeout-minutes: 120
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.WOW_GCP_RUNNER_HEAVY || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:

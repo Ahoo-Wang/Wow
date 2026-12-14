@@ -58,3 +58,8 @@ skills/*/evals/results/
 
 # Benchmark runs (test/benchmarks/harness/bench.sh); reports copy what they cite into results/reports/
 test/benchmarks/results/e2e/
+.github/gcp-ci/terraform/.terraform/
+.github/gcp-ci/terraform/.terraform.lock.hcl
+.github/gcp-ci/terraform/terraform.tfvars
+.github/gcp-ci/terraform/*.tfstate
+.github/gcp-ci/terraform/*.tfstate.backup

@@ -1,0 +1,16 @@
+# Copy to terraform.tfvars (never commit real secrets or project-specific values).
+
+project_id                 = "your-gcp-project-id"
+region                     = "us-central1"
+zone                       = "us-central1-a"
+billing_account_id         = "XXXXXX-XXXXXX-XXXXXX" # Optional: enables automatic $90/mo circuit breaker
+monthly_budget_usd         = 90
+github_owner               = "Ahoo-Wang"
+github_repo                = "Wow"
+github_app_id              = "123456"
+github_app_installation_id = "12345678"
+dispatcher_image           = "us-central1-docker.pkg.dev/your-gcp-project-id/wow-ci-tools/dispatcher:v1"
+
+# Optional: expose read-only HTTPS cache to GitHub-hosted fallback runners as well.
+enable_public_cache_https = false
+cache_domain              = ""

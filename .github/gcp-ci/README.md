@@ -1,0 +1,107 @@
+# GCP CI Accelerator (Opt-In)
+
+Optional Google Cloud infrastructure that accelerates Wow's heavy GitHub Actions jobs using:
+
+1. **Shared Gradle Remote Build Cache (`gradle/build-cache-node`)** on a dedicated `us-central1` GCE VM (`e2-small` + 100 GB `pd-balanced`), eliminating GitHub Actions' 10 GB cache eviction pressure.
+2. **Ephemeral Spot VM GitHub Actions Runners (`c3d-standard-16` / `c3d-standard-8`)** launched on demand via a scale-to-zero Cloud Run webhook dispatcher, using a pre-baked Golden Image (Temurin JDK 21 & 25, Node 24, Docker, pinned Testcontainers images, and pre-warmed Gradle dependencies).
+3. **Artifact Registry Remote Repositories** proxying Docker Hub and GHCR in `us-central1` (`$0` intra-region egress, no Docker Hub rate limits).
+4. **Automatic Monthly Budget Circuit Breaker** that clears the GitHub runner variables if monthly gross spend reaches 90% of your budget, falling back seamlessly to free GitHub-hosted `ubuntu-latest` runners.
+
+Everything in this repository stays **100% compatible with GitHub-hosted `ubuntu-latest` runners**. Acceleration activates only when repository variables are set; removing them reverts CI to standard GitHub-hosted execution immediately.
+
+See [README.zh-CN.md](README.zh-CN.md) for the Chinese guide.
+
+## Repository Variables
+
+| Variable | Example Value | Purpose |
+| --- | --- | --- |
+| `WOW_GCP_RUNNER_HEAVY` | `gcp-c3d-16` | 16 vCPU / 64 GB Spot VMs for heaviest shards (`gradle-plugin`, `compiler`, `host`, `manifest-tools`, `integration` heavy shards, `ga-e2e`, `dokka`, `gcp-cache-warm`). |
+| `WOW_GCP_RUNNER_MEDIUM` | `gcp-c3d-8` | 8 vCPU / 32 GB Spot VMs for medium shards (`apps`, `runtime`, `rest`, `platform`, `kafka-elasticsearch-clickhouse`, E2E jobs). Leave unset to keep those on `ubuntu-latest`. |
+| `WOW_GCP_RUNNER_BENCH` | `gcp-c3d-8-ondemand` | Dedicated non-Spot 8 vCPU VM for low-noise `bench.yml` measurements. |
+| `WOW_GCP_CACHE_WARM_ENABLED` | `true` | Enables `.github/workflows/gcp-cache-warm.yml` on pushes to `main`. |
+| `WOW_GRADLE_CACHE_URL` | `https://cache.example.com/cache/` | Optional public read-only HTTPS cache URL for GitHub-hosted fallback runners (VPC runners automatically use `$0`-egress `WOW_GRADLE_CACHE_INTERNAL_URL`). |
+
+## Security Model
+
+- **Public repo fork isolation**: `ci.yml`'s `scope` job routes any external fork pull request to `ubuntu-latest`.
+- **Single-use ephemeral VMs**: Every job runs with a GitHub App JIT token (`--jitconfig`), halts immediately on exit, and is deleted by Cloud Run on `workflow_job.completed` (with GCP `maxRunDuration` + `DELETE` as a hard backstop).
+- **Minimal-privilege VM identity**: Runner VMs carry only `artifactregistry.reader` and `logging.logWriter` (no Compute, Secret Manager, or Admin IAM roles).
+- **Strict cache isolation**: Deploy workflows (`Documentation Build and Deploy`, `Package Deploy`, `Image Deploy`, `Chart Deploy`) never receive cache URLs, and the startup script deletes `~/.gradle` before running them. Cache writes (`PUT` on port `8081`) are firewalled exclusively to the `wow-ci-cache-writer` tag, which the dispatcher attaches only to `GCP Cache Warm` runs on `main`.
+
+## Deployment Steps
+
+### 1. Prerequisites
+
+- Upgrade the GCP billing account if still on Free Trial restrictions (your remaining `$300` Free Trial credit carries over while unlocking >8 vCPU quotas).
+- Request `PREEMPTIBLE_CPUS` / `C3D_CPUS` quota >= 64 vCPU in `us-central1` (**IAM & Admin -> Quotas**).
+- Create a GitHub App installed on `Ahoo-Wang/Wow` with repository permissions:
+  - **Actions**: Read-only (enables the `Workflow job` webhook event)
+  - **Administration**: Read and write (required for `generate-jitconfig`)
+  - **Variables**: Read and write (required for the budget circuit breaker)
+  - Subscribe to webhook event: **Workflow job** (`workflow_job`)
+
+### 2. Build and Push the Dispatcher Container
+
+```bash
+export PROJECT_ID="your-gcp-project-id"
+export REGION="us-central1"
+
+gcloud services enable artifactregistry.googleapis.com --project="$PROJECT_ID"
+gcloud artifacts repositories create wow-ci-tools \
+  --repository-format=docker --location="$REGION" --project="$PROJECT_ID" || true
+
+gcloud builds submit .github/gcp-ci/dispatcher \
+  --project="$PROJECT_ID" \
+  --tag="${REGION}-docker.pkg.dev/${PROJECT_ID}/wow-ci-tools/dispatcher:v1"
+```
+
+### 3. Provision GCP Infrastructure with Terraform
+
+```bash
+cd .github/gcp-ci/terraform
+cp terraform.tfvars.example terraform.tfvars
+# Edit terraform.tfvars with your project_id, billing_account_id, github_app_id, github_app_installation_id, and dispatcher_image
+
+terraform init
+terraform apply
+```
+
+Populate the two Secret Manager secrets created by Terraform:
+
+```bash
+# Webhook secret (generate a random 32-byte hex string and set the same value in your GitHub App / Repo webhook)
+openssl rand -hex 32 | gcloud secrets versions add wow-ci-github-webhook-secret \
+  --data-file=- --project="$PROJECT_ID"
+
+# GitHub App private key PEM file
+gcloud secrets versions add wow-ci-github-app-private-key \
+  --data-file=/path/to/github-app.private-key.pem --project="$PROJECT_ID"
+```
+
+Configure the GitHub App / Repository webhook URL to the `webhook_url` output from `terraform output`.
+
+### 4. Build the Golden Runner Image
+
+```bash
+PROJECT_ID="$PROJECT_ID" REGION="$REGION" ZONE="${REGION}-a" \
+  .github/gcp-ci/golden-image/build-image.sh
+```
+
+Re-run this script monthly (or after major JDK/Testcontainers bumps) to refresh pre-pulled Docker images and warmed Gradle dependencies.
+
+### 5. Activate via GitHub Variables
+
+```bash
+gh variable set WOW_GCP_RUNNER_HEAVY --body "gcp-c3d-16"
+gh variable set WOW_GCP_RUNNER_MEDIUM --body "gcp-c3d-8"
+gh variable set WOW_GCP_RUNNER_BENCH --body "gcp-c3d-8-ondemand"
+gh variable set WOW_GCP_CACHE_WARM_ENABLED --body "true"
+```
+
+### 6. Instant Disable / Fallback to `ubuntu-latest`
+
+```bash
+for v in WOW_GCP_RUNNER_HEAVY WOW_GCP_RUNNER_MEDIUM WOW_GCP_RUNNER_BENCH WOW_GCP_CACHE_WARM_ENABLED WOW_GRADLE_CACHE_URL; do
+  gh variable delete "$v" || true
+done
+```
