@@ -86,6 +86,8 @@ const everyOwner = await orderQueries.list(query, {
 
 `forTenant` 以调用方自己的所有者与空间读取 `tenant-b`；`everyOwner` 写明没有所有者、没有空间，所以读取那里每个所有者的订单。上一个版本的节点把只写的租户读作没有所有者、没有空间（[Wow-Scope](../reference/http#wow-scope)）。不能在它所指明的作用域中行事的调用方，会以 403 被拒绝。
 
+通过 `Object.create(service)` 创建的轻量级派生 Fetcher（例如共享 `service` 的认证拦截器，仅覆写局部行为以抑制界面错误提示），会沿原型链动态继承 `service` 上通过 `setWowClientOptions` 配置的默认选项（在 `Fetcher.prototype`、`Object.prototype` 或 `null` 之前停止）。在派生 Fetcher 上调用 `setWowClientOptions(wrapper, options)` 会整体覆盖继承的默认选项（传入 `{}` 可显式清除所有继承选项）；调用 `setWowClientOptions(wrapper, undefined)` 则会删除其自身配置并恢复从 `service` 继承。
+
 ## 你自己的拦截器 {#an-interceptor-of-your-own}
 
 请求拦截器在其 Fetcher 的每个请求发送之前看到它。eShop 的 Web 界面不用令牌，而是通过一个拦截器，用它的开发服务器所信任的请求头为请求签名：
