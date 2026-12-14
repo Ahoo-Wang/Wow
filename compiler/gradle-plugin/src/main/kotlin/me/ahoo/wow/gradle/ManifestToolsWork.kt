@@ -128,6 +128,7 @@ internal object ManifestToolsWork {
             val contractPackage: Property<String>
             val module: Property<String>
             val unpaired: MapProperty<String, String>
+            val peerClasspath: ConfigurableFileCollection
             val output: RegularFileProperty
             val packages: RegularFileProperty
         }
@@ -143,6 +144,8 @@ internal object ManifestToolsWork {
                 parameters.unpaired.get(),
                 parameters.output.get().asFile,
                 parameters.packages.get().asFile,
+                parameters.peerClasspath.files.toList<File>(),
+                warnings(GenerateContract::class.java),
             )
         }
     }

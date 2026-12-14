@@ -46,6 +46,18 @@ import org.gradle.api.tasks.SourceSetContainer
  * that compiles against an api's generated code asks for it by name, `wow.contract(...)`.
  */
 internal object ContractDerivation {
+    /** Which components [contractsOf] derives the contract feature of. */
+    enum class Scope {
+        /** Every reachable api module: projects of the same build and published/included-build modules alike. */
+        ALL,
+
+        /** Projects of the same build alone (a domain's tests). */
+        PROJECTS_ONLY,
+
+        /** Published and included-build modules alone, leaving out same-build projects (a domain's contract task). */
+        EXTERNAL_ONLY,
+    }
+
     /**
      * Derives the contracts of [project]'s source sets that [selected] keeps: of every api module, or of the build's own
      * projects alone when [projectsOnly] (a domain's tests, whose published peers they ask for themselves); `main`'s
@@ -106,6 +118,16 @@ internal object ContractDerivation {
         root: ResolvedComponentResult,
         dependencies: DependencyHandler,
         projectsOnly: Boolean,
+    ): List<Dependency> = contractsOf(root, dependencies, if (projectsOnly) Scope.PROJECTS_ONLY else Scope.ALL)
+
+    /**
+     * The contract dependencies of the components [root] reaches whose selected variant carries [CONTRACT_ATTRIBUTE],
+     * narrowed by [scope].
+     */
+    internal fun contractsOf(
+        root: ResolvedComponentResult,
+        dependencies: DependencyHandler,
+        scope: Scope,
     ): List<Dependency> {
         val build = (root.id as? ProjectComponentIdentifier)?.build?.buildPath
         val seen = mutableSetOf(root.id)
@@ -121,8 +143,8 @@ internal object ContractDerivation {
                     val id = component.id
                     val contract = when {
                         id is ProjectComponentIdentifier && id.build.buildPath == build ->
-                            dependencies.project(mapOf("path" to id.projectPath))
-                        projectsOnly -> null
+                            if (scope == Scope.EXTERNAL_ONLY) null else dependencies.project(mapOf("path" to id.projectPath))
+                        scope == Scope.PROJECTS_ONLY -> null
                         else -> coordinatesOf(edge)?.let { dependencies.create(it) }
                     } as ModuleDependency? ?: return@forEach
                     contract.capabilities { it.requireFeature(feature) }

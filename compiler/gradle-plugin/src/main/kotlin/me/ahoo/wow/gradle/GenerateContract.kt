@@ -94,6 +94,14 @@ internal abstract class GenerateContract @Inject constructor(private val workers
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val pairing: ConfigurableFileCollection
 
+    /**
+     * Peer contracts available without introducing a build cycle: the module's compile class path (which carries any
+     * `wow.contract(...)` dependencies declared) and published external peer contracts, used to resolve subscription
+     * command references to their wire names (#9260).
+     */
+    @get:Classpath
+    abstract val peerClasspath: ConfigurableFileCollection
+
     /** The tools that write the contract: the `wowTools` configuration. */
     @get:Classpath
     abstract val tools: ConfigurableFileCollection
@@ -135,6 +143,7 @@ internal abstract class GenerateContract @Inject constructor(private val workers
             parameters.contractPackage.set(contractPackage)
             parameters.module.set(module)
             parameters.unpaired.set(unpaired())
+            parameters.peerClasspath.from(peerClasspath)
             parameters.output.set(outputFile)
             parameters.packages.set(packagesFile)
         }
