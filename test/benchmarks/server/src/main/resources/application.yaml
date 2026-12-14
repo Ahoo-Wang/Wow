@@ -29,6 +29,9 @@ wow:
     host: 127.0.0.1
   kafka:
     bootstrap-servers: localhost:9092
+    topics:
+      # The benchmark harness runs a single-broker Kafka container (test/benchmarks/harness/compose.yml).
+      allow-single-replica: true
 ---
 spring:
   config:

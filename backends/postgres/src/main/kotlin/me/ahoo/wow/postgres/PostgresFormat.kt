@@ -75,11 +75,12 @@ object PostgresFormat {
 
     /**
      * Makes sure of [structures] (each a table and its format version), made by [statements], as [ddl] says
-     * ([Ddl.ensure]): creating them claims them, runs [statements] through [PostgresSchema.execute] (so that a current
-     * schema takes no table lock), then [create], in one transaction ([creating]); validating checks that each is
-     * recorded at its version and exists ([validate]), and that `wow_format` and the tables have the keys, columns,
-     * defaults, `CHECK` constraints and indexes [statements] declare ([PostgresKeys.check]): `auto` validates what it
-     * created or found too.
+     * ([Ddl.ensure]): under `auto`, reads the catalog first and skips the table's schema lock when every structure is
+     * recorded at its version and nothing [statements] make is missing (running only [create], when given, under
+     * [CREATION_LOCK]); otherwise creating them claims them, runs [statements] through [PostgresSchema.execute], then
+     * [create], in one transaction ([creating]); validating checks that each is recorded at its version and exists
+     * ([validate]), and that `wow_format` and the tables have the keys, columns, defaults, `CHECK` constraints and
+     * indexes [statements] declare ([PostgresKeys.check]): `auto` validates what it created or found too.
      */
     fun schema(
         connection: Connection,
@@ -87,8 +88,15 @@ object PostgresFormat {
         structures: List<Pair<String, Int>>,
         statements: List<String>,
         wait: PostgresSchema.LockWait = PostgresSchema.LockWait.DEFAULT,
-        create: () -> Unit = {},
-    ) = schemaCreated(connection, ddl, structures, statements, wait) { create() }
+        create: () -> Unit = NO_CREATE,
+    ) = schemaCreated(
+        connection,
+        ddl,
+        structures,
+        statements,
+        wait,
+        create = if (create === NO_CREATE) null else { _ -> create() },
+    )
 
     /**
      * [schema], telling [create] which of [structures] did not exist before [statements] ran (inside [creating]'s
@@ -101,7 +109,7 @@ object PostgresFormat {
         structures: List<Pair<String, Int>>,
         statements: List<String>,
         wait: PostgresSchema.LockWait = PostgresSchema.LockWait.DEFAULT,
-        create: (created: Set<String>) -> Unit,
+        create: ((created: Set<String>) -> Unit)? = null,
     ) {
         if (!ddl.checks) {
             checkRecorded(connection, structures)
@@ -110,12 +118,20 @@ object PostgresFormat {
         ddl.ensure(
             structures.joinToString { it.first },
             create = {
-                creating(connection, structures.first().first, wait) {
-                    val created = structures.mapNotNullTo(HashSet()) { (structure, version) ->
-                        structure.takeIf { claimStructure(connection, structure, version) }
+                if (isCurrent(connection, structures, statements)) {
+                    if (create != null) {
+                        underCreationLock(connection, structures.first().first, wait) {
+                            create(emptySet())
+                        }
                     }
-                    PostgresSchema.execute(connection, statements)
-                    create(created)
+                } else {
+                    creating(connection, structures.first().first, wait) {
+                        val created = structures.mapNotNullTo(HashSet()) { (structure, version) ->
+                            structure.takeIf { claimStructure(connection, structure, version) }
+                        }
+                        PostgresSchema.execute(connection, statements)
+                        create?.invoke(created)
+                    }
                 }
             },
         ) {
@@ -126,6 +142,19 @@ object PostgresFormat {
             exists
         }
     }
+
+    /**
+     * Whether every structure in [structures] exists and is recorded in [TABLE] at its expected version, and nothing
+     * any statement in [statements] makes is missing: read from the catalog before taking the table's schema lock so a
+     * current schema never waits on [PostgresSchema.locked] (#8519).
+     */
+    private fun isCurrent(
+        connection: Connection,
+        structures: List<Pair<String, Int>>,
+        statements: List<String>,
+    ): Boolean =
+        structures.all { (structure, version) -> validate(connection, structure, version) } &&
+            statements.none { PostgresSchema.missing(connection, it) }
 
     /**
      * Checks that each of [structures] that has a record in [TABLE] is recorded at its expected format version: used
@@ -222,17 +251,42 @@ object PostgresFormat {
     ): T = PostgresTimeouts.ddl(connection) {
         PostgresSchema.retrying(connection, table, wait) {
             PostgresSchema.locked(connection, table, wait) {
-                inTransaction(connection) { bound ->
-                    PostgresSchema.boundLockWaits(bound, wait)
-                    bound.prepareStatement("SELECT pg_advisory_xact_lock(?)").use { lock ->
-                        lock.setLong(1, CREATION_LOCK)
-                        lock.executeQuery().close()
-                    }
-                    block()
-                }
+                inCreationTransaction(connection, wait, block)
             }
         }
     }
+
+    /**
+     * Runs [block] in one transaction under [CREATION_LOCK] without taking [table]'s schema lock
+     * ([PostgresSchema.locked]): used when the catalog already holds the tables and indexes and only a store's
+     * side-record (a registry row, partition counters) needs the creation lock (#8519).
+     */
+    private fun <T> underCreationLock(
+        connection: Connection,
+        table: String,
+        wait: PostgresSchema.LockWait,
+        block: () -> T,
+    ): T = PostgresTimeouts.ddl(connection) {
+        PostgresSchema.retrying(connection, table, wait) {
+            inCreationTransaction(connection, wait, block)
+        }
+    }
+
+    private fun <T> inCreationTransaction(
+        connection: Connection,
+        wait: PostgresSchema.LockWait,
+        block: () -> T,
+    ): T = inTransaction(connection) { bound ->
+        PostgresSchema.boundLockWaits(bound, wait)
+        bound.prepareStatement("SELECT pg_advisory_xact_lock(?)").use { lock ->
+            lock.setLong(1, CREATION_LOCK)
+            lock.executeQuery().close()
+        }
+        block()
+    }
+
+    /** Sentinel default for [schema]'s `create` callback so a no-op skips [underCreationLock] on a current schema. */
+    private val NO_CREATE: () -> Unit = {}
 
     /** The format records' table. */
     private const val FORMAT_TABLE =

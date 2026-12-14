@@ -4,3 +4,5 @@ config:
   WOW_OPS_PUBLISH_INTERVAL: 5s
   # wow.subscription.parked.initial-backoff: a fault's parked entries retry before the verdict.
   WOW_SUBSCRIPTION_PARKED_INITIALBACKOFF: 20s
+  # wow.kafka.topics.allow-single-replica: GA E2E runs a single-broker KRaft Kafka (backends/kafka.yaml).
+  WOW_KAFKA_TOPICS_ALLOWSINGLEREPLICA: "true"

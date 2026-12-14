@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TransportConfig
 import me.ahoo.wow.spi.transport.TransportUnavailableException
@@ -137,6 +138,29 @@ class KafkaTopicAdminTest {
                     .equals("true", ignoreCase = true)
             }
             brokerAutoCreate.assert().isEqualTo(expected)
+
+            // On a single-broker cluster outside dev, checking an existing single-replica command topic refuses startup
+            // unless topics.allow-single-replica=true is set (#9261).
+            val singleReplicaTopic = KafkaFixture.newTopic(1, "wow.it.provider.commands")
+            assertThrows<WowConfigurationException> {
+                transport.warnings(setOf(singleReplicaTopic))
+            }.also { refused ->
+                refused.key.assert().isEqualTo("wow.kafka.topics.allow-single-replica")
+                refused.message.assert().contains(singleReplicaTopic)
+            }
+        }
+        val overrideConfig = TransportConfig.of(
+            "kafka",
+            "kafka",
+            mapOf(
+                "bootstrap-servers" to KafkaFixture.options.bootstrapServers,
+                "topics.allow-single-replica" to "true",
+            ),
+        )
+        KafkaTransportProvider().open(overrideConfig).use { transport ->
+            val singleReplicaTopic = KafkaFixture.newTopic(1, "wow.it.provider.override.commands")
+            val warnings = transport.warnings(setOf(singleReplicaTopic))
+            warnings.any { singleReplicaTopic in it }.assert().isTrue()
         }
     }
 }

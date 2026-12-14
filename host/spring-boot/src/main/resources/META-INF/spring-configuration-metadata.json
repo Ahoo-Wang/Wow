@@ -783,6 +783,12 @@
     "description" : "Passed to every producer and consumer as they are (security.protocol, client.id, linger.ms, ...), except the settings the transport's guarantees rest on (partitioner.class, partitioner.ignore.keys=true and transactional.id are refused).",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider"
   }, {
+    "name" : "wow.kafka.topics.allow-single-replica",
+    "type" : "java.lang.Boolean",
+    "description" : "Whether a node outside development may start when topics.replication-factor, topics.min-insync-replicas or an existing command topic is below 2 (which loses accepted commands with one broker): false by default, so startup refuses non-durable configurations outside wow.dev-profiles; set to true to warn instead on a deliberate single-replica deployment.",
+    "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider",
+    "defaultValue" : false
+  }, {
     "name" : "wow.kafka.topics.configs",
     "type" : "java.util.Map<java.lang.String,java.lang.String>",
     "description" : "Other topic configs auto creates every topic with (command, receipts and state topics alike), such as retention.ms; cleanup.policy containing compact is refused because compacting a command or receipts topic drops unread messages without a gap.",
@@ -790,7 +796,7 @@
   }, {
     "name" : "wow.kafka.topics.min-insync-replicas",
     "type" : "java.lang.Integer",
-    "description" : "The min.insync.replicas auto creates a topic with; the broker's default when not set. Must be at least 1, and above topics.replication-factor it refuses the start: every write that waits for all replicas would fail.",
+    "description" : "The min.insync.replicas auto creates a topic with; the broker's default when not set. Must be at least 1, above topics.replication-factor it refuses the start (every write that waits for all replicas would fail), and below 2 refuses startup outside development unless topics.allow-single-replica is true.",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider"
   }, {
     "name" : "wow.kafka.topics.partition-refresh-interval",
@@ -807,7 +813,7 @@
   }, {
     "name" : "wow.kafka.topics.replication-factor",
     "type" : "java.lang.Integer",
-    "description" : "The replication factor auto creates a topic with; the broker's default when not set. A command accepted on a command topic is durable only when it and the minimum in-sync replicas are both at least 2.",
+    "description" : "The replication factor auto creates a topic with; the broker's default when not set. A command accepted on a command topic is durable only when it and the minimum in-sync replicas are both at least 2; below 2 refuses startup outside development unless topics.allow-single-replica is true.",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider"
   }, {
     "name" : "wow.log.max-poll-interval",

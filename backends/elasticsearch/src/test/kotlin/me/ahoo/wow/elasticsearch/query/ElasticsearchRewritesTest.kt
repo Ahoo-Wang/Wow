@@ -82,6 +82,22 @@ class ElasticsearchRewritesTest {
     /** Whether the next start of a rewrite fails. */
     private var startFails = 0
 
+    /** How many times the paged fallback rewrite was invoked. */
+    private val pagedCalls = AtomicInteger()
+
+    /** The behavior of the paged fallback rewrite when `_update_by_query` hits a 400 document refusal. */
+    private var pagedHandler: suspend (String, List<String>, () -> Boolean) -> PagedRewriteResult = { _, _, active ->
+        if (active()) {
+            PagedRewriteResult(
+                updated = 5,
+                refusedCount = 1,
+                refusedSamples = listOf(RefusedDocument("8", 400, "mapper", "not a date")),
+            )
+        } else {
+            PagedRewriteResult(completed = false)
+        }
+    }
+
     private val client: ElasticsearchAsyncClient = run {
         val indices = mockk<ElasticsearchIndicesAsyncClient>()
         every { indices.refresh(any<Function<RefreshRequest.Builder, ObjectBuilder<RefreshRequest>>>()) } answers {
@@ -123,6 +139,10 @@ class ElasticsearchRewritesTest {
         },
         { _, _ -> mapsNow },
         time,
+        rewritePaged = { index, fields, active ->
+            pagedCalls.incrementAndGet()
+            pagedHandler(index, fields, active)
+        },
     )
 
     /** A mapping put and acknowledged by every node. */
@@ -269,7 +289,7 @@ class ElasticsearchRewritesTest {
     }
 
     @Test
-    fun `a task a document did not fit the mapping of is given up, not run again, with one error naming it`() {
+    fun `a task a document did not fit the mapping of falls back to a paged rewrite and logs the refused documents (#8959)`() {
         answers += status(
             response = """{"failures":[{"index":"i","id":"7","status":429,"cause":{"type":"rejected"}},""" +
                 """{"index":"i","id":"8","status":400,"cause":{"type":"mapper","reason":"not a date"}}]}""",
@@ -279,12 +299,66 @@ class ElasticsearchRewritesTest {
         val errors = logged(Level.ERROR) { look() }
 
         rewrites.owes(INDEX).assert().isFalse()
+        pagedCalls.get().assert().isEqualTo(1)
         errors.single().assert()
-            .contains("[$INDEX]", "[state.name]", "document [8] (status 400, mapper: not a date)")
+            .contains("[$INDEX]", "[state.name]", "indexed 5 documents", "skipped 1 refused documents")
+            .contains("document [8] (status 400, mapper: not a date)")
             .contains("not run again", "written again", "rebuilt", "sink generation")
         time += 10.minutes()
         look()
         started.size.assert().isEqualTo(1)
+        pagedCalls.get().assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a transient failure during paged fallback retries paged rewrite directly without restarting update_by_query (#8959)`() {
+        var attempts = 0
+        pagedHandler = { _, _, _ ->
+            attempts++
+            if (attempts == 1) throw IOException("bulk 429")
+            PagedRewriteResult(updated = 12, refusedCount = 0)
+        }
+        answers += status(
+            response = """{"failures":[{"index":"i","id":"8","status":400,"cause":{"type":"mapper","reason":"bad"}}]}""",
+        )
+        runBlocking { rewrites.owe(INDEX, listOf("state.name"), mapped) }
+        time += 10.seconds
+        logged(Level.WARN) { look() }.assert().isNotEmpty()
+        rewrites.owes(INDEX).assert().isTrue()
+        started.size.assert().isEqualTo(1)
+        pagedCalls.get().assert().isEqualTo(1)
+
+        // After backoff, look() goes straight to paged rewrite and finishes cleanly with 0 refused documents.
+        time += 10.seconds
+        val infos = logged(Level.INFO) { look() }
+        rewrites.owes(INDEX).assert().isFalse()
+        started.size.assert().isEqualTo(1)
+        pagedCalls.get().assert().isEqualTo(2)
+        infos.any { "12 updated" in it }.assert().isTrue()
+    }
+
+    @Test
+    fun `a paged rewrite superseded before finishing does not clear the newer debt (#8959)`(): Unit = runBlocking {
+        val entered = CompletableFuture<Unit>()
+        val release = CompletableFuture<Unit>()
+        pagedHandler = { _, _, _ ->
+            entered.complete(Unit)
+            release.join()
+            // Even if completed=true returns after a newer owe() replaced the debt, runPaged skips finish().
+            PagedRewriteResult(updated = 1, completed = true)
+        }
+        answers += status(
+            response = """{"failures":[{"index":"i","id":"8","status":400,"cause":{"type":"mapper","reason":"bad"}}]}""",
+        )
+        answers += status(completed = false)
+        rewrites.owe(INDEX, listOf("state.name"), mapped)
+        time += 10.seconds
+        val older = checkNotNull(rewrites.follow(INDEX))
+        entered.join()
+        rewrites.owe(INDEX, listOf("state.age"), mapped)
+        release.complete(Unit)
+        older.join()
+        rewrites.owes(INDEX).assert().isTrue()
     }
 
     @Test
@@ -571,7 +645,13 @@ class ElasticsearchRewritesTest {
                     }
                 }
             }
-            val rewrites = ElasticsearchRewrites(client, { _, _ -> "node:1" }, { _, _ -> true }, clock)
+            val rewrites = ElasticsearchRewrites(
+                client,
+                { _, _ -> "node:1" },
+                { _, _ -> true },
+                clock,
+                rewritePaged = { _, _, _ -> PagedRewriteResult() },
+            )
             rewrites.owe(INDEX, listOf("state.name"), mapped)
             time += 10.seconds
             val first = checkNotNull(rewrites.follow(INDEX))
@@ -605,6 +685,7 @@ class ElasticsearchRewritesTest {
                 }
                 cleared += fields
             },
+            rewritePaged = { _, _, _ -> PagedRewriteResult() },
         )
         runBlocking {
             persisted.resume(INDEX, emptyList())
@@ -653,6 +734,13 @@ class ElasticsearchRewritesTest {
                 { _, _ -> true },
                 time,
                 clear = { _, fields -> cleared += fields },
+                rewritePaged = { _, _, _ ->
+                    PagedRewriteResult(
+                        updated = 3,
+                        refusedCount = 1,
+                        refusedSamples = listOf(RefusedDocument("8", 400, "mapper", "bad")),
+                    )
+                },
             )
             // Older task finishes clean after a newer owe replaced the debt: clear is skipped for the superseded debt.
             val held = CompletableFuture<GetTasksResponse>()

@@ -13,3 +13,5 @@ config:
   # slot or other setting, and the verdict holds every order's number to its shape and to one order (orders.numbered).
   # eshop.ordering.payment-grace-period (30m in the image): the grace-period scenario waits it out.
   ESHOP_ORDERING_PAYMENTGRACEPERIOD: 120s
+  # wow.kafka.topics.allow-single-replica: GA E2E runs a single-broker KRaft Kafka (backends/kafka.yaml).
+  WOW_KAFKA_TOPICS_ALLOWSINGLEREPLICA: "true"

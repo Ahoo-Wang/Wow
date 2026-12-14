@@ -27,6 +27,7 @@ import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.postgres.PostgresIdentifiers
 import me.ahoo.wow.postgres.PostgresStore
 import me.ahoo.wow.postgres.PostgresStoreProvider
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
@@ -370,13 +371,20 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
         val context = PostgresFixture.newContext()
         val store = PostgresSnapshotStore(counted.dataSource, context)
         val ref = AggregateType(context, "order").ref("tenant", "a")
+        // Ensure the shared registry exists beforehand so counts are independent of test execution order.
+        PostgresFixture.dataSource.connection.use { PostgresSnapshotTables(context, "order").registry(it, Ddl.AUTO) }
         val mark = counted.begin()
         coroutineScope { (1..FIRST_LOADS).map { async(Dispatchers.IO) { store.load(ref) } }.awaitAll() }
-        // The registry with its columns, which the removed check reads, then the table: one lock each.
-        counted.since(mark).count { it.startsWith("SELECT pg_advisory_xact_lock") }.assert().isEqualTo(2)
+        // Registry is already current (no lock, #8519); only the new snapshot table takes the creation lock once.
+        counted.since(mark).count { it.startsWith("SELECT pg_advisory_xact_lock") }.assert().isEqualTo(1)
         val again = counted.begin()
         repeat(FIRST_LOADS) { store.load(ref).assert().isNull() }
         counted.since(again).size.assert().isEqualTo(FIRST_LOADS)
+        // A second fresh store seeing the now-current schema takes no creation lock at all (#8519).
+        val fresh = PostgresSnapshotStore(counted.dataSource, context)
+        val second = counted.begin()
+        fresh.load(ref).assert().isNull()
+        counted.since(second).count { it.startsWith("SELECT pg_advisory_xact_lock") }.assert().isEqualTo(0)
     }
 
     private companion object {

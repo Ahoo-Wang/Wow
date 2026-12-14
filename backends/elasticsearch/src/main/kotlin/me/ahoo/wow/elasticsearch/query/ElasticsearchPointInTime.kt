@@ -45,9 +45,14 @@ internal class ElasticsearchPointInTime(
 
     /** The flow of [block] over a point in time opened for it and closed after it. */
     fun <T> use(timeout: Duration?, block: suspend FlowCollector<T>.(Session) -> Unit): Flow<T> = flow {
+        withSession(timeout) { session -> block(session) }
+    }
+
+    /** Runs [block] over a point in time opened for it and closed when it ends, fails or is cancelled. */
+    suspend fun <R> withSession(timeout: Duration? = null, block: suspend (Session) -> R): R {
         val session = open(timeout)
         try {
-            block(session)
+            return block(session)
         } finally {
             withContext(NonCancellable) {
                 // A point in time not closed expires with its keep-alive: closing it is cleanup, not the result.
