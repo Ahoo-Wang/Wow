@@ -79,6 +79,24 @@ class CronExpressionTest {
         times("0 0 0 * * 0", "2026-01-01T00:00", count = 1).assert().isEqualTo(local("2026-01-04T00:00"))
         times("0 0 0 * * 7", "2026-01-01T00:00", count = 1).assert().isEqualTo(local("2026-01-04T00:00"))
         times("0 0 0 * * sun", "2026-01-01T00:00", count = 1).assert().isEqualTo(local("2026-01-04T00:00"))
+        // Spring-style day-of-week ranges ending in SUN / 0 run through Sunday 7 (#9354).
+        times("0 0 0 * * SAT-SUN", "2026-01-01T00:00", count = 2).assert()
+            .isEqualTo(local("2026-01-03T00:00", "2026-01-04T00:00"))
+        times("0 0 0 * * sat-sun", "2026-01-01T00:00", count = 2).assert()
+            .isEqualTo(local("2026-01-03T00:00", "2026-01-04T00:00"))
+        times("0 0 0 * * 6-0", "2026-01-01T00:00", count = 2).assert()
+            .isEqualTo(local("2026-01-03T00:00", "2026-01-04T00:00"))
+        times("0 0 0 * * FRI-SUN", "2026-01-01T00:00", count = 3).assert()
+            .isEqualTo(local("2026-01-02T00:00", "2026-01-03T00:00", "2026-01-04T00:00"))
+        times("0 0 0 * * FRI-SUN/2", "2026-01-01T00:00", count = 2).assert()
+            .isEqualTo(local("2026-01-02T00:00", "2026-01-04T00:00"))
+        times("0 0 0 * * MON-SUN", "2026-01-03T00:00", count = 2).assert()
+            .isEqualTo(local("2026-01-04T00:00", "2026-01-05T00:00"))
+        // Ranges starting with SUN keep 0 as the lower bound.
+        times("0 0 0 * * SUN-FRI", "2026-01-02T00:00", count = 2).assert()
+            .isEqualTo(local("2026-01-04T00:00", "2026-01-05T00:00"))
+        times("0 0 0 * * SUN-SUN", "2026-01-01T00:00", count = 1).assert()
+            .isEqualTo(local("2026-01-04T00:00"))
     }
 
     @Test
@@ -238,6 +256,12 @@ class CronExpressionTest {
             CronExpression.parse(
                 "0 0 5-1 * * *"
             )
+        }.hasMessageContaining("backwards")
+        assertThrownBy<IllegalArgumentException> {
+            CronExpression.parse("0 0 5-0 * * *")
+        }.hasMessageContaining("backwards")
+        assertThrownBy<IllegalArgumentException> {
+            CronExpression.parse("0 0 0 * * FRI-MON")
         }.hasMessageContaining("backwards")
         assertThrownBy<IllegalArgumentException> { CronExpression.parse("*/0 * * * * *") }.hasMessageContaining("step")
         assertThrownBy<IllegalArgumentException> { CronExpression.parse("0 0 0 * FOO *") }
