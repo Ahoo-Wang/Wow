@@ -298,7 +298,9 @@ jobs:
     runs-on: ubuntu-latest
     # 1.9 to 3.2 minutes with the caches (10.0.0-rc.1); the distributions are
     # built once in build-dists above, leaving only Docker buildx and pushes here.
-    timeout-minutes: 60
+    # 75m fits worst-case build (30m) + Docker Hub copy (10m) + Aliyun copy (25m)
+    # plus setup steps without cutting off a slow cross-border Aliyun copy (#9476).
+    timeout-minutes: 75
     permissions:
       contents: read
       packages: write
@@ -531,8 +533,11 @@ jobs:
           echo "::error::Docker Hub did not take $SOURCE in 3 attempts"
           exit 1
 
+      # Cross-border blob transfer from GitHub runners to Aliyun Shanghai CR can
+      # exceed 3m per attempt; 8m per attempt (3 attempts + backoff < 25m) avoids
+      # cutting off healthy transfers while still bounding a hung push (#9476).
       - name: Copy to Aliyun
-        timeout-minutes: 10
+        timeout-minutes: 25
         env:
           SOURCE: ghcr.io/ahoo-wang/${{ matrix.image }}@${{ steps.build.outputs.digest || steps.registries.outputs.source }}
           TAGS: ${{ steps.tags.outputs.aliyun }}
@@ -540,7 +545,7 @@ jobs:
           args=()
           while read -r tag; do args+=(--tag "$tag"); done <<<"$TAGS"
           for attempt in 1 2 3; do
-            if timeout --kill-after=5s 3m docker buildx imagetools create "${args[@]}" "$SOURCE"; then
+            if timeout --kill-after=5s 8m docker buildx imagetools create "${args[@]}" "$SOURCE"; then
               exit 0
             fi
             echo "::warning::Copying $SOURCE to Aliyun failed (attempt $attempt of 3)"

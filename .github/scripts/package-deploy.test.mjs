@@ -398,20 +398,52 @@ test('the image push reads the registries first, and builds only when none holds
   const tag = steps.find(([name]) => name === 'Tag on GHCR')?.[1] ?? '';
   assert.match(tag, /^ {8}if: steps\.registries\.outputs\.build == 'false'$/m);
   assert.match(tag, /@\$\{\{ steps\.registries\.outputs\.source \}\}$/m);
+  assert.match(tag, /^ {8}timeout-minutes: 10$/m);
+  assert.match(
+    tag,
+    /timeout --kill-after=5s 3m docker buildx imagetools create/,
+  );
   // The copies are of the digest built, or of the one GHCR already holds,
   // and run on every run: they finish what a failed one left.
-  for (const name of ['Copy to Docker Hub', 'Copy to Aliyun']) {
-    assert.doesNotMatch(
-      steps.find(([step]) => step === name)?.[1] ?? '',
-      /^ {8}if:/m,
-      name,
-    );
+  // Aliyun gets a wider per-attempt and step budget than Docker Hub (#9476),
+  // and the job timeout leaves room for build + both registry copies.
+  const copyBudgets = [
+    ['Copy to Docker Hub', 10, '3m'],
+    ['Copy to Aliyun', 25, '8m'],
+  ];
+  for (const [name, stepMinutes, attemptTimeout] of copyBudgets) {
+    const copyStep = steps.find(([step]) => step === name)?.[1] ?? '';
+    assert.doesNotMatch(copyStep, /^ {8}if:/m, name);
     assert.match(
-      steps.find(([step]) => step === name)?.[1] ?? '',
+      copyStep,
       /SOURCE: ghcr\.io\/ahoo-wang\/\$\{\{ matrix\.image \}\}@\$\{\{ steps\.build\.outputs\.digest \|\| steps\.registries\.outputs\.source \}\}$/m,
       name,
     );
+    assert.match(
+      copyStep,
+      new RegExp(`^ {8}timeout-minutes: ${stepMinutes}$`, 'm'),
+      name,
+    );
+    assert.match(
+      copyStep,
+      new RegExp(
+        `timeout --kill-after=5s ${attemptTimeout} docker buildx imagetools create`,
+      ),
+      name,
+    );
   }
+  const jobTimeout = Number(
+    /^ {4}timeout-minutes: (\d+)$/m.exec(image.body)?.[1],
+  );
+  const buildTimeout = Number(
+    /^ {8}timeout-minutes: (\d+)$/m.exec(
+      steps.find(([step]) => step === 'Build and push to GHCR')?.[1] ?? '',
+    )?.[1],
+  );
+  assert.ok(
+    jobTimeout > buildTimeout + 10 + 25,
+    `image-deploy timeout-minutes (${jobTimeout}) must exceed build (${buildTimeout}) + Docker Hub (10) + Aliyun (25)`,
+  );
   assert.doesNotMatch(imageWorkflow['image-check'].body, /secrets\./);
 });
 
