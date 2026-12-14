@@ -54,6 +54,12 @@ export interface AnalysisFieldOption {
    * operand of a formula. Absent when not known.
    */
   cell?: string;
+  /**
+   * That the source reads this field's numbers as their exact text
+   * (`FieldDefinition.exactNumbers`): `'integer'` for whole numbers past 2^53,
+   * `'decimal'` for decimals. Absent when the source reads it as doubles.
+   */
+  exactNumbers?: FieldDefinition['exactNumbers'];
 }
 
 /** What the definition allows doing with each field of a scope. */
@@ -92,6 +98,9 @@ function rootGroupOptions(
           isSingleStringField(field, kinds?.get(field.kind)),
         expressionInput: false,
         cell: field.cell ?? field.kind,
+        ...(field.exactNumbers === 'integer' || field.exactNumbers === 'decimal'
+          ? { exactNumbers: field.exactNumbers }
+          : {}),
       },
     ];
   });
@@ -120,6 +129,9 @@ function elementOptions(
       expressionInput: aggregation?.expressionInput !== false,
       steps: aggregation?.steps === true,
       cell: field.cell ?? field.kind,
+      ...(field.exactNumbers === 'integer' || field.exactNumbers === 'decimal'
+        ? { exactNumbers: field.exactNumbers }
+        : {}),
     };
   });
 }

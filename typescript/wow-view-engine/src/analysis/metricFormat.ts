@@ -411,6 +411,30 @@ export function numericValueMetrics(
 }
 
 /**
+ * Whether a metric is computed in its field's own exact decimals
+ * (`FieldDefinition.exactNumbers`, #9137): a `MIN`, `MAX` or `SUM` of a plain
+ * field keeps that field's exactness (`'integer'` for whole numbers past 2^53,
+ * `'decimal'` for decimals), matching `wow-client`'s `rowNumbers`. Any other
+ * metric — a count, an average, a deviation, a percentile, a formula or a
+ * derived metric — returns `undefined`.
+ */
+export function metricExactNumbers(
+  metric: AnalysisMetric,
+  fieldOf: (name: string) => Pick<FieldDefinition, 'exactNumbers'> | undefined,
+): FieldDefinition['exactNumbers'] {
+  if (metric.type !== AggregationMetricTypes.NUMERIC) return undefined;
+  if (
+    metric.function !== AggregationFunctions.MIN &&
+    metric.function !== AggregationFunctions.MAX &&
+    metric.function !== AggregationFunctions.SUM
+  )
+    return undefined;
+  const name = metricFieldOf(metric);
+  const exact = name === undefined ? undefined : fieldOf(name)?.exactNumbers;
+  return exact === 'integer' || exact === 'decimal' ? exact : undefined;
+}
+
+/**
  * What a metric's number is a quantity of, as one token: two metrics with
  * the same token can share a scale, two with different ones cannot — a
  * count of orders drawn on the scale of their amount lies flat along zero.

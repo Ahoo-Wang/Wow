@@ -584,7 +584,7 @@ const COMPARISONS: Record<
     AnalysisHavingExpression,
     { type: typeof HavingExpressionType.CONDITION }
   >['operator'],
-  (metric: string, value: number) => HavingExpression
+  (metric: string, value: number | string) => HavingExpression
 > = {
   [ComparisonOperators.EQ]: aggregation.having.eq,
   [ComparisonOperators.NE]: aggregation.having.ne,

@@ -24,8 +24,11 @@ import {
   type HavingExpression,
   HavingExpressionType,
   ComparisonOperator,
+  AggregationFunction,
+  AggregationGroupType,
   AggregationMetricType,
   AggregationExpressionOperator,
+  AggregationExpressionType,
   DerivedExpressionType,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
@@ -40,6 +43,7 @@ import {
   analysisDefinition as definition,
   analysisKernelConfig as config,
 } from './fixtures/analysis.js';
+import { memoryRecords } from './fixtures/wowTck.js';
 
 const { having } = aggregation;
 
@@ -183,6 +187,97 @@ describe('compileAnalysis having', () => {
     ).toThrow(
       'having between [orders] lower bound must not exceed upper bound.',
     );
+  });
+
+  it('compiles exact decimal text operands verbatim and keeps groups past 2^53 (#9137)', async () => {
+    const past = '9007199254740993';
+    const even = '9007199254740992';
+    expect(
+      compileHaving({
+        type: HavingExpressionType.CONDITION,
+        metric: 'orders',
+        operator: ComparisonOperator.GTE,
+        value: past,
+      }),
+    ).toEqual(having.gte('orders', past));
+    expect(
+      compileHaving({
+        type: HavingExpressionType.BETWEEN,
+        metric: 'orders',
+        lower: even,
+        upper: past,
+      }),
+    ).toEqual(having.between('orders', even, past));
+    expect(
+      compileHaving({
+        type: HavingExpressionType.IN,
+        metric: 'orders',
+        values: [1, past],
+      }),
+    ).toEqual(having.isIn('orders', [1, past]));
+
+    const exactDef = definition({
+      fields: [
+        { name: 'warehouse', label: 'Warehouse', kind: 'string' },
+        {
+          name: 'seq',
+          label: 'Sequence',
+          kind: 'number',
+          exactNumbers: 'integer',
+        },
+      ],
+      analysis: {
+        count: true,
+        having: true,
+        fields: [
+          {
+            field: 'warehouse',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+          {
+            field: 'seq',
+            groups: [],
+            functions: [AggregationFunction.MAX],
+          },
+        ],
+      },
+    });
+    const query = compileAnalysis(
+      exactDef,
+      config({
+        groups: [
+          {
+            type: AggregationGroupType.TERMS,
+            field: 'warehouse',
+            alias: 'warehouse',
+          },
+        ],
+        metrics: [
+          {
+            type: AggregationMetricType.NUMERIC,
+            alias: 'maxSeq',
+            function: AggregationFunction.MAX,
+            expression: {
+              type: AggregationExpressionType.FIELD,
+              field: 'seq',
+            },
+          },
+        ],
+        having: {
+          type: HavingExpressionType.CONDITION,
+          metric: 'maxSeq',
+          operator: ComparisonOperator.GTE,
+          value: past,
+        },
+      }),
+      { kinds: builtinFieldKindRegistry, context },
+    );
+    const { rows } = await memoryRecords([
+      { warehouse: 'a', seq: even },
+      { warehouse: 'b', seq: past },
+    ]).aggregate(query);
+    expect(rows).toEqual([{ warehouse: 'b', maxSeq: past }]);
   });
 });
 

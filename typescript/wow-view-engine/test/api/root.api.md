@@ -278,27 +278,7 @@ export type AnalysisGroup = AnalysisNamed & ({
 });
 
 // @public
-export type AnalysisHavingExpression = LiteralEnums<(Omit<Extract<HavingExpression, {
-    type: 'condition';
-}>, 'value'> & {
-    value: number;
-}) | (Omit<Extract<HavingExpression, {
-    type: 'between';
-}>, 'lower' | 'upper'> & {
-    lower: number;
-    upper: number;
-}) | (Omit<Extract<HavingExpression, {
-    type: 'in';
-}>, 'values'> & {
-    values: [number, ...number[]];
-}) | Extract<HavingExpression, {
-    type: 'is-null';
-}> | {
-    type: Extract<HavingExpression, {
-        operands: unknown;
-    }>['type'];
-    operands: [AnalysisHavingExpression, ...AnalysisHavingExpression[]];
-}>;
+export type AnalysisHavingExpression = LiteralEnums<HavingExpression>;
 
 // @public
 export type AnalysisLayout = 'table' | 'chart';
@@ -1990,7 +1970,7 @@ export interface HavingRow {
     metric: string;
     // (undocumented)
     operator: HavingOperator;
-    value: number | null;
+    value: number | string | null;
 }
 
 // @public

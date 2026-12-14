@@ -217,7 +217,7 @@ type NumberBoxProps = Omit<Parameters<typeof NumberInput>[0], 'onNumber'> & {
  * read-only, until it is cleared (`HeldNumber`); on one that is not, the
  * number field shows the number the text is sent as.
  */
-function FieldNumberInput({
+export function FieldNumberInput({
   exactNumbers,
   ...props
 }: NumberBoxProps & { exactNumbers?: FieldDefinition['exactNumbers'] }) {

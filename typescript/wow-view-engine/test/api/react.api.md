@@ -334,6 +334,7 @@ export interface AnalysisFieldOption {
     dateUnits: AggregationDateUnitName[];
     // (undocumented)
     distinctCount: boolean;
+    exactNumbers?: FieldDefinition['exactNumbers'];
     expressionInput?: boolean;
     // (undocumented)
     field: string;
@@ -382,27 +383,7 @@ type AnalysisGroup = AnalysisNamed & ({
 });
 
 // @public
-type AnalysisHavingExpression = LiteralEnums<(Omit<Extract<HavingExpression, {
-    type: 'condition';
-}>, 'value'> & {
-    value: number;
-}) | (Omit<Extract<HavingExpression, {
-    type: 'between';
-}>, 'lower' | 'upper'> & {
-    lower: number;
-    upper: number;
-}) | (Omit<Extract<HavingExpression, {
-    type: 'in';
-}>, 'values'> & {
-    values: [number, ...number[]];
-}) | Extract<HavingExpression, {
-    type: 'is-null';
-}> | {
-    type: Extract<HavingExpression, {
-        operands: unknown;
-    }>['type'];
-    operands: [AnalysisHavingExpression, ...AnalysisHavingExpression[]];
-}>;
+type AnalysisHavingExpression = LiteralEnums<HavingExpression>;
 
 // @public
 type AnalysisLayout = 'table' | 'chart';
@@ -2318,7 +2299,7 @@ interface HavingRow {
     metric: string;
     // (undocumented)
     operator: HavingOperator;
-    value: number | null;
+    value: number | string | null;
 }
 
 // @public

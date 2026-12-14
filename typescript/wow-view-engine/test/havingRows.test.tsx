@@ -780,3 +780,284 @@ describe("the result's reading says which groups were kept", () => {
     );
   });
 });
+
+describe('keeping groups by an exact-number metric past 2^53 (#9137)', () => {
+  const PAST = '9007199254740993';
+  const DECIMAL = '12345678901234567.125';
+
+  function exactDefinition(): DataViewDefinition {
+    return ordersDefinition({
+      fields: [
+        { name: 'id', label: 'Order', kind: 'string', sortable: true },
+        { name: 'warehouse', label: 'Warehouse', kind: 'string' },
+        {
+          name: 'seq',
+          label: 'Sequence',
+          kind: 'number',
+          exactNumbers: 'integer',
+        },
+        {
+          name: 'amount',
+          label: 'Amount',
+          kind: 'number',
+          exactNumbers: 'decimal',
+        },
+      ],
+      analysis: {
+        count: true,
+        having: true,
+        fields: [
+          {
+            field: 'warehouse',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+          {
+            field: 'seq',
+            groups: [],
+            functions: [AggregationFunction.MAX, AggregationFunction.AVG],
+          },
+          {
+            field: 'amount',
+            groups: [],
+            functions: [AggregationFunction.SUM],
+          },
+        ],
+      },
+    });
+  }
+
+  function exactConfig(
+    overrides: Partial<AnalysisViewConfig> = {},
+  ): AnalysisViewConfig {
+    return analysisConfig({
+      metrics: [
+        {
+          alias: 'maxSeq',
+          type: AggregationMetricType.NUMERIC,
+          function: AggregationFunction.MAX,
+          expression: { type: AggregationExpressionType.FIELD, field: 'seq' },
+        },
+        {
+          alias: 'totalAmount',
+          type: AggregationMetricType.NUMERIC,
+          function: AggregationFunction.SUM,
+          expression: {
+            type: AggregationExpressionType.FIELD,
+            field: 'amount',
+          },
+        },
+        {
+          alias: 'avgSeq',
+          type: AggregationMetricType.NUMERIC,
+          function: AggregationFunction.AVG,
+          expression: { type: AggregationExpressionType.FIELD, field: 'seq' },
+        },
+      ],
+      chart: {
+        type: 'bar',
+        cartesian: { x: 'warehouse', series: [{ metric: 'maxSeq' }] },
+      },
+      ...overrides,
+    });
+  }
+
+  async function openExact(overrides: Partial<AnalysisViewConfig> = {}) {
+    const store = new MemoryViewStore({
+      instances: [{ ...view, config: exactConfig(overrides) }],
+    });
+    const source = testSource();
+    const engine = new ViewEngine({
+      resources: resourcesOf([exactDefinition()], () => source),
+      store,
+    });
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-1"
+        viewKinds={['analysis']}
+      />,
+    );
+    await openTray();
+    return { engine, source };
+  }
+
+  it('keeps every typed or pasted digit past 2^53 on an exact integer metric and sends it on Apply', async () => {
+    const user = userEvent.setup();
+    const { engine, source } = await openExact();
+
+    fireEvent.click(addRow()!);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+
+    const box = within(rows()[0]).getByLabelText(
+      defaultMessages['label.analysis.having-value'],
+    ) as HTMLInputElement;
+    await user.type(box, PAST);
+
+    await waitFor(() =>
+      expect(draft(engine).having).toEqual({
+        type: HavingExpressionType.CONDITION,
+        metric: 'maxSeq',
+        operator: ComparisonOperator.GT,
+        value: PAST,
+      }),
+    );
+    expect(box.value).toBe(PAST);
+
+    // A safe integer stays a plain number; a pasted grouped 64-bit integer keeps its digits.
+    await user.clear(box);
+    await user.type(box, '42');
+    await waitFor(() =>
+      expect(draft(engine).having).toEqual({
+        type: HavingExpressionType.CONDITION,
+        metric: 'maxSeq',
+        operator: ComparisonOperator.GT,
+        value: 42,
+      }),
+    );
+
+    await user.clear(box);
+    await user.click(box);
+    await user.paste('9,007,199,254,740,993');
+    await waitFor(() =>
+      expect(draft(engine).having).toEqual({
+        type: HavingExpressionType.CONDITION,
+        metric: 'maxSeq',
+        operator: ComparisonOperator.GT,
+        value: PAST,
+      }),
+    );
+
+    fireEvent.click(applyButton());
+    await waitFor(() =>
+      expect(lastQuery(source)?.having).toEqual({
+        type: HavingExpressionType.CONDITION,
+        metric: 'maxSeq',
+        operator: ComparisonOperator.GT,
+        value: PAST,
+      }),
+    );
+    const reading = document.querySelector<HTMLElement>(
+      '[data-slot="analysis-reading"]',
+    );
+    expect(reading?.textContent).toContain(PAST);
+  });
+
+  it('holds a stored exact decimal past a double read-only until cleared on a decimal or average metric', async () => {
+    const user = userEvent.setup();
+    const { engine } = await openExact({
+      having: {
+        type: HavingExpressionType.AND,
+        operands: [
+          {
+            type: HavingExpressionType.CONDITION,
+            metric: 'totalAmount',
+            operator: ComparisonOperator.GTE,
+            value: DECIMAL,
+          },
+          {
+            type: HavingExpressionType.CONDITION,
+            metric: 'avgSeq',
+            operator: ComparisonOperator.GT,
+            value: PAST,
+          },
+        ],
+      },
+    });
+
+    const decimalBox = within(rows()[0]).getByLabelText(
+      defaultMessages['label.analysis.having-value'],
+    ) as HTMLInputElement;
+    expect(decimalBox.value).toBe(DECIMAL);
+    expect(decimalBox.readOnly).toBe(true);
+
+    const avgBox = within(rows()[1]).getByLabelText(
+      defaultMessages['label.analysis.having-value'],
+    ) as HTMLInputElement;
+    expect(avgBox.value).toBe(PAST);
+    expect(avgBox.readOnly).toBe(true);
+
+    // Clearing via Backspace moves the unfinished row to pending (after stored rows)
+    // with an editable number box while leaving the remaining stored row untouched.
+    await user.click(decimalBox);
+    await user.keyboard('{Backspace}');
+    await waitFor(() => {
+      const kept = within(rows()[0]).getByLabelText(
+        defaultMessages['label.analysis.having-value'],
+      ) as HTMLInputElement;
+      const cleared = within(rows()[1]).getByLabelText(
+        defaultMessages['label.analysis.having-value'],
+      ) as HTMLInputElement;
+      expect(kept.value).toBe(PAST);
+      expect(kept.readOnly).toBe(true);
+      expect(cleared.value).toBe('');
+      expect(cleared.readOnly).toBe(false);
+    });
+    expect(draft(engine).having).toEqual({
+      type: HavingExpressionType.CONDITION,
+      metric: 'avgSeq',
+      operator: ComparisonOperator.GT,
+      value: PAST,
+    });
+
+    // Clearing the remaining stored row leaves it editable and removes `having` from draft.
+    await user.click(
+      within(rows()[0]).getByRole('button', { name: `Remove ${PAST}` }),
+    );
+    await waitFor(() => expect('having' in json(draft(engine))).toBe(false));
+    expect(
+      (
+        within(rows()[0]).getByLabelText(
+          defaultMessages['label.analysis.having-value'],
+        ) as HTMLInputElement
+      ).readOnly,
+    ).toBe(false);
+  });
+
+  it('holds a stored fraction on an integer metric read-only, and holds an exact text when switching to a decimal metric', async () => {
+    const user = userEvent.setup();
+    await openExact({
+      having: {
+        type: HavingExpressionType.CONDITION,
+        metric: 'maxSeq',
+        operator: ComparisonOperator.GT,
+        value: 1.5,
+      },
+    });
+    const heldFraction = within(rows()[0]).getByLabelText(
+      defaultMessages['label.analysis.having-value'],
+    ) as HTMLInputElement;
+    expect(heldFraction.value).toBe('1.5');
+    expect(heldFraction.readOnly).toBe(true);
+
+    cleanup();
+    await openExact({
+      having: {
+        type: HavingExpressionType.CONDITION,
+        metric: 'maxSeq',
+        operator: ComparisonOperator.GT,
+        value: PAST,
+      },
+    });
+    const integerBox = within(rows()[0]).getByLabelText(
+      defaultMessages['label.analysis.having-value'],
+    ) as HTMLInputElement;
+    expect(integerBox.value).toBe(PAST);
+    expect(integerBox.readOnly).toBe(false);
+
+    await user.click(
+      within(rows()[0]).getByLabelText(
+        defaultMessages['label.analysis.having-metric'],
+      ),
+    );
+    await user.click(await screen.findByRole('option', { name: AMOUNT_SUM }));
+    await waitFor(() => {
+      const switched = within(rows()[0]).getByLabelText(
+        defaultMessages['label.analysis.having-value'],
+      ) as HTMLInputElement;
+      expect(switched.value).toBe(PAST);
+      expect(switched.readOnly).toBe(true);
+    });
+  });
+});
