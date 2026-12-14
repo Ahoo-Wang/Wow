@@ -43,11 +43,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * WARN, letting readers load the complete masked JSON from a matching owner.
  *
  * A masked state the view no longer reads, where it reads once what the mask left out is put back (the masked values
- * still masked), holds a value the mask left out that the view requires: Wow's JSON writes it otherwise than the
- * schema describes. A read of the owner leaves the same value out, so a miss fails as that read does. The sink evicts
- * the key ([StateViewWriter.evict]) rather than cache the stored value or park: every read of the key then loads from
- * the owner, never an earlier state, which the evicted version fences out. One WARN line says so for the view; each
- * read that misses fails at the owner, and the masks' own WARN line names the path once.
+ * still masked), holds a value the mask left out that the view requires: either a write-only property the view
+ * requires (which no read answers: drop the field from the view), or a stored value Wow's JSON writes otherwise than
+ * the schema describes. A read of the owner leaves the same value out, so a miss fails as that read does. The sink
+ * evicts the key ([StateViewWriter.evict]) rather than cache the stored value or park: every read of the key then loads
+ * from the owner, never an earlier state, which the evicted version fences out. One WARN line says so for the view;
+ * each read that misses fails at the owner, and for an undescribed value the masks' own WARN line names the path once.
  * Any other failure to read the view fails the write as before, a value the view cannot hold once masked among them.
  */
 internal class StateViewSink<V : Any>(
@@ -58,7 +59,7 @@ internal class StateViewSink<V : Any>(
 ) : Sink {
     private val codec = StateViewCodec(viewType)
 
-    /** Whether the WARN of an evicted undescribed state was written. */
+    /** Whether the WARN of an evicted state missing a required value was written. */
     private val told = AtomicBoolean()
 
     /** Whether the WARN of a schema fingerprint mismatch was written. */
@@ -123,7 +124,8 @@ internal class StateViewSink<V : Any>(
         if (told.compareAndSet(false, true)) {
             log.warn {
                 "The state view cache of ${viewType.name} evicts a state its mask left a value out of that the view " +
-                    "requires: its schema does not describe what is stored there."
+                    "requires: either the view requires a write-only property the mask removes (drop the field from " +
+                    "the view), or the schema does not describe what is stored there."
             }
         }
         return null

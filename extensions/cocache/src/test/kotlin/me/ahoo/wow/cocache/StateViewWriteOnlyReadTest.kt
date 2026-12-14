@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.cocache
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -31,6 +35,8 @@ import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import tools.jackson.databind.node.ObjectNode
 
 /** The view the contract generates of `shop.vault`'s state, whose `secret` is write-only: no field of it (#8858). */
@@ -40,6 +46,10 @@ data class VaultStateView(val id: String)
 /** The view the contract generates of `shop.pin`'s state, whose every property is write-only: a plain class. */
 @StateView("shop.pin")
 class PinStateView
+
+/** A hand-written view of `shop.vault` that wrongly requires its write-only `secret` property (#9008). */
+@StateView("shop.vault")
+data class VaultRequiringWriteOnlyView(val id: String, val secret: String)
 
 /**
  * The state view cache of aggregates whose states hold write-only properties ([CONTRACT]), read through the views
@@ -102,6 +112,44 @@ class StateViewWriteOnlyReadTest {
         commit(PinStateView::class.java, pin, "p-1", """{"pin":"1234"}""")
         readerCaches().of<PinStateView>().get(StateKey("t", "p-1")).assert().isInstanceOf(PinStateView::class.java)
     }
+
+    @Test
+    fun `a view requiring a write-only property evicts and warns once naming both write-only and schema causes`() =
+        runBlocking<Unit> {
+            val logger = LoggerFactory.getLogger(StateViewSink::class.java.name) as Logger
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(appender)
+            try {
+                var misses = 0
+                val caches = StateViewCaches(CoCacheFactory(owner)) {
+                    misses++
+                    error("the owner's read removes the write-only secret too")
+                }
+                val sink = StateViewSink(
+                    VaultRequiringWriteOnlyView::class.java,
+                    caches.writerOf(VaultRequiringWriteOnlyView::class.java),
+                    masks.stateMaskOf(vault, revealsDisplay = false),
+                )
+                sink.write(listOf(recordOf(vault.ref("t", "v-1"), 1, """{"id":"v-1","secret":"s3cr3t"}""")))
+                sink.write(listOf(recordOf(vault.ref("t", "v-2"), 1, """{"id":"v-2","secret":"other"}""")))
+
+                assertThrows<IllegalStateException> {
+                    caches.of<VaultRequiringWriteOnlyView>().get(StateKey("t", "v-1"))
+                }
+                misses.assert().isOne()
+
+                val warnings = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+                warnings.assert().hasSize(1)
+                warnings.single().assert().contains(
+                    VaultRequiringWriteOnlyView::class.java.name,
+                    "write-only",
+                    "drop the field",
+                    "schema does not describe",
+                )
+            } finally {
+                logger.detachAppender(appender)
+            }
+        }
 
     private companion object {
         /** The contract of `shop.vault` and `shop.pin` as the plugin completes it: the marked properties required. */
