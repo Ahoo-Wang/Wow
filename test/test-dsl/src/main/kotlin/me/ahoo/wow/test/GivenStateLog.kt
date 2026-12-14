@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -26,6 +27,75 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.observation.Observation
+import me.ahoo.wow.spi.observation.ObservedOutcome
+import me.ahoo.wow.spi.observation.Observer
+
+/**
+ * Planned version conflicts for [AggregateSpec.whenConflicted]: on the first [remaining] append attempts, either
+ * commits [competing] events first so the log returns a natural conflict, or returns a synthetic conflict directly.
+ */
+internal class ConflictPlan(
+    private var remaining: Int,
+    private var competing: (suspend () -> Unit)?,
+) {
+    /**
+     * Runs before an append attempt. Returns `true` when the log should reply with a synthetic conflict directly;
+     * returns `false` when the append should proceed against the delegate (including after committing [competing],
+     * which causes the delegate itself to reply with a natural version conflict).
+     */
+    suspend fun beforeAppend(): Boolean {
+        if (remaining <= 0) return false
+        remaining--
+        val inject = competing
+        if (inject != null) {
+            competing = null
+            inject()
+            return false
+        }
+        return true
+    }
+}
+
+/**
+ * Tracks a single command execution's decide attempts, append conflicts, and compensated attempts through the kernel's
+ * [Observer] seam: every decided attempt runs `onAppendFailure` compensation unless its append committed cleanly
+ * (without a rejection) or ended as [ObservedOutcome.UNKNOWN].
+ */
+internal class ExecutionTracker : Observer {
+    var attempts: Int = 0
+        private set
+    var conflicts: Int = 0
+        private set
+    private var uncompensatedAppends: Int = 0
+
+    val compensatedAttempts: Int
+        get() = attempts - uncompensatedAppends
+
+    fun reset() {
+        attempts = 0
+        conflicts = 0
+        uncompensatedAppends = 0
+    }
+
+    override fun deciding(command: Command<*>): Observation {
+        attempts++
+        return Observation.NONE
+    }
+
+    override fun appending(stream: EventStreamRecord): Observation = object : Observation {
+        override fun outcome(outcome: ObservedOutcome) {
+            if (outcome == ObservedOutcome.CONFLICT) {
+                conflicts++
+            } else if (
+                (outcome == ObservedOutcome.COMMITTED && stream.rejection == null) ||
+                outcome == ObservedOutcome.UNKNOWN
+            ) {
+                uncompensatedAppends++
+            }
+        }
+    }
+}
 
 /**
  * The log of an [AggregateSpec] whose aggregate starts in a given state ([AggregateSpec.givenState]) at version
@@ -36,7 +106,18 @@ internal class GivenStateLog(private val delegate: EventLog) : EventLog by deleg
     /** The version of the given state; 0 without one. */
     var offset: Int = 0
 
+    /** Active version-conflict plan during [AggregateSpec.whenConflicted]; null otherwise. */
+    var conflict: ConflictPlan? = null
+
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+        if (conflict?.beforeAppend() == true) {
+            return AppendOutcome.Conflict(stream.version - 1)
+        }
+        return appendDirect(stream, transport)
+    }
+
+    /** Appends [stream] directly to [delegate], bypassing any active [conflict] plan. */
+    internal suspend fun appendDirect(stream: EventStreamRecord, transport: ByteArray? = null): AppendOutcome {
         if (stream.version <= offset) {
             return AppendOutcome.Conflict(offset)
         }

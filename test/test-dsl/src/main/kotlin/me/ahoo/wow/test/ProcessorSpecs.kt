@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.test
 
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.ExecutionSagaContext
@@ -51,9 +52,19 @@ import java.util.stream.Stream
  *
  * The synchronous calls a saga makes ([me.ahoo.wow.api.subscribe.SagaContext.call]) are answered by
  * [answerCalls], committed at version 1 by default ([committedResult]); [ProcessorExpectations.calls] lists them.
+ *
+ * [fixedTenants] fixes the tenant of each aggregate type it names (`wow.aggregates.[<context>.<aggregate>].tenant`),
+ * as the runtime admits a saga's derived commands and calls: a command to a fixed type that names no other tenant than
+ * the execution's lands in its fixed tenant, while one naming another tenant fails the specification as
+ * `wow.command.malformed`.
  */
-fun sagaSpec(handlers: List<ProcessorBinding<*>>, block: ProcessorSpec.() -> Unit) {
-    ProcessorSpec(handlers, FunctionKind.SAGA).block()
+@JvmOverloads
+fun sagaSpec(
+    handlers: List<ProcessorBinding<*>>,
+    fixedTenants: Map<AggregateType, String> = emptyMap(),
+    block: ProcessorSpec.() -> Unit,
+) {
+    ProcessorSpec(handlers, FunctionKind.SAGA, fixedTenants = fixedTenants).block()
 }
 
 /**
@@ -75,8 +86,13 @@ fun sagaSpec(handlers: List<ProcessorBinding<*>>, block: ProcessorSpec.() -> Uni
  * }
  * ```
  */
-fun sagaSpecTests(handlers: List<ProcessorBinding<*>>, block: ProcessorSpec.() -> Unit): Stream<DynamicNode> =
-    processorSpecTests(handlers, FunctionKind.SAGA, block)
+@JvmOverloads
+fun sagaSpecTests(
+    handlers: List<ProcessorBinding<*>>,
+    fixedTenants: Map<AggregateType, String> = emptyMap(),
+    block: ProcessorSpec.() -> Unit,
+): Stream<DynamicNode> =
+    processorSpecTests(handlers, FunctionKind.SAGA, fixedTenants, block)
 
 /**
  * Specifies a projection's behaviour: given a commit (a [StateEvent], built with [stateEvent]), what its handlers
@@ -99,7 +115,7 @@ fun projectionSpec(handlers: List<ProcessorBinding<*>>, block: ProcessorSpec.() 
 
 /** The specification [projectionSpec] runs, as a tree of tests for a JUnit `@TestFactory`, as [sagaSpecTests]. */
 fun projectionSpecTests(handlers: List<ProcessorBinding<*>>, block: ProcessorSpec.() -> Unit): Stream<DynamicNode> =
-    processorSpecTests(handlers, FunctionKind.PROJECT, block)
+    processorSpecTests(handlers, FunctionKind.PROJECT, emptyMap(), block)
 
 /** Specifies a reactor's behaviour as [projectionSpec] does a projection's: given a commit, its side effects. */
 fun reactorSpec(handlers: List<ProcessorBinding<*>>, block: ProcessorSpec.() -> Unit) {
@@ -108,14 +124,15 @@ fun reactorSpec(handlers: List<ProcessorBinding<*>>, block: ProcessorSpec.() -> 
 
 /** The specification [reactorSpec] runs, as a tree of tests for a JUnit `@TestFactory`, as [sagaSpecTests]. */
 fun reactorSpecTests(handlers: List<ProcessorBinding<*>>, block: ProcessorSpec.() -> Unit): Stream<DynamicNode> =
-    processorSpecTests(handlers, FunctionKind.REACT, block)
+    processorSpecTests(handlers, FunctionKind.REACT, emptyMap(), block)
 
 private fun processorSpecTests(
     handlers: List<ProcessorBinding<*>>,
     kind: FunctionKind,
+    fixedTenants: Map<AggregateType, String> = emptyMap(),
     block: ProcessorSpec.() -> Unit,
 ): Stream<DynamicNode> {
     val tree = TestTree()
-    tree.run { ProcessorSpec(handlers, kind, tree = tree).block() }
+    tree.run { ProcessorSpec(handlers, kind, tree = tree, fixedTenants = fixedTenants).block() }
     return tree.nodes.stream()
 }

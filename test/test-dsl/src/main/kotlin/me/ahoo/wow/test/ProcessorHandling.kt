@@ -18,10 +18,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
@@ -46,6 +48,8 @@ import me.ahoo.wow.kernel.contextOf
 import me.ahoo.wow.kernel.invokeShared
 import me.ahoo.wow.kernel.rejectionContextOf
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.tenant.TenantConflictException
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.test.ProcessorSpec.Handled
 import kotlin.time.Duration
 
@@ -60,6 +64,7 @@ internal class ProcessorHandling(
     private val kind: FunctionKind,
     private val commandTypes: ClassPathCommandTypes,
     origin: ProcessorHandling?,
+    initialFixedTenants: Map<AggregateType, String> = emptyMap(),
     private val models: () -> Collection<AggregateModel<*>>,
 ) {
     /** The codec a handler's state is decoded with, as a node's view is. */
@@ -67,6 +72,22 @@ internal class ProcessorHandling(
 
     /** How the handlers' commands are named: [commandTypes], those of the given models by their models first. */
     private val named: CommandTypes = commandTypes.withModels(models)
+
+    /** The fixed tenants applied to derived commands and calls, as the runtime's [TenantPolicy] applies them. */
+    private val fixedTenants: MutableMap<AggregateType, String> =
+        LinkedHashMap(origin?.fixedTenants ?: initialFixedTenants)
+
+    private var tenants: TenantPolicy = TenantPolicy.fixed(fixedTenants)
+
+    /** Fixes the tenant of [type] to [tenantId] from now on ([ProcessorSpec.fixedTenant]). */
+    fun fixTenant(type: AggregateType, tenantId: String) {
+        val next = LinkedHashMap(fixedTenants).apply { put(type, tenantId) }
+        tenants = TenantPolicy.fixed(next)
+        fixedTenants[type] = tenantId
+    }
+
+    /** The fixed tenant of [type], or null when none is configured. */
+    fun fixedTenantOf(type: AggregateType): String? = tenants.fixedTenant(type)
 
     /** The executions that derived each command, by command id: a rejection of one goes back to its saga. */
     private val derivedBy: MutableMap<String, ExecutionId> = HashMap(origin?.derivedBy.orEmpty())
@@ -109,12 +130,14 @@ internal class ProcessorHandling(
         called.forEach { handler ->
             failing = handler
             val event = ownCopy(commit)
+            val acting = event.ref.tenantId
             val rejectedCalls = LinkedHashMap<String, Command<*>>()
             val answering = CommandCalls { command ->
-                calls += command.admitted()
-                answer(command).also { result ->
+                val admitted = command.admitted(acting)
+                calls += admitted
+                answer(admitted).also { result ->
                     if (result.status == CommandResult.Status.REJECTED) {
-                        rejectedCalls[result.commandId] = command
+                        rejectedCalls[result.commandId] = admitted
                     }
                 }
             }
@@ -146,7 +169,7 @@ internal class ProcessorHandling(
                     calls = { answering },
                     queries = queries,
                 ).map { entry ->
-                    entry.command.admitted().also { derivedBy[it.id] = entry.executionId }
+                    entry.command.admitted(event.ref.tenantId).also { derivedBy[it.id] = entry.executionId }
                 }
             } catch (rejected: MemberCallRejectedException) {
                 callRejected(
@@ -179,7 +202,11 @@ internal class ProcessorHandling(
         return runBlocking {
             attempt(handler, event) {
                 try {
-                    call(handler, event, context).onEach { derivedBy[it.admitted().id] = context.executionId }
+                    call(handler, event, context).map {
+                        it.admitted(
+                            event.ref.tenantId
+                        ).also { admitted -> derivedBy[admitted.id] = context.executionId }
+                    }
                 } catch (rejected: CommandRejectedException) {
                     if (kind != FunctionKind.SAGA) throw rejected
                     // The compensations its @OnRejected handler derived, kept with that handler's execution
@@ -305,10 +332,10 @@ internal class ProcessorHandling(
 
     private suspend fun rejecting(handler: RejectionBinding<*>, rejected: CommandReceipt.Rejected<*>): Handled {
         val calls = ArrayList<Command<*>>()
-        val context = rejectionContextOf(handler, rejected, ids, named, queries, answering(calls))
-        val derived = receipt(handler.blocking) { handler.invoke(rejected, context) }
-        derived.forEach {
-            derivedBy[it.admitted().id] = context.executionId
+        val acting = rejected.executionId.ref.tenantId
+        val context = rejectionContextOf(handler, rejected, ids, named, queries, answering(calls, acting))
+        val derived = receipt(handler.blocking) { handler.invoke(rejected, context) }.map {
+            it.admitted(acting).also { admitted -> derivedBy[admitted.id] = context.executionId }
         }
         return Handled(derived, calls)
     }
@@ -316,11 +343,11 @@ internal class ProcessorHandling(
     fun commit(handler: CommittedBinding<*>, committed: CommandReceipt.Committed<*>): Result<Handled> =
         runCatchingAll {
             val calls = ArrayList<Command<*>>()
+            val acting = committed.executionId.ref.tenantId
             val context =
-                committedContextOf(handler, committed, ids, named, queries, answering(calls))
-            val derived = runBlocking { receipt(handler.blocking) { handler.invoke(committed, context) } }
-            derived.forEach {
-                derivedBy[it.admitted().id] = context.executionId
+                committedContextOf(handler, committed, ids, named, queries, answering(calls, acting))
+            val derived = runBlocking { receipt(handler.blocking) { handler.invoke(committed, context) } }.map {
+                it.admitted(acting).also { admitted -> derivedBy[admitted.id] = context.executionId }
             }
             Handled(derived, calls)
         }
@@ -337,18 +364,21 @@ internal class ProcessorHandling(
     }
 
     /** The calls of a receipt's handler: answered by [answer], each recorded into [calls]. */
-    private fun answering(calls: MutableList<Command<*>>): CommandCalls = CommandCalls { command ->
-        calls += command.admitted()
-        answer(command)
+    private fun answering(calls: MutableList<Command<*>>, acting: String): CommandCalls = CommandCalls { command ->
+        val admitted = command.admitted(acting)
+        calls += admitted
+        answer(admitted)
     }
 
     /**
      * This command, a saga sent or called, as the service admits it: one that names no aggregate is refused where its
      * contract routes it by an id alone ([ClassPathCommandTypes.needsAggregateId]), as admission refuses it on the
      * node, so the specification fails where the service would, and does not pass on an aggregate the send never
-     * reaches; and so is one that names an aggregate id admission refuses ([AggregateIds.refused]), as malformed.
+     * reaches; one that names an aggregate id admission refuses ([AggregateIds.refused]) is refused as malformed; and
+     * its tenant is resolved by [tenants] ([TenantPolicy.tenantOf]) for [acting], landing in its type's fixed tenant
+     * or refused as [FrameworkCodes.COMMAND_MALFORMED] when it names another.
      */
-    private fun Command<*>.admitted(): Command<*> {
+    private fun Command<*>.admitted(acting: String): Command<*> {
         if (ref.isAssigned) {
             AggregateIds.refused(ref.id)?.let { refused ->
                 error("The saga sends ${body.javaClass.name}, which the service refuses as malformed: $refused")
@@ -360,7 +390,15 @@ internal class ProcessorHandling(
                 "a transformer addresses (@Unaddressed) may leave its id out. Name the aggregate: " +
                 "command.toCommandRequest(id)."
         }
-        return this
+        val tenantId = try {
+            tenants.tenantOf(ref.type, ref.tenantId, acting)
+        } catch (conflict: TenantConflictException) {
+            error(
+                "The saga sends ${body.javaClass.name}, which the service refuses as " +
+                    "${FrameworkCodes.COMMAND_MALFORMED}: ${conflict.message}",
+            )
+        }
+        return if (tenantId == ref.tenantId) this else copyWith(ref = ref.type.ref(tenantId, ref.id))
     }
 }
 

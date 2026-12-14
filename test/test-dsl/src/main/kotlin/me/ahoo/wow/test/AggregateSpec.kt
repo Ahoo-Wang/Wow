@@ -80,6 +80,7 @@ class AggregateSpec<S : Any> private constructor(
     private var given: GivenState? = origin?.given
     private val reservations = ForkableReservationStore(origin?.reservations.orEmpty())
     private val ids = origin?.ids?.copy() ?: SequentialIds()
+    private val tracker = ExecutionTracker()
 
     /** The kernel's view of [policy]: resolved through [WritePolicies.of] when [governedBy] runs. */
     private var writePolicies: WritePolicies = WritePolicies.NONE
@@ -92,6 +93,7 @@ class AggregateSpec<S : Any> private constructor(
         // As a node's context names a schedule's command: its own model's by the model, a peer's by its contract.
         commandTypes = ClassPathCommandTypes.of().withModels { listOf(model) },
         ids = ids,
+        observer = tracker,
         options = KernelOptions(verifyDecidePurity = true),
         policies = WritePolicies { writePolicies.of(it) },
     )
@@ -243,18 +245,21 @@ class AggregateSpec<S : Any> private constructor(
     }
 
     /** Executes [command], recording the schedules it commits; a decide function's exception is the failure. */
-    private suspend fun execute(command: Command<*>): Result<CommandOutcome> = try {
-        Result.success(
-            kernel.execute(model, command)
-                .also { timers.record(it) }
-                .also { replays.record(command, it) }
-                .also { schemaCheck.record(command, it) },
-        )
-    } catch (
-        @Suppress("TooGenericExceptionCaught") // Whatever the decide function throws, expectError checks it.
-        failure: Exception,
-    ) {
-        Result.failure(failure)
+    private suspend fun execute(command: Command<*>): Result<CommandOutcome> {
+        tracker.reset()
+        return try {
+            Result.success(
+                kernel.execute(model, command)
+                    .also { timers.record(it) }
+                    .also { replays.record(command, it) }
+                    .also { schemaCheck.record(command, it) },
+            )
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever the decide function throws, expectError checks it.
+            failure: Exception,
+        ) {
+            Result.failure(failure)
+        }
     }
 
     /**
@@ -377,6 +382,78 @@ class AggregateSpec<S : Any> private constructor(
         val commandId = "command-${++sequence}"
         val sent = commandOf(commandId, requestId, command, expectedVersion, target, headers, operator, caller)
         verify(send(sent), "whenCommand(${command.javaClass.simpleName})", commandId, expect)
+    }
+
+    /**
+     * Sends [command] through the kernel while simulating [conflicts] optimistic-concurrency version conflict(s) on
+     * append, exercising the aggregate's [me.ahoo.wow.api.decide.DecideScope.onAppendFailure] compensations and
+     * re-decide path (with a fresh [me.ahoo.wow.api.decide.DecideScope.attemptKey]) against the real kernel.
+     *
+     * When [competing] is non-empty, its events are committed as a competing stream right before the first append
+     * attempt, causing the log to return a real version conflict; the kernel compensates the first attempt, reloads
+     * the state evolved with [competing], and re-decides [command]. When [competing] is empty, the log returns a
+     * version conflict for the first [conflicts] append attempt(s) without advancing the version.
+     *
+     * Fails when [command] never reaches append (no version conflict occurred). When [conflicts] reaches the kernel's
+     * retry limit (3), every attempt conflicts and the outcome is [CommandOutcome.Contended], checked with
+     * [Expectations.expectContended] and [Expectations.expectCompensated].
+     */
+    fun whenConflicted(
+        command: Any,
+        competing: List<Any> = emptyList(),
+        conflicts: Int = 1,
+        target: TargetScope? = null,
+        requestId: String = "request-${++sequence}",
+        expectedVersion: Int? = null,
+        headers: Map<String, String> = emptyMap(),
+        operator: Operator? = null,
+        caller: Caller? = null,
+        expect: Expectations<S>.() -> Unit,
+    ) = step("whenConflicted(${command.javaClass.simpleName})") {
+        require(conflicts >= 1) { "whenConflicted needs at least one conflict, not $conflicts." }
+        val records = competing.map { codec.encode(model, it) }
+        val commandId = "command-${++sequence}"
+        val sent = commandOf(commandId, requestId, command, expectedVersion, target, headers, operator, caller)
+        val inject: (suspend () -> Unit)? = if (records.isEmpty()) null else ({ commitCompeting(records) })
+        log.conflict = ConflictPlan(conflicts, inject)
+        val result = try {
+            send(sent)
+        } finally {
+            log.conflict = null
+        }
+        val where = "whenConflicted(${command.javaClass.simpleName})"
+        verify(result, where, commandId, expect)
+        if (tracker.conflicts == 0) {
+            val summary = result.fold(
+                onSuccess = { describe(it, model, codec) },
+                onFailure = { "threw $it" },
+            )
+            throw located(
+                AssertionError(
+                    "$where expected a version conflict on append, but the command never appended ($summary).",
+                ),
+                "$where ($commandId)",
+            )
+        }
+    }
+
+    /** Commits [records] as a competing writer's stream right before a conflicted append attempt. */
+    private suspend fun commitCompeting(records: List<EventRecord>) {
+        val last = log.read(ref).toList().lastOrNull()
+        val version = (last?.version ?: given?.version ?: 0) + 1
+        val stream = EventStreamRecord(
+            ref = ref,
+            version = version,
+            commandId = "conflict-$version",
+            requestId = "conflict-$version",
+            commandType = "${model.type}.Conflict",
+            commitTime = millis,
+            events = records,
+            scope = last?.scope ?: given?.scope ?: unscoped,
+            operator = null,
+        )
+        check(log.appendDirect(stream) is AppendOutcome.Committed) { "Could not commit the competing events." }
+        timers.record(stream)
     }
 
     /**
@@ -535,6 +612,9 @@ class AggregateSpec<S : Any> private constructor(
             ::currentState,
             forker,
             schemaCheck::verifyEvent,
+            tracker.attempts,
+            tracker.conflicts,
+            tracker.compensatedAttempts,
         )
         try {
             expectations.refuseDroppedEvents()
