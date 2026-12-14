@@ -457,10 +457,84 @@ export function isProblem(value: unknown): value is Problem {
  * An HTTP date as `Retry-After` carries it (RFC 9110 §5.6.7, RFC 1123): an
  * optional day name, the day, the month's name, the year, the time with or
  * without seconds, and `GMT` or an offset, case-insensitively as the Kotlin
- * client reads it (`DateTimeFormatter.RFC_1123_DATE_TIME`).
+ * client reads it (`DateTimeFormatter.RFC_1123_DATE_TIME` with strict
+ * resolution).
  */
 const HTTP_DATE =
-  /^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), )?\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}(?::\d{2})? (?:GMT|[+-]\d{4})$/i;
+  /^(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun), )?(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2})(?::(\d{2}))? (GMT|([+-])(\d{2})(\d{2}))$/i;
+
+const WEEKDAYS: readonly string[] = [
+  'sun',
+  'mon',
+  'tue',
+  'wed',
+  'thu',
+  'fri',
+  'sat',
+];
+
+const MONTHS: readonly string[] = [
+  'jan',
+  'feb',
+  'mar',
+  'apr',
+  'may',
+  'jun',
+  'jul',
+  'aug',
+  'sep',
+  'oct',
+  'nov',
+  'dec',
+];
+
+const MAX_OFFSET_MINUTES = 18 * 60;
+
+/**
+ * Parses a strict RFC 1123 HTTP date into epoch milliseconds, rejecting
+ * impossible calendar days (`31 Apr`, `29 Feb` in non-leap years), out-of-range
+ * times (`24:00:00`, second `60`), out-of-range offsets (beyond `±18:00` or
+ * minutes > 59), and mismatched weekdays, matching Kotlin `Problems.retryAfterOf`
+ * (#9349).
+ */
+function parseHttpDate(value: string): number | undefined {
+  const match = HTTP_DATE.exec(value);
+  if (!match) return undefined;
+  const weekday = match[1];
+  const day = Number(match[2]);
+  const month = MONTHS.indexOf(match[3]!.toLowerCase());
+  const year = Number(match[4]);
+  const hour = Number(match[5]);
+  const minute = Number(match[6]);
+  const second = match[7] === undefined ? 0 : Number(match[7]);
+  if (hour > 23 || minute > 59 || second > 59) return undefined;
+  let offsetMinutes = 0;
+  const sign = match[9];
+  if (sign !== undefined) {
+    const offsetHour = Number(match[10]);
+    const offsetMinute = Number(match[11]);
+    const total = offsetHour * 60 + offsetMinute;
+    if (offsetMinute > 59 || total > MAX_OFFSET_MINUTES) return undefined;
+    offsetMinutes = sign === '+' ? total : -total;
+  }
+  const local = new Date(0);
+  local.setUTCFullYear(year, month, day);
+  local.setUTCHours(hour, minute, second, 0);
+  if (
+    local.getUTCFullYear() !== year ||
+    local.getUTCMonth() !== month ||
+    local.getUTCDate() !== day
+  ) {
+    return undefined;
+  }
+  if (
+    weekday !== undefined &&
+    local.getUTCDay() !== WEEKDAYS.indexOf(weekday.toLowerCase())
+  ) {
+    return undefined;
+  }
+  return local.getTime() - offsetMinutes * 60_000;
+}
 
 /**
  * The milliseconds of a `Retry-After` header: delay seconds (`1*DIGIT`, within
@@ -482,9 +556,8 @@ export function parseRetryAfter(
     const ms = Number(trimmed) * 1000;
     return Number.isSafeInteger(ms) ? ms : undefined;
   }
-  if (!HTTP_DATE.test(trimmed)) return undefined;
-  const date = Date.parse(trimmed);
-  return Number.isNaN(date) ? undefined : Math.max(0, date - now);
+  const date = parseHttpDate(trimmed);
+  return date === undefined ? undefined : Math.max(0, date - now);
 }
 
 /** The `CommandResult` format version this client reads (`CommandResult.FORMAT`). */

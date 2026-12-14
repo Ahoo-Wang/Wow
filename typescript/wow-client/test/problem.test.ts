@@ -115,22 +115,76 @@ describe('problems', () => {
       ['2147483648', 2_147_483_648_000],
       ['9007199254740', 9_007_199_254_740_000],
       ['9007199254741', undefined],
+      ['4611686018427388', undefined],
+      ['1797120000000000000', undefined],
+      ['9223372036854775807', undefined],
       ['99999999999999999999', undefined],
       ['9'.repeat(400), undefined],
       ['Tue, 20 Oct 2026 10:00:05 GMT', 5000],
       ['TUE, 20 OCT 2026 10:00:05 GMT', 5000],
       ['tue, 20 oct 2026 10:00:05 gmt', 5000],
       ['Tue, 20 Oct 2026 10:00:05 +0000', 5000],
+      ['Tue, 20 Oct 2026 09:00:05 -0100', 5000],
       ['Tue, 20 Oct 2026 10:00:05 +00:00', undefined],
       ['Tue, 20 Oct 2026 10:00 GMT', 0],
       ['Tue, 20 Oct 2026 10:00:05 UTC', undefined],
       ['20 Oct 2026 10:00:05 GMT', 5000],
       ['20 oct 2026 10:00:05 gmt', 5000],
       ['Tue, 20 Oct 202610:00:05 GMT', undefined],
+      ['Tue, 20 Oct 2026 09:00:00 GMT', 0],
+      ['Mon, 20 Oct 2026 10:00:05 GMT', undefined],
+      ['Tue, 20 Oct 2026 10:00:05 -1900', undefined],
+      ['Tue, 20 Oct 2026 10:00:05 +1801', undefined],
+      ['Tue, 20 Oct 2026 10:00:05 +0160', undefined],
+      ['Tue, 20 Oct 2026 10:00:60 GMT', undefined],
+      ['Tue, 20 Oct 2026 10:60:00 GMT', undefined],
+      ['Tue, 20 Oct 2026 24:00:00 GMT', undefined],
+      ['31 Apr 2026 10:00:05 GMT', undefined],
+      ['29 Feb 2026 10:00:05 GMT', undefined],
+      ['00 Oct 2026 10:00:05 GMT', undefined],
     ];
     for (const [value, expected] of table) {
       expect(parseRetryAfter(value, now), value.slice(0, 40)).toBe(expected);
     }
+
+    // Valid leap day, boundary offsets, and local-vs-UTC weekday across offset (#9349).
+    expect(
+      parseRetryAfter(
+        'Tue, 29 Feb 2028 10:00:05 GMT',
+        Date.parse('2028-02-29T10:00:00Z'),
+      ),
+    ).toBe(5000);
+    expect(
+      parseRetryAfter(
+        'Tue, 20 Oct 2026 00:30:05 +0100',
+        Date.parse('2026-10-19T23:30:00Z'),
+      ),
+    ).toBe(5000);
+    expect(
+      parseRetryAfter(
+        'Tue, 20 Oct 2026 10:00:05 +1800',
+        Date.parse('2026-10-19T16:00:00Z'),
+      ),
+    ).toBe(5000);
+    expect(
+      parseRetryAfter(
+        'Tue, 20 Oct 2026 10:00:05 -1800',
+        Date.parse('2026-10-21T04:00:00Z'),
+      ),
+    ).toBe(5000);
+    // Impossible date on a 30-day month at the day before is rejected rather than rolled over.
+    expect(
+      parseRetryAfter(
+        '31 Apr 2026 10:00:05 GMT',
+        Date.parse('2026-04-30T10:00:00Z'),
+      ),
+    ).toBeUndefined();
+    expect(
+      parseRetryAfter(
+        'Tue, 20 Oct 2026 10:00:60 GMT',
+        Date.parse('2026-10-20T09:59:00Z'),
+      ),
+    ).toBeUndefined();
 
     const earlierNow = Date.UTC(2015, 9, 21, 7, 28, 0);
     // `Date.parse` reads each of these as some date; RFC 9110 reads none.
