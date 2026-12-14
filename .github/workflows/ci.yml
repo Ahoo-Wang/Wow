@@ -86,6 +86,10 @@ jobs:
       image-pins: ${{ steps.scope.outputs.imagePins }}
       # The eShop web UI builds on the JVM services and the client packages.
       web: ${{ steps.scope.outputs.jvm == 'true' || steps.scope.outputs.sdk == 'true' }}
+      # Optional GCP ephemeral runners (controlled by repo variables; defaults to ubuntu-latest,
+      # and always stays on ubuntu-latest for external fork pull requests).
+      heavy-runner: ${{ steps.runner.outputs.heavy }}
+      medium-runner: ${{ steps.runner.outputs.medium }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,6 +102,32 @@ jobs:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: node .github/scripts/ci-scope.mjs
+      - name: Select runners for this event
+        id: runner
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAVY_RUNNER: ${{ vars.WOW_GCP_RUNNER_HEAVY }}
+          MEDIUM_RUNNER: ${{ vars.WOW_GCP_RUNNER_MEDIUM }}
+        run: |
+          # External fork pull requests never run on self-hosted runners (public repo safety).
+          trusted=false
+          if [ "$EVENT_NAME" != "pull_request" ] || [ "$PR_HEAD_REPO" = "$REPOSITORY" ]; then
+            trusted=true
+          fi
+          heavy="ubuntu-latest"
+          medium="ubuntu-latest"
+          if [ "$trusted" = "true" ] && [ -n "$HEAVY_RUNNER" ]; then
+            heavy="$HEAVY_RUNNER"
+          fi
+          if [ "$trusted" = "true" ] && [ -n "$MEDIUM_RUNNER" ]; then
+            medium="$MEDIUM_RUNNER"
+          fi
+          {
+            echo "heavy=$heavy"
+            echo "medium=$medium"
+          } >> "$GITHUB_OUTPUT"
 
   # Compiles every module, runs its unit tests (`:architecture:test` holds
   # the dependency rules) and detekt over them, in shards that run in
@@ -111,7 +141,8 @@ jobs:
     needs: scope
     if: needs.scope.outputs.jvm == 'true'
     timeout-minutes: 40
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ (matrix.shard == 'gradle-plugin' || matrix.shard == 'compiler' || matrix.shard == 'host' || matrix.shard == 'manifest-tools') && needs.scope.outputs.heavy-runner || needs.scope.outputs.medium-runner }}
     permissions:
       contents: read
     strategy:
@@ -308,7 +339,8 @@ jobs:
     needs: scope
     if: needs.scope.outputs.jvm == 'true'
     timeout-minutes: 40
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ (matrix.shard == 'eshop' || matrix.shard == 'host' || matrix.shard == 'mongo-postgres') && needs.scope.outputs.heavy-runner || needs.scope.outputs.medium-runner }}
     permissions:
       contents: read
     strategy:
@@ -950,7 +982,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.helm == 'true'
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.medium-runner }}
     permissions:
       contents: read
     steps:
@@ -1014,7 +1046,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.view-store-contract == 'true'
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.medium-runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1083,7 +1115,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.migrate-data-image == 'true'
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.medium-runner }}
     permissions:
       contents: read
     defaults:
@@ -1363,7 +1395,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.web == 'true'
     timeout-minutes: 40
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.medium-runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1484,7 +1516,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.ops-console == 'true'
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.medium-runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1607,7 +1639,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.catalog-console == 'true'
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.medium-runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

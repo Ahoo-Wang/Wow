@@ -206,7 +206,7 @@ jobs:
   build:
     name: Build ${{ matrix.side }}
     needs: plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.WOW_GCP_RUNNER_HEAVY || 'ubuntu-latest' }}
     timeout-minutes: 40
     strategy:
       matrix:
@@ -281,7 +281,7 @@ jobs:
   measure:
     name: Measure ${{ matrix.job }}
     needs: [plan, build]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.WOW_GCP_RUNNER_BENCH || 'ubuntu-latest' }}
     # Priming a large data set before every run takes 100 s or more. A four-round L3 suite at 100k runs about twenty
     # times: the slowest measured needs about 144 minutes, and the limit leaves it 15% more.
     timeout-minutes: 170

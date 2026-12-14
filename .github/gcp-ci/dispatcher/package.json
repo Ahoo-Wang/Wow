@@ -1,0 +1,11 @@
+{
+  "name": "wow-gcp-ci-dispatcher",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

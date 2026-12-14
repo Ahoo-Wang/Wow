@@ -1,0 +1,107 @@
+# GCP CI 加速方案（纯变量按需开启，完全兼容现有配置）
+
+利用 Google Cloud 赠金（Google AI Ultra 每月 `$100` 开发者赠金 + `$300` 迎新赠金）为 `Ahoo-Wang/Wow` 提供按需开启、随时无感回退的 CI 加速能力：
+
+1. **共享远程 Gradle Build Cache（`gradle/build-cache-node`）**：部署在 `us-central1` 的 `e2-small` + 100 GB 持久盘，摆脱 GitHub Actions 10 GB 缓存上限的频繁驱逐；同区域内网互访流量 `$0`。
+2. **按秒计费、阅后即焚的 GCP Spot VM 自托管 Runner（`c3d-standard-16` / `c3d-standard-8`）**：由零闲置费用的 Cloud Run Webhook 调度器按需拉起，使用预构建 Golden Image（内置 JDK 21/25、Node 24、Docker、常用 Testcontainers 镜像与预热依赖）。
+3. **Artifact Registry 镜像代理缓存**：同区域代理 Docker Hub 和 GHCR，消除限流并实现内网 `$0` 秒拉镜像。
+4. **月度预算自动熔断**：当月毛消费达到预算阈值（默认 `$90` 的 90% = `$81`）时，自动清除 GitHub 仓库的 GCP Runner 变量，所有后续 CI 自动回退免费 `ubuntu-latest`，绝不产生自费账单。
+
+> **100% 向下兼容**：当下列 GitHub 仓库变量未配置或被删除时，所有工作流自动以原样运行在免费 `ubuntu-latest` 上。
+
+## 一、GitHub 仓库变量一览（`Settings -> Secrets and variables -> Actions -> Variables`）
+
+| 变量名 | 推荐值 | 说明 |
+| --- | --- | --- |
+| `WOW_GCP_RUNNER_HEAVY` | `gcp-c3d-16` | 16 vCPU / 64 GB Spot VM，承接最重的分片（`gradle-plugin`、`compiler`、`host`、`manifest-tools`、重型 `integration` 分片、`ga-e2e`、`dokka`、`gcp-cache-warm`）。 |
+| `WOW_GCP_RUNNER_MEDIUM` | `gcp-c3d-8` | 8 vCPU / 32 GB Spot VM，承接中等负载分片与 E2E（如不设置则继续跑免费 `ubuntu-latest`）。 |
+| `WOW_GCP_RUNNER_BENCH` | `gcp-c3d-8-ondemand` | 独享非 Spot 8 vCPU VM，用于 `bench.yml` 低噪声性能基准测试（可充分消化 `$300` 一次性赠金）。 |
+| `WOW_GCP_CACHE_WARM_ENABLED` | `true` | 开启 `main` 分支合入后的共享 Gradle Build Cache 预热工作流（`.github/workflows/gcp-cache-warm.yml`）。 |
+| `WOW_GRADLE_CACHE_URL` | `https://cache.你的域名/cache/` | 可选：供 GitHub-hosted 回退 Runner 读取的公网 HTTPS 只读缓存地址（GCP 内网 Runner 自动优先走 `$0` 流量的 `WOW_GRADLE_CACHE_INTERNAL_URL`）。 |
+
+## 二、安全与合规保障
+
+- **公开仓库 Fork PR 强隔离**：`ci.yml` 的 `scope` 阶段自动判定来源仓库，任何外部 Fork PR 强制调度至 `ubuntu-latest`，绝不进入自托管 GCP Runner。
+- **单次有效阅后即焚**：每个 Job 通过 GitHub App 动态签发一次性 JIT Token（`--jitconfig`），执行完毕立即关机并由 Cloud Run 删除 VM（并配置 GCP `maxRunDuration` 自动删除兜底）。
+- **最小权限 IAM**：Runner VM 仅绑定 `artifactregistry.reader` 与 `logging.logWriter`，不持有任何 Compute、Secret Manager 或管理员权限。
+- **严格遵守缓存隔离规则**：发布与文档部署类工作流（如 `Documentation Build and Deploy`）永远不注入任何缓存环境变量，且启动脚本会先清空 `~/.gradle`；Build Cache 写端口（`8081`）仅对携带 `wow-ci-cache-writer` 网络标签的 `main` 分支 `GCP Cache Warm` 实例放行。
+
+## 三、完整部署步骤
+
+### 1. GCP 与 GitHub 准备
+
+1. **激活完整结算账号（保留 `$300` 赠金）**：如果结算账号仍处于 Free Trial 限制状态（单区域 8 vCPU 上限），在 GCP 控制台 **结算** 中点击**升级/激活完整账号**——剩余 `$300` 迎新赠金会完整保留并优先抵扣（注意其 90 天有效期），同时解除 8 vCPU 限制。
+2. **提升 `us-central1` 配额**：在 **IAM 和管理 -> 配额** 中，将 `us-central1` 的 `PREEMPTIBLE_CPUS` 和 `C3D_CPUS` 免费申请提升至 `64` 或 `128`。
+3. **创建 GitHub App** 并安装到 `Ahoo-Wang/Wow`，仅授予最小仓库权限：
+   - **Actions**: Read-only（用于开启 `Workflow job` 事件订阅）
+   - **Administration**: Read and write（用于签发一次性 JIT Runner Token）
+   - **Variables**: Read and write（用于预算熔断自动关闭 GCP Runner 变量）
+   - 订阅 Webhook 事件：**Workflow job**（`workflow_job`）
+
+### 2. 构建并推送 Cloud Run 调度器镜像
+
+```bash
+export PROJECT_ID="你的-gcp-project-id"
+export REGION="us-central1"
+
+gcloud services enable artifactregistry.googleapis.com cloudbuild.googleapis.com --project="$PROJECT_ID"
+gcloud artifacts repositories create wow-ci-tools \
+  --repository-format=docker --location="$REGION" --project="$PROJECT_ID" || true
+
+gcloud builds submit .github/gcp-ci/dispatcher \
+  --project="$PROJECT_ID" \
+  --tag="${REGION}-docker.pkg.dev/${PROJECT_ID}/wow-ci-tools/dispatcher:v1"
+```
+
+### 3. 一键 Terraform 部署全部基础设施
+
+```bash
+cd .github/gcp-ci/terraform
+cp terraform.tfvars.example terraform.tfvars
+# 编辑 terraform.tfvars：填入 project_id、billing_account_id、github_app_id、github_app_installation_id、dispatcher_image
+
+terraform init
+terraform apply
+```
+
+写入 Secret Manager 密钥（与 GitHub App 配置保持一致）：
+
+```bash
+# 生成 Webhook Secret（将同一串填进 GitHub App 的 Webhook Secret）
+openssl rand -hex 32 | gcloud secrets versions add wow-ci-github-webhook-secret \
+  --data-file=- --project="$PROJECT_ID"
+
+# 上传 GitHub App 私钥 PEM 文件
+gcloud secrets versions add wow-ci-github-app-private-key \
+  --data-file=/path/to/github-app.private-key.pem --project="$PROJECT_ID"
+```
+
+将 `terraform output -raw webhook_url` 输出的地址填入 GitHub App 的 **Webhook URL**。
+
+### 4. 构建 Golden Runner 镜像
+
+```bash
+PROJECT_ID="$PROJECT_ID" REGION="$REGION" ZONE="${REGION}-a" \
+  .github/gcp-ci/golden-image/build-image.sh
+```
+
+后续建议每月执行一次刷新预拉取镜像与 Gradle 依赖缓存。
+
+### 5. 开启与一键回退
+
+**开启满血加速：**
+
+```bash
+gh variable set WOW_GCP_RUNNER_HEAVY --body "gcp-c3d-16"
+gh variable set WOW_GCP_RUNNER_MEDIUM --body "gcp-c3d-8"
+gh variable set WOW_GCP_RUNNER_BENCH --body "gcp-c3d-8-ondemand"
+gh variable set WOW_GCP_CACHE_WARM_ENABLED --body "true"
+```
+
+**随时关闭并 100% 回退到免费 `ubuntu-latest`：**
+
+```bash
+for v in WOW_GCP_RUNNER_HEAVY WOW_GCP_RUNNER_MEDIUM WOW_GCP_RUNNER_BENCH WOW_GCP_CACHE_WARM_ENABLED WOW_GRADLE_CACHE_URL; do
+  gh variable delete "$v" || true
+done
+```

@@ -665,7 +665,10 @@ configure(libraryProjects) {
     tasks.withType<Test> {
         useJUnitPlatform()
         if ((name == JavaPlugin.TEST_TASK_NAME || name == SPRINGDOC_JACKSON_TEST) && project !in gradlePluginProjects) {
-            maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+            val maxTestForks = providers.gradleProperty("wow.test.maxParallelForks").orNull?.toIntOrNull()
+                ?: providers.environmentVariable("WOW_TEST_MAX_PARALLEL_FORKS").orNull?.toIntOrNull()
+                ?: 4
+            maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, maxTestForks.coerceAtLeast(1))
         }
         testLogging {
             exceptionFormat = TestExceptionFormat.FULL

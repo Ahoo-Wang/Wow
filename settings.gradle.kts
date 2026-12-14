@@ -23,8 +23,11 @@ plugins {
 rootProject.name = "Wow"
 
 // Optional shared HTTP remote Gradle Build Cache (e.g. a GCP build-cache-node). Inactive unless
-// WOW_GRADLE_CACHE_URL is set; push stays disabled unless WOW_GRADLE_CACHE_PUSH=true.
-val remoteBuildCacheUrl = providers.environmentVariable("WOW_GRADLE_CACHE_URL").orNull?.trim().orEmpty()
+// WOW_GRADLE_CACHE_INTERNAL_URL or WOW_GRADLE_CACHE_URL is set; push stays disabled unless
+// WOW_GRADLE_CACHE_PUSH=true. Prefer the VPC-internal URL when running inside GCP ($0 egress).
+val remoteBuildCacheUrl = providers.environmentVariable("WOW_GRADLE_CACHE_INTERNAL_URL").orNull?.trim()
+    .takeUnless { it.isNullOrEmpty() }
+    ?: providers.environmentVariable("WOW_GRADLE_CACHE_URL").orNull?.trim().orEmpty()
 if (remoteBuildCacheUrl.isNotEmpty()) {
     val remoteBuildCacheUser = providers.environmentVariable("WOW_GRADLE_CACHE_USER").orNull?.trim().orEmpty()
     val remoteBuildCachePassword = providers.environmentVariable("WOW_GRADLE_CACHE_PASSWORD").orNull.orEmpty()
