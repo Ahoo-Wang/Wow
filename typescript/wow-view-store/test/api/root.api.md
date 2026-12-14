@@ -23,7 +23,19 @@ import { WowClientOptions } from '@ahoo-wang/wow-client';
 import { WriteOptions } from '@ahoo-wang/wow-view-engine';
 
 // @public
+export function createRoleViewPermissions(readRoles: (definitionId: string) => Iterable<string> | null | undefined): (definitionId: string) => ViewPermissions;
+
+// @public
 export function datasetCatalogOf(client: DatasetClient): Pick<DatasetCatalog, 'list' | 'source'>;
+
+// @public
+export const VIEW_STORE_ROLES: {
+    readonly SHARED_WRITER: "view-store.shared-writer";
+    readonly SYSTEM_WRITER: "view-store.system-writer";
+};
+
+// @public
+export type ViewStoreRole = (typeof VIEW_STORE_ROLES)[keyof typeof VIEW_STORE_ROLES];
 
 // @public
 export class WowDatasetWordings implements DatasetWordingStore {

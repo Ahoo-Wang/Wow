@@ -23,3 +23,8 @@ export {
   type WowViewStoreErrorCode,
 } from './errors.js';
 export { datasetCatalogOf } from './source.js';
+export {
+  createRoleViewPermissions,
+  VIEW_STORE_ROLES,
+  type ViewStoreRole,
+} from './permissions.js';
