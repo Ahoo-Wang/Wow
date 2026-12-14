@@ -175,7 +175,8 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
      * Releases a [claim] taken by [claim]: when [advance] is true (a full manual run covering a slot that
      * was already due), advances the recurring timer to its next slot so [TimerLoop] does not re-run the same slot;
      * otherwise restores the timer to PENDING as loaded. Written from the row as the store last confirmed it, or from a
-     * renewal of this run whose answer was lost.
+     * renewal of this run whose answer was lost. A write that fails ends nothing: the claim lapses into the loop's
+     * recovery, and the run keeps the outcome it computed (#9414).
      *
      * @return false when the store holds the timer otherwise: the claim was lost, and the slot may run again.
      */
@@ -193,14 +194,22 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
                 runner.restoredPending(claim.loaded)
             }
             repeat(2) {
-                if (store.settle(listOf(TimerChange(claim.claimed, next))).single()) {
-                    runner.offer(next)
-                    return true
+                val written = runner.quietly("release the claim of the timer ${claim.loaded.id}") {
+                    store.settle(listOf(TimerChange(claim.claimed, next))).single()
                 }
-                when (heldNow(claim)) {
-                    ManualClaimState.HELD -> Unit // Released from that row at once.
-                    ManualClaimState.LOST -> return false
-                    ManualClaimState.GONE, ManualClaimState.UNKNOWN -> return true
+                when (written) {
+                    true -> {
+                        runner.offer(next)
+                        return true
+                    }
+
+                    null -> return true
+
+                    false -> when (heldNow(claim)) {
+                        ManualClaimState.HELD -> Unit // Released from that row at once.
+                        ManualClaimState.LOST -> return false
+                        ManualClaimState.GONE, ManualClaimState.UNKNOWN -> return true
+                    }
                 }
             }
             return true
