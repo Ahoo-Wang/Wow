@@ -29,8 +29,12 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZonedDateTime
+import java.util.AbstractQueue
+import java.util.AbstractSequentialList
 import java.util.ArrayDeque
 import java.util.Deque
+import java.util.EnumMap
+import java.util.EnumSet
 import java.util.LinkedList
 import java.util.NavigableMap
 import java.util.Optional
@@ -40,8 +44,12 @@ import java.util.SortedSet
 import java.util.TreeMap
 import java.util.TreeSet
 import java.util.UUID
+import java.util.concurrent.BlockingDeque
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentMap
+import java.util.concurrent.ConcurrentNavigableMap
+import java.util.concurrent.ConcurrentSkipListMap
+import java.util.concurrent.LinkedBlockingDeque
 import kotlin.reflect.KMutableProperty1
 import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.jvm.javaField
@@ -410,6 +418,8 @@ class StateSnapshotProbeTest {
         var deque: Deque<String> = ArrayDeque()
         var navigableMap: NavigableMap<String, Int> = TreeMap()
         var concurrentMap: ConcurrentMap<String, Int> = ConcurrentHashMap()
+        var concurrentNavigableMap: ConcurrentNavigableMap<String, Int> = ConcurrentSkipListMap()
+        var intArray: IntArray = intArrayOf()
     }
 
     @Suppress("UnusedPrivateProperty")
@@ -420,6 +430,7 @@ class StateSnapshotProbeTest {
         private var hashSet: HashSet<String> = hashSetOf()
         private var treeSet: TreeSet<String> = TreeSet()
         private var arrayDeque: ArrayDeque<String> = ArrayDeque()
+        private var arrayDequeOrig: ArrayDeque<String> = ArrayDeque(listOf("orig"))
         private var priorityQueue: PriorityQueue<String> = PriorityQueue()
         private var linkedHashMap: LinkedHashMap<String, Int> = linkedMapOf()
         private var treeMap: TreeMap<String, Int> = TreeMap()
@@ -428,7 +439,29 @@ class StateSnapshotProbeTest {
         private var deque: Deque<String> = ArrayDeque()
         private var navigableMap: NavigableMap<String, Int> = TreeMap()
         private var nonComparableTreeSet: TreeSet<NonComparableTag> = TreeSet()
+        private var nonComparableTreeMap: TreeMap<NonComparableTag, String> = TreeMap()
+        private var enumSet: EnumSet<Color> = EnumSet.noneOf(Color::class.java)
+        private var enumMap: EnumMap<Color, String> = EnumMap(Color::class.java)
+        private var runnableArray: Array<Runnable> = emptyArray()
+        private var starArray: Array<*> = emptyArray<Any>()
     }
+
+    class LateinitNoArgBeanState {
+        lateinit var bean: JavaSnapshotProbeFixtures.PlainJavaValue
+        var tag: String = ""
+    }
+
+    class GenericLateinitState<T : Any> {
+        @JsonIgnore
+        lateinit var item: T
+        var tag: String = ""
+    }
+
+    class RequiredNoArgBeanCtor(val bean: JavaSnapshotProbeFixtures.PlainJavaValue) {
+        var tag: String = ""
+    }
+
+    class NonEmptyReadableState(var tag: String = "init")
 
     private fun kotlinSlotOf(owner: Class<*>, propertyName: String): StateSnapshotProbe.Slot {
         val prop = owner.kotlin.declaredMemberProperties
@@ -688,6 +721,7 @@ class StateSnapshotProbeTest {
             "hashSet",
             "treeSet",
             "arrayDeque",
+            "arrayDequeOrig",
             "priorityQueue",
             "linkedHashMap",
             "treeMap",
@@ -695,11 +729,60 @@ class StateSnapshotProbeTest {
             "sortedSet",
             "deque",
             "navigableMap",
+            "starArray",
         ).forEach { name ->
             StateSnapshotProbe.roundTrips(kotlinSlotOf(ConcreteContainersUnseen::class.java, name))
                 .assert().describedAs(name).isEqualTo(false)
         }
-        StateSnapshotProbe.roundTrips(kotlinSlotOf(ConcreteContainersUnseen::class.java, "nonComparableTreeSet"))
-            .assert().isNull()
+        listOf(
+            "nonComparableTreeSet",
+            "nonComparableTreeMap",
+            "enumSet",
+            "enumMap",
+            "runnableArray",
+        ).forEach { name ->
+            StateSnapshotProbe.roundTrips(kotlinSlotOf(ConcreteContainersUnseen::class.java, name))
+                .assert().describedAs(name).isNull()
+        }
+    }
+
+    @Test
+    fun `newEmptyContainer resolves abstract and subinterface fallbacks and rejects unconstructible containers (#9292)`() {
+        StateSnapshotProbe.newEmptyContainer(ConcurrentNavigableMap::class.java)
+            .assert().isInstanceOf(ConcurrentSkipListMap::class.java)
+        StateSnapshotProbe.newEmptyContainer(AbstractSequentialList::class.java)
+            .assert().isInstanceOf(LinkedList::class.java)
+        StateSnapshotProbe.newEmptyContainer(AbstractQueue::class.java)
+            .assert().isInstanceOf(PriorityQueue::class.java)
+        StateSnapshotProbe.newEmptyContainer(BlockingDeque::class.java)
+            .assert().isInstanceOf(LinkedBlockingDeque::class.java)
+        StateSnapshotProbe.newEmptyContainer(EnumSet::class.java).assert().isNull()
+        StateSnapshotProbe.newEmptyContainer(EnumMap::class.java).assert().isNull()
+    }
+
+    @Test
+    fun `roundTrips handles non-uninitialized read-back errors, no-arg bean ctor and lateinit fallbacks (#9290)`() {
+        var reads = 0
+        val throwingReadSlot = StateSnapshotProbe.Slot(
+            ownerType = NonEmptyReadableState::class.java,
+            rawType = String::class.java,
+            kotlinType = null,
+            genericType = String::class.java,
+            nullable = false,
+            read = { target ->
+                reads++
+                if (reads > 1) error("synthetic getter failure on reloaded instance")
+                (target as NonEmptyReadableState).tag
+            },
+            write = { target, value -> (target as NonEmptyReadableState).tag = value as String },
+        )
+        StateSnapshotProbe.roundTrips(throwingReadSlot).assert().isNull()
+
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(LateinitNoArgBeanState::class.java, "tag"))
+            .assert().isEqualTo(true)
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(GenericLateinitState::class.java, "tag"))
+            .assert().isEqualTo(true)
+        StateSnapshotProbe.roundTrips(kotlinSlotOf(RequiredNoArgBeanCtor::class.java, "tag"))
+            .assert().isEqualTo(true)
     }
 }
