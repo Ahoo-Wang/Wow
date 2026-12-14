@@ -18,6 +18,9 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
@@ -196,6 +199,78 @@ class DatasetCompilerTest {
                 "isNull(JSONExtractString(`m`.`state`, 'customer', 'name')))) AND " +
                 "(((`m`.`id` != 'y') OR isNull(`m`.`id`)))",
         )
+    }
+
+    @Test
+    fun `LowCardinality Nullable, right-hand nullable, both-nullable, JSON subcolumn, and left-hand null comparisons should preserve null semantics`() {
+        val orders = DatasetFixtures.analyst(
+            "orders",
+            listOf(
+                SourceColumn("tenant", "String"),
+                SourceColumn("status", "String"),
+                SourceColumn("tag", "LowCardinality(String)"),
+                SourceColumn("region", "LowCardinality(Nullable(String))"),
+                SourceColumn("note", "Nullable(String)"),
+                SourceColumn("doc", "JSON"),
+                SourceColumn("payload", "String"),
+            ),
+            tenant = "tenant",
+        )
+        val refunds = DatasetFixtures.analyst(
+            "refunds",
+            listOf(
+                SourceColumn("tenant", "String"),
+                SourceColumn("order_status", "String"),
+            ),
+            tenant = "tenant",
+        )
+        val sources = mapOf("orders" to orders, "refunds" to refunds)
+
+        fun compileFilter(filter: String): String {
+            val definition = DatasetDefinition(
+                sources = listOf(DatasetSource("o", "orders"), DatasetSource("r", "refunds")),
+                subject = "o",
+                joins = listOf(
+                    DatasetJoin(
+                        "r",
+                        on = listOf(DatasetJoinKey("o.tenant", "r.tenant")),
+                        kind = DatasetJoinKind.LEFT,
+                    ),
+                ),
+                columns = listOf(DatasetColumn("status", from = "o.status")),
+                filters = listOf(filter),
+            )
+            return DatasetCompiler.compile(bound(definition, sources), "shop", "orders", 1).ddl
+        }
+
+        val cases = listOf(
+            // LowCardinality(Nullable(...)) keeps NULL rows under != and not in; non-nullable LowCardinality does not.
+            "o.region != 'EU'" to "((`o`.`region` != 'EU') OR isNull(`o`.`region`))",
+            "o.region not in ('EU', 'US')" to "(`o`.`region` NOT IN ('EU', 'US') OR isNull(`o`.`region`))",
+            "o.tag != 'vip'" to "(`o`.`tag` != 'vip')",
+            "o.tag not in ('vip')" to "`o`.`tag` NOT IN ('vip')",
+            // Right-hand nullable and left-joined operands under != keep NULL rows.
+            "'x' != o.note" to "(('x' != `o`.`note`) OR isNull(`o`.`note`))",
+            "o.status != r.order_status" to "((`o`.`status` != `r`.`order_status`) OR isNull(`r`.`order_status`))",
+            // Both sides nullable under != uses null-safe inequality so NULL != NULL is false while NULL != 'x' is true.
+            "o.region != o.note" to
+                "ifNull((`o`.`region` != `o`.`note`), (isNull(`o`.`region`) != isNull(`o`.`note`)))",
+            "o.note != r.order_status" to
+                "ifNull((`o`.`note` != `r`.`order_status`), (isNull(`o`.`note`) != isNull(`r`.`order_status`)))",
+            // JSON subcolumn is nullable, while JSONExtractString on a String column is not.
+            "o.doc.city != 'Paris'" to "((`o`.`doc`.`city` != 'Paris') OR isNull(`o`.`doc`.`city`))",
+            "o.doc.city not in ('Paris')" to "(`o`.`doc`.`city` NOT IN ('Paris') OR isNull(`o`.`doc`.`city`))",
+            "o.payload.city != 'Paris'" to "(JSONExtractString(`o`.`payload`, 'city') != 'Paris')",
+            // Symmetric null literal comparisons on left or right (and both).
+            "null = o.note" to "`o`.`note` IS NULL",
+            "null != o.note" to "`o`.`note` IS NOT NULL",
+            "null <> o.note" to "`o`.`note` IS NOT NULL",
+            "null = null" to "NULL IS NULL",
+            "null != null" to "NULL IS NOT NULL",
+        )
+        cases.forEach { (filter, expected) ->
+            compileFilter(filter).assert().describedAs(filter).contains("WHERE ($expected)")
+        }
     }
 
     @Test

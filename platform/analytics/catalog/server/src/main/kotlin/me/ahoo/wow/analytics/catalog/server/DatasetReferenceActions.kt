@@ -16,7 +16,6 @@ package me.ahoo.wow.analytics.catalog.server
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
@@ -226,9 +225,8 @@ class DatasetReferenceActions(
 
     /** The REFERENCE fields of the version [dataset] serves, by name; null when it serves none. */
     private suspend fun referencesOf(dataset: String): Map<String, DatasetReference>? {
-        val state = datasets(dataset)?.takeIf { it.exists && it.status != DatasetStatus.RETIRED } ?: return null
-        val published = state.published() ?: return null
-        return published.artifact.fields.mapNotNull { field -> field.reference?.let { field.name to it } }.toMap()
+        val artifact = datasets(dataset)?.takeIf { it.exists }?.serving() ?: return null
+        return artifact.fields.mapNotNull { field -> field.reference?.let { field.name to it } }.toMap()
     }
 
     @Suppress("TooGenericExceptionCaught") // A peer that cannot answer now offers nothing; the listing still answers.
