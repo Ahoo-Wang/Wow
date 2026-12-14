@@ -154,6 +154,24 @@ describe('readAllPages and iterateAll', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('reads up to maxPages * pageSize - 1 rows and fails at exactly maxPages * pageSize (#9123)', async () => {
+    const below = pagedMock(makeRows(9_999));
+    await expect(readAllPages(below.client, {})).resolves.toHaveLength(9_999);
+    expect(below.calls).toHaveLength(100);
+
+    const exact = pagedMock(makeRows(10_000));
+    await expect(readAllPages(exact.client, {})).rejects.toThrow(
+      'readAllPages exceeded maxPages (100)',
+    );
+    expect(exact.calls).toHaveLength(100);
+
+    const confirmed = pagedMock(makeRows(10_000));
+    await expect(
+      readAllPages(confirmed.client, {}, { maxPages: 101 }),
+    ).resolves.toHaveLength(10_000);
+    expect(confirmed.calls).toHaveLength(101);
+  });
+
   it('enforces maxItems cleanly on exact and exceeded counts', async () => {
     const exact = pagedMock(makeRows(10));
     await expect(
