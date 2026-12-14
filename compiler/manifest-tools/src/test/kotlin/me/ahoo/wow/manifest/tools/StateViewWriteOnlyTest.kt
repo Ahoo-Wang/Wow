@@ -251,6 +251,156 @@ class StateViewWriteOnlyTest {
         }
     }
 
+    @Test
+    fun `a state whose properties all sit in allOf parts should get a view and query fields (#9010)`() {
+        val mixed = probeOf(
+            mapOf(
+                "type" to "object",
+                "allOf" to listOf(
+                    mapOf(
+                        "properties" to mapOf(
+                            "id" to mapOf("type" to "string"),
+                            "secret" to mapOf("type" to "string", "writeOnly" to true),
+                        ),
+                        "required" to listOf("id", "secret"),
+                    ),
+                ),
+                "x-wow-class" to "shop.ProbeState",
+            ),
+        )
+        views(mixed).single().text.assert()
+            .contains("val id: kotlin.String,")
+            .doesNotContain("secret")
+        queryPaths(mixed).assert().containsExactly("state.id")
+
+        val writeOnlyOnly = probeOf(
+            mapOf(
+                "type" to "object",
+                "allOf" to listOf(
+                    mapOf("properties" to mapOf("pin" to mapOf("type" to "string", "writeOnly" to true))),
+                ),
+                "x-wow-class" to "shop.ProbeState",
+            ),
+        )
+        views(writeOnlyOnly).single().text.assert()
+            .contains("public class ProbeStateView()")
+            .doesNotContain("data class")
+        queryPaths(writeOnlyOnly).assert().isEmpty()
+    }
+
+    @Test
+    fun `a state with ref allOf parts and ref beside properties should read base fields and write-only marks (#9011)`() {
+        val base = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "id" to mapOf("type" to "string"),
+                "x" to mapOf("type" to "string", "writeOnly" to true),
+            ),
+            "required" to listOf("id"),
+        )
+        val extra = mapOf(
+            "properties" to mapOf("x" to mapOf("type" to "string"), "note" to mapOf("type" to "string")),
+            "required" to listOf("x", "note"),
+        )
+        val refPart = mapOf("\$ref" to Manifest.schemaRef("shop.Base"))
+        listOf(
+            listOf(refPart, extra) to "ProbeStateView(id=p-1, note=ok)",
+            listOf(extra, refPart) to "ProbeStateView(note=ok, id=p-1)",
+        ).forEach { (parts, expectedToString) ->
+            val manifest = probeOf(
+                mapOf(
+                    "type" to "object",
+                    "allOf" to parts,
+                    "x-wow-class" to "shop.ProbeState",
+                ),
+                defs = mapOf("shop.Base" to base),
+            )
+            val source = views(manifest).single()
+            source.text.assert()
+                .contains("val id: kotlin.String,")
+                .contains("val note: kotlin.String,")
+                .doesNotContain("val x:")
+            val viewClass = compiled(source, "shop.contract.ProbeStateView")
+            val decoded = WowJson.mapper.readValue("""{"id":"p-1","note":"ok"}""", viewClass)
+            decoded.toString().assert().isEqualTo(expectedToString)
+            queryPaths(manifest).assert().containsExactlyInAnyOrder("state.id", "state.note")
+        }
+
+        val besideProps = probeOf(
+            mapOf(
+                "\$ref" to Manifest.schemaRef("shop.Base"),
+                "properties" to mapOf("extra" to mapOf("type" to "string")),
+                "required" to listOf("extra"),
+                "x-wow-class" to "shop.ProbeState",
+            ),
+            defs = mapOf("shop.Base" to base),
+        )
+        views(besideProps).single().text.assert()
+            .contains("val id: kotlin.String,")
+            .contains("val extra: kotlin.String,")
+            .doesNotContain("val x:")
+        queryPaths(besideProps).assert().containsExactlyInAnyOrder("state.id", "state.extra")
+        StateFields.writeOnlyNames(besideProps.defs["shop.ProbeState"] as Map<*, *>, besideProps.defs)
+            .assert().containsExactly("x")
+    }
+
+    @Test
+    fun `ref beside allOf and required, nested copied ref class, and cyclic ref parts terminate cleanly (#9011)`() {
+        val base = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "name" to mapOf("type" to "string"),
+                "parent" to mapOf("\$ref" to Manifest.schemaRef("shop.Base")),
+            ),
+        )
+        val nestedCopy = mapOf(
+            "\$ref" to Manifest.schemaRef("shop.Base"),
+            "properties" to mapOf("tag" to mapOf("type" to "string")),
+            "required" to listOf("tag"),
+            "x-wow-class" to "shop.NestedCopy",
+        )
+        val manifest = probeOf(
+            mapOf(
+                "type" to "object",
+                "allOf" to listOf(
+                    mapOf("\$ref" to Manifest.schemaRef("shop.Base")),
+                    mapOf("\$ref" to Manifest.schemaRef("shop.Cycle")),
+                    mapOf(
+                        "properties" to mapOf(
+                            "nested" to mapOf("\$ref" to Manifest.schemaRef("shop.NestedCopy")),
+                            "req" to mapOf("\$ref" to Manifest.schemaRef("shop.Base"), "required" to listOf("name")),
+                            "composed" to mapOf(
+                                "\$ref" to Manifest.schemaRef("shop.Base"),
+                                "allOf" to listOf(mapOf("properties" to mapOf("code" to mapOf("type" to "string")))),
+                            ),
+                        ),
+                        "required" to listOf("nested"),
+                    ),
+                ),
+                "x-wow-class" to "shop.ProbeState",
+            ),
+            defs = mapOf(
+                "shop.Base" to base,
+                "shop.NestedCopy" to nestedCopy,
+                "shop.Cycle" to mapOf("allOf" to listOf(mapOf("\$ref" to Manifest.schemaRef("shop.ProbeState")))),
+            ),
+        )
+        val context = manifest.contexts.single()
+        val aggregate = context.aggregates.single()
+        val viewSources = StateViewSources(manifest.defs, mapOf("shop" to "shop.contract")) { false }
+        val byPath = StateFields.of(aggregate.state.schema, manifest.defs) { schema, field ->
+            viewSources.typeOf(context, aggregate, schema, field)
+        }.associate { it.path to it.type }
+        byPath.keys.assert().containsExactlyInAnyOrder(
+            "state.name", "state.parent",
+            "state.nested", "state.nested.name", "state.nested.parent", "state.nested.tag",
+            "state.req", "state.req.name", "state.req.parent",
+            "state.composed", "state.composed.name", "state.composed.parent", "state.composed.code",
+        )
+        byPath["state.req.name"].assert().isEqualTo("kotlin.String")
+        byPath["state.name"].assert().isEqualTo("kotlin.String?")
+    }
+
     private companion object {
         /** An object schema of [properties], [required] of them, each a string or as given. */
         fun declared(required: List<String>, vararg properties: Pair<String, String>): String =

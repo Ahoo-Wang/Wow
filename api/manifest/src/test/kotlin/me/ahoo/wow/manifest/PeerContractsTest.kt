@@ -485,4 +485,76 @@ class PeerContractsTest {
             PeerContracts.viewsOf(noClass, defs, "sample")
         }.message.assert().contains("shop.cart", CLASS_KEYWORD)
     }
+
+    @Test
+    fun `viewsOf should count fields in allOf and ref parts (#9010, #9011)`() {
+        val defs = mapOf<String, Any?>(
+            "shop.Base" to mapOf("type" to "object", "properties" to mapOf("id" to mapOf("type" to "string"))),
+            "shop.EmptyRef" to mapOf("type" to "object", "properties" to emptyMap<String, Any?>()),
+            "shop.AllOfState" to mapOf(
+                "type" to "object",
+                "allOf" to listOf(mapOf("properties" to mapOf("secret" to mapOf("type" to "string", "writeOnly" to true)))),
+                CLASS_KEYWORD to "shop.domain.AllOfState",
+            ),
+            "shop.NestedAllOfState" to mapOf(
+                "type" to "object",
+                "allOf" to listOf(mapOf("allOf" to listOf(mapOf("properties" to mapOf("code" to mapOf("type" to "string")))))),
+                CLASS_KEYWORD to "shop.domain.NestedAllOfState",
+            ),
+            "shop.RefAllOfState" to mapOf(
+                "type" to "object",
+                "allOf" to listOf(mapOf("\$ref" to Manifest.schemaRef("shop.Base"))),
+                CLASS_KEYWORD to "shop.domain.RefAllOfState",
+            ),
+            "shop.DirectRefState" to mapOf("\$ref" to Manifest.schemaRef("shop.Base"), CLASS_KEYWORD to "shop.domain.DirectRefState"),
+            "shop.EmptyRefAllOfState" to mapOf(
+                "\$ref" to Manifest.schemaRef("shop.EmptyRef"),
+                "allOf" to listOf(mapOf("properties" to mapOf("extra" to mapOf("type" to "string")))),
+                CLASS_KEYWORD to "shop.domain.EmptyRefAllOfState",
+            ),
+        )
+        val context = viewed(
+            "allOf" to "shop.AllOfState",
+            "nestedAllOf" to "shop.NestedAllOfState",
+            "refAllOf" to "shop.RefAllOfState",
+            "directRef" to "shop.DirectRefState",
+            "emptyRefAllOf" to "shop.EmptyRefAllOfState",
+        )
+        PeerContracts.viewsOf(context, defs, "shop.contract").assert().isEqualTo(
+            mapOf(
+                "allOf" to "shop.contract.AllOfStateView",
+                "nestedAllOf" to "shop.contract.NestedAllOfStateView",
+                "refAllOf" to "shop.contract.RefAllOfStateView",
+                "directRef" to "shop.contract.DirectRefStateView",
+                "emptyRefAllOf" to "shop.contract.EmptyRefAllOfStateView",
+            ),
+        )
+    }
+
+    @Test
+    fun `viewsOf should skip empty, missing, and cyclic allOf or ref schemas (#9010, #9011)`() {
+        val defs = mapOf<String, Any?>(
+            "shop.EmptyAllOf" to mapOf(
+                "type" to "object",
+                "properties" to emptyMap<String, Any?>(),
+                "allOf" to listOf(mapOf("type" to "object"), "ignored-non-map"),
+                CLASS_KEYWORD to "shop.domain.EmptyAllOf",
+            ),
+            "shop.CycleA" to mapOf(
+                "type" to "object",
+                "allOf" to listOf(mapOf("\$ref" to Manifest.schemaRef("shop.CycleB"))),
+                CLASS_KEYWORD to "shop.domain.CycleA",
+            ),
+            "shop.CycleB" to mapOf(
+                "type" to "object",
+                "allOf" to listOf(mapOf("\$ref" to Manifest.schemaRef("shop.CycleA"))),
+            ),
+        )
+        val context = viewed(
+            "emptyAllOf" to "shop.EmptyAllOf",
+            "missing" to "shop.MissingState",
+            "cycle" to "shop.CycleA",
+        )
+        PeerContracts.viewsOf(context, defs, "shop.contract").assert().isEmpty()
+    }
 }
