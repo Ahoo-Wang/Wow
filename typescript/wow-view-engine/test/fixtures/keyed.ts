@@ -352,11 +352,14 @@ export function keyedBoard(): DashboardDefinition {
  * An engine with the keyed orders and board, and a reader's copy of the
  * board saved as it was made, keys and all (`mine`).
  */
-export function keyedEngine() {
+export function keyedEngine(options?: {
+  text?: (key: string) => string | undefined;
+}) {
   const source = testSource();
   const board = keyedBoard();
   const engine = new ViewEngine({
     resources: [{ definition: keyedOrders(), source }, { definition: board }],
+    ...(options?.text ? { text: options.text } : {}),
     // A reader's copy of the board, saved as it was made: keys and all.
     store: new MemoryViewStore({
       instances: [

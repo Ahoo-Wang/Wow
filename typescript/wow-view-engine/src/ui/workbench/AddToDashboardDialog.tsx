@@ -431,7 +431,7 @@ export function AddToDashboardDialog({
                             board: board.title,
                             definition: messages.say(board.definitionTitle),
                           })
-                        : board.title
+                        : messages.say(board.title)
                     }
                     row={rowOf(board.id)}
                     ledger={ledger}
