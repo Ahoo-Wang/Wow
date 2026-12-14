@@ -29,6 +29,7 @@ import me.ahoo.wow.query.aggregation.DateBuckets
 import me.ahoo.wow.query.aggregation.outputReadings
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.orderOf
+import me.ahoo.wow.query.backend.sortOrderOf
 import me.ahoo.wow.query.backend.valueKey
 import me.ahoo.wow.query.error.QueryExecutionException
 import tools.jackson.databind.JsonNode
@@ -344,8 +345,8 @@ internal class InMemoryAggregation(
     private fun comparator(sort: List<Sort>): Comparator<ObjectNode> = Comparator { left, right ->
         sort.firstNotNullOfOrNull { order ->
             val path = order.field.path
-            val comparison = orderOf(left.get(path), right.get(path), readings[path])
-            (if (order.direction == Sort.Direction.ASC) comparison else -comparison).takeIf { it != 0 }
+            sortOrderOf(left.get(path), right.get(path), order.direction == Sort.Direction.ASC, readings[path])
+                .takeIf { it != 0 }
         } ?: 0
     }
 

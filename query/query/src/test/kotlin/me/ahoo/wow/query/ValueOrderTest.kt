@@ -17,6 +17,8 @@ import me.ahoo.wow.query.backend.compareCodePoints
 import me.ahoo.wow.query.backend.compareScalars
 import me.ahoo.wow.query.backend.orderOf
 import me.ahoo.wow.query.backend.parseInstant
+import me.ahoo.wow.query.backend.sortElement
+import me.ahoo.wow.query.backend.sortOrderOf
 import me.ahoo.wow.query.backend.valueKey
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
@@ -41,10 +43,53 @@ class ValueOrderTest {
         orderOf(node("\"b\""), node("\"a\""), null).assert().isPositive()
         orderOf(node("true"), node("false"), null).assert().isPositive()
         orderOf(node("[1]"), node("[2]"), null).assert().isNegative()
-        orderOf(node("[1]"), node("true"), null).assert().isPositive()
+        // BSON type order (#9038): null < number < string < object < array < boolean.
+        orderOf(node("\"z\""), node("{\"a\":1}"), null).assert().isNegative()
+        orderOf(node("{\"k\":1}"), node("[1]"), null).assert().isNegative()
+        orderOf(node("[1]"), node("true"), null).assert().isNegative()
+        orderOf(node("{\"k\":1}"), node("true"), null).assert().isNegative()
         orderOf(null, node("null"), null).assert().isZero()
+        orderOf(node("null"), null, null).assert().isZero()
+        // Fallback kind (e.g. binary node) sorts past booleans and compares by JSON text.
+        orderOf(node("true"), nodes.binaryNode(byteArrayOf(1)), null).assert().isNegative()
+        orderOf(nodes.binaryNode(byteArrayOf(1)), nodes.binaryNode(byteArrayOf(2)), null).assert().isNegative()
         compareScalars(node("false"), node("true")).assert().isEqualTo(-1)
         compareScalars(node("\"a\""), node("1")).assert().isNull()
+    }
+
+    @Test
+    fun `objects compare by key code points then value, and arrays element by element or by sort extremum`() {
+        // Object comparison in declaration order (BSON embedded document semantics).
+        orderOf(node("{\"a\":1}"), node("{\"b\":0}"), null).assert().isNegative()
+        orderOf(node("{\"k\":2}"), node("{\"k\":10}"), null).assert().isNegative()
+        orderOf(node("{\"a\":1}"), node("{\"a\":1,\"b\":0}"), null).assert().isNegative()
+        orderOf(node("{\"a\":1,\"b\":0}"), node("{\"a\":1}"), null).assert().isPositive()
+        orderOf(node("{\"a\":1}"), node("{\"a\":1}"), null).assert().isZero()
+
+        // Nested array comparison: element by element, then shorter first.
+        orderOf(node("[1,2]"), node("[1,10]"), null).assert().isNegative()
+        orderOf(node("[1]"), node("[1,0]"), null).assert().isNegative()
+        orderOf(node("[1,0]"), node("[1]"), null).assert().isPositive()
+        orderOf(node("[1]"), node("[1]"), null).assert().isZero()
+
+        // Top-level directed sortOrderOf / sortElement: least element ascending, greatest descending (#9038).
+        node("[]").sortElement(ascending = true, temporal = null).assert().isNull()
+        (null as JsonNode?).sortElement(ascending = true, temporal = null).assert().isNull()
+        node("[2,10]").sortElement(ascending = true, temporal = null).assert().isEqualTo(node("2"))
+        node("[2,10]").sortElement(ascending = false, temporal = null).assert().isEqualTo(node("10"))
+        node("[10,2]").sortElement(ascending = true, temporal = null).assert().isEqualTo(node("2"))
+        node("[10,2]").sortElement(ascending = false, temporal = null).assert().isEqualTo(node("10"))
+        // [2, 10] comes BEFORE 5 in BOTH ascending (min=2 < 5) and descending (max=10 > 5).
+        sortOrderOf(node("[2,10]"), node("5"), ascending = true, temporal = null).assert().isNegative()
+        sortOrderOf(node("[2,10]"), node("5"), ascending = false, temporal = null).assert().isNegative()
+        // [true, {"k":1}] puts {"k":1} (object) ascending and true (boolean) descending.
+        val mixedArray = node("[true,{\"k\":1}]")
+        val objM = node("{\"m\":1}")
+        sortOrderOf(mixedArray, objM, ascending = true, temporal = null).assert().isNegative()
+        sortOrderOf(mixedArray, objM, ascending = false, temporal = null).assert().isNegative()
+        // Object before boolean ascending, boolean before object descending.
+        sortOrderOf(node("{\"k\":1}"), node("true"), ascending = true, temporal = null).assert().isNegative()
+        sortOrderOf(node("{\"k\":1}"), node("true"), ascending = false, temporal = null).assert().isPositive()
     }
 
     @Test

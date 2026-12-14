@@ -46,17 +46,71 @@ internal fun compareScalars(left: JsonNode, right: JsonNode): Int? = when {
 }
 
 /**
- * A total order over values read as [temporal] says ([orderKey]): a missing value and `null` first, then numbers,
- * strings and booleans, each by value, then anything else by its JSON text; values of different kinds by kind, so a
- * mixed set never fails.
+ * A total order over values read as [temporal] says ([orderKey]), following MongoDB's BSON type order for values a
+ * sort can reach (#9038): a missing value and `null` first, then numbers, strings, objects (in field order, by key
+ * code points then value), arrays (element by element), booleans, and anything else by its JSON text; values of
+ * different kinds by kind, so a mixed set never fails.
  */
 internal fun orderOf(left: JsonNode?, right: JsonNode?, temporal: Temporal?): Int {
     if (temporal != null) return orderOf(left?.orderKey(temporal), right?.orderKey(temporal), null)
     val leftRank = left.kindRank()
     val rightRank = right.kindRank()
     if (leftRank != rightRank) return leftRank.compareTo(rightRank)
-    if (left == null || right == null) return 0
-    return compareScalars(left, right) ?: compareCodePoints(left.toString(), right.toString())
+    return when (leftRank) {
+        RANK_NULL -> 0
+        RANK_OBJECT -> compareObjects(left!!, right!!)
+        RANK_ARRAY -> compareArrays(left!!, right!!)
+        else -> compareScalars(left!!, right!!) ?: compareCodePoints(left.toString(), right.toString())
+    }
+}
+
+/**
+ * The directed sort comparison of [left] and [right] under [ascending] and [temporal], as MongoDB's `$sort` and list
+ * sort order a field (#9038): a non-empty array sorts by its least element ascending and its greatest element
+ * descending ([sortElement]); every other value orders by [orderOf].
+ */
+internal fun sortOrderOf(left: JsonNode?, right: JsonNode?, ascending: Boolean, temporal: Temporal?): Int {
+    val comparison = orderOf(left.sortElement(ascending, temporal), right.sortElement(ascending, temporal), temporal)
+    return if (ascending) comparison else -comparison
+}
+
+/**
+ * The element a top-level sort compares this value by: for a non-empty array, its least element when [ascending] and
+ * its greatest otherwise (under [orderOf]); for an empty array, `null`; for any other value, itself.
+ */
+internal fun JsonNode?.sortElement(ascending: Boolean, temporal: Temporal?): JsonNode? {
+    if (this == null || !isArray) return this
+    if (isEmpty) return null
+    var best = get(0)
+    for (index in 1 until size()) {
+        val next = get(index)
+        val order = orderOf(next, best, temporal)
+        if (if (ascending) order < 0 else order > 0) best = next
+    }
+    return best
+}
+
+private fun compareObjects(left: JsonNode, right: JsonNode): Int {
+    val leftEntries = left.properties().iterator()
+    val rightEntries = right.properties().iterator()
+    while (leftEntries.hasNext() && rightEntries.hasNext()) {
+        val leftEntry = leftEntries.next()
+        val rightEntry = rightEntries.next()
+        val keyOrder = compareCodePoints(leftEntry.key, rightEntry.key)
+        if (keyOrder != 0) return keyOrder
+        val valueOrder = orderOf(leftEntry.value, rightEntry.value, null)
+        if (valueOrder != 0) return valueOrder
+    }
+    return leftEntries.hasNext().compareTo(rightEntries.hasNext())
+}
+
+private fun compareArrays(left: JsonNode, right: JsonNode): Int {
+    val shorter = minOf(left.size(), right.size())
+    for (index in 0 until shorter) {
+        val elementOrder = orderOf(left[index], right[index], null)
+        if (elementOrder != 0) return elementOrder
+    }
+    return left.size().compareTo(right.size())
 }
 
 /**
@@ -147,10 +201,20 @@ fun parseInstant(text: String): Instant? = try {
 
 private const val NANO_SCALE = 9
 
+private const val RANK_NULL = 0
+private const val RANK_NUMBER = 1
+private const val RANK_STRING = 2
+private const val RANK_OBJECT = 3
+private const val RANK_ARRAY = 4
+private const val RANK_BOOLEAN = 5
+private const val RANK_OTHER = 6
+
 private fun JsonNode?.kindRank(): Int = when {
-    this == null || isNull -> 0
-    isNumber -> 1
-    isString -> 2
-    isBoolean -> 3
-    else -> 4
+    this == null || isNull -> RANK_NULL
+    isNumber -> RANK_NUMBER
+    isString -> RANK_STRING
+    isObject -> RANK_OBJECT
+    isArray -> RANK_ARRAY
+    isBoolean -> RANK_BOOLEAN
+    else -> RANK_OTHER
 }

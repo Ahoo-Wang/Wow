@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
@@ -162,6 +163,109 @@ internal class MixedKindMetricOrderTest {
             val listed = listed("count", direction)
             metrics("count").forEach { metric ->
                 grouped(metric, direction).assert().describedAs("$metric $direction").isEqualTo(listed)
+            }
+        }
+    }
+
+    private fun driftTarget(t0: Long, day: Long): Pair<QueryModelSchema, InMemoryQueryBackend> {
+        val driftStorage = InMemoryDatasetStorage()
+        val rows = listOf(
+            "g1" to "{\"k\":1}",
+            "g2" to "true",
+            "g3" to "[2,10]",
+            "g4" to "\"a\"",
+            "g5" to "5",
+            "g6" to "[null,\"z\"]",
+            "g7" to "null",
+        ).mapIndexed { index, (grpName, json) ->
+            WowJson.mapper.createObjectNode()
+                .put("id", grpName)
+                .put("tenant_id", "t1")
+                .put("grp", grpName)
+                .put("ts", t0 + index * day)
+                .apply { set("val", WowJson.mapper.readTree(json)) }
+        }
+        val dataset = QueryDataset.of(AggregateType("memory", "bson-drift")) {
+            tenant("tenant_id")
+            identity("id")
+            storage(driftStorage.put("bson-drift", rows))
+            field("tenant_id") { types(QueryValueType.STRING) }
+            field("id") { types(QueryValueType.STRING) }
+            field("grp") { types(QueryValueType.STRING) }
+            field("ts") {
+                types(QueryValueType.INTEGER)
+                temporalEpoch()
+            }
+            field("val") { types(QueryValueType.STRING) }
+        }
+        val datasets = QueryDatasets(listOf(dataset))
+        val catalog = QuerySchemaCatalog(
+            storages = QueryBackendStorages(datasetBindings = driftStorage, datasets = datasets),
+            compiler = QueryModelCompiler.of(datasets = datasets),
+            datasets = datasets,
+        )
+        return runBlocking { catalog.schema(dataset.name, QueryModel.DATASET) } to
+            checkNotNull(driftStorage.binding(dataset)).backend as InMemoryQueryBackend
+    }
+
+    @Test
+    fun `groups ordered by an ANY, FIRST or LAST of objects, arrays and booleans follow BSON list order`() {
+        val t0 = 1_700_006_400_000L // 2023-11-15T00:00:00Z (midnight UTC)
+        val day = 86_400_000L
+        val (driftSchema, driftBackend) = driftTarget(t0, day)
+        val valField = QueryField("val")
+        val tsField = QueryField("ts")
+
+        Sort.Direction.entries.forEach { direction ->
+            val listed = runBlocking {
+                driftBackend.list(
+                    QueryAdmission.Trusted.list(
+                        ListQuery(sort = listOf(Sort(valField, direction), Sort(grp, Sort.Direction.ASC))),
+                        driftSchema,
+                    ),
+                ).toList().map { it.path("grp").asString() }
+            }
+            val expected = if (direction == Sort.Direction.ASC) {
+                listOf("g6", "g7", "g3", "g5", "g4", "g1", "g2")
+            } else {
+                listOf("g2", "g1", "g6", "g4", "g3", "g5", "g7")
+            }
+            listed.assert().isEqualTo(expected)
+            val groups = listOf(
+                AggregationGroup.Terms(grp, alias = "grp"),
+                AggregationGroup.DateHistogram(tsField, alias = "day", unit = AggregationDateUnit.DAY, dense = true),
+            )
+            val metrics = listOf(
+                AggregationMetric.Any(valField, alias = "value"),
+                AggregationMetric.First(valField, alias = "value", orderBy = tsField),
+                AggregationMetric.Last(valField, alias = "value", orderBy = tsField),
+            )
+            groups.forEach { group ->
+                metrics.forEach { metric ->
+                    listOf(7, 3).forEach { limit ->
+                        val actual = runBlocking {
+                            driftBackend.aggregate(
+                                QueryAdmission.Trusted.aggregate(
+                                    AggregationQuery(
+                                        groupBy = listOf(group),
+                                        metrics = listOf(metric),
+                                        sort = listOf(
+                                            Sort(QueryField("value"), direction),
+                                            Sort(QueryField(group.alias), Sort.Direction.ASC),
+                                        ),
+                                        limit = limit,
+                                    ),
+                                    driftSchema,
+                                ),
+                            ).toList().map { row ->
+                                val key = row.path(group.alias)
+                                if (key.isString) key.asString() else "g${((key.longValue() - t0) / day).toInt() + 1}"
+                            }
+                        }
+                        val label = "$metric $group $direction top $limit"
+                        actual.assert().describedAs(label).isEqualTo(listed.take(limit))
+                    }
+                }
             }
         }
     }
