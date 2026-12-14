@@ -22,6 +22,7 @@ import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.RepeatedWarnings
 import me.ahoo.wow.spi.timer.Timer
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * What a [TimerRunner]'s node works out from a timer's stored rule before the claim, and what it logs when it cannot
@@ -56,8 +57,9 @@ internal class TimerRuleReading(private val loop: TimerLoop) {
     fun slotsOf(timer: Timer, now: Long): Slots {
         val current = ScheduleSlots.caughtUp(timer, now)
         val expiry = options.expiresAfter
-        val expired = expiry != null && now - current.dueAt > expiry.inWholeMilliseconds
-        return Slots(current, expired, ScheduleSlots.afterFired(current, now))
+        val overdue = overdueMillis(now, current.dueAt)
+        val expired = expiry != null && overdue > expiry.inWholeMilliseconds
+        return Slots(current, expired, ScheduleSlots.afterFired(current, now), overdue.milliseconds)
     }
 
     /**
@@ -113,12 +115,25 @@ internal class TimerRuleReading(private val loop: TimerLoop) {
     }
 
     /**
-     * What a timer's rule says of one send: its slot caught up, [current]; whether that slot [expired]; and the slot
-     * after it, [next], null when its rule has none.
+     * What a timer's rule says of one send: its slot caught up, [current]; whether that slot [expired]; the slot
+     * after it, [next], null when its rule has none; and how long [current] has been [overdue], saturated at zero
+     * when not yet due and at [Duration.INFINITE] when the difference overflows.
      */
-    class Slots(val current: Timer, val expired: Boolean, val next: Timer?)
+    class Slots(val current: Timer, val expired: Boolean, val next: Timer?, val overdue: Duration)
 
-    private companion object {
+    internal companion object {
         val logger = KotlinLogging.logger(TimerRunner::class.java.name)
+
+        /**
+         * Milliseconds [dueAt] is behind [now], saturated at `0` when [dueAt] is not before [now] and at
+         * [Long.MAX_VALUE] when the difference overflows signed 64-bit arithmetic.
+         */
+        fun overdueMillis(now: Long, dueAt: Long): Long {
+            if (dueAt >= now) {
+                return 0L
+            }
+            val diff = now - dueAt
+            return if (diff < 0L) Long.MAX_VALUE else diff
+        }
     }
 }
