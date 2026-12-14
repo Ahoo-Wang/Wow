@@ -56,8 +56,8 @@ class WireSpellingTest {
 
     private fun enums(node: Any?, path: String): List<Pair<String, String>> = when (node) {
         is Map<*, *> -> node.flatMap { (key, value) ->
-            if (key == "enum") {
-                (value as List<*>).filterIsInstance<String>().map { path to it }
+            if (key == "enum" && value is List<*>) {
+                value.filterIsInstance<String>().map { path to it }
             } else {
                 enums(value, "$path/$key")
             }

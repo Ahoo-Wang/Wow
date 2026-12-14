@@ -12,9 +12,11 @@
  */
 
 import type { FilterExpression } from './dsl/filter/types.js';
+import type { Projected } from './dsl/projection.js';
 import type { PagedList, PagedQuery } from './dsl/queryable.js';
 import type { FieldSort } from './dsl/sort.js';
 import type { RequestOptions } from './http.js';
+import type { Including } from './queries.js';
 
 const DEFAULT_PAGE_SIZE = 100;
 const DEFAULT_MAX_PAGES = 100;
@@ -114,6 +116,19 @@ function toRequestOptions(
 }
 
 /**
+ * Iterates all records matching `query` page by page, narrowing each yielded
+ * record to `query.projection.include` ({@link Projected}).
+ */
+export function iterateAll<
+  R,
+  FIELDS extends string = string,
+  const INCLUDE extends FIELDS = FIELDS,
+>(
+  source: PagedSource<R, FIELDS>,
+  query: Including<AllPagesQuery<FIELDS>, INCLUDE>,
+  options?: ReadAllPagesOptions,
+): AsyncGenerator<Projected<R, INCLUDE>, void, undefined>;
+/**
  * Iterates all records matching `query` page by page using `total: 'none'` and
  * a deterministic tie-breaker sort (`aggregateId` ascending by default).
  *
@@ -121,6 +136,11 @@ function toRequestOptions(
  * avoiding silently truncated collections. Honors `options.signal` before each
  * page request and stops fetching when the caller breaks out of iteration.
  */
+export function iterateAll<R, FIELDS extends string = string>(
+  source: PagedSource<R, FIELDS>,
+  query?: AllPagesQuery<FIELDS>,
+  options?: ReadAllPagesOptions,
+): AsyncGenerator<R, void, undefined>;
 export async function* iterateAll<R, FIELDS extends string = string>(
   source: PagedSource<R, FIELDS>,
   query: AllPagesQuery<FIELDS> = {},
@@ -178,11 +198,29 @@ export async function* iterateAll<R, FIELDS extends string = string>(
 }
 
 /**
+ * Collects all records matching `query` across pages into an array, narrowing
+ * each record to `query.projection.include` ({@link Projected}).
+ */
+export function readAllPages<
+  R,
+  FIELDS extends string = string,
+  const INCLUDE extends FIELDS = FIELDS,
+>(
+  source: PagedSource<R, FIELDS>,
+  query: Including<AllPagesQuery<FIELDS>, INCLUDE>,
+  options?: ReadAllPagesOptions,
+): Promise<Projected<R, INCLUDE>[]>;
+/**
  * Collects all records matching `query` across pages into an array using
  * {@link iterateAll}, with `total: 'none'`, deterministic tie-breaker sorting
  * (`aggregateId` ascending by default), `AbortSignal` support, and configurable
  * `maxPages` / `maxItems` bounds.
  */
+export function readAllPages<R, FIELDS extends string = string>(
+  source: PagedSource<R, FIELDS>,
+  query?: AllPagesQuery<FIELDS>,
+  options?: ReadAllPagesOptions,
+): Promise<R[]>;
 export async function readAllPages<R, FIELDS extends string = string>(
   source: PagedSource<R, FIELDS>,
   query: AllPagesQuery<FIELDS> = {},

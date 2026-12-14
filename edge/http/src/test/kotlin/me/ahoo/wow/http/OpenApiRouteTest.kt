@@ -303,11 +303,25 @@ class OpenApiRouteTest {
         document.validate("wow.EventStream", streams["list"][0])
         val paged = node.query("""{"kind":"paged","filter":{"op":"match-all"}}""").body!!
         document.validate("wow.PagedList", paged)
+        val cursor = node.query("""{"kind":"cursor","filter":{"op":"match-all"}}""").body!!
+        document.validate("wow.CursorPage", cursor)
         document.validate("wow.CountResult", node.query("""{"kind":"count","filter":{"op":"match-all"}}""").body!!)
         val aggregated = node.query(
             """{"kind":"aggregate","filter":{"op":"match-all"},"metrics":[{"type":"count","alias":"n"}]}""",
         ).body!!
         document.validate("wow.AggregationResult", aggregated)
+        val snapshotDescriptor = node.http.get("/shop/cart/snapshot/query").body!!
+        document.validate("wow.QueryDescriptor", snapshotDescriptor)
+        val eventsDescriptor = node.http.get("/shop/cart/events/query").body!!
+        document.validate("wow.QueryDescriptor", eventsDescriptor)
+        listOf(
+            """{"kind":"list","filter":{"op":"match-all"}}""",
+            """{"kind":"paged","filter":{"op":"match-all"},"pagination":{"index":1,"size":10},"total":"bounded"}""",
+            """{"kind":"cursor","filter":{"op":"match-all"},"size":10}""",
+            """{"kind":"single","filter":{"op":"aggregate-id","value":"c-1"}}""",
+            """{"kind":"count","filter":{"op":"match-all"}}""",
+            """{"kind":"aggregate","filter":{"op":"match-all"},"metrics":[{"type":"count","alias":"n"}]}""",
+        ).forEach { request -> document.validate("wow.QueryRequest", json.readTree(request)) }
         val datasetList = json.readTree(
             """{"datasets":[{"name":"shop.sales","context":"shop","dataset":"sales","title":"Sales",""" +
                 """"path":"/wow/dataset/shop/sales/query"}]}""",

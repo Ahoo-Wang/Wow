@@ -1967,6 +1967,94 @@
                         "properties" : {
                           "state" : {
                             "$ref" : "#/components/schemas/eshop-basket.basket"
+                          },
+                          "events" : {
+                            "type" : "array",
+                            "items" : {
+                              "anyOf" : [ {
+                                "type" : "object",
+                                "description" : "The basket was checked out",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "const" : "eshop-basket.basket.BasketCheckedOut"
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "The basket was cleared",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "const" : "eshop-basket.basket.BasketCleared"
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "An item was added to the basket",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "const" : "eshop-basket.basket.BasketItemAdded"
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "An item's quantity changed",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "const" : "eshop-basket.basket.BasketItemQuantityChanged"
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "An item was removed from the basket",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "const" : "eshop-basket.basket.BasketItemRemoved"
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "$ref" : "#/components/schemas/wow.SystemEvent"
+                              } ]
+                            }
                           }
                         }
                       }
@@ -2136,6 +2224,94 @@
                         "properties" : {
                           "state" : {
                             "$ref" : "#/components/schemas/eshop-basket.basket"
+                          },
+                          "events" : {
+                            "type" : "array",
+                            "items" : {
+                              "anyOf" : [ {
+                                "type" : "object",
+                                "description" : "The basket was checked out",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "const" : "eshop-basket.basket.BasketCheckedOut"
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "The basket was cleared",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "const" : "eshop-basket.basket.BasketCleared"
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "An item was added to the basket",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "const" : "eshop-basket.basket.BasketItemAdded"
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "An item's quantity changed",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "const" : "eshop-basket.basket.BasketItemQuantityChanged"
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "type" : "object",
+                                "description" : "An item was removed from the basket",
+                                "properties" : {
+                                  "name" : {
+                                    "type" : "string",
+                                    "const" : "eshop-basket.basket.BasketItemRemoved"
+                                  },
+                                  "revision" : {
+                                    "type" : "integer"
+                                  },
+                                  "body" : {
+                                    "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
+                                  }
+                                },
+                                "required" : [ "name", "revision", "body" ]
+                              }, {
+                                "$ref" : "#/components/schemas/wow.SystemEvent"
+                              } ]
+                            }
                           }
                         }
                       }
@@ -2464,7 +2640,97 @@
                       "list" : {
                         "type" : "array",
                         "items" : {
-                          "$ref" : "#/components/schemas/wow.EventStream"
+                          "$ref" : "#/components/schemas/wow.EventStream",
+                          "properties" : {
+                            "events" : {
+                              "type" : "array",
+                              "items" : {
+                                "anyOf" : [ {
+                                  "type" : "object",
+                                  "description" : "The basket was checked out",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketCheckedOut"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "The basket was cleared",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketCleared"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An item was added to the basket",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketItemAdded"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An item's quantity changed",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketItemQuantityChanged"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An item was removed from the basket",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketItemRemoved"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "$ref" : "#/components/schemas/wow.SystemEvent"
+                                } ]
+                              }
+                            }
+                          }
                         }
                       }
                     }
@@ -2474,7 +2740,97 @@
                       "list" : {
                         "type" : "array",
                         "items" : {
-                          "$ref" : "#/components/schemas/wow.EventStream"
+                          "$ref" : "#/components/schemas/wow.EventStream",
+                          "properties" : {
+                            "events" : {
+                              "type" : "array",
+                              "items" : {
+                                "anyOf" : [ {
+                                  "type" : "object",
+                                  "description" : "The basket was checked out",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketCheckedOut"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "The basket was cleared",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketCleared"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An item was added to the basket",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketItemAdded"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An item's quantity changed",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketItemQuantityChanged"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An item was removed from the basket",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketItemRemoved"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "$ref" : "#/components/schemas/wow.SystemEvent"
+                                } ]
+                              }
+                            }
+                          }
                         }
                       }
                     }
@@ -2484,12 +2840,192 @@
                       "list" : {
                         "type" : "array",
                         "items" : {
-                          "$ref" : "#/components/schemas/wow.EventStream"
+                          "$ref" : "#/components/schemas/wow.EventStream",
+                          "properties" : {
+                            "events" : {
+                              "type" : "array",
+                              "items" : {
+                                "anyOf" : [ {
+                                  "type" : "object",
+                                  "description" : "The basket was checked out",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketCheckedOut"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "The basket was cleared",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketCleared"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An item was added to the basket",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketItemAdded"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An item's quantity changed",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketItemQuantityChanged"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "type" : "object",
+                                  "description" : "An item was removed from the basket",
+                                  "properties" : {
+                                    "name" : {
+                                      "type" : "string",
+                                      "const" : "eshop-basket.basket.BasketItemRemoved"
+                                    },
+                                    "revision" : {
+                                      "type" : "integer"
+                                    },
+                                    "body" : {
+                                      "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
+                                    }
+                                  },
+                                  "required" : [ "name", "revision", "body" ]
+                                }, {
+                                  "$ref" : "#/components/schemas/wow.SystemEvent"
+                                } ]
+                              }
+                            }
+                          }
                         }
                       }
                     }
                   }, {
-                    "$ref" : "#/components/schemas/wow.EventStream"
+                    "$ref" : "#/components/schemas/wow.EventStream",
+                    "properties" : {
+                      "events" : {
+                        "type" : "array",
+                        "items" : {
+                          "anyOf" : [ {
+                            "type" : "object",
+                            "description" : "The basket was checked out",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "const" : "eshop-basket.basket.BasketCheckedOut"
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "The basket was cleared",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "const" : "eshop-basket.basket.BasketCleared"
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An item was added to the basket",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "const" : "eshop-basket.basket.BasketItemAdded"
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An item's quantity changed",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "const" : "eshop-basket.basket.BasketItemQuantityChanged"
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An item was removed from the basket",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "const" : "eshop-basket.basket.BasketItemRemoved"
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "$ref" : "#/components/schemas/wow.SystemEvent"
+                          } ]
+                        }
+                      }
+                    }
                   }, {
                     "$ref" : "#/components/schemas/wow.CountResult"
                   }, {
@@ -2505,7 +3041,97 @@
                 "x-wow-events" : {
                   "event" : [ "row", "end", "error" ],
                   "data" : {
-                    "$ref" : "#/components/schemas/wow.EventStream"
+                    "$ref" : "#/components/schemas/wow.EventStream",
+                    "properties" : {
+                      "events" : {
+                        "type" : "array",
+                        "items" : {
+                          "anyOf" : [ {
+                            "type" : "object",
+                            "description" : "The basket was checked out",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "const" : "eshop-basket.basket.BasketCheckedOut"
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "$ref" : "#/components/schemas/eshop-basket.basket.BasketCheckedOut"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "The basket was cleared",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "const" : "eshop-basket.basket.BasketCleared"
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "$ref" : "#/components/schemas/eshop-basket.basket.BasketCleared"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An item was added to the basket",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "const" : "eshop-basket.basket.BasketItemAdded"
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemAdded"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An item's quantity changed",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "const" : "eshop-basket.basket.BasketItemQuantityChanged"
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemQuantityChanged"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "type" : "object",
+                            "description" : "An item was removed from the basket",
+                            "properties" : {
+                              "name" : {
+                                "type" : "string",
+                                "const" : "eshop-basket.basket.BasketItemRemoved"
+                              },
+                              "revision" : {
+                                "type" : "integer"
+                              },
+                              "body" : {
+                                "$ref" : "#/components/schemas/eshop-basket.basket.BasketItemRemoved"
+                              }
+                            },
+                            "required" : [ "name", "revision", "body" ]
+                          }, {
+                            "$ref" : "#/components/schemas/wow.SystemEvent"
+                          } ]
+                        }
+                      }
+                    }
                   },
                   "id" : "The record's position: send it as `Last-Event-ID` to resume after it.",
                   "end" : {
@@ -2949,6 +3575,136 @@
           }
         },
         "required" : [ "name", "revision", "body" ]
+      },
+      "wow.SystemEvent" : {
+        "description" : "A system event the kernel gives every aggregate: lifecycle and schedule events.",
+        "oneOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "name" : {
+              "type" : "string",
+              "const" : "wow.lifecycle.AggregateDeleted"
+            },
+            "revision" : {
+              "type" : "integer"
+            },
+            "body" : {
+              "type" : "object"
+            }
+          },
+          "required" : [ "name", "revision", "body" ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "name" : {
+              "type" : "string",
+              "const" : "wow.lifecycle.AggregateRestored"
+            },
+            "revision" : {
+              "type" : "integer"
+            },
+            "body" : {
+              "type" : "object"
+            }
+          },
+          "required" : [ "name", "revision", "body" ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "name" : {
+              "type" : "string",
+              "const" : "wow.lifecycle.OwnerTransferred"
+            },
+            "revision" : {
+              "type" : "integer"
+            },
+            "body" : {
+              "type" : "object",
+              "properties" : {
+                "ownerId" : {
+                  "type" : "string"
+                }
+              },
+              "required" : [ "ownerId" ]
+            }
+          },
+          "required" : [ "name", "revision", "body" ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "name" : {
+              "type" : "string",
+              "const" : "wow.lifecycle.SpaceTransferred"
+            },
+            "revision" : {
+              "type" : "integer"
+            },
+            "body" : {
+              "type" : "object",
+              "properties" : {
+                "spaceId" : {
+                  "type" : "string"
+                }
+              },
+              "required" : [ "spaceId" ]
+            }
+          },
+          "required" : [ "name", "revision", "body" ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "name" : {
+              "type" : "string",
+              "const" : "wow.schedule.ScheduleSet"
+            },
+            "revision" : {
+              "type" : "integer"
+            },
+            "body" : {
+              "type" : "object",
+              "properties" : {
+                "key" : {
+                  "type" : "string"
+                },
+                "rule" : {
+                  "type" : "object"
+                },
+                "target" : {
+                  "$ref" : "#/components/schemas/wow.AggregateRef"
+                },
+                "commandType" : {
+                  "type" : "string"
+                },
+                "command" : {
+                  "type" : [ "object", "null" ]
+                }
+              },
+              "required" : [ "key", "rule", "target", "commandType", "command" ]
+            }
+          },
+          "required" : [ "name", "revision", "body" ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "name" : {
+              "type" : "string",
+              "const" : "wow.schedule.ScheduleCancelled"
+            },
+            "revision" : {
+              "type" : "integer"
+            },
+            "body" : {
+              "type" : "object",
+              "properties" : {
+                "key" : {
+                  "type" : "string"
+                }
+              },
+              "required" : [ "key" ]
+            }
+          },
+          "required" : [ "name", "revision", "body" ]
+        } ]
       },
       "wow.DatasetEntry" : {
         "type" : "object",
@@ -3862,107 +4618,1249 @@
         }
       },
       "wow.QueryRequest" : {
+        "description" : "A query request discriminated by `kind`: `list`, `paged`, `cursor`, `single`, `count` or `aggregate` (`aggregate` is experimental and may still change in a 10.x minor).",
+        "oneOf" : [ {
+          "$ref" : "#/components/schemas/wow.ListQueryRequest"
+        }, {
+          "$ref" : "#/components/schemas/wow.PagedQueryRequest"
+        }, {
+          "$ref" : "#/components/schemas/wow.CursorQueryRequest"
+        }, {
+          "$ref" : "#/components/schemas/wow.SingleQueryRequest"
+        }, {
+          "$ref" : "#/components/schemas/wow.CountQueryRequest"
+        }, {
+          "$ref" : "#/components/schemas/wow.AggregationQueryRequest"
+        } ],
+        "discriminator" : {
+          "propertyName" : "kind",
+          "mapping" : {
+            "list" : "#/components/schemas/wow.ListQueryRequest",
+            "paged" : "#/components/schemas/wow.PagedQueryRequest",
+            "cursor" : "#/components/schemas/wow.CursorQueryRequest",
+            "single" : "#/components/schemas/wow.SingleQueryRequest",
+            "count" : "#/components/schemas/wow.CountQueryRequest",
+            "aggregate" : "#/components/schemas/wow.AggregationQueryRequest"
+          }
+        }
+      },
+      "wow.ListQueryRequest" : {
         "type" : "object",
-        "description" : "A query: its `kind`, and the members of that kind's query.",
+        "description" : "A `list` query: the matching records up to `limit` (the server's default when absent or null).",
         "properties" : {
           "kind" : {
             "type" : "string",
-            "enum" : [ "list", "paged", "cursor", "single", "count", "aggregate" ],
-            "description" : "The query's kind; `aggregate` is experimental: it, `groupBy`, `metrics`, `having` and its answer may still change in a 10.x minor."
+            "const" : "list"
           },
           "filter" : {
-            "type" : "object",
-            "description" : "A filter expression of the query protocol.",
-            "properties" : {
-              "op" : {
-                "type" : "string"
-              }
-            },
-            "required" : [ "op" ]
+            "$ref" : "#/components/schemas/wow.FilterExpression"
           },
           "projection" : {
-            "type" : "object",
-            "properties" : {
-              "include" : {
-                "type" : "array",
-                "items" : {
-                  "type" : "string"
-                }
-              },
-              "exclude" : {
-                "type" : "array",
-                "items" : {
-                  "type" : "string"
-                }
-              }
-            }
+            "$ref" : "#/components/schemas/wow.Projection"
           },
           "sort" : {
             "type" : "array",
             "items" : {
-              "type" : "object",
-              "properties" : {
-                "field" : {
-                  "type" : "string"
-                },
-                "direction" : {
-                  "type" : "string",
-                  "enum" : [ "asc", "desc" ]
-                }
-              },
-              "required" : [ "field", "direction" ]
-            }
+              "$ref" : "#/components/schemas/wow.Sort"
+            },
+            "maxItems" : 32
           },
           "limit" : {
-            "type" : "integer"
+            "type" : [ "integer", "null" ],
+            "minimum" : 1
+          }
+        },
+        "required" : [ "kind" ],
+        "additionalProperties" : false
+      },
+      "wow.PagedQueryRequest" : {
+        "type" : "object",
+        "description" : "A `paged` query: one numbered page and how its total is counted (`bounded` by default).",
+        "properties" : {
+          "kind" : {
+            "type" : "string",
+            "const" : "paged"
+          },
+          "filter" : {
+            "$ref" : "#/components/schemas/wow.FilterExpression"
+          },
+          "projection" : {
+            "$ref" : "#/components/schemas/wow.Projection"
+          },
+          "sort" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.Sort"
+            },
+            "maxItems" : 32
           },
           "pagination" : {
-            "type" : "object",
-            "properties" : {
-              "index" : {
-                "type" : "integer"
-              },
-              "size" : {
-                "type" : "integer"
-              }
-            }
+            "$ref" : "#/components/schemas/wow.Pagination"
           },
           "total" : {
             "type" : "string",
             "enum" : [ "exact", "bounded", "none" ]
+          }
+        },
+        "required" : [ "kind" ],
+        "additionalProperties" : false
+      },
+      "wow.CursorQueryRequest" : {
+        "type" : "object",
+        "description" : "A `cursor` query: one forward-only page after `cursor`.",
+        "properties" : {
+          "kind" : {
+            "type" : "string",
+            "const" : "cursor"
+          },
+          "filter" : {
+            "$ref" : "#/components/schemas/wow.FilterExpression"
+          },
+          "projection" : {
+            "$ref" : "#/components/schemas/wow.Projection"
+          },
+          "sort" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.Sort"
+            },
+            "maxItems" : 32
           },
           "size" : {
-            "type" : "integer"
+            "type" : [ "integer", "null" ],
+            "minimum" : 1
           },
           "cursor" : {
             "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "kind" ],
+        "additionalProperties" : false
+      },
+      "wow.SingleQueryRequest" : {
+        "type" : "object",
+        "description" : "A `single` query: the first matching record, or 404 `wow.query.not-found`.",
+        "properties" : {
+          "kind" : {
+            "type" : "string",
+            "const" : "single"
+          },
+          "filter" : {
+            "$ref" : "#/components/schemas/wow.FilterExpression"
+          },
+          "projection" : {
+            "$ref" : "#/components/schemas/wow.Projection"
+          },
+          "sort" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.Sort"
+            },
+            "maxItems" : 32
+          }
+        },
+        "required" : [ "kind" ],
+        "additionalProperties" : false
+      },
+      "wow.CountQueryRequest" : {
+        "type" : "object",
+        "description" : "A `count` query: how many records match, up to `limit`.",
+        "properties" : {
+          "kind" : {
+            "type" : "string",
+            "const" : "count"
+          },
+          "filter" : {
+            "$ref" : "#/components/schemas/wow.FilterExpression"
+          },
+          "limit" : {
+            "type" : [ "integer", "null" ],
+            "minimum" : 1
+          }
+        },
+        "required" : [ "kind" ],
+        "additionalProperties" : false
+      },
+      "wow.AggregationQueryRequest" : {
+        "type" : "object",
+        "description" : "An `aggregate` query: groups and metrics over matching records or expanded array elements (experimental: may still change in a 10.x minor).",
+        "properties" : {
+          "kind" : {
+            "type" : "string",
+            "const" : "aggregate"
+          },
+          "filter" : {
+            "$ref" : "#/components/schemas/wow.FilterExpression"
           },
           "elements" : {
             "type" : "array",
             "items" : {
-              "type" : "object"
-            }
+              "$ref" : "#/components/schemas/wow.AggregationElement"
+            },
+            "maxItems" : 5
           },
           "groupBy" : {
             "type" : "array",
             "items" : {
-              "type" : "object"
+              "$ref" : "#/components/schemas/wow.AggregationGroup"
             },
-            "x-wow-experimental" : true
+            "maxItems" : 32
           },
           "metrics" : {
             "type" : "array",
             "items" : {
-              "type" : "object"
+              "$ref" : "#/components/schemas/wow.AggregationMetric"
             },
-            "x-wow-experimental" : true
+            "minItems" : 1,
+            "maxItems" : 64
+          },
+          "sort" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.Sort"
+            },
+            "maxItems" : 32
+          },
+          "limit" : {
+            "type" : "integer",
+            "minimum" : 1,
+            "maximum" : 10000
           },
           "having" : {
-            "type" : [ "object", "null" ],
-            "x-wow-experimental" : true
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/wow.HavingExpression"
+            }, {
+              "type" : "null"
+            } ]
           }
         },
-        "required" : [ "kind" ]
+        "required" : [ "kind", "metrics" ],
+        "additionalProperties" : false,
+        "x-wow-experimental" : true
+      },
+      "wow.FilterExpression" : {
+        "description" : "A filter expression of the query protocol, discriminated by `op`.",
+        "oneOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "enum" : [ "match-all", "match-none" ]
+            }
+          },
+          "required" : [ "op" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "enum" : [ "id", "aggregate-id", "tenant-id", "owner-id", "space-id" ]
+            },
+            "value" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "op", "value" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "enum" : [ "ids", "aggregate-ids" ]
+            },
+            "values" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              },
+              "minItems" : 1
+            }
+          },
+          "required" : [ "op", "values" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "enum" : [ "and", "or", "nor" ]
+            },
+            "operands" : {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/wow.FilterExpression"
+              },
+              "minItems" : 1
+            }
+          },
+          "required" : [ "op", "operands" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "enum" : [ "eq", "ne" ]
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "value" : {
+              "type" : [ "string", "number", "boolean", "null" ]
+            }
+          },
+          "required" : [ "op", "field", "value" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "enum" : [ "gt", "gte", "lt", "lte" ]
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "value" : {
+              "type" : [ "string", "number", "boolean" ]
+            }
+          },
+          "required" : [ "op", "field", "value" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "enum" : [ "contains", "starts-with", "ends-with" ]
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "value" : {
+              "type" : "string"
+            },
+            "stringComparison" : {
+              "type" : "string",
+              "enum" : [ "case-sensitive", "case-insensitive" ]
+            }
+          },
+          "required" : [ "op", "field", "value" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "enum" : [ "in", "not-in", "contains-all" ]
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "values" : {
+              "type" : "array",
+              "items" : {
+                "type" : [ "string", "number", "boolean" ]
+              },
+              "minItems" : 1
+            }
+          },
+          "required" : [ "op", "field", "values" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "const" : "between"
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "lowerBound" : {
+              "type" : [ "string", "number", "boolean" ]
+            },
+            "upperBound" : {
+              "type" : [ "string", "number", "boolean" ]
+            }
+          },
+          "required" : [ "op", "field", "lowerBound", "upperBound" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "enum" : [ "is-empty", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+            },
+            "field" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "op", "field" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "const" : "deletion"
+            },
+            "state" : {
+              "type" : "string",
+              "enum" : [ "active", "deleted", "all" ]
+            }
+          },
+          "required" : [ "op", "state" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "const" : "element-match"
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "predicate" : {
+              "$ref" : "#/components/schemas/wow.FilterExpression"
+            }
+          },
+          "required" : [ "op", "field", "predicate" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "const" : "search"
+            },
+            "query" : {
+              "type" : "string"
+            },
+            "fields" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            },
+            "mode" : {
+              "type" : "string",
+              "enum" : [ "terms", "phrase" ]
+            }
+          },
+          "required" : [ "op", "query" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "enum" : [ "today", "yesterday", "tomorrow", "this-week", "next-week", "last-week", "this-month", "next-month", "last-month", "this-year", "next-year", "last-year" ]
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "timeZone" : {
+              "type" : [ "string", "null" ]
+            }
+          },
+          "required" : [ "op", "field" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "const" : "before-today"
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "time" : {
+              "type" : "string"
+            },
+            "timeZone" : {
+              "type" : [ "string", "null" ]
+            }
+          },
+          "required" : [ "op", "field", "time" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "enum" : [ "recent-days", "earlier-days" ]
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "days" : {
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "timeZone" : {
+              "type" : [ "string", "null" ]
+            }
+          },
+          "required" : [ "op", "field", "days" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "enum" : [ "before-now", "after-now" ]
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "offset" : {
+              "type" : "string"
+            },
+            "timeZone" : {
+              "type" : [ "string", "null" ]
+            }
+          },
+          "required" : [ "op", "field" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "op" : {
+              "type" : "string",
+              "const" : "expression"
+            },
+            "expression" : {
+              "$ref" : "#/components/schemas/wow.AggregationExpression"
+            },
+            "comparison" : {
+              "type" : "string",
+              "enum" : [ "eq", "ne", "gt", "gte", "lt", "lte" ]
+            },
+            "value" : {
+              "type" : "number"
+            }
+          },
+          "required" : [ "op", "expression", "comparison", "value" ],
+          "additionalProperties" : false,
+          "x-wow-experimental" : true
+        } ]
+      },
+      "wow.Projection" : {
+        "type" : "object",
+        "description" : "Which field paths to include or leave out of each record.",
+        "properties" : {
+          "include" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "exclude" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "additionalProperties" : false
+      },
+      "wow.Sort" : {
+        "type" : "object",
+        "description" : "One ordering criterion: a field path (or group/metric alias in an aggregation) and its direction.",
+        "properties" : {
+          "field" : {
+            "type" : "string"
+          },
+          "direction" : {
+            "type" : "string",
+            "enum" : [ "asc", "desc" ]
+          }
+        },
+        "required" : [ "field", "direction" ],
+        "additionalProperties" : false
+      },
+      "wow.Pagination" : {
+        "type" : "object",
+        "description" : "The 1-based page `index` and page `size` (defaults to index 1, size 10).",
+        "properties" : {
+          "index" : {
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "size" : {
+            "type" : "integer",
+            "minimum" : 1
+          }
+        },
+        "additionalProperties" : false
+      },
+      "wow.AggregationElement" : {
+        "type" : "object",
+        "description" : "An array field whose elements an aggregation expands instead of the root records.",
+        "properties" : {
+          "path" : {
+            "type" : "string"
+          },
+          "filter" : {
+            "$ref" : "#/components/schemas/wow.FilterExpression"
+          }
+        },
+        "required" : [ "path" ],
+        "additionalProperties" : false,
+        "x-wow-experimental" : true
+      },
+      "wow.AggregationExpression" : {
+        "description" : "Per-row arithmetic over fields, constants and time differences (`type` defaults to `field`).",
+        "oneOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "field"
+            },
+            "field" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "field" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "constant"
+            },
+            "value" : {
+              "type" : "number"
+            }
+          },
+          "required" : [ "type", "value" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "binary"
+            },
+            "operator" : {
+              "type" : "string",
+              "enum" : [ "add", "subtract", "multiply", "divide" ]
+            },
+            "left" : {
+              "$ref" : "#/components/schemas/wow.AggregationExpression"
+            },
+            "right" : {
+              "$ref" : "#/components/schemas/wow.AggregationExpression"
+            }
+          },
+          "required" : [ "type", "operator", "left", "right" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "date-diff"
+            },
+            "from" : {
+              "type" : "string"
+            },
+            "to" : {
+              "type" : "string"
+            },
+            "unit" : {
+              "type" : "string",
+              "enum" : [ "second", "minute", "hour", "day" ]
+            }
+          },
+          "required" : [ "type", "from", "to", "unit" ],
+          "additionalProperties" : false
+        } ],
+        "x-wow-experimental" : true
+      },
+      "wow.AggregationGroup" : {
+        "description" : "One dimension of an aggregation's `groupBy`, discriminated by `type`.",
+        "oneOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "terms"
+            },
+            "field" : {
+              "type" : [ "string", "null" ]
+            },
+            "expression" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/wow.AggregationExpression"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "alias" : {
+              "type" : "string"
+            },
+            "missingKey" : {
+              "type" : [ "string", "null" ]
+            },
+            "scope" : {
+              "anyOf" : [ {
+                "type" : "string",
+                "enum" : [ "element", "root" ]
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "type", "alias" ],
+          "additionalProperties" : false,
+          "oneOf" : [ {
+            "required" : [ "field" ],
+            "properties" : {
+              "field" : {
+                "type" : "string"
+              },
+              "expression" : {
+                "type" : "null"
+              }
+            }
+          }, {
+            "required" : [ "expression" ],
+            "properties" : {
+              "expression" : {
+                "type" : "object"
+              },
+              "field" : {
+                "type" : "null"
+              }
+            }
+          } ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "histogram"
+            },
+            "field" : {
+              "type" : [ "string", "null" ]
+            },
+            "expression" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/wow.AggregationExpression"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "interval" : {
+              "type" : "number",
+              "exclusiveMinimum" : 0
+            },
+            "alias" : {
+              "type" : "string"
+            },
+            "scope" : {
+              "anyOf" : [ {
+                "type" : "string",
+                "enum" : [ "element", "root" ]
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "type", "interval", "alias" ],
+          "additionalProperties" : false,
+          "oneOf" : [ {
+            "required" : [ "field" ],
+            "properties" : {
+              "field" : {
+                "type" : "string"
+              },
+              "expression" : {
+                "type" : "null"
+              }
+            }
+          }, {
+            "required" : [ "expression" ],
+            "properties" : {
+              "expression" : {
+                "type" : "object"
+              },
+              "field" : {
+                "type" : "null"
+              }
+            }
+          } ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "date-histogram"
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "unit" : {
+              "type" : "string",
+              "enum" : [ "year", "quarter", "month", "week", "day", "hour", "minute", "second" ]
+            },
+            "alias" : {
+              "type" : "string"
+            },
+            "timeZone" : {
+              "type" : [ "string", "null" ]
+            },
+            "dense" : {
+              "type" : "boolean"
+            },
+            "scope" : {
+              "anyOf" : [ {
+                "type" : "string",
+                "enum" : [ "element", "root" ]
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "type", "field", "unit", "alias" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "date-part"
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "part" : {
+              "type" : "string",
+              "enum" : [ "day-of-week", "day-of-month", "hour-of-day", "month-of-year" ]
+            },
+            "alias" : {
+              "type" : "string"
+            },
+            "timeZone" : {
+              "type" : [ "string", "null" ]
+            },
+            "dense" : {
+              "type" : "boolean"
+            },
+            "scope" : {
+              "anyOf" : [ {
+                "type" : "string",
+                "enum" : [ "element", "root" ]
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "type", "field", "part", "alias" ],
+          "additionalProperties" : false
+        } ],
+        "x-wow-experimental" : true
+      },
+      "wow.AggregationMetric" : {
+        "description" : "One column computed per group in an aggregation, discriminated by `type`.",
+        "oneOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "count"
+            },
+            "alias" : {
+              "type" : "string"
+            },
+            "filter" : {
+              "$ref" : "#/components/schemas/wow.FilterExpression"
+            }
+          },
+          "required" : [ "type", "alias" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "numeric"
+            },
+            "function" : {
+              "type" : "string",
+              "enum" : [ "sum", "avg", "min", "max", "stddev", "variance" ]
+            },
+            "expression" : {
+              "$ref" : "#/components/schemas/wow.AggregationExpression"
+            },
+            "alias" : {
+              "type" : "string"
+            },
+            "filter" : {
+              "$ref" : "#/components/schemas/wow.FilterExpression"
+            }
+          },
+          "required" : [ "type", "function", "expression", "alias" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "any"
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "alias" : {
+              "type" : "string"
+            },
+            "filter" : {
+              "$ref" : "#/components/schemas/wow.FilterExpression"
+            }
+          },
+          "required" : [ "type", "field", "alias" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "distinct-count"
+            },
+            "expression" : {
+              "$ref" : "#/components/schemas/wow.AggregationExpression"
+            },
+            "alias" : {
+              "type" : "string"
+            },
+            "filter" : {
+              "$ref" : "#/components/schemas/wow.FilterExpression"
+            }
+          },
+          "required" : [ "type", "expression", "alias" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "percentile"
+            },
+            "expression" : {
+              "$ref" : "#/components/schemas/wow.AggregationExpression"
+            },
+            "percentile" : {
+              "type" : "number",
+              "exclusiveMinimum" : 0,
+              "exclusiveMaximum" : 100
+            },
+            "alias" : {
+              "type" : "string"
+            },
+            "filter" : {
+              "$ref" : "#/components/schemas/wow.FilterExpression"
+            }
+          },
+          "required" : [ "type", "expression", "percentile", "alias" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "derived"
+            },
+            "alias" : {
+              "type" : "string"
+            },
+            "expression" : {
+              "$ref" : "#/components/schemas/wow.DerivedExpression"
+            }
+          },
+          "required" : [ "type", "alias", "expression" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "enum" : [ "first", "last" ]
+            },
+            "field" : {
+              "type" : "string"
+            },
+            "orderBy" : {
+              "type" : [ "string", "null" ]
+            },
+            "alias" : {
+              "type" : "string"
+            },
+            "filter" : {
+              "$ref" : "#/components/schemas/wow.FilterExpression"
+            }
+          },
+          "required" : [ "type", "field", "alias" ],
+          "additionalProperties" : false
+        } ],
+        "x-wow-experimental" : true
+      },
+      "wow.DerivedExpression" : {
+        "description" : "Post-aggregation arithmetic and window functions over earlier metrics, discriminated by `type`.",
+        "oneOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "metric-ref"
+            },
+            "metric" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "type", "metric" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "constant"
+            },
+            "value" : {
+              "type" : "number"
+            }
+          },
+          "required" : [ "type", "value" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "binary"
+            },
+            "operator" : {
+              "type" : "string",
+              "enum" : [ "add", "subtract", "multiply", "divide" ]
+            },
+            "left" : {
+              "$ref" : "#/components/schemas/wow.DerivedExpression"
+            },
+            "right" : {
+              "$ref" : "#/components/schemas/wow.DerivedExpression"
+            }
+          },
+          "required" : [ "type", "operator", "left", "right" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "total"
+            },
+            "metric" : {
+              "type" : "string"
+            },
+            "within" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            }
+          },
+          "required" : [ "type", "metric" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "running"
+            },
+            "metric" : {
+              "type" : "string"
+            },
+            "order" : {
+              "$ref" : "#/components/schemas/wow.Sort"
+            },
+            "within" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            },
+            "frame" : {
+              "type" : [ "integer", "null" ],
+              "minimum" : 1
+            },
+            "function" : {
+              "type" : "string",
+              "enum" : [ "sum", "avg" ]
+            }
+          },
+          "required" : [ "type", "metric", "order" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "previous"
+            },
+            "metric" : {
+              "type" : "string"
+            },
+            "along" : {
+              "type" : "string"
+            },
+            "shift" : {
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "period" : {
+              "anyOf" : [ {
+                "type" : "string",
+                "enum" : [ "year", "quarter", "month", "week", "day", "hour", "minute", "second" ]
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "type", "metric", "along" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "rank"
+            },
+            "metric" : {
+              "type" : "string"
+            },
+            "within" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            },
+            "direction" : {
+              "type" : "string",
+              "enum" : [ "asc", "desc" ]
+            }
+          },
+          "required" : [ "type", "metric" ],
+          "additionalProperties" : false
+        } ],
+        "x-wow-experimental" : true
+      },
+      "wow.HavingExpression" : {
+        "description" : "Filters grouped aggregation rows by their metric aliases, discriminated by `type`.",
+        "oneOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "condition"
+            },
+            "metric" : {
+              "type" : "string"
+            },
+            "operator" : {
+              "type" : "string",
+              "enum" : [ "eq", "ne", "gt", "gte", "lt", "lte" ]
+            },
+            "value" : {
+              "type" : "number"
+            }
+          },
+          "required" : [ "type", "metric", "operator", "value" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "between"
+            },
+            "metric" : {
+              "type" : "string"
+            },
+            "lower" : {
+              "type" : "number"
+            },
+            "upper" : {
+              "type" : "number"
+            }
+          },
+          "required" : [ "type", "metric", "lower", "upper" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "in"
+            },
+            "metric" : {
+              "type" : "string"
+            },
+            "values" : {
+              "type" : "array",
+              "items" : {
+                "type" : "number"
+              },
+              "minItems" : 1
+            }
+          },
+          "required" : [ "type", "metric", "values" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "is-null"
+            },
+            "metric" : {
+              "type" : "string"
+            },
+            "negated" : {
+              "type" : "boolean"
+            }
+          },
+          "required" : [ "type", "metric" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "enum" : [ "and", "or" ]
+            },
+            "operands" : {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/wow.HavingExpression"
+              },
+              "minItems" : 1
+            }
+          },
+          "required" : [ "type", "operands" ],
+          "additionalProperties" : false
+        } ],
+        "x-wow-experimental" : true
       },
       "wow.ListResult" : {
         "type" : "object",
@@ -3993,7 +5891,7 @@
             "items" : { }
           }
         },
-        "required" : [ "list" ]
+        "required" : [ "total", "exact", "list" ]
       },
       "wow.CursorPage" : {
         "type" : "object",
@@ -4007,7 +5905,7 @@
             "type" : [ "string", "null" ]
           }
         },
-        "required" : [ "list" ]
+        "required" : [ "list", "nextCursor" ]
       },
       "wow.CountResult" : {
         "type" : "object",
@@ -4019,7 +5917,7 @@
             "type" : "boolean"
           }
         },
-        "required" : [ "count" ]
+        "required" : [ "count", "exact" ]
       },
       "wow.AggregationResult" : {
         "type" : "object",
@@ -4037,7 +5935,697 @@
       },
       "wow.QueryDescriptor" : {
         "type" : "object",
-        "description" : "What the query model can do on the backend the node runs: operations, fields and limits."
+        "description" : "What the query model can do on the backend the node runs: operations, fields and limits.",
+        "properties" : {
+          "model" : {
+            "type" : "string",
+            "description" : "The query model this descriptor describes. Known values: `snapshot`, `events`, `dataset`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "snapshot", "events", "dataset" ]
+          },
+          "version" : {
+            "type" : "string"
+          },
+          "timeZone" : {
+            "type" : "string"
+          },
+          "record" : {
+            "$ref" : "#/components/schemas/wow.RecordDescriptor"
+          },
+          "limits" : {
+            "$ref" : "#/components/schemas/wow.LimitsDescriptor"
+          },
+          "analysis" : {
+            "$ref" : "#/components/schemas/wow.AnalysisDescriptor"
+          },
+          "fields" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.FieldDescriptor"
+            }
+          },
+          "elements" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.ElementDescriptor"
+            }
+          },
+          "dynamic" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.DynamicFieldDescriptor"
+            }
+          },
+          "constraints" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.ConstraintDescriptor"
+            }
+          }
+        },
+        "required" : [ "model", "version", "timeZone", "record", "limits", "analysis", "fields", "elements", "dynamic", "constraints" ]
+      },
+      "wow.RecordDescriptor" : {
+        "type" : "object",
+        "description" : "What holds for the model's records as a whole.",
+        "properties" : {
+          "identity" : {
+            "type" : "string"
+          },
+          "paging" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A paging mode the model supports. Known values: `list`, `paged`, `cursor`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "list", "paged", "cursor" ]
+            }
+          },
+          "defaultScope" : {
+            "type" : "string",
+            "enum" : [ "active", "deleted", "all" ]
+          },
+          "rootOperators" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A root-level filter operator. Known values: `match-all`, `match-none`, `id`, `ids`, `aggregate-id`, `aggregate-ids`, `tenant-id`, `owner-id`, `space-id`, `and`, `or`, `nor`, `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts-with`, `ends-with`, `in`, `not-in`, `between`, `contains-all`, `is-empty`, `is-empty-string`, `is-not-empty-string`, `is-null`, `is-not-null`, `exists`, `not-exists`, `deletion`, `element-match`, `search`, `today`, `before-today`, `tomorrow`, `this-week`, `next-week`, `last-week`, `this-month`, `last-month`, `recent-days`, `earlier-days`, `yesterday`, `next-month`, `last-year`, `this-year`, `next-year`, `before-now`, `after-now`, `expression`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "match-all", "match-none", "id", "ids", "aggregate-id", "aggregate-ids", "tenant-id", "owner-id", "space-id", "and", "or", "nor", "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "contains-all", "is-empty", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists", "deletion", "element-match", "search", "today", "before-today", "tomorrow", "this-week", "next-week", "last-week", "this-month", "last-month", "recent-days", "earlier-days", "yesterday", "next-month", "last-year", "this-year", "next-year", "before-now", "after-now", "expression" ]
+            }
+          },
+          "search" : {
+            "$ref" : "#/components/schemas/wow.SearchDescriptor"
+          },
+          "stream" : {
+            "$ref" : "#/components/schemas/wow.StreamDescriptor"
+          }
+        },
+        "required" : [ "identity", "paging", "rootOperators", "stream" ]
+      },
+      "wow.StreamDescriptor" : {
+        "type" : "object",
+        "description" : "How a streamed `list` behaves on this backend.",
+        "properties" : {
+          "resumable" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "resumable" ]
+      },
+      "wow.SearchDescriptor" : {
+        "type" : "object",
+        "description" : "Full-text search capabilities in one scope.",
+        "properties" : {
+          "modes" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A full-text search mode. Known values: `terms`, `phrase`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "terms", "phrase" ]
+            }
+          },
+          "fields" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "modes", "fields" ]
+      },
+      "wow.LimitsDescriptor" : {
+        "type" : "object",
+        "description" : "Effective query limits for this entry; `null` means unlimited.",
+        "properties" : {
+          "maxListSize" : {
+            "type" : [ "integer", "null" ]
+          },
+          "defaultListSize" : {
+            "type" : [ "integer", "null" ]
+          },
+          "maxPageSize" : {
+            "type" : [ "integer", "null" ]
+          },
+          "maxPageWindow" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int64"
+          },
+          "maxFilterNodes" : {
+            "type" : [ "integer", "null" ]
+          },
+          "maxFilterValues" : {
+            "type" : [ "integer", "null" ]
+          },
+          "maxSortFields" : {
+            "type" : "integer"
+          },
+          "aggregation" : {
+            "$ref" : "#/components/schemas/wow.AggregationLimitsDescriptor"
+          }
+        },
+        "required" : [ "maxListSize", "defaultListSize", "maxPageSize", "maxPageWindow", "maxFilterNodes", "maxFilterValues", "maxSortFields", "aggregation" ]
+      },
+      "wow.AggregationLimitsDescriptor" : {
+        "type" : "object",
+        "description" : "Fixed limits of an aggregation query.",
+        "properties" : {
+          "maxGroups" : {
+            "type" : "integer"
+          },
+          "maxMetrics" : {
+            "type" : "integer"
+          },
+          "maxElements" : {
+            "type" : "integer"
+          },
+          "maxLimit" : {
+            "type" : "integer"
+          },
+          "maxExpressionDepth" : {
+            "type" : "integer"
+          },
+          "maxExpressionNodes" : {
+            "type" : "integer"
+          },
+          "maxResidualGroups" : {
+            "type" : [ "integer", "null" ]
+          }
+        },
+        "required" : [ "maxGroups", "maxMetrics", "maxElements", "maxLimit", "maxExpressionDepth", "maxExpressionNodes", "maxResidualGroups" ]
+      },
+      "wow.AnalysisDescriptor" : {
+        "type" : "object",
+        "description" : "The aggregation capabilities this model offers.",
+        "properties" : {
+          "metrics" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "An aggregation metric type. Known values: `count`, `numeric`, `any`, `distinct-count`, `percentile`, `derived`, `first`, `last`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "count", "numeric", "any", "distinct-count", "percentile", "derived", "first", "last" ]
+            }
+          },
+          "approximate" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "An approximate aggregation metric type. Known values: `count`, `numeric`, `any`, `distinct-count`, `percentile`, `derived`, `first`, `last`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "count", "numeric", "any", "distinct-count", "percentile", "derived", "first", "last" ]
+            }
+          },
+          "expressions" : {
+            "type" : "boolean"
+          },
+          "having" : {
+            "$ref" : "#/components/schemas/wow.HavingDescriptor"
+          },
+          "sort" : {
+            "$ref" : "#/components/schemas/wow.AnalysisSortDescriptor"
+          },
+          "dense" : {
+            "type" : "boolean"
+          },
+          "dateUnits" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A calendar unit for `date-histogram`. Known values: `year`, `quarter`, `month`, `week`, `day`, `hour`, `minute`, `second`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "year", "quarter", "month", "week", "day", "hour", "minute", "second" ]
+            }
+          },
+          "dateParts" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A calendar part for `date-part`. Known values: `day-of-week`, `day-of-month`, `hour-of-day`, `month-of-year`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "day-of-week", "day-of-month", "hour-of-day", "month-of-year" ]
+            }
+          },
+          "dateDiffUnits" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A unit for `date-diff`. Known values: `second`, `minute`, `hour`, `day`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "second", "minute", "hour", "day" ]
+            }
+          },
+          "firstLastOrderBy" : {
+            "type" : "string"
+          },
+          "windows" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A derived window function. Known values: `total`, `running`, `previous`, `rank`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "total", "running", "previous", "rank" ]
+            }
+          },
+          "rootGroups" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "metrics", "approximate", "expressions", "having", "sort", "dense", "dateUnits", "dateParts", "dateDiffUnits", "windows", "rootGroups" ]
+      },
+      "wow.HavingDescriptor" : {
+        "type" : "object",
+        "properties" : {
+          "metrics" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A metric type allowed in `having`. Known values: `count`, `numeric`, `any`, `distinct-count`, `percentile`, `derived`, `first`, `last`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "count", "numeric", "any", "distinct-count", "percentile", "derived", "first", "last" ]
+            }
+          }
+        },
+        "required" : [ "metrics" ]
+      },
+      "wow.AnalysisSortDescriptor" : {
+        "type" : "object",
+        "properties" : {
+          "groups" : {
+            "type" : "boolean"
+          },
+          "metrics" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "groups", "metrics" ]
+      },
+      "wow.FieldDescriptor" : {
+        "type" : "object",
+        "description" : "One queryable field by its canonical logical path.",
+        "properties" : {
+          "path" : {
+            "type" : "string"
+          },
+          "role" : {
+            "type" : "string",
+            "description" : "The system role of a system field. Known values: `identity`, `aggregate-id`, `tenant-id`, `owner-id`, `space-id`, `deleted`, `event-time`, `first-event-time`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "identity", "aggregate-id", "tenant-id", "owner-id", "space-id", "deleted", "event-time", "first-event-time" ]
+          },
+          "types" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A value type this field holds. Known values: `string`, `integer`, `decimal`, `boolean`, `object`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "string", "integer", "decimal", "boolean", "object" ]
+            }
+          },
+          "kind" : {
+            "type" : "string",
+            "description" : "The structural kind of this field's value. Known values: `unknown`, `null`, `scalar`, `object`, `array`, `union`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "unknown", "null", "scalar", "object", "array", "union" ]
+          },
+          "nullable" : {
+            "type" : "boolean"
+          },
+          "semantic" : {
+            "$ref" : "#/components/schemas/wow.QuerySemanticType"
+          },
+          "enum" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.EnumValueDescriptor"
+            }
+          },
+          "title" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "sensitivity" : {
+            "$ref" : "#/components/schemas/wow.SensitivityDescriptor"
+          },
+          "project" : {
+            "type" : "boolean"
+          },
+          "filter" : {
+            "$ref" : "#/components/schemas/wow.FieldFilterDescriptor"
+          },
+          "sort" : {
+            "$ref" : "#/components/schemas/wow.FieldSortDescriptor"
+          },
+          "aggregate" : {
+            "$ref" : "#/components/schemas/wow.FieldAggregateDescriptor"
+          },
+          "scope" : {
+            "type" : "string"
+          },
+          "deprecated" : {
+            "$ref" : "#/components/schemas/wow.QueryDeprecation"
+          },
+          "aliases" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "path", "types", "kind", "nullable", "project", "filter", "sort", "aliases" ]
+      },
+      "wow.EnumValueDescriptor" : {
+        "type" : "object",
+        "properties" : {
+          "value" : {
+            "description" : "The declared enumeration value."
+          },
+          "description" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "value" ]
+      },
+      "wow.SensitivityDescriptor" : {
+        "type" : "object",
+        "properties" : {
+          "level" : {
+            "type" : "string",
+            "description" : "How much a sensitive field's raw value is protected. Known values: `display`, `confidential`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "display", "confidential" ]
+          },
+          "comparable" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "level", "comparable" ]
+      },
+      "wow.FieldFilterDescriptor" : {
+        "type" : "object",
+        "properties" : {
+          "operators" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A filter operator admitted on this field. Known values: `match-all`, `match-none`, `id`, `ids`, `aggregate-id`, `aggregate-ids`, `tenant-id`, `owner-id`, `space-id`, `and`, `or`, `nor`, `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts-with`, `ends-with`, `in`, `not-in`, `between`, `contains-all`, `is-empty`, `is-empty-string`, `is-not-empty-string`, `is-null`, `is-not-null`, `exists`, `not-exists`, `deletion`, `element-match`, `search`, `today`, `before-today`, `tomorrow`, `this-week`, `next-week`, `last-week`, `this-month`, `last-month`, `recent-days`, `earlier-days`, `yesterday`, `next-month`, `last-year`, `this-year`, `next-year`, `before-now`, `after-now`, `expression`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "match-all", "match-none", "id", "ids", "aggregate-id", "aggregate-ids", "tenant-id", "owner-id", "space-id", "and", "or", "nor", "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "contains-all", "is-empty", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists", "deletion", "element-match", "search", "today", "before-today", "tomorrow", "this-week", "next-week", "last-week", "this-month", "last-month", "recent-days", "earlier-days", "yesterday", "next-month", "last-year", "this-year", "next-year", "before-now", "after-now", "expression" ]
+            }
+          }
+        },
+        "required" : [ "operators" ]
+      },
+      "wow.FieldSortDescriptor" : {
+        "type" : "object",
+        "properties" : {
+          "paged" : {
+            "type" : "boolean"
+          },
+          "cursor" : {
+            "type" : "boolean"
+          },
+          "indexed" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "paged", "cursor" ]
+      },
+      "wow.FieldAggregateDescriptor" : {
+        "type" : "object",
+        "properties" : {
+          "groups" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "An aggregation group type admitted on this field. Known values: `terms`, `histogram`, `date-histogram`, `date-part`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "terms", "histogram", "date-histogram", "date-part" ]
+            }
+          },
+          "missingKey" : {
+            "type" : "boolean"
+          },
+          "functions" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A numeric aggregation function admitted on this field. Known values: `sum`, `avg`, `min`, `max`, `stddev`, `variance`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "sum", "avg", "min", "max", "stddev", "variance" ]
+            }
+          },
+          "distinctCount" : {
+            "type" : "boolean"
+          },
+          "percentile" : {
+            "type" : "boolean"
+          },
+          "any" : {
+            "type" : "boolean"
+          },
+          "firstLast" : {
+            "type" : "boolean"
+          },
+          "expressionInput" : {
+            "type" : "boolean"
+          },
+          "inMetricFilter" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "groups", "missingKey", "functions", "distinctCount", "percentile", "any", "firstLast", "expressionInput", "inMetricFilter" ]
+      },
+      "wow.ElementDescriptor" : {
+        "type" : "object",
+        "description" : "An array field whose elements can be filtered or aggregated.",
+        "properties" : {
+          "path" : {
+            "type" : "string"
+          },
+          "filter" : {
+            "type" : "boolean"
+          },
+          "aggregate" : {
+            "type" : "boolean"
+          },
+          "search" : {
+            "$ref" : "#/components/schemas/wow.SearchDescriptor"
+          }
+        },
+        "required" : [ "path", "filter", "aggregate" ]
+      },
+      "wow.DynamicFieldDescriptor" : {
+        "type" : "object",
+        "description" : "Fields under dynamic map keys, written with `{key}` placeholders.",
+        "properties" : {
+          "pattern" : {
+            "type" : "string"
+          },
+          "types" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A value type held under this map pattern. Known values: `string`, `integer`, `decimal`, `boolean`, `object`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "string", "integer", "decimal", "boolean", "object" ]
+            }
+          },
+          "kind" : {
+            "type" : "string",
+            "description" : "The structural kind of values under this map pattern. Known values: `unknown`, `null`, `scalar`, `object`, `array`, `union`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "unknown", "null", "scalar", "object", "array", "union" ]
+          },
+          "nullable" : {
+            "type" : "boolean"
+          },
+          "semantic" : {
+            "$ref" : "#/components/schemas/wow.QuerySemanticType"
+          },
+          "filter" : {
+            "$ref" : "#/components/schemas/wow.FieldFilterDescriptor"
+          },
+          "sort" : {
+            "$ref" : "#/components/schemas/wow.FieldSortDescriptor"
+          },
+          "aggregate" : {
+            "$ref" : "#/components/schemas/wow.FieldAggregateDescriptor"
+          },
+          "excludedKeys" : {
+            "type" : "array",
+            "items" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            },
+            "description" : "Map keys declared as fields of their own and excluded from this pattern, one sorted list per `{key}` slot in `pattern` order; omitted when no slot excludes any key."
+          }
+        },
+        "required" : [ "pattern", "types", "kind", "nullable", "filter", "sort" ]
+      },
+      "wow.ConstraintDescriptor" : {
+        "type" : "object",
+        "description" : "A combination rule that per-field listings cannot express.",
+        "properties" : {
+          "type" : {
+            "type" : "string",
+            "description" : "The combination rule. Known values: `cursor-unique-sort`, `count-requires-filter`, `starts-with-requires-prefix`, `parallel-array-sort`, `null-or-empty-as-missing`, `array-equality`, `aggregate-required`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "cursor-unique-sort", "count-requires-filter", "starts-with-requires-prefix", "parallel-array-sort", "null-or-empty-as-missing", "array-equality", "aggregate-required" ]
+          },
+          "appended" : {
+            "type" : "string"
+          },
+          "fields" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "type" ]
+      },
+      "wow.QuerySemanticType" : {
+        "description" : "What a field's value means beyond its type, discriminated by `type`. A later minor may add a `type`, which clients treat as having no semantic type.",
+        "oneOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "temporal-date"
+            }
+          },
+          "required" : [ "type" ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "temporal-epoch"
+            },
+            "timeUnit" : {
+              "type" : "string",
+              "enum" : [ "nanoseconds", "microseconds", "milliseconds", "seconds", "minutes", "hours", "days" ]
+            }
+          },
+          "required" : [ "type" ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "temporal-formatted"
+            },
+            "pattern" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "type", "pattern" ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "decimal"
+            },
+            "scale" : {
+              "type" : "integer",
+              "minimum" : 0,
+              "maximum" : 34
+            }
+          },
+          "required" : [ "type", "scale" ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "money"
+            },
+            "scale" : {
+              "type" : "integer",
+              "minimum" : 0,
+              "maximum" : 34
+            },
+            "currency" : {
+              "type" : "string"
+            },
+            "currencyField" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "type", "scale" ],
+          "oneOf" : [ {
+            "required" : [ "currency" ],
+            "not" : {
+              "required" : [ "currencyField" ]
+            }
+          }, {
+            "required" : [ "currencyField" ],
+            "not" : {
+              "required" : [ "currency" ]
+            }
+          } ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "duration"
+            },
+            "timeUnit" : {
+              "type" : "string",
+              "enum" : [ "nanoseconds", "microseconds", "milliseconds", "seconds", "minutes", "hours", "days" ]
+            }
+          },
+          "required" : [ "type", "timeUnit" ]
+        }, {
+          "type" : "object",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "const" : "reference"
+            },
+            "contextName" : {
+              "type" : "string"
+            },
+            "aggregateName" : {
+              "type" : "string"
+            },
+            "contextNameField" : {
+              "type" : "string"
+            },
+            "aggregateNameField" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "type" ],
+          "oneOf" : [ {
+            "required" : [ "contextName", "aggregateName" ],
+            "not" : {
+              "anyOf" : [ {
+                "required" : [ "contextNameField" ]
+              }, {
+                "required" : [ "aggregateNameField" ]
+              } ]
+            }
+          }, {
+            "required" : [ "contextNameField", "aggregateNameField" ],
+            "not" : {
+              "anyOf" : [ {
+                "required" : [ "contextName" ]
+              }, {
+                "required" : [ "aggregateName" ]
+              } ]
+            }
+          } ]
+        }, {
+          "type" : "object",
+          "description" : "A semantic type added by a later minor release.",
+          "properties" : {
+            "type" : {
+              "type" : "string",
+              "not" : {
+                "enum" : [ "temporal-date", "temporal-epoch", "temporal-formatted", "decimal", "money", "duration", "reference" ]
+              }
+            }
+          },
+          "required" : [ "type" ]
+        } ],
+        "x-wow-experimental" : true
+      },
+      "wow.QueryDeprecation" : {
+        "type" : "object",
+        "description" : "Marks a deprecated field; `message` says why or what to use instead when declared.",
+        "properties" : {
+          "message" : {
+            "type" : "string"
+          }
+        }
       },
       "wow.lifecycle.TransferOwner" : {
         "type" : "object",

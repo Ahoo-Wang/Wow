@@ -1248,6 +1248,9 @@ export function isProblem(value: unknown): value is Problem;
 export function isWowProblemError(error: unknown): error is WowProblemError;
 
 // @public
+export function iterateAll<R, FIELDS extends string = string, const INCLUDE extends FIELDS = FIELDS>(source: PagedSource<R, FIELDS>, query: Including<AllPagesQuery<FIELDS>, INCLUDE>, options?: ReadAllPagesOptions): AsyncGenerator<Projected<R, INCLUDE>, void, undefined>;
+
+// @public
 export function iterateAll<R, FIELDS extends string = string>(source: PagedSource<R, FIELDS>, query?: AllPagesQuery<FIELDS>, options?: ReadAllPagesOptions): AsyncGenerator<R, void, undefined>;
 
 // @public
@@ -1513,7 +1516,7 @@ export interface Problem {
 }
 
 // @public
-type Projected<R, INCLUDE extends string> = string extends INCLUDE ? R : PickPaths<R, INCLUDE>;
+type Projected<R, INCLUDE extends string> = [INCLUDE] extends [never] ? R : string extends INCLUDE ? R : PickPaths<R, INCLUDE>;
 
 // @public
 interface Projection<FIELDS extends string = string> {
@@ -1686,6 +1689,9 @@ const QueryValueTypes: Readonly<{
     readonly BOOLEAN: "boolean";
     readonly OBJECT: "object";
 }>;
+
+// @public
+export function readAllPages<R, FIELDS extends string = string, const INCLUDE extends FIELDS = FIELDS>(source: PagedSource<R, FIELDS>, query: Including<AllPagesQuery<FIELDS>, INCLUDE>, options?: ReadAllPagesOptions): Promise<Projected<R, INCLUDE>[]>;
 
 // @public
 export function readAllPages<R, FIELDS extends string = string>(source: PagedSource<R, FIELDS>, query?: AllPagesQuery<FIELDS>, options?: ReadAllPagesOptions): Promise<R[]>;

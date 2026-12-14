@@ -19,11 +19,13 @@ import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.ManifestSchema
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.openapi.Json.array
+import me.ahoo.wow.openapi.Json.constString
 import me.ahoo.wow.openapi.Json.experimental
 import me.ahoo.wow.openapi.Json.map
 import me.ahoo.wow.openapi.Json.nullable
 import me.ahoo.wow.openapi.Json.obj
 import me.ahoo.wow.openapi.Json.objectSchema
+import me.ahoo.wow.openapi.Json.open
 import me.ahoo.wow.openapi.Json.schemaRef
 import me.ahoo.wow.openapi.Json.type
 
@@ -50,6 +52,7 @@ internal object WowSchemas {
     const val DATASET_ENTRY: String = "wow.DatasetEntry"
     const val DATASET_LIST: String = "wow.DatasetList"
     const val MANIFEST: String = "wow.Manifest"
+    const val SYSTEM_EVENT: String = "wow.SystemEvent"
 
     /** The body of a `POST` service route that takes none: `{}`, sent for the type a `POST` takes (#7331). */
     val NO_BODY: Map<String, Any?> = obj(
@@ -222,6 +225,7 @@ internal object WowSchemas {
             mapOf("name" to STRING, "revision" to INTEGER, "body" to obj("description" to "The event as the log stores it.")),
             listOf("name", "revision", "body"),
         ),
+        SYSTEM_EVENT to systemEvent(),
         DATASET_ENTRY to objectSchema(
             mapOf(
                 "name" to STRING,
@@ -269,11 +273,11 @@ internal object WowSchemas {
     private const val REF = "\$ref"
     private const val MANIFEST_DEFS = "#/\$defs/"
 
-    /** The query bodies and answers. */
+    /** The query bodies, answers and capability descriptor. */
     private fun querySchemas(): Map<String, Any?> = linkedMapOf(
         SNAPSHOT to snapshotRecord(),
         EVENT_STREAM to eventStreamRecord(),
-        QUERY_REQUEST to queryRequest(),
+    ) + QueryRequestSchemas.all() + linkedMapOf(
         LIST_RESULT to objectSchema(
             mapOf("list" to array(obj()), "limited" to BOOLEAN),
             listOf("list", "limited"),
@@ -282,15 +286,15 @@ internal object WowSchemas {
         ),
         PAGED_LIST to objectSchema(
             mapOf("total" to type("integer", nullable = true), "exact" to BOOLEAN, "list" to array(obj())),
-            listOf("list"),
+            listOf("total", "exact", "list"),
             "One page; `total` is null when the query asked for no total, and a lower bound when `exact` is false.",
         ),
         CURSOR_PAGE to objectSchema(
             mapOf("list" to array(obj()), "nextCursor" to NULLABLE_STRING),
-            listOf("list"),
+            listOf("list", "nextCursor"),
             "One page of a cursor; `nextCursor` is null after the last.",
         ),
-        COUNT_RESULT to objectSchema(mapOf("count" to INTEGER, "exact" to BOOLEAN), listOf("count")),
+        COUNT_RESULT to objectSchema(mapOf("count" to INTEGER, "exact" to BOOLEAN), listOf("count", "exact")),
         AGGREGATION_RESULT to experimental(
             objectSchema(
                 mapOf("rows" to array(type("object"))),
@@ -298,11 +302,7 @@ internal object WowSchemas {
                 "The groups and metrics of an aggregation, one row per group: experimental, as `kind: aggregate` is.",
             ),
         ),
-        QUERY_DESCRIPTOR to type(
-            "object",
-            description = "What the query model can do on the backend the node runs: operations, fields and limits.",
-        ),
-    )
+    ) + QueryDescriptorSchemas.all()
 
     private fun commandResult(): Map<String, Any?> = objectSchema(
         linkedMapOf(
@@ -351,22 +351,6 @@ internal object WowSchemas {
         ),
         listOf("stage"),
     )
-
-    /**
-     * A value its Kotlin type keeps open, whose cases a minor may add to (#7317): a string with its known [values], so
-     * that a client a generator builds reads a later minor's value. Written as a plain `string`, which every generator
-     * reads as open, with the values in `examples` (JSON Schema 2020-12, OpenAPI 3.1's) and in the description: an
-     * `enum` would close it, and an `anyOf` of an `enum` and a `string` is read unevenly.
-     */
-    private fun open(values: List<String>, what: String): Map<String, Any?> = obj(
-        "type" to "string",
-        "description" to "$what Known values: ${values.joinToString { "`$it`" }}. $OPEN_VALUE",
-        "examples" to values,
-    )
-
-    /** The sentence every open value's description ends with ([open]). */
-    private const val OPEN_VALUE =
-        "A later minor may add a value, which a client reads leniently, as one it does not know."
 
     private fun functionInfo(): Map<String, Any?> = objectSchema(
         mapOf(
@@ -477,33 +461,41 @@ internal object WowSchemas {
             "among them, and is null while the stream is not stamped; a projection leaves fields out.",
     )
 
-    private fun queryRequest(): Map<String, Any?> = objectSchema(
-        linkedMapOf(
-            "kind" to obj(
-                "type" to "string",
-                "enum" to WowHttpContract.QUERY_KINDS,
-                "description" to "The query's kind; `aggregate` is experimental: it, `groupBy`, `metrics`, `having` " +
-                    "and its answer may still change in a 10.x minor.",
+    private fun systemEvent(): Map<String, Any?> = obj(
+        "description" to "A system event the kernel gives every aggregate: lifecycle and schedule events.",
+        "oneOf" to listOf(
+            committedSystemEvent("wow.lifecycle.AggregateDeleted", type("object")),
+            committedSystemEvent("wow.lifecycle.AggregateRestored", type("object")),
+            committedSystemEvent(
+                "wow.lifecycle.OwnerTransferred",
+                objectSchema(linkedMapOf("ownerId" to STRING), listOf("ownerId")),
             ),
-            "filter" to objectSchema(mapOf("op" to STRING), listOf("op"), "A filter expression of the query protocol."),
-            "projection" to objectSchema(mapOf("include" to array(STRING), "exclude" to array(STRING))),
-            "sort" to array(
+            committedSystemEvent(
+                "wow.lifecycle.SpaceTransferred",
+                objectSchema(linkedMapOf("spaceId" to STRING), listOf("spaceId")),
+            ),
+            committedSystemEvent(
+                "wow.schedule.ScheduleSet",
                 objectSchema(
-                    mapOf("field" to STRING, "direction" to obj("type" to "string", "enum" to listOf("asc", "desc"))),
-                    listOf("field", "direction"),
+                    linkedMapOf(
+                        "key" to STRING,
+                        "rule" to type("object"),
+                        "target" to schemaRef(AGGREGATE_REF),
+                        "commandType" to STRING,
+                        "command" to type("object", nullable = true),
+                    ),
+                    listOf("key", "rule", "target", "commandType", "command"),
                 ),
             ),
-            "limit" to INTEGER,
-            "pagination" to objectSchema(mapOf("index" to INTEGER, "size" to INTEGER)),
-            "total" to obj("type" to "string", "enum" to listOf("exact", "bounded", "none")),
-            "size" to INTEGER,
-            "cursor" to NULLABLE_STRING,
-            "elements" to array(type("object")),
-            "groupBy" to experimental(array(type("object"))),
-            "metrics" to experimental(array(type("object"))),
-            "having" to experimental(type("object", nullable = true)),
+            committedSystemEvent(
+                "wow.schedule.ScheduleCancelled",
+                objectSchema(linkedMapOf("key" to STRING), listOf("key")),
+            ),
         ),
-        listOf("kind"),
-        "A query: its `kind`, and the members of that kind's query.",
+    )
+
+    private fun committedSystemEvent(name: String, body: Map<String, Any?>): Map<String, Any?> = objectSchema(
+        linkedMapOf("name" to constString(name), "revision" to INTEGER, "body" to body),
+        listOf("name", "revision", "body"),
     )
 }

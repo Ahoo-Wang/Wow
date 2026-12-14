@@ -290,22 +290,16 @@ class OpenApiPathsTest {
     fun `a query's kind aggregate should be marked experimental, its members and its answer`() {
         @Suppress("UNCHECKED_CAST")
         val schemas = document.components("schemas") as Map<String, Map<String, Any?>>
-        schemas.getValue(WowSchemas.AGGREGATION_RESULT)["x-wow-experimental"].assert().isEqualTo(true)
-
-        @Suppress("UNCHECKED_CAST")
-        val members = schemas.getValue(WowSchemas.QUERY_REQUEST)["properties"] as Map<String, Map<String, Any?>>
-        listOf("groupBy", "metrics", "having").forEach { name ->
-            members.getValue(name)["x-wow-experimental"].assert().describedAs(name).isEqualTo(true)
-        }
-        listOf("kind", "filter", "sort", "limit", "cursor").forEach { name ->
-            members.getValue(name).assert().describedAs(name).doesNotContainKey("x-wow-experimental")
-        }
-        members.getValue("kind")["description"].toString().assert().contains("`aggregate` is experimental")
-        listOf(WowSchemas.LIST_RESULT, WowSchemas.COUNT_RESULT).forEach { name ->
-            schemas.getValue(name).assert().doesNotContainKey("x-wow-experimental")
-        }
-        OpenApiChecks.validate(document, WowSchemas.QUERY_REQUEST, """{"kind":"aggregate","groupBy":[{}]}""")
-            .assert().isEmpty()
+        val exp = listOf(WowSchemas.AGGREGATION_RESULT, QueryRequestSchemas.AGGREGATION_QUERY_REQUEST)
+        exp.forEach { schemas.getValue(it)["x-wow-experimental"].assert().describedAs(it).isEqualTo(true) }
+        val stable = listOf(WowSchemas.QUERY_REQUEST, WowSchemas.LIST_RESULT, WowSchemas.COUNT_RESULT)
+        stable.forEach { schemas.getValue(it).assert().describedAs(it).doesNotContainKey("x-wow-experimental") }
+        val req = schemas.getValue(WowSchemas.QUERY_REQUEST)
+        req["description"].toString().assert().contains("`aggregate` is experimental")
+        val ok = """{"kind":"aggregate","metrics":[{"type":"count","alias":"n"}]}"""
+        val bad = """{"kind":"aggregate","groupBy":[{}]}"""
+        OpenApiChecks.validate(document, WowSchemas.QUERY_REQUEST, ok).assert().isEmpty()
+        OpenApiChecks.validate(document, WowSchemas.QUERY_REQUEST, bad).assert().isNotEmpty()
     }
 
     @Test

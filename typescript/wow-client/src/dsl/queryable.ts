@@ -100,11 +100,50 @@ export interface CountResult {
   readonly exact: boolean;
 }
 
+/** A projection input accepted by query factories, keeping literal `include` arrays readonly. */
+type ProjectionInput = {
+  readonly include?: readonly string[];
+  readonly exclude?: readonly string[];
+};
+
 /** What `singleQuery`, `listQuery` and `pagedQuery` take in common. */
-type QueryOptions<FIELDS extends string = string> = Partial<Queryable<FIELDS>>;
+type QueryOptions<
+  FIELDS extends string = string,
+  P extends ProjectionInput = ProjectionInput,
+> = Omit<Partial<Queryable<FIELDS>>, 'projection'> & {
+  projection?: P;
+};
+
+/** The field paths named by a projection input `P`. */
+type ProjectionFields<P extends ProjectionInput> =
+  | (P extends { readonly include: readonly (infer I extends string)[] }
+      ? I
+      : never)
+  | (P extends { readonly exclude: readonly (infer E extends string)[] }
+      ? E
+      : never);
+
+/** The field union of a query built from `FIELDS` and projection input `P`. */
+type QueryFields<
+  FIELDS extends string,
+  P extends ProjectionInput,
+> = string extends FIELDS
+  ? [ProjectionFields<P>] extends [never]
+    ? string
+    : ProjectionFields<P>
+  : FIELDS | ProjectionFields<P>;
+
+/** A query `Q` whose `projection.include` stays narrow when `P` gives literal `include` paths. */
+type NarrowedQuery<Q, P extends ProjectionInput> = P extends {
+  readonly include: readonly (infer INCLUDE extends string)[];
+}
+  ? Q & { readonly projection: { readonly include: readonly INCLUDE[] } }
+  : Q;
 
 /**
- * Builds the body of a `single` query.
+ * Builds the body of a `single` query. When `projection.include` names literal
+ * paths, they stay narrow so `QueryModelClient.single` narrows its result
+ * ({@link Projected}).
  *
  * @param options.filter - What to match. Defaults to `filter.matchAll()`.
  * @param options.projection - Which fields to return. Optional.
@@ -116,16 +155,23 @@ type QueryOptions<FIELDS extends string = string> = Partial<Queryable<FIELDS>>;
  * singleQuery({ filter: filter.eq('status', 'ACTIVE') });
  * ```
  */
-export function singleQuery<FIELDS extends string = string>({
-  filter,
-  projection,
-  sort,
-}: QueryOptions<FIELDS> = {}): SingleQuery<FIELDS> {
-  return { filter: queryFilter(filter), projection, sort };
+export function singleQuery<
+  FIELDS extends string = string,
+  const P extends ProjectionInput = ProjectionInput,
+>({ filter, projection, sort }: QueryOptions<FIELDS, P> = {}): NarrowedQuery<
+  SingleQuery<QueryFields<FIELDS, P>>,
+  P
+> {
+  return { filter: queryFilter(filter), projection, sort } as NarrowedQuery<
+    SingleQuery<QueryFields<FIELDS, P>>,
+    P
+  >;
 }
 
 /**
- * Builds the body of a `list` or `stream` query.
+ * Builds the body of a `list` or `stream` query. When `projection.include`
+ * names literal paths, they stay narrow so `QueryModelClient.list`, `stream`
+ * and `streamRows` narrow their records ({@link Projected}).
  *
  * @param options.filter - What to match. Defaults to `filter.matchAll()`.
  * @param options.projection - Which fields to return. Optional.
@@ -141,17 +187,30 @@ export function singleQuery<FIELDS extends string = string>({
  * listQuery({ filter: filter.eq('status', 'ACTIVE'), limit: 20 });
  * ```
  */
-export function listQuery<FIELDS extends string = string>({
+export function listQuery<
+  FIELDS extends string = string,
+  const P extends ProjectionInput = ProjectionInput,
+>({
   filter,
   projection,
   sort,
   limit,
-}: QueryOptions<FIELDS> & { limit?: number } = {}): ListQuery<FIELDS> {
-  return { filter: queryFilter(filter), projection, sort, limit };
+}: QueryOptions<FIELDS, P> & { limit?: number } = {}): NarrowedQuery<
+  ListQuery<QueryFields<FIELDS, P>>,
+  P
+> {
+  return {
+    filter: queryFilter(filter),
+    projection,
+    sort,
+    limit,
+  } as NarrowedQuery<ListQuery<QueryFields<FIELDS, P>>, P>;
 }
 
 /**
- * Builds the body of a `paged` query.
+ * Builds the body of a `paged` query. When `projection.include` names literal
+ * paths, they stay narrow so `QueryModelClient.paged` narrows its records
+ * ({@link Projected}).
  *
  * @param options.filter - What to match. Defaults to `filter.matchAll()`.
  * @param options.projection - Which fields to return. Optional.
@@ -167,15 +226,24 @@ export function listQuery<FIELDS extends string = string>({
  * pagedQuery({ filter: filter.matchAll(), pagination: { index: 2, size: 20 }, total: 'exact' });
  * ```
  */
-export function pagedQuery<FIELDS extends string = string>({
+export function pagedQuery<
+  FIELDS extends string = string,
+  const P extends ProjectionInput = ProjectionInput,
+>({
   filter,
   projection,
   sort,
   pagination = { ...DEFAULT_PAGINATION },
   total,
-}: QueryOptions<FIELDS> & {
+}: QueryOptions<FIELDS, P> & {
   pagination?: Pagination;
   total?: TotalMode;
-} = {}): PagedQuery<FIELDS> {
-  return { filter: queryFilter(filter), projection, sort, pagination, total };
+} = {}): NarrowedQuery<PagedQuery<QueryFields<FIELDS, P>>, P> {
+  return {
+    filter: queryFilter(filter),
+    projection,
+    sort,
+    pagination,
+    total,
+  } as NarrowedQuery<PagedQuery<QueryFields<FIELDS, P>>, P>;
 }
