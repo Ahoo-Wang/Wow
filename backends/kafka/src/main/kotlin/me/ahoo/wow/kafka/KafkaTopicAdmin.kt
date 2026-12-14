@@ -121,6 +121,40 @@ class KafkaTopicAdmin(
     }
 
     /**
+     * Reads the cluster's Kafka version from `describeFeatures` (`metadata.version`, KIP-778) when present, falling
+     * back to a broker's `inter.broker.protocol.version` config for ZooKeeper clusters. Returns null when neither is
+     * available.
+     */
+    internal suspend fun brokerVersion(): String? = runInterruptible(dispatcher) {
+        val fromFeatures = try {
+            val metadata = admin.describeFeatures().featureMetadata().get()
+            val level = metadata.finalizedFeatures()[KafkaServerVersion.METADATA_VERSION_FEATURE]?.maxVersionLevel()
+                ?: metadata.supportedFeatures()[KafkaServerVersion.METADATA_VERSION_FEATURE]?.maxVersion()
+            level?.let(KafkaServerVersion::fromMetadataVersionLevel)
+        } catch (failure: ExecutionException) {
+            log.debug("Kafka describeFeatures did not yield metadata.version; falling back to broker config.", failure)
+            null
+        }
+        if (fromFeatures != null) {
+            return@runInterruptible fromFeatures
+        }
+        val nodes = try {
+            admin.describeCluster().nodes().get()
+        } catch (failure: ExecutionException) {
+            throw KafkaFailures.translate(failure.cause ?: failure)
+        }
+        val first = nodes.firstOrNull() ?: return@runInterruptible null
+        val resource = ConfigResource(ConfigResource.Type.BROKER, first.idString())
+        val configs = try {
+            admin.describeConfigs(listOf(resource)).all().get()
+        } catch (failure: ExecutionException) {
+            throw KafkaFailures.translate(failure.cause ?: failure)
+        }
+        configs[resource]?.get(KafkaServerVersion.INTER_BROKER_PROTOCOL_VERSION)?.value()?.trim()
+            ?.takeIf(String::isNotEmpty)
+    }
+
+    /**
      * The id the broker gave [topic] when it was created (KIP-516), another once the topic is deleted and created again;
      * null from a broker that keeps none (the zero id). A topic the broker does not know fails, as a read of it does.
      */

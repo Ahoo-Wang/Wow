@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
@@ -45,6 +46,7 @@ import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryViolation
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The ClickHouse dataset backend: binds each declared dataset to the table
@@ -63,10 +65,18 @@ class ClickHouseDatasetBindings @JvmOverloads constructor(
         options.settings,
         killTimeoutMillis = ClickHouseExecutor.killTimeoutMillis(client),
     )
+    private val versionChecked = AtomicBoolean(false)
+
+    private suspend fun checkServerVersionOnce() {
+        ClickHouseServerVersion.checkOnce(versionChecked, executor::serverVersion)
+    }
 
     override fun createBinding(key: QueryDataset): QueryBackendBinding<QueryBackend> {
         val storage = ClickHouseDatasetStorage.of(key, options.database)
-        val metadata = ClickHouseTableMetadata(options.metadataTtl) { executor.table(storage.database, storage.table) }
+        val metadata = ClickHouseTableMetadata(options.metadataTtl) {
+            checkServerVersionOnce()
+            executor.table(storage.database, storage.table)
+        }
         val access = key.scope.access?.let { bound ->
             val state = ClickHouseSinkSchema.stateOf(bound.aggregate)
             val columns = ClickHouseTableMetadata(options.metadataTtl) { executor.table(options.database, state) }

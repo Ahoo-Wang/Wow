@@ -41,6 +41,7 @@ import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.TimerStore
 import org.bson.Document
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 
 /**
@@ -235,13 +236,24 @@ internal class MongoStore(
         else -> null
     }
 
+    private val versionChecked = AtomicBoolean(false)
+
+    internal fun checkServerVersionOnce() {
+        MongoServerVersion.checkOnce(versionChecked, client, database, operationTimeout, name)
+    }
+
+    private fun <P : Any> opened(port: P, createSchema: () -> Unit): Opened<P> = Opened.of(port) {
+        checkServerVersionOnce()
+        createSchema()
+    }
+
     override fun openCheckpoints(): Opened<CheckpointStore> =
         MongoCheckpointStore(
             client,
             database,
             ddl = ddl,
             operationTimeout = operationTimeout
-        ).let { Opened.of(it, it::createSchema) }
+        ).let { opened(it, it::createSchema) }
 
     override fun openLeases(): Opened<LeaseStore> {
         arbitersWarned.value
@@ -251,7 +263,7 @@ internal class MongoStore(
             clock = config.clock,
             ddl = ddl,
             operationTimeout = operationTimeout
-        ).let { Opened.of(it, it::createSchema) }
+        ).let { opened(it, it::createSchema) }
     }
 
     override fun openLedger(): Opened<FailureLedger> =
@@ -261,7 +273,7 @@ internal class MongoStore(
             service = config.service,
             ddl = ddl,
             operationTimeout = operationTimeout,
-        ).let { Opened.of(it, it::createSchema) }
+        ).let { opened(it, it::createSchema) }
 
     override fun openReservations(): Opened<ReservationStore> =
         MongoReservationStore(
@@ -271,7 +283,7 @@ internal class MongoStore(
             ddl = ddl,
             sharding = sharding,
             operationTimeout = operationTimeout
-        ).let { Opened.of(it, it::createSchema) }
+        ).let { opened(it, it::createSchema) }
 
     /** What the server says of itself: asked once, outside development, by the first log or lease store opened. */
     private val hello = lazy { MongoTopology.hello(client) }
@@ -297,7 +309,7 @@ internal class MongoStore(
         replicated.value
         arbitersWarned.value
         return MongoEventLog(client, database, context, partitions, options = logOptions)
-            .let { Opened.of(it, it::createSchema) }
+            .let { opened(it, it::createSchema) }
     }
 
     override fun openSnapshots(context: String): Opened<SnapshotStore> =
@@ -310,7 +322,7 @@ internal class MongoStore(
             operationTimeout = operationTimeout,
             store = name,
             pool = gauge,
-        ).let { Opened.of(it, it::createSchema) }
+        ).let { opened(it, it::createSchema) }
 
     override fun openTimers(context: String, partitions: Int): Opened<TimerStore> =
         MongoTimerStore(
@@ -321,7 +333,7 @@ internal class MongoStore(
             ddl = ddl,
             sharding = sharding,
             operationTimeout = operationTimeout,
-        ).let { Opened.of(it, it::createSchema) }
+        ).let { opened(it, it::createSchema) }
 }
 
 /**

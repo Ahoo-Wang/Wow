@@ -100,6 +100,8 @@ class ElasticsearchEventSink internal constructor(
     private val capacity: Int = DEFAULT_CAPACITY,
     /** The most records one write takes, one `_bulk` request: see [Sink.maxBatch]. */
     override val maxBatch: Int = DEFAULT_MAX_BATCH,
+    /** One-shot advisory server version check run on first preparation. */
+    private val checkServerVersion: suspend () -> Unit = {},
 ) : Sink,
     AccessStamps {
     init {
@@ -357,6 +359,7 @@ class ElasticsearchEventSink internal constructor(
 
     /** Makes sure of the events index, once, as the DDL mode says. */
     suspend fun prepare() {
+        checkServerVersion()
         if (ensured) return
         indices.ensure(
             index,
@@ -435,7 +438,14 @@ class ElasticsearchEventSinks internal constructor(private val store: Elasticsea
     /** The Sink of [aggregate] of [context]. */
     fun sinkOf(context: String, aggregate: String): ElasticsearchEventSink =
         sinks.computeIfAbsent(AggregateType(context, aggregate)) { type ->
-            ElasticsearchEventSink(store.client, store.names, type, store.config.ddl, sinkRefresh(store.refresh))
+            ElasticsearchEventSink(
+                store.client,
+                store.names,
+                type,
+                store.config.ddl,
+                sinkRefresh(store.refresh),
+                checkServerVersion = store::checkServerVersionOnce,
+            )
         }
 
     override fun toString(): String = "ElasticsearchEventSinks(${store.name})"

@@ -15,9 +15,11 @@ package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.policy.GovernedAggregates
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The ClickHouse Sinks of a service: [sinkOf] gives the [ClickHouseSink] of an aggregate the
@@ -40,6 +42,7 @@ class ClickHouseSinks internal constructor(
 ) {
     private val tables = SinkTables(manifest, options)
     private val ambiguousFormer: Map<String, List<AggregateType>> = FormerTables.ambiguousOf(tables.types)
+    private val versionChecked = AtomicBoolean(false)
 
     init {
         val collisions = ClickHouseSinkSchema.collisionsOf(tables.types)
@@ -66,6 +69,7 @@ class ClickHouseSinks internal constructor(
             catalog = { catalogOf(schema) },
             maxBatchBytes = options.maxBatchBytes,
             ambiguousFormer = ambiguousFormer,
+            checkServerVersion = { ClickHouseServerVersion.checkOnce(versionChecked, statements::serverVersion) },
         )
     }
 
