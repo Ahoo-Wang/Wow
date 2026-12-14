@@ -712,6 +712,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             unreadableValue = hasAbstractDeserializer(settable),
             nullHandling = nullHandlingOf(settable),
             contentNullHandling = contentNullHandlingOf(settable),
+            backReference = member != null && isBackReference(member),
         )
     }
 
@@ -747,6 +748,10 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     private fun isManagedReference(member: AnnotatedMember) = attempt {
         introspector.findReferenceType(config, member)
     } != null
+
+    private fun isBackReference(member: AnnotatedMember) = attempt {
+        introspector.findReferenceType(config, member)?.isBackReference
+    } == true
 
     private companion object {
         const val JACKSON = "tools.jackson."

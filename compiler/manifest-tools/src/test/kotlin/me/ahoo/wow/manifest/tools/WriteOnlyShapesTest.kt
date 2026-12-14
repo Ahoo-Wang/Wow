@@ -181,13 +181,14 @@ class WriteOnlyShapesTest {
     }
 
     @Test
-    fun `a write-only property in an object that stays open is taken, its declared name removed by its path`() {
-        val completed = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Labelled::class.java))
+    fun `a write-only property in an object that stays open is taken on a command and refused on a state (#9180)`() {
+        val completed = SchemaIntrospector(javaClass.classLoader).complete(commandFragment(Labelled::class.java))
         SensitiveSchemas.writeOnlyIn(
             SchemaIntrospectorFixtures.defOf(completed, Labelled::class.java),
-            completed.defs
+            completed.defs,
         ).assert()
             .isEqualTo("secret")
+        unwritten(Labelled::class.java, "tags.secret")
     }
 
     @Test

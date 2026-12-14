@@ -13,11 +13,15 @@
 
 package me.ahoo.wow.manifest.tools
 
-import me.ahoo.wow.manifest.ContractShapes.Shape
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.databind.JavaType
+import tools.jackson.databind.deser.SettableBeanProperty
+import tools.jackson.databind.deser.bean.BeanDeserializerBase
+import tools.jackson.databind.deser.bean.BuilderBasedDeserializer
+import tools.jackson.databind.deser.impl.ObjectIdValueProperty
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.util.NameTransformer
 import java.lang.reflect.Modifier
@@ -78,10 +82,10 @@ internal object UnwrittenReads {
                 "aggregate from loading and its consumers from reading the event. Keep the value in a property Wow's " +
                 "JSON writes (a val, not write-only), or derive it as a computed getter",
         ) {
-            override fun written(owner: Node.Object): Set<String>? {
-                if (owner.open?.anyGetter != null) return null
-                return owner.properties.filter { it.written }.mapTo(HashSet()) { it.name } + owner.open?.appended.orEmpty()
-            }
+            override fun written(owner: Node.Object): Set<String> =
+                owner.properties.filter { it.written }.mapTo(HashSet()) { it.name } +
+                    listOfNotNull(owner.open?.anyGetter) +
+                    owner.open?.appended.orEmpty()
         },
         SNAPSHOT(
             "States",
@@ -99,9 +103,8 @@ internal object UnwrittenReads {
         ) {
             override fun written(owner: Node.Object): Set<String>? = WOW_JSON.written(owner)
 
-            // A back reference's reader sets it from the object that holds it, whatever the JSON holds.
-            override fun loses(property: Node.Property): Boolean =
-                super.loses(property) && Shape.MANAGED_REFERENCE !in property.shapes
+            // Only a back reference's reader sets it from the object that holds it, not a forward managed reference (#9180).
+            override fun loses(property: Node.Property): Boolean = super.loses(property) && !property.backReference
         },
         ;
 
@@ -172,6 +175,7 @@ internal object UnwrittenReads {
 
         private val walked = HashSet<Pair<WrittenModel, Int>>()
         private val checked = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+        private val checkedUnknowns = HashSet<JavaType>()
         private val unwrappedWalked = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
         private val checkedHiddenIds = IdentityHashMap<Node.Object, MutableSet<String>>()
 
@@ -188,9 +192,60 @@ internal object UnwrittenReads {
                 }
                 is Node.Reference -> walk(model, node.content, path)
                 is Node.Union -> unionAt(model, node, path)
-                is Node.Unknown, is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+                is Node.Unknown -> unknownAt(node, path)
+                is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
             }
         }
+
+        /**
+         * Inspects a bean written by Jackson's empty-bean `UnknownSerializer` (`{}`), such as a Java class whose every
+         * property is write-only (#9180): the written model holds it as [Node.Unknown], so its reader is consulted
+         * directly and any property the class reads that [writer] leaves out is refused.
+         */
+        private fun unknownAt(node: Node.Unknown, path: String) {
+            if (node.serializer != UNKNOWN_SERIALIZER || isPlatform(node.type.rawClass)) return
+            if (!checkedUnknowns.add(node.type)) return
+            val reading = writer.reader._deserializationContext()
+            val deserializer = unknownBeanDeserializer(reading, node.type) ?: return
+            val written = if (writer == Writer.COMMAND_BODY) {
+                CommandBodyJson.properties(node.type.rawClass).orEmpty()
+            } else {
+                emptySet()
+            }
+            val builder = deserializer is BuilderBasedDeserializer
+            unknownSettables(deserializer)
+                .filter { it.name !in written }
+                .filterNot { writer == Writer.SNAPSHOT && isBackReference(reading, it) }
+                .forEach { found += "${at(path, it.name)}, ${siteOf(node.type.rawClass, it, builder)}" }
+            if (deserializer.hasAnySetter()) {
+                found += entriesMessage(deserializer.handledType(), path)
+            }
+        }
+
+        private fun unknownBeanDeserializer(
+            reading: tools.jackson.databind.DeserializationContext,
+            type: JavaType,
+        ): BeanDeserializerBase? {
+            val deserializer = attempt {
+                reading.findContextualValueDeserializer(type, null)
+            } as? BeanDeserializerBase ?: return null
+            val creators = deserializer.valueInstantiator ?: return null
+            val readsProps = !creators.canCreateUsingDelegate() &&
+                (creators.canCreateFromObjectWith() || creators.canCreateUsingDefault())
+            return deserializer.takeIf { readsProps }
+        }
+
+        private fun unknownSettables(deserializer: BeanDeserializerBase): Sequence<SettableBeanProperty> =
+            (deserializer.properties().asSequence() + deserializer.creatorProperties().asSequence())
+                .filterNot { it is ObjectIdValueProperty }
+                .distinctBy { it.name }
+
+        private fun isBackReference(
+            reading: tools.jackson.databind.DeserializationContext,
+            settable: SettableBeanProperty,
+        ): Boolean = settable.member?.let { member ->
+            attempt { reading.annotationIntrospector.findReferenceType(reading.config, member)?.isBackReference } == true
+        } == true
 
         private fun unionAt(model: WrittenModel, union: Node.Union, path: String) {
             val readAs = union.readAs
@@ -278,7 +333,7 @@ internal object UnwrittenReads {
                 if (inner !== owner && !isPlatform(inner.type.rawClass) && checked.add(inner)) {
                     found += unwrittenInPlace(inner, path)
                 }
-                walk(model, property.node, if (platform) path else at(path, placed.name))
+                walk(model, property.node, if (platform || property.unwrapped != null) path else at(path, placed.name))
             }
             // A member written in its owner's place whose class writes nothing is placed nowhere: what it reads is lost
             // at any unwrapping depth (#9192).
@@ -333,10 +388,10 @@ internal object UnwrittenReads {
             val body = if (writer == Writer.COMMAND_BODY) {
                 writer.written(inner) ?: return emptyList()
             } else {
-                if (inner.open?.anyGetter != null) return emptyList()
                 emptySet()
             }
-            val writtenNames = inner.properties.filter { it.written }.mapTo(HashSet()) { it.name }
+            val writtenNames = inner.properties.filter { it.written }.mapTo(HashSet()) { it.name } +
+                listOfNotNull(inner.open?.anyGetter)
             val properties = inner.properties
                 .filter {
                     it.read != null && it.name !in writtenNames &&
@@ -359,22 +414,36 @@ internal object UnwrittenReads {
         }
 
         private fun entriesOf(owner: Node.Object, path: String): String? {
+            if (owner.open?.anyGetter != null) return null
             val anySetter = owner.anySetter ?: return null
+            return entriesMessage(anySetter, path)
+        }
+
+        private fun entriesMessage(anySetter: Class<*>, path: String): String {
             val reads = "the entries the @JsonAnySetter of ${anySetter.name} reads"
             return if (path.isEmpty()) reads else "$path, $reads"
         }
 
         private fun siteOf(owner: Node.Object, property: Node.Property): String {
             val reading = (property.reading ?: property.declaring ?: owner.type.rawClass).name
-            return when (property.read) {
-                Node.Read.BUILDER -> "a property of its builder $reading"
-                Node.Read.CREATOR -> "a constructor parameter of $reading"
-                Node.Read.SETTER -> "a setter of $reading"
-                Node.Read.SETTERLESS -> "a getter-only property of $reading"
-                else -> "a field of $reading"
-            }
+            return siteText(property.read, reading)
+        }
+
+        private fun siteOf(owner: Class<*>, settable: SettableBeanProperty, builder: Boolean): String {
+            val reading = (settable.member?.declaringClass ?: owner).name
+            return siteText(readKindOf(settable, builder), reading)
+        }
+
+        private fun siteText(read: Node.Read?, reading: String): String = when (read) {
+            Node.Read.BUILDER -> "a property of its builder $reading"
+            Node.Read.CREATOR -> "a constructor parameter of $reading"
+            Node.Read.SETTER -> "a setter of $reading"
+            Node.Read.SETTERLESS -> "a getter-only property of $reading"
+            else -> "a field of $reading"
         }
     }
+
+    private const val UNKNOWN_SERIALIZER = "tools.jackson.databind.ser.impl.UnknownSerializer"
 
     private fun isPlatform(type: Class<*>): Boolean = UNWALKED.any { type.name.startsWith(it) }
 

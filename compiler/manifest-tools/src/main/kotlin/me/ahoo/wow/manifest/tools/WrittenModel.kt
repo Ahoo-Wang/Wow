@@ -186,6 +186,7 @@ internal sealed interface WrittenNode {
         val nullHandling: NullHandling = NullHandling.SET,
         val contentSuppressed: Suppressed = Suppressed.NEVER,
         val contentNullHandling: NullHandling = NullHandling.SET,
+        val backReference: Boolean = false,
     ) {
         /** Whether the reader reads it and the writer writes none of it. */
         val writeOnly: Boolean get() = read != null && !written
