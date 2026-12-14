@@ -136,7 +136,7 @@ internal class ParkedRetries(
             ledger.amend(
                 entry.subscription,
                 entry.ref,
-                ParkedAmendment.Schedule(entry.revision, at)
+                ParkedAmendment.Schedule(entry.revision, at, entry.failedAt),
             )
         }
     }
@@ -196,7 +196,7 @@ internal class ParkedRetries(
     private suspend fun retryOnRequest(worker: SubscriptionWorker, entry: ParkedAggregate) {
         if (entry.skipOnly) {
             // What it asks can never run: the request is refused, taken off as read.
-            ledger.amend(entry.subscription, entry.ref, ParkedAmendment.TakeRequest(entry.revision))
+            ledger.amend(entry.subscription, entry.ref, ParkedAmendment.TakeRequest(entry.revision, entry.failedAt))
             return
         }
         if (claim(entry)) {
@@ -214,19 +214,28 @@ internal class ParkedRetries(
      */
     private suspend fun claim(entry: ParkedAggregate): Boolean {
         val until = clock.millis() + options.specOf(entry).claimTtl.inWholeMilliseconds
-        return ledger.amend(entry.subscription, entry.ref, ParkedAmendment.ClaimRequest(entry.revision, until)) != null
+        return ledger.amend(
+            entry.subscription,
+            entry.ref,
+            ParkedAmendment.ClaimRequest(entry.revision, until, entry.failedAt),
+        ) != null
     }
 
     private suspend fun retry(worker: SubscriptionWorker, entry: ParkedAggregate) {
         val spec = options.specOf(entry)
         val now = clock.millis()
-        val claimed = ledger.amend(entry.subscription, entry.ref, ParkedAmendment.ClaimRetry(entry.revision, now))
-            ?: return
+        val claimed = ledger.amend(
+            entry.subscription,
+            entry.ref,
+            ParkedAmendment.ClaimRetry(entry.revision, now, entry.failedAt),
+        ) ?: return
         logger.info {
             "Subscription ${entry.subscription} retries ${entry.ref}: retry ${claimed.retries} of ${spec.maxRetries}."
         }
         // Not failed again (resolved, or its partition stopped here), or retries left: nothing to tell.
-        if (worker.retry(entry.ref, acceptGaps = false) != RetryOutcome.PARKED || !claimed.exhausted(spec)) {
+        if (worker.retry(entry.ref, acceptGaps = false, failedAt = entry.failedAt) != RetryOutcome.PARKED ||
+            !claimed.exhausted(spec)
+        ) {
             return
         }
         val exhausted = ledger.parked(entry.subscription, entry.ref) ?: return

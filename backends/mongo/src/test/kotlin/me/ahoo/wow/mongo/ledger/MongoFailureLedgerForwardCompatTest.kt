@@ -17,6 +17,7 @@ import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
+import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.result.UpdateResult
 import io.mockk.every
 import io.mockk.mockk
@@ -145,5 +146,55 @@ class MongoFailureLedgerForwardCompatTest {
         val setStage = pipeline.captured.single().get("\$set", Document::class.java)
         val requestExpr = setStage.get(MongoFailureLedger.REQUEST, Document::class.java).toJson()
         requestExpr.assert().contains("\$in", "\$request", "\"retry\"")
+    }
+
+    @Test
+    fun `revision amendments fence on both revision and parking failure time (#9385)`(): Unit = runBlocking {
+        val spec = ParkedRetrySpec(3, 5.seconds, 10.seconds)
+
+        suspend fun filterJson(amendment: ParkedAmendment): String {
+            val filter = slot<Bson>()
+            val collection: MongoCollection<Document> = mockk {
+                every {
+                    findOneAndUpdate(
+                        capture(filter),
+                        any<Bson>(),
+                        any<FindOneAndUpdateOptions>(),
+                    )
+                } returns null
+            }
+            ledger(collection).amend(subscription, ref, amendment).assert().isNull()
+            return filter.captured.toBsonDocument().toJson()
+        }
+
+        val fenced = listOf(
+            ParkedAmendment.ClaimRetry(2L, 500L, 100L),
+            ParkedAmendment.Schedule(2L, 600L, 100L),
+            ParkedAmendment.ClaimRequest(2L, 700L, 100L),
+            ParkedAmendment.TakeRequest(2L, 100L),
+            ParkedAmendment.Restate(2L, "restated", 200L, 1, 150L, spec, Recoverable.UNRECOVERABLE, 100L),
+        )
+        fenced.forEach { amendment ->
+            val json = filterJson(amendment)
+            json.assert()
+                .describedAs("$amendment filter")
+                .contains(""""revision": 2""")
+                .contains(""""failed_at": 100""")
+        }
+
+        val unfenced = listOf(
+            ParkedAmendment.ClaimRetry(2L, 500L, null),
+            ParkedAmendment.Schedule(2L, 600L, null),
+            ParkedAmendment.ClaimRequest(2L, 700L, null),
+            ParkedAmendment.TakeRequest(2L, null),
+            ParkedAmendment.Restate(2L, "restated", 200L, 1, 150L, spec, Recoverable.UNRECOVERABLE, null),
+        )
+        unfenced.forEach { amendment ->
+            val json = filterJson(amendment)
+            json.assert()
+                .describedAs("$amendment filter")
+                .contains(""""revision": 2""")
+                .doesNotContain("failed_at")
+        }
     }
 }

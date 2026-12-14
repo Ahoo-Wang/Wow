@@ -130,9 +130,9 @@ internal class PostgresFailureLedgerTables(val name: String) {
      */
     val resolveIn = "DELETE FROM $table WHERE $MATCH AND partition = ? AND $OF_PARKING RETURNING *"
 
-    /** Claims a retry: the value is the start, then the key, then the revision read. */
+    /** Claims a retry: the value is the start, then the key, the revision read, and the parking's failure time. */
     val claimRetry = "UPDATE $table SET retries = retries + 1, last_retry_at = ?, $UNSCHEDULED, $NEXT_REVISION " +
-        "WHERE $MATCH AND revision = ? RETURNING *"
+        "WHERE $MATCH AND revision = ? AND $OF_PARKING RETURNING *"
 
     /** Marks the entry: the mark, the key, then the parking's failure time, or null for whichever is there. */
     val markRecoverable = "UPDATE $table SET recoverable = ?, $UNSCHEDULED, $NEXT_REVISION " +
@@ -141,18 +141,22 @@ internal class PostgresFailureLedgerTables(val name: String) {
     /** Leaves a request: the request, the key, then the parking's failure time, or null for whichever is there. */
     val request = "UPDATE $table SET request = ?, $UNSCHEDULED, $NEXT_REVISION WHERE $MATCH AND $OF_PARKING RETURNING *"
 
-    /** Schedules the next attempt, or the end of a request's claim: the time, then the key, then the revision read. */
-    val schedule = "UPDATE $table SET next_attempt_at = ?, $NEXT_REVISION WHERE $MATCH AND revision = ? RETURNING *"
+    /**
+     * Schedules the next attempt, or the end of a request's claim: the time, then the key, the revision read, and the
+     * parking's failure time.
+     */
+    val schedule = "UPDATE $table SET next_attempt_at = ?, $NEXT_REVISION " +
+        "WHERE $MATCH AND revision = ? AND $OF_PARKING RETURNING *"
 
     /**
      * Restates why the entry is parked and its retry state: the reason, the failure time, the retries, the last retry's
-     * start, the spec's three columns and the mark, then the key, then the revision read. The mark is the caller's
-     * statement of the entry's new state, written as given, as [markRecoverable] writes one.
+     * start, the spec's three columns and the mark, then the key, the revision read, and the parking's failure time.
+     * The mark is the caller's statement of the entry's new state, written as given, as [markRecoverable] writes one.
      */
     val restate = """
         UPDATE $table SET reason = ?, failed_at = ?, retries = ?, last_retry_at = ?, retry_max_retries = ?,
             retry_initial_backoff_millis = ?, retry_claim_ttl_millis = ?, recoverable = ?, $UNSCHEDULED, $NEXT_REVISION
-        WHERE $MATCH AND revision = ? RETURNING *
+        WHERE $MATCH AND revision = ? AND $OF_PARKING RETURNING *
     """.trimIndent()
 
     /**
@@ -165,8 +169,9 @@ internal class PostgresFailureLedgerTables(val name: String) {
         "(?, ?, ?, ?, ?, $KEPT_RECOVERABLE, $KEPT_REQUEST, ?, ?) " +
         "WHERE $MATCH AND revision = ? AND failed_at = ?"
 
-    /** Takes a request: the key, then the revision read. */
-    val takeRequest = "UPDATE $table SET request = NULL, $NEXT_REVISION WHERE $MATCH AND revision = ? RETURNING *"
+    /** Takes a request: the key, the revision read, and the parking's failure time. */
+    val takeRequest = "UPDATE $table SET request = NULL, $NEXT_REVISION " +
+        "WHERE $MATCH AND revision = ? AND $OF_PARKING RETURNING *"
 
     companion object {
         /**

@@ -272,7 +272,7 @@ class MongoFailureLedger(
     ): ParkedAggregate? {
         val key = keyFilter(subscription, ref)
         val (filter, update) = when (amendment) {
-            is ParkedAmendment.ClaimRetry -> at(key, amendment.revision) to
+            is ParkedAmendment.ClaimRetry -> ofParking(at(key, amendment.revision), amendment.failedAt) to
                 Updates.combine(Updates.inc(RETRIES, 1), Updates.set(LAST_RETRY_AT, amendment.at), UNSCHEDULED)
 
             is ParkedAmendment.MarkRecoverable -> ofParking(key, amendment.failedAt) to
@@ -280,13 +280,15 @@ class MongoFailureLedger(
 
             is ParkedAmendment.Request -> ofParking(key, amendment.failedAt) to
                 Updates.combine(Updates.set(REQUEST, WireNames.of(amendment.request)), UNSCHEDULED)
-            is ParkedAmendment.Schedule -> at(key, amendment.revision) to Updates.set(NEXT_ATTEMPT_AT, amendment.at)
+            is ParkedAmendment.Schedule -> ofParking(at(key, amendment.revision), amendment.failedAt) to
+                Updates.set(NEXT_ATTEMPT_AT, amendment.at)
             // A claim schedules the entry for when it ends: the request stays, for what it asks to settle.
-            is ParkedAmendment.ClaimRequest -> at(key, amendment.revision) to
+            is ParkedAmendment.ClaimRequest -> ofParking(at(key, amendment.revision), amendment.failedAt) to
                 Updates.set(NEXT_ATTEMPT_AT, amendment.until)
-            is ParkedAmendment.TakeRequest -> at(key, amendment.revision) to Updates.set(REQUEST, null)
+            is ParkedAmendment.TakeRequest -> ofParking(at(key, amendment.revision), amendment.failedAt) to
+                Updates.set(REQUEST, null)
             // The caller's statement of the entry's new state: its mark written as given, as a MarkRecoverable's.
-            is ParkedAmendment.Restate -> at(key, amendment.revision) to Updates.combine(
+            is ParkedAmendment.Restate -> ofParking(at(key, amendment.revision), amendment.parking) to Updates.combine(
                 Updates.set(REASON, amendment.reason),
                 Updates.set(FAILED_AT, amendment.failedAt),
                 Updates.set(RETRIES, amendment.retries),

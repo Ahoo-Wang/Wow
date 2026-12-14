@@ -327,29 +327,37 @@ public final class me/ahoo/wow/spi/ledger/ParkedAmendment$ApplyRetrySpec$Compani
 public final class me/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest : me/ahoo/wow/spi/ledger/ParkedAmendment {
 	public static final field Companion Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest$Companion;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFailedAt ()Ljava/lang/Long;
 	public final fun getRevision ()J
 	public final fun getUntil ()J
 	public fun hashCode ()I
 	public static final fun of (JJ)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest;
+	public static final fun of (JJLjava/lang/Long;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest$Companion {
 	public final fun of (JJ)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest;
+	public final fun of (JJLjava/lang/Long;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest$Companion;JJLjava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRequest;
 }
 
 public final class me/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRetry : me/ahoo/wow/spi/ledger/ParkedAmendment {
 	public static final field Companion Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRetry$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAt ()J
+	public final fun getFailedAt ()Ljava/lang/Long;
 	public final fun getRevision ()J
 	public fun hashCode ()I
 	public static final fun of (JJ)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRetry;
+	public static final fun of (JJLjava/lang/Long;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRetry;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRetry$Companion {
 	public final fun of (JJ)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRetry;
+	public final fun of (JJLjava/lang/Long;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRetry;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRetry$Companion;JJLjava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$ClaimRetry;
 }
 
 public final class me/ahoo/wow/spi/ledger/ParkedAmendment$MarkRecoverable : me/ahoo/wow/spi/ledger/ParkedAmendment {
@@ -391,6 +399,7 @@ public final class me/ahoo/wow/spi/ledger/ParkedAmendment$Restate : me/ahoo/wow/
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getFailedAt ()J
 	public final fun getLastRetryAt ()Ljava/lang/Long;
+	public final fun getParking ()Ljava/lang/Long;
 	public final fun getReason ()Ljava/lang/String;
 	public final fun getRecoverable ()Lme/ahoo/wow/api/ledger/Recoverable;
 	public final fun getRetries ()I
@@ -398,38 +407,49 @@ public final class me/ahoo/wow/spi/ledger/ParkedAmendment$Restate : me/ahoo/wow/
 	public final fun getRevision ()J
 	public fun hashCode ()I
 	public static final fun of (JLjava/lang/String;JILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$Restate;
+	public static final fun of (JLjava/lang/String;JILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Ljava/lang/Long;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$Restate;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/ledger/ParkedAmendment$Restate$Companion {
 	public final fun of (JLjava/lang/String;JILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$Restate;
+	public final fun of (JLjava/lang/String;JILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Ljava/lang/Long;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$Restate;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/ledger/ParkedAmendment$Restate$Companion;JLjava/lang/String;JILjava/lang/Long;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lme/ahoo/wow/api/ledger/Recoverable;Ljava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$Restate;
 }
 
 public final class me/ahoo/wow/spi/ledger/ParkedAmendment$Schedule : me/ahoo/wow/spi/ledger/ParkedAmendment {
 	public static final field Companion Lme/ahoo/wow/spi/ledger/ParkedAmendment$Schedule$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAt ()J
+	public final fun getFailedAt ()Ljava/lang/Long;
 	public final fun getRevision ()J
 	public fun hashCode ()I
 	public static final fun of (JJ)Lme/ahoo/wow/spi/ledger/ParkedAmendment$Schedule;
+	public static final fun of (JJLjava/lang/Long;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$Schedule;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/ledger/ParkedAmendment$Schedule$Companion {
 	public final fun of (JJ)Lme/ahoo/wow/spi/ledger/ParkedAmendment$Schedule;
+	public final fun of (JJLjava/lang/Long;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$Schedule;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/ledger/ParkedAmendment$Schedule$Companion;JJLjava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$Schedule;
 }
 
 public final class me/ahoo/wow/spi/ledger/ParkedAmendment$TakeRequest : me/ahoo/wow/spi/ledger/ParkedAmendment {
 	public static final field Companion Lme/ahoo/wow/spi/ledger/ParkedAmendment$TakeRequest$Companion;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFailedAt ()Ljava/lang/Long;
 	public final fun getRevision ()J
 	public fun hashCode ()I
 	public static final fun of (J)Lme/ahoo/wow/spi/ledger/ParkedAmendment$TakeRequest;
+	public static final fun of (JLjava/lang/Long;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$TakeRequest;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/ledger/ParkedAmendment$TakeRequest$Companion {
 	public final fun of (J)Lme/ahoo/wow/spi/ledger/ParkedAmendment$TakeRequest;
+	public final fun of (JLjava/lang/Long;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$TakeRequest;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/ledger/ParkedAmendment$TakeRequest$Companion;JLjava/lang/Long;ILjava/lang/Object;)Lme/ahoo/wow/spi/ledger/ParkedAmendment$TakeRequest;
 }
 
 public final class me/ahoo/wow/spi/ledger/ParkedRetrySpec {
