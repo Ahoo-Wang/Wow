@@ -75,6 +75,8 @@ internal class ElasticsearchStateMappings(
     private val rewriteRate: Int = DEFAULT_REWRITE_RATE,
     /** Times the looks at a rewrite's task ([ElasticsearchRewrites]); a test passes one it moves. */
     timeSource: TimeSource = TimeSource.Monotonic,
+    /** Page size of the paged fallback rewrite ([ElasticsearchPagedRewrite]); tests may lower it to force paging. */
+    rewritePageSize: Int = ElasticsearchPagedRewrite.DEFAULT_PAGE_SIZE,
 ) {
     /** The logical schemas each index was found to map already, so a load maps nothing twice. */
     private val managed = ConcurrentHashMap<String, LogicalQuerySchema>()
@@ -82,8 +84,22 @@ internal class ElasticsearchStateMappings(
     /** The indices [warnUnmappedAccess] warned of, each once. */
     private val warned = ConcurrentHashMap.newKeySet<String>()
 
+    private val pagedRewrite = ElasticsearchPagedRewrite(
+        client = client,
+        rewriteRate = rewriteRate,
+        pageSize = rewritePageSize,
+        timeSource = timeSource,
+    )
+
     /** The rewrites the indices owe, until their tasks end clean ([follow]). */
-    private val rewrites = ElasticsearchRewrites(client, ::rewrite, ::mapsAny, timeSource, clear = ::clearOwed)
+    private val rewrites = ElasticsearchRewrites(
+        client = client,
+        rewrite = ::rewrite,
+        mapped = ::mapsAny,
+        timeSource = timeSource,
+        clear = ::clearOwed,
+        rewritePaged = { index, _, active -> pagedRewrite.rewrite(index, active) },
+    )
 
     /**
      * Maps the payload fields of [schema] that [index] lacks, when [create] (`auto`), else only reports them

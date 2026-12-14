@@ -64,6 +64,15 @@ internal class ElasticsearchRewrites(
         CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineName("wow-elasticsearch-rewrites")),
     /** Clears the persisted rewrite debt for [fields] on [index] once the rewrite has ended (#8958). */
     private val clear: suspend (index: String, fields: List<String>) -> Unit = { _, _ -> },
+    /**
+     * Rewrites [index]'s earlier documents in pages, skipping documents refused with HTTP 400 so every other document
+     * is indexed (#8959). Runs when `_update_by_query` aborts on its first malformed document.
+     */
+    private val rewritePaged: suspend (
+        index: String,
+        fields: List<String>,
+        active: () -> Boolean,
+    ) -> PagedRewriteResult,
 ) {
     private val owed = ConcurrentHashMap<String, Debt>()
 
@@ -148,6 +157,7 @@ internal class ElasticsearchRewrites(
     private suspend fun look(index: String, debt: Debt) {
         try {
             if (debt.done) return finish(index, debt)
+            if (debt.paged) return runPaged(index, debt)
             val task = debt.task ?: return start(index, debt)
             val status = read(task)
             if (status != null && !status.completed()) return
@@ -184,16 +194,13 @@ internal class ElasticsearchRewrites(
                 finish(index, debt)
             }
             !ended.again -> {
-                debt.markDone()
-                log.error {
+                debt.usePaged()
+                log.warn {
                     "Elasticsearch index [$index]: the rewrite of its earlier documents for ${debt.fields} " +
-                        "${ended.why}. It is not run again: a document whose value does not fit the mapping of these " +
-                        "fields fails every run. The documents it did not reach are not found by these fields until " +
-                        "each is written again, or the index is rebuilt: a snapshot index by rebuilding its " +
-                        "aggregate's snapshots, an events index by raising its store's sink generation (Operate, " +
-                        "Elasticsearch, Rebuild)."
+                        "${ended.why}; continuing with a paged rewrite that skips documents whose values do not fit " +
+                        "the mapping."
                 }
-                finish(index, debt)
+                runPaged(index, debt)
             }
             else -> {
                 val wait = debt.backOff(clear = true)
@@ -203,6 +210,34 @@ internal class ElasticsearchRewrites(
                 }
             }
         }
+    }
+
+    /**
+     * Runs the paged skip-on-400 rewrite for [debt] on [index], then logs the refused documents (if any), marks the
+     * debt done and clears `_meta.wow_rewrite` (#8959). If the debt was superseded while paging, returns without
+     * modifying the newer debt.
+     */
+    private suspend fun runPaged(index: String, debt: Debt) {
+        val result = rewritePaged(index, debt.fields) { owed[index] === debt }
+        if (!result.completed || owed[index] !== debt) return
+        debt.markDone()
+        if (result.refusedCount > 0) {
+            log.error {
+                "Elasticsearch index [$index]: the paged rewrite of its earlier documents for ${debt.fields} " +
+                    "indexed ${result.updated} documents and skipped ${result.refusedCount} refused documents: " +
+                    "${result.describeRefused()}. It is not run again: documents whose values do not fit the " +
+                    "mapping of these fields fail every run. Those refused documents are not found by these fields " +
+                    "until each is written again, or the index is rebuilt: a snapshot index by rebuilding its " +
+                    "aggregate's snapshots, an events index by raising its store's sink generation (Operate, " +
+                    "Elasticsearch, Rebuild)."
+            }
+        } else {
+            log.info {
+                "Elasticsearch index [$index] indexed its earlier documents again for ${debt.fields} in pages " +
+                    "(${result.updated} updated)."
+            }
+        }
+        finish(index, debt)
     }
 
     /** Clears the persisted debt for [debt] on [index] and drops it from [owed], unless a newer debt replaced it. */
@@ -335,6 +370,16 @@ internal class ElasticsearchRewrites(
         @Volatile
         var unconfirmed: Boolean = false
             private set
+
+        /** Whether `_update_by_query` met a refused document and the rewrite now runs in pages (#8959). */
+        @Volatile
+        var paged: Boolean = false
+            private set
+
+        fun usePaged() {
+            paged = true
+            task = null
+        }
 
         /** Whether the rewrite itself ended (clean or given up), leaving only clearing the persisted `_meta` debt. */
         @Volatile
