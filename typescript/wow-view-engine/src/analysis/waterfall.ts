@@ -112,11 +112,12 @@ export function shapeWaterfall(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
   totals?: RecordData,
+  numericMetrics?: readonly string[],
 ): WaterfallData {
   const ordered = timeGroup(config, spec.x)
     ? forwardInTime(rows, row => row[spec.x])
     : rows;
-  const read = rowReader(config);
+  const read = rowReader(config, numericMetrics);
   let running = 0;
   let measured = 0;
   const steps = ordered.map((row): WaterfallStep => {
@@ -140,6 +141,7 @@ export function shapeWaterfall(
           totals,
           spec,
           config,
+          numericMetrics,
         )),
   };
 }
@@ -159,13 +161,16 @@ function totalOf(
   totals: RecordData | undefined,
   spec: WaterfallSpec,
   config: AnalysisViewConfig,
+  numericMetrics?: readonly string[],
 ): Pick<
   WaterfallData,
   'total' | 'totalWhole' | 'totalPartial' | 'totalUnmeasured'
 > {
   if (!stepped) return { total: sum };
   const whole =
-    totals === undefined ? UNMEASURED : wholeReader(config)(totals, spec.value);
+    totals === undefined
+      ? UNMEASURED
+      : wholeReader(config, numericMetrics)(totals, spec.value);
   if (whole !== UNMEASURED) return { total: whole, totalWhole: true };
   return measured > 0
     ? { total: sum, totalPartial: true }

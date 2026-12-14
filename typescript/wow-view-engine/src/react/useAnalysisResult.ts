@@ -32,6 +32,7 @@ import { drillGap, drillRecordConditions } from '../analysis/drill.js';
 import { movingWindow } from '../analysis/derived.js';
 import { valueOrderOf } from '../analysis/project.js';
 import { checkedMoney } from '../analysis/currency.js';
+import { numericColumns } from '../analysis/columns.js';
 import { shareRefusals } from '../analysis/shareCurrency.js';
 import { drawnChart } from '../analysis/drawnChart.js';
 import { hiddenMetricRoom, hiddenMetrics } from '../analysis/serverLines.js';
@@ -223,6 +224,7 @@ export function useAnalysisResult(
   // The moments of the question, read off its projection: a column that
   // reads as a date is one (`momentMetrics`), and no mark measures it.
   const moments = useMemo(() => momentColumns(columns), [columns]);
+  const numericMetrics = useMemo(() => [...numericColumns(columns)], [columns]);
   // And what each measures (`metricMeasure`), so a combo picked here puts a
   // count and an amount on two axes as the editor would.
   const measures = useMemo(() => measureColumns(columns), [columns]);
@@ -291,8 +293,12 @@ export function useAnalysisResult(
     () =>
       view !== null &&
       ran !== undefined &&
-      shareRefusals({ ...ran, chart, layout: 'chart' }, view.rows).length > 0,
-    [view, ran, chart],
+      shareRefusals(
+        { ...ran, chart, layout: 'chart' },
+        view.rows,
+        numericMetrics,
+      ).length > 0,
+    [view, ran, chart, numericMetrics],
   );
   const drawable = fitting && !refused;
   // Shaped as the runtime shaped it (`projectAnalysis`): day buckets stepped
@@ -308,22 +314,18 @@ export function useAnalysisResult(
             { ...ran, chart, layout: 'chart' },
             view.rows,
             view.overall,
-            {
-              ...(timeZone === undefined ? {} : { timeZone }),
-              ...(askedAt === undefined ? {} : { now: new Date(askedAt) }),
-              cutShort: view.truncated || view.atLimit !== undefined,
-              ...(view.splitWhole &&
-              ran.chart.cartesian?.x === chart.cartesian?.x
-                ? { splitWhole: view.splitWhole }
-                : {}),
-              ...(view.approximate ? { approximate: view.approximate } : {}),
-              ...(definition?.analysis
-                ? { valueOrder: valueOrderOf(definition, ran) }
-                : {}),
-            },
+            chartShapeContext(
+              view,
+              ran,
+              chart,
+              timeZone,
+              askedAt,
+              definition,
+              numericMetrics,
+            ),
           )
         : undefined,
-    [view, ran, chart, drawable, timeZone, askedAt, definition],
+    [view, ran, chart, drawable, timeZone, askedAt, definition, numericMetrics],
   );
   // A refused share of a whole stays the chart picked: its options — the
   // stack, the 100% box, the value — are how it is put right, and the
@@ -465,6 +467,30 @@ export function useAnalysisResult(
  * (`wantsWhole`): running would apply that too, which is not this gesture's
  * to do.
  */
+function chartShapeContext(
+  view: AnalysisProjection,
+  ran: AnalysisViewConfig,
+  chart: ChartSpec,
+  timeZone: string | undefined,
+  askedAt: number | undefined,
+  definition: DataViewDefinition | undefined,
+  numericMetrics: readonly string[],
+) {
+  return {
+    ...(timeZone === undefined ? {} : { timeZone }),
+    ...(askedAt === undefined ? {} : { now: new Date(askedAt) }),
+    cutShort: view.truncated || view.atLimit !== undefined,
+    ...(view.splitWhole && ran.chart.cartesian?.x === chart.cartesian?.x
+      ? { splitWhole: view.splitWhole }
+      : {}),
+    ...(view.approximate ? { approximate: view.approximate } : {}),
+    ...(definition?.analysis
+      ? { valueOrder: valueOrderOf(definition, ran) }
+      : {}),
+    ...(numericMetrics.length > 0 ? { numericMetrics } : {}),
+  };
+}
+
 function repair(
   analysis: Pick<
     AnalysisResultInput,

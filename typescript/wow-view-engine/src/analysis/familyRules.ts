@@ -28,7 +28,7 @@ import type { ChartContext } from './chartRefs.js';
 import { shapeBoxplot } from './boxplot.js';
 import { shapeCandlestick } from './candlestick.js';
 import { shapeCartesian } from './cartesian.js';
-import { rowReader } from './chartRows.js';
+import { metricReader, rowReader } from './chartRows.js';
 import {
   shapeHeatmap,
   shapePie,
@@ -150,6 +150,17 @@ const UNBOUND = (): undefined => undefined;
 /** A box is five numbers of one field, not one metric carried over. */
 const KEPT = (_chart: ChartSpec, next: ChartSpec): ChartSpec => next;
 
+/** `rowReader` for a family's `ShapeInput`. */
+const rowsOf = ({ config, context }: ShapeInput) =>
+  rowReader(config, context.numericMetrics);
+
+/** `metricReader` for a family's `ShapeInput`. */
+const metricsOf = ({ config, context }: ShapeInput) =>
+  metricReader(config, context.numericMetrics);
+
+/** `ShapeContext.numericMetrics` for a family's `ShapeInput`. */
+const numOf = ({ context }: ShapeInput) => context.numericMetrics;
+
 /** Every dimension a level, the lead their size. */
 function levelsFamily(
   family: 'sunburst' | 'tree' | 'sankey',
@@ -231,6 +242,7 @@ export const FAMILY_RULES = Object.freeze({
           context.splitWhole,
           context.now,
           totals,
+          context.numericMetrics,
         ),
         data =>
           data.timeline === true
@@ -253,8 +265,8 @@ export const FAMILY_RULES = Object.freeze({
         ? { ...next, pie: { ...chart.pie, value: lead } }
         : { ...next, pie: { category: '', value: lead } },
     fit: (chart, shape) => ({ ...chart, pie: pieSlots(chart.pie, shape) }),
-    shape: (chart, { config, rows }) =>
-      chart.pie && shapePie(chart.pie, rows, rowReader(config)),
+    shape: (chart, input) =>
+      chart.pie && shapePie(chart.pie, input.rows, rowsOf(input)),
     validate: pieIssues,
     boundTo: UNBOUND,
   },
@@ -277,6 +289,7 @@ export const FAMILY_RULES = Object.freeze({
         timeZone,
         context.now,
         context.valueOrder,
+        context.numericMetrics,
       ),
     validate: heatmapIssues,
     boundTo: UNBOUND,
@@ -291,8 +304,8 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       scatter: scatterSlots(chart.scatter, shape),
     }),
-    shape: (chart, { config, rows }) =>
-      chart.scatter && shapeScatter(chart.scatter, rows, rowReader(config)),
+    shape: (chart, input) =>
+      chart.scatter && shapeScatter(chart.scatter, input.rows, rowsOf(input)),
     validate: scatterIssues,
     boundTo: UNBOUND,
   },
@@ -315,8 +328,8 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       funnel: funnelSlots(chart.funnel, shape),
     }),
-    shape: (chart, { config, rows }) =>
-      chart.funnel && shapeFunnel(chart.funnel, config, rows),
+    shape: (chart, i) =>
+      chart.funnel && shapeFunnel(chart.funnel, i.config, i.rows, numOf(i)),
     validate: funnelIssues,
     boundTo: chart =>
       chart.funnel?.stages.from === 'group'
@@ -339,6 +352,7 @@ export const FAMILY_RULES = Object.freeze({
         timeZone,
         now: context.now,
         cutShort: context.cutShort,
+        numericMetrics: context.numericMetrics,
       }),
     validate: cardIssues,
     boundTo: UNBOUND,
@@ -353,8 +367,9 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       waterfall: waterfallSlots(chart.waterfall, shape),
     }),
-    shape: (chart, { config, rows, totals }) =>
-      chart.waterfall && shapeWaterfall(chart.waterfall, config, rows, totals),
+    shape: (chart, i) =>
+      chart.waterfall &&
+      shapeWaterfall(chart.waterfall, i.config, i.rows, i.totals, numOf(i)),
     validate: waterfallIssues,
     boundTo: UNBOUND,
   },
@@ -368,8 +383,8 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       treemap: treemapSlots(chart.treemap, shape),
     }),
-    shape: (chart, { config, rows }) =>
-      chart.treemap && shapeTreemap(chart.treemap, rows, rowReader(config)),
+    shape: (chart, input) =>
+      chart.treemap && shapeTreemap(chart.treemap, input.rows, rowsOf(input)),
     validate: treemapIssues,
     boundTo: UNBOUND,
   },
@@ -389,6 +404,7 @@ export const FAMILY_RULES = Object.freeze({
         (context.approximate ?? DEFAULT_APPROXIMATE_METRICS).includes(
           AggregationMetricTypes.PERCENTILE,
         ),
+        context.numericMetrics,
       ),
     validate: boxplotIssues,
     boundTo: UNBOUND,
@@ -400,8 +416,9 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       candlestick: candlestickSlots(chart.candlestick, shape),
     }),
-    shape: (chart, { rows }) =>
-      chart.candlestick && shapeCandlestick(chart.candlestick, rows),
+    shape: (chart, input) =>
+      chart.candlestick &&
+      shapeCandlestick(chart.candlestick, input.rows, metricsOf(input)),
     validate: candlestickIssues,
     boundTo: UNBOUND,
   },
@@ -415,44 +432,46 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       gauge: gaugeSlots(chart.gauge, shape),
     }),
-    shape: (chart, { config, rows }) =>
-      chart.gauge && shapeGauge(chart.gauge, rows, rowReader(config)),
+    shape: (chart, input) =>
+      chart.gauge && shapeGauge(chart.gauge, input.rows, rowsOf(input)),
     validate: gaugeIssues,
     boundTo: UNBOUND,
   },
   radar: {
     ...profileFamily('radar'),
-    shape: (chart, { config, rows }) =>
-      chart.radar && shapeRadar(chart.radar, config, rows),
+    shape: (chart, i) =>
+      chart.radar && shapeRadar(chart.radar, i.config, i.rows, numOf(i)),
     validate: profileIssues,
     boundTo: UNBOUND,
   },
   parallel: {
     ...profileFamily('parallel'),
-    shape: (chart, { config, rows }) =>
-      chart.parallel && shapeParallel(chart.parallel, config, rows),
+    shape: (chart, i) =>
+      chart.parallel &&
+      shapeParallel(chart.parallel, i.config, i.rows, numOf(i)),
     validate: profileIssues,
     boundTo: UNBOUND,
   },
   sunburst: {
     ...levelsFamily('sunburst'),
-    shape: (chart, { config, rows }) =>
+    shape: (chart, i) =>
       chart.sunburst &&
-      shapeHierarchy('sunburst', chart.sunburst, config, rows),
+      shapeHierarchy('sunburst', chart.sunburst, i.config, i.rows, numOf(i)),
     validate: levelled,
     boundTo: UNBOUND,
   },
   tree: {
     ...levelsFamily('tree'),
-    shape: (chart, { config, rows }) =>
-      chart.tree && shapeHierarchy('tree', chart.tree, config, rows),
+    shape: (chart, i) =>
+      chart.tree &&
+      shapeHierarchy('tree', chart.tree, i.config, i.rows, numOf(i)),
     validate: levelled,
     boundTo: UNBOUND,
   },
   sankey: {
     ...levelsFamily('sankey'),
-    shape: (chart, { config, rows }) =>
-      chart.sankey && shapeSankey(chart.sankey, config, rows),
+    shape: (chart, i) =>
+      chart.sankey && shapeSankey(chart.sankey, i.config, i.rows, numOf(i)),
     validate: levelled,
     boundTo: UNBOUND,
   },
@@ -469,7 +488,13 @@ export const FAMILY_RULES = Object.freeze({
     shape: (chart, { config, rows, context, timeZone }) =>
       chart.calendar &&
       withUnfinished(
-        shapeCalendar(chart.calendar, config, rows, timeZone),
+        shapeCalendar(
+          chart.calendar,
+          config,
+          rows,
+          timeZone,
+          context.numericMetrics,
+        ),
         data =>
           unfinishedBucket(
             config,
@@ -495,7 +520,14 @@ export const FAMILY_RULES = Object.freeze({
     shape: (chart, { config, rows, context, timeZone }) =>
       chart.themeRiver &&
       withUnfinished(
-        shapeThemeRiver(chart.themeRiver, config, rows, timeZone, context.now),
+        shapeThemeRiver(
+          chart.themeRiver,
+          config,
+          rows,
+          timeZone,
+          context.now,
+          context.numericMetrics,
+        ),
         data =>
           unfinishedBucket(
             config,
@@ -515,7 +547,8 @@ export const FAMILY_RULES = Object.freeze({
       map: { region: '', ...chart.map, value: lead },
     }),
     fit: (chart, shape) => ({ ...chart, map: mapSlots(chart.map, shape) }),
-    shape: (chart, { rows }) => chart.map && shapeMap(chart.map, rows),
+    shape: (chart, input) =>
+      chart.map && shapeMap(chart.map, input.rows, metricsOf(input)),
     validate: mapIssues,
     boundTo: chart => chart.map?.region,
   },

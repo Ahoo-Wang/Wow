@@ -40,6 +40,25 @@ export function isExactNumberText(value: unknown): value is `${number}` {
 }
 
 /**
+ * The number a reader measures a value by (#9149): a `number` as it is; a
+ * number's exact text (`isExactNumberText`) by its double where `text`
+ * says the value is a number (every non-value metric, and a value metric
+ * whose field has `kind === 'number'`, #9152); anything else nothing. A
+ * point drawn from `'9007199254740993'` is drawn at `9007199254740992`, and
+ * its tooltip, reading table, data label and gauge value say that number,
+ * so a mark and its words agree; a table cell, a card's headline and an
+ * export keep the text. Where `text` is false, a digit string is no number:
+ * it may be a string field's value, an id or a code.
+ */
+export function measuredNumber(
+  value: unknown,
+  text: boolean,
+): number | undefined {
+  if (typeof value === 'number') return value;
+  return text && isExactNumberText(value) ? Number(value) : undefined;
+}
+
+/**
  * A decimal as a sign, its significant digits and the power of ten they
  * are multiplied by: `-12.50` is `-`, `'125'`, `-1`. Zero has no digits and
  * no sign, so `0`, `-0` and `0.00` are one value.
@@ -120,4 +139,65 @@ function compareMagnitudes(a: DecimalParts, b: DecimalParts): number {
   const left = a.digits.padEnd(width, '0');
   const right = b.digits.padEnd(width, '0');
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/**
+ * Exact decimal sum of finite numbers and exact number texts, as a canonical
+ * decimal text (`'0'`, `'-12.5'`, `'9007199254740995'`), or `null` when any
+ * entry is not finite. Uses `BigInt` on scaled significands so sums past
+ * `2^53` or 15–17 decimal digits never round (#9149).
+ */
+export function exactDecimalSum(
+  values: readonly (number | `${number}`)[],
+): `${number}` | null {
+  const parsed: DecimalParts[] = [];
+  for (const value of values) {
+    const parts = decimalParts(String(value));
+    if (parts === null) return null;
+    if (parts.digits !== '') parsed.push(parts);
+  }
+  if (parsed.length === 0) return '0';
+  let minExponent = parsed[0].exponent;
+  for (let index = 1; index < parsed.length; index += 1) {
+    if (parsed[index].exponent < minExponent)
+      minExponent = parsed[index].exponent;
+  }
+  let scaled = 0n;
+  for (const part of parsed) {
+    const magnitude =
+      BigInt(part.digits) * 10n ** BigInt(part.exponent - minExponent);
+    scaled += part.negative ? -magnitude : magnitude;
+  }
+  return formatScaledDecimal(scaled, minExponent);
+}
+
+/**
+ * Exact decimal difference `a - b` of finite numbers or exact number texts,
+ * as a canonical decimal text, or `null` when either entry is not finite.
+ */
+export function exactDecimalDiff(
+  a: number | `${number}`,
+  b: number | `${number}`,
+): `${number}` | null {
+  const negated: number | `${number}` =
+    typeof b === 'number'
+      ? -b
+      : ((b.startsWith('-') ? b.slice(1) : `-${b}`) as `${number}`);
+  return exactDecimalSum([a, negated]);
+}
+
+function formatScaledDecimal(scaled: bigint, exponent: number): `${number}` {
+  if (scaled === 0n) return '0';
+  const sign = scaled < 0n ? '-' : '';
+  let digits = (scaled < 0n ? -scaled : scaled).toString();
+  let exp = exponent;
+  while (exp < 0 && digits.endsWith('0')) {
+    digits = digits.slice(0, -1);
+    exp += 1;
+  }
+  if (exp >= 0) return `${sign}${digits}${'0'.repeat(exp)}` as `${number}`;
+  const split = digits.length + exp;
+  if (split > 0)
+    return `${sign}${digits.slice(0, split)}.${digits.slice(split)}` as `${number}`;
+  return `${sign}0.${'0'.repeat(-split)}${digits}` as `${number}`;
 }

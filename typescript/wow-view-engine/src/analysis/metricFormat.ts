@@ -391,6 +391,26 @@ export function momentMetrics(
 }
 
 /**
+ * The `ANY`, `FIRST` and `LAST` metrics whose field is a number
+ * (`FieldDefinition.kind === 'number'`), by alias (#9152): their exact
+ * number text is measured by its double just like a numeric function's,
+ * while a string field's digits stay unmeasured.
+ */
+export function numericValueMetrics(
+  metrics: readonly AnalysisMetric[],
+  fields: ReadonlyMap<string, Pick<FieldDefinition, 'kind'>>,
+): Set<string> {
+  const numeric = new Set<string>();
+  for (const metric of metrics) {
+    if (!isValueMetric(metric)) continue;
+    const name = metricFieldOf(metric);
+    if (name !== undefined && fields.get(name)?.kind === 'number')
+      numeric.add(metric.alias);
+  }
+  return numeric;
+}
+
+/**
  * What a metric's number is a quantity of, as one token: two metrics with
  * the same token can share a scale, two with different ones cannot — a
  * count of orders drawn on the scale of their amount lies flat along zero.

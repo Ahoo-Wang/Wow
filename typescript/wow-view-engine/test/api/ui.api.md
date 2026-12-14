@@ -4892,6 +4892,7 @@ interface MetricCardData {
     cut?: {
         limit: number;
     };
+    measured?: number;
     period?: MetricPeriod;
     // (undocumented)
     target?: number;

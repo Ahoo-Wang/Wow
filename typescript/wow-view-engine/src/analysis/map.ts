@@ -12,7 +12,7 @@
  */
 
 import type { MapSpec, RecordData } from '../model/index.js';
-import { measuredRows } from './chartRows.js';
+import { measure, measuredRows, type RowReader } from './chartRows.js';
 
 /** One region of a map: a value of the region dimension and its number. */
 export interface MapRegion {
@@ -42,8 +42,12 @@ export interface MapData {
  * the ones it could not place (`drawnRegions` in `/ui`); the scale's ends
  * are measured regions only, never a 0 written in.
  */
-export function shapeMap(spec: MapSpec, rows: readonly RecordData[]): MapData {
-  const { drawn, omitted } = measuredRows(rows, [spec.value]);
+export function shapeMap(
+  spec: MapSpec,
+  rows: readonly RecordData[],
+  read: RowReader = measure,
+): MapData {
+  const { drawn, omitted } = measuredRows(rows, [spec.value], read);
   const regions: MapRegion[] = drawn.map(({ row, values }) => ({
     group: row[spec.region],
     value: values[0],

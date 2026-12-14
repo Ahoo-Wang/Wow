@@ -2256,6 +2256,7 @@ export interface MetricCardData {
     cut?: {
         limit: number;
     };
+    measured?: number;
     period?: MetricPeriod;
     // (undocumented)
     target?: number;
@@ -3157,6 +3158,7 @@ export interface ShapeContext {
     approximate?: readonly string[];
     cutShort?: boolean;
     now?: Date;
+    numericMetrics?: readonly string[];
     splitWhole?: readonly RecordData[];
     timeZone?: string;
     valueOrder?: Readonly<Record<string, readonly (string | number)[]>>;

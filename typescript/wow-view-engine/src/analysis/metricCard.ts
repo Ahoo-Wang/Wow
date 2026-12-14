@@ -13,25 +13,21 @@
 
 import type {
   AggregationDateUnitName,
-  AnalysisDerivedExpression,
   AnalysisViewConfig,
   RecordData,
 } from '../model/index.js';
-import {
-  AggregationExpressionOperators,
-  AggregationMetricTypes,
-  DerivedExpressionTypes,
-  SortDirections,
-} from '../model/index.js';
+import { SortDirections } from '../model/index.js';
+import { isExactNumberText, measuredNumber } from '../model/values.js';
 import {
   absenceReader,
   answeredEmpty,
-  measure,
+  measuresExactText,
+  metricReader,
   orNull,
   rowReader,
   type RowReader,
-  wholeReader,
   UNMEASURED,
+  wholeReader,
 } from './chartRows.js';
 import {
   appliedWindow,
@@ -43,15 +39,16 @@ import {
   type DateGroup,
 } from './timeAxis.js';
 import { bucketReach, metricReach } from './metricWindow.js';
-import { isAdditiveMetric, readsOffSums } from './additive.js';
+import { isAdditiveMetric } from './additive.js';
 import { previousCompanion, yearAgoAlias } from './serverLines.js';
+import { companionAliases, currenciesAcross } from './currency.js';
 import {
-  amountCurrency,
-  companionAliases,
-  currenciesAcross,
-  derivedOperands,
-} from './currency.js';
-import { companionReading, joinCurrencies } from '../model/currency.js';
+  apartIn,
+  changeOf,
+  deltaOf,
+  exactMeasured,
+  summed,
+} from './metricMath.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -63,9 +60,18 @@ export interface MetricCardData {
    * The headline. A number, except for a moment (`momentMetrics`) a source
    * answered as text — the latest of a day kept as `2026-09-18` — which is
    * written out as its column reads it rather than dropped for not being
-   * one; nothing is measured, compared or aimed at over a moment.
+   * one; nothing is measured, compared or aimed at over a moment. A number
+   * the source sent as its exact text is that text, as its column shows it
+   * (#9149); what it is compared and aimed at with is its double
+   * (`measured`).
    */
   value: number | string | null;
+  /**
+   * The double a headline that is a number's exact text is measured by: the
+   * number its target bar is drawn at (#9149). Left out where the headline
+   * is a number, or a text that is no number.
+   */
+  measured?: number;
   /**
    * The headline against another metric. `unmatched` where the question's
    * dates cut either metric's own dates short, or miss one altogether
@@ -220,7 +226,7 @@ export function metricCard(
       : undefined;
   const last =
     lastBefore && trend?.against === 'previous-year'
-      ? yearAgo(spec.metric, lastBefore)
+      ? yearAgo(spec.metric, lastBefore, config, context.numericMetrics)
       : lastBefore;
   const wholeUnknown =
     trend !== undefined &&
@@ -236,20 +242,32 @@ export function metricCard(
         ? (totals ??
           (wholeUnknown
             ? {}
-            : summed(config, rows, bucketReach(config, context))))
+            : summed(
+                config,
+                rows,
+                bucketReach(config, context),
+                context.numericMetrics,
+              )))
         : (last?.row ?? {});
 
+  // A bucket as a mark reads it: a number's exact text by its double where
+  // the metric's value is a number (#9149, #9152).
+  const measured = metricReader(config, context.numericMetrics);
   // The ungrouped answer — the one row without a trend, the totals row
   // over one — reads an additive metric it answered null over no records
   // as its known 0 (`answeredEmpty`).
   const read: RowReader = !trend
-    ? rowReader(config)
+    ? rowReader(config, context.numericMetrics)
     : totals !== undefined && headline === totals
-      ? wholeReader(config)
-      : measure;
+      ? wholeReader(config, context.numericMetrics)
+      : measured;
   const value = orNull(read(headline, spec.metric));
+  const rawValue = exactMeasured(headline, spec.metric, read);
   const compare = spec.compare
     ? orNull(read(headline, spec.compare.metric))
+    : null;
+  const rawCompare = spec.compare
+    ? exactMeasured(headline, spec.compare.metric, read)
     : null;
   const reach = spec.compare
     ? metricReach(config, context)
@@ -258,9 +276,15 @@ export function metricCard(
     spec.compare !== undefined &&
     (reach.has(spec.metric) || reach.has(spec.compare.metric));
   const written = headline[spec.metric];
+  // A number's exact text is shown as it came; a text that is no number
+  // (a moment) is shown too, measured or not.
+  const exact = value !== null && isExactNumberText(written);
   return {
     type: 'metric',
-    value: value ?? (typeof written === 'string' ? written : null),
+    value: exact
+      ? written
+      : (value ?? (typeof written === 'string' ? written : null)),
+    ...(exact && value !== null ? { measured: value } : {}),
     ...(spec.compare
       ? {
           compare: unmatched
@@ -275,7 +299,7 @@ export function metricCard(
                   spec.compare.metric,
                 )
                   ? null
-                  : deltaOf(value, compare, spec.compare.mode),
+                  : deltaOf(rawValue, rawCompare, spec.compare.mode),
               },
         }
       : {}),
@@ -283,11 +307,11 @@ export function metricCard(
     ...(trend
       ? {
           trend: buckets.map(bucket => {
-            const value = orNull(measure(bucket, spec.metric));
+            const point = orNull(measured(bucket, spec.metric));
             return FILLED.get(bucket)?.has(spec.metric) === true &&
-              value !== null
-              ? { x: bucket[trend.x], value, filled: true as const }
-              : { x: bucket[trend.x], value };
+              point !== null
+              ? { x: bucket[trend.x], value: point, filled: true as const }
+              : { x: bucket[trend.x], value: point };
           }),
         }
       : {}),
@@ -341,6 +365,8 @@ interface MetricContext {
   now: Date | undefined;
   /** The rows are the first groups of more (`ShapeContext.cutShort`). */
   cutShort?: boolean;
+  /** `ANY`/`FIRST`/`LAST` metric aliases over `kind === 'number'` fields (#9152). */
+  numericMetrics?: readonly string[];
 }
 
 /**
@@ -476,13 +502,20 @@ function lastPeriod(
   const adjacent =
     before && before.whole.to === at.whole.from ? before : undefined;
   const matched = adjacent && sameCut(adjacent, at) ? adjacent : undefined;
-  const value = orNull(measure(at.row, metric));
-  const was = matched ? orNull(measure(matched.row, metric)) : null;
+  const read = metricReader(config, context.numericMetrics);
+  const rawValue = exactMeasured(at.row, metric, read);
+  const was = matched ? orNull(read(matched.row, metric)) : null;
+  const rawWas = matched ? exactMeasured(matched.row, metric, read) : null;
   // A dollar month after a yen month: each is an amount, their difference
   // is none.
   const across =
     matched !== undefined &&
-    currenciesAcross(metric, config, [matched.row, at.row]);
+    currenciesAcross(
+      metric,
+      config,
+      [matched.row, at.row],
+      context.numericMetrics,
+    );
   const { span } = at;
   return {
     row: at.row,
@@ -500,7 +533,7 @@ function lastPeriod(
       ...(matched
         ? {
             previous: { at: matched.row[x], value: was },
-            change: across ? null : changeOf(value, was),
+            change: across ? null : changeOf(rawValue, rawWas),
           }
         : {}),
     },
@@ -517,6 +550,8 @@ function lastPeriod(
 function yearAgo(
   metric: string,
   last: { row: RecordData; period: MetricPeriod },
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  numericMetrics?: readonly string[],
 ): { row: RecordData; period: MetricPeriod } {
   const { row } = last;
   // The period before is not what this period is measured against.
@@ -525,7 +560,12 @@ function yearAgo(
   delete period.change;
   delete period.unmatched;
   const alias = yearAgoAlias(metric);
-  const value = orNull(measure(row, metric));
+  // The year-ago value is the metric's own, under another alias.
+  const entry = config.metrics.find(one => one.alias === metric);
+  const text = measuresExactText(entry, numericMetrics);
+  const readKey: RowReader = (record, key) =>
+    measuredNumber(record[key], text) ?? UNMEASURED;
+  const value = exactMeasured(row, metric, readKey);
   const counted = previousCompanion(alias);
   const money = companionAliases(metric).count in row;
   const was =
@@ -533,7 +573,7 @@ function yearAgo(
       ? undefined
       : money
         ? null
-        : orNull(measure(row, alias));
+        : exactMeasured(row, alias, readKey);
   return {
     row,
     period: {
@@ -542,19 +582,6 @@ function yearAgo(
       ...(was === undefined ? {} : { change: changeOf(value, was) }),
     },
   };
-}
-
-/** The change from `was` to `value`; null where either is missing. */
-function changeOf(
-  value: number | null,
-  was: number | null,
-): MetricPeriod['change'] {
-  return value === null || was === null
-    ? null
-    : {
-        delta: value - was,
-        ratio: was === 0 ? null : (value - was) / Math.abs(was),
-      };
 }
 
 /**
@@ -610,135 +637,4 @@ export function periodRollover(
     if (span) return span.left;
   }
   return undefined;
-}
-
-/**
- * The buckets added up, per additive metric, and a ratio of sums computed
- * from those sums as the source computes it from a row's (D38) — never the
- * buckets' ratios added. A metric that is neither is left out, so it reads
- * as null rather than as a number that means nothing. So is a sum one of
- * whose buckets nothing measured — a sum of several currencies, a metric out
- * of the question's dates: the whole it would add up to is not known, and a
- * sum that read the bucket as 0 would be a number of something else. So is
- * a sum over buckets each in one currency but not the same one — a yen day
- * beside a dollar day (`currenciesAcross`): it adds what does not add. A
- * sum in one currency carries it beside itself, as a row the source
- * answered does, and a metric computed from sums in different currencies
- * has no number (`settleRow`). A
- * bucket the source answered as empty is its known 0 (`rowReader`). A
- * bucket the metric's own dates miss adds nothing to it (`bucketReach`):
- * its records are not the metric's, so its whole is the other buckets'.
- */
-function summed(
-  config: AnalysisViewConfig,
-  rows: readonly RecordData[],
-  outAt: (row: RecordData) => readonly string[],
-): RecordData {
-  const row: RecordData = {};
-  const read = rowReader(config);
-  const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
-  const metricOf = (alias: string) => byAlias.get(alias);
-  // In declaration order, so a ratio reads operands already summed.
-  for (const metric of config.metrics) {
-    if (isAdditiveMetric(metric)) {
-      const inReach = rows.filter(
-        bucket => !outAt(bucket).includes(metric.alias),
-      );
-      const measured = inReach.filter(
-        bucket => typeof bucket[metric.alias] === 'number',
-      );
-      if (currenciesAcross(metric.alias, config, measured)) {
-        row[metric.alias] = null;
-        continue;
-      }
-      const total = inReach.reduce<number | null>((sum, bucket) => {
-        const value = read(bucket, metric.alias);
-        return sum === null || value === UNMEASURED ? null : sum + value;
-      }, 0);
-      row[metric.alias] = total;
-      if (total !== null) {
-        // Same in-reach measured buckets `currenciesAcross` checked above.
-        const companion = companionAliases(metric.alias);
-        const currency = joinCurrencies(
-          measured
-            .map(bucket => companionReading(bucket, companion))
-            .filter(reading => reading !== undefined),
-        );
-        if (currency?.type === 'one') {
-          row[companion.count] = 1;
-          row[companion.code] = currency.code;
-        }
-      }
-    } else if (
-      metric.type === AggregationMetricTypes.DERIVED &&
-      readsOffSums(metric, metricOf)
-    )
-      // Computed from operands in different currencies — dollars less yen
-      // — it is no amount, as a row the source answered is not (`settleRow`).
-      row[metric.alias] =
-        joinCurrencies(
-          derivedOperands(metric, byAlias).map(alias =>
-            companionReading(row, companionAliases(alias)),
-          ),
-        )?.type === 'mixed'
-          ? null
-          : evaluate(metric.expression, row);
-  }
-  return row;
-}
-
-/** A derived expression over one row's numbers; null where one is missing or a divisor is 0. */
-function evaluate(
-  expression: AnalysisDerivedExpression,
-  row: RecordData,
-): number | null {
-  switch (expression.type) {
-    case DerivedExpressionTypes.METRIC_REF:
-      return orNull(measure(row, expression.metric));
-    case DerivedExpressionTypes.CONSTANT:
-      return expression.value;
-    case DerivedExpressionTypes.BINARY: {
-      const left = evaluate(expression.left, row);
-      const right = evaluate(expression.right, row);
-      if (left === null || right === null) return null;
-      switch (expression.operator) {
-        case AggregationExpressionOperators.ADD:
-          return left + right;
-        case AggregationExpressionOperators.SUBTRACT:
-          return left - right;
-        case AggregationExpressionOperators.MULTIPLY:
-          return left * right;
-        case AggregationExpressionOperators.DIVIDE:
-          return right === 0 ? null : left / right;
-        default:
-          return null;
-      }
-    }
-    default:
-      return null;
-  }
-}
-
-/** Whether metrics `a` and `b` on `row` are amounts in different currencies. */
-function apartIn(
-  config: Pick<AnalysisViewConfig, 'metrics'>,
-  row: RecordData,
-  a: string,
-  b: string,
-): boolean {
-  const one = amountCurrency(a, config, row);
-  const other = amountCurrency(b, config, row);
-  return one !== undefined && other !== undefined && one !== other;
-}
-
-function deltaOf(
-  value: number | null,
-  compare: number | null,
-  mode: 'delta' | 'percent',
-): number | null {
-  if (value === null || compare === null) return null;
-  if (mode === 'delta') return value - compare;
-  // By the comparison's size, as a period change is (`changeOf`): a loss of
-  // 50 against a planned loss of 100 beat the plan by half of it, +50%.
-  return compare === 0 ? null : (value - compare) / Math.abs(compare);
 }

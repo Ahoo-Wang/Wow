@@ -22,7 +22,7 @@ import {
   absenceReader,
   answeredEmpty,
   groupKeyText,
-  measure,
+  metricReader,
   orNull,
   owns,
   OTHER_SERIES_KEY,
@@ -179,6 +179,8 @@ export function shapeCartesian(
   now?: Date,
   /** The totals row, when it ran: what vouches for a line's currency. */
   whole?: RecordData,
+  /** `ANY`/`FIRST`/`LAST` metric aliases over `kind === 'number'` fields (#9152). */
+  numericMetrics?: readonly string[],
 ): CartesianData {
   const byX = new Map<unknown, Record<string, number | null>>();
   // A histogram the source filled itself (`dense`) answers an empty bucket
@@ -187,6 +189,7 @@ export function shapeCartesian(
   // unless the projection wrote that null (`answeredEmpty`). What does not
   // add stays no number. Asked to leave gaps, nothing is filled.
   const answered = spec.missing === 'gap' ? () => false : answeredEmpty(config);
+  const read = metricReader(config, numericMetrics);
   const emptyAt = new Map<unknown, Set<string>>();
   const seriesKeys = new Map<
     string,
@@ -208,7 +211,7 @@ export function shapeCartesian(
         metric: series.metric,
         ...(spec.splitBy === undefined ? {} : { value: split }),
       });
-      values[key] = orNull(measure(row, series.metric));
+      values[key] = orNull(read(row, series.metric));
       const along = readOff.get(key) ?? new Map<string, RecordData>();
       readOff.set(key, along.set(seriesKey(x), row));
       if (answered(row, series.metric))
@@ -304,7 +307,7 @@ export function shapeCartesian(
   // its colours repeat — a whole handed in for any other split included.
   const data =
     splitWhole && splitFoldable(config)
-      ? foldOther(shaped, config, splitWhole)
+      ? foldOther(shaped, config, splitWhole, numericMetrics)
       : shaped;
   const crowded = data.series.length > CHART_COLOR_SLOTS;
   // 「其他」 is each category's whole less the series kept: read off the
@@ -324,7 +327,10 @@ export function shapeCartesian(
         const row = along?.get(seriesKey(x));
         return row === undefined ? [] : [row];
       });
-      return metric !== undefined && currenciesAcross(metric, config, read);
+      return (
+        metric !== undefined &&
+        currenciesAcross(metric, config, read, numericMetrics)
+      );
     },
     earlierUnverified(key, before, at) {
       const metric = seriesKeys.get(key)?.metric;
@@ -348,7 +354,7 @@ export function shapeCartesian(
   });
   return {
     ...data,
-    ...drawnOver(config, data, cutShort, rows, whole),
+    ...drawnOver(config, data, cutShort, rows, whole, numericMetrics),
     ...(crowded ? { crowded: true as const } : {}),
   };
 }
@@ -405,11 +411,19 @@ function drawnOver(
   cutShort: boolean,
   rows: readonly RecordData[],
   whole: RecordData | undefined,
+  numericMetrics?: readonly string[],
 ): Partial<CartesianData> {
   const spec = config.chart.cartesian;
   if (!spec) return {};
-  const placed = placeLines(spec, data, config, rows);
-  const derived = deriveLines(config, data, cutShort, rows, whole);
+  const placed = placeLines(spec, data, config, rows, numericMetrics);
+  const derived = deriveLines(
+    config,
+    data,
+    cutShort,
+    rows,
+    whole,
+    numericMetrics,
+  );
   // Asked for, or what a long row of bars writes in place of a number
   // over each (`peaksOnlyLabels`): the drawing decides which it draws.
   const extremes =

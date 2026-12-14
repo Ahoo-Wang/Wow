@@ -23,8 +23,10 @@ import {
   type RecordData,
 } from '../model/index.js';
 import { joinCurrencies } from '../model/currency.js';
+import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
 import { isPercentStacked, stacks } from './chartOptions.js';
+import { measuresExactText } from './chartRows.js';
 import { currenciesAcross, metricCurrencyUnit } from './currency.js';
 
 /**
@@ -53,6 +55,7 @@ import { currenciesAcross, metricCurrencyUnit } from './currency.js';
 export function shareRefusals(
   config: Pick<AnalysisViewConfig, 'metrics' | 'chart' | 'layout'>,
   rows: readonly RecordData[],
+  numericMetrics?: Iterable<string>,
 ): Issue[] {
   if (config.layout !== 'chart') return [];
   const { chart } = config;
@@ -63,7 +66,7 @@ export function shareRefusals(
     value !== undefined &&
     isAdditiveMetric(config.metrics.find(entry => entry.alias === value));
   const across = (family: WholeFamily, value: string | undefined): Issue[] =>
-    adds(value) && currenciesAcross(value, config, rows)
+    adds(value) && currenciesAcross(value, config, rows, numericMetrics)
       ? [refusal(WHOLE_CODES[family], [family, 'value'], value)]
       : [];
   switch (chart.type) {
@@ -78,7 +81,7 @@ export function shareRefusals(
       const river = chart.themeRiver;
       return river &&
         adds(river.value) &&
-        crossesAtAPoint(config, rows, river.x, [river.value])
+        crossesAtAPoint(config, rows, river.x, [river.value], numericMetrics)
         ? [
             refusal(
               'chart.themeRiver.not-additive',
@@ -92,7 +95,13 @@ export function shareRefusals(
     case 'area':
     case 'combo':
       return chart.cartesian
-        ? stackRefusals(config, rows, chart.cartesian, chart.type)
+        ? stackRefusals(
+            config,
+            rows,
+            chart.cartesian,
+            chart.type,
+            numericMetrics,
+          )
         : [];
     default:
       return [];
@@ -134,6 +143,7 @@ function stackRefusals(
   rows: readonly RecordData[],
   spec: CartesianSpec,
   type: ChartType,
+  numericMetrics?: Iterable<string>,
 ): Issue[] {
   const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
   const stacked = new Map<string, number[]>();
@@ -159,6 +169,7 @@ function stackRefusals(
       rows,
       spec.x,
       indexes.map(index => spec.series[index].metric),
+      numericMetrics,
     ),
   );
   if (crossing === undefined) return [];
@@ -188,13 +199,20 @@ function crossesAtAPoint(
   rows: readonly RecordData[],
   x: string,
   metrics: readonly string[],
+  numericMetrics?: Iterable<string>,
 ): boolean {
   const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
   const points = new Map<unknown, CurrencyReading[]>();
   for (const row of rows)
     for (const metric of metrics) {
-      if (typeof row[metric] !== 'number') continue;
       const entry = byAlias.get(metric);
+      if (
+        measuredNumber(
+          row[metric],
+          measuresExactText(entry, numericMetrics),
+        ) === undefined
+      )
+        continue;
       const readings = entry
         ? metricCurrencyUnit(entry, byAlias, row).readings
         : [];

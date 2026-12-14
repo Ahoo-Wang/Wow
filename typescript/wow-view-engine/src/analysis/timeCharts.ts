@@ -21,7 +21,7 @@ import {
 import { readInstant } from '../filter/index.js';
 import {
   absenceReader,
-  measure,
+  metricReader,
   OTHER_SERIES_KEY,
   rowReader,
   seriesKey,
@@ -72,9 +72,10 @@ export function shapeCalendar(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
   timeZone: string,
+  numericMetrics?: readonly string[],
 ): CalendarData {
   const group = timeGroup(config, spec.date);
-  const read = rowReader(config);
+  const read = rowReader(config, numericMetrics);
   const days: CalendarDay[] = [];
   for (const row of forwardInTime(rows, entry => entry[spec.date])) {
     const value = read(row, spec.value);
@@ -153,6 +154,7 @@ export function shapeThemeRiver(
   timeZone: string,
   /** When the question was asked: the moment its conditions resolved at. */
   now?: Date,
+  numericMetrics?: readonly string[],
 ): ThemeRiverData {
   const group = timeGroup(config, spec.x);
   const same = (key: unknown) => key;
@@ -170,9 +172,10 @@ export function shapeThemeRiver(
   const outAt = bucketReach(config, { now, timeZone });
   const totals = new Map<string, { value: unknown; total: number }>();
   const cells = new Map<string, Measured>();
+  const read = metricReader(config, numericMetrics);
   for (const row of rows) {
     const key = seriesKey(row[spec.splitBy]);
-    const value = measure(row, spec.value);
+    const value = read(row, spec.value);
     const entry = totals.get(key) ?? { value: row[spec.splitBy], total: 0 };
     // What ranks a stream is what it measured: a point with no number
     // weighs nothing, as it is drawn.

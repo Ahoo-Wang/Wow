@@ -33,6 +33,7 @@ import {
   SortDirections,
   WindowFunctions,
 } from '../model/index.js';
+import { measuredNumber } from '../model/values.js';
 import { isAdditiveMetric } from './additive.js';
 import { companionAliases } from './currency.js';
 import { timeGroup } from './timeAxis.js';
@@ -462,20 +463,22 @@ function expressionOf(
 /**
  * A server-computed line's value at each x, read off the rows — or
  * `undefined` when the rows do not carry it (the source computed none, or
- * the query was compiled without it).
+ * the query was compiled without it). A number's exact text is read by its
+ * double where `text` is true (#9149, #9152).
  */
 export function serverLineValues(
   rows: readonly RecordData[],
   x: string,
   alias: string,
+  text = false,
 ): Map<unknown, number | null> | undefined {
   if (rows.length === 0 || !rows.every(row => alias in row)) return undefined;
   return new Map(
     rows.map(row => {
-      const value = row[alias];
+      const value = measuredNumber(row[alias], text);
       return [
         row[x],
-        typeof value === 'number' && Number.isFinite(value) ? value : null,
+        value !== undefined && Number.isFinite(value) ? value : null,
       ];
     }),
   );
