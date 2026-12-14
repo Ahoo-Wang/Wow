@@ -35,10 +35,12 @@ const BAND_ID = 'editor-band';
 function Fold({
   initial = false,
   pending = 0,
+  activeFilters = 0,
   modes = false,
 }: {
   initial?: boolean;
   pending?: number;
+  activeFilters?: number;
   modes?: boolean;
 }) {
   const [open, setOpen] = useState(initial);
@@ -54,6 +56,8 @@ function Fold({
             modes ? <DropdownMenuItem>Advanced</DropdownMenuItem> : undefined
           }
           pending={pending}
+          activeFilters={activeFilters}
+          open={open}
         />
         <EditorBand id={BAND_ID}>
           {/* Whatever a workbench folds away names itself; the band does not
@@ -236,5 +240,38 @@ describe('EditorBandToggle', () => {
     );
 
     expect(screen.getByRole('button', { name: 'Ways to edit' })).toBeDefined();
+  });
+
+  it('shows active filter count badge when folded and hides it when expanded (#9482)', () => {
+    render(<Fold activeFilters={2} />);
+
+    const button = screen.getByRole('button', { name: 'Filter · 2 active' });
+    const badge = button.querySelector('[data-slot="editor-active-filters"]');
+    expect(badge?.textContent).toBe('2');
+
+    fireEvent.click(button);
+
+    expect(
+      screen
+        .getByRole('button', { name: 'Filter' })
+        .querySelector('[data-slot="editor-active-filters"]'),
+    ).toBeNull();
+  });
+
+  it('combines active filter count and pending count in the accessible name while folded', () => {
+    render(
+      <MessagesProvider
+        messages={{ 'label.editor.active-filters': '{count} applied' }}
+      >
+        <Fold activeFilters={3} pending={1} />
+      </MessagesProvider>,
+    );
+
+    const button = screen.getByRole('button', {
+      name: 'Filter · 3 applied · 1 not applied',
+    });
+    expect(
+      button.querySelector('[data-slot="editor-active-filters"]')?.textContent,
+    ).toBe('3');
   });
 });

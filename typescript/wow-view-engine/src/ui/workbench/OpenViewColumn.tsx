@@ -127,6 +127,7 @@ export function OpenViewColumn({
   defaultEditorOpen,
   onEditorOpenChange,
   editorPending = 0,
+  editorActiveFilters = 0,
   toolbar,
   strips,
   result,
@@ -248,6 +249,8 @@ export function OpenViewColumn({
           editorLabel={editorLabel}
           editorModes={editorModes}
           editorPending={editorPending}
+          editorActiveFilters={editorActiveFilters}
+          editorOpen={live ? editorIsOpen.open : false}
           freshness={freshness}
           busy={querying}
           expandable={expandable}
@@ -348,26 +351,11 @@ function ColumnHeader({
   initialOpening,
   hasHeaderBelow,
   held,
-  workbench,
-  titleId,
-  viewTitle,
-  actions,
-  resetKeys,
-  onRenderFailure,
-  namesView,
-  leading,
   folded,
   editorLabel,
   editorModes,
-  editorPending,
-  freshness,
-  busy,
-  expandable,
-  fill,
-  expandViewRef,
-  onCreated,
-  build,
-  commitElsewhere,
+  viewTitle,
+  ...bar
 }: Pick<
   OpenViewColumnProps,
   | 'workbench'
@@ -394,28 +382,24 @@ function ColumnHeader({
   resetKeys: readonly unknown[];
   folded: boolean;
   editorPending: number;
+  editorActiveFilters: number;
+  editorOpen: boolean;
   busy: boolean;
   onCreated(): void;
 }) {
-  const { runtime, state } = workbench;
+  const { runtime, state } = bar.workbench;
   const headerState = live ? state : held?.state;
   const headerKind = live ? runtime?.kind : held?.kind;
   if ((live || switching) && headerState && headerKind) {
     return (
       <TitleBar
-        workbench={workbench}
+        {...bar}
         state={headerState}
         kind={headerKind}
-        commands={switching && held ? held.commands : workbench.commands}
-        refresh={switching && held ? held.refresh : workbench.refresh}
+        commands={switching && held ? held.commands : bar.workbench.commands}
+        refresh={switching && held ? held.refresh : bar.workbench.refresh}
         switching={switching}
-        titleId={titleId}
         titleRef={viewTitle}
-        actions={actions}
-        resetKeys={resetKeys}
-        onRenderFailure={onRenderFailure}
-        namesView={namesView}
-        leading={leading}
         editorLabel={
           switching ? held?.editorLabel : folded ? editorLabel : undefined
         }
@@ -426,26 +410,17 @@ function ColumnHeader({
               : undefined
             : editorModes
         }
-        editorPending={editorPending}
-        freshness={freshness}
-        busy={busy}
-        expandable={expandable}
-        fill={fill}
-        expandViewRef={expandViewRef}
-        onCreated={onCreated}
-        build={build}
-        commitElsewhere={commitElsewhere}
       />
     );
   }
-  if (leading) {
+  if (bar.leading) {
     return (
       /* Without an open view there is no title bar to carry the way back,
         and a workbench that could not be un-collapsed would be a trap.
         It is the same bar, so it declares `@container/header` and keeps
         `ViewHeader`'s alignment (`items-center gap-2`). */
       <div className="fve:@container/header fve:flex fve:min-h-10 fve:items-center fve:gap-2">
-        {leading}
+        {bar.leading}
       </div>
     );
   }

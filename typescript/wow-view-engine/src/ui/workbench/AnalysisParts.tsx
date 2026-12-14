@@ -116,6 +116,10 @@ export interface AnalysisPartsProps {
    * is no list — the dashboard's dialog — the host names it.
    */
   visualizationBack?: string;
+  /** Controlled editor fold state forwarded from `DataWorkbench`. */
+  editorOpen?: boolean;
+  /** Told whenever the editor fold opens or closes. */
+  onEditorOpenChange?(open: boolean): void;
   children: RenderParts;
 }
 
@@ -138,6 +142,8 @@ export function AnalysisParts({
   features,
   followUps = true,
   visualizationBack,
+  editorOpen: controlledEditorOpen,
+  onEditorOpenChange: onHostEditorOpenChange,
   children,
 }: AnalysisPartsProps) {
   const messages = useViewMessages(wording, locale);
@@ -221,6 +227,12 @@ export function AnalysisParts({
   const [fold, setFold] = useState<{ id: string | null; open: boolean } | null>(
     null,
   );
+  const editorOpen =
+    controlledEditorOpen ?? (fold?.id === runtimeId ? fold.open : undefined);
+  const setEditorOpen = (open: boolean) => {
+    if (controlledEditorOpen === undefined) setFold({ id: runtimeId, open });
+    onHostEditorOpenChange?.(open);
+  };
 
   // The first answer on its way: a question was sent and nothing is on
   // screen yet. A refresh with rows on screen is not this — those rows stay
@@ -236,7 +248,7 @@ export function AnalysisParts({
     hasConditions: filter.applied.length > 0,
     filter,
     runtime,
-    openEditor: () => setFold({ id: runtimeId, open: true }),
+    openEditor: () => setEditorOpen(true),
   });
 
   // Whether every finding the strip shows is about the chart.
@@ -267,8 +279,8 @@ export function AnalysisParts({
     // a new one opens out.
     search: shown.search && searchBox && <SearchBox search={searchBox} />,
     editorLabel: messages.label('label.analysis.editor'),
-    editorOpen: fold?.id === runtimeId ? fold.open : undefined,
-    onEditorOpenChange: open => setFold({ id: runtimeId, open }),
+    editorOpen,
+    onEditorOpenChange: setEditorOpen,
     // Edited, not run — whichever slot holds the change: the toggle wears
     // the dot while the tray is folded away.
     //
@@ -278,6 +290,7 @@ export function AnalysisParts({
     // on top said "3 not applied" for the one dimension that had been added,
     // and a count nobody can match to what they did is worse than no count.
     editorPending: filter.pendingCount,
+    editorActiveFilters: filter.applied.length,
     /* Not frozen while a query runs: editing never re-queries, and a refresh
        that lands mid-edit must not take the inputs away. */
     editor: (
@@ -312,7 +325,7 @@ export function AnalysisParts({
             <Button
               variant="outline"
               size="xs"
-              onClick={() => setFold({ id: runtimeId, open: true })}
+              onClick={() => setEditorOpen(true)}
             >
               {messages.label('label.analysis.open-editor')}
             </Button>

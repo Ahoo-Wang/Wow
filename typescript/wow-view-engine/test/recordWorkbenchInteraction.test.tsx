@@ -1003,6 +1003,87 @@ describe('the record workbench layout', () => {
     expect(document.querySelector('[data-slot="editor-band"]')).not.toBeNull();
   });
 
+  it('supports controlled editorOpen/onEditorOpenChange and displays active filter count badge when folded (#9482)', async () => {
+    const filtered: ViewInstance = {
+      ...mine,
+      id: 'orders-filtered',
+      title: 'Filtered orders',
+      config: recordConfig({
+        filter: {
+          op: 'and',
+          children: [
+            { field: 'warehouse', operator: FilterOperator.EQ, value: 'south' },
+            { field: 'status', operator: FilterOperator.IN, value: ['paid'] },
+          ],
+        },
+      }),
+    };
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => testSource()),
+      store: new MemoryViewStore({ instances: [filtered] }),
+    });
+    const onEditorOpenChange = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-filtered"
+        editorOpen={false}
+        onEditorOpenChange={onEditorOpenChange}
+      />,
+    );
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
+
+    // Folded with 2 applied filters: toggle carries the active count badge.
+    const toggle = screen.getByRole('button', { name: 'Filter · 2 active' });
+    expect(
+      toggle.querySelector('[data-slot="editor-active-filters"]')?.textContent,
+    ).toBe('2');
+    expect(document.querySelector('[data-slot="editor-band"]')).toBeNull();
+
+    // Controlled: clicking asks the host without mutating state internally.
+    await user.click(toggle);
+    expect(onEditorOpenChange).toHaveBeenCalledWith(true);
+    expect(document.querySelector('[data-slot="editor-band"]')).toBeNull();
+
+    // Host updates `editorOpen` to true: editor opens and folded badge hides.
+    rerender(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-filtered"
+        editorOpen={true}
+        onEditorOpenChange={onEditorOpenChange}
+      />,
+    );
+    expect(document.querySelector('[data-slot="editor-band"]')).not.toBeNull();
+    expect(
+      screen
+        .getByRole('button', { name: 'Filter' })
+        .querySelector('[data-slot="editor-active-filters"]'),
+    ).toBeNull();
+
+    // Clicking again notifies the host to close.
+    await user.click(screen.getByRole('button', { name: 'Filter' }));
+    expect(onEditorOpenChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('notifies onEditorOpenChange in uncontrolled mode alongside defaultEditorOpen (#9482)', async () => {
+    const onEditorOpenChange = vi.fn();
+    const user = userEvent.setup();
+    workbench([mine], {
+      defaultEditorOpen: false,
+      onEditorOpenChange,
+    });
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
+
+    expect(document.querySelector('[data-slot="editor-band"]')).toBeNull();
+    await user.click(editorToggle());
+    expect(onEditorOpenChange).toHaveBeenCalledWith(true);
+    expect(document.querySelector('[data-slot="editor-band"]')).not.toBeNull();
+  });
+
   it('renders headerBelow on DataWorkbench and DashboardWorkbench', async () => {
     const other: ViewInstance = { ...mine, id: 'orders-2', title: 'Other' };
     const user = userEvent.setup();
