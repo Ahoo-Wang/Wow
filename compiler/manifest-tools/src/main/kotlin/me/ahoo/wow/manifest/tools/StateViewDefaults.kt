@@ -144,6 +144,31 @@ internal object StateViewDefaults {
             else -> null
         }
 
+    /** Whether [schema] declares an explicit `default` keyword (whose value may or may not be renderable). */
+    fun hasDefault(schema: Any?): Boolean = (schema as? Map<*, *>)?.containsKey(DEFAULT) == true
+
+    /**
+     * Fallback Kotlin default expression when [schema] has no renderable explicit `default`: `"null"` for [nullable]
+     * fields, none when [schema] declares an unrenderable explicit `default`, or an empty collection default for
+     * non-null `List`, `Set`, and `Map` fields (#9487).
+     */
+    fun fallback(schema: Any?, type: StateViewSources.Type, nullable: Boolean): String? = when {
+        nullable -> "null"
+        hasDefault(schema) -> null
+        else -> emptyCollectionDefault(type.name)
+    }
+
+    /**
+     * The empty-collection default expression for a non-null `List`, `Set`, or `Map` type [typeName]; null for any
+     * other type (#9487).
+     */
+    private fun emptyCollectionDefault(typeName: String): String? = when {
+        typeName.startsWith("kotlin.collections.List<") -> "kotlin.collections.emptyList()"
+        typeName.startsWith("kotlin.collections.Set<") -> "kotlin.collections.emptySet()"
+        typeName.startsWith("kotlin.collections.Map<") -> "kotlin.collections.emptyMap()"
+        else -> null
+    }
+
     /**
      * Renders the `default` keyword of [schema] as a Kotlin expression for [type] (resolving `$ref` against [defs]);
      * null when [schema] has no `default`, its `default` is `null`, or the value cannot be safely rendered for [type].

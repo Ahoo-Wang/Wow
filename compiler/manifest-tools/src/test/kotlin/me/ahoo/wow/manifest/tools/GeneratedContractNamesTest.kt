@@ -81,9 +81,9 @@ class GeneratedContractNamesTest {
         sources.single { it.path.endsWith("CatalogStateView.kt") }.text.assert()
             .contains("val grouping: CatalogStateView.List? = null,")
             .contains("val tag: CatalogStateView.String? = null,")
-            .contains("val values: kotlin.collections.List<kotlin.String>,")
-            .contains("val codes: kotlin.collections.Set<kotlin.Int>,")
-            .contains("val counts: kotlin.collections.Map<kotlin.String, kotlin.Long>,")
+            .contains("val values: kotlin.collections.List<kotlin.String> = kotlin.collections.emptyList(),")
+            .contains("val codes: kotlin.collections.Set<kotlin.Int> = kotlin.collections.emptySet(),")
+            .contains("val counts: kotlin.collections.Map<kotlin.String, kotlin.Long> = kotlin.collections.emptyMap(),")
             .contains("public data class List(\n        val title: kotlin.String,")
         sources.single { it.path.endsWith("AuditContract.kt") }.text.assert()
             .contains("public object String : me.ahoo.wow.api.query.SnapshotProperties()")
@@ -96,7 +96,7 @@ class GeneratedContractNamesTest {
         val sources = sources("catalog" to EntryState::class.java)
         sources.single { it.path.endsWith("EntryStateView.kt") }.text.assert()
             .contains("val grouping: EntryStateView.Entry? = null,")
-            .contains("val values: kotlin.collections.List<kotlin.String>,")
+            .contains("val values: kotlin.collections.List<kotlin.String> = kotlin.collections.emptyList(),")
         compile(sources)
     }
 
