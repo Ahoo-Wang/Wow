@@ -58,15 +58,37 @@ object ViewStoreRoles {
 
     /**
      * The reserved scope [value] names for [caller], when it names one, by the rule admission decides it with
-     * ([ReservedTargets.reserves], #7564): the owner `(shared)` or, for a caller of the tenant `(platform)`, the owner
-     * `(system)`, whether or not the header writes the tenant that is the caller's own; the tenant `(platform)` with
-     * the owner `(system)` from any caller. Null for no header, one that does not parse (admission answers it) and
-     * any other. The caller's own place, which admission takes for no target, is its own scope already: making it the
-     * caller's own changes nothing, so the resolver and admission agree on it without asking it apart.
+     * ([ReservedTargets.reserves], #7564, #9307): the owner `(shared)` (in [caller]'s own space when it is a
+     * non-cross-scope caller confined to one, matching admission's space-preservation rule so `spaceId` is never
+     * cleared to `null`) or, for a caller of the tenant `(platform)`, the owner `(system)`, whether or not the header
+     * writes the tenant that is the caller's own; the tenant `(platform)` with the owner `(system)` from any caller.
+     * Null for no header, one that does not parse (admission answers it) and any other.
      */
     @OptIn(ExperimentalWowApi::class)
     internal fun reservedTarget(value: String?, caller: Caller): TargetScope? {
         val target = value?.let { runCatching { ScopeHeader.parse(it) }.getOrNull() } ?: return null
-        return target.takeIf { RESERVED_TARGETS.reserves(caller, it) }
+        if (!RESERVED_TARGETS.reserves(caller, target)) {
+            return null
+        }
+        return preserveSpace(caller, target)
+    }
+
+    /**
+     * Matches `ReservedTargets.scopeFor`: preserves [caller]'s own non-null `spaceId` only for a non-cross-scope
+     * caller naming a same-tenant reserved target declared without a tenant or fixed space (such as `(shared)`).
+     * Cross-scope callers, unspaced callers, targets that already name a space, and explicitly tenanted targets
+     * (`(platform)/(system)`) keep [target] unchanged (#9307).
+     */
+    private fun preserveSpace(caller: Caller, target: TargetScope): TargetScope {
+        val ownSpace = caller.scope.spaceId ?: return target
+        if (caller.crossScope) {
+            return target
+        }
+        val scope = target.scope?.takeIf { it.spaceId == null } ?: return target
+        val sameTenant = target.tenantId == null || target.tenantId == caller.tenantId
+        if (!sameTenant || TargetScope.of(scope = Scope(ownerId = scope.ownerId)) !in RESERVED) {
+            return target
+        }
+        return TargetScope.of(target.tenantId, Scope(ownerId = scope.ownerId, spaceId = ownSpace))
     }
 }

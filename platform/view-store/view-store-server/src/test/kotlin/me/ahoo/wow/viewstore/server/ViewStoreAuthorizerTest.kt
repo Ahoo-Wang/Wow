@@ -129,8 +129,31 @@ class ViewStoreAuthorizerTest {
         refusal(inA, wording(Scope.NONE)).assert().contains("in no space").contains("own space (space-a)")
         refusal(caller("alice", ViewStoreRoles.SHARED_WRITER), wording(Scope(spaceId = "space-a"))).assert()
             .contains("own space (none)")
-        // A view's space is the default rule's, which this rule does not narrow.
+        // A view's space is the default rule's, which this rule does not narrow for a cross-scope caller.
         allowed(inA, rename(Scope("alice", "space-b"))).assert().isTrue()
+        // A non-cross-scope caller confined to a space writes views in its own space alone (#9307).
+        val confinedInA = Caller.of(
+            tenantId = "t1",
+            scope = Scope(ownerId = "alice", spaceId = "space-a"),
+            subject = "alice",
+            crossScope = false,
+            attributes = mapOf(Caller.ROLES to listOf(ViewStoreRoles.SHARED_WRITER)),
+        )
+        allowed(confinedInA, rename(Scope(ViewStoreContext.SHARED_OWNER_ID, "space-a"))).assert().isTrue()
+        refusal(confinedInA, rename(Scope(ViewStoreContext.SHARED_OWNER_ID))).assert()
+            .contains("in no space")
+            .contains("space (space-a)")
+        refusal(confinedInA, rename(Scope(ViewStoreContext.SHARED_OWNER_ID, "space-b"))).assert()
+            .contains("in space-b")
+            .contains("space (space-a)")
+        val confinedSystemWriter = Caller.of(
+            tenantId = ViewStoreContext.SYSTEM_TENANT_ID,
+            scope = Scope(ownerId = "admin", spaceId = "space-a"),
+            subject = "admin",
+            crossScope = false,
+            attributes = mapOf(Caller.ROLES to listOf(ViewStoreRoles.SYSTEM_WRITER)),
+        )
+        allowed(confinedSystemWriter, rename(Scope(ViewStoreContext.SYSTEM_OWNER_ID))).assert().isTrue()
     }
 
     @Test

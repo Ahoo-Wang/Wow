@@ -90,24 +90,35 @@ fun interface TenantPolicy {
     val reservedTargets: Set<TargetScope> get() = emptySet()
 
     /**
-     * The target [target] that [caller] names, as admission keeps it (#7498, #7564, #8167), in order:
-     * - one named exactly as this service reserves it ([reservedTargets]) stays a target whatever the caller's own scope
-     *   is, so a reserved target that names a tenant is still refused by a type fixed to another tenant; when the
-     *   resolved place is the caller's own tenant and scope, admission still records `actedElsewhere = false`;
+     * The target [target] that [caller] names, as admission keeps it (#7498, #7564, #8167, #9307), in order:
+     * - for a non-cross-scope caller confined to a space, a same-tenant reserved target declared without a tenant or
+     *   fixed space (such as `owner="(shared)"` with `spaceId = null`) preserves the caller's own `spaceId`
+     *   ([ReservedTargets.scopeFor], #9307);
+     * - one named exactly as this service reserves it ([reservedTargets]) stays a target (with that preserved space)
+     *   whatever the caller's own scope is, so a reserved target that names a tenant is still refused by a type fixed
+     *   to another tenant; when the resolved place is the caller's own tenant and scope, admission still records
+     *   `actedElsewhere = false`;
      * - else one that acts in exactly the caller's own tenant and scope is none ([TargetScope.elsewhereFor]): the
      *   caller's own place, written in full or not, is the caller's own request;
      * - else one this service reserves in its other form ([reserves]) is kept as the reserved one names it: with its
-     *   tenant, the caller's own, when it was named without it;
-     * - else it is kept as named.
+     *   tenant, the caller's own, when that tenanted form is what is reserved;
+     * - else it is kept as named (with that preserved space).
      *
      * The one rule of the write side's admission (`CallerAdmission`) and the read side's (`QueryTargets`).
      */
     fun targetOf(caller: Caller, target: TargetScope?): TargetScope? = target?.let {
+        val effective = if (reservedTargets.isEmpty()) it else ReservedTargets(reservedTargets).scopeFor(caller, it)
         when {
-            it in reservedTargets -> it
-            it.elsewhereFor(caller) == null -> null
-            it.tenantId == null && reserves(caller, it) -> TargetScope.of(caller.tenantId, it.scope)
-            else -> it
+            it in reservedTargets -> effective
+            effective.elsewhereFor(caller) == null -> null
+            effective.tenantId == null && reserves(caller, effective) ->
+                if (effective.scope != null && TargetScope.of(caller.tenantId, effective.scope) in reservedTargets) {
+                    TargetScope.of(caller.tenantId, effective.scope)
+                } else {
+                    effective
+                }
+
+            else -> effective
         }
     }
 

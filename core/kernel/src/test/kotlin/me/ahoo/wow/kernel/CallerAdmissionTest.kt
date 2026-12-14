@@ -331,6 +331,44 @@ class CallerAdmissionTest {
     }
 
     @Test
+    fun `a spaced caller naming a same-tenant unspaced reserved target keeps its space and cannot cross spaces (#9307)`() {
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val reserved = TenantPolicy.CALLERS.withReserved(listOf(shared))
+        val aliceInA = Caller.of(tenantId = "acme", scope = Scope("alice", "space-a"), subject = "alice")
+        val asSharedInA = Caller.of(tenantId = "acme", scope = Scope("(shared)", "space-a"), subject = "alice")
+        val adminInA = aliceInA.copyWith(crossScope = true)
+
+        // Naming owner="(shared)", with or without own tenant, or with own space explicitly, keeps space-a.
+        listOf(
+            shared,
+            TargetScope.of("acme", Scope("(shared)")),
+            TargetScope.of(scope = Scope("(shared)", "space-a")),
+            TargetScope.of("acme", Scope("(shared)", "space-a")),
+        ).forEach { target ->
+            (admitCart(aliceInA, target, null, reserved) as CallerAdmission).run {
+                tenantId.assert().isEqualTo("acme")
+                scope.assert().describedAs(target.toString()).isEqualTo(Scope("(shared)", "space-a"))
+                operator!!.actedElsewhere.assert().isTrue()
+            }
+            (admitCart(asSharedInA, target, null, reserved) as CallerAdmission).run {
+                tenantId.assert().isEqualTo("acme")
+                scope.assert().describedAs(target.toString()).isEqualTo(Scope("(shared)", "space-a"))
+                operator!!.actedElsewhere.assert().isFalse()
+            }
+        }
+        // Naming another space is refused for non-cross-scope caller.
+        refused(admitCart(aliceInA, TargetScope.of(scope = Scope("(shared)", "space-b")), null, reserved)).assert()
+            .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN to "The caller may not act in another scope.")
+        // Cross-scope caller may still clear space to null on the same reserved target.
+        (admitCart(adminInA, shared, null, reserved) as CallerAdmission).scope.assert().isEqualTo(Scope("(shared)"))
+        // Fixed-tenant conflict check still holds when own tenant is explicitly named alongside space preservation.
+        val fixed = TenantPolicy.fixed(mapOf(cart to "shared")).withReserved(listOf(shared))
+        refused(admitCart(aliceInA, TargetScope.of("acme", Scope("(shared)")), null, fixed)).assert().isEqualTo(
+            FrameworkCodes.COMMAND_MALFORMED to "The tenant of shop.cart is fixed to shared; the request names acme.",
+        )
+    }
+
+    @Test
     fun `a caller whose subject the framework reserves is refused in any letter case, a service identity not`() {
         listOf("service:billing", "system:importer", "Service:billing", "SYSTEM:importer").forEach { subject ->
             val caller = Caller.of(tenantId = "acme", subject = subject)

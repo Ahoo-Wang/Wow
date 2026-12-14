@@ -23,8 +23,9 @@ import org.springframework.web.reactive.function.server.ServerRequest
  * The view store's reserved owners behind another resolver, CoSec's or the host's development callers' (roadmap
  * P.15): a caller whose `Wow-Scope` names the owner `(shared)`, or the tenant `(platform)` with the owner `(system)`,
  * acts as that owner ([ViewStoreRoles.reservedTarget]), as 9.x had it from the path `…/owner/(shared)/…`. It asks the
- * one rule admission decides with ([me.ahoo.wow.api.caller.ReservedTargets.reserves], #7564), so a target it does not
- * make the caller's own is one admission takes as it is.
+ * one rule admission decides with ([me.ahoo.wow.api.caller.ReservedTargets.reserves], #7564), preserving the caller's
+ * own `spaceId` when confined to a space (#9307), so a target it does not make the caller's own is one admission takes
+ * as it is.
  *
  * Naming the target is the service's reserved targets' to grant ([ViewStoreRoles.RESERVED], declared in
  * [ViewStoreConfiguration]): admission and the reads take it from any caller [decorated] gives, which then reaches

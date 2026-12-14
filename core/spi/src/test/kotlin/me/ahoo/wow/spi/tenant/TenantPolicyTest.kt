@@ -188,6 +188,36 @@ class TenantPolicyTest {
     }
 
     @Test
+    fun `targetOf should preserve a spaced caller's own space on same-tenant unspaced reserved targets (#9307)`() {
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val system = TargetScope.of("(platform)", Scope("(system)"))
+        val policy = TenantPolicy.CALLERS.withReserved(listOf(shared, system))
+        val aliceInA = Caller.of(tenantId = "acme", scope = Scope("alice", "space-a"), subject = "alice")
+        val asSharedInA = Caller.of(tenantId = "acme", scope = Scope("(shared)", "space-a"), subject = "alice")
+        val adminInA = aliceInA.copyWith(crossScope = true)
+
+        // Naming owner="(shared)" or tenant="acme", owner="(shared)" preserves space-a.
+        policy.targetOf(aliceInA, shared).assert().isEqualTo(TargetScope.of(scope = Scope("(shared)", "space-a")))
+        policy.targetOf(aliceInA, TargetScope.of("acme", Scope("(shared)")))
+            .assert().isEqualTo(TargetScope.of("acme", Scope("(shared)", "space-a")))
+        // Naming own space explicitly keeps it (and omits tenant when not fixed to one).
+        val ownSpace = TargetScope.of(scope = Scope("(shared)", "space-a"))
+        policy.reserves(aliceInA, ownSpace).assert().isTrue()
+        policy.targetOf(aliceInA, ownSpace).assert().isEqualTo(ownSpace)
+        // Naming another space is not reserved.
+        val otherSpace = TargetScope.of(scope = Scope("(shared)", "space-b"))
+        policy.reserves(aliceInA, otherSpace).assert().isFalse()
+        policy.targetOf(aliceInA, otherSpace).assert().isEqualTo(otherSpace)
+        // Caller already in Scope("(shared)", "space-a") keeps reserved exact form with space-a and drops own form.
+        policy.targetOf(asSharedInA, shared).assert().isEqualTo(ownSpace)
+        policy.targetOf(asSharedInA, TargetScope.of("acme", Scope("(shared)"))).assert().isNull()
+        policy.targetOf(asSharedInA, ownSpace).assert().isNull()
+        // Cross-tenant (platform)/(system) and cross-scope caller are not restricted to space-a.
+        policy.targetOf(aliceInA, system).assert().isEqualTo(system)
+        policy.targetOf(adminInA, shared).assert().isEqualTo(shared)
+    }
+
+    @Test
     fun `a type of no fixed tenant is in the tenant named, else the acting one`() {
         fixed.tenantOf(order, null, "acme").assert().isEqualTo("acme")
         fixed.tenantOf(order, "globex", "acme").assert().isEqualTo("globex")
