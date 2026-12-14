@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 export const RUNNER_PROFILES = {
   'gcp-c3d-16': {
     machineType: 'c3d-standard-16',
+    fallbackMachineTypes: ['c2d-standard-16', 'n2-standard-16'],
     spot: true,
     diskType: 'pd-ssd',
     diskSizeGb: 100,
@@ -23,15 +24,17 @@ export const RUNNER_PROFILES = {
   },
   'gcp-c3d-8': {
     machineType: 'c3d-standard-8',
+    fallbackMachineTypes: ['c2d-standard-8', 'n2-standard-8'],
     spot: true,
     diskType: 'pd-balanced',
-    diskSizeGb: 80,
+    diskSizeGb: 100,
     maxRunSeconds: 5400,
     testMaxParallelForks: 4,
     gradlePluginTestMaxParallelForks: 3,
   },
   'gcp-c3d-8-ondemand': {
     machineType: 'c3d-standard-8',
+    fallbackMachineTypes: ['c2d-standard-8'],
     spot: false,
     diskType: 'pd-ssd',
     diskSizeGb: 100,
@@ -275,8 +278,28 @@ async function countActiveRunners(config, gcpToken) {
   return count;
 }
 
-/** Create one ephemeral GCE VM, trying fallback zones on Spot capacity exhaustion. */
-async function createRunnerVm(config, gcpToken, { name, label, profile, workflowJob, jitConfig }) {
+/** Wait briefly for a GCE zone operation so async quota/stockout failures trigger fallback. */
+async function waitZoneOperation(config, gcpToken, zone, opName) {
+  const url = `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/operations/${opName}/wait`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${gcpToken}` },
+  });
+  if (!res.ok) return { ok: false, detail: `wait ${res.status}` };
+  const op = await res.json();
+  if (op.error?.errors?.length) {
+    const msg = op.error.errors.map(e => `${e.code}:${e.message}`).join('; ');
+    return { ok: false, detail: msg };
+  }
+  return { ok: true };
+}
+
+/** Create one ephemeral GCE VM, trying fallback zones and machine families on Spot/quota limits. */
+async function createRunnerVm(
+  config,
+  gcpToken,
+  { name, label, profile, workflowJob, jitConfig },
+) {
   const { tags, internalCacheUrl, push } = cachePolicyForJob(workflowJob, {
     cacheReadUrl: config.cacheReadUrl,
     cacheWriteUrl: config.cacheWriteUrl,
@@ -288,81 +311,103 @@ async function createRunnerVm(config, gcpToken, { name, label, profile, workflow
     profile,
   });
 
+  const machineTypes = [
+    profile.machineType,
+    ...(profile.fallbackMachineTypes ?? []),
+  ];
   let lastError = 'no zones configured';
-  for (const zone of config.runnerZones) {
-    const body = {
-      name,
-      machineType: `zones/${zone}/machineTypes/${profile.machineType}`,
-      labels: {
-        'wow-ci-runner': 'true',
-        'wow-ci-profile': label,
-      },
-      tags: { items: tags },
-      disks: [
-        {
-          boot: true,
-          autoDelete: true,
-          initializeParams: {
-            sourceImage: `projects/${config.projectId}/global/images/family/${config.runnerImageFamily}`,
-            diskType: `zones/${zone}/diskTypes/${profile.diskType}`,
-            diskSizeGb: String(profile.diskSizeGb),
-          },
+  for (const machineType of machineTypes) {
+    for (const zone of config.runnerZones) {
+      const body = {
+        name,
+        machineType: `zones/${zone}/machineTypes/${machineType}`,
+        labels: {
+          'wow-ci-runner': 'true',
+          'wow-ci-profile': label,
         },
-      ],
-      networkInterfaces: [
-        {
-          subnetwork: config.subnetwork,
-          accessConfigs: [
-            {
-              name: 'External NAT',
-              type: 'ONE_TO_ONE_NAT',
-              networkTier: 'STANDARD',
+        tags: { items: tags },
+        disks: [
+          {
+            boot: true,
+            autoDelete: true,
+            initializeParams: {
+              sourceImage: `projects/${config.projectId}/global/images/family/${config.runnerImageFamily}`,
+              diskType: `zones/${zone}/diskTypes/${profile.diskType}`,
+              diskSizeGb: String(profile.diskSizeGb),
             },
-          ],
-        },
-      ],
-      serviceAccounts: [
-        {
-          email: config.runnerSaEmail,
-          scopes: ['https://www.googleapis.com/auth/cloud-platform'],
-        },
-      ],
-      scheduling: profile.spot
-        ? {
-            provisioningModel: 'SPOT',
-            instanceTerminationAction: 'DELETE',
-            maxRunDuration: { seconds: String(profile.maxRunSeconds) },
-            automaticRestart: false,
-            onHostMaintenance: 'TERMINATE',
-          }
-        : {
-            provisioningModel: 'STANDARD',
-            instanceTerminationAction: 'DELETE',
-            maxRunDuration: { seconds: String(profile.maxRunSeconds) },
-            automaticRestart: false,
           },
-      metadata: {
-        items: [{ key: 'startup-script', value: startupScript }],
-      },
-    };
-
-    const res = await fetch(
-      `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${gcpToken}`,
-          'Content-Type': 'application/json',
+        ],
+        networkInterfaces: [
+          {
+            subnetwork: config.subnetwork,
+            accessConfigs: [
+              {
+                name: 'External NAT',
+                type: 'ONE_TO_ONE_NAT',
+                networkTier: 'STANDARD',
+              },
+            ],
+          },
+        ],
+        serviceAccounts: [
+          {
+            email: config.runnerSaEmail,
+            scopes: ['https://www.googleapis.com/auth/cloud-platform'],
+          },
+        ],
+        scheduling: profile.spot
+          ? {
+              provisioningModel: 'SPOT',
+              instanceTerminationAction: 'DELETE',
+              maxRunDuration: { seconds: String(profile.maxRunSeconds) },
+              automaticRestart: false,
+              onHostMaintenance: 'TERMINATE',
+            }
+          : {
+              provisioningModel: 'STANDARD',
+              instanceTerminationAction: 'DELETE',
+              maxRunDuration: { seconds: String(profile.maxRunSeconds) },
+              automaticRestart: false,
+            },
+        metadata: {
+          items: [{ key: 'startup-script', value: startupScript }],
         },
-        body: JSON.stringify(body),
-      },
-    );
-    if (res.ok || res.status === 409) {
-      return { zone, created: res.ok };
+      };
+
+      const res = await fetch(
+        `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${gcpToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(body),
+        },
+      );
+      if (res.status === 409) {
+        return { zone, machineType, created: false };
+      }
+      if (!res.ok) {
+        lastError = `${machineType}@${zone}: ${res.status} ${await res.text()}`;
+        continue;
+      }
+      const op = await res.json();
+      if (!op.name) {
+        return { zone, machineType, created: true };
+      }
+      const outcome = await waitZoneOperation(config, gcpToken, zone, op.name);
+      if (outcome.ok) {
+        return { zone, machineType, created: true };
+      }
+      lastError = `${machineType}@${zone}: ${outcome.detail}`;
+      // On family-level quota exhaustion, skip remaining zones for this machineType.
+      if (outcome.detail.includes('QUOTA_EXCEEDED')) {
+        break;
+      }
     }
-    lastError = `${zone}: ${res.status} ${await res.text()}`;
   }
-  throw new Error(`All zones failed for ${name}: ${lastError}`);
+  throw new Error(`All zones/families failed for ${name}: ${lastError}`);
 }
 
 /** Safety cleanup: delete a job's VM if it still exists when GitHub reports completion. */
@@ -496,9 +541,17 @@ export function createServer(config = loadConfig()) {
             workflowJob: job,
             jitConfig,
           });
-          console.log(`Launched ${name} (${selected.label}) in ${result.zone}`);
+          console.log(
+            `Launched ${name} (${selected.label} / ${result.machineType}) in ${result.zone}`,
+          );
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ name, zone: result.zone }));
+          res.end(
+            JSON.stringify({
+              name,
+              zone: result.zone,
+              machineType: result.machineType,
+            }),
+          );
           return;
         }
 
