@@ -14,6 +14,7 @@
 import type { ReactNode } from 'react';
 import { cn } from 'cn';
 import { ChevronDownIcon, SlidersHorizontalIcon } from 'lucide-react';
+import { Badge } from '../components/badge.js';
 import { Button } from '../components/button.js';
 import { IconTooltip } from '../kit/IconButton.js';
 import { PendingDot } from '../kit/PendingDot.js';
@@ -123,6 +124,10 @@ export interface EditorBandToggleProps {
   modes?: ReactNode;
   /** How many nodes say something other than what ran. */
   pending: number;
+  /** How many applied filters are active; shown on the toggle while folded. */
+  activeFilters?: number;
+  /** Whether the editor fold is currently open. */
+  open?: boolean;
   /** True while the workbench is switching views: keeps the button inert. */
   disabled?: boolean;
 }
@@ -130,10 +135,11 @@ export interface EditorBandToggleProps {
 /**
  * The handle of the editor's fold, in the title bar.
  *
- * It carries the one credential the folded editor cannot carry for itself:
- * the dot and the count for "edited, not applied". Everything else about it
- * is a button — which is why the mode menu hangs off it as a second button
- * in one group rather than as an item inside a menu of its own.
+ * It carries the two credentials the folded editor cannot carry for itself:
+ * the count of active filters while folded away, and the dot and count for
+ * "edited, not applied". Everything else about it is a button — which is why
+ * the mode menu hangs off it as a second button in one group rather than as
+ * an item inside a menu of its own.
  *
  * It is the {@link EditorFold}'s trigger, so `aria-expanded`, the
  * `aria-controls` that points at the band only while the band is there, and
@@ -143,9 +149,16 @@ export function EditorBandToggle({
   label,
   modes,
   pending,
+  activeFilters = 0,
+  open = false,
   disabled = false,
 }: EditorBandToggleProps) {
   const messages = useViewMessages();
+  const activeCount = !open && activeFilters > 0 ? activeFilters : 0;
+  const activeLabel =
+    activeCount > 0
+      ? messages.label('label.editor.active-filters', { count: activeCount })
+      : null;
   const pendingLabel =
     pending > 0
       ? messages.label('label.editor.pending', { count: pending })
@@ -154,14 +167,19 @@ export function EditorBandToggle({
   // "Filter · Simple" (2026-09-23 visual review). The mode is a setting of
   // the editor, changed in the menu beside it and shown there as the
   // checked item; on the button it was a second word competing with the
-  // one credential a folded editor cannot carry any other way — the count
-  // of what is edited and not applied (D17-6, D2).
+  // credentials a folded editor cannot carry any other way — active filters
+  // and edits waiting to be applied (D17-6, D2, #9482).
   //
-  // The count is joined into the name rather than left to the content: the
-  // label and the count are two inline spans, and a name computed from them
-  // runs them together — "Filter2 not applied". Joined, what is heard is
-  // what is seen, in the same order (WCAG 2.5.3).
-  const name = pendingLabel === null ? undefined : `${label} · ${pendingLabel}`;
+  // Counts are joined into the name rather than left to the content: the
+  // label and the badges are separate inline spans, and a name computed from
+  // them runs them together — "Filter2 not applied". Explicit spaces between
+  // spans and placing the numeric active-filter badge after any pending text
+  // keep the visible tokens a contiguous subsequence of the accessible name
+  // in both English and Chinese (WCAG 2.5.3 / axe label-content-name-mismatch).
+  const parts = [label];
+  if (pendingLabel !== null) parts.push(pendingLabel);
+  if (activeLabel !== null) parts.push(activeLabel);
+  const name = parts.length > 1 ? parts.join(' · ') : undefined;
   return (
     <ButtonGroup data-slot="editor-toggle">
       <CollapsibleTrigger
@@ -172,17 +190,33 @@ export function EditorBandToggle({
         <SlidersHorizontalIcon data-icon="inline-start" />
         <span className="fve:truncate">{label}</span>
         {pendingLabel !== null && (
-          <span
-            className={cn(
-              'fve:flex fve:items-center fve:gap-1 fve:font-normal',
-              TEXT_UI,
-            )}
-          >
-            {/* The same dot the pills wear. It names nothing here: the
-                count right beside it is the wording. */}
-            <PendingDot />
-            {pendingLabel}
-          </span>
+          <>
+            {' '}
+            <span
+              className={cn(
+                'fve:flex fve:items-center fve:gap-1 fve:font-normal',
+                TEXT_UI,
+              )}
+            >
+              {/* The same dot the pills wear. It names nothing here: the
+                  count right beside it is the wording. */}
+              <PendingDot />
+              {pendingLabel}
+            </span>
+          </>
+        )}
+        {activeCount > 0 && (
+          <>
+            {' '}
+            <Badge
+              variant="secondary"
+              data-slot="editor-active-filters"
+              aria-hidden="true"
+              className="fve:h-4 fve:min-w-4 fve:px-1 fve:tabular-nums"
+            >
+              {activeCount}
+            </Badge>
+          </>
         )}
       </CollapsibleTrigger>
 

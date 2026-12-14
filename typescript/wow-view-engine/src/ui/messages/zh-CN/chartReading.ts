@@ -163,6 +163,7 @@ export const chartReadingZhCN = {
   'label.chart.change.unknown': '上一期没有可比的数',
   'label.chart.change.unmatched':
     '所选日期在本期与上一期覆盖的长短不同，不作比较',
+  'label.chart.change.mixed-currency': '与上一期币种不同，不作比较',
   'label.chart.period.range.in-year': '{year}{start}–{end}',
   'label.chart.period.range': '{from}–{to}',
   'label.chart.period.whole-unknown':

@@ -2390,6 +2390,9 @@ interface InstancePermissions {
 }
 
 // @public
+export function isPreferencesUnread(error: unknown): error is PreferencesUnread;
+
+// @public
 interface Issue {
     code: string;
     // (undocumented)
@@ -2498,11 +2501,13 @@ interface MetricCardData {
         value: number | null;
         delta: number | null;
         unmatched?: true;
+        mixedCurrency?: true;
     };
     cut?: {
         limit: number;
     };
     measured?: number;
+    mixedCurrency?: true;
     period?: MetricPeriod;
     // (undocumented)
     target?: number;
@@ -2567,6 +2572,7 @@ interface MetricPeriod {
         delta: number;
         ratio: number | null;
     } | null;
+    mixedCurrency?: true;
     previous?: {
         at: unknown;
         value: number | null;
@@ -2875,6 +2881,15 @@ interface PieSpec {
 interface PlacedLine extends ReferenceLine {
     // (undocumented)
     value: number;
+}
+
+// @public
+export class PreferencesUnread extends Error {
+    constructor(written: unknown, read: unknown);
+    // (undocumented)
+    readonly read: unknown;
+    // (undocumented)
+    readonly written: unknown;
 }
 
 // @public

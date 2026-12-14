@@ -15,6 +15,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import axe from 'axe-core';
 import {
   EditorBand,
   EditorBandToggle,
@@ -22,6 +23,7 @@ import {
 } from '../src/ui/workbench/EditorBand.js';
 import { DropdownMenuItem } from '../src/ui/components/dropdown-menu.js';
 import { MessagesProvider } from '../src/ui/kit/MessagesProvider.js';
+import { zhCN } from '../src/ui/messages/zh-CN.js';
 import { ViewSurface } from '../src/ui/kit/ViewSurface.js';
 
 afterEach(cleanup);
@@ -35,10 +37,12 @@ const BAND_ID = 'editor-band';
 function Fold({
   initial = false,
   pending = 0,
+  activeFilters = 0,
   modes = false,
 }: {
   initial?: boolean;
   pending?: number;
+  activeFilters?: number;
   modes?: boolean;
 }) {
   const [open, setOpen] = useState(initial);
@@ -54,6 +58,8 @@ function Fold({
             modes ? <DropdownMenuItem>Advanced</DropdownMenuItem> : undefined
           }
           pending={pending}
+          activeFilters={activeFilters}
+          open={open}
         />
         <EditorBand id={BAND_ID}>
           {/* Whatever a workbench folds away names itself; the band does not
@@ -236,5 +242,70 @@ describe('EditorBandToggle', () => {
     );
 
     expect(screen.getByRole('button', { name: 'Ways to edit' })).toBeDefined();
+  });
+
+  it('shows active filter count badge when folded and hides it when expanded (#9482)', () => {
+    render(<Fold activeFilters={2} />);
+
+    const button = screen.getByRole('button', { name: 'Filter · 2 active' });
+    const badge = button.querySelector('[data-slot="editor-active-filters"]');
+    expect(badge?.textContent).toBe('2');
+
+    fireEvent.click(button);
+
+    expect(
+      screen
+        .getByRole('button', { name: 'Filter' })
+        .querySelector('[data-slot="editor-active-filters"]'),
+    ).toBeNull();
+  });
+
+  it('combines pending count and active filter count in the accessible name while folded', () => {
+    render(
+      <MessagesProvider
+        messages={{ 'label.editor.active-filters': '{count} applied' }}
+      >
+        <Fold activeFilters={3} pending={1} />
+      </MessagesProvider>,
+    );
+
+    const button = screen.getByRole('button', {
+      name: 'Filter · 1 not applied · 3 applied',
+    });
+    expect(
+      button.querySelector('[data-slot="editor-active-filters"]')?.textContent,
+    ).toBe('3');
+  });
+
+  it('satisfies axe label-content-name-mismatch in English and Chinese with active and pending counts', async () => {
+    const check = async (
+      label: string,
+      activeFilters: number,
+      pending: number,
+      messages?: typeof zhCN,
+    ) => {
+      const { container, unmount } = render(
+        <ViewSurface messages={messages}>
+          <EditorFold open={false} onOpenChange={() => undefined}>
+            <EditorBandToggle
+              label={label}
+              activeFilters={activeFilters}
+              pending={pending}
+              open={false}
+            />
+          </EditorFold>
+        </ViewSurface>,
+      );
+      const result = await axe.run(container, {
+        runOnly: { type: 'rule', values: ['label-content-name-mismatch'] },
+      });
+      unmount();
+      expect(result.violations).toEqual([]);
+    };
+
+    await check('Filter', 1, 0);
+    await check('Filter', 1, 3);
+    await check('筛选', 1, 0, zhCN);
+    await check('筛选', 1, 3, zhCN);
   });
 });

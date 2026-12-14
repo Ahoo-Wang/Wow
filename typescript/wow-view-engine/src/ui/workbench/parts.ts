@@ -37,6 +37,7 @@ export type WorkbenchParts = Pick<
   | 'editorOpen'
   | 'onEditorOpenChange'
   | 'editorPending'
+  | 'editorActiveFilters'
   | 'toolbar'
   | 'result'
   | 'errorAction'

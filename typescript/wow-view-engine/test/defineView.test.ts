@@ -316,6 +316,7 @@ describe('defineView', () => {
       'deleted',
       'firstEventTime',
       'lastEventTime',
+      'commitTime',
       'firstOperator.id',
       'operator.id',
     ] as const;
@@ -364,6 +365,7 @@ describe('defineView', () => {
       deleted: 'Deleted',
       firstEventTime: 'Created at',
       lastEventTime: 'Updated at',
+      commitTime: 'Committed at',
       'firstOperator.id': 'Created by',
       'operator.id': 'Updated by',
     });
@@ -380,6 +382,7 @@ describe('defineView', () => {
       deleted: '已删除',
       firstEventTime: '创建时间',
       lastEventTime: '更新时间',
+      commitTime: '提交时间',
       'firstOperator.id': '创建人',
       'operator.id': '更新人',
     });
@@ -393,6 +396,67 @@ describe('defineView', () => {
     });
     expect(overridden.fields[0].label).toBe('Order ID');
     expect(TEMPORAL_FIELD_KIND_IDS).toEqual(['date', 'datetime']);
+  });
+
+  it('labels ClickHouse snake_case dataset system columns without unlabelled warnings (#9483)', () => {
+    const datasetColumns = [
+      'aggregate_id',
+      'tenant_id',
+      'owner_id',
+      'space_id',
+      'commit_time',
+    ] as const;
+    const base = descriptor();
+    const withDatasetSystem = {
+      ...base,
+      fields: [
+        ...base.fields,
+        ...datasetColumns.map(path =>
+          describedField(path, {
+            types: [QueryValueTypes.STRING],
+            filter: { operators: [FilterOperator.EQ] },
+          }),
+        ),
+      ],
+    };
+    const definition = defineView(withDatasetSystem, {
+      id: 'orders-dataset',
+      source: 'orders-dataset',
+      title: 'Orders Dataset',
+      fields: Object.fromEntries(datasetColumns.map(path => [path, {}])),
+    });
+
+    expect(definition.described?.findings ?? []).toEqual([]);
+    expect(
+      Object.fromEntries(
+        definition.fields.map(field => [field.name, say(field.label, en)]),
+      ),
+    ).toEqual({
+      aggregate_id: 'Aggregate ID',
+      tenant_id: 'Tenant ID',
+      owner_id: 'Owner ID',
+      space_id: 'Space ID',
+      commit_time: 'Committed at',
+    });
+    expect(
+      Object.fromEntries(
+        definition.fields.map(field => [field.name, say(field.label, zhCN)]),
+      ),
+    ).toEqual({
+      aggregate_id: '聚合 ID',
+      tenant_id: '租户 ID',
+      owner_id: '所有者 ID',
+      space_id: '空间 ID',
+      commit_time: '提交时间',
+    });
+
+    const overridden = defineView(withDatasetSystem, {
+      id: 'orders-dataset',
+      source: 'orders-dataset',
+      title: 'Orders Dataset',
+      fields: { commit_time: 'Event Commit Time' },
+    });
+    expect(overridden.fields[0].label).toBe('Event Commit Time');
   });
 
   it('sorts where the path sorts, unless the host says not', () => {

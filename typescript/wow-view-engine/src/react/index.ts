@@ -155,9 +155,15 @@ export {
   type HeldView,
   type ViewOrigin,
 } from './workbench/heldView.js';
-// The outcome of a write, as the save commands' state names it; the rules
-// that read one stay behind the entry (`/ui` imports them from `writes.ts`).
-export type { RecoveredWrite, SettledWrite } from './writes.js';
+// The outcome of a write, as the save commands' state names it, and the
+// rejection `WorkbenchController.setAutoRun` throws when a failed write's
+// follow-up read also fails (`PreferencesUnread`, #8107).
+export {
+  isPreferencesUnread,
+  PreferencesUnread,
+  type RecoveredWrite,
+  type SettledWrite,
+} from './writes.js';
 export {
   type LeaveGuard,
   type LeaveGuardOptions,

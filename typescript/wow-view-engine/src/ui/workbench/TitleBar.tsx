@@ -56,6 +56,8 @@ interface TitleBarProps extends Pick<
   /** The editor fold's toggle name; given only when the editor folds. */
   editorLabel?: string;
   editorPending: number;
+  editorActiveFilters?: number;
+  editorOpen?: boolean;
   /** Whether the view's own query is running, for the default refresh. */
   busy: boolean;
   /** Whether the workbench offers to fill the screen at all. */
@@ -89,6 +91,8 @@ export function TitleBar({
   editorLabel,
   editorModes,
   editorPending,
+  editorActiveFilters = 0,
+  editorOpen = false,
   freshness,
   busy,
   expandable,
@@ -141,6 +145,8 @@ export function TitleBar({
                   label={editorLabel}
                   modes={editorModes}
                   pending={switching ? 0 : editorPending}
+                  activeFilters={switching ? 0 : editorActiveFilters}
+                  open={editorOpen}
                   disabled={switching}
                 />
               )}

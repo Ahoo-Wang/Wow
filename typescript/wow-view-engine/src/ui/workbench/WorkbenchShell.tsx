@@ -143,6 +143,11 @@ export interface WorkbenchShellProps {
    */
   editorPending?: number;
   /**
+   * How many applied filters are currently active. Shown on the toggle while
+   * the editor is folded away so active narrowing stays visible.
+   */
+  editorActiveFilters?: number;
+  /**
    * The result block's first row (D12 Ⅳ): what may be done to the result
    * and how it is shown. It is its own slot rather than the head of
    * `result` because the failure strip goes between the two — the toolbar

@@ -102,6 +102,7 @@ export const filterMessages = {
   'label.field.deleted': 'Deleted',
   'label.field.firstEventTime': 'Created at',
   'label.field.lastEventTime': 'Updated at',
+  'label.field.commitTime': 'Committed at',
   'label.field.firstOperator.id': 'Created by',
   'label.field.operator.id': 'Updated by',
   'label.filter.operator-of': '{field} operator',

@@ -42,4 +42,5 @@ export const headerZhCN = {
   'label.board-pick.abandon': '这次添加可能已经放进「{board}」了。仍要放弃吗？',
   'label.board-pick.unlisted': '列表里没有的仪表盘',
   'label.editor.pending': '{count} 项未应用',
+  'label.editor.active-filters': '{count} 项已生效',
 } satisfies Record<keyof typeof headerMessages, string>;

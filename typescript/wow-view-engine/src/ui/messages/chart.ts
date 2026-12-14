@@ -386,4 +386,8 @@ export const chartMessages = {
   'label.chart.compare.against': 'vs {metric}',
   'label.chart.compare.unmatched':
     'The span of {metric} does not match the dates picked; not compared',
+  'label.chart.compare.mixed-currency':
+    'In a different currency from {metric}; not compared',
+  'label.chart.metric.mixed-currency':
+    'Amounts are in different currencies and cannot be combined',
 } satisfies Record<string, string>;

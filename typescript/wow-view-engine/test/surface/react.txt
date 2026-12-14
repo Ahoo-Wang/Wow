@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/react — 104 names, from src/react/index.ts.
+# @ahoo-wang/wow-view-engine/react — 106 names, from src/react/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ActionFailureContext
@@ -41,6 +41,7 @@ type  NewViewOptions
 type  OpenViewOptions
 type  OpenViewState
 type  PendingAction
+value PreferencesUnread
 type  QuestionEditing
 type  RecordActionSlots
 type  RecordActionTable
@@ -87,6 +88,7 @@ type  WorkbenchController
 type  WorkbenchOptions
 value browserRuntimeEnvironment
 value documentVisibility
+value isPreferencesUnread
 value useAnalysisEditor
 value useAnalysisResult
 value useCreateViewEngine

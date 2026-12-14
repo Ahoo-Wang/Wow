@@ -433,14 +433,22 @@ describe('metric card summed whole reads one set of in-reach measured buckets (#
       { context: CONTEXT },
     ).chart as MetricCardData;
     expect(viaProject.value).toBe(10);
-    expect(viaProject.compare).toEqual({ value: 3000, delta: null });
+    expect(viaProject.compare).toEqual({
+      value: 3000,
+      delta: null,
+      mixedCurrency: true,
+    });
 
     const viaShape = shapeChart(config, rowsWithOutOfReachJpy, undefined, {
       timeZone: 'UTC',
       now: CONTEXT.now,
     }) as MetricCardData;
     expect(viaShape.value).toBe(10);
-    expect(viaShape.compare).toEqual({ value: 3000, delta: null });
+    expect(viaShape.compare).toEqual({
+      value: 3000,
+      delta: null,
+      mixedCurrency: true,
+    });
   });
 
   it('withholds a three-operand derived metric in summed when two currencies disagree beside an unread operand', () => {

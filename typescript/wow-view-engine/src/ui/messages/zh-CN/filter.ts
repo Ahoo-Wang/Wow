@@ -67,6 +67,7 @@ export const filterZhCN = {
   'label.field.deleted': '已删除',
   'label.field.firstEventTime': '创建时间',
   'label.field.lastEventTime': '更新时间',
+  'label.field.commitTime': '提交时间',
   'label.field.firstOperator.id': '创建人',
   'label.field.operator.id': '更新人',
   'label.filter.operator-of': '{field} 操作符',

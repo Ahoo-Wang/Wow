@@ -302,4 +302,6 @@ export const chartZhCN = {
   'label.chart.compare.against': '较「{metric}」',
   'label.chart.compare.unmatched':
     '「{metric}」的时段与所选日期对不上，不作比较',
+  'label.chart.compare.mixed-currency': '与「{metric}」币种不同，不作比较',
+  'label.chart.metric.mixed-currency': '币种不同，无法合并计算',
 } satisfies Record<keyof typeof chartMessages, string>;

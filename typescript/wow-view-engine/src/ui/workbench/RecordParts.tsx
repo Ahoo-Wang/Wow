@@ -179,6 +179,10 @@ export interface RecordPartsProps extends RecordViewOptions {
    * one turned off is absent, not disabled.
    */
   features?: WorkbenchFeatures;
+  /** Controlled editor fold state forwarded from `DataWorkbench`. */
+  editorOpen?: boolean;
+  /** Told whenever the editor fold opens or closes. */
+  onEditorOpenChange?(open: boolean): void;
   /** Told of a render failure in a host's section of the record detail. */
   onRenderFailure?: RenderFailureHandler;
   children: RenderParts;
@@ -218,6 +222,8 @@ export function RecordParts({
   emptyAction: hostEmptyAction,
   onExported,
   detail: detailOptions,
+  editorOpen: controlledEditorOpen,
+  onEditorOpenChange: onHostEditorOpenChange,
   onRenderFailure,
   children,
 }: RecordPartsProps) {
@@ -286,7 +292,15 @@ export function RecordParts({
   const [fold, setFold] = useState<{ id: string | null; open: boolean } | null>(
     null,
   );
-  const editorOpen = fold?.id === runtimeId ? fold.open : undefined;
+  const editorOpen =
+    controlledEditorOpen ?? (fold?.id === runtimeId ? fold.open : undefined);
+  const setEditorOpen = (open: boolean) => {
+    if (controlledEditorOpen === undefined) setFold({ id: runtimeId, open });
+    onHostEditorOpenChange?.(open);
+    // Spent: the list it opened is the fold's, and a fold opened again by
+    // hand is not a request for a field.
+    if (!open) setPick(null);
+  };
   // 「添加条件」 on an empty result with nothing asked is a request for a
   // field: it opens the fold and the field list in it, rather than leaving
   // the keyboard on a button that has just been taken off the screen.
@@ -304,7 +318,7 @@ export function RecordParts({
     filter,
     runtime: record,
     openEditor: () => {
-      setFold({ id: runtimeId, open: true });
+      setEditorOpen(true);
       // Without conditions the editor is opened for `add`: the question
       // to ask starts with a field.
       if (!hasConditions)
@@ -331,12 +345,7 @@ export function RecordParts({
       />
     ),
     editorOpen,
-    onEditorOpenChange: open => {
-      setFold({ id: runtimeId, open });
-      // Spent: the list it opened is the fold's, and a fold opened again by
-      // hand is not a request for a field.
-      if (!open) setPick(null);
-    },
+    onEditorOpenChange: setEditorOpen,
     search: shown.search && searchBox && <SearchBox search={searchBox} />,
     // The status line names every field, summary and operator a finding
     // names as the screen does, never by its path (`recordIssueNamer`).
@@ -344,6 +353,7 @@ export function RecordParts({
     editorLabel: messages.label('label.filter.panel'),
     editorModes: <FilterModes filter={filter} />,
     editorPending: filter.pendingCount,
+    editorActiveFilters: filter.applied.length,
     /* Not frozen while a query runs: typing never re-queries, and a refresh
        that lands mid-edit must not take the input away. */
     editor: (

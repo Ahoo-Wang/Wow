@@ -43,4 +43,5 @@ export const headerMessages = {
     'This add may already have landed on “{board}”. Abandon it anyway?',
   'label.board-pick.unlisted': 'A dashboard not in the list',
   'label.editor.pending': '{count} not applied',
+  'label.editor.active-filters': '{count} active',
 } satisfies Record<string, string>;

@@ -150,6 +150,14 @@ export interface DataWorkbenchProps {
    */
   defaultEditorOpen?: boolean;
   /**
+   * Controlled editor fold state. When passed, the host owns whether the
+   * editor band is open and `onEditorOpenChange` is called on every toggle;
+   * leave unset to let `defaultEditorOpen` and the shell manage it.
+   */
+  editorOpen?: boolean;
+  /** Told whenever the editor fold opens or closes. */
+  onEditorOpenChange?(open: boolean): void;
+  /**
    * Optional host content rendered directly below the title bar, staying
    * mounted across view switches and loading transitions (for example,
    * preset view tabs or summary strips).
@@ -268,6 +276,8 @@ function DataWorkbenchSurface({
   defaultSidebarOpen,
   onSidebarOpenChange,
   defaultEditorOpen,
+  editorOpen,
+  onEditorOpenChange,
   headerBelow,
   expandable,
   landmark,
@@ -314,6 +324,8 @@ function DataWorkbenchSurface({
       locale={locale}
       optionsFor={optionsFor}
       features={features}
+      editorOpen={editorOpen}
+      onEditorOpenChange={onEditorOpenChange}
       onRenderFailure={onRenderFailure}
       {...record}
     >
@@ -325,6 +337,8 @@ function DataWorkbenchSurface({
           locale={locale}
           optionsFor={optionsFor}
           features={features}
+          editorOpen={editorOpen}
+          onEditorOpenChange={onEditorOpenChange}
         >
           {analysisParts => (
             <WorkbenchShell
@@ -343,6 +357,8 @@ function DataWorkbenchSurface({
               defaultSidebarOpen={defaultSidebarOpen}
               onSidebarOpenChange={onSidebarOpenChange}
               defaultEditorOpen={defaultEditorOpen}
+              editorOpen={editorOpen}
+              onEditorOpenChange={onEditorOpenChange}
               headerBelow={headerBelow}
               expandable={expandable}
               landmark={landmark}
