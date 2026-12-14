@@ -458,11 +458,86 @@ class CompensationImporterTest {
         parked.retries.assert().isEqualTo(10)
         parked.lastRetryAt.assert().isEqualTo(base.executeAt + 60_000)
         parked.retrySpec.assert().isEqualTo(ParkedRetrySpec.of(5, 30.seconds, 15.seconds))
-        parked.failedAt.assert().isEqualTo(base.executeAt)
+        // Both executions tied on executeAt, so park() advanced failedAt by 1ms (#8988) and restate preserves it (#9422).
+        parked.failedAt.assert().isEqualTo(base.executeAt + 1)
 
         val compared = CompensationComparison(executions, plan, { log }, { ledger }, 2, { reports += it }).compare()
         compared.differ.assert().isEqualTo(0L)
         compared.passed.assert().isTrue()
+    }
+
+    @Test
+    fun `restate after a tied earlier-version merge preserves the tie-break fence, passes compare, and still tracks later retries (#9422)`():
+        Unit = runTest {
+        importStreams()
+        val base = NineXCompensationExample.execution(1)
+        val standing = base.executeAt
+        val first = base.copy(id = "e1", version = 3, retries = 2, retryAt = standing + 60_000)
+        val second = base.copy(id = "e2", version = 1, executeAt = standing)
+        val executions = InMemoryNineXCompensationSource(listOf(first, second))
+        importer(from = executions).importAll().assert().isEqualTo(CompensationProgress(2, 0, 0, 0, true))
+
+        val merged = ledger.parked(cartSaga, ref)!!
+        merged.fromVersion.assert().isEqualTo(1)
+        merged.retries.assert().isEqualTo(0)
+        merged.failedAt.assert().isEqualTo(standing + 1)
+
+        // A resolve or retry repark naming the replaced parking (standing) must be rejected by the fence.
+        ledger.resolve(cartSaga, ref, merged.partition, parking = standing).assert().isNull()
+        ledger.parked(cartSaga, ref).assert().isNotNull()
+        val retryRepark = merged.copyWith(
+            fromVersion = 7,
+            reason = "retry failed again",
+            failedAt = merged.failedAt + 5
+        )
+        ledger.repark(retryRepark, from = merged.partition, parking = standing).assert().isFalse()
+        ledger.parked(cartSaga, ref)!!.fromVersion.assert().isEqualTo(1)
+
+        // Compare passes right after import, and a restart over the same 9.x state restates nothing.
+        CompensationComparison(executions, plan, { log }, { ledger }, 2).compare().passed.assert().isTrue()
+        importer(
+            ImportOptions(pageSize = 2, restart = true),
+            from = executions
+        ).importAll().restated.assert().isEqualTo(0)
+
+        // When 9.x later retries the execution with a new executeAt, compare detects the drift and restart restates it.
+        val retried = retriedInNineX(second)
+        executions.update(retried)
+        CompensationComparison(executions, plan, { log }, { ledger }, 2).compare().differ.assert().isEqualTo(1L)
+        importer(
+            ImportOptions(pageSize = 2, restart = true),
+            from = executions
+        ).importAll().restated.assert().isEqualTo(1)
+        ledger.parked(cartSaga, ref)!!.also {
+            it.failedAt.assert().isEqualTo(retried.executeAt)
+            it.retries.assert().isEqualTo(retried.retries)
+        }
+        CompensationComparison(executions, plan, { log }, { ledger }, 2).compare().passed.assert().isTrue()
+    }
+
+    @Test
+    fun `merge without a tie keeps the earlier execution's own failedAt and rejects replaced parking fences (#9422)`():
+        Unit = runTest {
+        importStreams()
+        val base = NineXCompensationExample.execution(1)
+        val standing = base.executeAt
+        val first = base.copy(id = "e1", version = 3, retries = 2, retryAt = standing + 60_000)
+        val second = base.copy(id = "e2", version = 1, executeAt = standing + 1)
+        val executions = InMemoryNineXCompensationSource(listOf(first, second))
+        importer(from = executions).importAll().assert().isEqualTo(CompensationProgress(2, 0, 0, 0, true))
+
+        val merged = ledger.parked(cartSaga, ref)!!
+        merged.fromVersion.assert().isEqualTo(1)
+        merged.failedAt.assert().isEqualTo(standing + 1)
+        ledger.resolve(cartSaga, ref, merged.partition, parking = standing).assert().isNull()
+        val retryRepark = merged.copyWith(
+            fromVersion = 7,
+            reason = "retry failed again",
+            failedAt = merged.failedAt + 5
+        )
+        ledger.repark(retryRepark, from = merged.partition, parking = standing).assert().isFalse()
+        ledger.parked(cartSaga, ref)!!.fromVersion.assert().isEqualTo(1)
+        CompensationComparison(executions, plan, { log }, { ledger }, 2).compare().passed.assert().isTrue()
     }
 
     @Test
