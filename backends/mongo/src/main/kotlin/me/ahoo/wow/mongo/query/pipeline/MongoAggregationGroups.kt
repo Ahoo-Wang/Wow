@@ -48,20 +48,25 @@ internal fun AggregationGroup.compile(admitted: AdmittedQuery<*>, index: Int): P
     is AggregationGroup.DatePart -> datePartKey(admitted)
 }
 
-/** An expression's bucket, in doubles: `floor(value / interval) * interval`, `null` without a value. */
-private fun AggregationGroup.Histogram.histogramKey(input: Any): Any = Document(
-    "\$let",
-    Document("vars", Document("value", input)).append(
-        "in",
-        Document(
-            "\$cond",
-            listOf(
-                Document("\$isNumber", "\$\$value"),
-                Document(
-                    "\$multiply",
-                    listOf(Document("\$floor", Document("\$divide", listOf("\$\$value", interval))), interval),
+/**
+ * An expression's bucket, in doubles: `floor(value / interval) * interval`, `null` without a value or when the bucket
+ * overflows a double's range (#9387).
+ */
+private fun AggregationGroup.Histogram.histogramKey(input: Any): Any = finiteDouble(
+    Document(
+        "\$let",
+        Document("vars", Document("value", input)).append(
+            "in",
+            Document(
+                "\$cond",
+                listOf(
+                    Document("\$isNumber", "\$\$value"),
+                    Document(
+                        "\$multiply",
+                        listOf(Document("\$floor", Document("\$divide", listOf("\$\$value", interval))), interval),
+                    ),
+                    null,
                 ),
-                null,
             ),
         ),
     ),
