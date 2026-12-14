@@ -131,7 +131,7 @@ internal class PartitionRunner(
         val target = retryForever(options.readRetry, { "read the head of partition $partition" }) {
             source.headOf(partition)
         }
-        if (workers.none { target - it.cursor > SMALL_BACKLOG }) {
+        if (trackedWorkers().none { target - it.cursor > SMALL_BACKLOG }) {
             opened.complete(Unit)
             return
         }
@@ -145,14 +145,15 @@ internal class PartitionRunner(
     }
 
     /**
-     * Waits until each worker has taken the entries up to [target], is paused on a systemic failure, or has taken
-     * nothing for [STALLED]: a subscription that waits on its downstream must not keep the node's other partitions
-     * from catching up.
+     * Waits until each tracked worker (the partition's store-bound workers when it has any, else every worker) has
+     * taken the entries up to [target], is paused on a systemic failure, or has taken nothing for [STALLED]: a slow
+     * external sink or a subscription waiting on its downstream must not keep the node's other partitions from
+     * catching up (#7953).
      */
     private suspend fun awaitCaughtUp(target: Long) {
         val moved = HashMap<SubscriptionWorker, Pair<Long, TimeMark>>()
         while (true) {
-            val done = workers.all { worker ->
+            val done = trackedWorkers().all { worker ->
                 val cursor = worker.cursor
                 val last = moved[worker]?.takeIf { it.first == cursor }
                     ?: (cursor to TimeSource.Monotonic.markNow()).also { moved[worker] = it }
@@ -164,6 +165,13 @@ internal class PartitionRunner(
             delay(CAUGHT_UP_CHECK)
         }
     }
+
+    /**
+     * Workers that hold this partition's catch-up permit: local store-bound workers when present, falling back to all
+     * workers only when the partition runs external sinks alone (#7953).
+     */
+    private fun trackedWorkers(): List<SubscriptionWorker> =
+        workers.filterNot { it.subscription.externalSink }.ifEmpty { workers }
 
     private fun catchUp(worker: SubscriptionWorker) {
         readers.launchWorker("catch-up of ${worker.subscription.name} in partition $partition") {

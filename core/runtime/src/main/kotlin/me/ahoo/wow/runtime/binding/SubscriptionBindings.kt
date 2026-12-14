@@ -19,6 +19,8 @@ import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.schedule.JobTicked
+import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.api.schedule.TickOrigin
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.api.subscribe.SubscriptionContext
@@ -159,7 +161,8 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                         HandledEntry.NOTHING
                     } else if (handler.job != null && entry.events.any { it is JobTicked }) {
                         context.jobGate.withLock(entry.stream.ref) {
-                            handleSaga(handler, stateEventOf(entry, context), entry, context, derived, receipts)
+                            val event = stateEventOf(entry, context, entry.replayed)
+                            handleSaga(handler, event, entry, context, derived, receipts)
                         }
                     } else {
                         handleSaga(handler, stateEventOf(entry, context), entry, context, derived, receipts)
@@ -594,10 +597,19 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
          * (the aggregate's after the commit), causation, headers and operator, its decoded events, and, from its
          * view, its state decoded afresh, so no handler sees another's changes nor the live instance.
          */
-        private suspend fun stateEventOf(entry: SubscribedEntry, context: ContextNode): StateEvent<Any> {
+        private suspend fun stateEventOf(
+            entry: SubscribedEntry,
+            context: ContextNode,
+            replayedTick: Boolean = false,
+        ): StateEvent<Any> {
             val stream = entry.stream
             val model = context.models.first { it.type == stream.ref.type }
             val view = entry.state()
+            val headers = if (replayedTick) {
+                stream.headers + (ScheduleJobs.TICK_ORIGIN to TickOrigin.REPLAYED.name)
+            } else {
+                stream.headers
+            }
             // The view is read here, a suspending read when it is not held; its state is decoded on the handler's
             // first read of it.
             return StateEvent.deferred(
@@ -610,7 +622,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                 events = entry.events,
                 scope = stream.scope,
                 causation = stream.causation,
-                headers = stream.headers,
+                headers = headers,
                 operator = stream.operator,
             ) { context.codec.decodeState(model, view.state) }
         }

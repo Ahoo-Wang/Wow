@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
@@ -305,6 +306,52 @@ class CatchUpPermitsTest {
                 eventually { handled.entries.count { it.first in one } == SMALL_BACKLOG + ENTRIES }
                 runtime.paused().single().partition.assert().isZero()
             } finally {
+                runtime.stop()
+            }
+        }
+
+    @Test
+    fun `a slow external sink should not starve other partitions' store-bound catch-ups`(): Unit =
+        runBlocking {
+            val (zero, one) = idsIn(0, SMALL_BACKLOG + ENTRIES) to idsIn(1, SMALL_BACKLOG + ENTRIES)
+            val sinkGate = CompletableDeferred<Unit>()
+            val sinkHandled = Handled()
+            val slowSink = Subscription.sink(
+                name = "wow.transport-sink.cart",
+                filter = SubscriptionFilter("shop"),
+                startFrom = StartFrom.BEGINNING,
+                decoder = EntryDecoder.RECORDS,
+                takesEventless = true,
+            ) { entry ->
+                // Slowly advancing external sink: stays behind partition 0's head until released.
+                if (entry.ref.id in zero && sinkHandled.size >= 2) {
+                    sinkGate.await()
+                }
+                sinkHandled.record(entry)
+            }
+            val runtime = SubscriptionRuntime(
+                testGroup("group"),
+                log,
+                InMemoryCheckpointStore(),
+                InMemoryFailureLedger(),
+                listOf(projector(), slowSink),
+                testOptions(maxInFlight = 4),
+                catchUps = permits,
+            )
+            (zero + one).forEach { appender.append(it) }
+            runtime.start()
+            try {
+                runtime.startPartition(0)
+                // Partition 0's store-bound projector catches up while its external sink is still held back.
+                eventually { handled.entries.count { it.first in zero } == SMALL_BACKLOG + ENTRIES }
+                // Partition 0 releases its catch-up permit once its store-bound worker catches up, so partition 1
+                // catches up immediately without waiting for partition 0's slow external sink.
+                runtime.startPartition(1)
+                eventually { handled.entries.count { it.first in one } == SMALL_BACKLOG + ENTRIES }
+                sinkGate.complete(Unit)
+                eventually { sinkHandled.size == 2 * (SMALL_BACKLOG + ENTRIES) }
+            } finally {
+                sinkGate.complete(Unit)
                 runtime.stop()
             }
         }

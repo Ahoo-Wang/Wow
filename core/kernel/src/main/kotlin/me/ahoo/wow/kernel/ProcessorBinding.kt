@@ -18,7 +18,9 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.schedule.JobTicked
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleTick
+import me.ahoo.wow.api.schedule.TickOrigin
 import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.api.subscribe.SubscriptionContext
@@ -435,10 +437,19 @@ class ProcessorBinding<S> private constructor(
                         due = ticked.due,
                         skipped = ticked.skipped,
                         partition = event.state.partition,
+                        origin = tickOriginOf(event, ticked),
                     )
                     handle(tick, subscription as SagaContext)
                 }
             }
+
+        private fun tickOriginOf(event: StateEvent<JobState>, ticked: JobTicked): TickOrigin {
+            val raw = event.headers[ScheduleJobs.TICK_ORIGIN]
+            if (raw != null) {
+                TickOrigin.entries.firstOrNull { it.name == raw }?.let { return it }
+            }
+            return if (ticked.timer.endsWith("@manual")) TickOrigin.MANUAL else TickOrigin.LIVE
+        }
     }
 }
 
