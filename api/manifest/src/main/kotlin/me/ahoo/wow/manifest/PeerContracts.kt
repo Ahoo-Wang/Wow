@@ -293,14 +293,8 @@ object PeerContracts {
                 problems += "context $context of $owner is declared by ${sources.joinToString(" and ")}"
             }
         }
-        val defs = LinkedHashMap<String, Any?>()
-        kept.map { it.first }.distinct().forEach { contract ->
-            contract.manifest.defs.forEach { (key, schema) ->
-                val known = defs.putIfAbsent(key, schema)
-                if (known != null && known != schema) {
-                    problems += "schema $key of ${contract.source} differs from that of another contract of $owner"
-                }
-            }
+        val defs = SchemaEquivalence.mergeDefs(kept.map { it.first }.distinct()) { key, _, current ->
+            problems += "schema $key of $current differs from that of another contract of $owner"
         }
         val services = kept.map { it.first }.distinct().mapNotNull { contract ->
             contract.manifest.service?.name?.let { it to contract.source }
