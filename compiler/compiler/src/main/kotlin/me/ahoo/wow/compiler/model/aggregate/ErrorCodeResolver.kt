@@ -171,7 +171,7 @@ internal object ErrorCodeResolver {
         val literal = StringBuilder()
         while (index < source.length) {
             when (val char = source[index]) {
-                '"' -> return literal.toString().takeIf { endsDeclaration(source, index + 1) }
+                '"' -> return literal.toString().takeIf { endsDeclaration(source, index + 1, java) }
                 '\\' -> index += escape(source, index, literal) ?: return null
                 '\n', '\r' -> return null
                 '$' -> if (java) literal.append(char) else return null
@@ -227,10 +227,39 @@ internal object ErrorCodeResolver {
         return index
     }
 
-    /** Whether nothing but a comment, a `;` or the end of the enclosing block follows the literal on its line. */
-    private fun endsDeclaration(source: String, from: Int): Boolean {
-        val rest = source.substring(from).lineSequence().first().trim()
-        return rest.isEmpty() || listOf("//", "/*", ";", "}").any { rest.startsWith(it) }
+    /**
+     * Whether the literal ending at [from] terminates the initializer: for Java, the next non-trivia token (skipping
+     * whitespace and comments across lines) is `;`; for Kotlin, nothing but horizontal whitespace, comments, `;` or `}`
+     * precedes the end of the line (or file).
+     */
+    private fun endsDeclaration(source: String, from: Int, java: Boolean): Boolean {
+        var i = from
+        while (i < source.length) {
+            when {
+                source[i] == ' ' || source[i] == '\t' -> i++
+                source[i] == '\n' || source[i] == '\r' -> if (java) i++ else return true
+                source.startsWith("//", i) -> {
+                    if (!java) return true
+                    i = skipLine(source, i + 2)
+                }
+                source.startsWith("/*", i) -> {
+                    val close = source.indexOf("*/", i + 2)
+                    if (close < 0) return false
+                    i = close + 2
+                }
+                else -> return source[i] == ';' || (!java && source[i] == '}')
+            }
+        }
+        return !java
+    }
+
+    /** The index of the line break ending the line at [from], or [source.length] at end of file. */
+    private fun skipLine(source: String, from: Int): Int {
+        var i = from
+        while (i < source.length && source[i] != '\n' && source[i] != '\r') {
+            i++
+        }
+        return i
     }
 
     private const val HEX = 16
