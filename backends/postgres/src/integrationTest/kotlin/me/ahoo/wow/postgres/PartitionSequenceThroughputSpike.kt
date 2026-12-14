@@ -223,7 +223,7 @@ class PartitionSequenceThroughputSpike {
                 connection.prepareStatement(
                     "INSERT INTO \"wow_log__${context.replace('-', '_')}__aggregate\" (partition, sequence, tenant_id, " +
                         "aggregate_id, version, command_id, request_id, command_type, commit_time, events, headers) " +
-                        "VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, '[]'::jsonb, '{}'::jsonb)",
+                        "VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, '[]'::jsonb, '{}')",
                 ).use { insert ->
                     insert.setLong(1, stream.requestId.removePrefix("r-").toLong())
                     insert.setString(2, stream.ref.tenantId)
