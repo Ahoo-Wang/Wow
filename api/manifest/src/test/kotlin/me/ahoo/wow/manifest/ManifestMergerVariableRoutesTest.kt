@@ -40,7 +40,9 @@ class ManifestMergerVariableRoutesTest {
                         subscriptions = if (aggregates) context.subscriptions else emptyList(),
                         published = if (aggregates) context.published else emptyList(),
                         commands = if (jobs) SystemCommands.jobs(context.name) else emptyList(),
-                        routes = routes.mapIndexed { index, route -> ServiceRouteManifest("r$index", route) },
+                        routes = routes.mapIndexed { index, route ->
+                            ServiceRouteManifest("r$index", route, parameters = pathParameters(route.path))
+                        },
                     ),
                 ),
             )
@@ -80,7 +82,13 @@ class ManifestMergerVariableRoutesTest {
                 contexts = listOf(
                     ContextManifest(
                         "shop",
-                        routes = listOf(ServiceRouteManifest("r0", RouteManifest("DELETE", "/shop/{kind}/{id}"))),
+                        routes = listOf(
+                            ServiceRouteManifest(
+                                "r0",
+                                RouteManifest("DELETE", "/shop/{kind}/{id}"),
+                                parameters = pathParameters("/shop/{kind}/{id}"),
+                            ),
+                        ),
                     ),
                 ),
             ),
@@ -130,5 +138,12 @@ class ManifestMergerVariableRoutesTest {
     private companion object {
         /** A second aggregate of the shop, so a refusal names every aggregate a pattern may take. */
         val WISHLIST = AggregateManifest("wishlist", state = StateManifest(Manifest.schemaRef("sample.CartState")))
+
+        private val TEMPLATE = Regex("\\{([^/{}]+)}")
+
+        fun pathParameters(path: String): List<RouteParameterManifest> =
+            TEMPLATE.findAll(path).map { it.groupValues[1] }.distinct().map { name ->
+                RouteParameterManifest(name, RouteParameterManifest.Location.PATH, mapOf("type" to "string"))
+            }.toList()
     }
 }

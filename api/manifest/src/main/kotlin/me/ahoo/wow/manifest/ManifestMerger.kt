@@ -39,9 +39,9 @@ import me.ahoo.wow.api.wire.WireNames
  * - a route, a method and a path, belongs to one command, one query model or one service route only, two paths whose
  *   variables alone are named apart (`{id}`, `{key}`) being one; an aggregate lists a query model once, a context
  *   names a service route once, and a service route lists a parameter once per name and location (a path variable
- *   and a query parameter may share a name); a service route lies below its own context, takes no reserved segment,
- *   and in a context with aggregates or jobs begins, below the context, with a literal segment, whose routes the edge
- *   mounts first and may answer for a pattern there;
+ *   and a query parameter may share a name) and declares a path parameter for every variable of its path; a service
+ *   route lies below its own context, takes no reserved segment, and in a context with aggregates or jobs begins,
+ *   below the context, with a literal segment, whose routes the edge mounts first and may answer for a pattern there;
  * - a context publishes the state events of one of its own aggregates, each once, and a topic carries one aggregate's
  *   state events only, across all contexts;
  * - only a saga's subscription handles receipts, of rejections or of commits;
@@ -60,6 +60,9 @@ import me.ahoo.wow.api.wire.WireNames
 object ManifestMerger {
     /** A path segment that is a template variable alone: `{id}`. */
     private val VARIABLE = Regex("\\{[A-Za-z_][A-Za-z0-9_]*}")
+
+    /** A template variable anywhere within a path segment: `{day}`. */
+    private val TEMPLATE_VARIABLE = Regex("\\{([^/{}]+)}")
 
     /** The characters the edge reads as a pattern in a path segment (`{kind}`, `{*rest}`, `*`, `?`). */
     private val PATTERN = setOf('{', '*', '?')
@@ -217,29 +220,48 @@ object ManifestMerger {
     }
 
     /**
-     * The parameters [route] lists more than once in one location: one parameter on the wire, which the OpenAPI
-     * document and a generated client would declare twice (#9043). The compiler refuses such a route; a fragment written by an
-     * older one, or by hand, may hold it.
+     * Parameter conflicts of [route]:
+     * - a parameter listed more than once in one location (#9043);
+     * - a template variable of [ServiceRouteManifest.route]'s path that no [RouteParameterManifest.Location.PATH]
+     *   parameter of [route] declares (#8998), which would leave the OpenAPI document without a parameter for it.
+     *
+     * The compiler refuses both; a fragment written by an older one, or by hand, may hold them.
      */
     private fun parameterConflicts(
         source: String,
         context: ContextManifest,
         route: ServiceRouteManifest,
-    ): List<String> = route.parameters.groupBy { it.location to it.name }.filterValues { it.size > 1 }
-        .map { (key, listed) ->
-            val (location, name) = key
-            val where = "service route ${context.name}.${route.name} ($source)"
-            val times = if (listed.size == 2) "twice" else "${listed.size} times"
-            when (location) {
-                RouteParameterManifest.Location.PATH ->
-                    "$where lists the path variable {$name} $times: a route lists each path variable once; rebuild " +
-                        "the module that owns the route, or correct what wrote $source"
-                else ->
-                    "$where lists the ${WireNames.of(location)} parameter $name $times: give each of its parameters " +
-                        "its own @RouteQuery name and rebuild the module that owns the route, or correct what wrote " +
-                        source
+    ): List<String> {
+        val where = "service route ${context.name}.${route.name} ($source)"
+        val duplicates = route.parameters.groupBy { it.location to it.name }.filterValues { it.size > 1 }
+            .map { (key, listed) ->
+                val (location, name) = key
+                val times = if (listed.size == 2) "twice" else "${listed.size} times"
+                when (location) {
+                    RouteParameterManifest.Location.PATH ->
+                        "$where lists the path variable {$name} $times: a route lists each path variable once; rebuild " +
+                            "the module that owns the route, or correct what wrote $source"
+                    else ->
+                        "$where lists the ${WireNames.of(location)} parameter $name $times: give each of its parameters " +
+                            "its own @RouteQuery name and rebuild the module that owns the route, or correct what wrote " +
+                            source
+                }
             }
-        }
+        val declaredPath = route.parameters
+            .filter { it.location == RouteParameterManifest.Location.PATH }
+            .mapTo(mutableSetOf()) { it.name }
+        val undeclared = TEMPLATE_VARIABLE.findAll(route.route.path)
+            .map { it.groupValues[1] }
+            .distinct()
+            .filter { it !in declaredPath }
+            .map { variable ->
+                "$where names the path variable {$variable} in ${route.route.method} ${route.route.path}, which no " +
+                    "path parameter declares: declare a path parameter for {$variable} and rebuild the module that " +
+                    "owns the route, or correct what wrote $source"
+            }
+            .toList()
+        return duplicates + undeclared
+    }
 
     /** Jobs of one name that differ. */
     private fun jobConflicts(source: String, context: ContextManifest): List<String> = buildList {

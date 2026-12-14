@@ -583,6 +583,9 @@ class ManifestMergerTest {
         val summary = ServiceRouteManifest(
             name = "summary",
             route = RouteManifest("GET", "/shop/summaries/{day}"),
+            parameters = listOf(
+                RouteParameterManifest("day", RouteParameterManifest.Location.PATH, mapOf("type" to "string")),
+            ),
             // A framework code is every Manifest's own: a route may refuse with it without its context declaring it.
             errors = listOf("shop.summary.closed", FrameworkCodes.COMMAND_UNHANDLED),
         )

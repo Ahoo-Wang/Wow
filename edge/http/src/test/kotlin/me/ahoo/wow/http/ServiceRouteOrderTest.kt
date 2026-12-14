@@ -108,7 +108,21 @@ class ServiceRouteOrderTest {
     fun `routes merged from separate fragments answer by specificity rather than fragment order`() {
         val domain = ManifestFragment(
             "domain.json",
-            manifest(listOf(route("byId", "/$CONTEXT/lookup/{id}"))),
+            manifest(
+                listOf(
+                    route(
+                        "byId",
+                        "/$CONTEXT/lookup/{id}",
+                        parameters = listOf(
+                            RouteParameterManifest(
+                                "id",
+                                RouteParameterManifest.Location.PATH,
+                                mapOf("type" to "string"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         )
         val server = ManifestFragment(
             "server.json",
