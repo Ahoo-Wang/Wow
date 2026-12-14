@@ -238,6 +238,7 @@ class KernelStateReads(
     private val gate: ReplayGate = ReplayGate.OPEN,
     private val maxReplay: Int = DEFAULT_MAX_REPLAY,
     private val minVersionWait: Duration = DEFAULT_MIN_VERSION_WAIT,
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : StateReads {
     init {
         require(maxReplay >= 1) { "A state read replays at least one stream." }
@@ -256,7 +257,7 @@ class KernelStateReads(
         require(minVersion >= 1) { "A committed state has a version from 1." }
         val reads = contexts[ref.type.context] ?: return null
         val model = registry.find(ref.type)?.erased() ?: return null
-        val deadline = TimeSource.Monotonic.markNow() + minVersionWait
+        val deadline = timeSource.markNow() + minVersionWait
         var snapshot = reads.snapshots.load(ref)
         // A snapshot beyond or disagreeing with its log warns once on its first replay; later polls skip it (#7647).
         var rejected: SnapshotRecord? = null

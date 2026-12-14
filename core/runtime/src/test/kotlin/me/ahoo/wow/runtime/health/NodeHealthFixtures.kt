@@ -67,6 +67,7 @@ import org.junit.jupiter.api.AfterEach
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * A node of one context over a log and a lease store that fail on demand, and the health a host makes over its sampler:
@@ -140,6 +141,7 @@ abstract class NodeHealthFixtures {
         options: ServiceNodeOptions = fastNodeOptions(),
         subscriptions: SubscriptionFactory = SubscriptionFactory.NONE,
         backends: BackendFactory = this.backends,
+        timeSource: TimeSource = TimeSource.Monotonic,
     ): ServiceNode = ServiceNode(
         NODE_SERVICE,
         "node-1",
@@ -150,6 +152,7 @@ abstract class NodeHealthFixtures {
         channel,
         options = options,
         subscriptions = subscriptions,
+        timeSource = timeSource,
     ).also {
         nodes += it
         channel.bind(it.address, it.forwardHandler)

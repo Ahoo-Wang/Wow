@@ -39,6 +39,7 @@ import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.wait.Origin
 import java.time.Clock
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.TimeSource
 
 /**
  * What every part of a [ServiceNode] shares: its identity and [address], its options and plug-ins, the node-wide
@@ -83,6 +84,8 @@ internal class NodeWiring(
     val replayGate: ReplayGate,
     /** Ends the node's waits at their deadlines, as its [clock] tells their time. */
     val deadlines: WaitDeadlines,
+    /** Measures partition ownership reconcile and fence durations; a test passes its virtual time (#8501). */
+    val timeSource: TimeSource = TimeSource.Monotonic,
 ) {
     /** Where [component]'s coroutines on [name] run: the default dispatcher, with the node's handler of fatal errors. */
     fun contextOf(component: Component, name: String): CoroutineContext =

@@ -48,6 +48,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /**
  * The node's liveness: a kernel stuck while the stores answer, a dispatcher or drivers that do not tick, and a reconcile
@@ -88,19 +89,21 @@ class NodeLivenessTest : NodeHealthFixtures() {
                     return leases.acquire(group, partition, owner, ttl)
                 }
             }
+            val time = TestTimeSource()
             val options = ServiceNodeOptions(
                 cluster = fastOptions(drainTimeout = 1.seconds, reconcileTimeout = 2.seconds),
                 subscription = testOptions(),
             )
-            val node = node(options = options, backends = backendsOn(hung))
+            val node = node(options = options, backends = backendsOn(hung), timeSource = time)
             val health = health(node, HealthOptions(stallTimeout = 500.milliseconds))
             val starting = launch { node.start() }
             try {
                 eventually { node.state == ServiceNode.State.STARTING && node.context(BANK).ownership.stalledFor != null }
                 // An ordinary start, the stall timeout not past yet, is live.
                 health.liveness().status.assert().isEqualTo(HealthStatus.UP)
-                eventually { health.liveness().status == HealthStatus.DOWN }
+                time += 500.milliseconds
                 val liveness = health.liveness()
+                liveness.status.assert().isEqualTo(HealthStatus.DOWN)
                 liveness.details["stalled"].assert().isEqualTo(NodeHealth.STALLED_RECONCILE)
                 liveness.details["stalls"].assert().isEqualTo(listOf(NodeHealth.STALLED_RECONCILE))
                 liveness.details["group"].assert().isEqualTo(node.context(BANK).ownership.group.display)
@@ -108,6 +111,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
                 // Past the reconcile timeout the fence falls on the start's group too, and the readiness says so.
                 fun group() = health.readiness().component(NodeHealth.OWNERSHIP)!!.components.single()
                 group().details.containsKey("fenced").assert().isFalse()
+                time += 1_501.milliseconds
                 eventually(timeout = 10.seconds) { group().details["fenced"] == true }
             } finally {
                 released.complete(Unit)
@@ -206,7 +210,8 @@ class NodeLivenessTest : NodeHealthFixtures() {
     @Test
     fun `a reconcile that does not end should fail the liveness, naming its group, until it ends`(): Unit =
         runBlocking {
-            val node = node()
+            val time = TestTimeSource()
+            val node = node(timeSource = time)
             val health = health(node, HealthOptions(storeDownAfter = 1.minutes, stallTimeout = 300.milliseconds))
             node.start()
             start(health)
@@ -222,12 +227,10 @@ class NodeLivenessTest : NodeHealthFixtures() {
             asked.await()
             leases.losing = false
             health.liveness().status.assert().isEqualTo(HealthStatus.UP)
-            eventually {
-                val liveness = health.liveness()
-                liveness.status == HealthStatus.DOWN &&
-                    NodeHealth.STALLED_RECONCILE in liveness.details["stalls"] as List<*>
-            }
+            time += 300.milliseconds
             val liveness = health.liveness()
+            liveness.status.assert().isEqualTo(HealthStatus.DOWN)
+            (liveness.details["stalls"] as List<*>).assert().contains(NodeHealth.STALLED_RECONCILE)
             liveness.details["group"].assert().isEqualTo(ownership.group.display)
             ((liveness.details["reconcilingMillis"] as Long) >= 300).assert().isTrue()
             leases.acquiring = null
@@ -238,7 +241,8 @@ class NodeLivenessTest : NodeHealthFixtures() {
 
     @Test
     fun `a reconcile waiting on a slow store that answers should leave the node live`(): Unit = runBlocking {
-        val node = node()
+        val time = TestTimeSource()
+        val node = node(timeSource = time)
         val health = health(node, HealthOptions(storeDownAfter = 1.minutes, stallTimeout = 5.seconds))
         node.start()
         start(health)
@@ -254,10 +258,8 @@ class NodeLivenessTest : NodeHealthFixtures() {
         leases.losing = false
         // That reconcile waits on the store now, well inside the stall timeout: the node stays live throughout, until the
         // ownership has been reconciling for the slow store's time.
-        eventually {
-            health.liveness().status.assert().isEqualTo(HealthStatus.UP)
-            (ownership.reconcilingFor ?: Duration.ZERO) >= SLOW_STORE
-        }
+        time += SLOW_STORE
+        (ownership.reconcilingFor!! >= SLOW_STORE).assert().isTrue()
         health.liveness().status.assert().isEqualTo(HealthStatus.UP)
         // The store answers: the reconcile ends with the partitions back, and the node is still live.
         leases.acquiring = null
@@ -269,15 +271,16 @@ class NodeLivenessTest : NodeHealthFixtures() {
     @Test
     fun `a reconcile that keeps finishing steps past the stall timeout stays live, failing only if a step stalls`(): Unit =
         runBlocking {
+            val time = TestTimeSource()
             val asked = List(PARTITIONS) { CompletableDeferred<Unit>() }
             val release = List(PARTITIONS) { CompletableDeferred<Unit>() }
             val gating = AtomicBoolean()
             val options = fastNodeOptions().copyWith(
                 cluster = ClusterOptions(
-                    leaseTtl = 1_500.milliseconds,
-                    renewInterval = 300.milliseconds,
-                    memberTtl = 1_500.milliseconds,
-                    heartbeatInterval = 300.milliseconds,
+                    leaseTtl = 10.seconds,
+                    renewInterval = 50.milliseconds,
+                    memberTtl = 10.seconds,
+                    heartbeatInterval = 100.milliseconds,
                     // Only the renewal round's wake starts the reconcile, once every lost gate is marked (#8475).
                     reconcileInterval = 1.minutes,
                     routeRefreshInterval = 100.milliseconds,
@@ -286,7 +289,11 @@ class NodeLivenessTest : NodeHealthFixtures() {
                     leaseParallelism = 1,
                 ),
             )
-            val node = node(options = options, backends = backendsOn(steppedLeases(gating, asked, release)))
+            val node = node(
+                options = options,
+                backends = backendsOn(steppedLeases(gating, asked, release)),
+                timeSource = time,
+            )
             val stallTimeout = 800.milliseconds
             val health = health(node, HealthOptions(storeDownAfter = 1.minutes, stallTimeout = stallTimeout))
             node.start()
@@ -301,21 +308,20 @@ class NodeLivenessTest : NodeHealthFixtures() {
                 ownership.owned.assert().isEmpty()
                 repeat(PARTITIONS - 1) { index ->
                     asked[index].await()
-                    eventually { (ownership.stalledFor ?: Duration.ZERO) >= 300.milliseconds }
+                    time += 300.milliseconds
+                    (ownership.stalledFor!! >= 300.milliseconds).assert().isTrue()
                     health.liveness().status.assert().isEqualTo(HealthStatus.UP)
                     release[index].complete(Unit)
                 }
                 asked[PARTITIONS - 1].await()
-                // Three steps of >= 300 ms ran in one reconcile (> 800 ms total), while this step just started.
+                // Three steps of 300 ms ran in one reconcile (> 800 ms total), while this step just started.
                 (ownership.reconcilingFor!! >= stallTimeout).assert().isTrue()
                 health.liveness().status.assert().isEqualTo(HealthStatus.UP)
                 // Holding this last step without finishing it for the stall timeout fails liveness.
-                eventually {
-                    val liveness = health.liveness()
-                    liveness.status == HealthStatus.DOWN &&
-                        NodeHealth.STALLED_RECONCILE in liveness.details["stalls"] as List<*>
-                }
+                time += stallTimeout
                 val stalled = health.liveness()
+                stalled.status.assert().isEqualTo(HealthStatus.DOWN)
+                (stalled.details["stalls"] as List<*>).assert().contains(NodeHealth.STALLED_RECONCILE)
                 stalled.details["group"].assert().isEqualTo(ownership.group.display)
                 ((stalled.details["reconcilingMillis"] as Long) >= stallTimeout.inWholeMilliseconds).assert().isTrue()
             } finally {

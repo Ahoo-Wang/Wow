@@ -125,6 +125,7 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
                 classification = classification,
                 catchUps = catchUps,
                 fatals = wiring.fatals,
+                timeSource = wiring.timeSource,
             )
         }
     }
@@ -170,6 +171,7 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
                 catchUps = catchUps,
                 fatals = wiring.fatals,
                 requireValidPartitions = false,
+                timeSource = wiring.timeSource,
             )
         }.toMap()
     }
