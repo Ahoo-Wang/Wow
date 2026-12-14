@@ -15,6 +15,7 @@ package me.ahoo.wow.test.server
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.AggregateId
 import me.ahoo.wow.api.caller.Caller
@@ -22,6 +23,7 @@ import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.client.wait
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
@@ -334,6 +336,38 @@ class FakePeerTest {
     }
 
     @Test
+    fun `a DELETE lifecycle command should be routed, refused when unpermitted and taken when permitted (#9353)`(
+        @TempDir contracts: Path,
+    ) {
+        val (realRefused, fakeRefused) = bankAnswers(contracts, DELETE, null, method = "DELETE")
+        for ((peer, answer) in listOf("the real bank-service" to realRefused, "the fake bank-service" to fakeRefused)) {
+            answer.status.assert().describedAs("$peer answered ${answer.text}").isEqualTo(403)
+            answer.problem!!.code.assert().isEqualTo("wow.call.command-forbidden")
+        }
+        val permit = mapOf("shop-service" to listOf("wow.lifecycle.DeleteAggregate"))
+        val (realAllowed, fakeAllowed) = bankAnswers(contracts, DELETE, null, permit, method = "DELETE")
+        realAllowed.problem?.code.assert().describedAs(realAllowed.text).isEqualTo("wow.aggregate.not-found")
+        fakeAllowed.status.assert().describedAs(fakeAllowed.text).isEqualTo(200)
+        // And WowClient calling DeleteAggregate over the fake peer's DELETE route succeeds and records the call.
+        withContracts(contracts) {
+            fakePeer("bank", permit).use { bank ->
+                WowClient.service(
+                    "shop-service",
+                    EndpointResolver.of(emptyMap(), mapOf("bank" to bank.url)),
+                ).use { serviceClient ->
+                    val accountType = AggregateType("bank", "account")
+                    val result = runBlocking {
+                        serviceClient.commands.of(Caller.owner("alice", "acme"))
+                            .wait(CommandRequest.to(accountType.ref("acme", "acc-1"), DeleteAggregate()))
+                    }
+                    result.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                    bank.called<DeleteAggregate>().ref.id.assert().isEqualTo("acc-1")
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a domain command the callee's callers do not list should be refused, and one they list taken`() {
         fakePeer("shipping", callers = mapOf("shop-service" to listOf("ScheduleParcel"))).use { narrowed ->
             WowHttp(narrowed.url).use { http ->
@@ -441,21 +475,22 @@ class FakePeerTest {
     private fun bankAnswers(
         contracts: Path,
         path: String,
-        body: String,
+        body: String?,
         callers: Map<String, List<String>> = emptyMap(),
+        method: String = "POST",
     ): Pair<Answer, Answer> {
         val headers = mapOf(WowHeaders.SERVICE to "shop-service", WowHeaders.CALL to callOf("acme"))
         val permits = callers.flatMap { (service, commands) ->
             commands.mapIndexed { index, command -> "wow.callers.$service.commands[$index]" to command }
         }.toMap()
         val (real, manifest) = wowServer<BankServer>("dev", properties = permits).use { bank ->
-            bank.internal.post(path, body, headers) to bank.bean<Manifest>()
+            bank.internal.request(method, path, body, headers) to bank.bean<Manifest>()
         }
         val resource = contracts.resolve(PeerContracts.RESOURCE)
         Files.createDirectories(resource.parent)
         Files.write(resource, WowJson.mapper.writeValueAsBytes(ManifestTree.write(manifest)))
         val fake = withContracts(contracts) { fakePeer("bank", callers) }.use { bank ->
-            WowHttp(bank.url).use { it.post(path, body, headers) }
+            WowHttp(bank.url).use { it.request(method, path, body, headers) }
         }
         return real to fake
     }
@@ -482,5 +517,6 @@ class FakePeerTest {
     private companion object {
         const val RESTORE = "/bank/account/acc-1/wow.lifecycle.restore-aggregate"
         const val DEPOSIT = "/bank/account/acc-1/deposit"
+        const val DELETE = "/bank/account/acc-1"
     }
 }

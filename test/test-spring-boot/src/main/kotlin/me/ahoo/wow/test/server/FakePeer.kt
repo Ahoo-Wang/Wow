@@ -42,6 +42,7 @@ import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.BodyAggregateIds
 import me.ahoo.wow.spi.json.WowJson
 import org.slf4j.LoggerFactory
+import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -56,6 +57,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
 import tools.jackson.databind.node.ObjectNode
 import java.net.URI
+import java.util.Locale
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.time.Duration
@@ -168,8 +170,10 @@ class FakePeer internal constructor(
 
     private fun routes() = coRouter {
         commands.forEach { command ->
-            command.manifest.routes.filter { it.method.equals("POST", ignoreCase = true) }.forEach { route ->
-                POST(route.path) { request -> handle(request, command) }
+            command.manifest.routes.forEach { route ->
+                (method(HttpMethod.valueOf(route.method.uppercase(Locale.ROOT))) and path(route.path)).invoke { request ->
+                    handle(request, command)
+                }
             }
         }
     }
