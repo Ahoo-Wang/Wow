@@ -19,15 +19,17 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_RUNTIME_LIMITS,
   MemoryViewStore,
   ViewEngine,
+  ViewStoreError,
   type DashboardViewConfig,
   type ViewInstance,
 } from '../src/index.js';
 import { DataWorkbench } from '../src/ui/index.js';
+import { AddToDashboardDialog } from '../src/ui/workbench/AddToDashboardDialog.js';
 import {
   dashboardConfig,
   mine,
@@ -162,6 +164,169 @@ describe('放进仪表盘… (R2-98)', () => {
     expect(
       await within(dialog).findByText('There is no dashboard you may change.'),
     ).toBeTruthy();
+  });
+
+  it('says the list could not be loaded, not that there is no dashboard, when store.list fails (#8732)', async () => {
+    const store = new MemoryViewStore({
+      instances: [mine, pending, board(1)],
+    });
+    const list = store.list.bind(store);
+    vi.spyOn(store, 'list').mockImplementation(
+      async (definitionId, options) => {
+        if (definitionId === 'overview')
+          throw new ViewStoreError('UNAVAILABLE', 'The store is down.');
+        return list(definitionId, options);
+      },
+    );
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
+        testSource(),
+      ),
+      store,
+    });
+    const user = userEvent.setup();
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-1"
+      />,
+    );
+    await screen.findAllByRole('row');
+    await user.click(more());
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Add to dashboard…' }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() =>
+      expect(within(dialog).queryByText('Reading the dashboards…')).toBeNull(),
+    );
+
+    expect(
+      within(dialog).queryByText('There is no dashboard you may change.'),
+    ).toBeNull();
+    const notice = dialog.querySelector<HTMLElement>(
+      '[data-slot="board-pick-list-failed"]',
+    );
+    expect(notice?.dataset.tone).toBe('warning');
+    expect(within(dialog).getByText(/could not be loaded/)).toBeTruthy();
+  });
+
+  it('draws readable boards beside a failed definition’s warning (#8732)', async () => {
+    const opsBoard: ViewInstance = {
+      id: 'board-ops',
+      definitionId: 'ops',
+      title: 'Ops board',
+      scope: 'personal',
+      revision: '1',
+      config: dashboardConfig({
+        panels: [panel({ id: 'p0', layout: { x: 0, y: 0, w: 6, h: 4 } })],
+      }),
+    };
+    const store = new MemoryViewStore({
+      instances: [mine, pending, board(1), opsBoard],
+    });
+    const list = store.list.bind(store);
+    vi.spyOn(store, 'list').mockImplementation(
+      async (definitionId, options) => {
+        if (definitionId === 'overview')
+          throw new ViewStoreError('UNAVAILABLE', 'The store is down.');
+        return list(definitionId, options);
+      },
+    );
+    const engine = new ViewEngine({
+      resources: resourcesOf(
+        [
+          ordersDefinition(),
+          overviewDefinition(),
+          { ...overviewDefinition(), id: 'ops', title: 'Ops' },
+        ],
+        () => testSource(),
+      ),
+      store,
+    });
+    const user = userEvent.setup();
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-1"
+      />,
+    );
+    await screen.findAllByRole('row');
+    await user.click(more());
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Add to dashboard…' }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      await within(dialog).findByRole('button', { name: 'Ops board' }),
+    ).toBeTruthy();
+    expect(within(dialog).getByText(/could not be loaded/)).toBeTruthy();
+    expect(
+      within(dialog).queryByText('There is no dashboard you may change.'),
+    ).toBeNull();
+  });
+
+  it('surfaces a rejected dashboards read and aborts cleanly on close (#8732)', async () => {
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', listener);
+    try {
+      const view = render(
+        <AddToDashboardDialog
+          open
+          onOpenChange={() => {}}
+          title="Mine"
+          onAdded={() => {}}
+          commands={{
+            dashboards: () => Promise.reject(new Error('boom')),
+            addToDashboard: async () => null,
+            state: { error: null } as never,
+          }}
+        />,
+      );
+      const dialog = await screen.findByRole('dialog');
+      expect(
+        await within(dialog).findByText(/could not be loaded/),
+      ).toBeTruthy();
+      expect(
+        within(dialog).queryByText('There is no dashboard you may change.'),
+      ).toBeNull();
+      view.unmount();
+
+      let aborted = false;
+      const slow = render(
+        <AddToDashboardDialog
+          open
+          onOpenChange={() => {}}
+          title="Mine"
+          onAdded={() => {}}
+          commands={{
+            dashboards: options =>
+              new Promise((_resolve, reject) => {
+                options?.signal?.addEventListener(
+                  'abort',
+                  () => {
+                    aborted = true;
+                    reject(new Error('called off'));
+                  },
+                  { once: true },
+                );
+              }),
+            addToDashboard: async () => null,
+            state: { error: null } as never,
+          }}
+        />,
+      );
+      await screen.findByRole('dialog');
+      slow.unmount();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(aborted).toBe(true);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
   });
 });
 

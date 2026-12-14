@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/react exports, generated fro
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/react` exports — 103 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 23 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/react.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/react` exports — 104 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 23 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/react.api.md). This index is English only.
 
 ::: v-pre
 
@@ -31,6 +31,7 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 103 — with its kind 
 | `BulkSelection` | interface | The records a command runs over, and what a command does to them afterwards: the ones still to be dealt with stay selected (`select`), the rest are let go, and the view is read again. | — |
 | `DashboardChoice` | interface | A board 「放进仪表盘…」 offers: its id, its title, and its definition's. | — |
 | `DashboardController` | interface | What `useDashboard` answers: a board's panels, layout, filters and edits. | — |
+| `DashboardListing` | interface | What `SaveCommands.dashboards` read across the engine's dashboard definitions: every saved board this reader may save in place, beside the failures of any definition whose list could not be read. | — |
 | `DashboardOpening` | type | What a dashboard opens with, as a host's address has it: the tab on screen and what the filters hold (F), and what an embedding page holds of them (`held`). | — |
 | `DashboardPanelView` | interface | One panel, ready to place: geometry, what runs inside, what is wrong. | — |
 | `DatasetsState` | interface | The datasets a `DatasetResources` serves, as `useDatasets` reads them. | — |

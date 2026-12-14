@@ -1157,6 +1157,14 @@ interface DashboardLink {
 }
 
 // @public
+export interface DashboardListing {
+    // (undocumented)
+    failed: readonly Issue[];
+    // (undocumented)
+    items: readonly DashboardChoice[];
+}
+
+// @public
 export type DashboardOpening = Pick<OpenOptions, 'tab' | 'filters' | 'held'>;
 
 // @public
@@ -3667,7 +3675,7 @@ export interface SaveCommands {
     // (undocumented)
     can: SaveAbilities;
     changeAudience?(audience: ViewAudience): Promise<ViewInstance | null>;
-    dashboards?(): Promise<readonly DashboardChoice[]>;
+    dashboards?(options?: ReadOptions): Promise<DashboardListing>;
     // (undocumented)
     delete(): Promise<boolean>;
     // (undocumented)
