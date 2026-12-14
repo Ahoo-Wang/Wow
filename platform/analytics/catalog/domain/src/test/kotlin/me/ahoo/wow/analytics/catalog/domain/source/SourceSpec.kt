@@ -419,6 +419,52 @@ class SourceSpec {
     }
 
     @Test
+    fun `an analyst's table that drops its owner, space or reference column should reopen and refuse MarkSourceReviewed`() {
+        val scopedTable = ORDERS_TABLE.copy(
+            columns = listOf(
+                SourceColumn("tenant", "String"),
+                SourceColumn("owner", "String"),
+                SourceColumn("space", "String"),
+                SourceColumn("member_id", "String"),
+            ),
+        )
+        val reference = SourceReference("member_id", "crm", "member")
+        val allReviewed = scopedTable.columns.map { FieldSensitivity(it.name) }
+
+        fun assertDropRefusesMarkReviewed(dropped: String) {
+            catalog.put(scopedTable)
+            spec(ORDERS_ID) {
+                givenCommands(
+                    DraftSource(FakeCatalog.DATABASE, ORDERS),
+                    ReviseSource(
+                        tenantColumn = "tenant",
+                        ownerColumn = "owner",
+                        spaceColumn = "space",
+                        references = listOf(reference),
+                    ),
+                    ReviewSourceSensitivity(allReviewed),
+                    MarkSourceReviewed,
+                )
+                val withoutColumn = scopedTable.copy(columns = scopedTable.columns.filter { it.name != dropped })
+                catalog.put(withoutColumn)
+                whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
+                    expectEvents(SourceTableChanged("uuid-orders", "MergeTree", withoutColumn.columns, reopened = true))
+                    expectState { status.assert().isEqualTo(SourceStatus.DRAFT) }
+                }
+                whenCommand(MarkSourceReviewed) {
+                    expectRejected(SourceRejections.INCOMPLETE) {
+                        message.assert().contains("The declared column $dropped is gone.")
+                    }
+                }
+            }
+        }
+
+        assertDropRefusesMarkReviewed("owner")
+        assertDropRefusesMarkReviewed("space")
+        assertDropRefusesMarkReviewed("member_id")
+    }
+
+    @Test
     fun `a revision recorded with the former platform key reads as a source with no tenant column declared`() {
         fun revised(key: String) =
             PublishedEvent.of("analytics-catalog.source.SourceRevised", 1, """{"references":[],"$key":true}""")

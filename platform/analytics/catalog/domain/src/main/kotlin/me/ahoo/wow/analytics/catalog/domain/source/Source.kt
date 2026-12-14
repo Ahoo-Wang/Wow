@@ -200,7 +200,7 @@ class Source(private val state: SourceState) {
         if (state.status == SourceStatus.REVIEWED) {
             return null
         }
-        incomplete(state.columns, state.tenantColumn, tenantless = state.tenantless)?.let {
+        incomplete(state.columns)?.let {
             reject(SourceRejections.INCOMPLETE, it)
         }
         return SourceReviewed
@@ -273,14 +273,7 @@ class Source(private val state: SourceState) {
     /** What a known source records of its [table] that no trusted row describes, as the rules gave [verdict]. */
     private fun followed(table: WarehouseTable, verdict: CatalogTrust.Verdict): List<Any> = buildList {
         if (table.uuid != state.tableUuid || table.columns != state.columns || state.missing) {
-            val reopened = state.status == SourceStatus.REVIEWED &&
-                incomplete(
-                    table.columns,
-                    state.tenantColumn,
-                    state.ownerColumn,
-                    state.spaceColumn,
-                    tenantless = state.tenantless,
-                ) != null
+            val reopened = state.status == SourceStatus.REVIEWED && incomplete(table.columns) != null
             add(SourceTableChanged(table.uuid, table.tableEngine, table.columns, reopened))
         }
         if (state.kind == SourceKind.WOW) {
@@ -339,18 +332,14 @@ class Source(private val state: SourceState) {
         )
     }
 
-    /** Why the analyst's source of [columns] is not complete, or null when it is; a [tenantless] one has no tenant. */
-    private fun incomplete(
-        columns: List<SourceColumn>,
-        tenantColumn: String?,
-        vararg declared: String?,
-        tenantless: Boolean,
-    ): String? {
+    /** Why the analyst's source of [columns] is not complete, or null when it is; a tenantless one has no tenant. */
+    private fun incomplete(columns: List<SourceColumn>): String? {
         val names = columns.mapTo(HashSet()) { it.name }
-        if (!tenantless && (tenantColumn == null || tenantColumn !in names)) {
+        if (!state.tenantless && (state.tenantColumn == null || state.tenantColumn !in names)) {
             return "The source declares no tenant column of its table."
         }
-        declared.filterNotNull().firstOrNull { it !in names }?.let { return "The declared column $it is gone." }
+        val declared = listOfNotNull(state.ownerColumn, state.spaceColumn) + state.references.map { it.path }
+        declared.firstOrNull { it !in names }?.let { return "The declared column $it is gone." }
         val unreviewed = columns.filter { isString(it.type) && state.sensitivityOf(it.name) == null }.map { it.name }
         return unreviewed.takeIf { it.isNotEmpty() }?.let { "The string columns $it are not reviewed." }
     }
