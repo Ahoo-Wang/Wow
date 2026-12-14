@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { verdict } from './bench-calibration.mjs';
+import { thresholdModeLines } from './bench.mjs';
 import {
   HISTORY,
   NOISE,
@@ -16,6 +17,7 @@ import {
   halfWidth,
   heldOut,
   judgedAgainst,
+  noiseEntries,
   noiseFromHistory,
   poolOf,
   pooled,
@@ -200,4 +202,52 @@ test('no committed A/A draw, held out of its pool, would have been called a diff
     }),
   );
   assert.ok(flaggedByReach.length > 0);
+});
+
+test('noiseEntries records the suite measurement mode and noiseFromHistory carries it so clean A/A replaces diagnostic (#9084)', () => {
+  const run = (round, arm) => ({
+    round,
+    arm,
+    status: 'ok',
+    mode: 'equal',
+    metrics: {
+      ok: 3000,
+      failed: 0,
+      okSeries: [1000, 1000, 1000],
+      p50Series: [1, 1, 1],
+      p99Series: [2, 2, 2],
+    },
+  });
+  const suite = {
+    name: 'e1-pg-uniform',
+    dataset: '100k',
+    aa: true,
+    primed: true,
+    arms: [{ id: 'a' }, { id: 'b' }],
+    runs: [1, 2, 3, 4].flatMap(round => [run(round, 'a'), run(round, 'b')]),
+    measurement: 'clean',
+    runner: { cpu: 'AMD EPYC 7763 64-Core Processor' },
+    cpus: { load: '2', server: '0-1' },
+    startedAt: '2026-12-12T00:00:00Z',
+    refs: { headSha: '0123456789abcdef' },
+  };
+  const [cleanEntry] = noiseEntries([suite]);
+  assert.equal(cleanEntry.mode, 'clean');
+  const [defaultEntry] = noiseEntries([{ ...suite, measurement: undefined }]);
+  assert.equal(defaultEntry.mode, 'diagnostic');
+
+  const noise = noiseFromHistory([cleanEntry]);
+  assert.equal(noise['e1-pg-uniform@100k'].mode, 'clean');
+  assert.deepEqual(thresholdModeLines([suite], noise), []);
+
+  // Adding a newer clean A/A entry replaces older pre-mode/diagnostic entries in the pool.
+  const olderDiag = {
+    ...entry('2026-11-01', 0.5, 1.5),
+    suite: 'e1-pg-uniform@100k',
+  };
+  const replaced = noiseFromHistory([olderDiag, cleanEntry]);
+  assert.equal(replaced['e1-pg-uniform@100k'].mode, 'clean');
+  assert.equal(replaced['e1-pg-uniform@100k'].pool.entries, 1);
+  assert.equal(replaced['e1-pg-uniform@100k'].p50, 0.02);
+  assert.deepEqual(thresholdModeLines([suite], replaced), []);
 });

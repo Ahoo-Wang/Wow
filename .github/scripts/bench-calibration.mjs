@@ -39,18 +39,63 @@ export function sustainable(m, rate) {
 }
 
 /**
+ * The latency (ms) used to bound expected in-flight operations: the worst measured second's p99 when recorded
+ * (at least the whole-run p99), else the whole-run p99, so a latency spike at the start of a round (such as an
+ * unprimed 1k node, #8639) is bounded under the cap too.
+ */
+function inFlightLatency(m) {
+  const p99 = m?.p99;
+  const worst = m?.worstSecondP99;
+  if (Number.isFinite(worst) && worst > 0) {
+    return Number.isFinite(p99) ? Math.max(worst, p99) : worst;
+  }
+  return p99;
+}
+
+/**
+ * The highest open-loop rate whose expected in-flight count at `m`'s latency stays within `IN_FLIGHT_HEADROOM` of its
+ * in-flight cap (Little's law, #8639). Undefined when the run recorded no cap or no positive latency.
+ */
+export function inFlightRateCap(m) {
+  const latency = inFlightLatency(m);
+  if (
+    !Number.isFinite(m?.inFlightCap) ||
+    m.inFlightCap <= 0 ||
+    !Number.isFinite(latency) ||
+    latency <= 0
+  ) {
+    return undefined;
+  }
+  return (IN_FLIGHT_HEADROOM * m.inFlightCap * 1000) / latency;
+}
+
+/**
  * Whether an open-loop run at `rate` needed at most IN_FLIGHT_HEADROOM of its in-flight cap: by Little's law it holds
- * `rate × latency` outstanding, taken at its p99, so a round whose latency grows a little still fits under the cap.
- * True when the run recorded no cap or no p99.
+ * `rate × latency` outstanding, taken at its worst measured second's p99 when recorded (else its p99), and never
+ * refused an operation at the cap (#8639). True when the run recorded no cap or no p99.
  */
 export function heldInFlight(m, rate) {
-  if (!Number.isFinite(m?.inFlightCap) || !Number.isFinite(m?.p99)) return true;
-  return (rate * m.p99) / 1000 <= IN_FLIGHT_HEADROOM * m.inFlightCap;
+  if (refusedByGenerator(m) > 0) return false;
+  const latency = inFlightLatency(m);
+  if (!Number.isFinite(m?.inFlightCap) || !Number.isFinite(latency))
+    return true;
+  return (rate * latency) / 1000 <= IN_FLIGHT_HEADROOM * m.inFlightCap;
 }
 
 /** Whether a calibration probe at `rate` held: it kept up, within the in-flight headroom. */
 export function probeHeld(m, rate) {
   return sustainable(m, rate) && heldInFlight(m, rate);
+}
+
+/**
+ * The next calibration probe's rate after a probe at `rate` did not hold: steps down by `PROBE.step`, and no higher
+ * than `inFlightRateCap(m)` so a probe whose latency spiked past the in-flight headroom drops straight under the cap
+ * instead of exhausting its attempts still above it (#8639).
+ */
+export function nextProbeRate(rate, m) {
+  const stepped = rate * PROBE.step;
+  const byCap = inFlightRateCap(m);
+  return Number.isFinite(byCap) ? Math.min(stepped, byCap) : stepped;
 }
 
 // bench.sh's default cap of 256 workers stopped the closed loop before V10 flattened, and so did 1024 on GitHub's

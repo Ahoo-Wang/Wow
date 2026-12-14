@@ -205,3 +205,8 @@ test('bench.sh compare writes its tables with node and the scripts WOW_BENCH_SCR
     /no \/.*\/\.github\/scripts\/bench-compare\.mjs: WOW_BENCH_SCRIPTS names the directory/,
   );
 });
+
+test('missing server cpuSeconds is omitted rather than turned into 0 CPU ms (#9173)', () => {
+  const m = runMetrics(result({ cpuSeconds: null }));
+  assert.equal('node-1 CPU ms' in m, false);
+});

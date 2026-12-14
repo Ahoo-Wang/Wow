@@ -69,6 +69,11 @@ class Resources(
     private val samplerCpus: String? = null,
     private val catchUpLimitSeconds: Int = DEFAULT_CATCH_UP_LIMIT_SECONDS,
     private val mode: Mode = Mode.CLEAN,
+    private val runCommand: (List<String>, Long) -> CommandOutcome = { cmd, timeout ->
+        executeOutcome(*cmd.toTypedArray(), timeoutSeconds = timeout)
+    },
+    private val useProc: Boolean = File("/proc/self/stat").exists(),
+    private val procStat: ((Long) -> String?)? = null,
 ) {
     /** How much a run reads beside its measurement (#8669). */
     enum class Mode(val label: String) {
@@ -107,12 +112,12 @@ class Resources(
     private var readyAt = 0L
     private var startedAt = 0L
     private var stoppedAt = 0L
-    private var kafkaBefore: Pair<Long, Map<String, Map<Int, Long>>?>? = null
+    private var kafkaBefore: Pair<Long, Read<Map<String, Map<Int, Long>>>>? = null
 
     @Volatile
     private var sampling = false
     private var loadCpuBefore: Map<Long, Double> = emptyMap()
-    private var cpuBefore: Map<String, Double> = emptyMap()
+    private var cpuBefore: CpuSnapshot = CpuSnapshot(emptyMap(), emptyMap())
     private var allocatedBefore: Map<String, Long?> = emptyMap()
     private var gcBefore: Map<String, Allocations.Gc?> = emptyMap()
 
@@ -244,7 +249,7 @@ class Resources(
         }
         allocatedBefore = allocations.mapValues { (_, reader) -> reader?.read() }
         gcBefore = allocations.mapValues { (_, reader) -> reader?.readGc() }
-        cpuBefore = cpuSeconds()
+        cpuBefore = readCpu()
         cpuBeforeAt = System.currentTimeMillis()
         edgeStart = readEdge()
     }
@@ -260,12 +265,14 @@ class Resources(
         gcBefore = allocations.mapValues { (_, reader) -> reader?.readGc() }
         startedAt = System.currentTimeMillis()
         loadCpuBefore = ProcessTreeCpu.snapshot()
-        cpuBefore = cpuSeconds()
+        cpuBefore = readCpu()
         sampling = true
         psThread = thread(name = "cpu-sampler", isDaemon = true) {
             while (sampling) {
                 val at = System.currentTimeMillis() - startedAt
-                cpu().forEach { (name, sample) -> synchronized(psSamples) { psSamples += sample + ("process" to name) + ("t" to at) } }
+                readCpu().samples.forEach { (name, sample) ->
+                    synchronized(psSamples) { psSamples += sample + ("process" to name) + ("t" to at) }
+                }
                 disks()?.let { synchronized(diskSamples) { diskSamples += System.currentTimeMillis() to it } }
                 Thread.sleep(SAMPLE_MILLIS)
             }
@@ -278,7 +285,7 @@ class Resources(
         sampling = false
         stoppedAt = System.currentTimeMillis()
         val seconds = (stoppedAt - startedAt) / MILLIS_PER_SECOND.toDouble()
-        val cpuAfter = cpu().mapValues { (it.value["cpuSeconds"] as Number).toDouble() }
+        val cpuAfter = readCpu()
         val loadCpu = ProcessTreeCpu.since(loadCpuBefore, ProcessTreeCpu.snapshot())
         val allocatedAfter = allocations.mapValues { (_, reader) -> reader?.read() }
         val gcAfter = allocations.mapValues { (_, reader) -> reader?.readGc() }
@@ -293,22 +300,7 @@ class Resources(
             "mode" to mode.label,
             "seconds" to seconds,
             "processes" to processes.mapValues { (name, pid) ->
-                val samples = synchronized(psSamples) { psSamples.filter { it["process"] == name } }
-                val cpu = (cpuAfter[name] ?: 0.0) - (cpuBefore[name] ?: 0.0)
-                val allocated = allocatedBefore[name]?.let { before -> allocatedAfter[name]?.minus(before) }
-                val reader = allocations[name]
-                mapOf(
-                    "pid" to pid,
-                    "cpuSeconds" to cpu,
-                    "averageCores" to cpu / seconds,
-                    // Null when the attach or either read failed, or a read did not answer in time; why, beside it.
-                    "allocatedBytes" to allocated,
-                    "allocationsMissing" to if (allocated == null) reader?.missing ?: "the attach failed" else null,
-                    "rssMaxMb" to (samples.maxOfOrNull { it["rssMb"] as Double } ?: 0.0),
-                    "samples" to samples.map { mapOf("t" to it["t"], "cpuSeconds" to it["cpuSeconds"], "rssMb" to it["rssMb"]) },
-                    "gc" to gcOf(gcBefore[name], gcAfter[name]) +
-                        heap(synchronized(gcLines) { gcLines.getValue(name).toList() }, window),
-                )
+                diagnosticProcess(name, pid, cpuAfter, allocatedAfter, gcAfter, seconds, window)
             },
             // The load generator's CPU, its samplers' among it (ProcessTreeCpu), to tell a run it could not drive from one
             // the servers could not keep up with.
@@ -340,9 +332,43 @@ class Resources(
         )
     }
 
+    private fun diagnosticProcess(
+        name: String,
+        pid: Long,
+        cpuAfter: CpuSnapshot,
+        allocatedAfter: Map<String, Long?>,
+        gcAfter: Map<String, Allocations.Gc?>,
+        seconds: Double,
+        window: LongRange,
+    ): Map<String, Any?> {
+        val samples = synchronized(psSamples) { psSamples.filter { it["process"] == name } }
+        val cpu = processCpu(
+            before = (cpuBefore.samples[name]?.get("cpuSeconds") as Number?)?.toDouble(),
+            beforeMissing = cpuBefore.missing[name],
+            after = (cpuAfter.samples[name]?.get("cpuSeconds") as Number?)?.toDouble(),
+            afterMissing = cpuAfter.missing[name],
+            spanSeconds = seconds,
+        )
+        val allocated = allocatedBefore[name]?.let { before -> allocatedAfter[name]?.minus(before) }
+        val reader = allocations[name]
+        return mapOf(
+            "pid" to pid,
+            "cpuSeconds" to cpu.cpuSeconds,
+            "averageCores" to cpu.averageCores,
+            "cpuMissing" to cpu.missing,
+            // Null when the attach or either read failed, or a read did not answer in time; why, beside it.
+            "allocatedBytes" to allocated,
+            "allocationsMissing" to if (allocated == null) reader?.missing ?: "the attach failed" else null,
+            "rssMaxMb" to (samples.maxOfOrNull { it["rssMb"] as Double } ?: 0.0),
+            "samples" to samples.map { mapOf("t" to it["t"], "cpuSeconds" to it["cpuSeconds"], "rssMb" to it["rssMb"]) },
+            "gc" to gcOf(gcBefore[name], gcAfter[name]) +
+                heap(synchronized(gcLines) { gcLines.getValue(name).toList() }, window),
+        )
+    }
+
     /** What the diagnostic mode's samplers were, for the results. */
     private fun diagnosticSamplers(): String =
-        "${if (procAvailable) "/proc" else "ps"} every ${SAMPLE_MILLIS}ms; " +
+        "${if (useProc) "/proc" else "ps"} every ${SAMPLE_MILLIS}ms; " +
             "collectors over the JMX connection at the phase's edges, the heap from jstat -gc -t <pid> " +
             "$GC_SAMPLE_MILLIS per JVM; one docker stats stream; one mongosh and one psql session sampling every " +
             "${SAMPLE_MILLIS}ms, each in a container beside its store's; /proc/diskstats every ${SAMPLE_MILLIS}ms on " +
@@ -356,7 +382,7 @@ class Resources(
         stoppedAt = System.currentTimeMillis()
         val loadCpu = ProcessTreeCpu.since(loadCpuBefore, ProcessTreeCpu.snapshot())
         val end = readEdge()
-        val cpuAfter = cpu()
+        val cpuAfter = readCpu()
         val cpuAfterAt = System.currentTimeMillis()
         val allocatedAfter = allocations.mapValues { (_, reader) -> reader?.read() }
         val gcAfter = allocations.mapValues { (_, reader) -> reader?.readGc() }
@@ -378,13 +404,20 @@ class Resources(
             "edges" to edgesOf(start, end),
             "anomalies" to edgeAnomalies(start?.finished, startedAt, containers - containerFigures.keys),
             "processes" to processes.mapValues { (name, pid) ->
-                val after = cpuAfter[name]
-                val cpu = ((after?.get("cpuSeconds") as Number?)?.toDouble() ?: 0.0) - (cpuBefore[name] ?: 0.0)
+                val after = cpuAfter.samples[name]
+                val cpu = processCpu(
+                    before = (cpuBefore.samples[name]?.get("cpuSeconds") as Number?)?.toDouble(),
+                    beforeMissing = cpuBefore.missing[name],
+                    after = (after?.get("cpuSeconds") as Number?)?.toDouble(),
+                    afterMissing = cpuAfter.missing[name],
+                    spanSeconds = serverSpan,
+                )
                 val allocated = allocatedBefore[name]?.let { before -> allocatedAfter[name]?.minus(before) }
                 mapOf(
                     "pid" to pid,
-                    "cpuSeconds" to cpu,
-                    "averageCores" to if (serverSpan > 0) cpu / serverSpan else 0.0,
+                    "cpuSeconds" to cpu.cpuSeconds,
+                    "averageCores" to cpu.averageCores,
+                    "cpuMissing" to cpu.missing,
                     "allocatedBytes" to allocated,
                     "allocationsMissing" to if (allocated == null) allocations[name]?.missing ?: "the attach failed" else null,
                     "rssEndMb" to after?.get("rssMb"),
@@ -401,7 +434,7 @@ class Resources(
             "notRead" to NOT_READ_IN_CLEAN,
             "samplers" to "clean: at the edge phase (before the measured clock) and at the stop, one reader beside the " +
                 "store read every container's cgroup counters and the store's counters once; the servers' CPU " +
-                "(${if (procAvailable) "/proc" else "ps"}), allocations and collectors (JMX) once each; nothing in between",
+                "(${if (useProc) "/proc" else "ps"}), allocations and collectors (JMX) once each; nothing in between",
         )
     }
 
@@ -507,17 +540,7 @@ class Resources(
             val afterAt = System.currentTimeMillis()
             val after = kafkaOffsets(container)
             val stores = (completed["stores"] as? Map<*, *>)?.mapKeys { it.key.toString() }.orEmpty()
-            val delta = before.second?.let { b -> after?.let { kafkaDelta(b, it) } }
-            val kafka = mapOf(
-                // The offsets were read at the warm-up and after the drain: the delta covers more than the measured phase.
-                "fromSecond" to (before.first - startedAt) / MILLIS_PER_SECOND.toDouble(),
-                "toSecond" to (afterAt - startedAt) / MILLIS_PER_SECOND.toDouble(),
-                "before" to before.second?.let(::perTopic),
-                "after" to after?.let(::perTopic),
-                "delta" to delta?.let(::perTopic),
-                // Each topic's partitions apart: a published stream's records go to their aggregate's partition.
-                "deltaByPartition" to delta?.mapValues { (_, offsets) -> offsets.mapKeys { it.key.toString() } },
-            )
+            val kafka = kafkaEndOffsets(before.first, afterAt, startedAt, before.second, after)
             completed = completed + ("stores" to stores + ("kafkaEndOffsets" to kafka))
         }
         stopped.set(completed)
@@ -640,12 +663,8 @@ class Resources(
      * on [samplerCpus] when set. The tool is a JVM of its own; run inside Kafka's container it took the bus's CPU set and
      * counted as Kafka's CPU, now only the broker's answer does.
      */
-    private fun kafkaOffsets(container: String): Map<String, Map<Int, Long>>? {
-        val image = execute("docker", "inspect", "-f", "{{.Image}}", container)?.trim()?.ifEmpty { null } ?: return null
-        execute("docker", "rm", "-f", "$container-offsets")
-        val command = kafkaOffsetsCommand(container, image, samplerCpus)
-        return execute(*command.toTypedArray(), timeoutSeconds = KAFKA_OFFSETS_TIMEOUT_SECONDS)?.let(::kafkaOffsetsOf)
-    }
+    private fun kafkaOffsets(container: String): Read<Map<String, Map<Int, Long>>> =
+        readKafkaOffsets(container, samplerCpus, runCommand)
 
     // The harness's MongoDB port inside the container as outside (compose.yml), 27017 unless set.
     private val mongoPort = System.getenv("WOW_BENCH_MONGO_PORT") ?: "27017"
@@ -676,7 +695,6 @@ class Resources(
         }
     }
 
-    private val procAvailable = File("/proc/self/stat").exists()
     private val diskStats = File("/proc/diskstats")
 
     /** The disks' counters now (Samples.diskStats), or null off Linux. */
@@ -685,36 +703,12 @@ class Resources(
     private val clockTicks by lazy { execute("getconf", "CLK_TCK")?.trim()?.toDoubleOrNull() ?: DEFAULT_CLOCK_TICKS }
     private val pageKb by lazy { (execute("getconf", "PAGESIZE")?.trim()?.toDoubleOrNull() ?: DEFAULT_PAGE_BYTES) / KB }
 
-    /** Every process's cumulative CPU seconds, read as [cpu] reads them. */
-    fun cpuSeconds(): Map<String, Double> = cpu().mapValues { (it.value["cpuSeconds"] as Number).toDouble() }
+    /** Every process's cumulative CPU seconds, read as [readCpu] reads them. */
+    fun cpuSeconds(): Map<String, Double> = readCpu().samples.mapValues { (it.value["cpuSeconds"] as Number).toDouble() }
 
     /** Every process's cumulative CPU time and resident memory: `/proc` on Linux (no process started), else `ps`. */
-    private fun cpu(): Map<String, Map<String, Any>> {
-        if (processes.isEmpty()) return emptyMap()
-        if (procAvailable) {
-            return processes.mapNotNull { (name, pid) ->
-                val stat = try {
-                    File("/proc/$pid/stat").readText()
-                } catch (_: java.io.IOException) {
-                    return@mapNotNull null
-                }
-                Samples.procStat(stat, clockTicks, pageKb)?.let { name to it }
-            }.toMap()
-        }
-        val output = execute("ps", "-o", "pid=,rss=,time=", "-p", processes.values.joinToString(",")) ?: return emptyMap()
-        val byPid = output.lines().mapNotNull { line ->
-            val parts = line.trim().split(Regex("\\s+"))
-            if (parts.size < PS_FIELDS) return@mapNotNull null
-            parts[0].toLong() to mapOf("rssMb" to parts[1].toDouble() / KB_PER_MB, "cpuSeconds" to cpuSeconds(parts[2]))
-        }.toMap()
-        return processes.mapNotNull { (name, pid) -> byPid[pid]?.let { name to it } }.toMap()
-    }
-
-    /** `[[dd-]hh:]mm:ss[.ss]` as seconds. */
-    private fun cpuSeconds(time: String): Double {
-        val (days, clock) = if ('-' in time) time.substringBefore('-').toDouble() to time.substringAfter('-') else 0.0 to time
-        return clock.split(':').fold(0.0) { total, part -> total * SIXTY + part.toDouble() } + days * SECONDS_PER_DAY
-    }
+    private fun readCpu(): CpuSnapshot =
+        readProcessesCpu(processes, useProc, clockTicks, pageKb, procStat, runCommand)
 
     /**
      * The first and last `jstat -gc -t` sample of a JVM in the measured phase, and the most heap used: the collections
@@ -819,9 +813,6 @@ class Resources(
         private const val MILLIS_PER_SECOND = 1_000L
         private const val KB_PER_MB = 1_024.0
         private const val KB = 1_024.0
-        private const val SIXTY = 60.0
-        private const val SECONDS_PER_DAY = 86_400.0
-        private const val PS_FIELDS = 3
         private const val DOCKER_FIELDS = 6
         private const val DEFAULT_CLOCK_TICKS = 100.0
         private const val DEFAULT_PAGE_BYTES = 4_096.0
@@ -888,9 +879,6 @@ class Resources(
             listOf("docker", "run", "--rm", "--init", "--name", "$container-offsets", "--network", "container:$container") +
                 cpus?.let { listOf("--cpuset-cpus", it) }.orEmpty() +
                 listOf("--entrypoint", "kafka-get-offsets", image, "--bootstrap-server", "localhost:9092")
-
-        /** How long a read of Kafka's end offsets may take, its container's start and the tool's JVM included. */
-        private const val KAFKA_OFFSETS_TIMEOUT_SECONDS = 60L
 
         private const val MICROS_PER_SECOND = 1_000_000.0
 

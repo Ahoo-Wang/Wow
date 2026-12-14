@@ -45,7 +45,13 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.io.IOException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -207,15 +213,60 @@ class MongoFailoverTest {
 
     /** Sends the signal [name] (`STOP`, `CONT`, `KILL`) to the member on [port] in the cluster's container. */
     private fun signal(port: String, name: String) {
-        val process = ProcessBuilder(
-            "docker",
-            "exec",
-            System.getProperty(CONTAINER),
-            "sh",
-            "-c",
-            "kill -$name \$(cat /data/cluster/rs0-$port.pid)",
-        ).redirectErrorStream(true).start()
-        check(process.waitFor() == 0) { "$name to $port failed: ${process.inputStream.reader().readText()}" }
+        dockerExec("$name to $port", "sh", "-c", "kill -$name \$(cat /data/cluster/rs0-$port.pid)")
+    }
+
+    /**
+     * Runs [command] in the cluster's container bounded as a whole (#9171): drains output from the start, waits within
+     * [DOCKER_EXEC_TIMEOUT], and ends the process and its descendants at the bound.
+     */
+    private fun dockerExec(description: String, vararg command: String) {
+        val deadline = System.nanoTime() + DOCKER_EXEC_TIMEOUT.inWholeNanoseconds
+        val process = ProcessBuilder(listOf("docker", "exec", System.getProperty(CONTAINER)) + command)
+            .redirectErrorStream(true)
+            .start()
+        val output = CompletableFuture<String>()
+        val result: Pair<Int, String>? = try {
+            thread(name = "docker-exec-${process.pid()}", isDaemon = true) {
+                try {
+                    output.complete(process.inputStream.readAllBytes().decodeToString())
+                } catch (failure: IOException) {
+                    output.completeExceptionally(failure)
+                }
+            }
+            if (!process.waitFor(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                null
+            } else {
+                val text = output.get((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
+                process.exitValue() to text
+            }
+        } catch (_: TimeoutException) {
+            null
+        } catch (failure: ExecutionException) {
+            throw IllegalStateException("$description output read failed", failure.cause ?: failure)
+        } finally {
+            if (process.isAlive || !output.isDone) end(process)
+        }
+        check(result != null) { "$description timed out after $DOCKER_EXEC_TIMEOUT" }
+        check(result.first == 0) { "$description failed: ${result.second}" }
+    }
+
+    /** Ends [process] and every process below it: asked to stop, then killed after [END_GRACE_MILLIS] (#9171). */
+    private fun end(process: Process) {
+        val tree = process.descendants().toList() + process.toHandle()
+        tree.forEach { it.destroy() }
+        val grace = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(END_GRACE_MILLIS)
+        tree.forEach { handle ->
+            try {
+                handle.onExit().get((grace - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
+            } catch (_: TimeoutException) {
+                handle.destroyForcibly()
+                runCatching { handle.onExit().get(FORCE_WAIT_MILLIS, TimeUnit.MILLISECONDS) }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                handle.destroyForcibly()
+            }
+        }
     }
 
     private fun byId(id: String) = Filters.eq(MongoEventLog.AGGREGATE_ID, id)
@@ -299,15 +350,7 @@ class MongoFailoverTest {
      */
     private fun crashPrimary() {
         val port = checkNotNull(hello().getString("primary")).substringAfterLast(':')
-        val kill = ProcessBuilder(
-            "docker",
-            "exec",
-            System.getProperty(CONTAINER),
-            "sh",
-            "-c",
-            "kill -9 \$(cat /data/cluster/rs0-$port.pid)",
-        ).redirectErrorStream(true).start()
-        check(kill.waitFor() == 0) { "The primary on $port was not killed: ${kill.inputStream.reader().readText()}" }
+        dockerExec("The primary on $port was not killed", "sh", "-c", "kill -9 \$(cat /data/cluster/rs0-$port.pid)")
     }
 
     private fun hello(): Document = admin.runCommand(Document("hello", 1))
@@ -374,5 +417,8 @@ class MongoFailoverTest {
         /** The append timeout of the rolled-back placeholder's test: its insert's wait, then its placeholder's. */
         val APPEND_TIMEOUT = 3.seconds
         val TAIL_TIMEOUT = 60.seconds
+        val DOCKER_EXEC_TIMEOUT = 30.seconds
+        const val END_GRACE_MILLIS = 1_000L
+        const val FORCE_WAIT_MILLIS = 1_000L
     }
 }

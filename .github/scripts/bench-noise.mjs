@@ -52,6 +52,7 @@ export const HISTORY = 'test/benchmarks/noise-history.json';
 export const NOISE = 'test/benchmarks/noise.json';
 
 const METRICS = SIGNIFICANCE_METRICS.map(([metric]) => metric);
+const entryMode = entry => entry.mode ?? 'diagnostic';
 const round4 = value =>
   Number.isFinite(value) ? Number(value.toFixed(4)) : undefined;
 
@@ -98,6 +99,7 @@ export function noiseEntries(suites, { run, attempt } = {}) {
         suite: labelOf(suite),
         ...(run ? { run: String(run) } : {}),
         ...(attempt ? { attempt: Number(attempt) } : {}),
+        mode: suite.measurement ?? 'diagnostic',
         commit: suite.refs?.headSha?.slice(0, 10),
         cpu: suite.runner?.cpu,
         cpus: suite.cpus,
@@ -165,8 +167,11 @@ export function thresholdsOf(pool) {
 export function heldOut(history, judge) {
   return history.flatMap(entry => {
     if (entry.legacy) return [];
+    const mode = entryMode(entry);
     const others = poolOf(
-      history.filter(e => e.suite === entry.suite && e !== entry),
+      history.filter(
+        e => e.suite === entry.suite && entryMode(e) === mode && e !== entry,
+      ),
     );
     if (others.length === 0) return [];
     const t = thresholdsOf(others);
@@ -187,20 +192,25 @@ export function heldOut(history, judge) {
 }
 
 /**
- * noise.json from the history: per suite its thresholds, and what its pool holds (how many entries, the CPU models
- * they ran on, whether a legacy entry is among them), so the report can say which models a threshold mixes.
+ * noise.json from the history: per suite its thresholds, its measurement mode when recorded (#9084), and what its pool
+ * holds (how many entries, the CPU models they ran on, whether a legacy entry is among them), so the report can say
+ * which models a threshold mixes. When a suite has entries in a newer measurement mode (such as clean replacing
+ * pre-mode/diagnostic runs), its pool takes only entries of that newest mode.
  */
 export function noiseFromHistory(history) {
   const suites = [...new Set(history.map(entry => entry.suite))].sort();
   return Object.fromEntries(
     suites.map(suite => {
-      const pool = poolOf(history.filter(entry => entry.suite === suite));
+      const all = history.filter(entry => entry.suite === suite);
+      const mode = entryMode(poolOf(all, 1)[0]);
+      const pool = poolOf(all.filter(entry => entryMode(entry) === mode));
       const cpus = [
         ...new Set(pool.filter(e => !e.legacy).map(e => e.cpu)),
       ].sort();
       return [
         suite,
         {
+          ...(pool.some(e => e.mode) ? { mode } : {}),
           ...thresholdsOf(pool),
           pool: {
             entries: pool.length,
@@ -225,6 +235,7 @@ export function judgedAgainst(committed, entries) {
     const pool = committed[entry.suite] ?? {};
     next[entry.suite] = {
       ...pool,
+      ...(!committed[entry.suite] && entry.mode ? { mode: entry.mode } : {}),
       ...Object.fromEntries(
         METRICS.map(metric => [
           metric,

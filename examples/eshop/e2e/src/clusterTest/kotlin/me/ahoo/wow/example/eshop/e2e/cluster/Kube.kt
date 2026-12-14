@@ -18,6 +18,7 @@ import tools.jackson.databind.JsonNode
 import java.io.File
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** What a `kubectl` run printed and how it exited. */
 data class Run(val exit: Int, val out: String, val err: String) {
@@ -41,20 +42,52 @@ data class Pod(
  * The cluster, through `kubectl` on the runner, in the current context's namespace: what the scenarios do to it
  * (scale, restart, delete, exec) and what the verdict reads from it (pods, logs).
  */
-class Kube(private val log: (String) -> Unit) {
+class Kube internal constructor(
+    private val log: (String) -> Unit,
+    private val executable: String,
+) {
+    constructor(log: (String) -> Unit) : this(log, "kubectl")
     fun run(vararg arguments: String, timeout: Duration = COMMAND_TIMEOUT): Run {
         val out = File.createTempFile("kubectl-", ".out")
         val err = File.createTempFile("kubectl-", ".err")
         try {
-            val process = ProcessBuilder(listOf("kubectl") + arguments).redirectOutput(out).redirectError(err).start()
-            if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                process.destroyForcibly()
-                return Run(TIMED_OUT, out.readText(), "kubectl ${arguments.joinToString(" ")} timed out after $timeout")
+            val deadline = System.nanoTime() + timeout.toNanos()
+            val process = ProcessBuilder(listOf(executable) + arguments).redirectOutput(out).redirectError(err).start()
+            return try {
+                if (!process.waitFor(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                    end(process)
+                    Run(
+                        TIMED_OUT,
+                        out.readText(),
+                        "$executable ${arguments.joinToString(" ")} timed out after $timeout"
+                    )
+                } else {
+                    Run(process.exitValue(), out.readText(), err.readText())
+                }
+            } finally {
+                if (process.isAlive) end(process)
             }
-            return Run(process.exitValue(), out.readText(), err.readText())
         } finally {
             out.delete()
             err.delete()
+        }
+    }
+
+    /** Ends [process] and every process below it: asked to stop, then killed after [END_GRACE_MILLIS], and awaited (#9171). */
+    private fun end(process: Process) {
+        val tree = process.descendants().toList() + process.toHandle()
+        tree.forEach { it.destroy() }
+        val grace = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(END_GRACE_MILLIS)
+        tree.forEach { handle ->
+            try {
+                handle.onExit().get((grace - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
+            } catch (_: TimeoutException) {
+                handle.destroyForcibly()
+                runCatching { handle.onExit().get(FORCE_WAIT_MILLIS, TimeUnit.MILLISECONDS) }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                handle.destroyForcibly()
+            }
         }
     }
 
@@ -128,6 +161,8 @@ class Kube(private val log: (String) -> Unit) {
 
     companion object {
         const val TIMED_OUT = -1
+        private const val END_GRACE_MILLIS = 1_000L
+        private const val FORCE_WAIT_MILLIS = 1_000L
         val COMMAND_TIMEOUT: Duration = Duration.ofSeconds(60)
         val ROLLOUT_TIMEOUT: Duration = Duration.ofMinutes(10)
         val LOG_TIMEOUT: Duration = Duration.ofSeconds(120)

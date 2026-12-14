@@ -24,24 +24,46 @@ import kotlin.concurrent.thread
 private const val END_GRACE_MILLIS = 1_000L
 
 /**
+ * The outcome of a bounded external command ([executeOutcome]): its standard output on exit 0, or why it gave none
+ * (did not answer within its bound, or failed) (#9172, #9173).
+ */
+sealed interface CommandOutcome {
+    data class Ok(val output: String) : CommandOutcome
+
+    data class TimedOut(val timeoutSeconds: Long) : CommandOutcome {
+        val reason: String get() = "did not answer within ${timeoutSeconds}s"
+    }
+
+    data class Failed(val reason: String) : CommandOutcome
+}
+
+/**
  * Runs [command] and gives back its standard output, or null when it fails or does not answer within
- * [timeoutSeconds] (#9119). The bound is taken before the command starts and holds the whole of it: its output read to
- * the end, and its exit. A command that has not answered by then is ended, and so is the reader of its output. Ended
- * means the process and every process below it at that moment, each by its handle and never by name: first asked to
- * stop (`docker run`'s client passes that on to its container), then killed [END_GRACE_MILLIS] later if still there.
- * A process whose parent had already exited is no longer below the command, so it is not ended, though the answer still
- * comes by the bound. Its standard error is discarded, so it never fills a pipe and holds the command.
+ * [timeoutSeconds] (#9119). See [executeOutcome] for the bounding and termination semantics.
  *
  * Keep it textually parallel with its copies (#9119): the load generator's (`test/benchmarks/load`), the benchmark
  * server's (`test/benchmarks/server`, `raw`) and the soak's (`examples/eshop/e2e`, `soakTest`), each in `Execute.kt`.
  * No module is shared by the three without a new dependency.
  */
-fun execute(vararg command: String, timeoutSeconds: Long = 30): String? {
+fun execute(vararg command: String, timeoutSeconds: Long = 30): String? =
+    (executeOutcome(*command, timeoutSeconds = timeoutSeconds) as? CommandOutcome.Ok)?.output
+
+/**
+ * Runs [command] within [timeoutSeconds] (#9119) and returns its [CommandOutcome] so callers can record why a missing
+ * read failed or timed out (#9172, #9173). The bound is taken before the command starts and holds the whole of it: its
+ * output read to the end, and its exit. A command that has not answered by then is ended, and so is the reader of its
+ * output. Ended means the process and every process below it at that moment, each by its handle and never by name:
+ * first asked to stop (`docker run`'s client passes that on to its container), then killed [END_GRACE_MILLIS] later if
+ * still there. A process whose parent had already exited is no longer below the command, so it is not ended, though
+ * the answer still comes by the bound. Its standard error is discarded, so it never fills a pipe and holds the
+ * command.
+ */
+fun executeOutcome(vararg command: String, timeoutSeconds: Long = 30): CommandOutcome {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
     val process = try {
         ProcessBuilder(*command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
     } catch (_: IOException) {
-        return null
+        return CommandOutcome.Failed("failed to start")
     }
     val output = CompletableFuture<String>()
     return try {
@@ -55,16 +77,17 @@ fun execute(vararg command: String, timeoutSeconds: Long = 30): String? {
         }
         val exited = process.waitFor(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
         // A child of the command can hold its output after the command exited: the output's end is bounded too.
-        val text = if (exited) {
-            output.get((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
+        if (!exited) {
+            CommandOutcome.TimedOut(timeoutSeconds)
         } else {
-            null
+            val text = output.get((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
+            val code = process.exitValue()
+            if (code == 0) CommandOutcome.Ok(text) else CommandOutcome.Failed("exited $code")
         }
-        text?.takeIf { process.exitValue() == 0 }
     } catch (_: TimeoutException) {
-        null
+        CommandOutcome.TimedOut(timeoutSeconds)
     } catch (_: ExecutionException) {
-        null
+        CommandOutcome.Failed("reading output failed")
     } finally {
         if (process.isAlive || !output.isDone) end(process)
     }

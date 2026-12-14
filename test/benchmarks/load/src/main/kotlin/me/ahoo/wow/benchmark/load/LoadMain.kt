@@ -219,9 +219,10 @@ private fun exists(client: Client, base: URI, index: Int): Boolean =
  * and snapshot pages into the store's (the snapshot a read hits is written by that deposit). A data set above the
  * state cache's capacity
  * ends full, with evictions, which is the steady state such a run measures. Writes `prime.json` (the accounts, the
- * seconds, the failures) to `--out`.
+ * seconds, the failures) to `--out` and exits non-zero when any deposit failed (#9081), so `bench.sh` never records
+ * `primed=true` for an unprimed run.
  */
-private fun prime(client: Client, targets: List<URI>, options: Options): Int {
+internal fun prime(client: Client, targets: List<URI>, options: Options): Int {
     val accounts = options.int("accounts", DEFAULT_ACCOUNTS)
     val permits = Semaphore(options.int("concurrency", PRIME_CONCURRENCY))
     val failures = AtomicInteger()
@@ -239,13 +240,14 @@ private fun prime(client: Client, targets: List<URI>, options: Options): Int {
     CompletableFuture.allOf(*futures.toTypedArray()).join()
     val seconds = (System.nanoTime() - started) / OpenLoop.NANOS_PER_SECOND.toDouble()
     val took = "%.1f".format(seconds)
-    println("[prime] $accounts accounts in ${took}s, ${failures.get()} failed")
+    val failed = failures.get()
+    println("[prime] $accounts accounts in ${took}s, $failed failed")
     options.optional("out")?.let {
         File(it).apply { mkdirs() }.resolve("prime.json").writeText(
-            Json.write(mapOf("accounts" to accounts, "seconds" to seconds, "failed" to failures.get())) + "\n",
+            Json.write(mapOf("accounts" to accounts, "seconds" to seconds, "failed" to failed)) + "\n",
         )
     }
-    return 0
+    return if (failed == 0) 0 else 1
 }
 
 /**
