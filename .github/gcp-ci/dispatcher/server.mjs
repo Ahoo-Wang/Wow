@@ -203,14 +203,116 @@ export function createGitHubAppJwt(appId, privateKeyPem, nowSec = Math.floor(Dat
   return `${signingInput}.${signature}`;
 }
 
+/** Root-owned pre-job hook executed by actions/runner before any workflow step runs (#9442). */
+export const JOB_GUARD_HOOK_PATH = '/usr/local/libexec/wow-ci-job-guard.sh';
+
+/**
+ * Build the root-owned `ACTIONS_RUNNER_HOOK_JOB_STARTED` pre-job guard script (#9442).
+ * Runs synchronously before any checkout or user step and exits non-zero on mismatch so
+ * a queued fork PR, unreviewed PR, or generic `self-hosted` job can never execute on an
+ * unauthorized VM (especially `wow-ci-cache-writer`).
+ */
+export function buildJobGuardScript({
+  allowedRepository,
+  expectedRunId,
+  cachePush,
+  hasCacheRead,
+}) {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(allowedRepository || '')) {
+    throw new Error(`Invalid allowedRepository: ${allowedRepository}`);
+  }
+  const runId = String(expectedRunId ?? '').replace(/[^0-9]/g, '');
+  const readWorkflowsPattern = [...CACHE_READ_WORKFLOWS]
+    .map(name => `"${name.replace(/["\\$`]/g, '')}"`)
+    .join('|');
+  return `#!/usr/bin/env bash
+set -euo pipefail
+
+ALLOWED_REPO="${allowedRepository}"
+EXPECTED_RUN_ID="${runId}"
+CACHE_PUSH="${cachePush ? 'true' : 'false'}"
+HAS_CACHE_READ="${hasCacheRead ? 'true' : 'false'}"
+
+if [ "\${GITHUB_REPOSITORY:-}" != "$ALLOWED_REPO" ]; then
+  echo "wow-ci-job-guard: rejected repository '\${GITHUB_REPOSITORY:-}'" >&2
+  exit 1
+fi
+
+case "\${GITHUB_EVENT_NAME:-}" in
+  push|pull_request|schedule|workflow_dispatch|workflow_call) ;;
+  *)
+    echo "wow-ci-job-guard: rejected event '\${GITHUB_EVENT_NAME:-}'" >&2
+    exit 1
+    ;;
+esac
+
+if [ "\${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+  if [ -z "\${GITHUB_EVENT_PATH:-}" ] || [ ! -f "\${GITHUB_EVENT_PATH}" ]; then
+    echo "wow-ci-job-guard: missing GITHUB_EVENT_PATH for pull_request" >&2
+    exit 1
+  fi
+  HEAD_REPO="$(jq -r '.pull_request.head.repo.full_name // ""' "\${GITHUB_EVENT_PATH}")"
+  if [ "$HEAD_REPO" != "$ALLOWED_REPO" ]; then
+    echo "wow-ci-job-guard: rejected fork pull_request head repo '$HEAD_REPO'" >&2
+    exit 1
+  fi
+fi
+
+if [ "$CACHE_PUSH" = "true" ]; then
+  if [ -z "$EXPECTED_RUN_ID" ] || [ "\${GITHUB_RUN_ID:-}" != "$EXPECTED_RUN_ID" ]; then
+    echo "wow-ci-job-guard: cache-writer VM bound to run '$EXPECTED_RUN_ID', got '\${GITHUB_RUN_ID:-}'" >&2
+    exit 1
+  fi
+  case "\${GITHUB_EVENT_NAME:-}" in
+    push|schedule|workflow_dispatch) ;;
+    *)
+      echo "wow-ci-job-guard: rejected cache-writer event '\${GITHUB_EVENT_NAME:-}'" >&2
+      exit 1
+      ;;
+  esac
+  if [ "\${GITHUB_REF:-}" != "refs/heads/main" ]; then
+    echo "wow-ci-job-guard: rejected cache-writer ref '\${GITHUB_REF:-}'" >&2
+    exit 1
+  fi
+  EXPECTED_WF_REF="\${ALLOWED_REPO}/${CACHE_WRITE_WORKFLOW_PATH}@refs/heads/main"
+  if [ "\${GITHUB_WORKFLOW_REF:-}" != "$EXPECTED_WF_REF" ]; then
+    echo "wow-ci-job-guard: rejected cache-writer workflow_ref '\${GITHUB_WORKFLOW_REF:-}'" >&2
+    exit 1
+  fi
+elif [ "$HAS_CACHE_READ" = "true" ]; then
+  case "\${GITHUB_WORKFLOW:-}" in
+    ${readWorkflowsPattern}) ;;
+    *)
+      echo "wow-ci-job-guard: rejected workflow '\${GITHUB_WORKFLOW:-}' on cache-enabled VM" >&2
+      exit 1
+      ;;
+  esac
+else
+  if [ -z "$EXPECTED_RUN_ID" ] || [ "\${GITHUB_RUN_ID:-}" != "$EXPECTED_RUN_ID" ]; then
+    echo "wow-ci-job-guard: cache-free VM bound to run '$EXPECTED_RUN_ID', got '\${GITHUB_RUN_ID:-}'" >&2
+    exit 1
+  fi
+fi
+`;
+}
+
 /** Build the GCE VM startup script that runs one ephemeral job and self-deletes. */
 export function buildStartupScript({
   jitConfig,
   internalCacheUrl,
   cachePush,
   profile,
+  allowedRepository = 'Ahoo-Wang/Wow',
+  expectedRunId = '',
 }) {
+  const guardScript = buildJobGuardScript({
+    allowedRepository,
+    expectedRunId,
+    cachePush: Boolean(cachePush),
+    hasCacheRead: Boolean(internalCacheUrl),
+  });
   const envLines = [
+    `ACTIONS_RUNNER_HOOK_JOB_STARTED=${JOB_GUARD_HOOK_PATH}`,
     `WOW_TEST_MAX_PARALLEL_FORKS=${profile.testMaxParallelForks}`,
     `WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=${profile.gradlePluginTestMaxParallelForks}`,
   ];
@@ -236,6 +338,14 @@ trap cleanup EXIT
 
 RUNNER_HOME="/home/runner"
 RUNNER_DIR="$RUNNER_HOME/actions-runner"
+# Install root-owned pre-job authorization hook before starting the runner (#9442).
+mkdir -p "$(dirname '${JOB_GUARD_HOOK_PATH}')"
+cat <<'WOW_JOB_GUARD' > '${JOB_GUARD_HOOK_PATH}'
+${guardScript.trimEnd()}
+WOW_JOB_GUARD
+chown root:root '${JOB_GUARD_HOOK_PATH}'
+chmod 0755 '${JOB_GUARD_HOOK_PATH}'
+
 # Ensure Docker containers inherit a 65536 nofile ulimit (Ubuntu docker.io defaults to 1024,
 # which causes MongoDB WiredTiger to hit EMFILE during high-collection TCK suites).
 cat <<'DOCKERCFG' > /etc/docker/daemon.json
@@ -324,7 +434,7 @@ async function generateJitConfig(config, token, runnerName, label) {
       body: JSON.stringify({
         name: runnerName,
         runner_group_id: 1,
-        labels: ['self-hosted', 'Linux', 'X64', label],
+        labels: [label],
         work_folder: '_work',
       }),
     },
@@ -531,6 +641,8 @@ async function createRunnerVm(
     internalCacheUrl,
     cachePush: push,
     profile,
+    allowedRepository: config.allowedRepository,
+    expectedRunId: workflowRun?.id,
   });
 
   const machineTypes = [
@@ -805,7 +917,11 @@ export function createServer(config = loadConfig()) {
 
         const job = payload.workflow_job;
         const selected = selectRunnerProfile(job?.labels);
-        if (!selected) {
+        const isOurCompletedRunner =
+          payload.action === 'completed' &&
+          typeof job?.runner_name === 'string' &&
+          job.runner_name.startsWith('wow-ci-job-');
+        if (!selected && !isOurCompletedRunner) {
           res.writeHead(202).end('not a gcp runner label');
           return;
         }

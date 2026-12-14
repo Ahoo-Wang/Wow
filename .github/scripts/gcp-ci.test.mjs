@@ -4,16 +4,20 @@
  * you may not use this file except in compliance with the License.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ROOT } from './project-version.mjs';
 import {
   BUDGET_GUARD_VARIABLES,
   CACHE_WRITE_WORKFLOW_PATH,
+  JOB_GUARD_HOOK_PATH,
   RUNNER_PROFILES,
   authorizeWorkflowRun,
+  buildJobGuardScript,
   buildStartupScript,
   cachePolicyForJob,
   createGitHubAppJwt,
@@ -534,12 +538,7 @@ test('dispatcher server verifies workflow_run via GitHub API and blocks fork PRs
     });
     assert.equal(warm.status, 200);
     assert.equal(jitCalls.length, 1);
-    assert.deepEqual(jitCalls[0].labels, [
-      'self-hosted',
-      'Linux',
-      'X64',
-      'gcp-c3d-16-cache-writer',
-    ]);
+    assert.deepEqual(jitCalls[0].labels, ['gcp-c3d-16-cache-writer']);
     assert.equal(vmCalls.length, 1);
     assert.deepEqual(vmCalls[0].tags.items, [
       'wow-ci-runner',
@@ -548,11 +547,298 @@ test('dispatcher server verifies workflow_run via GitHub API and blocks fork PRs
     const startup = vmCalls[0].metadata.items[0].value;
     assert.match(
       startup,
+      new RegExp(
+        `ACTIONS_RUNNER_HOOK_JOB_STARTED=${JOB_GUARD_HOOK_PATH.replace(/\//g, '\\/')}`,
+      ),
+    );
+    assert.match(startup, /EXPECTED_RUN_ID="50005"/);
+    assert.match(startup, /CACHE_PUSH="true"/);
+    assert.match(
+      startup,
       /WOW_GRADLE_CACHE_INTERNAL_URL=http:\/\/10\.128\.0\.10:8081\/cache\//,
     );
     assert.match(startup, /WOW_GRADLE_CACHE_PUSH=true/);
+
+    // 6. A completed foreign job (`runs-on: [self-hosted, Linux, X64]`) aborted on one of our
+    // wow-ci-job-* VMs still triggers VM cleanup and queued-job draining (#9442).
+    const completedBody = JSON.stringify({
+      action: 'completed',
+      repository: { full_name: 'Ahoo-Wang/Wow' },
+      workflow_job: {
+        id: 888001,
+        run_id: 50002,
+        labels: ['self-hosted', 'Linux', 'X64'],
+        runner_name: 'wow-ci-job-999005',
+      },
+    });
+    const completedSig =
+      'sha256=' +
+      crypto.createHmac('sha256', secret).update(completedBody).digest('hex');
+    const completedRes = await realFetch(`http://127.0.0.1:${port}/webhook`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'workflow_job',
+        'x-hub-signature-256': completedSig,
+      },
+      body: completedBody,
+    });
+    assert.equal(completedRes.status, 200);
   } finally {
     globalThis.fetch = realFetch;
     await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('pre-job guard hook enforces run/fork/workflow authorization on the VM before any step runs (#9442)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wow-job-guard-'));
+  try {
+    const forkEventPath = join(dir, 'fork-pr.json');
+    const sameRepoEventPath = join(dir, 'same-repo-pr.json');
+    writeFileSync(
+      forkEventPath,
+      JSON.stringify({
+        pull_request: { head: { repo: { full_name: 'attacker/Wow' } } },
+      }),
+    );
+    writeFileSync(
+      sameRepoEventPath,
+      JSON.stringify({
+        pull_request: { head: { repo: { full_name: 'Ahoo-Wang/Wow' } } },
+      }),
+    );
+
+    const runGuard = (scriptText, env) => {
+      const scriptPath = join(dir, 'guard.sh');
+      writeFileSync(scriptPath, scriptText, { mode: 0o755 });
+      return spawnSync('bash', [scriptPath], {
+        env: { PATH: process.env.PATH, ...env },
+        encoding: 'utf8',
+      });
+    };
+
+    const writerGuard = buildJobGuardScript({
+      allowedRepository: 'Ahoo-Wang/Wow',
+      expectedRunId: 60003,
+      cachePush: true,
+      hasCacheRead: true,
+    });
+
+    // Authorized main GCP Cache Warm push passes.
+    assert.equal(
+      runGuard(writerGuard, {
+        GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+        GITHUB_RUN_ID: '60003',
+        GITHUB_EVENT_NAME: 'push',
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_WORKFLOW: 'GCP Cache Warm',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/gcp-cache-warm.yml@refs/heads/main',
+      }).status,
+      0,
+    );
+
+    // Fork PR claiming the cache-writer VM is aborted before any step runs.
+    assert.notEqual(
+      runGuard(writerGuard, {
+        GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+        GITHUB_RUN_ID: '60001',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: forkEventPath,
+        GITHUB_REF: 'refs/pull/9999/merge',
+        GITHUB_WORKFLOW: 'GCP Cache Warm',
+        GITHUB_WORKFLOW_REF:
+          'attacker/Wow/.github/workflows/gcp-cache-warm.yml@refs/heads/main',
+      }).status,
+      0,
+    );
+
+    // Same-repo PR claiming the cache-writer VM is aborted.
+    assert.notEqual(
+      runGuard(writerGuard, {
+        GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+        GITHUB_RUN_ID: '60003',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: sameRepoEventPath,
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_WORKFLOW: 'GCP Cache Warm',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/gcp-cache-warm.yml@refs/heads/main',
+      }).status,
+      0,
+    );
+
+    // Different run_id claiming the cache-writer VM is aborted.
+    assert.notEqual(
+      runGuard(writerGuard, {
+        GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+        GITHUB_RUN_ID: '60004',
+        GITHUB_EVENT_NAME: 'push',
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_WORKFLOW: 'GCP Cache Warm',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/gcp-cache-warm.yml@refs/heads/main',
+      }).status,
+      0,
+    );
+
+    const ciGuard = buildJobGuardScript({
+      allowedRepository: 'Ahoo-Wang/Wow',
+      expectedRunId: 70001,
+      cachePush: false,
+      hasCacheRead: true,
+    });
+
+    // Same-repo CI PR (including sibling runs sharing the read-only pool) passes.
+    assert.equal(
+      runGuard(ciGuard, {
+        GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+        GITHUB_RUN_ID: '70002',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: sameRepoEventPath,
+        GITHUB_WORKFLOW: 'CI',
+      }).status,
+      0,
+    );
+
+    // Fork PR claiming a regular CI VM via `runs-on: self-hosted` or `gcp-c3d-16` is aborted.
+    assert.notEqual(
+      runGuard(ciGuard, {
+        GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+        GITHUB_RUN_ID: '70003',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: forkEventPath,
+        GITHUB_WORKFLOW: 'CI',
+      }).status,
+      0,
+    );
+
+    // pull_request_target is always rejected on GCP VMs.
+    assert.notEqual(
+      runGuard(ciGuard, {
+        GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+        GITHUB_RUN_ID: '70004',
+        GITHUB_EVENT_NAME: 'pull_request_target',
+        GITHUB_EVENT_PATH: sameRepoEventPath,
+        GITHUB_WORKFLOW: 'CI',
+      }).status,
+      0,
+    );
+
+    // Deploy workflows can never run on a cache-enabled CI VM (#8472).
+    assert.notEqual(
+      runGuard(ciGuard, {
+        GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+        GITHUB_RUN_ID: '70005',
+        GITHUB_EVENT_NAME: 'push',
+        GITHUB_WORKFLOW: 'Documentation Build and Deploy',
+      }).status,
+      0,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cache-node.tf startup script handles bcrypt hashes ($2a$/$2b$) safely under set -euo pipefail (#9443)', () => {
+  const tf = readFileSync(
+    join(ROOT, '.github/gcp-ci/terraform/cache-node.tf'),
+    'utf8',
+  );
+  const match = /startup-script = <<-EOF\n([\s\S]*?)\n {4}EOF/.exec(tf);
+  assert.ok(match, 'cache-node.tf should define startup-script heredoc');
+  const scriptLines = match[1]
+    .split('\n')
+    .map(line => (line.startsWith('      ') ? line.slice(6) : line));
+  const start = scriptLines.findIndex(l =>
+    l.startsWith('mkdir -p /etc/wow-cache'),
+  );
+  const end = scriptLines.findIndex(l => l.startsWith('docker rm -f'));
+  assert.ok(start >= 0 && end > start);
+
+  // Render the Terraform %{ if ... } template directives for each configuration.
+  const renderBlock = ({ domain, enableHttps, user, bcrypt }) => {
+    const out = [];
+    const stack = [true];
+    for (const raw of scriptLines.slice(start, end)) {
+      const trimmed = raw.trim();
+      if (trimmed.startsWith('%{ if var.cache_domain')) {
+        stack.push(stack.at(-1) && Boolean(domain && enableHttps));
+        continue;
+      }
+      if (trimmed.startsWith('%{ if var.cache_basic_auth_bcrypt')) {
+        stack.push(stack.at(-1) && Boolean(bcrypt));
+        continue;
+      }
+      if (trimmed.startsWith('%{ else')) {
+        const parent = stack.at(-2);
+        stack[stack.length - 1] = parent && !stack.at(-1);
+        continue;
+      }
+      if (trimmed.startsWith('%{ endif')) {
+        stack.pop();
+        continue;
+      }
+      if (!stack.at(-1)) continue;
+      out.push(
+        raw
+          .replaceAll('${var.cache_domain}', domain)
+          .replaceAll('${var.cache_basic_auth_user}', user)
+          .replaceAll('${var.cache_basic_auth_bcrypt}', bcrypt),
+      );
+    }
+    return `#!/usr/bin/env bash\nset -euo pipefail\n${out.join('\n')}\n`;
+  };
+
+  const bcryptHash =
+    '$2a$14$Zkx19XLiW6VYouLHR5NmfOFU0z2GTNmpkT/5qqR7hx4IjWJPDhjvG';
+  for (const scenario of [
+    {
+      name: 'bcrypt_hash',
+      domain: 'cache.example.com',
+      enableHttps: true,
+      user: 'wow-ci',
+      bcrypt: bcryptHash,
+      expectBasicAuth: true,
+    },
+    {
+      name: 'empty_bcrypt',
+      domain: 'cache.example.com',
+      enableHttps: true,
+      user: 'wow-ci',
+      bcrypt: '',
+      expectBasicAuth: false,
+    },
+    {
+      name: 'https_disabled',
+      domain: '',
+      enableHttps: false,
+      user: 'wow-ci',
+      bcrypt: bcryptHash,
+      expectBasicAuth: false,
+    },
+  ]) {
+    const dir = mkdtempSync(join(tmpdir(), `wow-cache-node-${scenario.name}-`));
+    try {
+      const rendered = renderBlock(scenario).replaceAll('/etc/wow-cache', dir);
+      const scriptPath = join(dir, 'startup.sh');
+      writeFileSync(scriptPath, rendered, { mode: 0o755 });
+      const res = spawnSync('bash', [scriptPath], { encoding: 'utf8' });
+      assert.equal(res.status, 0, `${scenario.name} failed: ${res.stderr}`);
+      const caddyfile = readFileSync(join(dir, 'Caddyfile'), 'utf8');
+      const opens = (caddyfile.match(/\{/g) || []).length;
+      const closes = (caddyfile.match(/\}/g) || []).length;
+      assert.equal(opens, closes, `${scenario.name}: unbalanced Caddyfile`);
+      if (scenario.expectBasicAuth) {
+        assert.ok(
+          caddyfile.includes(`wow-ci ${bcryptHash}`),
+          'bcrypt hash must be preserved verbatim without bash $2 expansion',
+        );
+      } else {
+        assert.ok(!caddyfile.includes('basic_auth'));
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
