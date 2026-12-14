@@ -654,7 +654,7 @@ object ArchitectureRules {
         }
 
     private val JSON_MAPPER_FACTORY = Regex(
-        """\b(?:JsonMapper\.(?:builder|builderWithJackson2Defaults|Builder|shared)|ObjectMapper\.builder|JsonMapper|ObjectMapper|jacksonObjectMapper|jsonMapper|jacksonMapperBuilder)\s*[({]""",
+        """\b(?:(?:JsonMapper\s*\.\s*(?:builder|builderWithJackson2Defaults|Builder|shared)|ObjectMapper\s*\.\s*builder|JsonMapper|ObjectMapper|jacksonObjectMapper|jacksonMapperBuilder)\s*\(|jsonMapper\s*[({])""",
     )
     private val JSON_MAPPER_TOOLING = listOf("compiler/", "test/")
 
@@ -662,7 +662,8 @@ object ArchitectureRules {
      * Production sources outside build/test tooling ([JSON_MAPPER_TOOLING]) that construct a Jackson JSON mapper
      * directly (through `JsonMapper.builder(`, `JsonMapper.builderWithJackson2Defaults(`, `JsonMapper.Builder(`,
      * `JsonMapper.shared(`, `JsonMapper(`, `ObjectMapper(`, `ObjectMapper.builder(`, `jacksonObjectMapper(`,
-     * `jsonMapper(` / `jsonMapper {`, or `jacksonMapperBuilder(`).
+     * `jsonMapper(` / `jsonMapper {`, or `jacksonMapperBuilder(`). Matches code only: comments and string literals are
+     * stripped first, and whitespace or line breaks between a class name and its factory call are matched (#9399).
      */
     fun jsonMapperBuilders(repositoryRoot: File): Set<String> =
         repositoryRoot.walkTopDown()
@@ -674,9 +675,175 @@ object ArchitectureRules {
                     file.relativeTo(repositoryRoot).invariantSeparatorsPath.startsWith(it)
                 }
             }
-            .filter { JSON_MAPPER_FACTORY.containsMatchIn(it.readText()) }
+            .filter { file ->
+                val code = stripCommentsAndStrings(file.readText(), kotlin = file.extension == "kt")
+                JSON_MAPPER_FACTORY.containsMatchIn(code)
+            }
             .map { it.relativeTo(repositoryRoot).invariantSeparatorsPath }
             .toSet()
+
+    /**
+     * [source] with line comments, block comments (nested in Kotlin), string literals (plain and triple-quoted) and
+     * character literals replaced by white space so token rules match code only. In Kotlin sources, `${...}` template
+     * expressions inside strings are scanned as code, so nested strings are still stripped and calls inside templates
+     * are still matched.
+     */
+    internal fun stripCommentsAndStrings(source: String, kotlin: Boolean = true): String {
+        val out = StringBuilder(source.length)
+        scanCode(source, start = 0, end = source.length, kotlin = kotlin, stopAtBrace = false, out = out)
+        return out.toString()
+    }
+
+    private fun scanCode(
+        source: String,
+        start: Int,
+        end: Int,
+        kotlin: Boolean,
+        stopAtBrace: Boolean,
+        out: StringBuilder,
+    ): Int {
+        var i = start
+        var braceDepth = 0
+        while (i < end) {
+            when {
+                source.startsWith("//", i) -> {
+                    out.append(' ')
+                    i = skipLineComment(source, i + 2, end)
+                }
+
+                source.startsWith("/*", i) -> {
+                    out.append(' ')
+                    i = skipBlockComment(source, i + 2, end, nested = kotlin)
+                }
+
+                source.startsWith("\"\"\"", i) -> {
+                    out.append(' ')
+                    i = skipRawString(source, i + 3, end, kotlin, out)
+                }
+
+                source[i] == '"' -> {
+                    out.append(' ')
+                    i = skipQuotedString(source, i + 1, end, kotlin, out)
+                }
+
+                source[i] == '\'' -> {
+                    out.append(' ')
+                    i = skipCharLiteral(source, i + 1, end)
+                }
+
+                stopAtBrace && source[i] == '{' -> {
+                    braceDepth++
+                    out.append('{')
+                    i++
+                }
+
+                stopAtBrace && source[i] == '}' -> {
+                    if (braceDepth == 0) {
+                        out.append(' ')
+                        return i + 1
+                    }
+                    braceDepth--
+                    out.append('}')
+                    i++
+                }
+
+                else -> {
+                    out.append(source[i])
+                    i++
+                }
+            }
+        }
+        return i
+    }
+
+    private fun skipLineComment(source: String, start: Int, end: Int): Int {
+        val newline = source.indexOf('\n', start)
+        return if (newline in start until end) newline + 1 else end
+    }
+
+    private fun skipBlockComment(source: String, start: Int, end: Int, nested: Boolean): Int {
+        var i = start
+        var depth = 1
+        while (i < end && depth > 0) {
+            when {
+                nested && source.startsWith("/*", i) -> {
+                    depth++
+                    i += 2
+                }
+
+                source.startsWith("*/", i) -> {
+                    depth--
+                    i += 2
+                }
+
+                else -> i++
+            }
+        }
+        return i
+    }
+
+    private fun skipQuotedString(
+        source: String,
+        start: Int,
+        end: Int,
+        kotlin: Boolean,
+        out: StringBuilder,
+    ): Int {
+        var i = start
+        while (i < end) {
+            when {
+                source[i] == '\\' -> i = minOf(i + 2, end)
+                source[i] == '"' || source[i] == '\n' -> return i + 1
+                kotlin && source.startsWith("\${", i) -> {
+                    out.append(' ')
+                    i = scanCode(source, i + 2, end, kotlin = true, stopAtBrace = true, out = out)
+                }
+
+                else -> i++
+            }
+        }
+        return i
+    }
+
+    private fun skipRawString(
+        source: String,
+        start: Int,
+        end: Int,
+        kotlin: Boolean,
+        out: StringBuilder,
+    ): Int {
+        var i = start
+        while (i < end) {
+            when {
+                !kotlin && source[i] == '\\' -> i = minOf(i + 2, end)
+                source.startsWith("\"\"\"", i) -> {
+                    var close = i + 3
+                    while (kotlin && close < end && source[close] == '"') close++
+                    return close
+                }
+
+                kotlin && source.startsWith("\${", i) -> {
+                    out.append(' ')
+                    i = scanCode(source, i + 2, end, kotlin = true, stopAtBrace = true, out = out)
+                }
+
+                else -> i++
+            }
+        }
+        return i
+    }
+
+    private fun skipCharLiteral(source: String, start: Int, end: Int): Int {
+        var i = start
+        while (i < end) {
+            when {
+                source[i] == '\\' -> i = minOf(i + 2, end)
+                source[i] == '\'' || source[i] == '\n' -> return i + 1
+                else -> i++
+            }
+        }
+        return i
+    }
 
     /** The Kotlin and Java production sources of [MODULES]. */
     internal fun productionSources(repositoryRoot: File): List<File> =
