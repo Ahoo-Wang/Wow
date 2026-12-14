@@ -142,6 +142,8 @@ SELECT pg_reload_conf();
 
 该设置只作用于其后写入的页；`VACUUM FULL` 会在排他锁下重写已有的页。Wow 自己不设置 `fillfactor`。
 
+**访问遍历与 `VACUUM`。** 访问遍历会更新其所盖章的聚合日志表（`wow_log__<context>__<aggregate>`）中的每一行。由于 PostgreSQL 的 MVCC 会为每条被更新的行写出新元组，旧元组在被清理前一直留在堆中，在大日志表上完成一次遍历会留下大量死元组以及表和索引膨胀；autovacuum 最终会回收它们，但在大表上可能明显滞后。遍历完成后建议执行 `VACUUM ANALYZE wow_log__<context>__<aggregate>;`，以及时回收可复用空间并刷新查询规划器统计信息（`VACUUM FULL` 会加排他表锁，仅在维护窗口使用）。
+
 ## 故障切换 {#failover}
 
 在单个 PostgreSQL 服务器上，一行只有在它的事务提交之后才可见，日志的追加在 WAL 落盘后提交（`synchronous_commit` 取默认值 `on`）。订阅读取的是已提交的行，所以服务器崩溃不会丢掉任何订阅已据以行动的东西。

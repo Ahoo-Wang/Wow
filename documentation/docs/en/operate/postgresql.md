@@ -142,6 +142,8 @@ Measured on 20,000 snapshots of about 1.2 kB with 100,000 saves:
 
 The setting applies to pages written after it; `VACUUM FULL` rewrites the existing ones, under an exclusive lock. Wow sets no `fillfactor` of its own.
 
+**Access walks and `VACUUM`.** An access walk updates every row it stamps in an aggregate's log table (`wow_log__<context>__<aggregate>`). Because PostgreSQL's MVCC writes a new tuple for every updated row and leaves the superseded tuple behind until vacuumed, a walk over a large log table leaves substantial dead tuples and heap/index bloat; autovacuum reclaims them eventually, though it may lag behind on large tables. Run `VACUUM ANALYZE wow_log__<context>__<aggregate>;` after a walk completes to reclaim reusable space and refresh planner statistics (reserve `VACUUM FULL` for a maintenance window, since it takes an exclusive table lock).
+
 ## Failover {#failover}
 
 On one PostgreSQL server, a row is visible only once its transaction commits, and the log's appends commit with their WAL flushed (`synchronous_commit` at its default, `on`). The subscriptions read committed rows, so a crash of the server loses nothing a subscription acted on.

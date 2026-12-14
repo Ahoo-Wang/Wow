@@ -1276,27 +1276,40 @@ test('the chart, its CI fixtures and ci.yml run the chart jobs', () => {
     'host/spring-boot/src/main/kotlin/A.kt',
   ])
     assert.ok(!scopes([path]).helm, path);
-  // The chart alone turns on no other job's scope.
+  // The chart alone turns on no TypeScript scope; its packaged files run the JVM checks too (#8444).
   assert.deepEqual(
     on(['deploy/helm/wow-service/templates/deployment.yaml']),
     [],
   );
-  assert.ok(!scopes(['deploy/helm/wow-service/templates/deployment.yaml']).jvm);
+  assert.ok(scopes(['deploy/helm/wow-service/templates/deployment.yaml']).jvm);
+  assert.ok(scopes(['deploy/helm/wow-service/values.schema.json']).jvm);
 });
 
-test("the chart's shutdown values and grace periods run the JVM test that reads them", () => {
-  // core/runtime's ChartGracePeriodTest holds them to ServiceNodeOptions.stopBound.
+test("the chart's packaged files and grace-period test run the JVM checks including gradle-plugin (#8444)", () => {
+  // Packaged into wow-service.zip by compiler/gradle-plugin/wow-service-chart.gradle.kts
+  // (checked by KubernetesChartTest / KubernetesManifestsFunctionalTest), plus tests/deployment_test.yaml
+  // (read by core/runtime's ChartGracePeriodTest).
   for (const path of [
+    'deploy/helm/wow-service/Chart.yaml',
     'deploy/helm/wow-service/values.yaml',
+    'deploy/helm/wow-service/values.schema.json',
+    'deploy/helm/wow-service/.helmignore',
+    'deploy/helm/wow-service/README.md',
+    'deploy/helm/wow-service/templates/deployment.yaml',
+    'deploy/helm/wow-service/templates/_helpers.tpl',
     'deploy/helm/wow-service/tests/deployment_test.yaml',
   ]) {
     const scope = scopes([path]);
     assert.ok(scope.jvm && scope.helm, path);
+    assert.ok(
+      jvmShards([path]).checkShards.includes('gradle-plugin'),
+      `gradle-plugin shard for ${path}`,
+    );
   }
-  // The chart's other files are the chart jobs' alone.
+  // Chart test/CI files excluded by .helmignore (other than tests/deployment_test.yaml) stay chart-only.
   for (const path of [
     'deploy/helm/wow-service/tests/services_test.yaml',
-    'deploy/helm/wow-service/templates/_helpers.tpl',
+    'deploy/helm/wow-service/ci/minimal-values.yaml',
     'deploy/eshop-basket/values.yaml',
   ])
     assert.ok(!scopes([path]).jvm, path);
@@ -1304,11 +1317,12 @@ test("the chart's shutdown values and grace periods run the JVM test that reads 
 
 test('the YAML of deploy/ checks its WOW_ variables, unless the JVM jobs run', () => {
   for (const path of [
-    'deploy/helm/wow-service/templates/configmap.yaml',
+    'deploy/helm/wow-service/ci/minimal-values.yaml',
     'deploy/eshop-ordering/values.yaml',
   ])
     assert.ok(scopes([path]).deployKeys, path);
   for (const path of [
+    'deploy/helm/wow-service/templates/configmap.yaml',
     'deploy/helm/wow-service/README.md',
     'deploy/helm/wow-service/values.schema.json',
     '.github/ga-e2e/services/ops/config.yaml',

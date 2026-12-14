@@ -13,7 +13,7 @@ import { scopes } from './ci-scope.mjs';
 // part of ci.yml's merge signal (the coverage job writes the verdict, ci-gate
 // reads it):
 //
-//   BASE=<merge base> HEAD_SHA=<sha> GITHUB_OUTPUT=<file> \
+//   BASE=<base sha> HEAD_SHA=<head sha> GITHUB_OUTPUT=<file> \
 //     node .github/scripts/patch-coverage.mjs <reports directory>
 //
 // The reports are the run's coverage artifacts as the coverage job downloads
@@ -23,8 +23,9 @@ import { scopes } from './ci-scope.mjs';
 // which Codecov reads too). A line counts when some report instruments it:
 // covered when a report ran it and took every branch, partial when a branch
 // was left, missed when nothing ran it. Patch coverage is covered ÷ counted
-// over the main-source lines the pull request adds or changes against its
-// merge base with main, with codecov.yml's `ignore` left out, and must reach
+// over the main-source lines added or changed from BASE to HEAD_SHA (on pull
+// requests, the merge commit diffed against its first parent so diff and
+// reports share one tree), with codecov.yml's `ignore` left out, and must reach
 // codecov.yml's patch target less its threshold (90% − 1%), as Codecov's
 // patch status did. A pull request whose changed lines no report counts has
 // no patch to judge.

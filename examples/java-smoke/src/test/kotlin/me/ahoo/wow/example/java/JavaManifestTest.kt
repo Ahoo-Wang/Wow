@@ -61,5 +61,22 @@ class JavaManifestTest {
         context.path("errors").toList().associate { it.path("code").asString() to it.path("status").asInt() }.assert()
             .containsEntry(AccountRejections.INVALID_AMOUNT, 422)
             .containsEntry(AccountRejections.INSUFFICIENT_BALANCE, 409)
+            .containsEntry(WalletRejections.INVALID_CREDIT, 422)
+    }
+
+    @Test
+    fun `the wallet aggregate and Java processors should be in the Manifest fragment`() {
+        val wallet = context.path("aggregates").single { it.path("name").asString() == "wallet" }
+        wallet.path("commands").toList().map { it.path("name").asString() }.assert()
+            .contains("OpenWallet", "CreditWithBonus")
+        val credit = wallet.path("commands").single { it.path("name").asString() == "CreditWithBonus" }
+        credit.path("produces").toList().map { it.asString() }.assert()
+            .containsExactly("BonusAwarded", "WalletCredited")
+
+        val subscriptions = context.path("subscriptions").toList()
+        subscriptions.associate { it.path("name").asString() to it.path("kind").asString() }.assert()
+            .containsEntry("AccountWelcomeSaga.onAccountOpened", "saga")
+            .containsEntry("AccountActivityReactor.onDeposited", "reactor")
+            .containsEntry("AccountBalanceProjection.onEvent", "projection")
     }
 }
