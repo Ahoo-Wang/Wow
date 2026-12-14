@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -93,4 +95,44 @@ class LaneHoldsTest {
         watermark = 3
         saves.unsaved().assert().isNull()
     }
+
+    @Test
+    fun `holdWhileRunning waits for the checkpoint store and stops early when the worker stops (#8967)`(): Unit =
+        runBlocking {
+            val stop = CompletableDeferred<Unit>()
+            // Watermark already past target: asks for a save immediately and returns true once stored.
+            watermark = 2
+            val immediate = async(start = CoroutineStart.UNDISPATCHED) { holds.holdWhileRunning(ref, 2, stop) }
+            asked.get().assert().isEqualTo(1)
+            stored(2)
+            immediate.await().assert().isTrue()
+
+            // Already stored: fast-path returns true without waiting.
+            saves.awaitStored(2, stop).assert().isTrue()
+
+            // Watermark below target: waits until moved() asks for a save, or returns false if stop completes first.
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { holds.holdWhileRunning(ref, 4, stop) }
+            asked.get().assert().isEqualTo(1)
+            watermark = 4
+            underMonitor { holds.moved() }
+            asked.get().assert().isEqualTo(2)
+            stop.complete(Unit)
+            waiting.await().assert().isFalse()
+
+            // Already stopped: returns false at once without asking for a save.
+            holds.holdWhileRunning(ref, 5, stop).assert().isFalse()
+            saves.awaitStored(5, stop).assert().isFalse()
+            asked.get().assert().isEqualTo(2)
+
+            // Wake signal completes while waiting (and already completed): returns false without waiting for stop.
+            val runningStop = CompletableDeferred<Unit>()
+            val wake = CompletableDeferred<Unit>()
+            val woken = async(start = CoroutineStart.UNDISPATCHED) {
+                holds.holdWhileRunning(ref, 6, runningStop, wake)
+            }
+            wake.complete(Unit)
+            woken.await().assert().isFalse()
+            holds.holdWhileRunning(ref, 6, runningStop, wake).assert().isFalse()
+            saves.awaitStored(6, runningStop, wake).assert().isFalse()
+        }
 }

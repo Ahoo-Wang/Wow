@@ -111,10 +111,28 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
     /** Clears [held]'s aggregate, only while its state is still the one read. */
     fun cleared(held: Held): Boolean = states.remove(held.ref, held.state)
 
-    /** Whether [ref]'s entry at [ordinal], arriving, is a copy of what a retry handled before it resolved the aggregate. */
-    fun retriedCopy(ref: AggregateRef, ordinal: Long): Boolean {
-        val retried = retriedThrough[ref] ?: return false
-        return states[ref] == null && ordinal <= retried
+    /**
+     * Whether [ref]'s entry at [ordinal], arriving, is a copy of what a retry already handled: a resolved retry, or an
+     * active retry waiting for the checkpoint past it (#8967).
+     */
+    fun retriedCopy(ref: AggregateRef, ordinal: Long): Boolean = when (val state = states[ref]) {
+        null -> retriedThrough[ref]?.let { ordinal <= it } ?: false
+        is State.Retrying -> {
+            val from = state.handledFrom
+            val through = state.handledThrough
+            from != null && through != null && ordinal in from..through
+        }
+        else -> false
+    }
+
+    /**
+     * Records that [ref]'s active retry has handled entries in [fromOrdinal]..[throughOrdinal] (#8967): live admission
+     * skips copies in that range immediately so the watermark can pass them while the retry waits for the checkpoint.
+     */
+    fun retriedInRun(ref: AggregateRef, fromOrdinal: Long, throughOrdinal: Long) {
+        val state = states[ref] as? State.Retrying ?: return
+        state.handledFrom = state.handledFrom?.let { minOf(it, fromOrdinal) } ?: fromOrdinal
+        state.handledThrough = state.handledThrough?.let { maxOf(it, throughOrdinal) } ?: throughOrdinal
     }
 
     /**
@@ -139,7 +157,14 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
     fun park(ref: AggregateRef, ordinal: Long, entry: ParkedAggregate) {
         when (val state = states[ref]) {
             is State.Retrying -> if (state.heldInLaneFrom == null || ordinal < state.heldInLaneFrom) {
-                states[ref] = State.Retrying(state.result, ordinal, state.failedAt, state.joinable)
+                states[ref] = State.Retrying(
+                    state.result,
+                    ordinal,
+                    state.failedAt,
+                    state.joinable,
+                    state.handledFrom,
+                    state.handledThrough,
+                )
             }
             is State.Skipping -> if (state.parked == null || ordinal < state.parked.fromOrdinal) {
                 states[ref] = State.Skipping(State.Parked(ordinal, entry))
@@ -262,6 +287,8 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
             val heldInLaneFrom: Long?,
             val failedAt: Long? = null,
             var joinable: Boolean = true,
+            var handledFrom: Long? = null,
+            var handledThrough: Long? = null,
         ) : State {
             override val fromOrdinal: Long? get() = null
         }
