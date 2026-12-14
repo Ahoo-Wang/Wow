@@ -30,6 +30,7 @@ import me.ahoo.wow.kernel.ScheduleNotDueException
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.ExecutorBusyException
 import me.ahoo.wow.runtime.LruStateCache
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.ExecutionLease
 
 /**
@@ -107,8 +108,9 @@ class SimNode(
 
     /**
      * Starts executing [command] on this node, under its partition's lease when [held]: the outcome, as the caller is
-     * told it. A crash of the node cancels it, and so may its caller ([SimRouting]). A failure is the store's when it was
-     * injected ([SimLog.injected]); any other, and an unknown outcome whose cause was not injected, is unexpected (I0).
+     * told it. A crash of the node cancels it, and so may its caller ([SimRouting]). A failure is expected when the
+     * store injected it ([SimLog.injected]) or a slow seam/freeze tripped the kernel's read timeout
+     * ([StorageUnavailableException]); any other, and an unknown outcome with any other cause, is unexpected (I0).
      */
     fun execute(command: Command<*>, held: Boolean): Deferred<Outcome> = scope.async {
         val incarnation = incarnation
@@ -126,7 +128,7 @@ class SimNode(
         } catch (later: ScheduleNotDueException) {
             Outcome.NotDue
         } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-            if (SimLog.injected(failure)) Outcome.Failed(failure.toString()) else Outcome.Unexpected(failure.toString())
+            if (expected(failure)) Outcome.Failed(failure.toString()) else Outcome.Unexpected(failure.toString())
         }
     }
 
@@ -137,10 +139,13 @@ class SimNode(
         is CommandOutcome.Rejected -> outcome.version?.takeIf { outcome.duplicate }?.let(Outcome::Duplicate)
             ?: Outcome.Rejected
         is CommandOutcome.Contended -> Outcome.Contended
-        is CommandOutcome.Unknown -> if (SimLog.injected(outcome.cause)) {
+        is CommandOutcome.Unknown -> if (expected(outcome.cause)) {
             Outcome.Unknown(outcome.cause.toString())
         } else {
             Outcome.Unexpected("unknown, from a failure nothing injected: ${outcome.cause}")
         }
     }
+
+    private fun expected(failure: Throwable): Boolean =
+        SimLog.injected(failure) || failure is StorageUnavailableException
 }
