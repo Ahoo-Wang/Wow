@@ -17,6 +17,7 @@ description: 'Generator CLI — @ahoo-wang/wow-generator'
 | `-H, --header <header>`            | None; repeatable              | `Name: value` request header sent when the input or the configuration is an HTTP/HTTPS URL               |
 | `--timeout <ms>`                   | `30000`                       | Milliseconds before fetching an HTTP/HTTPS input or configuration is abandoned                           |
 | `--schema-docs <mode>`             | `summary`                     | What OpenAPI model doc comments carry: `summary` (title, description, constraints) or `full` (also the JSON schema); ignored for a Manifest |
+| `--emit-schemas`                   | Off                           | Write each context's machine-readable JSON Schemas to `<context>/schemas.ts` from a Wow Manifest; ignored for an OpenAPI document |
 | `--strict`                         | Off                           | Exit with code 4 when the run logged a warning                                                           |
 | `--check`                          | Off                           | Write nothing: exit with code 6, listing the files, when the output directory differs from what the run would write |
 | `--verbose`                        | Off                           | Log every step with a timestamp, and the cause and stack trace of a failure                              |

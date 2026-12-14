@@ -26,6 +26,7 @@ The package root exports `CodeGenerator`, `DEFAULT_CONFIG_PATH`, the loggers `Co
 | `headers`                | None                             | Request headers used when `inputPath` or `configPath` is an HTTP/HTTPS URL     |
 | `timeoutMs`              | `30000`                          | Milliseconds before fetching an HTTP/HTTPS document is abandoned               |
 | `schemaDocs`             | `'summary'`                      | `'full'` also embeds each model's JSON schema in its doc comment               |
+| `emitSchemas`            | `false`                          | Write each context's machine-readable JSON Schemas (`<context>/schemas.ts`) from a Wow Manifest; ignored for an OpenAPI document |
 
 `GeneratorOptions` names no ts-morph type, and no tsconfig: the output never depends on one.
 
