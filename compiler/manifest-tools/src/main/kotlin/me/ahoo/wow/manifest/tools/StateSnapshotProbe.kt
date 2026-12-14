@@ -14,11 +14,11 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.type.TypeBindings
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
-import java.lang.reflect.ParameterizedType
-import java.lang.reflect.Type
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.time.Duration
@@ -28,6 +28,7 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZonedDateTime
 import java.util.ArrayDeque
+import java.util.Date
 import java.util.LinkedList
 import java.util.Objects
 import java.util.Optional
@@ -43,11 +44,15 @@ import kotlin.reflect.KClass
 import kotlin.reflect.KMutableProperty1
 import kotlin.reflect.KParameter
 import kotlin.reflect.KType
+import kotlin.reflect.KTypeParameter
 import kotlin.reflect.full.declaredMemberProperties
+import kotlin.reflect.full.memberProperties
 import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.jvm.isAccessible
 import kotlin.reflect.jvm.javaField
+import kotlin.time.Duration.Companion.seconds
 import java.lang.reflect.Array as JvmArray
+import kotlin.time.Duration as KotlinDuration
 
 /**
  * Verifies whether an assignable state member survives a real [StateJson.mapper] snapshot round trip (#9213).
@@ -69,12 +74,12 @@ internal object StateSnapshotProbe {
     private const val PROBE_KEY = "__wow_probe__"
     private const val PROBE_TEXT = "-wow-probe"
 
-    /** An assignable member slot on [ownerType]: how to read/write it and its full Kotlin/Java type. */
+    /** An assignable member slot on [ownerType]: how to read/write it and its full resolved Kotlin/Java type. */
     class Slot(
-        val ownerType: Class<*>,
-        val rawType: Class<*>,
+        val ownerType: JavaType,
+        val valueType: JavaType,
         val kotlinType: KType?,
-        val genericType: Type,
+        val memberBindings: TypeBindings,
         val nullable: Boolean,
         val read: (Any) -> Any?,
         val write: (Any, Any?) -> Unit,
@@ -89,12 +94,16 @@ internal object StateSnapshotProbe {
     fun roundTrips(slot: Slot): Boolean? {
         val instance = instantiate(slot.ownerType) ?: return null
         val current = attempt { slot.read(instance) }
-        val mutated = distinctValue(slot, current) ?: return null
-        if (valuesEqual(mutated, current)) return null
+        val candidate = distinctValue(slot, current)
+        val mutated: Any? = when {
+            candidate != null && !valuesEqual(candidate, current) -> candidate
+            slot.nullable && current != null -> null
+            else -> return null
+        }
         val back = attempt {
             slot.write(instance, mutated)
-            val json = StateJson.mapper.writeValueAsString(instance)
-            StateJson.mapper.readValue(json, slot.ownerType)
+            val json = StateJson.mapper.writerFor(slot.ownerType).writeValueAsString(instance)
+            StateJson.mapper.readerFor(slot.ownerType).readValue<Any>(json)
         } ?: return null
         return try {
             valuesEqual(slot.read(back), mutated)
@@ -110,77 +119,220 @@ internal object StateSnapshotProbe {
     fun isUninitializedProperty(error: Throwable): Boolean =
         generateSequence(error) { it.cause }.take(MAX_CAUSE_DEPTH).any { it is UninitializedPropertyAccessException }
 
+    /** Returns the Jackson [TypeBindings] for [level] within [ownerType]'s supertype hierarchy. */
+    fun bindingsOf(ownerType: JavaType, level: Class<*>): TypeBindings =
+        (ownerType.findSuperType(level) ?: ownerType).bindings
+
+    /**
+     * Resolves [type] against [bindings] (from the declaring supertype's Jackson [JavaType]) into a concrete
+     * [JavaType], boxing primitives when [boxed] or nullable so generic arguments stay valid JVM reference types.
+     */
+    fun resolveKType(type: KType, bindings: TypeBindings, boxed: Boolean = false): JavaType? =
+        when (val classifier = type.classifier) {
+            is KTypeParameter -> bindings.findBoundType(classifier.name)
+            is KClass<*> -> resolveKClassType(classifier, type, bindings, boxed)
+            else -> null
+        }
+
+    private fun resolveKClassType(
+        classifier: KClass<*>,
+        type: KType,
+        bindings: TypeBindings,
+        boxed: Boolean,
+    ): JavaType {
+        val tf = StateJson.mapper.typeFactory
+        val raw = if (boxed || type.isMarkedNullable) classifier.javaObjectType else classifier.java
+        if (raw.isArray) {
+            if (raw.componentType.isPrimitive) return tf.constructType(raw)
+            val elemType = type.arguments.firstOrNull()?.type?.let { resolveKType(it, bindings, boxed = true) }
+                ?: tf.constructType(raw.componentType)
+            return tf.constructArrayType(elemType)
+        }
+        val resolvedArgs = type.arguments.map { arg ->
+            arg.type?.let { resolveKType(it, bindings, boxed = true) } ?: tf.constructType(Any::class.java)
+        }
+        return if (resolvedArgs.isNotEmpty() && raw.typeParameters.size == resolvedArgs.size) {
+            tf.constructParametricType(raw, *resolvedArgs.toTypedArray())
+        } else {
+            tf.constructType(raw)
+        }
+    }
+
+    /** Generates a map key value suitable for a map whose key type is [type]. */
+    fun mapKeyFor(type: JavaType?): Any {
+        val keyType = type ?: return PROBE_KEY
+        val raw = keyType.rawClass
+        if (raw == String::class.java || raw == Any::class.java) return PROBE_KEY
+        return distinctForJavaType(keyType, null, 0) ?: PROBE_KEY
+    }
+
     private fun distinctValue(slot: Slot, current: Any?): Any? {
-        val kotlinSample = slot.kotlinType?.let { distinctForKType(it, current, 0) }
+        val kotlinSample = slot.kotlinType?.let { distinctForKType(it, current, 0, slot.memberBindings) }
         if (kotlinSample != null && !valuesEqual(kotlinSample, current)) return kotlinSample
-        val javaSample = distinctForType(slot.rawType, slot.genericType, current, 0)
+        val javaSample = distinctForJavaType(slot.valueType, current, 0)
         if (javaSample != null && !valuesEqual(javaSample, current)) return javaSample
         return null
     }
 
-    private fun distinctForKType(type: KType, current: Any?, depth: Int): Any? {
+    private fun distinctForKType(type: KType, current: Any?, depth: Int, bindings: TypeBindings): Any? {
         if (depth > MAX_DEPTH) return null
-        val classifier = type.classifier as? KClass<*> ?: return null
-        val raw = classifier.java
-        return distinctScalar(raw, current)
-            ?: distinctKotlinContainer(raw, type, depth)
-            ?: distinctCustom(raw, current, depth)
-    }
-
-    private fun distinctKotlinContainer(raw: Class<*>, type: KType, depth: Int): Any? {
-        val args = type.arguments.map { it.type }
-        val firstElem = { args.firstOrNull()?.let { distinctForKType(it, null, depth + 1) } ?: PROBE_TEXT }
-        return when {
-            raw.isArray -> {
-                val elem = args.firstOrNull()?.let { distinctForKType(it, null, depth + 1) }
-                    ?: distinctForType(raw.componentType, raw.componentType, null, depth + 1)
-                    ?: return null
-                attempt { JvmArray.newInstance(raw.componentType, 1).also { JvmArray.set(it, 0, elem) } }
+        return when (val classifier = type.classifier) {
+            is KTypeParameter -> bindings.findBoundType(classifier.name)
+                ?.let { distinctForJavaType(it, current, depth) }
+            is KClass<*> -> {
+                val raw = classifier.java
+                val resolved = resolveKClassType(classifier, type, bindings, boxed = false)
+                distinctScalar(raw, current)
+                    ?: distinctKotlinContainer(raw, type, current, depth, bindings)
+                    ?: distinctCustom(raw, current, depth, resolved.bindings)
             }
-            raw == Optional::class.java -> Optional.of(firstElem())
-            Map::class.java.isAssignableFrom(raw) -> distinctKotlinMap(raw, args, depth)
-            Collection::class.java.isAssignableFrom(raw) || raw == Iterable::class.java ->
-                populateCollection(raw, firstElem())
             else -> null
         }
     }
 
-    private fun distinctKotlinMap(raw: Class<*>, args: List<KType?>, depth: Int): Any? {
-        val key = args.getOrNull(0)?.let { mapKeyForKType(it, depth + 1) } ?: PROBE_KEY
-        val value = args.getOrNull(1)?.let { distinctForKType(it, null, depth + 1) } ?: PROBE_TEXT
-        return populateMap(raw, key, value)
+    private fun nextKotlinElem(
+        elemType: KType?,
+        currentElem: Any?,
+        depth: Int,
+        bindings: TypeBindings,
+        allowEmptyFallback: Boolean,
+    ): Any? {
+        if (elemType == null) return distinctScalar(Any::class.java, currentElem)
+        return distinctForKType(elemType, currentElem, depth, bindings)
+            ?: if (allowEmptyFallback) null else distinctScalar(Any::class.java, currentElem)
     }
 
-    private fun mapKeyForKType(type: KType, depth: Int): Any {
+    private fun distinctKotlinContainer(
+        raw: Class<*>,
+        type: KType,
+        current: Any?,
+        depth: Int,
+        bindings: TypeBindings,
+    ): Any? {
+        val args = type.arguments.map { it.type }
+        val elemType = args.firstOrNull()
+        return when {
+            raw.isArray -> distinctArray(raw.componentType, current) { currentElem ->
+                elemType?.let { distinctForKType(it, currentElem, depth + 1, bindings) }
+                    ?: distinctForJavaType(StateJson.mapper.constructType(raw.componentType), currentElem, depth + 1)
+            }
+            raw == Optional::class.java -> {
+                val nonEmpty = current is Optional<*> && current.isPresent
+                distinctOptional(current) { currentElem ->
+                    nextKotlinElem(elemType, currentElem, depth + 1, bindings, nonEmpty)
+                }
+            }
+            Map::class.java.isAssignableFrom(raw) -> distinctKotlinMap(raw, args, current, depth, bindings)
+            Collection::class.java.isAssignableFrom(raw) || raw == Iterable::class.java -> {
+                val nonEmpty = current is Collection<*> && current.isNotEmpty()
+                distinctCollection(raw, current) { currentElem ->
+                    nextKotlinElem(elemType, currentElem, depth + 1, bindings, nonEmpty)
+                }
+            }
+            else -> null
+        }
+    }
+
+    private fun distinctKotlinMap(
+        raw: Class<*>,
+        args: List<KType?>,
+        current: Any?,
+        depth: Int,
+        bindings: TypeBindings,
+    ): Any? {
+        val currentMap = current as? Map<*, *>
+        val nonEmpty = currentMap != null && currentMap.isNotEmpty()
+        val currentVal = currentMap?.entries?.firstOrNull()?.value
+        val key = args.getOrNull(0)?.let { mapKeyForKType(it, depth + 1, bindings) } ?: PROBE_KEY
+        val valType = args.getOrNull(1)
+        val value = if (valType == null) {
+            distinctScalar(Any::class.java, currentVal)
+        } else {
+            distinctForKType(valType, currentVal, depth + 1, bindings)
+                ?: if (nonEmpty) null else distinctScalar(Any::class.java, currentVal)
+        }
+        return distinctMapResult(raw, key, value, current, nonEmpty)
+    }
+
+    private fun mapKeyForKType(type: KType, depth: Int, bindings: TypeBindings): Any {
+        if (type.classifier is KTypeParameter) {
+            return mapKeyFor(bindings.findBoundType((type.classifier as KTypeParameter).name))
+        }
         val raw = (type.classifier as? KClass<*>)?.java ?: return PROBE_KEY
         if (raw == String::class.java || raw == Any::class.java) return PROBE_KEY
-        return distinctForKType(type, null, depth) ?: PROBE_KEY
+        return distinctForKType(type, null, depth, bindings) ?: PROBE_KEY
     }
 
-    private fun distinctForType(raw: Class<*>, generic: Type, current: Any?, depth: Int): Any? {
+    private fun distinctForJavaType(type: JavaType, current: Any?, depth: Int): Any? {
         if (depth > MAX_DEPTH) return null
+        val raw = type.rawClass
         return distinctScalar(raw, current)
-            ?: distinctJavaContainer(raw, generic, depth)
-            ?: distinctCustom(raw, current, depth)
+            ?: distinctJavaContainer(type, current, depth)
+            ?: distinctCustom(raw, current, depth, type.bindings)
     }
 
-    private fun distinctJavaContainer(raw: Class<*>, generic: Type, depth: Int): Any? {
-        val typeArgs = (generic as? ParameterizedType)?.actualTypeArguments.orEmpty()
+    private fun distinctJavaContainer(type: JavaType, current: Any?, depth: Int): Any? {
+        val raw = type.rawClass
         return when {
-            raw.isArray -> {
-                val elem = distinctForType(raw.componentType, raw.componentType, null, depth + 1) ?: return null
-                attempt { JvmArray.newInstance(raw.componentType, 1).also { JvmArray.set(it, 0, elem) } }
+            raw.isArray -> distinctArray(raw.componentType, current) { currentElem ->
+                distinctForJavaType(type.contentType, currentElem, depth + 1)
             }
-            raw == Optional::class.java -> Optional.of(elementArg(typeArgs.firstOrNull(), depth + 1))
-            Map::class.java.isAssignableFrom(raw) -> {
-                val key = mapKeyArg(typeArgs.getOrNull(0), depth + 1)
-                val value = elementArg(typeArgs.getOrNull(1), depth + 1)
-                populateMap(raw, key, value)
+            raw == Optional::class.java -> {
+                val nonEmpty = current is Optional<*> && current.isPresent
+                distinctOptional(current) { currentElem ->
+                    elementArg(type.referencedType, currentElem, depth + 1, nonEmpty)
+                }
             }
-            Collection::class.java.isAssignableFrom(raw) || raw == Iterable::class.java ->
-                populateCollection(raw, elementArg(typeArgs.firstOrNull(), depth + 1))
+            type.isMapLikeType -> {
+                val currentMap = current as? Map<*, *>
+                val nonEmpty = currentMap != null && currentMap.isNotEmpty()
+                val key = mapKeyArg(type.keyType, depth + 1)
+                val value = elementArg(type.contentType, currentMap?.entries?.firstOrNull()?.value, depth + 1, nonEmpty)
+                distinctMapResult(raw, key, value, current, nonEmpty)
+            }
+            Collection::class.java.isAssignableFrom(raw) || raw == Iterable::class.java -> {
+                val elemType = type.contentType ?: type.findTypeParameters(Iterable::class.java).firstOrNull()
+                val nonEmpty = current is Collection<*> && current.isNotEmpty()
+                distinctCollection(raw, current) { currentElem ->
+                    elementArg(elemType, currentElem, depth + 1, nonEmpty)
+                }
+            }
             else -> null
         }
+    }
+
+    private fun distinctMapResult(raw: Class<*>, key: Any, value: Any?, current: Any?, nonEmpty: Boolean): Any? {
+        val one = value?.let { populateMap(raw, key, it) }
+        if (one != null && !valuesEqual(one, current)) return one
+        return if (nonEmpty) newEmptyContainer(raw) else one
+    }
+
+    private fun distinctArray(componentType: Class<*>, current: Any?, elemOf: (Any?) -> Any?): Any? {
+        val nonEmptyCurrent = current != null && current.javaClass.isArray && JvmArray.getLength(current) > 0
+        val currentElem = if (nonEmptyCurrent) JvmArray.get(current, 0) else null
+        val elem = elemOf(currentElem)
+        if (elem != null) {
+            val one = attempt { JvmArray.newInstance(componentType, 1).also { JvmArray.set(it, 0, elem) } }
+            if (one != null && !valuesEqual(one, current)) return one
+        }
+        return if (nonEmptyCurrent) attempt { JvmArray.newInstance(componentType, 0) } else null
+    }
+
+    private fun distinctOptional(current: Any?, elemOf: (Any?) -> Any?): Any {
+        val currentElem = (current as? Optional<*>)?.orElse(null)
+        val elem = elemOf(currentElem)
+        if (elem != null) {
+            val present = Optional.of(elem)
+            if (!valuesEqual(present, current)) return present
+        }
+        return Optional.empty<Any>()
+    }
+
+    private fun distinctCollection(raw: Class<*>, current: Any?, elemOf: (Any?) -> Any?): Any? {
+        val currentElem = (current as? Iterable<*>)?.firstOrNull()
+        val one = elemOf(currentElem)?.let { populateCollection(raw, it) }
+        if (one != null && !valuesEqual(one, current)) return one
+        return if (current is Collection<*> && current.isNotEmpty()) newEmptyContainer(raw) else one
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -230,27 +382,21 @@ internal object StateSnapshotProbe {
         return fallbacks.firstNotNullOfOrNull { create -> create().takeIf(type::isInstance) }
     }
 
-    private fun elementArg(type: Type?, depth: Int): Any {
-        val raw = rawClassOf(type) ?: return PROBE_TEXT
-        if (raw == Any::class.java) return PROBE_TEXT
-        return distinctForType(raw, type ?: raw, null, depth) ?: PROBE_TEXT
+    private fun elementArg(type: JavaType?, current: Any?, depth: Int, allowEmptyFallback: Boolean): Any? {
+        val fallback = distinctScalar(Any::class.java, current)
+        if (type == null || type.rawClass == Any::class.java) return fallback
+        return distinctForJavaType(type, current, depth) ?: if (allowEmptyFallback) null else fallback
     }
 
-    private fun mapKeyArg(type: Type?, depth: Int): Any {
-        val raw = rawClassOf(type) ?: return PROBE_KEY
+    private fun mapKeyArg(type: JavaType?, depth: Int): Any {
+        val raw = type?.rawClass ?: return PROBE_KEY
         if (raw == String::class.java || raw == Any::class.java) return PROBE_KEY
-        return distinctForType(raw, type ?: raw, null, depth) ?: PROBE_KEY
-    }
-
-    private fun rawClassOf(type: Type?): Class<*>? = when (type) {
-        is Class<*> -> type
-        is ParameterizedType -> type.rawType as? Class<*>
-        else -> null
+        return distinctForJavaType(type, null, depth) ?: PROBE_KEY
     }
 
     private val SCALAR_GENERATORS: Map<Class<*>, (Any?) -> Any> = mapOf(
         String::class.java to { current -> "${current ?: ""}$PROBE_TEXT" },
-        Any::class.java to { _ -> PROBE_TEXT },
+        Any::class.java to { current -> if (current == PROBE_TEXT) "$PROBE_TEXT-2" else PROBE_TEXT },
         Boolean::class.javaPrimitiveType!! to { current -> !((current as? Boolean) ?: false) },
         Boolean::class.javaObjectType to { current -> !((current as? Boolean) ?: false) },
         Int::class.javaPrimitiveType!! to { current -> ((current as? Int) ?: 0) + SHIFT },
@@ -278,28 +424,51 @@ internal object StateSnapshotProbe {
             val first = LocalDate.ofEpochDay(1)
             if (current == first) LocalDate.ofEpochDay(2) else first
         },
-        LocalDateTime::class.java to { _ -> LocalDateTime.of(2025, 1, 2, 3, 4) },
-        OffsetDateTime::class.java to { _ -> OffsetDateTime.parse("2025-01-02T03:04:05Z") },
-        ZonedDateTime::class.java to { _ -> ZonedDateTime.parse("2025-01-02T03:04:05Z") },
+        LocalDateTime::class.java to { current ->
+            val first = LocalDateTime.of(2025, 1, 2, 3, 4)
+            if (current == first) LocalDateTime.of(2025, 1, 3, 3, 4) else first
+        },
+        OffsetDateTime::class.java to { current ->
+            val first = OffsetDateTime.parse("2025-01-02T03:04:05Z")
+            if (current == first) OffsetDateTime.parse("2025-01-03T03:04:05Z") else first
+        },
+        ZonedDateTime::class.java to { current ->
+            val first = ZonedDateTime.parse("2025-01-02T03:04:05Z")
+            if (current == first) ZonedDateTime.parse("2025-01-03T03:04:05Z") else first
+        },
+        Date::class.java to { current ->
+            val first = Date(1000L)
+            if (current == first) Date(2000L) else first
+        },
         Duration::class.java to { current -> ((current as? Duration) ?: Duration.ZERO).plusSeconds(1) },
+        KotlinDuration::class.java to { current -> ((current as? KotlinDuration) ?: KotlinDuration.ZERO) + 1.seconds },
     )
 
     private fun distinctScalar(raw: Class<*>, current: Any?): Any? = SCALAR_GENERATORS[raw]?.invoke(current)
 
-    private fun distinctCustom(raw: Class<*>, current: Any?, depth: Int): Any? {
+    private fun distinctCustom(raw: Class<*>, current: Any?, depth: Int, bindings: TypeBindings): Any? {
         if (raw.isEnum) return raw.enumConstants?.firstOrNull { it != current }
         if (raw.isInterface || Modifier.isAbstract(raw.modifiers)) return null
         if (!raw.isAnnotationPresent(Metadata::class.java)) return null
         val ctor = attempt { raw.kotlin.primaryConstructor } ?: return null
         if (ctor.parameters.isEmpty()) return null
+        val propertiesByName = if (current != null && raw.isInstance(current)) {
+            attempt { raw.kotlin.memberProperties.associateBy { it.name } }.orEmpty()
+        } else {
+            emptyMap()
+        }
         return attempt {
             ctor.isAccessible = true
             val args = ctor.parameters.map { param ->
-                distinctForKType(param.type, null, depth + 1) ?: if (param.type.isMarkedNullable) {
-                    null
-                } else {
-                    return null
+                val currentParam = param.name?.let { propertiesByName[it] }?.let { prop ->
+                    attempt {
+                        prop.isAccessible = true
+                        prop.getter.call(current)
+                    }
                 }
+                distinctForKType(param.type, currentParam, depth + 1, bindings)
+                    ?: currentParam
+                    ?: if (param.type.isMarkedNullable) null else return null
             }
             ctor.call(*args.toTypedArray())
         }
@@ -309,28 +478,30 @@ internal object StateSnapshotProbe {
      * Constructs a baseline instance of [type] with non-empty, non-default sample arguments for any required Kotlin
      * constructor parameters and initializes uninitialized Kotlin `lateinit var`s so it serializes cleanly.
      */
-    fun instantiate(type: Class<*>, depth: Int = 0): Any? {
+    fun instantiate(type: JavaType, depth: Int = 0): Any? {
         if (depth > MAX_DEPTH) return null
-        if (type.isInterface || Modifier.isAbstract(type.modifiers) || type.isEnum) return null
-        val created = attempt { StateJson.mapper.readValue("{}", type) }
+        val raw = type.rawClass
+        if (raw.isInterface || Modifier.isAbstract(raw.modifiers) || raw.isEnum) return null
+        val created = attempt { StateJson.mapper.readerFor(type).readValue<Any>("{}") }
             ?: instantiateKotlin(type, depth)
-            ?: instantiateJava(type)
+            ?: instantiateJava(raw)
             ?: return null
-        initializeLateinitVars(created, depth)
+        initializeLateinitVars(created, type, depth)
         return created
     }
 
-    private fun instantiateKotlin(type: Class<*>, depth: Int): Any? {
-        if (!type.isAnnotationPresent(Metadata::class.java)) return null
-        val ctor = attempt { type.kotlin.primaryConstructor } ?: return null
+    private fun instantiateKotlin(type: JavaType, depth: Int): Any? {
+        val raw = type.rawClass
+        if (!raw.isAnnotationPresent(Metadata::class.java)) return null
+        val ctor = attempt { raw.kotlin.primaryConstructor } ?: return null
         return attempt {
             ctor.isAccessible = true
             val args = HashMap<KParameter, Any?>()
             for (param in ctor.parameters) {
                 if (param.isOptional) continue
-                val raw = (param.type.classifier as? KClass<*>)?.java
-                val value = distinctForKType(param.type, null, depth + 1)
-                    ?: raw?.let { instantiate(it, depth + 1) }
+                val resolved = resolveKType(param.type, type.bindings)
+                val value = distinctForKType(param.type, null, depth + 1, type.bindings)
+                    ?: resolved?.let { instantiate(it, depth + 1) }
                     ?: if (param.type.isMarkedNullable) null else return null
                 args[param] = value
             }
@@ -343,11 +514,12 @@ internal object StateSnapshotProbe {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun initializeLateinitVars(instance: Any, depth: Int) {
+    private fun initializeLateinitVars(instance: Any, ownerType: JavaType, depth: Int) {
         generateSequence<Class<*>>(instance.javaClass) { it.superclass }
             .takeWhile { type -> WrittenShapes.UNWALKED_PACKAGES.none { type.name.startsWith(it) } }
             .filter { it.isAnnotationPresent(Metadata::class.java) }
             .forEach { level ->
+                val levelBindings = bindingsOf(ownerType, level)
                 level.kotlin.declaredMemberProperties
                     .filterIsInstance<KMutableProperty1<Any, Any?>>()
                     .filter { it.isLateinit }
@@ -356,9 +528,9 @@ internal object StateSnapshotProbe {
                         attempt {
                             field.isAccessible = true
                             if (field.get(instance) == null) {
-                                val raw = (property.returnType.classifier as? KClass<*>)?.java
-                                val sample = distinctForKType(property.returnType, null, depth + 1)
-                                    ?: raw?.let { instantiate(it, depth + 1) }
+                                val resolved = resolveKType(property.returnType, levelBindings)
+                                val sample = distinctForKType(property.returnType, null, depth + 1, levelBindings)
+                                    ?: resolved?.let { instantiate(it, depth + 1) }
                                 sample?.let { value ->
                                     property.isAccessible = true
                                     property.set(instance, value)
@@ -422,15 +594,17 @@ internal object StateSnapshotProbe {
         return (0 until len).all { index -> valuesEqual(JvmArray.get(a, index), JvmArray.get(b, index)) }
     }
 
-    /** Creates a [Slot] for a Kotlin mutable property [property] backed by [field] on [ownerType]. */
+    /** Creates a [Slot] for a Kotlin mutable property [property] declared on [level], backed by [field], on [ownerType]. */
     @Suppress("UNCHECKED_CAST")
-    fun kotlinSlot(ownerType: Class<*>, property: KMutableProperty1<*, *>, field: Field): Slot {
+    fun kotlinSlot(ownerType: JavaType, level: Class<*>, property: KMutableProperty1<*, *>, field: Field): Slot {
         val mutable = property as KMutableProperty1<Any, Any?>
+        val levelBindings = bindingsOf(ownerType, level)
+        val valueType = resolveKType(property.returnType, levelBindings) ?: StateJson.mapper.constructType(field.type)
         return Slot(
             ownerType = ownerType,
-            rawType = field.type,
+            valueType = valueType,
             kotlinType = property.returnType,
-            genericType = field.genericType,
+            memberBindings = levelBindings,
             nullable = property.returnType.isMarkedNullable,
             read = { target ->
                 mutable.isAccessible = true
@@ -443,20 +617,24 @@ internal object StateSnapshotProbe {
         )
     }
 
-    /** Creates a [Slot] for a Java non-final [field] on [ownerType]. */
-    fun javaSlot(ownerType: Class<*>, field: Field): Slot = Slot(
-        ownerType = ownerType,
-        rawType = field.type,
-        kotlinType = null,
-        genericType = field.genericType,
-        nullable = !field.type.isPrimitive,
-        read = { target ->
-            field.isAccessible = true
-            field.get(target)
-        },
-        write = { target, value ->
-            field.isAccessible = true
-            field.set(target, value)
-        },
-    )
+    /** Creates a [Slot] for a Java non-final [field] declared on [level] on [ownerType]. */
+    fun javaSlot(ownerType: JavaType, level: Class<*>, field: Field): Slot {
+        val levelBindings = bindingsOf(ownerType, level)
+        val valueType = StateJson.mapper.typeFactory.resolveMemberType(field.genericType, levelBindings)
+        return Slot(
+            ownerType = ownerType,
+            valueType = valueType,
+            kotlinType = null,
+            memberBindings = levelBindings,
+            nullable = !field.type.isPrimitive,
+            read = { target ->
+                field.isAccessible = true
+                field.get(target)
+            },
+            write = { target, value ->
+                field.isAccessible = true
+                field.set(target, value)
+            },
+        )
+    }
 }

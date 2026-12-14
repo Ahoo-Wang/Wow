@@ -19,10 +19,12 @@ import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
+import com.fasterxml.jackson.annotation.Nulls
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.query.annotation.Sensitive
@@ -731,6 +733,39 @@ class WrittenModelTest {
     }
 
     private fun shapesOf(type: Class<*>): Set<Shape> = WrittenModel.of(type).let { it.objectOf(it.root)!!.shapes }
+
+    class ContentConstraintsModel(
+        @get:JsonInclude(content = JsonInclude.Include.NON_NULL)
+        val nonNullMap: Map<String, String?> = emptyMap(),
+        @get:JsonInclude(content = JsonInclude.Include.NON_EMPTY)
+        val nonEmptyMap: Map<String, String> = emptyMap(),
+        @param:JsonSetter(contentNulls = Nulls.SKIP)
+        val skippedList: List<String?> = emptyList(),
+        @param:JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        val emptiedMap: Map<String, String?> = emptyMap(),
+    )
+
+    class WriteOnlyContentNullsModel {
+        @set:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @set:JsonSetter(contentNulls = Nulls.SKIP)
+        var onlyRead: List<String?> = emptyList()
+    }
+
+    @Test
+    fun `WrittenModel records contentSuppressed and contentNullHandling on written and read-only properties (#9320)`() {
+        val model = WrittenModel.of(ContentConstraintsModel::class.java).let { it.objectOf(it.root)!! }
+        model.property("nonNullMap")!!.let { prop ->
+            prop.suppressed.assert().isEqualTo(WrittenNode.Suppressed.NEVER)
+            prop.contentSuppressed.assert().isEqualTo(WrittenNode.Suppressed.NULL)
+            prop.shapes.assert().contains(Shape.INCLUSION)
+        }
+        model.property("nonEmptyMap")!!.contentSuppressed.assert().isEqualTo(WrittenNode.Suppressed.EMPTY)
+        model.property("skippedList")!!.contentNullHandling.assert().isEqualTo(WrittenNode.NullHandling.SKIP)
+        model.property("emptiedMap")!!.contentNullHandling.assert().isEqualTo(WrittenNode.NullHandling.AS_EMPTY)
+
+        val readOnly = WrittenModel.of(WriteOnlyContentNullsModel::class.java).let { it.objectOf(it.root)!! }
+        readOnly.property("onlyRead")!!.contentNullHandling.assert().isEqualTo(WrittenNode.NullHandling.SKIP)
+    }
 
     /** Each property of [type]'s root object: written or read, its internal name, how it is read, its shapes. */
     private fun props(type: Class<*>): Map<String, String> = WrittenModel.of(type).let { model ->
