@@ -232,4 +232,12 @@ class ProblemsTest {
         )
         local.relayed.assert().isFalse()
     }
+
+    @Test
+    fun `raw problem detail truncation should not split a UTF-16 surrogate pair (#9313)`() {
+        val raw = "d".repeat(511) + "\uD83D\uDE00tail"
+        val detail = Problems.read(502, none, raw.toByteArray()).detail!!
+        detail.assert().isEqualTo("d".repeat(511))
+        runCatching { detail.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
+    }
 }

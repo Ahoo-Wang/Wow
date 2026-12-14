@@ -22,6 +22,7 @@ import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.runtime.node.ParkedView
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
+import me.ahoo.wow.spi.truncateUtf16
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.http.HttpClient
@@ -84,13 +85,13 @@ class WebhookNotifier(
             .build()
         val response = post(request)
         check(response.statusCode() in SUCCESS) {
-            "The webhook answered ${response.statusCode()}: ${response.body().take(MAX_ANSWER)}"
+            "The webhook answered ${response.statusCode()}: ${response.body().truncateUtf16(MAX_ANSWER)}"
         }
         if (format == Format.WECOM) {
             val code = runCatching { HttpJson.mapper.readTree(response.body())[ERRCODE]?.asInt() }.getOrNull()
             check(
                 code == null || code == 0
-            ) { "The WeCom robot refused the message: ${response.body().take(MAX_ANSWER)}" }
+            ) { "The WeCom robot refused the message: ${response.body().truncateUtf16(MAX_ANSWER)}" }
         }
     }
 
@@ -163,7 +164,7 @@ class WebhookNotifier(
             append("> from version: ${notice.fromVersion}")
             notice.entry.fromPosition?.let { append(", position $it") }
             append('\n')
-            append("> reason: ${markdownText(notice.reason.take(MAX_REASON))}\n")
+            append("> reason: ${markdownText(notice.reason.truncateUtf16(MAX_REASON))}\n")
             append("> retries: ${notice.retries} of ${notice.maxRetries}, $next\n")
             append("> at: ${Instant.ofEpochMilli(notice.at)}")
         }

@@ -25,6 +25,7 @@ import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
+import me.ahoo.wow.spi.truncateUtf16
 
 /** What [CallerAdmission.admit] answers: the caller's [CallerAdmission], or why it is [CallerAdmission.Refused]. */
 @InternalWowApi
@@ -254,6 +255,6 @@ class CallerAdmission private constructor(
          */
         @JvmStatic
         fun factsOf(caller: Caller): Map<String, String> =
-            caller.app?.let { mapOf(RequestFacts.APP_ID to it.trim().take(MAX_FACT_LENGTH)) }.orEmpty()
+            caller.app?.let { mapOf(RequestFacts.APP_ID to it.trim().truncateUtf16(MAX_FACT_LENGTH)) }.orEmpty()
     }
 }

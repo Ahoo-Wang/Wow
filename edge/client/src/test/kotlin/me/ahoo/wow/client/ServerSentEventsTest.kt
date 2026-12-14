@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.net.http.HttpHeaders
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Flow.Publisher
@@ -211,4 +212,13 @@ class ServerSentEventsTest {
                 runBlocking { overflowLines.asFlow().serverSentEvents(maxEventChars = 5).toList() }
             }.message.assert().contains("5-character")
         }
+
+    @Test
+    fun `reportedMediaTypeOf should not split a UTF-16 surrogate pair across MAX_MEDIA_TYPE (#9313)`() {
+        val header = "m".repeat(63) + "\uD83D\uDE00tail"
+        val headers = HttpHeaders.of(mapOf("Content-Type" to listOf(header))) { _, _ -> true }
+        val reported = reportedMediaTypeOf(headers)!!
+        reported.assert().isEqualTo("m".repeat(63))
+        runCatching { reported.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
+    }
 }

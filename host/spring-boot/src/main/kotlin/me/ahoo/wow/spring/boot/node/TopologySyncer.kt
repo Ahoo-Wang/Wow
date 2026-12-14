@@ -31,6 +31,7 @@ import me.ahoo.wow.http.internal.BoundedHttpExchange
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.truncateUtf16
 import org.springframework.context.SmartLifecycle
 import java.net.URI
 import java.net.http.HttpClient
@@ -204,7 +205,7 @@ class TopologySyncer(
             status == HTTP_REQUEST_TIMEOUT || status == HTTP_TOO_MANY_REQUESTS || status >= HTTP_SERVER_ERROR ->
                 Outcome.Retryable("HTTP $status")
 
-            else -> Outcome.Rejected(status, response.body().take(MAX_ERROR_BODY))
+            else -> Outcome.Rejected(status, response.body().truncateUtf16(MAX_ERROR_BODY))
         }
     } catch (cancelled: CancellationException) {
         throw cancelled

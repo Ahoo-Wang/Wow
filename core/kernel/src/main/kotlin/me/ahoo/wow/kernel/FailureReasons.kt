@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.subscription.FailureDescription.Companion.path
 import me.ahoo.wow.spi.subscription.FailureDescription.Companion.phrase
 import me.ahoo.wow.spi.subscription.FailureDescription.Companion.type
 import me.ahoo.wow.spi.subscription.FailureDescription.PathSegment
+import me.ahoo.wow.spi.truncateUtf16
 import tools.jackson.core.JacksonException
 import tools.jackson.core.exc.StreamReadException
 import tools.jackson.databind.JsonNode
@@ -70,7 +71,7 @@ class FailureReasons(private val describers: List<FailureDescriber>) {
         val causes = links.drop(1).map { cause -> "caused by ${linkOf(cause)}" }
         val told = listOfNotNull(known(failure)) + causes
         val name = failure.javaClass.name
-        return (if (told.isEmpty()) name else "$name: ${told.joinToString("; ")}").take(MAX_LENGTH)
+        return (if (told.isEmpty()) name else "$name: ${told.joinToString("; ")}").truncateUtf16(MAX_LENGTH)
     }
 
     /** [failure]'s class name, then what is known of it. */
