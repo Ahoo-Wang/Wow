@@ -21,9 +21,12 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.openapi.Json.array
+import me.ahoo.wow.openapi.Json.constString
+import me.ahoo.wow.openapi.Json.enumString
 import me.ahoo.wow.openapi.Json.experimental
 import me.ahoo.wow.openapi.Json.nullable
 import me.ahoo.wow.openapi.Json.obj
+import me.ahoo.wow.openapi.Json.objectSchema
 import me.ahoo.wow.openapi.Json.schemaRef
 import me.ahoo.wow.openapi.Json.type
 import me.ahoo.wow.openapi.OperationParts.POST
@@ -163,7 +166,7 @@ internal class OpenApiPaths(
             }
         }
         val base = "/$context/${aggregate.name}"
-        val record = RecordSchemas(aggregate, schemas.ref(aggregate.state.schema))
+        val record = RecordSchemas(context, aggregate, schemas.ref(aggregate.state.schema))
         stateRoutes(tag, "$base/${CommandRoutes.ID}/${Http.STATE_SEGMENT}", record, byId = true)
         if (owned) {
             stateRoutes(tag, "$base/${Http.STATE_SEGMENT}", record, byId = false)
@@ -172,11 +175,28 @@ internal class OpenApiPaths(
     }
 
     /**
-     * What an aggregate's records refine of the framework's: its [state], and the `access` of its declared access
-     * attributes ([WowSchemas.access]) when it declares any.
+     * What an aggregate's records refine of the framework's: its [state], the `access` of its declared access
+     * attributes ([WowSchemas.access]) when it declares any, and the `events` union of its declared events beside
+     * [WowSchemas.SYSTEM_EVENT] when it declares any.
      */
-    private inner class RecordSchemas(aggregate: AggregateManifest, private val state: Map<String, Any?>) {
+    private inner class RecordSchemas(
+        private val context: String,
+        private val aggregate: AggregateManifest,
+        private val state: Map<String, Any?>,
+    ) {
         private val declared = aggregate.access.takeIf { it.isNotEmpty() }
+        private val committedEvents: Map<String, Any?>? = aggregate.events.takeIf { it.isNotEmpty() }?.let { events ->
+            val domain = events.map { event ->
+                val names = event.namesIn(context, aggregate.name)
+                val name = if (names.size == 1) constString(names.single()) else enumString(names)
+                objectSchema(
+                    linkedMapOf("name" to name, "revision" to type("integer"), "body" to schemas.ref(event.schema)),
+                    listOf("name", "revision", "body"),
+                    event.description,
+                )
+            }
+            array(obj("anyOf" to (domain + schemaRef(WowSchemas.SYSTEM_EVENT))))
+        }
 
         /** A snapshot, as a state read and a snapshot query answer it. */
         val snapshot: Map<String, Any?> = refined(WowSchemas.SNAPSHOT, *snapshotProperties())
@@ -185,18 +205,24 @@ internal class OpenApiPaths(
         val commit: Map<String, Any?> = obj("properties" to obj(*commitProperties()))
 
         /** An event stream, as an events query answers it. */
-        val stream: Map<String, Any?> = declared?.let {
-            refined(WowSchemas.EVENT_STREAM, "access" to nullable(WowSchemas.access(it, stream = true)))
-        } ?: schemaRef(WowSchemas.EVENT_STREAM)
+        val stream: Map<String, Any?> = streamProperties().let { props ->
+            if (props.isEmpty()) schemaRef(WowSchemas.EVENT_STREAM) else refined(WowSchemas.EVENT_STREAM, *props)
+        }
 
         private fun snapshotProperties(): Array<Pair<String, Any?>> = listOfNotNull(
             "state" to state,
             declared?.let { "access" to WowSchemas.access(it, stream = false) },
         ).toTypedArray()
 
+        private fun streamProperties(): Array<Pair<String, Any?>> = listOfNotNull(
+            declared?.let { "access" to nullable(WowSchemas.access(it, stream = true)) },
+            committedEvents?.let { "events" to it },
+        ).toTypedArray()
+
         private fun commitProperties(): Array<Pair<String, Any?>> = listOfNotNull(
             "state" to state,
             declared?.let { "access" to WowSchemas.access(it, stream = true) },
+            committedEvents?.let { "events" to it },
         ).toTypedArray()
     }
 

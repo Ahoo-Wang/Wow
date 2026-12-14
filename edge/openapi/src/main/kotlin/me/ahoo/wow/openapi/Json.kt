@@ -60,6 +60,36 @@ internal object Json {
         "required" to required.takeIf { it.isNotEmpty() },
     )
 
+    /** A strict object of [properties] that refuses unknown keys (`additionalProperties: false`). */
+    fun closedObject(
+        properties: Map<String, Any?>,
+        required: List<String> = emptyList(),
+        description: String? = null,
+    ): Map<String, Any?> = objectSchema(properties, required, description) + ("additionalProperties" to false)
+
+    /** A JSON string equal to [value]. */
+    fun constString(value: String): Map<String, Any?> = obj("type" to "string", "const" to value)
+
+    /** A closed JSON string enumeration of [values]. */
+    fun enumString(values: List<String>, description: String? = null): Map<String, Any?> =
+        obj("type" to "string", "enum" to values, "description" to description)
+
+    /**
+     * A value its Kotlin type keeps open, whose cases a minor may add to (#7317): a string with its known [values], so
+     * that a client a generator builds reads a later minor's value. Written as a plain `string`, which every generator
+     * reads as open, with the values in `examples` (JSON Schema 2020-12, OpenAPI 3.1's) and in the description: an
+     * `enum` would close it, and an `anyOf` of an `enum` and a `string` is read unevenly.
+     */
+    fun open(values: List<String>, what: String): Map<String, Any?> = obj(
+        "type" to "string",
+        "description" to "$what Known values: ${values.joinToString { "`$it`" }}. $OPEN_VALUE",
+        "examples" to values,
+    )
+
     /** An object whose every value is [values]: a map. */
     fun map(values: Map<String, Any?>): Map<String, Any?> = obj("type" to "object", "additionalProperties" to values)
+
+    /** The sentence every open value's description ends with ([open]). */
+    private const val OPEN_VALUE =
+        "A later minor may add a value, which a client reads leniently, as one it does not know."
 }
