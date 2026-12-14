@@ -221,21 +221,23 @@ internal abstract class HelmService : BuildService<HelmService.Params> {
     }
 
     private fun download(url: String, archive: Path) {
-        val client = HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .connectTimeout(Duration.ofSeconds(CONNECT_TIMEOUT_SECONDS))
-            .build()
         val request = HttpRequest.newBuilder(URI.create(url))
             .timeout(Duration.ofSeconds(DOWNLOAD_TIMEOUT_SECONDS))
             .build()
-        val response = try {
-            client.send(request, HttpResponse.BodyHandlers.ofFile(archive))
-        } catch (failure: IOException) {
-            throw GradleException(
-                "Cannot fetch Helm ${HelmRelease.VERSION} from $url: ${failure.message}. ${remedy(url)}",
-                failure
-            )
-        }
+        val response = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(Duration.ofSeconds(CONNECT_TIMEOUT_SECONDS))
+            .build()
+            .use { client ->
+                try {
+                    client.send(request, HttpResponse.BodyHandlers.ofFile(archive))
+                } catch (failure: IOException) {
+                    throw GradleException(
+                        "Cannot fetch Helm ${HelmRelease.VERSION} from $url: ${failure.message}. ${remedy(url)}",
+                        failure,
+                    )
+                }
+            }
         if (response.statusCode() != HTTP_OK) {
             throw GradleException(
                 "Cannot fetch Helm ${HelmRelease.VERSION} from $url: HTTP ${response.statusCode()}. ${remedy(url)}",

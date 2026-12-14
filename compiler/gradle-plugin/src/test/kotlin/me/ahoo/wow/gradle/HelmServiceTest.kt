@@ -325,6 +325,39 @@ class HelmServiceTest {
     }
 
     @Test
+    fun `downloading an archive closes its HttpClient on success and failure`() {
+        fun httpClientThreads(): Set<Thread> =
+            Thread.getAllStackTraces().keys.filter { it.isAlive && it.name.contains("HttpClient") }.toSet()
+
+        val before = httpClientThreads()
+        val archive = tarGz("linux-amd64", "helm", SCRIPT)
+        served["helm-v4.3.1-linux-amd64.tar.gz"] = archive
+        service(digests = mapOf("linux-amd64" to sha256(archive)), cache = File(directory, "cache-ok"))
+            .executable()
+            .readText().assert().isEqualTo(SCRIPT)
+        (httpClientThreads() - before).assert().describedAs("leaked after success").isEmpty()
+
+        assertThrows<GradleException> {
+            service(
+                platform = "darwin-arm64",
+                digests = mapOf("darwin-arm64" to "0".repeat(64)),
+                cache = File(directory, "cache-404"),
+            ).executable()
+        }
+        (httpClientThreads() - before).assert().describedAs("leaked after HTTP 404").isEmpty()
+
+        val closed = java.net.ServerSocket(0).use { it.localPort }
+        assertThrows<GradleException> {
+            service(
+                digests = mapOf("linux-amd64" to "0".repeat(64)),
+                mirror = "http://127.0.0.1:$closed",
+                cache = File(directory, "cache-io"),
+            ).executable()
+        }
+        (httpClientThreads() - before).assert().describedAs("leaked after IOException").isEmpty()
+    }
+
+    @Test
     fun `interrupting a hanging local binary probe should destroy its process tree and preserve the interrupt flag`() {
         val readyPid = File(directory, "interrupt.pid")
         val tmpPid = File(directory, "interrupt.pid.tmp")
