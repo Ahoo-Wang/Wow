@@ -510,7 +510,9 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             if (names == null) found else attempt { found.unwrappingSerializer(names) }
         }
         val plain = lookups.plainOf(written.type)
-        val suppressed = suppressedOf(written)
+        val inclusion = attempt { written.findPropertyInclusion(config, written.type.rawClass) }
+        val suppressed = suppressedFrom(inclusion?.valueInclusion)
+        val contentSuppressed = suppressedFrom(inclusion?.contentInclusion)
         // An unwrapped value's reader is no settable property: the owner's description says how it is read.
         val read = settable?.let { readKindOf(it, builder) }
             ?: if (unwrapping != null) reads.firstOrNull { it.internalName == internalName }?.let(::readKindOf) else null
@@ -530,9 +532,11 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
                 ?.javaClass?.name,
             sensitive = isSensitive(member, written.type),
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),
-            shapes = writtenShapesOf(written, definition, internalName, suppressed, read),
+            shapes = writtenShapesOf(written, definition, internalName, suppressed, contentSuppressed, read),
             unreadableValue = hasAbstractDeserializer(settable),
             nullHandling = nullHandlingOf(settable),
+            contentSuppressed = contentSuppressed,
+            contentNullHandling = contentNullHandlingOf(settable),
         )
     }
 
@@ -572,11 +576,12 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         definition: BeanPropertyDefinition?,
         internalName: String,
         suppressed: Node.Suppressed,
+        contentSuppressed: Node.Suppressed,
         read: Node.Read?,
     ) = buildSet {
         val member = written.member
         if (internalName != (definition?.name ?: written.name)) add(Shape.RENAME)
-        if (suppressed != Node.Suppressed.NEVER) add(Shape.INCLUSION)
+        if (suppressed != Node.Suppressed.NEVER || contentSuppressed != Node.Suppressed.NEVER) add(Shape.INCLUSION)
         if (!written.views.isNullOrEmpty()) add(Shape.VIEW)
         if (member != null && isManagedReference(member)) add(Shape.MANAGED_REFERENCE)
         if (read == null) add(Shape.ACCESS)
@@ -601,16 +606,15 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         }
     }
 
-    /** The values [written] is not written for, by its inclusion, with the class's and the mapper's merged in. */
-    private fun suppressedOf(written: BeanPropertyWriter): Node.Suppressed =
-        when (attempt { written.findPropertyInclusion(config, written.type.rawClass).valueInclusion }) {
-            JsonInclude.Include.NON_NULL -> Node.Suppressed.NULL
-            JsonInclude.Include.NON_ABSENT -> Node.Suppressed.ABSENT
-            JsonInclude.Include.NON_EMPTY -> Node.Suppressed.EMPTY
-            JsonInclude.Include.NON_DEFAULT -> Node.Suppressed.DEFAULT
-            JsonInclude.Include.CUSTOM -> Node.Suppressed.CUSTOM
-            else -> Node.Suppressed.NEVER
-        }
+    /** Maps a Jackson [JsonInclude.Include] (value or content) to [Node.Suppressed]. */
+    private fun suppressedFrom(include: JsonInclude.Include?): Node.Suppressed = when (include) {
+        JsonInclude.Include.NON_NULL -> Node.Suppressed.NULL
+        JsonInclude.Include.NON_ABSENT -> Node.Suppressed.ABSENT
+        JsonInclude.Include.NON_EMPTY -> Node.Suppressed.EMPTY
+        JsonInclude.Include.NON_DEFAULT -> Node.Suppressed.DEFAULT
+        JsonInclude.Include.CUSTOM -> Node.Suppressed.CUSTOM
+        else -> Node.Suppressed.NEVER
+    }
 
     /** A property only read: its reader's name, member and type. */
     private fun readOf(
@@ -664,6 +668,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             setAgain = setAgain,
             unreadableValue = hasAbstractDeserializer(settable),
             nullHandling = nullHandlingOf(settable),
+            contentNullHandling = contentNullHandlingOf(settable),
         )
     }
 
@@ -679,6 +684,14 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             else -> Node.NullHandling.SET
         }
     }
+
+    /** How [settable]'s container reader handles a JSON `null` element or map value (`@JsonSetter(contentNulls = ...)`). */
+    private fun contentNullHandlingOf(settable: SettableBeanProperty?): Node.NullHandling =
+        when (settable?.metadata?.contentNulls) {
+            Nulls.SKIP -> Node.NullHandling.SKIP
+            Nulls.AS_EMPTY -> Node.NullHandling.AS_EMPTY
+            else -> Node.NullHandling.SET
+        }
 
     /** Whether a member Jackson holds for the property [internalName], to write it or to read it, says `WRITE_ONLY`. */
     private fun writeOnlyMarked(

@@ -20,12 +20,16 @@ import com.fasterxml.jackson.annotation.Nulls
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.WrittenNode.NullHandling
 import me.ahoo.wow.manifest.tools.WrittenNode.Suppressed
+import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.time.Duration
 import java.util.ArrayDeque
+import java.util.Date
 import java.util.Deque
+import java.util.EnumMap
+import java.util.EnumSet
 import java.util.LinkedList
 import java.util.NavigableMap
 import java.util.NavigableSet
@@ -43,8 +47,11 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentMap
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.properties.Delegates
 import kotlin.reflect.KMutableProperty1
 import kotlin.reflect.jvm.javaField
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration as KotlinDuration
 
 /**
  * Direct behavioral specs for [StateRoundTripProbe]: every absent, empty, and default candidate type, null handling
@@ -350,8 +357,209 @@ class StateRoundTripProbeTest {
         var priorityQueue: PriorityQueue<String> = PriorityQueue()
     }
 
-    private inline fun <reified T : Any> slot(property: KMutableProperty1<T, *>): StateRoundTripProbe.Slot =
-        StateRoundTripProbe.kotlinSlot(T::class.java, property, property.javaField!!)
+    @JvmInline
+    value class RetryLimit(val value: Int)
+
+    @JvmInline
+    value class PositiveRetryLimit(val value: Int) {
+        init {
+            require(value > 0) { "must be positive" }
+        }
+    }
+
+    @JvmInline
+    value class BannerText(val value: String)
+
+    @JvmInline
+    value class NullableBanner(val value: String?)
+
+    @JvmInline
+    value class GenericBoxVal<T>(val value: T)
+
+    @JvmInline
+    value class Depth1(val v: String)
+
+    @JvmInline
+    value class Depth2(val v: Depth1)
+
+    @JvmInline
+    value class Depth3(val v: Depth2)
+
+    @JvmInline
+    value class Depth4(val v: Depth3)
+
+    @JvmInline
+    value class Depth5(val v: Depth4)
+
+    class DeepValueClassState {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var deep: Depth5 = Depth5(Depth4(Depth3(Depth2(Depth1("x")))))
+    }
+
+    open class GenericValueClassHolder<T>(initial: T) {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var wrapped: GenericBoxVal<T> = GenericBoxVal(initial)
+    }
+
+    class SubGenericValueClass : GenericValueClassHolder<String>("WELCOME")
+
+    open class GenericContainerHolder<T>(initial: T) {
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var items: T = initial
+    }
+
+    class SubGenericListNulls : GenericContainerHolder<List<String?>>(emptyList())
+
+    class NonValueJavaFieldState {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var bean: JavaSnapshotProbeFixtures.PlainJavaValue = JavaSnapshotProbeFixtures.PlainJavaValue()
+    }
+
+    class ValueClassAndDelegatedCandidates {
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        var retries: RetryLimit = RetryLimit(3)
+
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        var positiveRetries: PositiveRetryLimit = PositiveRetryLimit(3)
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var banner: BannerText = BannerText("WELCOME")
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        var nullableBanner: NullableBanner = NullableBanner("WELCOME")
+
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        var at: Date = Date(1000L)
+
+        @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var delegatedBanner: String by Delegates.observable("WELCOME") { _, _, _ -> }
+
+        @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        var delegatedRetries: Int by Delegates.observable(3) { _, _, _ -> }
+    }
+
+    class KotlinDurationNonDefault {
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        var timeout: KotlinDuration = 5.seconds
+    }
+
+    open class BaseNonEmpty<T>(initial: T) {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var item: T = initial
+    }
+
+    class SubNonEmptyString : BaseNonEmpty<String>("WELCOME")
+
+    open class BaseValueMap<V> : HashMap<String, V>()
+
+    class NullableValueMap : BaseValueMap<String?>()
+
+    class NonNullValueMap : BaseValueMap<String>()
+
+    class ContentProbeCandidates {
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        var nullableMap: Map<String, String?> = emptyMap()
+
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        var nonNullMap: Map<String, String> = emptyMap()
+
+        @JsonInclude(content = JsonInclude.Include.NON_EMPTY)
+        var nonEmptyMap: Map<String, String> = emptyMap()
+
+        @JsonInclude(content = JsonInclude.Include.NON_DEFAULT)
+        var nonDefaultMap: Map<String, Int> = emptyMap()
+
+        @JsonInclude(content = JsonInclude.Include.NON_DEFAULT)
+        var valueClassMap: Map<String, RetryLimit> = emptyMap()
+
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        var concurrentNullableMap: ConcurrentHashMap<String, String?> = ConcurrentHashMap()
+
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        var customNullableMap: NullableValueMap = NullableValueMap()
+
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        var customNonNullMap: NonNullValueMap = NonNullValueMap()
+
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        var enumMap: EnumMap<Mode, String?> = EnumMap(Mode::class.java)
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var enumSet: EnumSet<Mode> = EnumSet.noneOf(Mode::class.java)
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var nullableIterableSkip: Iterable<String?> = emptyList()
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var starArraySkip: Array<*> = emptyArray<Any>()
+
+        @JsonInclude(content = JsonInclude.Include.NON_EMPTY)
+        var listNonEmpty: List<String> = emptyList()
+
+        @JsonInclude(content = JsonInclude.Include.NON_ABSENT)
+        var optValueMap: Map<String, Optional<String>> = emptyMap()
+
+        @JsonInclude(content = JsonInclude.Include.NON_EMPTY)
+        var optNonEmpty: Optional<String> = Optional.of("init")
+
+        @JsonInclude(content = JsonInclude.Include.NON_NULL)
+        var atomicNonNull: AtomicReference<String?> = AtomicReference("init")
+
+        @JsonInclude(content = JsonInclude.Include.NON_EMPTY)
+        var atomicNonEmpty: AtomicReference<String> = AtomicReference("init")
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var nullableListSkip: List<String?> = emptyList()
+
+        @JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        var nullableListAsEmpty: List<String?> = emptyList()
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var nonNullListSkip: List<String> = emptyList()
+
+        @JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        var nonNullListAsEmpty: List<String> = emptyList()
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var nullableMapSkip: Map<String, String?> = emptyMap()
+
+        @JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        var nullableMapAsEmpty: Map<String, String?> = emptyMap()
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var nonNullMapSkip: Map<String, String> = emptyMap()
+
+        @JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        var nullableArrayAsEmpty: Array<String?> = emptyArray()
+
+        @JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        var nonNullArrayAsEmpty: Array<String> = emptyArray()
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var intArraySkip: IntArray = intArrayOf()
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var dequeNullSkip: ArrayDeque<String?> = ArrayDeque()
+
+        @JsonSetter(contentNulls = Nulls.SKIP)
+        var scalarField: String = "x"
+    }
+
+    class UninstantiableContentNulls(val missing: Uninstantiable) {
+        @JsonSetter(contentNulls = Nulls.AS_EMPTY)
+        var items: List<String?> = emptyList()
+    }
+
+    private inline fun <reified T : Any> slot(property: KMutableProperty1<T, *>): StateRoundTripProbe.Slot {
+        val owner = T::class.java
+        val declaring = property.javaField!!.declaringClass
+        return StateRoundTripProbe.kotlinSlot(
+            StateJson.mapper.constructType(owner),
+            declaring,
+            property,
+            property.javaField!!,
+        )
+    }
 
     @Test
     fun `absent candidates detect Optional primitives, AtomicReference, nullable Optional, and plain nullable`() {
@@ -427,19 +635,36 @@ class StateRoundTripProbeTest {
         StateRoundTripProbe.losesSuppressed(slot(MixedLateinitState::banner), Suppressed.NULL).assert().isTrue()
 
         val javaBanner = JavaPartialIncludeState.PrivateNoArgWithCreator::class.java.getDeclaredField("banner")
+        val javaOwner = JavaPartialIncludeState.PrivateNoArgWithCreator::class.java
         val javaSlot = StateRoundTripProbe.javaSlot(
-            JavaPartialIncludeState.PrivateNoArgWithCreator::class.java,
-            javaBanner
+            StateJson.mapper.constructType(javaOwner),
+            javaOwner,
+            javaBanner,
         )
         StateRoundTripProbe.losesSuppressed(javaSlot, Suppressed.NULL).assert().isTrue()
 
+        val stringType = StateJson.mapper.constructType(String::class.java)
         StateRoundTripProbe.losesSuppressed(slot(AbstractState::banner), Suppressed.NULL).assert().isFalse()
         StateRoundTripProbe.losesSuppressed(
-            StateRoundTripProbe.Slot(Uninstantiable::class.java, String::class.java, true, { null }, { _, _ -> }),
+            StateRoundTripProbe.Slot(
+                StateJson.mapper.constructType(Uninstantiable::class.java),
+                stringType,
+                null,
+                true,
+                { null },
+                { _, _ -> },
+            ),
             Suppressed.NULL,
         ).assert().isFalse()
         StateRoundTripProbe.losesSuppressed(
-            StateRoundTripProbe.Slot(Mode::class.java, String::class.java, true, { null }, { _, _ -> }),
+            StateRoundTripProbe.Slot(
+                StateJson.mapper.constructType(Mode::class.java),
+                stringType,
+                null,
+                true,
+                { null },
+                { _, _ -> },
+            ),
             Suppressed.NULL,
         ).assert().isFalse()
         StateRoundTripProbe.losesSuppressed(slot(SecondaryOnlyState::banner), Suppressed.NULL).assert().isFalse()
@@ -503,7 +728,7 @@ class StateRoundTripProbeTest {
             slot(ConcreteEmptyCandidates::nullableArrayList),
         ).forEach { candidateSlot ->
             StateRoundTripProbe.losesSuppressed(candidateSlot, Suppressed.EMPTY)
-                .assert().describedAs(candidateSlot.valueType.simpleName).isTrue()
+                .assert().describedAs(candidateSlot.valueType.rawClass.simpleName).isTrue()
         }
 
         StateRoundTripProbe.losesSuppressed(
@@ -522,5 +747,177 @@ class StateRoundTripProbeTest {
         val obj = model.objectOf(model.root)!!
         obj.property("skipped")!!.nullHandling.assert().isEqualTo(NullHandling.SKIP)
         obj.property("emptied")!!.nullHandling.assert().isEqualTo(NullHandling.AS_EMPTY)
+    }
+
+    @Test
+    fun `value classes, Kotlin Duration, Date, delegated vars, and generic subclasses are probed safely (#9319)`() {
+        StateRoundTripProbe.losesSuppressed(slot(ValueClassAndDelegatedCandidates::retries), Suppressed.DEFAULT)
+            .assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(ValueClassAndDelegatedCandidates::positiveRetries), Suppressed.DEFAULT)
+            .assert().isFalse()
+        StateRoundTripProbe.losesSuppressed(slot(ValueClassAndDelegatedCandidates::banner), Suppressed.EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(ValueClassAndDelegatedCandidates::nullableBanner), Suppressed.NULL)
+            .assert().isFalse()
+        StateRoundTripProbe.losesSuppressed(slot(KotlinDurationNonDefault::timeout), Suppressed.DEFAULT)
+            .assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(ValueClassAndDelegatedCandidates::at), Suppressed.DEFAULT)
+            .assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(ValueClassAndDelegatedCandidates::delegatedBanner), Suppressed.EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(
+            slot(ValueClassAndDelegatedCandidates::delegatedRetries),
+            Suppressed.DEFAULT,
+        ).assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(SubNonEmptyString::item), Suppressed.EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(BaseNonEmpty<String>::item), Suppressed.EMPTY)
+            .assert().isFalse()
+        StateRoundTripProbe.losesSuppressed(slot(SubGenericValueClass::wrapped), Suppressed.EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesSuppressed(slot(GenericValueClassHolder<String>::wrapped), Suppressed.EMPTY)
+            .assert().isFalse()
+        StateRoundTripProbe.losesSuppressed(slot(DeepValueClassState::deep), Suppressed.EMPTY)
+            .assert().isFalse()
+        StateRoundTripProbe.losesSuppressed(slot(NonValueJavaFieldState::bean), Suppressed.EMPTY)
+            .assert().isFalse()
+        val rawValueClassSlot = StateRoundTripProbe.Slot(
+            ownerType = StateJson.mapper.constructType(SubGenericValueClass::class.java),
+            valueType = StateJson.mapper.constructType(GenericBoxVal::class.java),
+            kotlinType = null,
+            nullable = false,
+            read = { null },
+            write = { _, _ -> },
+        )
+        StateRoundTripProbe.losesSuppressed(rawValueClassSlot, Suppressed.EMPTY).assert().isFalse()
+    }
+
+    @Test
+    fun `content-level inclusion respects Kotlin element nullability and container semantics (#9320)`() {
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::nullableMap), Suppressed.NULL)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::nullableMap), Suppressed.NEVER)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::nullableMap), Suppressed.CUSTOM)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::nonNullMap), Suppressed.NULL)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::nonEmptyMap), Suppressed.EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::nonDefaultMap), Suppressed.DEFAULT)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::valueClassMap), Suppressed.DEFAULT)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::concurrentNullableMap), Suppressed.NULL)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::customNullableMap), Suppressed.NULL)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::customNonNullMap), Suppressed.NULL)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::enumMap), Suppressed.NULL)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::listNonEmpty), Suppressed.EMPTY)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::optValueMap), Suppressed.ABSENT)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::optNonEmpty), Suppressed.EMPTY)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::atomicNonNull), Suppressed.NULL)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::atomicNonEmpty), Suppressed.EMPTY)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentSuppressed(slot(ContentProbeCandidates::scalarField), Suppressed.NULL)
+            .assert().isFalse()
+    }
+
+    @Test
+    fun `contentNulls respects Kotlin element nullability, uninstantiable fallback, and Java platform types (#9320)`() {
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::nullableListSkip), NullHandling.SKIP)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::nullableListSkip), NullHandling.SET)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::nullableListAsEmpty), NullHandling.AS_EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::nonNullListSkip), NullHandling.SKIP)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::nonNullListAsEmpty), NullHandling.AS_EMPTY)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::nullableMapSkip), NullHandling.SKIP)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::nullableMapAsEmpty), NullHandling.AS_EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::nonNullMapSkip), NullHandling.SKIP)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::nullableArrayAsEmpty), NullHandling.AS_EMPTY)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::nonNullArrayAsEmpty), NullHandling.AS_EMPTY)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::intArraySkip), NullHandling.SKIP)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::dequeNullSkip), NullHandling.SKIP)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::enumSet), NullHandling.SKIP)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::nullableIterableSkip), NullHandling.SKIP)
+            .assert().isTrue()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::starArraySkip), NullHandling.SKIP)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentNull(slot(SubGenericListNulls::items), NullHandling.SKIP)
+            .assert().isTrue()
+        val genericProp = GenericContainerHolder::class.members
+            .filterIsInstance<KMutableProperty1<*, *>>()
+            .first { it.name == "items" }
+        val genericListSlot = StateRoundTripProbe.kotlinSlot(
+            StateJson.mapper.constructType(SubGenericListNulls::class.java),
+            GenericContainerHolder::class.java,
+            genericProp,
+            genericProp.javaField!!,
+        )
+        StateRoundTripProbe.losesContentNull(genericListSlot, NullHandling.SKIP)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::optNonEmpty), NullHandling.SKIP)
+            .assert().isFalse()
+        StateRoundTripProbe.losesContentNull(slot(ContentProbeCandidates::scalarField), NullHandling.SKIP)
+            .assert().isFalse()
+
+        val uninstContentSlot = slot(UninstantiableContentNulls::items)
+        StateRoundTripProbe.losesContentNull(uninstContentSlot, NullHandling.AS_EMPTY).assert().isTrue()
+        StateRoundTripProbe.losesContentNull(uninstContentSlot, NullHandling.SKIP).assert().isFalse()
+        StateRoundTripProbe.losesContentNull(
+            uninstContentSlot,
+            NullHandling.AS_EMPTY,
+            fallbackWhenUninstantiable = false,
+        ).assert().isFalse()
+    }
+
+    @Test
+    fun `Java platform container fields probe content suppression and contentNulls (#9320)`() {
+        val javaOwner = JavaSnapshotProbeFixtures.JavaContentNullsState::class.java
+        val javaOwnerType = StateJson.mapper.constructType(javaOwner)
+        val labelsField = javaOwner.getDeclaredField("labels")
+        val itemsField = javaOwner.getDeclaredField("items")
+        val arrayField = javaOwner.getDeclaredField("arrayItems")
+        val rawIterableField = javaOwner.getDeclaredField("rawIterable")
+        val enumSetField = javaOwner.getDeclaredField("enumSet")
+        StateRoundTripProbe.losesContentSuppressed(
+            StateRoundTripProbe.javaSlot(javaOwnerType, javaOwner, labelsField),
+            Suppressed.NULL,
+        ).assert().isTrue()
+        StateRoundTripProbe.losesContentNull(
+            StateRoundTripProbe.javaSlot(javaOwnerType, javaOwner, itemsField),
+            NullHandling.SKIP,
+        ).assert().isTrue()
+        StateRoundTripProbe.losesContentNull(
+            StateRoundTripProbe.javaSlot(javaOwnerType, javaOwner, arrayField),
+            NullHandling.AS_EMPTY,
+        ).assert().isTrue()
+        StateRoundTripProbe.losesContentNull(
+            StateRoundTripProbe.javaSlot(javaOwnerType, javaOwner, rawIterableField),
+            NullHandling.SKIP,
+        ).assert().isTrue()
+        StateRoundTripProbe.losesContentNull(
+            StateRoundTripProbe.javaSlot(javaOwnerType, javaOwner, enumSetField),
+            NullHandling.SKIP,
+        ).assert().isFalse()
     }
 }
