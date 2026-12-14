@@ -74,7 +74,8 @@ import java.time.format.DateTimeParseException
  *   single-call `now` (ISO-8601 instant).
  *
  * Like the parked entries' routes ([parkedRoutes]) and query index routes ([queryIndexRoutes]), every route
- * authenticates the caller with [callerResolver] (401 otherwise), enforces [TenantPolicy.reaches], and authorizes the
+ * authenticates the caller with [callerResolver] (401 otherwise), enforces [TenantPolicy.reaches] (and refuses
+ * unscoped cross-tenant job runs for tenant-confined callers via [TenantPolicy.confinedTo]), and authorizes the
  * operational action ([ScheduleJobs.RUN_JOB] on `schedule/<job>`, [Schedules.FIRE_TIMER] on `<aggregate>/<id>`) through
  * [authorizer]; without an authorizer that decides operational commands ([CommandAuthorizer.decidesOperational]),
  * every request is refused with 403 `wow.auth.forbidden`. No route reads query parameters or `Wow-Scope`.
@@ -167,7 +168,15 @@ private class ScheduleOpsHandler(
         }
 
         scope == JobScope.TENANT -> caller.tenantId
-        else -> Caller.DEFAULT_TENANT
+        else -> {
+            TenantPolicy.confinedTo(caller)?.let { tenant ->
+                throw forbidden(
+                    context,
+                    "Caller confined to tenant '$tenant' may not run job '$job' across all tenants.",
+                )
+            }
+            Caller.DEFAULT_TENANT
+        }
     }
 
     private fun jobRefOf(context: String, authTenant: String, job: String): AggregateRef = try {

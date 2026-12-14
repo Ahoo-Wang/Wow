@@ -149,6 +149,9 @@ class ScheduleOpsRoutesTest {
     )
 
     private val sweepJob = ScheduleJob("sweep", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SYSTEM)
+    private val multiTenantSweepJob =
+        ScheduleJob("multi-tenant-sweep", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SYSTEM)
+    private val shardedSweepJob = ScheduleJob("sharded-sweep", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SHARDED)
     private val tenantJob = ScheduleJob("tenant-job", ScheduleRule.Cron("0 0 6 * * *"), JobScope.TENANT)
 
     private val authorizer = CommandAuthorizer.operational { caller, action ->
@@ -173,24 +176,6 @@ class ScheduleOpsRoutesTest {
             snapshots = SnapshotTargets.single(InMemorySnapshotStore()),
             timers = timers,
         )
-        val handlers = listOf(
-            ProcessorBinding.schedule(
-                "OrderSaga",
-                "sweep",
-                sweepJob,
-                derives = listOf(CancelOrder::class.java)
-            ) { tick, _ ->
-                listOf(CancelOrder("sweep").toCommandRequest(orderType.ref(tick.tenantId, "o-1")))
-            },
-            ProcessorBinding.schedule(
-                "OrderSaga",
-                "tenantJob",
-                tenantJob,
-                derives = listOf(CancelOrder::class.java)
-            ) { tick, _ ->
-                listOf(CancelOrder("tenant").toCommandRequest(orderType.ref(tick.tenantId, "o-1")))
-            },
-        )
         val node = ServiceNode(
             "shop-service",
             "n1",
@@ -203,13 +188,55 @@ class ScheduleOpsRoutesTest {
             options = ServiceNodeOptions(
                 timers = TimerOptions(pollInterval = 20.milliseconds, lookahead = 2.seconds, claimTtl = 5.seconds),
             ),
-            subscriptions = SubscriptionBindings(mapOf("shop" to handlers)),
+            subscriptions = SubscriptionBindings(mapOf("shop" to scheduleHandlers())),
             admission = AdmissionPlugins(validators = validators),
         )
         nodes += node
         node.start()
         return node to timers
     }
+
+    private fun scheduleHandlers(): List<ProcessorBinding<*>> = listOf(
+        ProcessorBinding.schedule(
+            "OrderSaga",
+            "sweep",
+            sweepJob,
+            derives = listOf(CancelOrder::class.java),
+        ) { tick, _ ->
+            listOf(CancelOrder("sweep").toCommandRequest(orderType.ref(tick.tenantId, "o-1")))
+        },
+        ProcessorBinding.schedule(
+            "OrderSaga",
+            "multiTenantSweep",
+            multiTenantSweepJob,
+            derives = listOf(CancelOrder::class.java),
+        ) { _, _ ->
+            listOf(
+                CancelOrder("sweep").toCommandRequest(orderType.ref("t1", "o-1")),
+                CancelOrder("sweep").toCommandRequest(orderType.ref("t2", "o-victim")),
+                CancelOrder("sweep").toCommandRequest(orderType.ref(Caller.DEFAULT_TENANT, "o-default")),
+            )
+        },
+        ProcessorBinding.schedule(
+            "OrderSaga",
+            "shardedSweep",
+            shardedSweepJob,
+            derives = listOf(CancelOrder::class.java),
+        ) { _, _ ->
+            listOf(
+                CancelOrder("sharded").toCommandRequest(orderType.ref("t1", "o-1")),
+                CancelOrder("sharded").toCommandRequest(orderType.ref("t2", "o-victim")),
+            )
+        },
+        ProcessorBinding.schedule(
+            "OrderSaga",
+            "tenantJob",
+            tenantJob,
+            derives = listOf(CancelOrder::class.java),
+        ) { tick, _ ->
+            listOf(CancelOrder("tenant").toCommandRequest(orderType.ref(tick.tenantId, "o-1")))
+        },
+    )
 
     private suspend fun awaitUntil(condition: suspend () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000
@@ -347,13 +374,16 @@ class ScheduleOpsRoutesTest {
         ).status.assert().isEqualTo(401)
 
         client(node, authorizer = null)
-            .postOps(runPath, """{"context":"shop","job":"sweep"}""")
+            .postOps(runPath, """{"context":"shop","job":"sweep"}""", crossScope = true)
             .status.assert().isEqualTo(403)
         client(node, authorizer = CommandAuthorizer { _, _ -> Authorization.Allowed })
             .postOps(firePath, """{"context":"shop","aggregate":"order","id":"o-1","key":"k"}""")
             .status.assert().isEqualTo(403)
 
-        web.postOps(runPath, """{"context":"shop","job":"sweep"}""", user = "mallory").status.assert().isEqualTo(403)
+        web.postOps(runPath, """{"context":"shop","job":"sweep"}""", user = "mallory", crossScope = true).let {
+            it.status.assert().isEqualTo(403)
+            it.body!!["detail"].asString().assert().isEqualTo("Mallory may not.")
+        }
         web.postOps(
             firePath,
             """{"context":"shop","aggregate":"order","id":"o-1","key":"k"}""",
@@ -411,13 +441,26 @@ class ScheduleOpsRoutesTest {
             """{"context":"shop","job":"sweep","partition":"0"}""",
             """{"context":"shop","job":"sweep","partition":0}""",
         ).forEach { invalid ->
-            val answer = web.postOps(runPath, invalid)
+            val answer = web.postOps(runPath, invalid, crossScope = true)
             answer.status.assert().describedAs("run-job body: $invalid").isEqualTo(400)
             answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         }
 
-        web.postOps(runPath, """{"context":"unknown","job":"sweep"}""").status.assert().isEqualTo(404)
-        web.postOps(runPath, """{"context":"shop","job":"missing"}""").status.assert().isEqualTo(404)
+        web.postOps(
+            runPath,
+            """{"context":"unknown","job":"sweep"}""",
+            crossScope = true,
+        ).status.assert().isEqualTo(404)
+        web.postOps(
+            runPath,
+            """{"context":"shop","job":"missing"}""",
+            crossScope = true,
+        ).status.assert().isEqualTo(404)
+        web.postOps(
+            runPath,
+            """{"context":"shop","job":"missing","tenantId":"t1"}""",
+            tenant = "t1",
+        ).status.assert().isEqualTo(404)
         web.postOps(
             firePath,
             """{"context":"shop","aggregate":"missing","id":"1","key":"k"}""",
@@ -439,8 +482,11 @@ class ScheduleOpsRoutesTest {
 
             // Default scheduleOpsRoutes(ops, manifest) uses CallerResolver.ANONYMOUS and denies with 403 without an authorizer.
             val defaultWeb = WebTestClient.bindToRouterFunction(scheduleOpsRoutes(node.schedules, manifest)).build()
-            defaultWeb.postOps(runPath, """{"context":"shop","job":"sweep"}""", user = null)
-                .status.assert().isEqualTo(403)
+            defaultWeb.postOps(
+                runPath,
+                """{"context":"shop","job":"sweep","tenantId":"${Caller.DEFAULT_TENANT}"}""",
+                user = null,
+            ).status.assert().isEqualTo(403)
 
             // Explicit JSON nulls for optional fields are treated as absent, and validation violations serialize.
             val web = client(node)
@@ -448,6 +494,7 @@ class ScheduleOpsRoutesTest {
                 runPath,
                 """{"context":"shop","job":"sweep","tenantId":null,"aggregateIds":null,"partition":null,"now":null}""",
                 tenant = Caller.DEFAULT_TENANT,
+                crossScope = true,
             )
             answer.status.assert().isEqualTo(200)
             answer.body!!["status"].asString().assert().isEqualTo("executed")
@@ -457,4 +504,120 @@ class ScheduleOpsRoutesTest {
             command["error"]["violations"].size().assert().isEqualTo(1)
             command["error"]["violations"][0]["path"].asString().assert().isEqualTo("reason")
         }
+
+    @Test
+    fun `run-job should refuse tenant-confined callers omitting tenantId on non-tenant or unknown jobs`(): Unit =
+        runBlocking {
+            val (node, _) = startNode()
+            createOrder(node, "t1", "o-1")
+            createOrder(node, "t2", "o-victim")
+            createOrder(node, Caller.DEFAULT_TENANT, "o-default")
+            val web = client(node)
+            val runPath = "${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}"
+
+            // Tenant-confined callers omitting tenantId (or passing null) on SYSTEM, SHARDED, or unknown jobs are refused 403.
+            listOf(
+                """{"context":"shop","job":"multi-tenant-sweep"}""" to "t1",
+                """{"context":"shop","job":"multi-tenant-sweep","tenantId":null}""" to "t1",
+                """{"context":"shop","job":"multi-tenant-sweep"}""" to Caller.DEFAULT_TENANT,
+                """{"context":"shop","job":"multi-tenant-sweep","tenantId":null}""" to Caller.DEFAULT_TENANT,
+                """{"context":"shop","job":"sharded-sweep"}""" to "t1",
+                """{"context":"shop","job":"sharded-sweep","partition":0}""" to "t1",
+                """{"context":"shop","job":"sharded-sweep","partition":0}""" to Caller.DEFAULT_TENANT,
+                """{"context":"shop","job":"missing"}""" to "t1",
+                """{"context":"unknown","job":"multi-tenant-sweep"}""" to "t1",
+            ).forEach { (body, tenant) ->
+                val answer = web.postOps(runPath, body, tenant = tenant)
+                answer.status.assert().describedAs("body=$body tenant=$tenant").isEqualTo(403)
+                val problem = answer.body!!
+                problem["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                problem["detail"].asString().assert().contains("confined to tenant '$tenant'")
+            }
+            actions.assert().isEmpty()
+
+            // Confined caller explicitly naming another tenant on a TENANT job is also refused 403.
+            web.postOps(runPath, """{"context":"shop","job":"tenant-job","tenantId":"t2"}""", tenant = "t1").let {
+                it.status.assert().isEqualTo(403)
+                it.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            }
+            actions.assert().isEmpty()
+        }
+
+    @Test
+    fun `run-job should allow own-tenant scoping for confined callers and cross-tenant runs for unconfined operators`(): Unit =
+        runBlocking {
+            val (node, _) = startNode()
+            createOrder(node, "t1", "o-1")
+            createOrder(node, "t2", "o-victim")
+            createOrder(node, Caller.DEFAULT_TENANT, "o-default")
+            val web = client(node)
+
+            // Confined caller explicitly naming its own tenant on SYSTEM/SHARDED executes only its own tenant's commands.
+            val scopedSystemBody = web.postRunJobOk(
+                """{"context":"shop","job":"multi-tenant-sweep","tenantId":"t1"}""",
+                tenant = "t1",
+            )
+            scopedSystemBody["filteredOut"].asInt().assert().isEqualTo(2)
+            scopedSystemBody["commands"].toList().map { it["aggregate"]["tenantId"].asString() }
+                .assert().containsExactly("t1")
+
+            val scopedShardedBody = web.postRunJobOk(
+                """{"context":"shop","job":"sharded-sweep","partition":0,"tenantId":"t1"}""",
+                tenant = "t1",
+            )
+            scopedShardedBody["filteredOut"].asInt().assert().isEqualTo(1)
+            scopedShardedBody["commands"].toList().map { it["aggregate"]["tenantId"].asString() }
+                .assert().containsExactly("t1")
+
+            // Confined caller on a TENANT job may omit tenantId or explicitly name its own tenant.
+            web.postRunJobOk("""{"context":"shop","job":"tenant-job","tenantId":"t1"}""", tenant = "t1")
+
+            // Unconfined system operator omitting tenantId runs across all tenants and authorizes against DEFAULT_TENANT.
+            val systemRunBody = web.postRunJobOk(
+                """{"context":"shop","job":"multi-tenant-sweep"}""",
+                tenant = "t1",
+                crossScope = true,
+            )
+            systemRunBody["filteredOut"].asInt().assert().isEqualTo(0)
+            val systemCommands = systemRunBody["commands"].toList()
+            systemCommands.map { it["aggregate"]["tenantId"].asString() }
+                .assert().containsExactlyInAnyOrder("t1", "t2", Caller.DEFAULT_TENANT)
+            // Victim aggregates in t2 and DEFAULT_TENANT were untouched (version 1 -> 2) by t1's earlier scoped runs.
+            systemCommands.single { it["aggregate"]["tenantId"].asString() == "t2" }["version"].asInt()
+                .assert().isEqualTo(2)
+            systemCommands.single { it["aggregate"]["tenantId"].asString() == Caller.DEFAULT_TENANT }["version"].asInt()
+                .assert().isEqualTo(2)
+            actions.last().ref.assert().isEqualTo(
+                ScheduleJobs.typeOf("shop").ref(Caller.DEFAULT_TENANT, "multi-tenant-sweep"),
+            )
+
+            val shardedRunBody = web.postRunJobOk(
+                """{"context":"shop","job":"sharded-sweep","partition":0}""",
+                tenant = "t1",
+                crossScope = true,
+            )
+            shardedRunBody["filteredOut"].asInt().assert().isEqualTo(0)
+            shardedRunBody["commands"].toList().map { it["aggregate"]["tenantId"].asString() }
+                .assert().containsExactlyInAnyOrder("t1", "t2")
+        }
+
+    private fun WebTestClient.postRunJobOk(body: String, tenant: String, crossScope: Boolean = false) =
+        postOps("${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}", body, tenant = tenant, crossScope = crossScope).let {
+            it.status.assert().isEqualTo(200)
+            it.body!!
+        }
+
+    private suspend fun createOrder(node: ServiceNode, tenant: String, id: String) {
+        node.context("shop").coordinator.execute(
+            model,
+            Command(
+                "c-$tenant-$id",
+                "r-$tenant-$id",
+                orderType.ref(tenant, id),
+                CreateOrder(100),
+                operator = Operator("seed", tenant),
+                wait = WaitPlan.COMMITTED,
+            ),
+        )
+    }
 }
