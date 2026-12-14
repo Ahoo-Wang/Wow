@@ -39,7 +39,8 @@ import me.ahoo.wow.api.wire.WireNames
  * - a route, a method and a path, belongs to one command, one query model or one service route only, two paths whose
  *   variables alone are named apart (`{id}`, `{key}`) being one; an aggregate lists a query model once, a context
  *   names a service route once, and a service route lists a parameter once per name and location (a path variable
- *   and a query parameter may share a name) and declares a path parameter for every variable of its path; a service
+ *   and a query parameter may share a name), declares a path parameter for every variable of its path, and lists no
+ *   path parameter its path does not name; a service
  *   route lies below its own context, takes no reserved segment, and in a context with aggregates or jobs begins,
  *   below the context, with a literal segment, whose routes the edge mounts first and may answer for a pattern there;
  * - a context publishes the state events of one of its own aggregates, each once, and a topic carries one aggregate's
@@ -60,9 +61,6 @@ import me.ahoo.wow.api.wire.WireNames
 object ManifestMerger {
     /** A path segment that is a template variable alone: `{id}`. */
     private val VARIABLE = Regex("\\{[A-Za-z_][A-Za-z0-9_]*}")
-
-    /** A template variable anywhere within a path segment: `{day}`. */
-    private val TEMPLATE_VARIABLE = Regex("\\{([^/{}]+)}")
 
     /** The characters the edge reads as a pattern in a path segment (`{kind}`, `{*rest}`, `*`, `?`). */
     private val PATTERN = setOf('{', '*', '?')
@@ -222,10 +220,13 @@ object ManifestMerger {
     /**
      * Parameter conflicts of [route]:
      * - a parameter listed more than once in one location (#9043);
-     * - a template variable of [ServiceRouteManifest.route]'s path that no [RouteParameterManifest.Location.PATH]
-     *   parameter of [route] declares (#8998), which would leave the OpenAPI document without a parameter for it.
+     * - a template variable of [ServiceRouteManifest.route]'s path (plain `{day}`, regex-constrained `{kind:[a-z]+}`,
+     *   or catch-all `{*rest}`) that no [RouteParameterManifest.Location.PATH] parameter of [route] declares (#8998,
+     *   #9377), which would leave the OpenAPI document without a parameter for it;
+     * - a [RouteParameterManifest.Location.PATH] parameter of [route] that [ServiceRouteManifest.route]'s path does
+     *   not name (#9378), which would document a required path parameter on a path with no placeholder for it.
      *
-     * The compiler refuses both; a fragment written by an older one, or by hand, may hold them.
+     * The compiler refuses all three; a fragment written by an older one, or by hand, may hold them.
      */
     private fun parameterConflicts(
         source: String,
@@ -249,18 +250,50 @@ object ManifestMerger {
             }
         val declaredPath = route.parameters
             .filter { it.location == RouteParameterManifest.Location.PATH }
-            .mapTo(mutableSetOf()) { it.name }
-        val undeclared = TEMPLATE_VARIABLE.findAll(route.route.path)
-            .map { it.groupValues[1] }
-            .distinct()
+            .mapTo(linkedSetOf()) { it.name }
+        val variables = pathVariables(route.route.path)
+        val variableSet = variables.toSet()
+        val undeclared = variables
             .filter { it !in declaredPath }
             .map { variable ->
                 "$where names the path variable {$variable} in ${route.route.method} ${route.route.path}, which no " +
                     "path parameter declares: declare a path parameter for {$variable} and rebuild the module that " +
                     "owns the route, or correct what wrote $source"
             }
-            .toList()
-        return duplicates + undeclared
+        val unnamed = declaredPath
+            .filter { it !in variableSet }
+            .map { variable ->
+                "$where lists the path parameter {$variable}, which the path ${route.route.method} " +
+                    "${route.route.path} does not name: remove the path parameter for {$variable} or add " +
+                    "{$variable} to the path and rebuild the module that owns the route, or correct what wrote $source"
+            }
+        return duplicates + undeclared + unnamed
+    }
+
+    /**
+     * The path variable names declared in [path] in order of appearance, without duplicates: plain `{id}`,
+     * regex-constrained `{kind:[a-z]+}` (including nested quantifiers such as `{year:[0-9]{4}}`), and catch-all
+     * `{*rest}` each yield their variable name (`id`, `kind`, `year`, `rest`).
+     */
+    private fun pathVariables(path: String): List<String> {
+        val names = linkedSetOf<String>()
+        for (segment in path.split('/')) {
+            var depth = 0
+            var start = -1
+            for (index in segment.indices) {
+                when (segment[index]) {
+                    '{' -> {
+                        if (depth == 0) start = index + 1
+                        depth++
+                    }
+                    '}' -> if (depth > 0 && --depth == 0) {
+                        val name = segment.substring(start, index).removePrefix("*").substringBefore(':')
+                        if (name.isNotEmpty()) names += name
+                    }
+                }
+            }
+        }
+        return names.toList()
     }
 
     /** Jobs of one name that differ. */

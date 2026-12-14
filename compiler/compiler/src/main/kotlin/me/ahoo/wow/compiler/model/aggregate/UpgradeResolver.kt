@@ -96,6 +96,14 @@ internal object UpgradeResolver {
             if (function.isPrivate()) {
                 add("upgrade $name is private: the generated model calls it")
             }
+            val privateOwner = generateSequence(function.parentDeclaration) { it.parentDeclaration }
+                .firstOrNull { it.isPrivate() }
+            if (privateOwner != null) {
+                add(
+                    "upgrade $name is declared in private ${privateOwner.simpleName.asString()}: " +
+                        "the generated model names it",
+                )
+            }
             if (!isStatic(function)) {
                 add(
                     "upgrade $name is a member of a class: it must be a top-level function, a member of an object " +

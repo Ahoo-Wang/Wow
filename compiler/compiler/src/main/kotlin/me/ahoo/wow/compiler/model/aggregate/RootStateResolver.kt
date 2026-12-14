@@ -25,6 +25,7 @@ import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_COMMAND_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
+import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 
 /** Which class is an aggregate root's state, the handlers declared on the wrong one of the two, and their type parameters. */
 internal object RootStateResolver {
@@ -40,8 +41,9 @@ internal object RootStateResolver {
         val constructors = root.getConstructors().toList()
         fun KSValueParameter.stateClass(): KSClassDeclaration? =
             (type.resolve().declaration as? KSClassDeclaration)?.takeIf { it != root && it.hasSourcingFunctions() }
-        val states = constructors.filter { it.parameters.size == 1 }.mapNotNull { it.parameters.single().stateClass() }
-            .distinct()
+        val stateConstructors = constructors.filter { it.parameters.size == 1 }
+            .mapNotNull { ctor -> ctor.parameters.single().stateClass()?.let { ctor to it } }
+        val states = stateConstructors.map { it.second }.distinct()
         if (states.size > 1) {
             problems += "the root's constructors take the states ${states.joinToString { it.simpleName.asString() }}: " +
                 "a root is built from one state, so keep one constructor taking it"
@@ -50,6 +52,16 @@ internal object RootStateResolver {
         if (state == null) {
             constructors.firstOrNull { it.parameters.size > 1 && it.parameters.first().stateClass() != null }?.let {
                 problems += "the root's constructor must take only its state"
+            }
+        } else {
+            val constructor = stateConstructors.first { it.second == state }.first
+            val rootName = root.simpleName.asString()
+            if (constructor.isPrivate()) {
+                problems += "aggregate root $rootName's constructor is private: the generated model constructs it, " +
+                    "so it is public or internal"
+            } else if (constructor.isKotlinProtected()) {
+                problems += "aggregate root $rootName's constructor is protected: the generated model constructs it " +
+                    "from outside the class, so it is public or internal"
             }
         }
         return (state ?: root).also { problems += typeParameterProblems(root, it) }

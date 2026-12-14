@@ -73,7 +73,7 @@ import me.ahoo.wow.compiler.model.symbol.sourceName
  *   [ReceiptHandlerResolver]'s;
  * - no annotation outside the annotation set ([AnnotationSet]);
  * - the generated binding can reach it: the class is concrete, not private, not generic, an `object` or constructed
- *   by a constructor that is not private, whose parameters are domain services, each named by its `@DependencyName`;
+ *   by a constructor that is not private or protected, whose parameters are domain services, each named by its `@DependencyName`;
  *   a handler's state type takes no type arguments.
  *
  * A handler a processor inherits is its handler, its annotations those of the function it overrides when the
@@ -483,8 +483,16 @@ internal object SubscriptionResolver {
             if (processor.typeParameters.isNotEmpty()) {
                 add("processor $className has type parameters: the generated subscriptions construct it")
             }
-            if (!isObject && constructorOf(processor)?.isPrivate() == true) {
-                add("processor $className's constructor is private: the generated subscriptions construct it")
+            val constructor = if (isObject) null else constructorOf(processor)
+            if (constructor != null) {
+                if (constructor.isPrivate()) {
+                    add("processor $className's constructor is private: the generated subscriptions construct it")
+                } else if (constructor.isKotlinProtected() && !ProcessorBases.isBaseClass(processor)) {
+                    add(
+                        "processor $className's constructor is protected: the generated subscriptions construct it " +
+                            "from outside the class, so it is public or internal",
+                    )
+                }
             }
         }
 

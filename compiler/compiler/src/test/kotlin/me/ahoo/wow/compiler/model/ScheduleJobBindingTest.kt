@@ -434,4 +434,44 @@ class ScheduleJobBindingTest {
         val (_, result) = compileModel("generate", options, jobsOnly)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
     }
+
+    @Test
+    fun `a job cron expression containing a line break should be refused in KSP without broken generated code`() {
+        val multiline = SourceFile.kotlin(
+            "MultilineCron.kt",
+            """
+            package sample.billing
+
+            import me.ahoo.wow.api.annotation.OnSchedule
+            import me.ahoo.wow.api.annotation.Saga
+            import me.ahoo.wow.api.schedule.ScheduleTick
+
+            @Saga
+            object MultilineCron {
+                @OnSchedule(name = "leading-lf", cron = "\n0 0 3 * * *")
+                fun leadingLf(tick: ScheduleTick) = Unit
+
+                @OnSchedule(name = "embedded-lf", cron = "0 0 3\n* * *")
+                fun embeddedLf(tick: ScheduleTick) = Unit
+
+                @OnSchedule(name = "trailing-crlf", cron = "0 0 3 * * *\r\n")
+                fun trailingCrLf(tick: ScheduleTick) = Unit
+
+                @OnSchedule(name = "macro-cr", cron = "\r@daily")
+                fun macroCr(tick: ScheduleTick) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, multiline)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.lines().filter { "/ksp/sources/kotlin/" in it }.toList().assert().withFailMessage {
+            result.messages
+        }.isEmpty()
+        listOf("leadingLf", "embeddedLf", "trailingCrLf", "macroCr").forEach { handler ->
+            result.messages.assert().contains(
+                "handler MultilineCron.$handler runs by a cron expression containing a line break: " +
+                    "its fields are separated by spaces",
+            )
+        }
+    }
 }

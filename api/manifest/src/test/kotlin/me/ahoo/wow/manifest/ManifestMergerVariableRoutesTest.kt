@@ -142,8 +142,13 @@ class ManifestMergerVariableRoutesTest {
         private val TEMPLATE = Regex("\\{([^/{}]+)}")
 
         fun pathParameters(path: String): List<RouteParameterManifest> =
-            TEMPLATE.findAll(path).map { it.groupValues[1] }.distinct().map { name ->
-                RouteParameterManifest(name, RouteParameterManifest.Location.PATH, mapOf("type" to "string"))
-            }.toList()
+            TEMPLATE.findAll(path)
+                .map { it.groupValues[1].removePrefix("*").substringBefore(':') }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .map { name ->
+                    RouteParameterManifest(name, RouteParameterManifest.Location.PATH, mapOf("type" to "string"))
+                }
+                .toList()
     }
 }

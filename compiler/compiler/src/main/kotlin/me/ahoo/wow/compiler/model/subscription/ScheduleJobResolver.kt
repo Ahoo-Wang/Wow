@@ -41,8 +41,8 @@ import java.time.ZoneId
  * - is a `@Saga`'s and not private; it is not also `@OnEvent`, `@OnRejected` or `@OnCommitted`, its own or the
  *   function's it overrides ([ProcessorHandler.of]);
  * - takes a `ScheduleTick` and, optionally, the `SagaContext`, and returns what a saga's handler returns;
- * - names its job with letters, digits, `_` and `-`, gives six cron fields (or a macro, `@daily`) and a time zone Java
- *   knows; a processor's jobs of one name are declared alike. The cron fields
+ * - names its job with letters, digits, `_` and `-`, gives six cron fields (or a macro, `@daily`) on a single line
+ *   and a time zone Java knows; a processor's jobs of one name are declared alike. The cron fields
  *   themselves are checked when the binding is built, by the kernel's parser.
  */
 internal object ScheduleJobResolver {
@@ -170,12 +170,17 @@ internal object ScheduleJobResolver {
         if (!ScheduleJobs.isJobName(job.name)) {
             add("$where names its job \"${job.name}\": a job's name has letters, digits, '_' and '-' only")
         }
-        val fields = job.cron.trim().split(Regex("\\s+"))
-        if (!job.cron.trim().startsWith("@") && fields.size != CRON_FIELDS) {
-            add(
-                "$where runs by \"${job.cron}\", of ${fields.size} fields: a cron expression has six, second minute " +
-                    "hour day-of-month month day-of-week",
-            )
+        if (job.cron.any { it == '\n' || it == '\r' }) {
+            add("$where runs by a cron expression containing a line break: its fields are separated by spaces")
+        } else {
+            val trimmed = job.cron.trim()
+            val fields = trimmed.split(Regex("\\s+"))
+            if (!trimmed.startsWith("@") && fields.size != CRON_FIELDS) {
+                add(
+                    "$where runs by \"${job.cron}\", of ${fields.size} fields: a cron expression has six, second minute " +
+                        "hour day-of-month month day-of-week",
+                )
+            }
         }
         try {
             ZoneId.of(job.timeZone)
