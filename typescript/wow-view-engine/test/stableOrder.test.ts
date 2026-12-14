@@ -78,8 +78,18 @@ function sortOf(
  * to cursor queries only.
  */
 describe('the row key breaks ties', () => {
-  it('ends every paged sort on the row key, ascending', () => {
+  it('ends every paged sort on the row key matching the primary direction, or ascending when unsorted', () => {
     expect(sortOf(ordersDefinition(), [], FIRST_PAGE.paged)).toEqual([
+      { field: 'id', direction: SortDirection.ASC },
+    ]);
+    expect(
+      sortOf(
+        ordersDefinition(),
+        [{ field: 'amount', direction: SortDirection.ASC }],
+        { index: 2 },
+      ),
+    ).toEqual([
+      { field: 'amount', direction: SortDirection.ASC },
       { field: 'id', direction: SortDirection.ASC },
     ]);
     expect(
@@ -92,7 +102,69 @@ describe('the row key breaks ties', () => {
       ),
     ).toEqual([
       { field: 'amount', direction: SortDirection.DESC },
+      { field: 'id', direction: SortDirection.DESC },
+    ]);
+  });
+
+  it('follows the primary sort direction on multi-field sorts (#9479)', () => {
+    expect(
+      sortOf(
+        ordersDefinition(),
+        [
+          { field: 'createdAt', direction: SortDirection.DESC },
+          { field: 'amount', direction: SortDirection.ASC },
+        ],
+        FIRST_PAGE.paged,
+      ),
+    ).toEqual([
+      { field: 'createdAt', direction: SortDirection.DESC },
+      { field: 'amount', direction: SortDirection.ASC },
+      { field: 'id', direction: SortDirection.DESC },
+    ]);
+    expect(
+      sortOf(
+        ordersDefinition(),
+        [
+          { field: 'createdAt', direction: SortDirection.ASC },
+          { field: 'amount', direction: SortDirection.DESC },
+        ],
+        FIRST_PAGE.paged,
+      ),
+    ).toEqual([
+      { field: 'createdAt', direction: SortDirection.ASC },
+      { field: 'amount', direction: SortDirection.DESC },
       { field: 'id', direction: SortDirection.ASC },
+    ]);
+  });
+
+  it('keeps descending aggregateId tie-breaker aligned with MongoDB @QueryIndex reverse scans (#9479)', () => {
+    const definition = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields,
+        {
+          name: 'aggregateId',
+          label: 'Aggregate ID',
+          kind: 'string',
+          sortable: true,
+        },
+        {
+          name: 'lastEventTime',
+          label: 'Last event time',
+          kind: 'dateTime',
+          sortable: true,
+        },
+      ],
+      record: { rowKey: 'aggregateId', paging: 'paged', layouts: ['table'] },
+    });
+    expect(
+      sortOf(
+        definition,
+        [{ field: 'lastEventTime', direction: SortDirection.DESC }],
+        FIRST_PAGE.paged,
+      ),
+    ).toEqual([
+      { field: 'lastEventTime', direction: SortDirection.DESC },
+      { field: 'aggregateId', direction: SortDirection.DESC },
     ]);
   });
 
@@ -105,6 +177,16 @@ describe('the row key breaks ties', () => {
       ),
     ).toEqual([
       { field: 'amount', direction: SortDirection.DESC },
+      { field: 'id', direction: SortDirection.DESC },
+    ]);
+    expect(
+      sortOf(
+        cursorDefinition(),
+        [{ field: 'amount', direction: SortDirection.ASC }],
+        FIRST_PAGE.cursor,
+      ),
+    ).toEqual([
+      { field: 'amount', direction: SortDirection.ASC },
       { field: 'id', direction: SortDirection.ASC },
     ]);
   });
@@ -147,7 +229,7 @@ describe('the row key breaks ties', () => {
       }),
     ).toEqual([
       { field: 'amount', direction: SortDirection.DESC },
-      { field: 'state.id', direction: SortDirection.ASC },
+      { field: 'state.id', direction: SortDirection.DESC },
     ]);
   });
 

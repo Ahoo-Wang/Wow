@@ -19,6 +19,7 @@ import { retryableOpen } from '../../react/useOpenView.js';
 import { SurfaceKind } from '../kit/kinds.js';
 import { SPACE } from '../kit/layout.js';
 import { LeaveDialog } from './LeaveGuard.js';
+import { useSay } from '../kit/MessagesProvider.js';
 import type { RenderFailureHandler } from '../kit/RenderBoundary.js';
 import type { ViewMessages } from '../kit/messages.js';
 import { ViewManager } from '../manage/ViewManager.js';
@@ -357,6 +358,7 @@ export function WorkbenchShell({
   ...view
 }: WorkbenchShellProps) {
   const titleId = useId();
+  const say = useSay(wording);
   const Column = landmark === 'region' ? 'section' : 'main';
   const { leave, list, manager, opened, runtime, state, unopenable } =
     workbench;
@@ -505,7 +507,9 @@ export function WorkbenchShell({
           // A region is one only while it has a name, so without a view's
           // title it takes the definition's; a `main` is one either way.
           aria-label={
-            Column === 'section' && !open && !switching ? title : undefined
+            Column === 'section' && !open && !switching && title !== undefined
+              ? say(title)
+              : undefined
           }
           className={cn(
             'fve:flex fve:min-w-0 fve:flex-1 fve:flex-col fve:p-4',

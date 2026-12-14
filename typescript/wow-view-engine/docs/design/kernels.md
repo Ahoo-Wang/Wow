@@ -22,7 +22,7 @@ describeFilter(fields, tree, kinds): FilterSummaryItem[]     // 已应用条件�
 // record
 defaultRecordConfig(def): RecordViewConfig                      // 按 RecordCapability.defaults 补全的完整初始配置
 validateRecord(def, cfg: RecordViewConfig, kinds): Issue[]   // 见下方规则
-compileRecord(def, cfg, kinds, ctx, page: RecordPageTarget): PagedQuery | CursorQuery   // 按 RecordCapability.paging 判别；首次查询为 { index: 1 } 或 { cursor: null }（Wow 页码从 1 开始）；两种都带 recordProjection 的 projection；排序末尾总是行键升序（见「Record 内核的规则」）
+compileRecord(def, cfg, kinds, ctx, page: RecordPageTarget): PagedQuery | CursorQuery   // 按 RecordCapability.paging 判别；首次查询为 { index: 1 } 或 { cursor: null }（Wow 页码从 1 开始）；两种都带 recordProjection 的 projection；排序末尾总是行键，方向跟随主排序（无排序时升序，见「Record 内核的规则」）
 recordProjection(def, cfg): Projection                         // { include }：这一页要向数据源要的字段，见「一页要哪些字段」
 projectRecord(def, cfg, page: PagedList<RecordData> | CursorPage<RecordData>, index?): RecordProjection   // 列语义、卡片布局（card，与列读同一份字段事实）、行、行键；paging 为 pagedPaging(...) | cursorPaging(...)
 pagedPaging({ index, size, total?, maxWindow? }): PagedPaging   // 分页条读的全部事实，出自**跑过的**那一页与那个每页条数（不是草稿的）：pages（数得到时）= min(⌈total/size⌉, ⌊maxWindow/size⌋)——index × size 不越过窗口才够得到，所以窗口向下取整页；hasNext；reachable 仅在这些页够不到 total 时出现，等于 pages × size。无 total 时不给 pages，hasNext 只受窗口约束（见 test/recordPaging.test.ts）
@@ -195,7 +195,7 @@ filtersOnTab(panels, tab): Set<string>                         // 在一个标�
 - `kanban` 若存在必须是对象、`lane` 为字符串、`hidden` 若存在为字符串或数字的数组（`record.kanban.invalid`，属骨架）；`layout` 为 `'kanban'` 时必须有 `kanban`（`record.kanban.missing`），`lane` 必须是已声明的、带 `options` 的 `enum` 字段（`record.field.unknown`／`record.kanban.lane-not-enum`），显示的栏（选项减去 `hidden`）不超过 `MAX_KANBAN_LANES`（`record.kanban.too-many-lanes`）。`layout` 不是 `'kanban'` 时 `kanban` 只查骨架：存着的那一半等切回来再判，与 `card` 在表格布局下照样存着同理；
 - 每个 `summaries[]` 的函数必须出现在该字段的 `summary` 集合中。（见 test/record.test.ts「validateRecord」「a record config that lost its shape」）
 
-**排序以行键收尾，分页才不重不漏**（2026-09-22 生产复审）。`compileRecord` 把配置里的 `sort` 原样编译，再在末尾追加 `{ field: rowKey, direction: ASC }`——**分页与游标两种查询都加**，一条规则；配置的 `sort` 里已经有行键（哪个方向都算）就不加，因为那个顺序已经是全序。原因是实测：对真实的 Wow 补偿服务按默认的 `eventTime DESC` 逐页翻，许多失败执行的 `eventTime` 精确到毫秒都相同，50 个页边界里有 15 个落在相同时间戳上，30 页 × 20 行的扫描 12 次里 11 次出现**同一行出现在两页上**（于是另一些行哪一页都没有）；追加 `state.id ASC` 后 12 次里 0 次。Wow 服务端的查询网关只给游标查询补唯一排序键，分页查询不补，别的后端更不一定补，而导出也是按页码翻的——一份文件可能重复一些行、漏掉另一些。所以一致性归引擎：行键按定义唯一，以它收尾的排序对任何后端都是全序。
+**排序以行键收尾，分页才不重不漏**（2026-09-22 生产复审；#9479 修订方向）。`compileRecord` 把配置里的 `sort` 原样编译，再在末尾追加 `{ field: rowKey, direction }`——方向跟随主排序（`sort[0].direction`，无排序时为 `ASC`），**分页与游标两种查询都加**，一条规则；配置的 `sort` 里已经有行键（哪个方向都算）就不加，因为那个顺序已经是全序。原因是实测：对真实的 Wow 补偿服务按默认的 `eventTime DESC` 逐页翻，许多失败执行的 `eventTime` 精确到毫秒都相同，50 个页边界里有 15 个落在相同时间戳上，30 页 × 20 行的扫描 12 次里 11 次出现**同一行出现在两页上**（于是另一些行哪一页都没有）；追加行键后 12 次里 0 次。方向跟随主排序，是为了让倒序主排序（如 `lastEventTime DESC, aggregateId DESC`）与 MongoDB 的 `@QueryIndex`（如 `{ tenant_id: 1, lastEventTime: 1, _id: 1 }`）保持全向一致，允许反向索引扫描而不触发全量内存 `SORT`。Wow 服务端的查询网关只给游标查询补唯一排序键，分页查询不补，别的后端更不一定补，而导出也是按页码翻的——一份文件可能重复一些行、漏掉另一些。所以一致性归引擎：行键按定义唯一，以它收尾的排序对任何后端都是全序。
 
 - 行键因此**必须可排序**，准入以 `definition.record.row-key-unsortable` 拒绝不声明 `sortable: true` 的行键（见「定义准入」）；
 - 这个收尾键是**查询的，不是用户的**：配置里存的仍是用户选的排序，表头的 `aria-sort`、排序位次、工具栏的「… ↓ +N」都读配置而不读编译结果，所以没人选过的行键不会在界面上以排序的身份出现；

@@ -45,12 +45,14 @@ export type BooleanFilterValue = boolean;
 
 export type EnumFilterValue = (string | number)[];
 
+/** One selected item of a `reference` condition. */
 export interface ReferenceItem {
   id: string | number;
   /** Snapshot of the label, so reopening a view needs no lookup. */
   label: string;
 }
 
+/** Stored value of a `reference` condition: the selected items and their label snapshots. */
 export interface ReferenceFilterValue {
   items: ReferenceItem[];
 }

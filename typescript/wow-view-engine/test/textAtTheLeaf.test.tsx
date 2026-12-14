@@ -104,6 +104,130 @@ function popupTriggers(root: () => ParentNode | null | undefined) {
   ];
 }
 
+describe('no raw i18n key flashes on initial synchronous mount (#9480)', () => {
+  it('resolves workbench-main aria-label and collapsed title synchronously under ViewHost', () => {
+    const { engine } = keyedEngine({ text: key => EN[key] });
+    render(
+      <ViewHost engine={engine} messages={EN}>
+        <DataWorkbench
+          definitionId="orders"
+          instanceId={systemInstanceId('orders', 'all')}
+          landmark="region"
+        />
+      </ViewHost>,
+    );
+    // Synchronous first-frame DOM snapshot — before any microtask/effect settles.
+    expectNoMarkers();
+    const main = document.querySelector('[data-slot="workbench-main"]');
+    expect(main?.getAttribute('aria-label')).toBe('Orders');
+    expect(
+      document.querySelector('[data-slot="definition-title"]')?.textContent,
+    ).toBe('Orders');
+  });
+
+  it('resolves workbench-main aria-label and unloaded view-list title synchronously with open sidebar', () => {
+    const { engine } = keyedEngine({ text: key => EN[key] });
+    render(
+      <ViewHost engine={engine} messages={ZH}>
+        <DataWorkbench
+          definitionId="orders"
+          instanceId={systemInstanceId('orders', 'all')}
+          landmark="region"
+          defaultSidebarOpen
+        />
+      </ViewHost>,
+    );
+    expectNoMarkers();
+    const main = document.querySelector('[data-slot="workbench-main"]');
+    expect(main?.getAttribute('aria-label')).toBe('中:Orders');
+    expect(
+      document.querySelector('[data-slot="view-list-title"]')?.textContent,
+    ).toBe('中:Orders');
+  });
+
+  it('resolves definition keys synchronously from ViewEngineOptions.text without ViewHost', () => {
+    const { engine } = keyedEngine({ text: key => EN[key] });
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId={systemInstanceId('orders', 'all')}
+        landmark="region"
+        defaultSidebarOpen
+      />,
+    );
+    expectNoMarkers();
+    const main = document.querySelector('[data-slot="workbench-main"]');
+    expect(main?.getAttribute('aria-label')).toBe('Orders');
+    expect(
+      document.querySelector('[data-slot="view-list-title"]')?.textContent,
+    ).toBe('Orders');
+  });
+
+  it('resolves definition keys synchronously from DataWorkbench messages prop without ViewHost', () => {
+    const { engine } = keyedEngine();
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId={systemInstanceId('orders', 'all')}
+        landmark="region"
+        messages={ZH}
+      />,
+    );
+    expectNoMarkers();
+    const main = document.querySelector('[data-slot="workbench-main"]');
+    expect(main?.getAttribute('aria-label')).toBe('中:Orders');
+    expect(
+      document.querySelector('[data-slot="definition-title"]')?.textContent,
+    ).toBe('中:Orders');
+  });
+
+  it('resolves DashboardWorkbench aria-label and view-list title synchronously on initial mount', () => {
+    const { engine } = keyedEngine({ text: key => EN[key] });
+    render(
+      <ViewHost engine={engine} messages={EN}>
+        <DashboardWorkbench
+          definitionId="overview"
+          instanceId={systemInstanceId('overview', 'main')}
+          landmark="region"
+          defaultSidebarOpen
+        />
+      </ViewHost>,
+    );
+    expectNoMarkers();
+    const main = document.querySelector('[data-slot="workbench-main"]');
+    expect(main?.getAttribute('aria-label')).toBe('Overview');
+    expect(
+      document.querySelector('[data-slot="view-list-title"]')?.textContent,
+    ).toBe('Overview');
+  });
+
+  it('resolves single-board titles in AddToDashboardDialog without leaking raw keys', async () => {
+    const { engine } = keyedEngine({ text: key => EN[key] });
+    render(
+      <ViewHost engine={engine} messages={EN}>
+        <DataWorkbench
+          definitionId="orders"
+          instanceId={systemInstanceId('orders', 'all')}
+        />
+      </ViewHost>,
+    );
+    await waitFor(() => expect(screen.getByRole('table')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'More view actions' }));
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Add to dashboard…' }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole('button', { name: 'Main board' }),
+      ).toBeTruthy(),
+    );
+    expectNoMarkers();
+  });
+});
+
 describe('no key reaches the document (D2, words at the leaf)', () => {
   it('a record view', async () => {
     const { engine } = keyedEngine();

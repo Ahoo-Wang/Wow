@@ -34,7 +34,11 @@ import {
 } from './components/select.js';
 import { Spinner } from './components/spinner.js';
 import { DataWorkbench, type DataWorkbenchProps } from './DataWorkbench.js';
-import { useViewMessages } from './kit/MessagesProvider.js';
+import {
+  StartingWords,
+  useViewMessages,
+  type Say,
+} from './kit/MessagesProvider.js';
 import { SelectContent } from './kit/popups.js';
 import { ViewSurface } from './kit/ViewSurface.js';
 
@@ -66,8 +70,8 @@ export interface DatasetWorkbenchProps extends Omit<
 }
 
 /** A dataset's name in the picker: its title, else its definition id. */
-function nameOf({ id, entry }: DatasetResource): string {
-  return entry.title ? `${entry.title} (${id})` : id;
+function nameOf({ id, entry }: DatasetResource, say: Say): string {
+  return entry.title ? `${say(entry.title)} (${id})` : id;
 }
 
 /**
@@ -78,7 +82,15 @@ function nameOf({ id, entry }: DatasetResource): string {
  * (`datasetBindings`) and opens each in a `DataWorkbench`. A board over
  * datasets is an ordinary board whose panels name them.
  */
-export function DatasetWorkbench({
+export function DatasetWorkbench(input: DatasetWorkbenchProps) {
+  return (
+    <StartingWords engine={input.engine}>
+      <DatasetWorkbenchSurface {...input} />
+    </StartingWords>
+  );
+}
+
+function DatasetWorkbenchSurface({
   datasets: served,
   datasetId,
   onDatasetChange,
@@ -118,7 +130,7 @@ export function DatasetWorkbench({
           <Select
             items={datasets.map(dataset => ({
               value: dataset.id,
-              label: nameOf(dataset),
+              label: nameOf(dataset, messages.say),
             }))}
             value={open}
             disabled={datasets.length === 0}
@@ -134,7 +146,7 @@ export function DatasetWorkbench({
               <SelectGroup>
                 {datasets.map(dataset => (
                   <SelectItem key={dataset.id} value={dataset.id}>
-                    {nameOf(dataset)}
+                    {nameOf(dataset, messages.say)}
                   </SelectItem>
                 ))}
               </SelectGroup>

@@ -579,7 +579,7 @@ describe('compileRecord', () => {
       filter: { op: FilterOperator.MATCH_ALL },
       sort: [
         { field: 'createdAt', direction: SortDirection.DESC },
-        { field: 'id', direction: SortDirection.ASC },
+        { field: 'id', direction: SortDirection.DESC },
       ],
       pagination: { index: 1, size: 20 },
     });

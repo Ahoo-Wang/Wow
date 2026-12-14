@@ -50,7 +50,8 @@ export const FIRST_PAGE: Readonly<
 });
 
 /**
- * The config's sort, then the row key ascending as the last key.
+ * The config's sort, then the row key as the last key, matching the primary
+ * sort's direction (ascending when no sort is given).
  *
  * Paging by index over a sort that ties is not stable: a backend may order
  * the tied rows one way for page 2 and another for page 3, so one row shows
@@ -61,6 +62,12 @@ export const FIRST_PAGE: Readonly<
  * makes every sort total. Cursor queries carry it too — one rule, and
  * harmless where the backend already breaks ties. A sort already naming the
  * row key, in either direction, is total already and is left as it is.
+ *
+ * Following the primary sort's direction keeps a descending query such as
+ * `lastEventTime DESC, aggregateId DESC` aligned with a MongoDB
+ * `@QueryIndex` like `{ tenant_id: 1, lastEventTime: 1, _id: 1 }` so the
+ * backend can scan the index in reverse instead of falling back to a full
+ * in-memory `SORT` (#9479).
  *
  * The key is the query's, never the user's: the config keeps the sort the
  * user chose, and every control reads that.
@@ -73,9 +80,9 @@ function compileSort(config: RecordViewConfig, rowKey: string): FieldSort[] {
         ? SortDirection.DESC
         : SortDirection.ASC,
   }));
-  return sort.some(entry => entry.field === rowKey)
-    ? sort
-    : [...sort, { field: rowKey, direction: SortDirection.ASC }];
+  if (sort.some(entry => entry.field === rowKey)) return sort;
+  const direction = sort[0]?.direction ?? SortDirection.ASC;
+  return [...sort, { field: rowKey, direction }];
 }
 
 /**
