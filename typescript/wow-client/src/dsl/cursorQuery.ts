@@ -73,10 +73,49 @@ export interface CursorPage<T> {
   readonly nextCursor: string | null;
 }
 
+/** A projection input accepted by {@link cursorQuery}, keeping literal `include` arrays readonly. */
+type CursorProjectionInput = {
+  readonly include?: readonly string[];
+  readonly exclude?: readonly string[];
+};
+
+/** The field paths named by a cursor projection input `P`. */
+type CursorProjectionFields<P extends CursorProjectionInput> =
+  | (P extends { readonly include: readonly (infer I extends string)[] }
+      ? I
+      : never)
+  | (P extends { readonly exclude: readonly (infer E extends string)[] }
+      ? E
+      : never);
+
+/** The field union of a cursor query built from `FIELDS` and projection input `P`. */
+type CursorQueryFields<
+  FIELDS extends string,
+  P extends CursorProjectionInput,
+> = string extends FIELDS
+  ? [CursorProjectionFields<P>] extends [never]
+    ? string
+    : CursorProjectionFields<P>
+  : FIELDS | CursorProjectionFields<P>;
+
+/** A cursor query whose `projection.include` stays narrow when `P` gives literal `include` paths. */
+type NarrowedCursorQuery<
+  FIELDS extends string,
+  P extends CursorProjectionInput,
+> = P extends {
+  readonly include: readonly (infer INCLUDE extends string)[];
+}
+  ? CursorQuery<CursorQueryFields<FIELDS, P>> & {
+      readonly projection: { readonly include: readonly INCLUDE[] };
+    }
+  : CursorQuery<CursorQueryFields<FIELDS, P>>;
+
 /**
  * Builds the body of a cursor query, with the defaults filled in: every
  * record, all fields, no sort, from the start. A `size` is sent only when
- * given; absent, the server pages by its default list size.
+ * given; absent, the server pages by its default list size. When
+ * `projection.include` names literal paths, they stay narrow so
+ * `QueryModelClient.cursor` narrows its records ({@link Projected}).
  *
  * @throws TypeError when `filter` is `null`, `size` is not an integer from 1 to
  *   2,147,483,646, or `sort` names more than
@@ -98,13 +137,18 @@ export interface CursorPage<T> {
  * }
  * ```
  */
-export function cursorQuery<FIELDS extends string = string>({
+export function cursorQuery<
+  FIELDS extends string = string,
+  const P extends CursorProjectionInput = CursorProjectionInput,
+>({
   filter,
-  projection = {},
+  projection = {} as P,
   sort = [],
   size,
   cursor = null,
-}: CursorQueryOptions<FIELDS> = {}): CursorQuery<FIELDS> {
+}: Omit<CursorQueryOptions<FIELDS>, 'projection'> & {
+  projection?: P;
+} = {}): NarrowedCursorQuery<FIELDS, P> {
   if (
     size !== undefined &&
     (!Number.isInteger(size) || size < 1 || size > MAX_CURSOR_SIZE)
@@ -123,5 +167,11 @@ export function cursorQuery<FIELDS extends string = string>({
   if (new Set(fields).size !== fields.length) {
     throw new TypeError('Cursor sort fields must be unique.');
   }
-  return { filter: queryFilter(filter), projection, sort, size, cursor };
+  return {
+    filter: queryFilter(filter),
+    projection,
+    sort,
+    size,
+    cursor,
+  } as unknown as NarrowedCursorQuery<FIELDS, P>;
 }

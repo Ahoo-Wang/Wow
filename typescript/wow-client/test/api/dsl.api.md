@@ -330,6 +330,19 @@ export interface CursorPage<T> {
 }
 
 // @public
+type CursorProjectionFields<P extends CursorProjectionInput> = (P extends {
+    readonly include: readonly (infer I extends string)[];
+} ? I : never) | (P extends {
+    readonly exclude: readonly (infer E extends string)[];
+} ? E : never);
+
+// @public
+type CursorProjectionInput = {
+    readonly include?: readonly string[];
+    readonly exclude?: readonly string[];
+};
+
+// @public
 export interface CursorQuery<FIELDS extends string = string> {
     cursor?: string | null;
     filter: FilterExpression<FIELDS>;
@@ -339,7 +352,12 @@ export interface CursorQuery<FIELDS extends string = string> {
 }
 
 // @public
-export function cursorQuery<FIELDS extends string = string>(input?: CursorQueryOptions<FIELDS>): CursorQuery<FIELDS>;
+export function cursorQuery<FIELDS extends string = string, const P extends CursorProjectionInput = CursorProjectionInput>(input?: Omit<CursorQueryOptions<FIELDS>, 'projection'> & {
+    projection?: P;
+}): NarrowedCursorQuery<FIELDS, P>;
+
+// @public
+type CursorQueryFields<FIELDS extends string, P extends CursorProjectionInput> = string extends FIELDS ? [CursorProjectionFields<P>] extends [never] ? string : CursorProjectionFields<P> : FIELDS | CursorProjectionFields<P>;
 
 // @public
 export type CursorQueryOptions<FIELDS extends string = string> = Omit<CursorQuery<FIELDS>, 'filter'> & {
@@ -902,9 +920,9 @@ export interface ListQuery<FIELDS extends string = string> extends Queryable<FIE
 }
 
 // @public
-export function listQuery<FIELDS extends string = string>(input?: QueryOptions<FIELDS> & {
+export function listQuery<FIELDS extends string = string, const P extends ProjectionInput = ProjectionInput>(input?: QueryOptions<FIELDS, P> & {
     limit?: number;
-}): ListQuery<FIELDS>;
+}): NarrowedQuery<ListQuery<QueryFields<FIELDS, P>>, P>;
 
 // @public
 export interface ListResult<T> {
@@ -982,6 +1000,24 @@ const metricBuilders: {
 };
 
 // @public
+type NarrowedCursorQuery<FIELDS extends string, P extends CursorProjectionInput> = P extends {
+    readonly include: readonly (infer INCLUDE extends string)[];
+} ? CursorQuery<CursorQueryFields<FIELDS, P>> & {
+    readonly projection: {
+        readonly include: readonly INCLUDE[];
+    };
+} : CursorQuery<CursorQueryFields<FIELDS, P>>;
+
+// @public
+type NarrowedQuery<Q, P extends ProjectionInput> = P extends {
+    readonly include: readonly (infer INCLUDE extends string)[];
+} ? Q & {
+    readonly projection: {
+        readonly include: readonly INCLUDE[];
+    };
+} : Q;
+
+// @public
 function norFilter<FIELDS extends string>(operands: readonly ElementFilterExpression<FIELDS>[]): ElementLogicalFilter<FIELDS>;
 
 // @public
@@ -1045,10 +1081,10 @@ export interface PagedQuery<FIELDS extends string = string> extends Queryable<FI
 }
 
 // @public
-export function pagedQuery<FIELDS extends string = string>(input?: QueryOptions<FIELDS> & {
+export function pagedQuery<FIELDS extends string = string, const P extends ProjectionInput = ProjectionInput>(input?: QueryOptions<FIELDS, P> & {
     pagination?: Pagination;
     total?: TotalMode;
-}): PagedQuery<FIELDS>;
+}): NarrowedQuery<PagedQuery<QueryFields<FIELDS, P>>, P>;
 
 // @public
 export interface Pagination {
@@ -1092,7 +1128,7 @@ export type PickPaths<T, P extends string> = T extends readonly (infer E)[] ? Pi
 } : T;
 
 // @public
-export type Projected<R, INCLUDE extends string> = string extends INCLUDE ? R : PickPaths<R, INCLUDE>;
+export type Projected<R, INCLUDE extends string> = [INCLUDE] extends [never] ? R : string extends INCLUDE ? R : PickPaths<R, INCLUDE>;
 
 // @public
 export interface Projection<FIELDS extends string = string> {
@@ -1103,13 +1139,42 @@ export interface Projection<FIELDS extends string = string> {
 }
 
 // @public
-export function projection<FIELDS extends string = string>(input?: Projection<FIELDS>): Projection<FIELDS>;
+export function projection<const INCLUDE extends string>(options: {
+    readonly include: readonly INCLUDE[];
+    exclude?: undefined;
+}): Projection<INCLUDE> & {
+    include: INCLUDE[];
+};
+
+// @public
+export function projection<const INCLUDE extends string, EXCLUDE extends string>(options: {
+    readonly include: readonly INCLUDE[];
+    exclude: readonly EXCLUDE[];
+}): Projection<INCLUDE | EXCLUDE> & {
+    include: INCLUDE[];
+};
+
+// @public
+export function projection<FIELDS extends string = string>(options?: Projection<FIELDS>): Projection<FIELDS>;
 
 // @public
 export interface ProjectionCapable<FIELDS extends string = string> {
     // (undocumented)
     projection?: Projection<FIELDS>;
 }
+
+// @public
+type ProjectionFields<P extends ProjectionInput> = (P extends {
+    readonly include: readonly (infer I extends string)[];
+} ? I : never) | (P extends {
+    readonly exclude: readonly (infer E extends string)[];
+} ? E : never);
+
+// @public
+type ProjectionInput = {
+    readonly include?: readonly string[];
+    readonly exclude?: readonly string[];
+};
 
 // @public
 export interface Queryable<FIELDS extends string = string> extends FilterCapable<FIELDS>, ProjectionCapable<FIELDS>, SortCapable<FIELDS> {
@@ -1221,6 +1286,9 @@ export const QueryFieldRoles: Readonly<{
 }>;
 
 // @public
+type QueryFields<FIELDS extends string, P extends ProjectionInput> = string extends FIELDS ? [ProjectionFields<P>] extends [never] ? string : ProjectionFields<P> : FIELDS | ProjectionFields<P>;
+
+// @public
 export type QueryModel = (typeof QueryModels)[keyof typeof QueryModels] | (string & {});
 
 // @public
@@ -1245,7 +1313,9 @@ export const QueryModels: Readonly<{
 }>;
 
 // @public
-type QueryOptions<FIELDS extends string = string> = Partial<Queryable<FIELDS>>;
+type QueryOptions<FIELDS extends string = string, P extends ProjectionInput = ProjectionInput> = Omit<Partial<Queryable<FIELDS>>, 'projection'> & {
+    projection?: P;
+};
 
 // @public
 export type QuerySemanticType = TemporalDate | TemporalEpoch | TemporalFormatted | NumericDecimal | NumericMoney | DurationSemantic | ReferenceSemantic;
@@ -1396,7 +1466,7 @@ export interface SingleQuery<FIELDS extends string = string> extends Queryable<F
 }
 
 // @public
-export function singleQuery<FIELDS extends string = string>(input?: QueryOptions<FIELDS>): SingleQuery<FIELDS>;
+export function singleQuery<FIELDS extends string = string, const P extends ProjectionInput = ProjectionInput>(input?: QueryOptions<FIELDS, P>): NarrowedQuery<SingleQuery<QueryFields<FIELDS, P>>, P>;
 
 // @public
 export interface SortCapable<FIELDS extends string = string> {

@@ -13,13 +13,21 @@
 
 import { describe, expectTypeOf, it } from 'vitest';
 import {
+  cursorQuery,
   filter,
   listQuery,
+  pagedQuery,
   type PickPaths,
   type Projected,
   projection,
+  singleQuery,
 } from '../../src/dsl.js';
-import type { SnapshotQueryClient, Snapshot } from '../../src/index.js';
+import {
+  iterateAll,
+  readAllPages,
+  type SnapshotQueryClient,
+  type Snapshot,
+} from '../../src/index.js';
 
 interface Line {
   sku: string;
@@ -60,8 +68,9 @@ describe('projected records (review R4-Q, Q-14)', () => {
     }>();
   });
 
-  it('keeps the whole record without literal includes', () => {
+  it('keeps the whole record without literal includes or with empty include', () => {
     expectTypeOf<Projected<Cart, string>>().toEqualTypeOf<Cart>();
+    expectTypeOf<Projected<Cart, never>>().toEqualTypeOf<Cart>();
   });
 
   it('types what a snapshot query answers by its projection', () => {
@@ -90,7 +99,7 @@ describe('projected records (review R4-Q, Q-14)', () => {
         readonly aggregateId: string;
         readonly state: { name: string };
       }>();
-    // An exclusion alone, or a query the DSL built, answers whole records.
+    // An exclusion alone, or a wide include array, answers whole records.
     const excluded = () =>
       client.single({
         filter: filter.matchAll(),
@@ -99,14 +108,153 @@ describe('projected records (review R4-Q, Q-14)', () => {
     expectTypeOf(excluded).returns.resolves.toEqualTypeOf<
       Snapshot<Cart> | undefined
     >();
-    const built = () =>
-      client.list(
-        listQuery({ projection: projection({ include: ['state.name'] }) }),
-      );
-    expectTypeOf(built)
+    const dynamicFields: CartField[] = ['state.name'];
+    const wide = () =>
+      client.list(listQuery({ projection: { include: dynamicFields } }));
+    expectTypeOf(wide)
+      .returns.resolves.toHaveProperty('list')
+      .items.toEqualTypeOf<{
+        readonly state: {
+          name: string;
+          note?: string;
+          address: { city: string; street: string } | null;
+          lines: Line[];
+        };
+      }>();
+    const emptyInclude = () =>
+      client.list(listQuery({ projection: projection({ include: [] }) }));
+    expectTypeOf(emptyInclude)
       .returns.resolves.toHaveProperty('list')
       .items.toEqualTypeOf<Snapshot<Cart>>();
     type Whole = Awaited<ReturnType<typeof client.single>>;
     expectTypeOf<Whole>().toEqualTypeOf<Snapshot<Cart> | undefined>();
+  });
+
+  it('preserves literal includes through DSL query factories, projection(), iterateAll and readAllPages', () => {
+    // Also works when the query is assigned to a variable before passing to the client.
+    const saved = listQuery({
+      filter: filter.eq('state.note', 'vip'),
+      projection: projection({ include: ['aggregateId', 'state.name'] }),
+    });
+    const fromSaved = () => client.list(saved);
+    expectTypeOf(fromSaved)
+      .returns.resolves.toHaveProperty('list')
+      .items.toEqualTypeOf<{
+        readonly aggregateId: string;
+        readonly state: { name: string };
+      }>();
+
+    const fromList = () =>
+      client.list(
+        listQuery({
+          filter: filter.eq('state.note', 'vip'),
+          projection: projection({ include: ['aggregateId', 'state.name'] }),
+        }),
+      );
+    expectTypeOf(fromList)
+      .returns.resolves.toHaveProperty('list')
+      .items.toEqualTypeOf<{
+        readonly aggregateId: string;
+        readonly state: { name: string };
+      }>();
+
+    const fromStream = () =>
+      client.stream(
+        listQuery({
+          projection: { include: ['state.name', 'state.address.city'] },
+        }),
+      );
+    expectTypeOf(fromStream).returns.resolves.toEqualTypeOf<
+      ReadableStream<{
+        readonly state: { name: string; address: { city: string } | null };
+      }>
+    >();
+
+    const fromPaged = () =>
+      client.paged(
+        pagedQuery({
+          filter: filter.eq('state.name', 'a'),
+          projection: projection({
+            include: ['state.name'],
+            exclude: ['state.note'],
+          }),
+        }),
+      );
+    expectTypeOf(fromPaged)
+      .returns.resolves.toHaveProperty('list')
+      .items.toEqualTypeOf<{ readonly state: { name: string } }>();
+
+    const fromSingle = () =>
+      client.single(
+        singleQuery({
+          projection: { include: ['aggregateId', 'state.lines.sku'] },
+        }),
+      );
+    expectTypeOf(fromSingle).returns.resolves.toEqualTypeOf<
+      | {
+          readonly aggregateId: string;
+          readonly state: { lines: { sku: string }[] };
+        }
+      | undefined
+    >();
+
+    const fromCursor = () =>
+      client.cursor(
+        cursorQuery({
+          projection: projection({ include: ['aggregateId', 'state.name'] }),
+        }),
+      );
+    expectTypeOf(fromCursor)
+      .returns.resolves.toHaveProperty('list')
+      .items.toEqualTypeOf<{
+        readonly aggregateId: string;
+        readonly state: { name: string };
+      }>();
+
+    const fromReadAll = () =>
+      readAllPages(client, {
+        filter: filter.eq('state.note', 'vip'),
+        projection: projection({ include: ['aggregateId', 'state.name'] }),
+      });
+    expectTypeOf(fromReadAll).returns.resolves.items.toEqualTypeOf<{
+      readonly aggregateId: string;
+      readonly state: { name: string };
+    }>();
+
+    const fromReadAllWhole = () => readAllPages(client);
+    expectTypeOf(fromReadAllWhole).returns.resolves.toEqualTypeOf<
+      Snapshot<Cart>[]
+    >();
+
+    const fromIterateAll = () =>
+      iterateAll(client, {
+        projection: { include: ['state.name'] },
+      });
+    expectTypeOf(fromIterateAll).returns.toEqualTypeOf<
+      AsyncGenerator<{ readonly state: { name: string } }, void, undefined>
+    >();
+
+    const fromIterateAllWhole = () =>
+      iterateAll(client, { projection: { exclude: ['state.note'] } });
+    expectTypeOf(fromIterateAllWhole).returns.toEqualTypeOf<
+      AsyncGenerator<Snapshot<Cart>, void, undefined>
+    >();
+
+    // Regression: a DSL factory with filter/sort and NO projection answers whole records.
+    const filterOnlySingle = () =>
+      client.single(singleQuery({ filter: filter.eq('state.name', 'a') }));
+    expectTypeOf(filterOnlySingle).returns.resolves.toEqualTypeOf<
+      Snapshot<Cart> | undefined
+    >();
+    const filterOnlyCursor = () =>
+      client.cursor(
+        cursorQuery({
+          filter: filter.eq('state.name', 'a'),
+          sort: [{ field: 'firstEventTime', direction: 'asc' }],
+        }),
+      );
+    expectTypeOf(filterOnlyCursor)
+      .returns.resolves.toHaveProperty('list')
+      .items.toEqualTypeOf<Snapshot<Cart>>();
   });
 });

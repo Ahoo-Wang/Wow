@@ -47,15 +47,39 @@ export type PickPaths<T, P extends string> = T extends readonly (infer E)[]
 /**
  * The records of type `R` a query whose projection includes the paths
  * `INCLUDE` returns: `R` narrowed to those paths
- * ({@link PickPaths}), or `R` itself when they are not literal. A query
- * client answers so for a query whose `include` it sees as literal paths;
- * any other query (an exclusion alone, or one whose projection is optional,
- * as the DSL builds it) answers whole records.
+ * ({@link PickPaths}), or `R` itself when they are not literal or empty. A
+ * query client answers so for a query whose `include` it sees as literal
+ * paths, inline or built through {@link projection}, `singleQuery`,
+ * `listQuery`, `pagedQuery`, `cursorQuery`, `iterateAll` or `readAllPages`;
+ * any other query (an exclusion alone, or a wide `string[]`) answers whole
+ * records.
  */
-export type Projected<R, INCLUDE extends string> = string extends INCLUDE
+export type Projected<R, INCLUDE extends string> = [INCLUDE] extends [never]
   ? R
-  : PickPaths<R, INCLUDE>;
+  : string extends INCLUDE
+    ? R
+    : PickPaths<R, INCLUDE>;
 
+/**
+ * Creates a {@link Projection} whose literal `include` paths stay narrow, so
+ * query factories and query clients narrow the returned records
+ * ({@link Projected}).
+ */
+export function projection<const INCLUDE extends string>(options: {
+  readonly include: readonly INCLUDE[];
+  exclude?: undefined;
+}): Projection<INCLUDE> & { include: INCLUDE[] };
+/**
+ * Creates a {@link Projection} with both `include` and `exclude` whose literal
+ * `include` paths stay narrow ({@link Projected}).
+ */
+export function projection<
+  const INCLUDE extends string,
+  EXCLUDE extends string,
+>(options: {
+  readonly include: readonly INCLUDE[];
+  exclude: readonly EXCLUDE[];
+}): Projection<INCLUDE | EXCLUDE> & { include: INCLUDE[] };
 /**
  * Creates a Projection object with the provided parameters.
  *
@@ -69,10 +93,16 @@ export type Projected<R, INCLUDE extends string> = string extends INCLUDE
  * @param options.exclude - Array of field names to exclude from the projection. Optional.
  * @returns A Projection object with the specified parameters
  */
+export function projection<FIELDS extends string = string>(
+  options?: Projection<FIELDS>,
+): Projection<FIELDS>;
 export function projection<FIELDS extends string = string>({
   include,
   exclude,
-}: Projection<FIELDS> = {}): Projection<FIELDS> {
+}: {
+  readonly include?: readonly FIELDS[];
+  readonly exclude?: readonly FIELDS[];
+} = {}): Projection<FIELDS> {
   // Kotlin holds these as `QueryField`, which refuses a path its pattern does
   // not match. A projection entry is a path like any other. Both keys stay
   // present whether or not they were given: the shape this factory returns is
