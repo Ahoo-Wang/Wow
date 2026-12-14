@@ -30,6 +30,7 @@ import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
 import com.mongodb.client.model.Updates
+import com.mongodb.connection.ClusterType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
@@ -416,7 +417,7 @@ class MongoSnapshotStore(
         }
         val snapshots = collectionOf(type.name) ?: return@mongo emptyList()
         snapshots.find(filter)
-            .projection(Projections.include(TENANT_ID, AGGREGATE_ID))
+            .projection(PENDING_PROJECTION)
             .sort(Sorts.ascending(ID))
             .limit(limit)
             .map { type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID)) }
@@ -474,7 +475,7 @@ class MongoSnapshotStore(
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.mongoRead {
         require(ref.type.context == context) { "$ref is not in context $context." }
-        collectionOf(ref.type.name)?.find(keyFilter(ref))?.first()?.let { snapshotOf(ref.type, it) }
+        collectionOf(ref.type.name)?.find(loadFilter(ref))?.first()?.let { snapshotOf(ref.type, it) }
     }
 
     /**
@@ -495,6 +496,19 @@ class MongoSnapshotStore(
             }
             found
         }
+
+    /**
+     * The filter of a single-snapshot [load]: `_id` alone on a replica set or standalone server so MongoDB takes its
+     * `_id` fast path instead of `IXSCAN` + `FETCH`, and with `tenant_id` and `aggregate_id` on a sharded cluster so
+     * `mongos` targets one shard (#8930).
+     */
+    internal fun loadFilter(ref: AggregateRef): Bson =
+        if (sharded || isShardedTopology()) keyFilter(ref) else Filters.eq(ID, keyOf(ref))
+
+    private fun isShardedTopology(): Boolean {
+        val type = client.clusterDescription.type
+        return type == ClusterType.SHARDED || type == ClusterType.LOAD_BALANCED
+    }
 
     private fun keyFilter(ref: AggregateRef): Bson = Filters.and(
         Filters.eq(ID, keyOf(ref)),
@@ -641,6 +655,12 @@ class MongoSnapshotStore(
         private val UNORDERED: BulkWriteOptions = BulkWriteOptions().ordered(false)
 
         private val UPSERT: UpdateOptions = UpdateOptions().upsert(true)
+
+        /** What a rebuild scan reads of each pending snapshot: tenant and aggregate id without redundant `_id`. */
+        private val PENDING_PROJECTION: Bson = Projections.fields(
+            Projections.include(TENANT_ID, AGGREGATE_ID),
+            Projections.excludeId(),
+        )
 
         /** What a save reads of the document it replaces: the stale mark alone. */
         private val STALE_PROJECTION: Bson = Projections.fields(

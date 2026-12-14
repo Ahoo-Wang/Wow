@@ -115,9 +115,18 @@ internal class MongoLogLookups(private val partitions: Int, private val document
             ?: throw MongoException("The request key of $requestId refused a void of $ref, and no read found its holder.")
     }
 
-    /** [ref]'s current version, which an append that conflicted reads within its bound ([deadline]). */
+    /**
+     * [ref]'s current version, which an append that conflicted reads within its bound ([deadline]): projected to
+     * [VERSION] alone (excluding `_id`) over the version key (`version >= 1`) so MongoDB answers from the index
+     * without fetching the stream document or its event payloads (#9282).
+     */
     fun currentVersion(collection: AggregateCollection, ref: AggregateRef, deadline: AppendDeadline): Int =
-        deadline.of(collection.committed).find(refFilter(ref)).sort(Sorts.descending(VERSION)).limit(1).first()
+        deadline.of(collection.committed)
+            .find(versionFilter(ref))
+            .sort(Sorts.descending(VERSION))
+            .projection(VERSION_ONLY)
+            .limit(1)
+            .first()
             ?.getInteger(VERSION) ?: 0
 
     /**
@@ -139,6 +148,17 @@ internal class MongoLogLookups(private val partitions: Int, private val document
             .first() != null
 
     /**
+     * The streams of [ref] with a positive version (`version >= 1`, matching every stream and the partial
+     * `version_key` index without `$exists`, which prevents a covered index scan).
+     */
+    internal fun versionFilter(ref: AggregateRef): Bson = Filters.and(
+        Filters.eq(PARTITION, partitionOf(ref)),
+        Filters.eq(AGGREGATE_ID, ref.id),
+        Filters.eq(TENANT_ID, ref.tenantId),
+        Filters.gte(VERSION, 1),
+    )
+
+    /**
      * The streams of [ref]. The version key is a partial index over the documents with a version, so
      * a read uses it only when its filter implies one: a lookup of the latest stream by its key alone would scan the
      * collection.
@@ -149,6 +169,11 @@ internal class MongoLogLookups(private val partitions: Int, private val document
         Filters.eq(TENANT_ID, ref.tenantId),
         Filters.exists(VERSION),
     )
+
+    internal companion object {
+        /** Projection for [currentVersion]: version alone, excluding `_id` so `version_key` covers the query. */
+        val VERSION_ONLY: Bson = Projections.fields(Projections.include(VERSION), Projections.excludeId())
+    }
 }
 
 /** The outcome of an append whose request key [held] holds: its committed stream's duplicate, or the void's. */

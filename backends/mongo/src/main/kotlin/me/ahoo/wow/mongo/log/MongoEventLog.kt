@@ -518,7 +518,9 @@ class MongoEventLog(
     override suspend fun lineage(partition: Int): PartitionLineage {
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }
         return dispatcher.mongo {
-            val counter = checkNotNull(committedCounters.find(Filters.eq(ID, partition)).first()) {
+            val counter = checkNotNull(
+                committedCounters.find(Filters.eq(ID, partition)).projection(LINEAGE_PROJECTION).first(),
+            ) {
                 "The log of $context has no counter of partition $partition."
             }
             PartitionLineage.of(counter.getInteger(PARENT), counter.getInteger(EPOCH))
@@ -688,5 +690,9 @@ class MongoEventLog(
 
         /** A stream's facts: every field but the transport. */
         val FACTS: Bson = Projections.exclude(TRANSPORT)
+
+        /** Projection for [lineage]: parent and epoch alone, leaving out the counter's `blocks` array. */
+        private val LINEAGE_PROJECTION: Bson =
+            Projections.fields(Projections.include(PARENT, EPOCH), Projections.excludeId())
     }
 }

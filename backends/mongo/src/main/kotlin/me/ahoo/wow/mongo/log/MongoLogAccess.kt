@@ -142,7 +142,7 @@ internal class MongoLogAccess(
                 }
                 log.find(Filters.and(filters))
                     .sort(Sorts.ascending(AGGREGATE_ID, TENANT_ID))
-                    .projection(Projections.include(AGGREGATE_ID, TENANT_ID))
+                    .projection(AGGREGATE_KEY_PROJECTION)
                     .limit(limit - refs.size)
                     .forEach { refs += type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID)) }
                 if (refs.size == limit) {
@@ -164,7 +164,9 @@ internal class MongoLogAccess(
      * collection's first append: the read creates no collection.
      */
     suspend fun walk(type: AggregateType): AccessWalk? = dispatcher.mongo {
-        walks.find(collections.registryOf(type)).first()
+        walks.find(collections.registryOf(type))
+            .projection(WALK_PROJECTION)
+            .first()
             ?.get(ACCESS_WALK, Document::class.java)
             ?.let(::walkOf)
     }
@@ -246,6 +248,17 @@ internal class MongoLogAccess(
     }
 
     internal companion object {
+        /**
+         * Projection for [aggregates]: `aggregate_id` and `tenant_id` without `_id`, so MongoDB serves the scan
+         * index-only (`totalDocsExamined == 0`) from `version_key` (#9282).
+         */
+        val AGGREGATE_KEY_PROJECTION: Bson =
+            Projections.fields(Projections.include(AGGREGATE_ID, TENANT_ID), Projections.excludeId())
+
+        /** Projection for [walk]: `access_walk` alone without `_id` or collection metadata. */
+        val WALK_PROJECTION: Bson =
+            Projections.fields(Projections.include(ACCESS_WALK), Projections.excludeId())
+
         private const val WALK_SCHEMA = "$ACCESS_WALK.$SCHEMA"
 
         /**
