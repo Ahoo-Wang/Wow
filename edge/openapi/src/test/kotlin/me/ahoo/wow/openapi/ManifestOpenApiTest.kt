@@ -169,22 +169,63 @@ class ManifestOpenApiTest {
         runJob["operationId"].assert().isEqualTo("wow.ops.schedules.runJob")
         runJob["tags"].assert().isEqualTo(listOf(ManifestOpenApi.OPS_TAG))
         runJob[Json.EXPERIMENTAL].assert().isEqualTo(true)
-        @Suppress("UNCHECKED_CAST")
-        (runJob["responses"] as Map<String, Any?>).keys.assert().contains("200", "400", "401", "403", "404")
-
-        val retry = paths.getValue("/wow/ops/parked/retry").getValue("post")
-        @Suppress("UNCHECKED_CAST")
-        (retry["responses"] as Map<String, Any?>).keys.assert().contains(
-            "200",
-            "202",
-            "400",
-            "401",
-            "403",
-            "404",
-            "409"
-        )
+        assertOpsStatuses(withOps, paths)
     }
+
+    private fun assertOpsStatuses(
+        document: Map<String, Any?>,
+        paths: Map<String, Map<String, Map<String, Any?>>>,
+    ) {
+        @Suppress("UNCHECKED_CAST")
+        val responseComponents = (document["components"] as Map<String, Map<String, Map<String, Any?>>>)
+            .getValue("responses")
+        OPS_STATUSES.forEach { (route, statuses) ->
+            val (path, method) = route
+            val responses = responsesOf(paths, path, method)
+            responses.keys.assert().describedAs("${method.uppercase()} $path").containsExactlyElementsOf(statuses)
+            val unexpectedRef = responses.getValue("500").getValue("\$ref").toString().substringAfterLast('/')
+            val unexpected = responseComponents.getValue(unexpectedRef)
+            unexpected["description"].assert().describedAs(unexpectedRef).isEqualTo(ErrorResponses.UNEXPECTED.second)
+            unexpected.assert().describedAs(unexpectedRef).doesNotContainKey("x-wow-error-codes")
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun responsesOf(
+        paths: Map<String, Map<String, Map<String, Any?>>>,
+        path: String,
+        method: String,
+    ): Map<String, Map<String, Any?>> =
+        paths.getValue(path).getValue(method)["responses"] as Map<String, Map<String, Any?>>
 
     private fun info(document: Map<String, Any?>): Map<String, Any?> =
         (document["info"] as Map<*, *>).filterKeys { it != "description" }.mapKeys { it.key.toString() }
+
+    private companion object {
+        val OPS_BODY_FOUND = listOf(
+            "200", "400", "401", "403", "404", "406", "408", "413", "414", "415", "431", "500", "503",
+        )
+        val OPS_BODY_CONFLICT = listOf(
+            "200", "400", "401", "403", "404", "406", "408", "409", "413", "414", "415", "431", "500", "503",
+        )
+        val OPS_PARKED_ASYNC = listOf(
+            "200", "202", "400", "401", "403", "404", "406", "408", "409", "413", "414", "415", "431", "500", "503",
+        )
+        val OPS_STATUSES = mapOf(
+            ("/wow/ops/schedules/run-job" to "post") to OPS_BODY_FOUND,
+            ("/wow/ops/schedules/fire-timer" to "post") to OPS_BODY_FOUND,
+            ("/wow/ops/parked/list" to "post") to listOf(
+                "200", "400", "401", "403", "406", "408", "413", "414", "415", "431", "500", "503",
+            ),
+            ("/wow/ops/parked/entry" to "post") to OPS_BODY_FOUND,
+            ("/wow/ops/parked/retry" to "post") to OPS_PARKED_ASYNC,
+            ("/wow/ops/parked/skip" to "post") to OPS_PARKED_ASYNC,
+            ("/wow/ops/parked/mark-recoverable" to "post") to OPS_BODY_CONFLICT,
+            ("/wow/ops/parked/apply-retry-spec" to "post") to OPS_BODY_CONFLICT,
+            ("/wow/ops/subscriptions" to "get") to listOf(
+                "200", "400", "401", "403", "406", "408", "414", "431", "500", "503",
+            ),
+            ("/wow/ops/query-indexes/drop-unplanned" to "post") to OPS_BODY_CONFLICT,
+        )
+    }
 }
