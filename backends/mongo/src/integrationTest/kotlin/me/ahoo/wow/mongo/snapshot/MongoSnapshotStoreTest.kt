@@ -15,6 +15,7 @@ package me.ahoo.wow.mongo.snapshot
 
 import com.mongodb.ConnectionString
 import com.mongodb.MongoClientSettings
+import com.mongodb.MongoException
 import com.mongodb.MongoWriteException
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
@@ -29,10 +30,12 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.ClockedMongo
 import me.ahoo.wow.mongo.CountedMongo
+import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoPoolGauge
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
@@ -425,6 +428,46 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
     }
 
     @Test
+    fun `an upsert whose merged document exceeds 16 MiB is refused by the server with code 17420 as a value`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext()
+            val store = store(context)
+            val type = AggregateType(context, "aggregate")
+            val longId = "b".repeat(1000)
+            val oversized = snapshot(longId, 1).copyWith(
+                ref = type.ref("tenant", longId),
+                state = UPSERT_OVER_LIMIT,
+            )
+            // save: findOneAndUpdate reaches MongoDB and is refused with server code 17420 (#9191).
+            val saveRefusal = assertThrownBy<StorageRefusedException> {
+                runBlocking { store.save(oversized) }
+            }.actual()
+            causesOf(saveRefusal).filterIsInstance<MongoException>().single()
+                .code.assert().isEqualTo(MongoFailures.UPSERT_TOO_LARGE)
+            store.load(oversized.ref).assert().isNull()
+
+            // rewrite: findOneAndUpdate refuses the same oversized upsert with StorageRefusedException.
+            val rewriteRefusal = assertThrownBy<StorageRefusedException> {
+                runBlocking { store.rewrite(oversized) }
+            }.actual()
+            causesOf(rewriteRefusal).filterIsInstance<MongoException>().single()
+                .code.assert().isEqualTo(MongoFailures.UPSERT_TOO_LARGE)
+
+            // saveAll: bulkWrite fails that snapshot alone with StorageRefusedException caused by code 17420.
+            val saved = snapshot("a", 1).copyWith(ref = type.ref("tenant", "a"))
+            val after = snapshot("c", 1).copyWith(ref = type.ref("tenant", "c"))
+            val outcomes = store.saveAll(listOf(saved, oversized, after))
+            val failed = (outcomes[1] as SnapshotSaveOutcome.Failed).cause as StorageRefusedException
+            causesOf(failed).filterIsInstance<MongoException>().single()
+                .code.assert().isEqualTo(MongoFailures.UPSERT_TOO_LARGE)
+            outcomes[0].assert().isEqualTo(SnapshotSaveOutcome.Written)
+            outcomes[2].assert().isEqualTo(SnapshotSaveOutcome.Written)
+            store.load(saved.ref)?.version.assert().isEqualTo(1)
+            store.load(oversized.ref).assert().isNull()
+            store.load(after.ref)?.version.assert().isEqualTo(1)
+        }
+
+    @Test
     fun `a batch's snapshot beyond the document size limit fails alone, as a value`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext()
         val store = store(context)
@@ -554,6 +597,12 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
 
         /** A state beyond MongoDB's 16 MiB document size limit. */
         val TOO_LARGE: String = """{"blob":"${"x".repeat(17 * 1024 * 1024)}"}"""
+
+        /**
+         * A state whose `$set` document stays under 16 MiB so the driver sends it, while the merged upsert document
+         * (with filter key fields) exceeds 16 MiB and triggers server error code 17420 (#9191).
+         */
+        val UPSERT_OVER_LIMIT: String = """{"blob":"${"x".repeat(16 * 1024 * 1024 - 1_500)}"}"""
         const val BATCH = 20
     }
 }

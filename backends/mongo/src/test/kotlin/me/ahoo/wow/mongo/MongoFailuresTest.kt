@@ -125,6 +125,10 @@ class MongoFailuresTest {
     fun `a document beyond the size limit should be told from other defects`() {
         // Finding R2.2-2: the stream can never be stored, so it is refused rather than left unknown.
         MongoFailures.isTooLarge(MongoException(BSON_OBJECT_TOO_LARGE, "BSONObj size is invalid")).assert().isTrue()
+        // #9191: an upsert whose resulting document exceeds 16 MiB fails with code 17420 instead of 10334.
+        MongoFailures.isTooLarge(
+            MongoException(UPSERT_TOO_LARGE, "Document to upsert is larger than 16777216"),
+        ).assert().isTrue()
         MongoFailures.isTooLarge(MongoException(DUPLICATE_KEY, "E11000 duplicate key error")).assert().isFalse()
     }
 
@@ -132,6 +136,12 @@ class MongoFailuresTest {
     fun `a document the store can never take should be refused as a value, anything else as it is`() {
         val tooLarge = MongoException(MongoFailures.BSON_OBJECT_TOO_LARGE, "too large")
         MongoFailures.refusalOf("the snapshot", tooLarge)!!.cause.assert().isSameAs(tooLarge)
+        val upsertTooLarge = MongoException(
+            MongoFailures.UPSERT_TOO_LARGE,
+            "Document to upsert is larger than 16777216",
+        )
+        MongoFailures.refusalOf("the snapshot", upsertTooLarge)!!.cause.assert().isSameAs(upsertTooLarge)
+        MongoFailures.wroteNothing(upsertTooLarge).assert().isTrue()
         val beyond = BsonMaximumSizeExceededException("beyond")
         MongoFailures.refusalOf("the snapshot", beyond)!!.cause.assert().isSameAs(beyond)
         val notBson = IllegalArgumentException("holds \\u0000")
@@ -141,9 +151,12 @@ class MongoFailuresTest {
         MongoFailures.refusalOf("the snapshot", MongoException(1, "another")).assert().isNull()
         MongoFailures.refusalOf("the snapshot", IllegalStateException("a defect")).assert().isNull()
         // A write that throws one is refused; one that throws another failure throws it as it is.
-        assertThrows<StorageRefusedException> { MongoFailures.refusing("the snapshot") { throw beyond } }
+        fun failWith(failure: RuntimeException): Nothing = throw failure
+        assertThrows<StorageRefusedException> { MongoFailures.refusing("the snapshot") { failWith(beyond) } }
+        assertThrows<StorageRefusedException> { MongoFailures.refusing("the snapshot") { failWith(upsertTooLarge) } }
+            .cause.assert().isSameAs(upsertTooLarge)
         val other = MongoException(1, "another")
-        assertThrows<MongoException> { MongoFailures.refusing("the snapshot") { throw other } }
+        assertThrows<MongoException> { MongoFailures.refusing("the snapshot") { failWith(other) } }
             .assert().isSameAs(other)
         MongoFailures.refusing("the snapshot") { 1 }.assert().isEqualTo(1)
     }
@@ -374,6 +387,7 @@ class MongoFailuresTest {
         const val NOT_WRITABLE_PRIMARY = 10107
         const val DUPLICATE_KEY = 11000
         const val BSON_OBJECT_TOO_LARGE = 10334
+        const val UPSERT_TOO_LARGE = 17420
     }
 
     @Test

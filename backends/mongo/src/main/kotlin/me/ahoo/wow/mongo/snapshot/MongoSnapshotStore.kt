@@ -353,7 +353,9 @@ class MongoSnapshotStore(
     override suspend fun rewrite(snapshot: SnapshotRecord): Boolean = dispatcher.mongo {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
         val snapshots = collectionOf(snapshot.ref.type.name) ?: return@mongo false
-        upsert(snapshots, Filters.and(keyFilter(snapshot.ref), Filters.lte(VERSION, snapshot.version)), snapshot)
+        MongoFailures.refusing("the snapshot of ${snapshot.ref}") {
+            upsert(snapshots, Filters.and(keyFilter(snapshot.ref), Filters.lte(VERSION, snapshot.version)), snapshot)
+        }
     }
 
     /**
