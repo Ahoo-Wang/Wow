@@ -43,6 +43,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Flow.Publisher
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -170,14 +171,14 @@ internal class HttpTransport(
         withRetries(request, kind) { base ->
             val http = build(request, base, JSON_ACCEPT)
             val head = HeadMark(HttpResponse.BodyHandlers.ofPublisher())
-            within(request, boundOf(request), head, { client.sendAsync(http, head) }) { response ->
+            within(request, boundOf(request), head, { client.sendAsync(http, head) }) { response, body ->
                 val status = response.statusCode()
-                when (val body = readBytes(response.body(), kind)) {
-                    is Answer.Problem -> body
+                when (val read = readBytes(body, kind)) {
+                    is Answer.Problem -> read
                     is Answer.Ok -> if (status in SUCCESS) {
-                        body
+                        read
                     } else {
-                        Answer.Problem(Problems.read(status, response.headers(), body.value))
+                        Answer.Problem(Problems.read(status, response.headers(), read.value))
                     }
                 }
             }
@@ -222,9 +223,8 @@ internal class HttpTransport(
             val bound = boundOf(request)
             val http = build(request, base, EVENT_STREAM)
             val head = HeadMark(HttpResponse.BodyHandlers.ofPublisher())
-            within(request, bound, head, { client.sendAsync(http, head) }) { response ->
+            within(request, bound, head, { client.sendAsync(http, head) }) { response, body ->
                 val status = response.statusCode()
-                val body = response.body()
                 when {
                     status !in SUCCESS -> when (val read = readBytes(body, kind)) {
                         is Answer.Ok -> Answer.Problem(Problems.read(status, response.headers(), read.value))
@@ -265,7 +265,8 @@ internal class HttpTransport(
     /**
      * [answer] of one attempt's exchange with a target, which [send] starts, within [bound]: past it, an
      * [HttpTimeoutException], the request sent and not answered within its bound. Its end, or its cancellation,
-     * cancels the exchange if it is still open, which closes its connection.
+     * cancels the exchange if it is still open, and discards any late or abandoned response body publisher that was
+     * neither subscribed nor handed to the caller, releasing its connection (#9302).
      *
      * **Until the response's head, the JDK's verdict decides** (#6993). The JDK's own request timeout, which [build]
      * sets to the same bound, says whether the connection was made: an [HttpConnectTimeoutException] when it was not.
@@ -275,24 +276,44 @@ internal class HttpTransport(
      * the grace, is the request sent and not answered. Once the head is in, the JDK's timer no longer runs, and the
      * bound alone ends a slow body.
      */
-    private suspend fun <B, T : Any> within(
+    private suspend fun <T : Any> within(
         request: PeerRequest,
         bound: Duration,
-        head: HeadMark<B>,
-        send: () -> CompletableFuture<HttpResponse<B>>,
-        answer: suspend (HttpResponse<B>) -> T,
+        head: HeadMark<Publisher<List<ByteBuffer>>>,
+        send: () -> CompletableFuture<HttpResponse<Publisher<List<ByteBuffer>>>>,
+        answer: suspend (HttpResponse<Publisher<List<ByteBuffer>>>, Publisher<List<ByteBuffer>>) -> T,
     ): T {
         val exchange = send()
+        val subscribed = AtomicBoolean(false)
+        var handedOff = false
         try {
             // A copy is awaited, so the bound's cancellation leaves the exchange to give its own verdict.
-            withTimeoutOrNull(bound) { outcomeOf { answer(exchange.copy().await()) } }?.let { return it.getOrThrow() }
+            val outcome = withTimeoutOrNull(bound) {
+                outcomeOf {
+                    val response = exchange.copy().await()
+                    val raw = response.body()
+                    val tracked = Publisher<List<ByteBuffer>> { subscriber ->
+                        subscribed.set(true)
+                        raw.subscribe(subscriber)
+                    }
+                    answer(response, tracked)
+                }
+            }
+            if (outcome != null) {
+                if (outcome.isSuccess) handedOff = true
+                return outcome.getOrThrow()
+            }
             if (!head.arrived) {
                 val verdict = withTimeoutOrNull(VERDICT_GRACE) { outcomeOf { exchange.copy().await() } }
                 (verdict?.exceptionOrNull() as? HttpConnectTimeoutException)?.let { throw it }
             }
             throw unansweredWithin(request, bound)
         } finally {
-            exchange.cancel(true)
+            if (!handedOff && subscribed.compareAndSet(false, true)) {
+                // Register discard before cancel so an already-completed or racing response still releases its connection.
+                exchange.whenComplete { response, _ -> if (response != null) response.body().discard() }
+                exchange.cancel(true)
+            }
         }
     }
 
