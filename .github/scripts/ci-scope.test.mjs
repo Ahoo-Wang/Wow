@@ -15,7 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { scopes, unitPackages } from './ci-scope.mjs';
+import { jvmShards, scopes, unitPackages } from './ci-scope.mjs';
 
 const script = new URL('./ci-scope.mjs', import.meta.url).pathname;
 // The TypeScript scopes; `package` is derived from them, `jvm` gates the JVM jobs, and `architecture`,
@@ -851,7 +851,9 @@ test('the command reads the diff and runs everything without a base', () => {
       `imagePins=${value}\n` +
       `helm=${value}\n` +
       `deployKeys=${value}\n` +
-      `unitPackages=${value ? '["wow-client","wow-react","wow-generator","wow-view-store"]' : '[]'}\n`;
+      `unitPackages=${value ? '["wow-client","wow-react","wow-generator","wow-view-store"]' : '[]'}\n` +
+      `checkShards=${value ? '["host","apps","runtime","gradle-plugin","compiler","manifest-tools","rest"]' : '[]'}\n` +
+      `integrationShards=${value ? '["eshop","host","platform","kafka-elasticsearch-clickhouse","mongo-postgres"]' : '[]'}\n`;
     assert.equal(run({ BASE_SHA: base, HEAD_SHA: head }), output(false));
     assert.equal(
       run({ BASE_SHA: '0'.repeat(40), HEAD_SHA: head }),
@@ -1317,5 +1319,95 @@ test('the YAML of deploy/ checks its WOW_ variables, unless the JVM jobs run', (
       'deploy/eshop-ordering/values.yaml',
       'host/spring-boot/src/main/kotlin/A.kt',
     ]).deployKeys,
+  );
+});
+
+test('jvmShards narrows check and integration shards by the Gradle module dependency graph', () => {
+  const allCheck = [
+    'host',
+    'apps',
+    'runtime',
+    'gradle-plugin',
+    'compiler',
+    'manifest-tools',
+    'rest',
+  ];
+  const allInteg = [
+    'eshop',
+    'host',
+    'platform',
+    'kafka-elasticsearch-clickhouse',
+    'mongo-postgres',
+  ];
+
+  // Non-JVM paths select no JVM shards.
+  assert.deepEqual(jvmShards(['README.md']), {
+    checkShards: [],
+    integrationShards: [],
+  });
+
+  // Leaf service main change runs only its own check & integration shards.
+  assert.deepEqual(
+    jvmShards(['platform/analytics/catalog/server/src/main/kotlin/Foo.kt']),
+    {
+      checkShards: ['apps'],
+      integrationShards: ['platform'],
+    },
+  );
+
+  // Test-only integrationTest change in a backend runs only that backend's check & integration shard.
+  assert.deepEqual(
+    jvmShards([
+      'backends/clickhouse/src/integrationTest/kotlin/me/ahoo/wow/clickhouse/SinkTest.kt',
+    ]),
+    {
+      checkShards: ['rest'],
+      integrationShards: ['kafka-elasticsearch-clickhouse'],
+    },
+  );
+
+  // Test-only gradle-plugin change runs only the gradle-plugin shard.
+  assert.deepEqual(
+    jvmShards([
+      'compiler/gradle-plugin/src/test/kotlin/me/ahoo/wow/gradle/PluginTest.kt',
+    ]),
+    {
+      checkShards: ['gradle-plugin'],
+      integrationShards: [],
+    },
+  );
+
+  // Backend main change skips unrelated heavy shards (gradle-plugin, compiler, manifest-tools, other store).
+  const mongoMain = jvmShards([
+    'backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/MongoStore.kt',
+  ]);
+  assert.ok(mongoMain.checkShards.includes('rest'));
+  assert.ok(mongoMain.integrationShards.includes('mongo-postgres'));
+  assert.ok(!mongoMain.checkShards.includes('gradle-plugin'));
+  assert.ok(!mongoMain.checkShards.includes('compiler'));
+  assert.ok(
+    !mongoMain.integrationShards.includes('kafka-elasticsearch-clickhouse'),
+  );
+
+  // Root build, core API, KSP compiler, gradle-plugin main, BOM, or fullShards=true fail safe to all shards.
+  for (const path of [
+    'build.gradle.kts',
+    'api/api/src/main/kotlin/me/ahoo/wow/api/Wow.kt',
+    'compiler/compiler/src/main/kotlin/me/ahoo/wow/compiler/Processor.kt',
+    'compiler/gradle-plugin/src/main/kotlin/me/ahoo/wow/gradle/WowPlugin.kt',
+    'bom/bom/build.gradle.kts',
+    '*',
+  ]) {
+    assert.deepEqual(
+      jvmShards([path]),
+      { checkShards: allCheck, integrationShards: allInteg },
+      path,
+    );
+  }
+  assert.deepEqual(
+    jvmShards(['platform/analytics/catalog/server/src/main/kotlin/Foo.kt'], {
+      fullShards: true,
+    }),
+    { checkShards: allCheck, integrationShards: allInteg },
   );
 });

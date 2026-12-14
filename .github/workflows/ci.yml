@@ -68,6 +68,8 @@ jobs:
       typescript: ${{ steps.scope.outputs.typescript }}
       sdk: ${{ steps.scope.outputs.sdk }}
       unit-packages: ${{ steps.scope.outputs.unitPackages }}
+      check-shards: ${{ steps.scope.outputs.checkShards }}
+      integration-shards: ${{ steps.scope.outputs.integrationShards }}
       docs: ${{ steps.scope.outputs.docs }}
       view-engine: ${{ steps.scope.outputs.viewEngine }}
       package-docs: ${{ steps.scope.outputs.packageDocs }}
@@ -90,6 +92,9 @@ jobs:
       # and always stays on ubuntu-latest for external fork pull requests).
       heavy-runner: ${{ steps.runner.outputs.heavy }}
       medium-runner: ${{ steps.runner.outputs.medium }}
+      e2e-runner: ${{ steps.runner.outputs.e2e }}
+      heavy-check-shards: ${{ steps.runner.outputs.heavy-check-shards }}
+      heavy-integration-shards: ${{ steps.runner.outputs.heavy-integration-shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,6 +106,8 @@ jobs:
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_FULL_SHARDS: ${{ vars.WOW_GCP_FULL_SHARDS }}
         run: node .github/scripts/ci-scope.mjs
       - name: Select runners for this event
         id: runner
@@ -110,23 +117,43 @@ jobs:
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           HEAVY_RUNNER: ${{ vars.WOW_GCP_RUNNER_HEAVY }}
           MEDIUM_RUNNER: ${{ vars.WOW_GCP_RUNNER_MEDIUM }}
+          E2E_RUNNER: ${{ vars.WOW_GCP_E2E_RUNNER }}
+          ENABLE_ON_PUSH: ${{ vars.WOW_GCP_ENABLE_ON_PUSH }}
+          HEAVY_CHECK_SHARDS: ${{ vars.WOW_GCP_HEAVY_CHECK_SHARDS }}
+          HEAVY_INTEGRATION_SHARDS: ${{ vars.WOW_GCP_HEAVY_INTEGRATION_SHARDS }}
         run: |
           # External fork pull requests never run on self-hosted runners (public repo safety).
+          # Keep `push` to `main` on free `ubuntu-latest` by default (tunable via WOW_GCP_ENABLE_ON_PUSH)
+          # so back-to-back merges (whose older main runs get cancelled by concurrency) never steal
+          # GCP runner capacity from PRs waiting to merge; `gcp-cache-warm.yml` warms main's cache.
           trusted=false
-          if [ "$EVENT_NAME" != "pull_request" ] || [ "$PR_HEAD_REPO" = "$REPOSITORY" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$PR_HEAD_REPO" = "$REPOSITORY" ]; then
+            trusted=true
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            trusted=true
+          elif [ "$EVENT_NAME" = "push" ] && [ "${ENABLE_ON_PUSH:-false}" = "true" ]; then
             trusted=true
           fi
           heavy="ubuntu-latest"
           medium="ubuntu-latest"
+          e2e="ubuntu-latest"
           if [ "$trusted" = "true" ] && [ -n "$HEAVY_RUNNER" ]; then
             heavy="$HEAVY_RUNNER"
           fi
           if [ "$trusted" = "true" ] && [ -n "$MEDIUM_RUNNER" ]; then
             medium="$MEDIUM_RUNNER"
           fi
+          if [ "$trusted" = "true" ] && [ -n "$E2E_RUNNER" ]; then
+            e2e="$E2E_RUNNER"
+          fi
+          heavy_check="${HEAVY_CHECK_SHARDS:-gradle-plugin,runtime,rest,host}"
+          heavy_integration="${HEAVY_INTEGRATION_SHARDS:-eshop,host,mongo-postgres}"
           {
             echo "heavy=$heavy"
             echo "medium=$medium"
+            echo "e2e=$e2e"
+            echo "heavy-check-shards=,${heavy_check// /},"
+            echo "heavy-integration-shards=,${heavy_integration// /},"
           } >> "$GITHUB_OUTPUT"
 
   # Compiles every module, runs its unit tests (`:architecture:test` holds
@@ -139,24 +166,23 @@ jobs:
   check:
     name: Check (${{ matrix.shard }})${{ matrix.java != '25' && format(' / JDK {0}', matrix.java) || '' }}
     needs: scope
-    if: needs.scope.outputs.jvm == 'true'
+    if: needs.scope.outputs.jvm == 'true' && needs.scope.outputs.check-shards != '[]'
     timeout-minutes: 40
     runs-on: >-
-      ${{ (matrix.shard == 'gradle-plugin' || matrix.shard == 'runtime' || matrix.shard == 'rest' || matrix.shard == 'host') && needs.scope.outputs.heavy-runner || needs.scope.outputs.medium-runner }}
+      ${{ contains(needs.scope.outputs.heavy-check-shards, format(',{0},', matrix.shard)) && needs.scope.outputs.heavy-runner || needs.scope.outputs.medium-runner }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        shard: [host, apps, runtime, gradle-plugin, compiler, manifest-tools, rest]
+        # Canonical full shard list (checked by integration-shards.mjs & release-admission.mjs):
+        # all-shards: [host, apps, runtime, gradle-plugin, compiler, manifest-tools, rest]
+        shard: ${{ fromJSON(needs.scope.outputs.check-shards) }}
         # The tests on Temurin 25, as Wow runs (D368), and on workflow_dispatch (nightly and release admission) on
         # Temurin 21 too, the floor Wow supports (D29): the toolchain compiles for 21 either way, and only the test JVM
         # is 25 (`-Pwow.test.java`). The JDK 25 legs upload the coverage and rehearse the publications; the JDK 21 legs
         # only test.
         java: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["25", "21"]' || '["25"]') }}
-        include:
-          - shard: rest
-            publications: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -224,7 +250,7 @@ jobs:
       # documented three-module layout builds against that repository
       # (test/publication-consumer), as a user's build resolves a release.
       - name: Check the publications
-        if: matrix.publications && matrix.java == '25'
+        if: matrix.shard == 'rest' && matrix.java == '25'
         run: ./gradlew publicationCheck publicationConsumerCheck --stacktrace
       # Codecov's reports keep no closing-brace line, whether or not Codecov adjusts the upload.
       - name: Drop the closing-brace lines of the unit test coverage
@@ -337,30 +363,27 @@ jobs:
   integration:
     name: Integration Test (${{ matrix.shard }})${{ matrix.java != '25' && format(' / JDK {0}', matrix.java) || '' }}
     needs: scope
-    if: needs.scope.outputs.jvm == 'true'
+    if: needs.scope.outputs.jvm == 'true' && needs.scope.outputs.integration-shards != '[]'
     timeout-minutes: 40
     runs-on: >-
-      ${{ (matrix.shard == 'eshop' || matrix.shard == 'host' || matrix.shard == 'mongo-postgres') && needs.scope.outputs.heavy-runner || needs.scope.outputs.medium-runner }}
+      ${{ contains(needs.scope.outputs.heavy-integration-shards, format(',{0},', matrix.shard)) && needs.scope.outputs.heavy-runner || needs.scope.outputs.medium-runner }}
     permissions:
       contents: read
+    env:
+      # Canonical shard-to-project partition (checked by integration-shards.mjs & ci-scope.mjs).
+      INTEGRATION_PROJECTS_eshop: ':eshop-e2e :eshop-ordering-server'
+      INTEGRATION_PROJECTS_host: ':spring-boot'
+      INTEGRATION_PROJECTS_platform: ':cocache :spring-cloud :ops-server :view-store-server :analytics-catalog-server'
+      INTEGRATION_PROJECTS_kafka_elasticsearch_clickhouse: ':kafka :elasticsearch :clickhouse :routing-spike'
+      INTEGRATION_PROJECTS_mongo_postgres: ':mongo :postgres :migrate-data :lease-spike'
     strategy:
       fail-fast: false
       matrix:
-        # Each shard's projects are its `include` entry's; the scope job checks that the two lists agree.
-        shard: [eshop, host, platform, kafka-elasticsearch-clickhouse, mongo-postgres]
+        # Canonical full shard list (checked by integration-shards.mjs & release-admission.mjs):
+        # all-shards: [eshop, host, platform, kafka-elasticsearch-clickhouse, mongo-postgres]
+        shard: ${{ fromJSON(needs.scope.outputs.integration-shards) }}
         # On Temurin 25, and on workflow_dispatch on Temurin 21 too, as the check matrix.
         java: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["25", "21"]' || '["25"]') }}
-        include:
-          - shard: eshop
-            projects: :eshop-e2e :eshop-ordering-server
-          - shard: host
-            projects: :spring-boot
-          - shard: platform
-            projects: :cocache :spring-cloud :ops-server :view-store-server :analytics-catalog-server
-          - shard: kafka-elasticsearch-clickhouse
-            projects: :kafka :elasticsearch :clickhouse :routing-spike
-          - shard: mongo-postgres
-            projects: :mongo :postgres :migrate-data :lease-spike
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -401,17 +424,22 @@ jobs:
       - name: Run the integration tests with coverage on JDK ${{ matrix.java }}
         if: matrix.java == '25'
         env:
-          PROJECTS: ${{ matrix.projects }}
+          SHARD: ${{ matrix.shard }}
           JAVA: ${{ matrix.java }}
-        run: >-
-          ./gradlew :integrationTest :code-coverage-report:integrationCoverageReport
-          "-Pwow.integration.projects=$PROJECTS" "-Pwow.test.java=$JAVA"
-          "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_${JAVA}_X64" --stacktrace
+        run: |
+          var="INTEGRATION_PROJECTS_${SHARD//-/_}"
+          PROJECTS="${!var}"
+          ./gradlew :integrationTest :code-coverage-report:integrationCoverageReport \
+            "-Pwow.integration.projects=$PROJECTS" "-Pwow.test.java=$JAVA" \
+            "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_${JAVA}_X64" --stacktrace
       - name: Run the integration tests on JDK ${{ matrix.java }}
         if: matrix.java == '21'
         env:
-          PROJECTS: ${{ matrix.projects }}
-        run: ./gradlew :integrationTest "-Pwow.integration.projects=$PROJECTS" --stacktrace
+          SHARD: ${{ matrix.shard }}
+        run: |
+          var="INTEGRATION_PROJECTS_${SHARD//-/_}"
+          PROJECTS="${!var}"
+          ./gradlew :integrationTest "-Pwow.integration.projects=$PROJECTS" --stacktrace
       - name: Drop the closing-brace lines of the integration test coverage
         if: matrix.java == '25'
         run: node .github/scripts/jacoco-braces.mjs ./test/code-coverage-report/build/reports/jacoco/integrationCoverageReport/integrationCoverageReport.xml
@@ -982,7 +1010,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.helm == 'true'
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.e2e-runner }}
     permissions:
       contents: read
     steps:
@@ -1046,7 +1074,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.view-store-contract == 'true'
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.e2e-runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1115,7 +1143,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.migrate-data-image == 'true'
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.e2e-runner }}
     permissions:
       contents: read
     defaults:
@@ -1395,7 +1423,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.web == 'true'
     timeout-minutes: 40
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.e2e-runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1516,7 +1544,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.ops-console == 'true'
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.e2e-runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1639,7 +1667,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.catalog-console == 'true'
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.scope.outputs.e2e-runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -70,6 +70,13 @@ resource "google_secret_manager_secret_iam_member" "dispatcher_app_key" {
   member    = "serviceAccount:${google_service_account.dispatcher.email}"
 }
 
+# Dedicated identity for Cloud Scheduler periodic reconciliation (sweeps TERMINATED VMs & drains empty slots).
+resource "google_service_account" "reconcile_invoker" {
+  account_id   = "wow-ci-reconcile-sa"
+  display_name = "Wow CI Periodic Reconciler"
+  depends_on   = [google_project_service.apis]
+}
+
 # Scale-to-zero Cloud Run v2 service ($0 idle cost, within free tier).
 resource "google_cloud_run_v2_service" "dispatcher" {
   name     = "wow-ci-dispatcher"
@@ -155,6 +162,10 @@ resource "google_cloud_run_v2_service" "dispatcher" {
         value = var.billing_account_id != "" ? google_service_account.budget_invoker[0].email : ""
       }
       env {
+        name  = "RECONCILE_INVOKER_SA_EMAIL"
+        value = google_service_account.reconcile_invoker.email
+      }
+      env {
         name = "GITHUB_WEBHOOK_SECRET"
         value_source {
           secret_key_ref {
@@ -189,4 +200,28 @@ resource "google_cloud_run_v2_service_iam_member" "dispatcher_public" {
   name     = google_cloud_run_v2_service.dispatcher.name
   role     = "roles/run.invoker"
   member   = "allUsers"
+}
+
+# Periodic 2-minute reconciler: sweeps TERMINATED VMs and fills any idle capacity slots
+# left behind after transient quota limits or cancelled workflow runs.
+resource "google_cloud_scheduler_job" "dispatcher_reconcile" {
+  name             = "wow-ci-dispatcher-reconcile"
+  region           = var.region
+  description      = "Sweep TERMINATED runner VMs and drain queued GCP CI jobs into free slots"
+  schedule         = "*/2 * * * *"
+  time_zone        = "Etc/UTC"
+  attempt_deadline = "120s"
+
+  http_target {
+    http_method = "POST"
+    uri         = "${google_cloud_run_v2_service.dispatcher.uri}/reconcile"
+    oidc_token {
+      service_account_email = google_service_account.reconcile_invoker.email
+    }
+  }
+
+  depends_on = [
+    google_project_service.apis,
+    google_cloud_run_v2_service.dispatcher,
+  ]
 }

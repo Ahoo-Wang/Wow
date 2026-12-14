@@ -16,7 +16,12 @@ See [README.zh-CN.md](README.zh-CN.md) for the Chinese guide.
 | Variable | Example Value | Purpose |
 | --- | --- | --- |
 | `WOW_GCP_RUNNER_HEAVY` | `gcp-c3d-16` | 16 vCPU / 64 GB Spot VMs for heaviest shards (`gradle-plugin`, `runtime`, `rest`, `host`, `integration` heavy shards, `ga-e2e`, `dokka`, `gcp-cache-warm`). |
-| `WOW_GCP_RUNNER_MEDIUM` | `gcp-c3d-8` | 8 vCPU / 32 GB Spot VMs for medium JVM/integration shards (`apps`, `compiler`, `manifest-tools`, `platform`, `kafka-elasticsearch-clickhouse`). Leave unset to keep those on `ubuntu-latest`. |
+| `WOW_GCP_RUNNER_MEDIUM` | `gcp-c3d-8` | Optional 8 vCPU / 32 GB Spot VMs for medium JVM/integration shards. Leave unset on GitHub Pro/Team to stack 40+ free `ubuntu-latest` runners alongside GCP 16-vCPU VMs. |
+| `WOW_GCP_E2E_RUNNER` | `ubuntu-latest` | Optional runner label for the 6 E2E/Helm/image jobs; defaults to free `ubuntu-latest` so they never consume GCP slots. |
+| `WOW_GCP_ENABLE_ON_PUSH` | `false` | Optional `'true'` to also run `push` to `main` CI on GCP; defaults to `'false'` so rapid merges (cancelled by concurrency) never steal GCP slots from PRs. |
+| `WOW_GCP_HEAVY_CHECK_SHARDS` | `gradle-plugin,runtime,rest,host` | Optional comma-separated `Check` shards assigned to `WOW_GCP_RUNNER_HEAVY` (tunable without a PR). |
+| `WOW_GCP_HEAVY_INTEGRATION_SHARDS` | `eshop,host,mongo-postgres` | Optional comma-separated `Integration Test` shards assigned to `WOW_GCP_RUNNER_HEAVY` (tunable without a PR). |
+| `WOW_GCP_FULL_SHARDS` | `false` | Optional `'true'` to force all 7 `Check` + 5 `Integration Test` shards on every PR instead of module-dependency-graph scoping. |
 | `WOW_GCP_RUNNER_BENCH` | `gcp-c3d-8-ondemand` | Dedicated non-Spot 8 vCPU VM for low-noise `bench.yml` measurements. |
 | `WOW_GCP_CACHE_WARM_ENABLED` | `true` | Enables `.github/workflows/gcp-cache-warm.yml` on pushes to `main`. |
 | `WOW_GRADLE_CACHE_URL` | `https://cache.example.com/cache/` | Optional public read-only HTTPS cache URL for GitHub-hosted fallback runners (VPC runners automatically use `$0`-egress `WOW_GRADLE_CACHE_INTERNAL_URL`). |

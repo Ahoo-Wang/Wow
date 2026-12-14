@@ -14,7 +14,12 @@
 | 变量名 | 推荐值 | 说明 |
 | --- | --- | --- |
 | `WOW_GCP_RUNNER_HEAVY` | `gcp-c3d-16` | 16 vCPU / 64 GB Spot VM，承接最重的分片（`gradle-plugin`、`runtime`、`rest`、`host`、重型 `integration` 分片、`ga-e2e`、`dokka`、`gcp-cache-warm`）。 |
-| `WOW_GCP_RUNNER_MEDIUM` | `gcp-c3d-8` | 8 vCPU / 32 GB Spot VM，承接中等 JVM/集成测试分片（`apps`、`compiler`、`manifest-tools`、`platform`、`kafka-elasticsearch-clickhouse`；轻量 E2E/Helm/镜像任务保留在免费 `ubuntu-latest` 以避免挤占 GCP 并发槽位）。 |
+| `WOW_GCP_RUNNER_MEDIUM` | `gcp-c3d-8` | 可选：8 vCPU / 32 GB Spot VM。GitHub Pro/Team 建议留空，让中等分片走免费 `ubuntu-latest`（40+ 并发），与 GCP 16 核强机叠加成混合高并发车队。 |
+| `WOW_GCP_E2E_RUNNER` | `ubuntu-latest` | 可选：6 个轻量 E2E/Helm/镜像任务的 Runner 标签，默认免费 `ubuntu-latest`（不占 GCP 槽位）。 |
+| `WOW_GCP_ENABLE_ON_PUSH` | `false` | 可选：`true` 时 `main` 分支 `push` CI 也走 GCP；默认 `false` 走免费 `ubuntu-latest`，避免高频合并被取消的 `main` 运行抢占待合并 PR 算力。 |
+| `WOW_GCP_HEAVY_CHECK_SHARDS` | `gradle-plugin,runtime,rest,host` | 可选：逗号分隔的 `Check` 重分片列表（免 PR 秒调）。 |
+| `WOW_GCP_HEAVY_INTEGRATION_SHARDS` | `eshop,host,mongo-postgres` | 可选：逗号分隔的 `Integration Test` 重分片列表（免 PR 秒调）。 |
+| `WOW_GCP_FULL_SHARDS` | `false` | 可选：`true` 时强制所有 PR 跑满全部 12 个 JVM/集成测试分片（默认按 Gradle 模块依赖图精准裁剪）。 |
 | `WOW_GCP_RUNNER_BENCH` | `gcp-c3d-8-ondemand` | 独享非 Spot 8 vCPU VM，用于 `bench.yml` 低噪声性能基准测试（可充分消化 `$300` 一次性赠金）。 |
 | `WOW_GCP_CACHE_WARM_ENABLED` | `true` | 开启 `main` 分支合入后的共享 Gradle Build Cache 预热工作流（`.github/workflows/gcp-cache-warm.yml`）。 |
 | `WOW_GRADLE_CACHE_URL` | `https://cache.你的域名/cache/` | 可选：供 GitHub-hosted 回退 Runner 读取的公网 HTTPS 只读缓存地址（GCP 内网 Runner 自动优先走 `$0` 流量的 `WOW_GRADLE_CACHE_INTERNAL_URL`）。 |
