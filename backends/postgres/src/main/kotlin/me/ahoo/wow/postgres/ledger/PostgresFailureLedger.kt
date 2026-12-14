@@ -244,6 +244,7 @@ class PostgresFailureLedger(
             setLong(1, amendment.at)
             setKey(subscription, ref, first = 2)
             setLong(KEY_COLUMNS + 2, amendment.revision)
+            setNullableLong(KEY_COLUMNS + 3, amendment.failedAt)
         }
 
         is ParkedAmendment.MarkRecoverable -> tables.markRecoverable to {
@@ -262,6 +263,7 @@ class PostgresFailureLedger(
             setLong(1, amendment.at)
             setKey(subscription, ref, first = 2)
             setLong(KEY_COLUMNS + 2, amendment.revision)
+            setNullableLong(KEY_COLUMNS + 3, amendment.failedAt)
         }
 
         // A claim schedules the entry for when it ends: the request stays, for what it asks to settle.
@@ -269,11 +271,13 @@ class PostgresFailureLedger(
             setLong(1, amendment.until)
             setKey(subscription, ref, first = 2)
             setLong(KEY_COLUMNS + 2, amendment.revision)
+            setNullableLong(KEY_COLUMNS + 3, amendment.failedAt)
         }
 
         is ParkedAmendment.TakeRequest -> tables.takeRequest to {
             setKey(subscription, ref)
             setLong(KEY_COLUMNS + 1, amendment.revision)
+            setNullableLong(KEY_COLUMNS + 2, amendment.failedAt)
         }
 
         is ParkedAmendment.Restate -> tables.restate to {
@@ -285,6 +289,7 @@ class PostgresFailureLedger(
             setString(RESTATE_SPEC + SPEC_COLUMNS, WireNames.of(amendment.recoverable))
             setKey(subscription, ref, first = RESTATE_SPEC + SPEC_COLUMNS + 1)
             setLong(RESTATE_SPEC + SPEC_COLUMNS + KEY_COLUMNS + 1, amendment.revision)
+            setNullableLong(RESTATE_SPEC + SPEC_COLUMNS + KEY_COLUMNS + 2, amendment.parking)
         }
 
         else -> null

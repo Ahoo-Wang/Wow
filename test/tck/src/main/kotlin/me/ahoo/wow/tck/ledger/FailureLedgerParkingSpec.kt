@@ -327,6 +327,59 @@ abstract class FailureLedgerParkingSpec {
         }
     }
 
+    @Test
+    fun `revision amendments naming a parking must not land on a resolved and reparked entry at revision 0 (#9385)`():
+        Unit = runBlocking {
+        val first = FAILED_AT
+        val second = FAILED_AT + 50
+        ledger.park(entry(1, first, reason = "first")).assert().isTrue()
+        ledger.resolveAnywhere(subscription, ref, parking = first).assert().isNotNull()
+        ledger.park(
+            entry(2, second, reason = "second")
+                .copyWith(request = LedgerRequest.RETRY, recoverable = Recoverable.UNRECOVERABLE),
+        ).assert().isTrue()
+        val standing = parked()
+        standing.revision.assert().isEqualTo(0)
+
+        val stale = listOf(
+            ParkedAmendment.Schedule(0, ParkedAggregate.NEVER, failedAt = first),
+            ParkedAmendment.ClaimRetry(0, first + 10, failedAt = first),
+            ParkedAmendment.TakeRequest(0, failedAt = first),
+            ParkedAmendment.ClaimRequest(0, first + CLAIM, failedAt = first),
+            ParkedAmendment.Restate(0, "stale", first, 5, first + 5, SPEC, Recoverable.RECOVERABLE, parking = first),
+        )
+        stale.forEach { ledger.amend(subscription, ref, it).assert().describedAs("$it must not match F2").isNull() }
+        parked().assert().isEqualTo(standing)
+
+        val scheduled = ledger.amend(subscription, ref, ParkedAmendment.Schedule(0, second + 100, second))!!
+        scheduled.nextAttemptAt.assert().isEqualTo(second + 100)
+        val claimedReq =
+            ledger.amend(subscription, ref, ParkedAmendment.ClaimRequest(scheduled.revision, second + CLAIM, second))!!
+        claimedReq.nextAttemptAt.assert().isEqualTo(second + CLAIM)
+        val taken = ledger.amend(subscription, ref, ParkedAmendment.TakeRequest(claimedReq.revision, second))!!
+        taken.request.assert().isNull()
+        val claimedRetry =
+            ledger.amend(subscription, ref, ParkedAmendment.ClaimRetry(taken.revision, second + 10, second))!!
+        claimedRetry.retries.assert().isEqualTo(1)
+        val restated = ledger.amend(
+            subscription,
+            ref,
+            ParkedAmendment.Restate(
+                claimedRetry.revision,
+                "restated",
+                second + 20,
+                4,
+                second + 15,
+                SPEC,
+                Recoverable.RECOVERABLE,
+                second,
+            ),
+        )!!
+        restated.failedAt.assert().isEqualTo(second + 20)
+        restated.retries.assert().isEqualTo(4)
+        restated.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
+    }
+
     private companion object {
         const val INCARNATION = "5b6f1e0c-7a2e-4c1a-9d8e-2f4b6c8a0e1d"
         const val CONTEXT = "ledger-parking"

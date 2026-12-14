@@ -578,13 +578,17 @@ private fun ParkedAggregate.readOf(amendment: ParkedAmendment): Long = when (ame
     is ParkedAmendment.MarkRecoverable, is ParkedAmendment.ApplyRetrySpec, is ParkedAmendment.Request -> revision
 }
 
-/** Whether this entry is the parking an operator's [amendment] names by its failure time, or it names none. */
+/** Whether this entry is the parking [amendment] names by its failure time, or it names none. */
 private fun ParkedAggregate.isParking(amendment: ParkedAmendment): Boolean {
     val parking = when (amendment) {
+        is ParkedAmendment.ClaimRetry -> amendment.failedAt
         is ParkedAmendment.MarkRecoverable -> amendment.failedAt
         is ParkedAmendment.ApplyRetrySpec -> amendment.failedAt
         is ParkedAmendment.Request -> amendment.failedAt
-        else -> null
+        is ParkedAmendment.Schedule -> amendment.failedAt
+        is ParkedAmendment.TakeRequest -> amendment.failedAt
+        is ParkedAmendment.ClaimRequest -> amendment.failedAt
+        is ParkedAmendment.Restate -> amendment.parking
     }
     return parking == null || parking == failedAt
 }

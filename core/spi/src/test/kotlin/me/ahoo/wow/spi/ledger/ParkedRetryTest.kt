@@ -153,6 +153,52 @@ class ParkedRetryTest {
     }
 
     @Test
+    fun `revision amendments naming a parking apply only while the entry is that parking (#9385)`() {
+        val otherParking = FAILED_AT + 50
+        val requested = entry.copyWith(request = LedgerRequest.RETRY)
+
+        entry.amended(ParkedAmendment.ClaimRetry(0, 5, otherParking)).assert().isNull()
+        entry.amended(ParkedAmendment.ClaimRetry(0, 5, FAILED_AT))!!.retries.assert().isEqualTo(1)
+
+        entry.amended(ParkedAmendment.Schedule(0, ParkedAggregate.NEVER, otherParking)).assert().isNull()
+        entry.amended(ParkedAmendment.Schedule(0, ParkedAggregate.NEVER, FAILED_AT))!!
+            .nextAttemptAt.assert().isEqualTo(ParkedAggregate.NEVER)
+
+        requested.amended(ParkedAmendment.TakeRequest(0, otherParking)).assert().isNull()
+        requested.amended(ParkedAmendment.TakeRequest(0, FAILED_AT))!!.request.assert().isNull()
+
+        requested.amended(ParkedAmendment.ClaimRequest(0, 7, otherParking)).assert().isNull()
+        requested.amended(ParkedAmendment.ClaimRequest(0, 7, FAILED_AT))!!.nextAttemptAt.assert().isEqualTo(7)
+
+        val staleRestate = ParkedAmendment.Restate.of(
+            0,
+            "restated",
+            FAILED_AT + 1,
+            2,
+            FAILED_AT + 2,
+            spec,
+            Recoverable.UNRECOVERABLE,
+            otherParking,
+        )
+        entry.amended(staleRestate).assert().isNull()
+        val matchingRestate = ParkedAmendment.Restate.of(
+            0,
+            "restated",
+            FAILED_AT + 1,
+            2,
+            FAILED_AT + 2,
+            spec,
+            Recoverable.UNRECOVERABLE,
+            FAILED_AT,
+        )
+        entry.amended(matchingRestate)!!.let {
+            it.failedAt.assert().isEqualTo(FAILED_AT + 1)
+            it.retries.assert().isEqualTo(2)
+            it.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+        }
+    }
+
+    @Test
     fun `an entry placed as another keeps its retry state, at the next revision and unscheduled`() {
         val state = entry.copyWith(retries = 2, nextAttemptAt = ParkedAggregate.NEVER, revision = 4)
         val moved = ParkedAggregate(entry.subscription, entry.ref, 3, 6, "moved", FAILED_AT + 1, 60, retries = 9)

@@ -156,6 +156,7 @@ internal class CompensationPlan(
             lastRetryAt = target.lastRetryAt,
             retrySpec = target.retrySpec,
             recoverable = target.recoverable,
+            parking = parked.failedAt,
         )
         val restated = checkNotNull(parked.amended(restate))
         return restate.takeUnless {
@@ -365,7 +366,19 @@ internal class CompensationImporter(
             // Null when the entry changed since it was read: V10 or an operator wrote it, and it is theirs now.
             return if (ledger.amend(entry.subscription, entry.ref, restate) != null) Outcome.RESTATED else Outcome.ALREADY
         }
-        return if (ledger.park(entry)) Outcome.IMPORTED else Outcome.ALREADY
+        if (!ledger.park(entry)) {
+            return Outcome.ALREADY
+        }
+        if (parked != null) {
+            // FailureLedger.park keeps the replaced later-version entry's retry state and advances failedAt on a tie
+            // (#8988); restate the merged entry so this earlier execution's retry state and failedAt stand (#9386).
+            val merged = ledger.parked(entry.subscription, entry.ref)
+            val restate = merged?.let { compensation.restateOf(it, entry, execution) }
+            if (restate != null) {
+                ledger.amend(entry.subscription, entry.ref, restate)
+            }
+        }
+        return Outcome.IMPORTED
     }
 
     private fun unresolved(execution: NineXExecutionFailed, reason: String): Outcome {

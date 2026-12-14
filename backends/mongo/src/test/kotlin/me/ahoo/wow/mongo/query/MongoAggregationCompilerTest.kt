@@ -127,6 +127,33 @@ class MongoAggregationCompilerTest {
     }
 
     @Test
+    fun `an expression histogram guards bucket overflow with finiteDouble (#9387)`() {
+        val compiled = json(
+            AggregationQuery(
+                groupBy = listOf(
+                    AggregationGroup.Histogram(
+                        alias = "bucket",
+                        interval = 0.5,
+                        expression = AggregationExpression.Binary(
+                            AggregationExpressionOperator.MULTIPLY,
+                            AggregationExpression.Field(AMOUNT),
+                            AggregationExpression.Constant(3e307),
+                        ),
+                    ),
+                ),
+                metrics = listOf(AggregationMetric.Count("count")),
+            ),
+        )
+        compiled.assert()
+            .contains(
+                """{"${'$'}multiply": [{"${'$'}floor": {"${'$'}divide": ["${'$'}${'$'}value", 0.5]}}, 0.5]}, null]}}}}, """ +
+                    """"in": {"${'$'}cond": [{"${'$'}and": [{"${'$'}ne": ["${'$'}${'$'}value", null]}, """ +
+                    """{"${'$'}gte": ["${'$'}${'$'}value", -1.7976931348623157E+308]}, """ +
+                    """{"${'$'}lte": ["${'$'}${'$'}value", 1.7976931348623157E+308]}]}, "${'$'}${'$'}value", null]}}""",
+            )
+    }
+
+    @Test
     fun `date groups decode an epoch and leave out records without one`() {
         val compiled = json(
             AggregationQuery(

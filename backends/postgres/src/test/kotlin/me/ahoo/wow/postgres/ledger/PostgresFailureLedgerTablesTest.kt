@@ -15,12 +15,24 @@ package me.ahoo.wow.postgres.ledger
 
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.postgres.PostgresIdentifiers
+import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
+import java.sql.Connection
+import java.sql.PreparedStatement
 import java.sql.ResultSet
+import java.sql.Types
+import javax.sql.DataSource
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The failure ledger's derived index names stay within PostgreSQL's 63-byte identifier limit and distinct from each
@@ -100,6 +112,70 @@ class PostgresFailureLedgerTablesTest {
         val absent = PostgresFailureLedger.entryOf(rowWith(null))
         absent.request.assert().isNull()
         absent.unknownRequest.assert().isNull()
+    }
+
+    @Test
+    fun `revision amendments fence on both revision and parking failure time (#9385)`(): Unit = runBlocking {
+        val tables = PostgresFailureLedgerTables(PostgresFailureLedger.DEFAULT_TABLE)
+        listOf(tables.claimRetry, tables.schedule, tables.takeRequest, tables.restate).forEach { sql ->
+            sql.assert().contains("AND revision = ? AND failed_at = coalesce(?::bigint, failed_at)")
+        }
+
+        val subscription = SubscriptionId("shop", "projection")
+        val ref = AggregateType("shop", "order").ref("t", "o-1")
+        val spec = ParkedRetrySpec.of(3, 5.seconds, 10.seconds)
+
+        suspend fun runAmend(amendment: ParkedAmendment): Pair<String, PreparedStatement> {
+            val capturedSql = mutableListOf<String>()
+            val rows: ResultSet = mockk(relaxed = true) { every { next() } returns false }
+            val statement: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns rows }
+            val connection: Connection = mockk(relaxed = true) {
+                every { autoCommit } returns true
+                every { prepareStatement(any()) } answers {
+                    capturedSql += firstArg<String>()
+                    statement
+                }
+            }
+            val dataSource: DataSource = mockk { every { getConnection() } returns connection }
+            val ledger = PostgresFailureLedger(dataSource, dispatcher = Dispatchers.Unconfined)
+            ledger.amend(subscription, ref, amendment).assert().isNull()
+            return capturedSql.single() to statement
+        }
+
+        runAmend(ParkedAmendment.ClaimRetry(2L, 500L, 100L)).let { (sql, stmt) ->
+            sql.assert().isEqualTo(tables.claimRetry)
+            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 2, 2L) }
+            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 3, 100L) }
+        }
+        runAmend(ParkedAmendment.ClaimRetry(2L, 500L, null)).let { (_, stmt) ->
+            verify { stmt.setNull(PostgresFailureLedger.KEY_COLUMNS + 3, Types.BIGINT) }
+        }
+
+        runAmend(ParkedAmendment.Schedule(3L, 600L, 101L)).let { (sql, stmt) ->
+            sql.assert().isEqualTo(tables.schedule)
+            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 2, 3L) }
+            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 3, 101L) }
+        }
+        runAmend(ParkedAmendment.ClaimRequest(4L, 700L, 102L)).let { (sql, stmt) ->
+            sql.assert().isEqualTo(tables.schedule)
+            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 2, 4L) }
+            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 3, 102L) }
+        }
+        runAmend(ParkedAmendment.TakeRequest(5L, 103L)).let { (sql, stmt) ->
+            sql.assert().isEqualTo(tables.takeRequest)
+            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 1, 5L) }
+            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 2, 103L) }
+        }
+        runAmend(
+            ParkedAmendment.Restate(6L, "restated", 200L, 1, 150L, spec, Recoverable.UNRECOVERABLE, 104L),
+        ).let { (sql, stmt) ->
+            sql.assert().isEqualTo(tables.restate)
+            val revIndex = PostgresFailureLedger.RESTATE_SPEC +
+                PostgresFailureLedger.SPEC_COLUMNS +
+                PostgresFailureLedger.KEY_COLUMNS + 1
+            verify { stmt.setLong(revIndex, 6L) }
+            verify { stmt.setLong(revIndex + 1, 104L) }
+        }
     }
 
     private companion object {

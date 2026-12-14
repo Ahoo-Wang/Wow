@@ -27,12 +27,18 @@ import me.ahoo.wow.api.ledger.Recoverable
 @WowSpi
 sealed interface ParkedAmendment {
     /**
-     * Claims an automatic retry: when the entry is still at [revision], the one read, it has made one more retry,
-     * started [at] (epoch milliseconds).
+     * Claims an automatic retry: when the entry is still at [revision], the one read, and is still the parking that
+     * failed at [failedAt] (when given), it has made one more retry, started [at] (epoch milliseconds). Null [failedAt]
+     * matches any parking at [revision]; the owner always sends the entry's failure time so a resolve and new park at
+     * revision 0 is never claimed (#9385).
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
-    class ClaimRetry @InternalWowApi constructor(val revision: Long, val at: Long) : ParkedAmendment {
+    class ClaimRetry @InternalWowApi constructor(
+        val revision: Long,
+        val at: Long,
+        val failedAt: Long? = null,
+    ) : ParkedAmendment {
         init {
             require(revision >= 0) { "A ledger revision is never negative." }
         }
@@ -42,14 +48,15 @@ sealed interface ParkedAmendment {
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "ClaimRetry(revision=$revision, at=$at)"
+        override fun toString(): String = "ClaimRetry(revision=$revision, at=$at, failedAt=$failedAt)"
 
-        private fun valueFields(): List<Any?> = listOf(revision, at)
+        private fun valueFields(): List<Any?> = listOf(revision, at, failedAt)
 
         companion object {
             /** A ClaimRetry of the given fields; parameters added later come last, with a default. */
             @JvmStatic
-            fun of(revision: Long, at: Long): ClaimRetry = ClaimRetry(revision, at)
+            @JvmOverloads
+            fun of(revision: Long, at: Long, failedAt: Long? = null): ClaimRetry = ClaimRetry(revision, at, failedAt)
         }
     }
 
@@ -148,13 +155,18 @@ sealed interface ParkedAmendment {
 
     /**
      * Records when the owner of the entry's partition next looks at it: when the entry is still at [revision], the one
-     * the owner read, it is scheduled [at] (epoch milliseconds, [ParkedAggregate.NEVER] for an entry that is not
-     * retried automatically). So a claim, a repark or an operator's change made since the owner read the entry is never
-     * covered by a schedule computed before it.
+     * the owner read, and is still the parking that failed at [failedAt] (when given), it is scheduled [at] (epoch
+     * milliseconds, [ParkedAggregate.NEVER] for an entry that is not retried automatically). So a claim, a repark, a
+     * resolve followed by a new park at revision 0 (#9385) or an operator's change made since the owner read the entry
+     * is never covered by a schedule computed before it.
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
-    class Schedule @InternalWowApi constructor(val revision: Long, val at: Long) : ParkedAmendment {
+    class Schedule @InternalWowApi constructor(
+        val revision: Long,
+        val at: Long,
+        val failedAt: Long? = null,
+    ) : ParkedAmendment {
         init {
             require(revision >= 0) { "A ledger revision is never negative." }
         }
@@ -164,25 +176,30 @@ sealed interface ParkedAmendment {
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "Schedule(revision=$revision, at=$at)"
+        override fun toString(): String = "Schedule(revision=$revision, at=$at, failedAt=$failedAt)"
 
-        private fun valueFields(): List<Any?> = listOf(revision, at)
+        private fun valueFields(): List<Any?> = listOf(revision, at, failedAt)
 
         companion object {
             /** A Schedule of the given fields; parameters added later come last, with a default. */
             @JvmStatic
-            fun of(revision: Long, at: Long): Schedule = Schedule(revision, at)
+            @JvmOverloads
+            fun of(revision: Long, at: Long, failedAt: Long? = null): Schedule = Schedule(revision, at, failedAt)
         }
     }
 
     /**
      * Takes the operator's request the owner read off the entry: when the entry is still at [revision], the one read,
-     * it no longer holds a request. An owner takes off a request that what it asks cannot settle, a retry of an entry
-     * that can only be skipped ([ParkedAggregate.skipOnly]); one it runs it claims ([ClaimRequest]).
+     * and is still the parking that failed at [failedAt] (when given), it no longer holds a request. An owner takes off
+     * a request that what it asks cannot settle, a retry of an entry that can only be skipped
+     * ([ParkedAggregate.skipOnly]); one it runs it claims ([ClaimRequest]).
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
-    class TakeRequest @InternalWowApi constructor(val revision: Long) : ParkedAmendment {
+    class TakeRequest @InternalWowApi constructor(
+        val revision: Long,
+        val failedAt: Long? = null,
+    ) : ParkedAmendment {
         init {
             require(revision >= 0) { "A ledger revision is never negative." }
         }
@@ -192,28 +209,34 @@ sealed interface ParkedAmendment {
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "TakeRequest(revision=$revision)"
+        override fun toString(): String = "TakeRequest(revision=$revision, failedAt=$failedAt)"
 
-        private fun valueFields(): List<Any?> = listOf(revision)
+        private fun valueFields(): List<Any?> = listOf(revision, failedAt)
 
         companion object {
             /** A TakeRequest of the given fields; parameters added later come last, with a default. */
             @JvmStatic
-            fun of(revision: Long): TakeRequest = TakeRequest(revision)
+            @JvmOverloads
+            fun of(revision: Long, failedAt: Long? = null): TakeRequest = TakeRequest(revision, failedAt)
         }
     }
 
     /**
      * Claims the operator's request the owner read, which it runs, [until] a time (epoch milliseconds): when the entry
-     * is still at [revision], the one read, the request stays on it and the entry is scheduled for [until]
-     * ([ParkedAggregate.nextAttemptAt]), so no owner's scan ([FailureLedger.due]) runs the request again before then.
-     * What the request asks settles it: a skip resolves the entry, a retry resolves it or parks it anew, which clears
-     * the request. A run that ends before (a stop, a node that dies) leaves the request to whichever owner reads the
-     * entry once the claim has lapsed. An operator's change of the entry ends the claim, as it ends a schedule.
+     * is still at [revision], the one read, and is still the parking that failed at [failedAt] (when given), the
+     * request stays on it and the entry is scheduled for [until] ([ParkedAggregate.nextAttemptAt]), so no owner's scan
+     * ([FailureLedger.due]) runs the request again before then. What the request asks settles it: a skip resolves the
+     * entry, a retry resolves it or parks it anew, which clears the request. A run that ends before (a stop, a node
+     * that dies) leaves the request to whichever owner reads the entry once the claim has lapsed. An operator's change
+     * of the entry ends the claim, as it ends a schedule.
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
-    class ClaimRequest @InternalWowApi constructor(val revision: Long, val until: Long) : ParkedAmendment {
+    class ClaimRequest @InternalWowApi constructor(
+        val revision: Long,
+        val until: Long,
+        val failedAt: Long? = null,
+    ) : ParkedAmendment {
         init {
             require(revision >= 0) { "A ledger revision is never negative." }
         }
@@ -223,26 +246,29 @@ sealed interface ParkedAmendment {
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "ClaimRequest(revision=$revision, until=$until)"
+        override fun toString(): String = "ClaimRequest(revision=$revision, until=$until, failedAt=$failedAt)"
 
-        private fun valueFields(): List<Any?> = listOf(revision, until)
+        private fun valueFields(): List<Any?> = listOf(revision, until, failedAt)
 
         companion object {
             /** A ClaimRequest of the given fields; parameters added later come last, with a default. */
             @JvmStatic
-            fun of(revision: Long, until: Long): ClaimRequest = ClaimRequest(revision, until)
+            @JvmOverloads
+            fun of(revision: Long, until: Long, failedAt: Long? = null): ClaimRequest =
+                ClaimRequest(revision, until, failedAt)
         }
     }
 
     /**
      * Restates the entry as another record of the same failure holds it now: when the entry is still at [revision], the
-     * one read, it is parked for [reason] since [failedAt], with [retries] retries made, the last one started at
-     * [lastRetryAt], under [retrySpec], marked [recoverable]. An operator's request stays, for the partition's owner.
+     * one read, and is still the parking that failed at [parking] (when given), it is parked for [reason] since
+     * [failedAt], with [retries] retries made, the last one started at [lastRetryAt], under [retrySpec], marked
+     * [recoverable]. An operator's request stays, for the partition's owner.
      *
      * It is the import of 9.x compensations' amendment, not an operator's: the import parked the entry for a 9.x
      * execution that 9.x went on retrying until the cut-over, and brings the entry up to what 9.x holds of it now.
-     * Applying only at the revision read, it never covers a write since: a retry V10 made of the entry, an operator's
-     * change, a repark or a re-home.
+     * Applying only at the revision and parking read (#9385), it never covers a write since: a retry V10 made of the
+     * entry, an operator's change, a repark, a resolve and new park at revision 0, or a re-home.
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
@@ -254,6 +280,7 @@ sealed interface ParkedAmendment {
         val lastRetryAt: Long?,
         val retrySpec: ParkedRetrySpec?,
         val recoverable: Recoverable,
+        val parking: Long? = null,
     ) : ParkedAmendment {
         init {
             require(revision >= 0) { "A ledger revision is never negative." }
@@ -267,14 +294,15 @@ sealed interface ParkedAmendment {
 
         override fun toString(): String =
             "Restate(revision=$revision, reason=$reason, failedAt=$failedAt, retries=$retries, " +
-                "lastRetryAt=$lastRetryAt, retrySpec=$retrySpec, recoverable=$recoverable)"
+                "lastRetryAt=$lastRetryAt, retrySpec=$retrySpec, recoverable=$recoverable, parking=$parking)"
 
         private fun valueFields(): List<Any?> =
-            listOf(revision, reason, failedAt, retries, lastRetryAt, retrySpec, recoverable)
+            listOf(revision, reason, failedAt, retries, lastRetryAt, retrySpec, recoverable, parking)
 
         companion object {
             /** A Restate of the given fields; parameters added later come last, with a default. */
             @JvmStatic
+            @JvmOverloads
             fun of(
                 revision: Long,
                 reason: String,
@@ -283,7 +311,8 @@ sealed interface ParkedAmendment {
                 lastRetryAt: Long?,
                 retrySpec: ParkedRetrySpec?,
                 recoverable: Recoverable,
-            ): Restate = Restate(revision, reason, failedAt, retries, lastRetryAt, retrySpec, recoverable)
+                parking: Long? = null,
+            ): Restate = Restate(revision, reason, failedAt, retries, lastRetryAt, retrySpec, recoverable, parking)
         }
     }
 }

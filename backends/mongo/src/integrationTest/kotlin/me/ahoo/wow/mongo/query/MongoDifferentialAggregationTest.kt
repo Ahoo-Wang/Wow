@@ -112,6 +112,34 @@ internal class MongoDifferentialAggregationTest : MongoDifferentialFixtures() {
                 ),
                 metrics = listOf(count()),
             ),
+            "histogram of an expression overflowing a double's range (#9387)" to AggregationQuery(
+                groupBy = listOf(
+                    AggregationGroup.Histogram(
+                        alias = "bucket",
+                        interval = 0.5,
+                        expression = AggregationExpression.Binary(
+                            AggregationExpressionOperator.MULTIPLY,
+                            AggregationExpression.Field(QUANTITY),
+                            AggregationExpression.Constant(3e307),
+                        ),
+                    ),
+                ),
+                metrics = listOf(count()),
+            ),
+            "histogram of a negative expression overflowing a double's range (#9387)" to AggregationQuery(
+                groupBy = listOf(
+                    AggregationGroup.Histogram(
+                        alias = "bucket",
+                        interval = 0.5,
+                        expression = AggregationExpression.Binary(
+                            AggregationExpressionOperator.MULTIPLY,
+                            AggregationExpression.Field(QUANTITY),
+                            AggregationExpression.Constant(-3e307),
+                        ),
+                    ),
+                ),
+                metrics = listOf(count()),
+            ),
             "date histogram by day in a region" to AggregationQuery(
                 groupBy = listOf(AggregationGroup.DateHistogram(CREATED, "day", AggregationDateUnit.DAY, "Asia/Shanghai")),
                 metrics = listOf(count()),
