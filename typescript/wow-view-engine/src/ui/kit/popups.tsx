@@ -63,6 +63,7 @@ import {
   TOOLTIP_POPUP_CLASS,
   layered,
   themedClass,
+  usePageHidden,
   useSurfaceType,
   withClass,
 } from './popupLayer.js';
@@ -160,6 +161,9 @@ export function ComboboxContent({
   style,
   ...props
 }: React.ComponentProps<typeof VendoredComboboxContent>) {
+  const surfaceStyle = useSurfaceType(style);
+  const surface = useSurfaceAttributes();
+  if (usePageHidden()) return null;
   return (
     <ComboboxPrimitive.Portal>
       <ComboboxPrimitive.Positioner
@@ -176,8 +180,8 @@ export function ComboboxContent({
           data-chips={!!anchor}
           {...props}
           className={withClass(COMBOBOX_POPUP_CLASS, themedClass(className))}
-          style={useSurfaceType(style)}
-          {...useSurfaceAttributes()}
+          style={surfaceStyle}
+          {...surface}
         />
       </ComboboxPrimitive.Positioner>
     </ComboboxPrimitive.Portal>
@@ -361,6 +365,9 @@ export function DropdownMenuContent({
   ...props
 }: MenuContentProps & { handsBack?: boolean }) {
   const kept = useKeptFocus(finalFocus, props.ref, handsBack);
+  const surfaceStyle = useSurfaceType(style);
+  const surface = useSurfaceAttributes();
+  if (usePageHidden()) return null;
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
@@ -377,8 +384,8 @@ export function DropdownMenuContent({
           {...props}
           {...kept}
           className={withClass(MENU_POPUP_CLASS, themedClass(className))}
-          style={useSurfaceType(style)}
-          {...useSurfaceAttributes()}
+          style={surfaceStyle}
+          {...surface}
         />
       </MenuPrimitive.Positioner>
     </MenuPrimitive.Portal>
@@ -422,6 +429,9 @@ export function PopoverContent({
   ...props
 }: React.ComponentProps<typeof VendoredPopoverContent>) {
   const kept = useKeptFocus(finalFocus, props.ref);
+  const surfaceStyle = useSurfaceType(style);
+  const surface = useSurfaceAttributes();
+  if (usePageHidden()) return null;
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Positioner
@@ -437,8 +447,8 @@ export function PopoverContent({
           {...props}
           {...kept}
           className={withClass(POPOVER_POPUP_CLASS, themedClass(className))}
-          style={useSurfaceType(style)}
-          {...useSurfaceAttributes()}
+          style={surfaceStyle}
+          {...surface}
         />
       </PopoverPrimitive.Positioner>
     </PopoverPrimitive.Portal>
@@ -458,6 +468,9 @@ export function SelectContent({
   ...props
 }: React.ComponentProps<typeof VendoredSelectContent>) {
   const kept = useKeptFocus(finalFocus, props.ref);
+  const surfaceStyle = useSurfaceType(style);
+  const surface = useSurfaceAttributes();
+  if (usePageHidden()) return null;
   // The popup adds a `<style>` of its own (the list's scrollbar hidden
   // while its scroll arrows show); under a strict policy it carries the
   // page's nonce (`cspNonce`, D74).
@@ -479,8 +492,8 @@ export function SelectContent({
             {...props}
             {...kept}
             className={withClass(SELECT_POPUP_CLASS, themedClass(className))}
-            style={useSurfaceType(style)}
-            {...useSurfaceAttributes()}
+            style={surfaceStyle}
+            {...surface}
           >
             <SelectScrollUpButton />
             <SelectPrimitive.List>{children}</SelectPrimitive.List>
@@ -502,6 +515,9 @@ export function TooltipContent({
   style,
   ...props
 }: React.ComponentProps<typeof VendoredTooltipContent>) {
+  const surfaceStyle = useSurfaceType(style);
+  const surface = useSurfaceAttributes();
+  if (usePageHidden()) return null;
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Positioner
@@ -516,8 +532,8 @@ export function TooltipContent({
           data-slot="tooltip-content"
           {...props}
           className={withClass(TOOLTIP_POPUP_CLASS, themedClass(className))}
-          style={useSurfaceType(style)}
-          {...useSurfaceAttributes()}
+          style={surfaceStyle}
+          {...surface}
         >
           {children}
           <TooltipPrimitive.Arrow className={TOOLTIP_ARROW_CLASS} />
