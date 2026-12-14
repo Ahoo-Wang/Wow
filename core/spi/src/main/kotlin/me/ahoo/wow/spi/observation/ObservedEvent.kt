@@ -341,6 +341,40 @@ sealed class ObservedEvent {
     }
 
     /**
+     * A cache-miss snapshot load of [type] finished in [durationNanos] nanoseconds with [outcome]: found a snapshot,
+     * found none, timed out at `wow.snapshot.load-timeout`, was skipped by the store's gate, or failed.
+     */
+    class SnapshotLoaded @InternalWowApi constructor(
+        val type: AggregateType,
+        val outcome: Outcome,
+        val durationNanos: Long,
+    ) : ObservedEvent() {
+        override fun fields() = listOf("type" to type, "outcome" to outcome, "durationNanos" to durationNanos)
+
+        /**
+         * How a snapshot load finished.
+         *
+         * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
+         */
+        enum class Outcome(val value: String) {
+            /** A snapshot was returned by the store. */
+            HIT("hit"),
+
+            /** The store answered with no snapshot for the aggregate. */
+            MISS("miss"),
+
+            /** The load gave no answer within `wow.snapshot.load-timeout` and fell back to the log. */
+            TIMED_OUT("timed-out"),
+
+            /** The load was skipped by the store's failure gate and fell back to the log. */
+            SKIPPED("skipped"),
+
+            /** The load failed and fell back to the log. */
+            FAILED("failed"),
+        }
+    }
+
+    /**
      * This node fenced the lease [group] (its service and its name within it): its reconcile finished no step for one
      * partition for [stalledMillis], so the node left the group's members and gives up its leases, each
      * once its partition's commands in flight end, for the other members to take ([OwnershipRecovered]).

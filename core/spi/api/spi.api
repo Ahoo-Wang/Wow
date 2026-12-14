@@ -1088,6 +1088,24 @@ public final class me/ahoo/wow/spi/observation/ObservedEvent$SignalDropped$Reaso
 	public static fun values ()[Lme/ahoo/wow/spi/observation/ObservedEvent$SignalDropped$Reason;
 }
 
+public final class me/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded : me/ahoo/wow/spi/observation/ObservedEvent {
+	public final fun getDurationNanos ()J
+	public final fun getOutcome ()Lme/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome;
+	public final fun getType ()Lme/ahoo/wow/api/aggregate/AggregateType;
+}
+
+public final class me/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome : java/lang/Enum {
+	public static final field FAILED Lme/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome;
+	public static final field HIT Lme/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome;
+	public static final field MISS Lme/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome;
+	public static final field SKIPPED Lme/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome;
+	public static final field TIMED_OUT Lme/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getValue ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome;
+	public static fun values ()[Lme/ahoo/wow/spi/observation/ObservedEvent$SnapshotLoaded$Outcome;
+}
+
 public final class me/ahoo/wow/spi/observation/ObservedEvent$StateCache : me/ahoo/wow/spi/observation/ObservedEvent {
 	public final fun getContext ()Ljava/lang/String;
 	public final fun getOutcome ()Lme/ahoo/wow/spi/observation/ObservedEvent$StateCache$Outcome;

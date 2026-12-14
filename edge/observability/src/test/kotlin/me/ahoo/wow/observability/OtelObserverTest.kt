@@ -395,6 +395,9 @@ class OtelObserverTest {
                 observer.observed(ObservedEvent.StoreFellBack(SALES, capability, it))
             }
         }
+        ObservedEvent.SnapshotLoaded.Outcome.entries.forEach {
+            observer.observed(ObservedEvent.SnapshotLoaded(ORDER, it, 1_500_000L))
+        }
         ObservedEvent.Fatal.Component.entries.forEach {
             observer.observed(ObservedEvent.Fatal(it, "svc/sales", "java.lang.OutOfMemoryError"))
         }
@@ -412,6 +415,9 @@ class OtelObserverTest {
             .containsExactly("snapshot-load", "snapshot-rebuild", "snapshot-tail-read")
         tags(WowMetrics.STORE_FALLBACKS.name, WowMetrics.REASON).assert()
             .containsExactly("failed", "skipped", "timed-out", "unsupported")
+        telemetry.meters.find(WowMetrics.SNAPSHOT_LOAD_DURATION.name).timers()
+            .mapNotNull { it.id.getTag(WowMetrics.OUTCOME) }.toSortedSet().assert()
+            .containsExactly("failed", "hit", "miss", "skipped", "timed-out")
         tags(WowMetrics.FATAL_ERRORS.name, WowMetrics.KIND).assert().containsExactly(
             "append-queue",
             "executor",

@@ -153,15 +153,18 @@ class Kernel(
      */
     policies: WritePolicies = WritePolicies.NONE,
 ) {
+    /** The log with its command and `/state` reads bounded by [KernelOptions.logReadTimeout] (#8923). */
+    private val boundedLog: EventLog = BoundedEventLog(log, options.logReadTimeout)
+
     /** Where a state comes from on a cache miss, and how streams fold into it. */
     private val source =
-        StateSourcing(log, codec, observer, snapshots, snapshotTailReaders, options.snapshotLoadTimeout)
+        StateSourcing(boundedLog, codec, observer, snapshots, snapshotTailReaders, options.snapshotLoadTimeout)
 
     /** The reads of a committed state at a version or a time, and of its history. */
-    private val history = StateHistory(source, log, codec)
+    private val history = StateHistory(source, boundedLog, codec)
 
     /** The append of a decided stream, and what its outcome means for the command. */
-    private val appends = Appends(log, observer)
+    private val appends = Appends(boundedLog, observer)
 
     /** A decision on a loaded state, turned into what it commits. */
     private val preparation = Preparation(codec, observer, options, Decisions(blocking))
@@ -170,13 +173,13 @@ class Kernel(
     private val slots = SlotWaits(clock, options.maxEarlyWait)
 
     /** How each attempt's scope is opened. */
-    private val scopes = AttemptScopes(ids, clock, reservations, log, options, observer, commandTypes, codec)
+    private val scopes = AttemptScopes(ids, clock, reservations, boundedLog, options, observer, commandTypes, codec)
 
     /** Each command's reach and request check, set up alike alone and in a batch. */
-    private val checks = RequestChecks(log, states, options.recentRequests, policies, codec)
+    private val checks = RequestChecks(boundedLog, states, options.recentRequests, policies, codec)
 
     /** A batch of an aggregate's commands: the ones it takes, and their streams committed together. */
-    private val batching = Batching(log, states, checks, source, preparation, appends, scopes, observer)
+    private val batching = Batching(boundedLog, states, checks, source, preparation, appends, scopes, observer)
 
     private val maxAttempts: Int get() = options.maxAttempts
     private val recentRequests: Int get() = options.recentRequests
@@ -542,7 +545,7 @@ class Kernel(
      */
     suspend fun streamAt(ref: AggregateRef, version: Int): EventStreamRecord? {
         require(version >= 1) { "A stream has a version from 1." }
-        return log.read(ref, version, version).firstOrNull()
+        return boundedLog.read(ref, version, version).firstOrNull()
     }
 
     /**

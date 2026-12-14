@@ -310,6 +310,13 @@ object WowMetrics {
         ),
     )
 
+    val SNAPSHOT_LOAD_DURATION: MetricSpec = MetricSpec.timer(
+        "wow.snapshot.load.duration",
+        "How long a cache-miss snapshot load took, by outcome.",
+        tags = listOf(CONTEXT, AGGREGATE, OUTCOME),
+        values = mapOf(OUTCOME to ObservedEvent.SnapshotLoaded.Outcome.entries.map { it.value }),
+    )
+
     val FENCE_NOTICES: MetricSpec = MetricSpec.counter(
         "wow.cluster.fence.notices",
         "The lease groups this node fenced, its reconcile having finished no step for the reconcile timeout, so it left " +
@@ -534,7 +541,8 @@ object WowMetrics {
         COMMAND_DURATION, COMMAND_REFUSALS, COMMAND_REJECTIONS, FORWARD_FAILURES, ROUTE_LOOKUPS, ROUTE_READS,
         WAIT_TIMEOUTS, SIGNAL_DROPS,
         EXECUTOR_IN_FLIGHT, EXECUTOR_LANES, APPEND_QUEUE_DEPTH, TAIL_READS, STATE_CACHE_LOOKUPS, STATE_CACHE_EVICTIONS,
-        STATE_CACHE_INVALIDATIONS, SHARED_STATE_REBUILDS, SHARED_STATE_REBUILD_WAIT, STORE_FALLBACKS, FENCE_NOTICES,
+        STATE_CACHE_INVALIDATIONS, SHARED_STATE_REBUILDS, SHARED_STATE_REBUILD_WAIT, STORE_FALLBACKS,
+        SNAPSHOT_LOAD_DURATION, FENCE_NOTICES,
         PEER_BYPASS_NOTICES, RESERVATION_LOSSES, ACCESS_STAMPED, ACCESS_STAMP_DURATION,
         ACCESS_WALKED, MAINTENANCE_SKIPPED, ACCESS_WALK_PENDING, ACCESS_WALK_WALKED,
         SUBSCRIPTION_LAG, POSITION, BACKLOG, PROGRESS, STALLED, PARKED_AGGREGATES,

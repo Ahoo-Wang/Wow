@@ -542,6 +542,7 @@ public final class me/ahoo/wow/runtime/node/ServiceNode$Step : java/lang/Enum {
 }
 
 public final class me/ahoo/wow/runtime/node/ServiceNodeOptions {
+	public synthetic fun <init> (Lme/ahoo/wow/runtime/cluster/ClusterOptions;Lme/ahoo/wow/runtime/node/Routing;Lme/ahoo/wow/runtime/wait/WaitOptions;Lme/ahoo/wow/runtime/subscription/SubscriptionOptions;Lme/ahoo/wow/runtime/log/AppendQueueOptions;Lme/ahoo/wow/runtime/ExecutorOptions;Lme/ahoo/wow/runtime/StateCacheOptions;Lme/ahoo/wow/runtime/state/SharedStateOptions;Lme/ahoo/wow/runtime/timer/TimerOptions;Ljava/util/Map;Ljava/util/Set;Lme/ahoo/wow/runtime/ledger/LedgerPublishing;Lme/ahoo/wow/runtime/snapshot/SnapshotOptions;Lme/ahoo/wow/runtime/log/HandoffOptions;Lme/ahoo/wow/runtime/access/AccessStampOptions;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAccess ()Lme/ahoo/wow/runtime/access/AccessStampOptions;
 	public final fun getAppendQueue ()Lme/ahoo/wow/runtime/log/AppendQueueOptions;
@@ -549,6 +550,7 @@ public final class me/ahoo/wow/runtime/node/ServiceNodeOptions {
 	public final fun getExecutor ()Lme/ahoo/wow/runtime/ExecutorOptions;
 	public final fun getHandoff ()Lme/ahoo/wow/runtime/log/HandoffOptions;
 	public final fun getLedger ()Lme/ahoo/wow/runtime/ledger/LedgerPublishing;
+	public final fun getLogReadTimeout-UwyO8pc ()J
 	public final fun getRouting ()Lme/ahoo/wow/runtime/node/Routing;
 	public final fun getSchedules ()Ljava/util/Map;
 	public final fun getSharedStates ()Lme/ahoo/wow/runtime/state/SharedStateOptions;

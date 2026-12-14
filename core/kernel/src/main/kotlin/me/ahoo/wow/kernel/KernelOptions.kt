@@ -35,7 +35,10 @@ import kotlin.time.Duration.Companion.seconds
  * - [snapshotLoadTimeout]: how long a cache miss waits for its snapshot
  *   ([SnapshotStore.load][me.ahoo.wow.spi.snapshot.SnapshotStore.load], or the one-round-trip read of the snapshot with
  *   its tail) before it takes it as failed and replays the log: a snapshot is only a cache, so a store that stops
- *   answering costs a replay, not the command's wait.
+ *   answering costs a replay, not the command's wait;
+ * - [logReadTimeout]: how long an event log read in the command or `/state` path (tail, replay, duplicate lookup,
+ *   version slot) waits before failing as unavailable ([me.ahoo.wow.spi.StorageUnavailableException]): below the wait
+ *   timeout, so a slow or hung store fails cleanly within the caller's wait.
  *
  * Fields may be added.
  */
@@ -48,6 +51,7 @@ class KernelOptions(
     val recentRequests: Int = Kernel.DEFAULT_RECENT_REQUESTS,
     val maxReplay: Int = DEFAULT_MAX_REPLAY,
     val snapshotLoadTimeout: Duration = DEFAULT_SNAPSHOT_LOAD_TIMEOUT,
+    val logReadTimeout: Duration = DEFAULT_LOG_READ_TIMEOUT,
 ) {
     init {
         require(maxAttempts >= 1) { "At least one attempt." }
@@ -55,6 +59,7 @@ class KernelOptions(
         require(!maxEarlyWait.isNegative()) { "The maximum early wait is never negative." }
         require(maxReplay >= 1) { "A replay folds at least one stream." }
         require(snapshotLoadTimeout.isPositive()) { "A snapshot load's timeout is positive." }
+        require(logReadTimeout.isPositive()) { "A log read's timeout is positive." }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -65,7 +70,7 @@ class KernelOptions(
     override fun toString(): String =
         "KernelOptions(maxAttempts=$maxAttempts, verifyDecidePurity=$verifyDecidePurity, " +
             "reservationTtl=$reservationTtl, maxEarlyWait=$maxEarlyWait, recentRequests=$recentRequests, " +
-            "maxReplay=$maxReplay, snapshotLoadTimeout=$snapshotLoadTimeout)"
+            "maxReplay=$maxReplay, snapshotLoadTimeout=$snapshotLoadTimeout, logReadTimeout=$logReadTimeout)"
 
     private fun valueFields(): List<Any?> =
         listOf(
@@ -75,7 +80,8 @@ class KernelOptions(
             maxEarlyWait,
             recentRequests,
             maxReplay,
-            snapshotLoadTimeout
+            snapshotLoadTimeout,
+            logReadTimeout,
         )
 
     @InternalWowApi
@@ -90,6 +96,13 @@ class KernelOptions(
          * answers at its commit.
          */
         val DEFAULT_SNAPSHOT_LOAD_TIMEOUT: Duration = 2.seconds
+
+        /**
+         * How long a command's or `/state`'s event log read (tail, replay, duplicate lookup) waits by default: below
+         * the default wait timeout (10 seconds), matching the backends' append timeout, so a slow or hung store fails
+         * as unavailable within the wait.
+         */
+        val DEFAULT_LOG_READ_TIMEOUT: Duration = 5.seconds
 
         /**
          * The most streams a read of a state at a version folds by default: a long history read whole on one request
