@@ -719,14 +719,15 @@ export class SchemaTypes {
    * the Kotlin contract's `StateFields.of` walks it: each property whose name
    * a query path takes (`QueryFieldNames.isSegment`: an identifier, `-`
    * allowed) is a path, and the walk descends into an object's properties
-   * through `$ref`s, the one schema of a nullable alternative (`anyOf`/`oneOf`
-   * of it and `null`) and the items of an array, whose elements' fields are
-   * named after the array's path (`state.items.productId`), at any depth. A
-   * definition already on the path is a leaf, so the walk ends; a path whose
-   * constant (`STATE__ITEMS__PRODUCT_ID`) an earlier one took is left out,
-   * with what is below it, as Kotlin leaves it out. A write-only property,
-   * which no read answers and the query schema leaves out, is no path, nor
-   * is anything below it.
+   * through `$ref`s, its `allOf` parts (inline or referenced, #9013), the one
+   * schema of a nullable alternative (`anyOf`/`oneOf` of it and `null`) and
+   * the items of an array, whose elements' fields are named after the array's
+   * path (`state.items.productId`), at any depth. A definition already on the
+   * path is a leaf, so the walk ends; a path whose constant
+   * (`STATE__ITEMS__PRODUCT_ID`) an earlier one took is left out, with what
+   * is below it, as Kotlin leaves it out. A write-only property, which no read
+   * answers and the query schema leaves out, is no path, nor is anything
+   * below it.
    */
   fields(
     schema: unknown,
@@ -735,31 +736,63 @@ export class SchemaTypes {
     taken: Set<string> = new Set(),
   ): string[] {
     if (!isObject(schema)) return [];
-    if (typeof schema.$ref === 'string') {
-      const key = schemaKey(schema.$ref);
-      const target = key === undefined ? undefined : this.schemaOf(key);
-      if (key === undefined || target === undefined || seen.has(key)) {
-        return [];
-      }
-      return this.fields(target, prefix, new Set([...seen, key]), taken);
-    }
     const held = nullableAlternative(schema);
     if (held !== undefined) return this.fields(held, prefix, seen, taken);
     if (schema.items !== undefined) {
       return this.fields(schema.items, prefix, seen, taken);
     }
-    if (!isObject(schema.properties)) return [];
+    const parts = this.objectParts(schema, seen);
     const paths: string[] = [];
-    const removed = this.writeOnlyNames(schema);
-    for (const [name, property] of Object.entries(schema.properties)) {
-      if (!SEGMENT.test(name) || removed.has(name)) continue;
-      const path = `${prefix}.${name}`;
-      const constant = errorConstantName(path);
-      if (taken.has(constant)) continue;
-      taken.add(constant);
-      paths.push(path, ...this.fields(property, path, seen, taken));
+    const removed = writeOnlyNames(schema, this.definitionOf, seen);
+    for (const { part, seen: partSeen } of parts) {
+      if (part !== schema) {
+        const innerHeld = nullableAlternative(part);
+        if (innerHeld !== undefined) {
+          paths.push(...this.fields(innerHeld, prefix, partSeen, taken));
+          continue;
+        }
+        if (part.items !== undefined) {
+          paths.push(...this.fields(part.items, prefix, partSeen, taken));
+          continue;
+        }
+      }
+      if (!isObject(part.properties)) continue;
+      for (const [name, property] of Object.entries(part.properties)) {
+        if (!SEGMENT.test(name) || removed.has(name)) continue;
+        const path = `${prefix}.${name}`;
+        const constant = errorConstantName(path);
+        if (taken.has(constant)) continue;
+        taken.add(constant);
+        paths.push(path, ...this.fields(property, path, partSeen, taken));
+      }
     }
     return paths;
+  }
+
+  /**
+   * The parts that make up one object schema: itself, what its `$ref` refers
+   * to (unless already in `seen`), and each of its `allOf` parts recursively,
+   * preserving declaration order and cycle protection (#9013).
+   */
+  private objectParts(
+    schema: JsonSchema,
+    seen: ReadonlySet<string>,
+    into: { part: JsonSchema; seen: ReadonlySet<string> }[] = [],
+  ): { part: JsonSchema; seen: ReadonlySet<string> }[] {
+    into.push({ part: schema, seen });
+    if (typeof schema.$ref === 'string') {
+      const key = schemaKey(schema.$ref);
+      const target = key === undefined ? undefined : this.schemaOf(key);
+      if (key !== undefined && target !== undefined && !seen.has(key)) {
+        this.objectParts(target, new Set([...seen, key]), into);
+      }
+    }
+    if (Array.isArray(schema.allOf)) {
+      for (const branch of schema.allOf) {
+        if (isObject(branch)) this.objectParts(branch, seen, into);
+      }
+    }
+    return into;
   }
 }
 

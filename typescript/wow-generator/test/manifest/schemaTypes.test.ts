@@ -136,6 +136,132 @@ describe("an aggregate's state fields, as the Kotlin StateFields.of walks them",
       }),
     ).toEqual(['state.any', 'state.remote', 'state.gone']);
   });
+
+  it('walks inline and $ref allOf parts, filters write-only properties across parts, and guards cycles (#9013)', () => {
+    expect(
+      fieldsOf({
+        'a.State': {
+          type: 'object',
+          properties: {
+            holder: ref('a.Holder'),
+            composed: ref('a.Composed'),
+            cyclic: ref('a.CycleA'),
+          },
+        },
+        'a.Holder': {
+          type: 'object',
+          properties: { label: { type: 'string' } },
+          allOf: [
+            {
+              type: 'object',
+              properties: {
+                hidden: { type: 'string', writeOnly: true },
+                shown: { type: 'string' },
+                nested: {
+                  type: 'object',
+                  allOf: [
+                    {
+                      type: 'object',
+                      properties: { leaf: { type: 'number' } },
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+        'a.Composed': {
+          type: 'object',
+          properties: {
+            own: { type: 'string' },
+            maskedByBase: { type: 'string' },
+          },
+          allOf: [
+            ref('a.Base'),
+            { properties: { maskedBySibling: { type: 'string' } } },
+          ],
+        },
+        'a.Base': {
+          type: 'object',
+          properties: {
+            fromBase: { type: 'string' },
+            maskedByBase: { type: 'string', writeOnly: true },
+            maskedBySibling: { type: 'string', writeOnly: true },
+          },
+          allOf: [
+            {
+              type: 'object',
+              properties: { fromBaseAllOf: { type: 'boolean' } },
+            },
+          ],
+        },
+        'a.CycleA': {
+          type: 'object',
+          properties: { a: { type: 'string' } },
+          allOf: [ref('a.CycleB')],
+        },
+        'a.CycleB': {
+          type: 'object',
+          properties: { b: { type: 'string' } },
+          allOf: [ref('a.CycleA')],
+        },
+      }),
+    ).toEqual([
+      'state.holder',
+      'state.holder.label',
+      'state.holder.shown',
+      'state.holder.nested',
+      'state.holder.nested.leaf',
+      'state.composed',
+      'state.composed.own',
+      'state.composed.fromBase',
+      'state.composed.fromBaseAllOf',
+      'state.cyclic',
+      'state.cyclic.a',
+      'state.cyclic.b',
+    ]);
+  });
+
+  it('walks an allOf-only root state schema and nullable/array $ref wrappers (#9013)', () => {
+    expect(
+      fieldsOf({
+        'a.State': {
+          allOf: [
+            {
+              type: 'object',
+              properties: {
+                tag: { type: 'string' },
+                items: ref('a.ItemList'),
+                opt: ref('a.NullablePart'),
+              },
+            },
+          ],
+        },
+        'a.ItemList': {
+          type: 'array',
+          items: {
+            type: 'object',
+            allOf: [{ properties: { sku: { type: 'string' } } }],
+          },
+        },
+        'a.NullablePart': {
+          anyOf: [
+            {
+              type: 'object',
+              allOf: [{ properties: { code: { type: 'string' } } }],
+            },
+            { type: 'null' },
+          ],
+        },
+      }),
+    ).toEqual([
+      'state.tag',
+      'state.items',
+      'state.items.sku',
+      'state.opt',
+      'state.opt.code',
+    ]);
+  });
 });
 
 describe('a parameterized type', () => {
