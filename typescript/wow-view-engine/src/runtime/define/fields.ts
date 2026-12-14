@@ -315,10 +315,10 @@ function kindOf(
 }
 
 /**
- * Standard Wow snapshot metadata fields whose built-in labels live in the
- * default catalogues (`en` / `zhCN`), so `defineView` labels them cleanly
- * without emitting `definition.field.unlabelled` when the host and descriptor
- * leave them unnamed.
+ * Standard Wow snapshot and ClickHouse dataset metadata fields whose built-in
+ * labels live in the default catalogues (`en` / `zhCN`), so `defineView`
+ * labels them cleanly without emitting `definition.field.unlabelled` when the
+ * host and descriptor leave them unnamed.
  */
 const WOW_SYSTEM_FIELD_LABEL_KEYS: Readonly<Record<string, string>> = {
   aggregateId: 'label.field.aggregateId',
@@ -329,8 +329,14 @@ const WOW_SYSTEM_FIELD_LABEL_KEYS: Readonly<Record<string, string>> = {
   deleted: 'label.field.deleted',
   firstEventTime: 'label.field.firstEventTime',
   lastEventTime: 'label.field.lastEventTime',
+  commitTime: 'label.field.commitTime',
   'firstOperator.id': 'label.field.firstOperator.id',
   'operator.id': 'label.field.operator.id',
+  aggregate_id: 'label.field.aggregateId',
+  tenant_id: 'label.field.tenantId',
+  owner_id: 'label.field.ownerId',
+  space_id: 'label.field.spaceId',
+  commit_time: 'label.field.commitTime',
 };
 
 /**
