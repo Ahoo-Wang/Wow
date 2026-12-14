@@ -153,6 +153,30 @@ class ResourcesTest {
     }
 
     @Test
+    fun `Kafka end offsets compute delta and deltaByPartition with null missing when both reads succeed (#9172)`() {
+        var calls = 0
+        val kafka = runKafkaRead { cmd, _ ->
+            when {
+                cmd.take(2) == listOf("docker", "inspect") -> CommandOutcome.Ok("sha256:kafka\n")
+                cmd.contains("kafka-get-offsets") -> {
+                    calls++
+                    if (calls == 1) {
+                        CommandOutcome.Ok("wow.transfer.account.state:0:10\n")
+                    } else {
+                        CommandOutcome.Ok("wow.transfer.account.state:0:25\n")
+                    }
+                }
+                else -> CommandOutcome.Ok("")
+            }
+        }
+        kafka["before"].assert().isEqualTo(mapOf("wow.transfer.account.state" to 10L))
+        kafka["after"].assert().isEqualTo(mapOf("wow.transfer.account.state" to 25L))
+        kafka["delta"].assert().isEqualTo(mapOf("wow.transfer.account.state" to 15L))
+        kafka["deltaByPartition"].assert().isEqualTo(mapOf("wow.transfer.account.state" to mapOf("0" to 15L)))
+        kafka["missing"].assert().isNull()
+    }
+
+    @Test
     fun `Kafka end offsets record image inspect and command failure reasons (#9172)`() {
         var inspectCalls = 0
         val both = runKafkaRead { cmd, _ ->
@@ -353,5 +377,79 @@ class ResourcesTest {
                 "Store operations, kafkaEndOffsets: missing (end read: kafka-get-offsets did not answer within 60s)",
             )
             .contains("Store operations, postgres (seconds 0.0 to 5.0): {xact_commit=500}")
+    }
+
+    @Test
+    fun `Report summary renders numeric averageCores and skips stores with neither delta nor missing`() {
+        val result = mapOf(
+            "label" to "run",
+            "scenario" to "E1",
+            "scenarioDescription" to "deposit",
+            "load" to mapOf(
+                "rate" to 100.0,
+                "warmUpSeconds" to 1,
+                "measureSeconds" to 5,
+                "keys" to mapOf("distribution" to "uniform", "accounts" to 1000),
+            ),
+            "results" to mapOf(
+                "throughput" to 100.0,
+                "ok" to 500L,
+                "failed" to 0L,
+                "errors" to emptyMap<String, Long>(),
+                "latencyMs" to mapOf("p50" to 1.0, "p95" to 2.0, "p99" to 3.0, "p999" to 4.0, "max" to 5.0),
+                "worstSecondP99Ms" to 3.0,
+            ),
+            "meta" to mapOf("backend" to "postgres"),
+            "resources" to mapOf(
+                "mode" to "clean",
+                "processes" to mapOf(
+                    "node-1" to mapOf(
+                        "cpuSeconds" to 6.25,
+                        "averageCores" to 1.25,
+                        "cpuMissing" to null,
+                        "rssEndMb" to 128.0,
+                        "gc" to emptyMap<String, Any?>(),
+                    ),
+                ),
+                "stores" to mapOf("mongo" to mapOf("delta" to null, "missing" to null)),
+            ),
+        )
+        Report.summary(result).assert()
+            .contains("| node-1 | 1.25 |")
+            .doesNotContain("Store operations, mongo")
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `diagnostic mode computes positive cpuSeconds when both ps reads succeed and ignores malformed ps lines (#9173)`() {
+        var calls = 0
+        val resources = Resources(
+            processes = mapOf("node-1" to 42L),
+            containers = emptyList(),
+            mongoContainer = null,
+            postgresContainer = null,
+            postgresDatabase = Resources.DEFAULT_DATABASE,
+            kafkaContainer = null,
+            mode = Resources.Mode.DIAGNOSTIC,
+            useProc = false,
+            runCommand = { cmd, _ ->
+                if (cmd.firstOrNull() == "ps") {
+                    calls++
+                    val time = if (calls == 1) "00:00:10.00" else "00:00:12.50"
+                    CommandOutcome.Ok("badpid 100 00:01\n42 badrss 00:01\n42 100 badtime\n42 10240 $time\n")
+                } else {
+                    CommandOutcome.Ok("")
+                }
+            },
+        )
+        resources.cpuSeconds().assert().isEqualTo(mapOf("node-1" to 10.0))
+        resources.start()
+        val processes = resources.stop()["processes"] as Map<String, Map<String, Any?>>
+        (processes["node-1"]!!["cpuSeconds"] as Double).assert().isEqualTo(0.0)
+        processes["node-1"]!!["cpuMissing"].assert().isNull()
+
+        processCpu(1.0, null, 3.0, null, 0.0).assert().isEqualTo(ProcessCpu(2.0, 0.0, null))
+        processCpu(null, null, null, null, 1.0).assert()
+            .isEqualTo(ProcessCpu(null, null, "start read: missing; end read: missing"))
     }
 }
