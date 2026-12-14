@@ -297,31 +297,48 @@ internal() {
 # activate_hosts: the operator's activation of both V10 hosts at the cut-over (deployment run book), at once, as an operator
 # activates every node of every service; prints their status.
 activate_hosts() {
-  local body='{"by":"rehearsal","reason":"8c.1 cut-over"}' v10 views
+  local body='{"by":"rehearsal","reason":"8c.1 cut-over"}' v10 views v10_code=0 views_code=0 activated=0
   internal "$V10_INTERNAL_URL" "$V10_SERVICE" POST /wow/node/activate "$body" >"$WORK/activate-v10.json" &
   v10=$!
   internal "$VIEWS_INTERNAL_URL" "$VIEWS_SERVICE" POST /wow/node/activate "$body" >"$WORK/activate-views.json" &
   views=$!
-  wait "$v10" && wait "$views"
-  cat "$WORK/activate-v10.json" "$WORK/activate-views.json"
+  wait "$v10" || v10_code=$?
+  wait "$views" || views_code=$?
+  cat "$WORK/activate-v10.json"
   echo
-  echo '{"activated":2}'
+  cat "$WORK/activate-views.json"
+  echo
+  if [ "$v10_code" = 0 ] && grep -Eq '"standby"[[:space:]]*:[[:space:]]*false' "$WORK/activate-v10.json"; then
+    activated=$((activated + 1))
+  fi
+  if [ "$views_code" = 0 ] && grep -Eq '"standby"[[:space:]]*:[[:space:]]*false' "$WORK/activate-views.json"; then
+    activated=$((activated + 1))
+  fi
+  printf '{"activated":%d}\n' "$activated"
+  [ "$v10_code" = 0 ] && [ "$views_code" = 0 ] && [ "$activated" = 2 ]
 }
 
 # standby_refuses: a command sent to the V10 host on standby is refused with wow.node.standby (503); prints the status.
 standby_refuses() {
-  internal "$V10_INTERNAL_URL" "$V10_SERVICE" GET /wow/node/standby
-  echo
-  internal "$VIEWS_INTERNAL_URL" "$VIEWS_SERVICE" GET /wow/node/standby
-  echo
-  local answer code
+  local v10_standby views_standby answer code status=0
+  v10_standby="$(internal "$V10_INTERNAL_URL" "$V10_SERVICE" GET /wow/node/standby)" || status=1
+  echo "$v10_standby"
+  grep -Eq '"standby"[[:space:]]*:[[:space:]]*true' <<<"$v10_standby" || status=1
+  views_standby="$(internal "$VIEWS_INTERNAL_URL" "$VIEWS_SERVICE" GET /wow/node/standby)" || status=1
+  echo "$views_standby"
+  grep -Eq '"standby"[[:space:]]*:[[:space:]]*true' <<<"$views_standby" || status=1
   answer="$(curl -sS -o - -w '\n%{http_code}' -X POST "$V10_URL/example/cart/standby-probe/add-cart-item" \
     -H "Content-Type: application/json" -H "X-Rehearsal-Owner: standby-probe" \
-    -d '{"productId":"probe","quantity":1}')"
+    -d '{"productId":"probe","quantity":1}')" || status=1
   code="$(tail -1 <<<"$answer")"
+  if [[ "$code" =~ ^[0-9]+$ ]]; then
+    code=$((10#$code))
+  else
+    code=0
+  fi
   echo "$answer"
-  [ "$code" = 503 ] && grep -q 'wow.node.standby' <<<"$answer"
-  printf '{"refused":%s}\n' "$code"
+  printf '{"refused":%d}\n' "$code"
+  [ "$status" = 0 ] && [ "$code" = 503 ] && grep -q 'wow.node.standby' <<<"$answer"
 }
 
 # v10_lines: how many lines the rehearsal host has logged, so a wait reads what it logs after.
