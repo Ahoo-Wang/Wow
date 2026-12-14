@@ -36,16 +36,11 @@ class OrderingAuthorization {
     /**
      * Wow's operational commands (a scheduled job's, the snapshot rebuild, an operator's action on a parked entry) are
      * an employee's alone, a tenant-level caller with a subject: this authorizer decides them, so the public port and
-     * the operator's routes serve them ([CommandAuthorizer.operational]).
+     * the operator's routes serve them ([CommandAuthorizer.operationalTenant]).
      */
     @Bean
-    fun orderingOperators(): CommandAuthorizer = CommandAuthorizer.operational { caller, action ->
-        if (caller.subject != null && caller.scope.ownerId == null) {
-            Authorization.Allowed
-        } else {
-            Authorization.Denied.of("Only an employee sends ${action.type.name}.")
-        }
-    }
+    fun orderingOperators(): CommandAuthorizer =
+        CommandAuthorizer.operationalTenant { "Only an employee sends ${it.type.name}." }
 
     /**
      * A buyer may not ship its order or advance stock validation ([AwaitStockValidation], [ConfirmOrderStock]). Every

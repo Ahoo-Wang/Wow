@@ -109,6 +109,8 @@ public abstract interface class me/ahoo/wow/runtime/admission/CommandAuthorizer 
 	public static fun operational (Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
 	public static fun operationalAuthenticated ()Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
 	public static fun operationalAuthenticated (Ljava/lang/String;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
+	public static fun operationalTenant ()Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
+	public static fun operationalTenant (Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
 }
 
 public final class me/ahoo/wow/runtime/admission/CommandAuthorizer$Companion {
@@ -117,6 +119,9 @@ public final class me/ahoo/wow/runtime/admission/CommandAuthorizer$Companion {
 	public final fun operationalAuthenticated ()Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
 	public final fun operationalAuthenticated (Ljava/lang/String;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
 	public static synthetic fun operationalAuthenticated$default (Lme/ahoo/wow/runtime/admission/CommandAuthorizer$Companion;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
+	public final fun operationalTenant ()Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
+	public final fun operationalTenant (Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
+	public static synthetic fun operationalTenant$default (Lme/ahoo/wow/runtime/admission/CommandAuthorizer$Companion;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
 }
 
 public abstract interface class me/ahoo/wow/runtime/admission/CommandBody {
