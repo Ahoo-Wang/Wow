@@ -551,7 +551,7 @@ test('dispatcher server verifies workflow_run via GitHub API and blocks fork PRs
         `ACTIONS_RUNNER_HOOK_JOB_STARTED=${JOB_GUARD_HOOK_PATH.replace(/\//g, '\\/')}`,
       ),
     );
-    assert.match(startup, /EXPECTED_RUN_ID="50005"/);
+    assert.match(startup, /EXPECTED_WORKFLOW="GCP Cache Warm"/);
     assert.match(startup, /CACHE_PUSH="true"/);
     assert.match(
       startup,
@@ -619,16 +619,17 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
 
     const writerGuard = buildJobGuardScript({
       allowedRepository: 'Ahoo-Wang/Wow',
-      expectedRunId: 60003,
+      expectedWorkflow: 'GCP Cache Warm',
       cachePush: true,
       hasCacheRead: true,
     });
 
-    // Authorized main GCP Cache Warm push passes.
+    // Authorized main GCP Cache Warm push passes (including a newer main run after
+    // concurrency cancels the run that originally booted the VM).
     assert.equal(
       runGuard(writerGuard, {
         GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
-        GITHUB_RUN_ID: '60003',
+        GITHUB_RUN_ID: '60004',
         GITHUB_EVENT_NAME: 'push',
         GITHUB_REF: 'refs/heads/main',
         GITHUB_WORKFLOW: 'GCP Cache Warm',
@@ -668,23 +669,35 @@ test('pre-job guard hook enforces run/fork/workflow authorization on the VM befo
       0,
     );
 
-    // Different run_id claiming the cache-writer VM is aborted.
+    // Non-main branch or different workflow claiming the cache-writer VM is aborted.
     assert.notEqual(
       runGuard(writerGuard, {
         GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
-        GITHUB_RUN_ID: '60004',
+        GITHUB_RUN_ID: '60005',
         GITHUB_EVENT_NAME: 'push',
-        GITHUB_REF: 'refs/heads/main',
+        GITHUB_REF: 'refs/heads/feature',
         GITHUB_WORKFLOW: 'GCP Cache Warm',
         GITHUB_WORKFLOW_REF:
-          'Ahoo-Wang/Wow/.github/workflows/gcp-cache-warm.yml@refs/heads/main',
+          'Ahoo-Wang/Wow/.github/workflows/gcp-cache-warm.yml@refs/heads/feature',
+      }).status,
+      0,
+    );
+    assert.notEqual(
+      runGuard(writerGuard, {
+        GITHUB_REPOSITORY: 'Ahoo-Wang/Wow',
+        GITHUB_RUN_ID: '60006',
+        GITHUB_EVENT_NAME: 'push',
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_WORKFLOW: 'CI',
+        GITHUB_WORKFLOW_REF:
+          'Ahoo-Wang/Wow/.github/workflows/ci.yml@refs/heads/main',
       }).status,
       0,
     );
 
     const ciGuard = buildJobGuardScript({
       allowedRepository: 'Ahoo-Wang/Wow',
-      expectedRunId: 70001,
+      expectedWorkflow: 'CI',
       cachePush: false,
       hasCacheRead: true,
     });

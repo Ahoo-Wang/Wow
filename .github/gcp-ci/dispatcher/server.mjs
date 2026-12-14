@@ -214,14 +214,17 @@ export const JOB_GUARD_HOOK_PATH = '/usr/local/libexec/wow-ci-job-guard.sh';
  */
 export function buildJobGuardScript({
   allowedRepository,
-  expectedRunId,
+  expectedWorkflow = '',
   cachePush,
   hasCacheRead,
 }) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(allowedRepository || '')) {
     throw new Error(`Invalid allowedRepository: ${allowedRepository}`);
   }
-  const runId = String(expectedRunId ?? '').replace(/[^0-9]/g, '');
+  const safeExpectedWorkflow = String(expectedWorkflow ?? '').replace(
+    /["\\$`\r\n]/g,
+    '',
+  );
   const readWorkflowsPattern = [...CACHE_READ_WORKFLOWS]
     .map(name => `"${name.replace(/["\\$`]/g, '')}"`)
     .join('|');
@@ -229,7 +232,7 @@ export function buildJobGuardScript({
 set -euo pipefail
 
 ALLOWED_REPO="${allowedRepository}"
-EXPECTED_RUN_ID="${runId}"
+EXPECTED_WORKFLOW="${safeExpectedWorkflow}"
 CACHE_PUSH="${cachePush ? 'true' : 'false'}"
 HAS_CACHE_READ="${hasCacheRead ? 'true' : 'false'}"
 
@@ -259,10 +262,10 @@ if [ "\${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
 fi
 
 if [ "$CACHE_PUSH" = "true" ]; then
-  if [ -z "$EXPECTED_RUN_ID" ] || [ "\${GITHUB_RUN_ID:-}" != "$EXPECTED_RUN_ID" ]; then
-    echo "wow-ci-job-guard: cache-writer VM bound to run '$EXPECTED_RUN_ID', got '\${GITHUB_RUN_ID:-}'" >&2
-    exit 1
-  fi
+  # Do not pin GITHUB_RUN_ID: back-to-back main pushes cancel the older gcp-cache-warm run
+  # via concurrency while its VM is booting, and GitHub legitimately hands that VM to the
+  # newer trusted main gcp-cache-warm run. Event + main ref + exact workflow_ref already
+  # enforce the full cache-writer trust boundary (#9429, #9442).
   case "\${GITHUB_EVENT_NAME:-}" in
     push|schedule|workflow_dispatch) ;;
     *)
@@ -288,8 +291,8 @@ elif [ "$HAS_CACHE_READ" = "true" ]; then
       ;;
   esac
 else
-  if [ -z "$EXPECTED_RUN_ID" ] || [ "\${GITHUB_RUN_ID:-}" != "$EXPECTED_RUN_ID" ]; then
-    echo "wow-ci-job-guard: cache-free VM bound to run '$EXPECTED_RUN_ID', got '\${GITHUB_RUN_ID:-}'" >&2
+  if [ -z "$EXPECTED_WORKFLOW" ] || [ "\${GITHUB_WORKFLOW:-}" != "$EXPECTED_WORKFLOW" ]; then
+    echo "wow-ci-job-guard: cache-free VM bound to workflow '$EXPECTED_WORKFLOW', got '\${GITHUB_WORKFLOW:-}'" >&2
     exit 1
   fi
 fi
@@ -303,11 +306,11 @@ export function buildStartupScript({
   cachePush,
   profile,
   allowedRepository = 'Ahoo-Wang/Wow',
-  expectedRunId = '',
+  expectedWorkflow = '',
 }) {
   const guardScript = buildJobGuardScript({
     allowedRepository,
-    expectedRunId,
+    expectedWorkflow,
     cachePush: Boolean(cachePush),
     hasCacheRead: Boolean(internalCacheUrl),
   });
@@ -642,7 +645,7 @@ async function createRunnerVm(
     cachePush: push,
     profile,
     allowedRepository: config.allowedRepository,
-    expectedRunId: workflowRun?.id,
+    expectedWorkflow: workflowRun?.name ?? '',
   });
 
   const machineTypes = [
