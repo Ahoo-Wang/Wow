@@ -140,6 +140,84 @@ class NineXStreamTest {
     }
 
     @Test
+    fun `version and createTime stored as whole doubles or decimals read as those numbers (#9004)`() {
+        val text = NineXExample.resource("order-stream-v1.json")
+            .replace("\"version\":1", "\"version\":1.0")
+            .replace("\"createTime\":1792004186903", "\"createTime\":1.792004186903E12")
+        WowJson.mapper.readTree(text).get("version").isFloatingPointNumber.assert().isTrue()
+        val parsed = NineXStream.parse(text)
+        parsed.version.assert().isEqualTo(1)
+        parsed.createTime.assert().isEqualTo(1792004186903L)
+
+        // The same through BSON Document (as the MongoDB shell writes plain numbers as doubles).
+        val bsonDouble = Document("_id", "s-double")
+            .append("contextName", "c")
+            .append("aggregateName", "a")
+            .append("aggregateId", "i")
+            .append("tenantId", "t")
+            .append("commandId", "cmd")
+            .append("version", 1.0)
+            .append("createTime", 1.792004186903E12)
+            .append("body", listOf(Document("name", "e")))
+        NineXStream.parse(NineXBson.toNode(bsonDouble)).also {
+            it.version.assert().isEqualTo(1)
+            it.createTime.assert().isEqualTo(1792004186903L)
+        }
+
+        // BSON Long version and Decimal128 whole numbers read too.
+        val bsonDecimal = Document(bsonDouble)
+            .append("_id", "s-dec")
+            .append("version", 2L)
+            .append("createTime", Decimal128(BigDecimal("1792004186903.00")))
+        NineXStream.parse(NineXBson.toNode(bsonDecimal)).also {
+            it.version.assert().isEqualTo(2)
+            it.createTime.assert().isEqualTo(1792004186903L)
+        }
+    }
+
+    @Test
+    fun `version and createTime refuse null, non-numbers, fractions, non-finite doubles and overflow (#9004)`() {
+        val base = NineXExample.resource("order-stream-v1.json")
+        assertThrows<MigrationException> {
+            NineXStream.parse(base.replace("\"version\":1", "\"version\":null"))
+        }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has no version.")
+        assertThrows<MigrationException> {
+            NineXStream.parse(base.replace("\"createTime\":1792004186903", "\"createTime\":null"))
+        }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has no createTime.")
+        assertThrows<MigrationException> {
+            NineXStream.parse(base.replace("\"version\":1", "\"version\":1.5"))
+        }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has version 1.5, not a whole number.")
+        assertThrows<MigrationException> {
+            NineXStream.parse(base.replace("\"createTime\":1792004186903", "\"createTime\":1.5"))
+        }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has createTime 1.5, not a whole number.")
+        assertThrows<MigrationException> {
+            NineXStream.parse(base.replace("\"version\":1", "\"version\":\"1\""))
+        }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has version \"1\", not a whole number.")
+        assertThrows<MigrationException> {
+            NineXStream.parse(base.replace("\"version\":1", "\"version\":3000000000"))
+        }.message!!.assert().isEqualTo("9.x stream 0VY3Gwb94OmV00H has version 3000000000, not a whole number.")
+        assertThrows<MigrationException> {
+            NineXStream.parse(base.replace("\"createTime\":1792004186903", "\"createTime\":1e30"))
+        }.message!!.assert().contains("has createTime").contains("not a whole number")
+
+        val nonFinite = Document("_id", "s-nan")
+            .append("contextName", "c")
+            .append("aggregateName", "a")
+            .append("aggregateId", "i")
+            .append("tenantId", "t")
+            .append("commandId", "cmd")
+            .append("version", Double.NaN)
+            .append("createTime", 1L)
+            .append("body", listOf(Document("name", "e")))
+        assertThrows<MigrationException> {
+            NineXStream.parse(NineXBson.toNode(nonFinite))
+        }.message!!.assert().isEqualTo("""9.x stream s-nan has version "NaN", not a whole number.""")
+        assertThrows<MigrationException> {
+            NineXStream.parse(NineXBson.toNode(Document(nonFinite).append("version", Double.POSITIVE_INFINITY)))
+        }.message!!.assert().isEqualTo("""9.x stream s-nan has version "Infinity", not a whole number.""")
+    }
+
+    @Test
     fun `framework headers are told apart from request facts`() {
         NineXHeaders.isFramework("trace_id").assert().isTrue()
         NineXHeaders.isFramework("command_operator").assert().isTrue()
