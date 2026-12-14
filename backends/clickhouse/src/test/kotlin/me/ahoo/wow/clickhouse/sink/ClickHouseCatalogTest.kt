@@ -14,7 +14,10 @@
 package me.ahoo.wow.clickhouse.sink
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
@@ -300,6 +303,103 @@ class ClickHouseCatalogTest {
         sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
         statements.inserts.size.assert().isEqualTo(1)
         statements.catalog.assert().isEmpty()
+    }
+
+    @Test
+    fun `with ddl none a catalog write that failed is tried again by the next write (#8737)`(): Unit = runTest {
+        val sink = sinks(ClickHouseSinkOptions(ddl = Ddl.NONE)).sinkOf("crm", "member")
+        statements.tables["default.crm__member__state"] = ClickHouseSinkSchema.STATE_COLUMNS
+
+        // wow_catalog is not there yet: the catalog write fails, and the record's write goes on.
+        statements.failCatalog = IllegalStateException("no INSERT on wow_catalog")
+        sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+        statements.inserts.size.assert().isEqualTo(1)
+        statements.catalog.assert().isEmpty()
+
+        // The operator created wow_catalog: the next write retries and records the rows.
+        statements.failCatalog = null
+        sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER, version = 2)))
+        statements.catalog.size.assert().isEqualTo(1)
+
+        // Once written, a further write does not append again even if wow_catalog later fails.
+        statements.failCatalog = IllegalStateException("later failure ignored")
+        sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER, version = 3)))
+        statements.catalog.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `with ddl validate a catalog write that failed is tried again at the next check (#8737)`(): Unit = runTest {
+        var now = 0L
+        val schema = sinks().schemaOf(CatalogFixtures.MEMBER)
+        val sink = ClickHouseSink(
+            schema,
+            statements,
+            Ddl.VALIDATE,
+            catalog = { sinks().catalogOf(CatalogFixtures.MEMBER) },
+            recheckEvery = 1.milliseconds,
+            clock = {
+                now += 10
+                now
+            },
+        )
+        statements.create(schema)
+        statements.comments["default.crm__member__state_flat"] =
+            "${ClickHouseSinkSchema.FORMAT_COMMENT} ${FlatLineage(listOf(schema.flatFingerprint)).comment}"
+
+        statements.failCatalog = IllegalStateException("no INSERT on wow_catalog")
+        sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+        statements.inserts.size.assert().isEqualTo(1)
+        statements.catalog.assert().isEmpty()
+
+        statements.failCatalog = null
+        sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER, version = 2)))
+        statements.catalog.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `with ddl none an empty catalog completes once without retrying (#8737)`(): Unit = runTest {
+        var evaluated = 0
+        val schema = sinks().schemaOf(CatalogFixtures.MEMBER)
+        val sink = ClickHouseSink(
+            schema,
+            statements,
+            Ddl.NONE,
+            catalog = {
+                evaluated++
+                emptyList()
+            },
+        )
+        sink.prepare()
+        sink.prepare()
+        evaluated.assert().isEqualTo(1)
+        statements.catalog.assert().isEmpty()
+    }
+
+    @Test
+    fun `with ddl none concurrent prepare calls describe wow_catalog only once (#8737)`(): Unit = runTest {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var catalogInserts = 0
+        val blocking = object : ClickHouseStatements by statements {
+            override suspend fun insert(table: String, body: ByteArray, token: String) {
+                catalogInserts++
+                entered.complete(Unit)
+                release.await()
+                statements.insert(table, body, token)
+            }
+        }
+        statements.tables["default.crm__member__state"] = ClickHouseSinkSchema.STATE_COLUMNS
+        val sink = ClickHouseSinks(blocking, CatalogFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.NONE))
+            .sinkOf("crm", "member")
+        val first = launch { sink.prepare() }
+        entered.await()
+        val second = launch { sink.prepare() }
+        yield()
+        release.complete(Unit)
+        first.join()
+        second.join()
+        catalogInserts.assert().isEqualTo(1)
+        statements.catalog.size.assert().isEqualTo(1)
     }
 
     @Test

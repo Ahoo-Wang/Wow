@@ -101,7 +101,7 @@ class ClickHouseSink internal constructor(
     @Volatile
     private var described: String? = null
 
-    /** With `ddl=none`, whether the one attempt to append the `wow_catalog` rows was made. */
+    /** With `ddl=none`, whether the `wow_catalog` rows were described without failing; a failure is tried again. */
     @Volatile
     private var catalogTried = false
 
@@ -186,8 +186,7 @@ class ClickHouseSink internal constructor(
     suspend fun prepare() {
         if (!ddl.checks && !catalogTried) {
             preparation.withLock {
-                if (!catalogTried) {
-                    describe()
+                if (!catalogTried && describe()) {
                     catalogTried = true
                 }
             }
@@ -229,13 +228,14 @@ class ClickHouseSink internal constructor(
 
     /**
      * Appends the [catalog] entries of the tables, with their uuids, when they differ from the ones appended last (a
-     * view replaced has another uuid); a failure is only logged, and tried again at the next check.
+     * view replaced has another uuid); a failure is only logged, and tried again at the next check. Returns `true`
+     * once the attempt completed without failing (or had no entries to describe), `false` when it failed.
      */
-    private suspend fun describe() {
+    private suspend fun describe(): Boolean {
         if (catalog.isEmpty()) {
-            return
+            return true
         }
-        try {
+        return try {
             val rows = catalog.mapNotNull { entry ->
                 val uuid = statements.uuid(schema.database, entry.table)
                 if (uuid == null) {
@@ -252,6 +252,7 @@ class ClickHouseSink internal constructor(
                 )
                 described = text
             }
+            true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
@@ -259,6 +260,7 @@ class ClickHouseSink internal constructor(
             failure: Exception,
         ) {
             logger.warn(failure) { "The wow_catalog rows of ${schema.type} in ${schema.database} were not written." }
+            false
         }
     }
 
