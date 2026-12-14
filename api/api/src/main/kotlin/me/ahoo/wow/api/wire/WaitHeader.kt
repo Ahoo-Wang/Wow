@@ -158,17 +158,36 @@ object WaitHeader {
         } catch (_: DateTimeParseException) {
             throw IllegalArgumentException("Not a timeout: '$value'; write 500ms, 10s or an ISO-8601 duration.")
         }
-        require(duration >= 1.milliseconds) { "A wait timeout is one millisecond or more: '$value'." }
+        require(duration.isFinite() && duration >= 1.milliseconds) {
+            "A wait timeout is finite and one millisecond or more: '$value'."
+        }
         return duration
     }
 
-    /** [timeout] as [parseTimeout] reads it. */
+    /**
+     * [timeout] as [parseTimeout] reads it: `<n>s` when whole seconds fit in nine digits, `<n>ms` when milliseconds
+     * fit in nine digits, and an ISO-8601 duration (`PT...S`) beyond nine digits (#9183, aligned with TypeScript #9230).
+     */
     fun formatTimeout(timeout: Duration): String {
+        require(timeout.isFinite() && timeout >= 1.milliseconds) {
+            "A wait timeout is finite and one millisecond or more: '$timeout'."
+        }
         val millis = timeout.inWholeMilliseconds
-        return if (millis % MILLIS_PER_SECOND == 0L) "${millis / MILLIS_PER_SECOND}s" else "${millis}ms"
+        val seconds = millis / MILLIS_PER_SECOND
+        val remainder = (millis % MILLIS_PER_SECOND).toInt()
+        if (remainder == 0) {
+            return if (seconds <= MAX_SHORT_TIMEOUT) "${seconds}s" else "PT${seconds}S"
+        }
+        if (millis <= MAX_SHORT_TIMEOUT) {
+            return "${millis}ms"
+        }
+        val fraction = remainder.toString().padStart(FRACTION_DIGITS, '0').trimEnd('0')
+        return "PT$seconds.${fraction}S"
     }
 
     private const val MILLIS_PER_SECOND = 1000L
+    private const val MAX_SHORT_TIMEOUT = 999_999_999L
+    private const val FRACTION_DIGITS = 3
 
     private val PARENTHESES = charArrayOf('(', ')')
 }

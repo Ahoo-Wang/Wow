@@ -21,6 +21,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.schedule.Schedules
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.toKotlinDuration
 
 /**
@@ -73,7 +74,9 @@ class CommandRequest<C : Any> @InternalWowApi constructor(
                 "with DecideScope.schedule."
         }
         require(aggregateId == null || aggregateId.isNotBlank()) { "An aggregate id, when given, is not blank." }
-        require(timeout == null || timeout.isPositive()) { "A wait timeout is positive." }
+        require(timeout == null || (timeout.isFinite() && timeout >= 1.milliseconds)) {
+            "A wait timeout is finite and one millisecond or more."
+        }
         require(requestId == null || requestId.isNotBlank()) { "A request id, when given, is not blank." }
         require(expectedVersion == null || expectedVersion >= 0) { "An expected version is never negative." }
     }

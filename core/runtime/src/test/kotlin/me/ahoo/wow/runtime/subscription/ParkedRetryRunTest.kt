@@ -19,23 +19,36 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -274,6 +287,102 @@ class ParkedRetryRunTest {
             handled.versionsOf(id).assert().containsExactly(1, 2, 3, 4)
         }
     }
+
+    @Test
+    fun `a retry waiting for the checkpoint wakes when an earlier live entry arrives on catch-up (#8967)`(): Unit =
+        runBlocking {
+            repeat(3) { appender.append("x") }
+            val partition = Partitioner.partitionOf(cart("x"), log.partitions)
+            inner.park(ParkedAggregate(ID, cart("x"), partition, fromVersion = 2, reason = "down", failedAt = 1L))
+            val tailGate = CompletableDeferred<Unit>()
+            val gatedLog = object : EventLog by log {
+                override fun tail(partition: Int, after: Long?): Flow<LogEntry> =
+                    log.tail(partition, after).onStart { tailGate.await() }
+            }
+            val sub = Subscription.messages(NAME, "shop") { entry ->
+                handled.record(entry)
+                if (entry.ref.id == "x" && entry.version == 2) HandledEntry.UNRECORDED else HandledEntry.NOTHING
+            }
+            val runtime = SubscriptionRuntime(
+                testGroup("group"),
+                gatedLog,
+                InMemoryCheckpointStore(),
+                ledger,
+                listOf(sub),
+                testOptions(maxAttempts = 1, checkpointInterval = 1.hours),
+            ).also { started += it }
+            runtime.start(setOf(0, 1))
+
+            // Start retry before live tail emits v1: retry runs v2 (unrecorded), then waits before v3.
+            val retrying = async { runtime.retry(NAME, cart("x")) }
+            eventually { 2 in handled.versionsOf("x") }
+            (3 in handled.versionsOf("x")).assert().isFalse()
+
+            // Releasing the tail delivers v1 (< startOrdinal=2), waking the retry to run v1, then skips v2, saves
+            // checkpoint >= 2, runs v3 and resolves without deadlock.
+            tailGate.complete(Unit)
+            withTimeout(10.seconds) { retrying.await() }.assert().isEqualTo(RetryOutcome.RESOLVED)
+            handled.versionsOf("x").assert().containsExactly(2, 1, 3)
+        }
+
+    @Test
+    fun `draining a queued live copy behind an unrecorded retry signals its wait hop (#8967)`(): Unit =
+        runBlocking {
+            val sent = CopyOnWriteArrayList<WaitSignal>()
+            val signals = SignalSender { _, signal, _ -> sent += signal }
+            val sub = Subscription.messages(NAME, "shop") { entry ->
+                if (entry.ref.id == "x" && entry.version == 2 && failing.get()) error("x-2 is broken")
+                handled.record(entry)
+                if (entry.ref.id == "x" && entry.version == 3) HandledEntry.UNRECORDED else HandledEntry.NOTHING
+            }
+            val runtime = SubscriptionRuntime(
+                testGroup("group"),
+                log,
+                InMemoryCheckpointStore(),
+                ledger,
+                listOf(sub),
+                testOptions(maxAttempts = 1, checkpointInterval = 1.hours),
+                signals = signals,
+            ).also { started += it }
+            repeat(2) { appender.append("x") }
+            runtime.start(setOf(0, 1))
+            eventually { inner.parked(ID, cart("x")) != null }
+            failing.set(false)
+
+            val currentEntryReached = CompletableDeferred<Unit>()
+            val currentEntryContinue = CompletableDeferred<Unit>()
+            reads.set(0)
+            onRead = { read ->
+                if (read == 3) {
+                    currentEntryReached.complete(Unit)
+                    currentEntryContinue.await()
+                }
+            }
+            val retrying = async { runtime.retry(NAME, cart("x")) }
+            currentEntryReached.await()
+
+            // Enqueue v3 (with a wait hop targeting this subscription) and v4 behind the active retry in x's lane.
+            val wait = Transport(
+                WaitContext(
+                    "w-v3",
+                    Origin("shop", "node-1"),
+                    listOf(Hop.handled(NAME, "shop")),
+                    Long.MAX_VALUE,
+                ),
+            )
+            appender.append("x", transport = wait)
+            appender.append("x")
+            val partition = Partitioner.partitionOf(cart("x"), log.partitions)
+            eventually {
+                runtime.positions().firstOrNull { it.partition == partition }?.inFlight == 2
+            }
+
+            currentEntryContinue.complete(Unit)
+            withTimeout(10.seconds) { retrying.await() }.assert().isEqualTo(RetryOutcome.RESOLVED)
+            eventually { sent.any { it.waitId == "w-v3" } }
+            sent.first { it.waitId == "w-v3" }.result.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3, 4)
+        }
 
     private companion object {
         const val NAME = "retrying"

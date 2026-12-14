@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -213,8 +214,21 @@ internal class SubscriptionWorker(
     private val gaps: VersionGaps? = if (source.contiguous) VersionGaps() else null
 
     /** The retries of parked aggregates in their lanes, on the park state under this worker's monitor. */
-    private val retryRun =
-        ParkedRetryRun(subscription, source, ledger, writes, handling, gaps, ::passesOver, ::tellParked, parking, this)
+    private val retryRun = ParkedRetryRun(
+        subscription,
+        source,
+        ledger,
+        writes,
+        handling,
+        gaps,
+        ::passesOver,
+        ::tellParked,
+        ::awaitUnrecordedInRetry,
+        ::drainRetriedLocked,
+        ::signalSkipped,
+        parking,
+        this,
+    )
 
     /** The skips of parked aggregates in their lanes, on the same park state. */
     private val skipRun = ParkedSkipRun(subscription, ledger, partition, parking, this)
@@ -224,6 +238,11 @@ internal class SubscriptionWorker(
 
     /** The lanes waiting for the checkpoint to be stored past an unrecorded entry. */
     private val holds = LaneHolds(saves, this, { watermark }, saveSoon)
+
+    /** Active retries waiting on a checkpoint that must wake if an earlier live entry arrives in their lane (#8967). */
+    private class EarlierWake(val beforeOrdinal: Long, val signal: CompletableDeferred<Unit>)
+
+    private val earlierWakes = HashMap<AggregateRef, EarlierWake>()
 
     /** Set by [abandon] under the monitor: the work not started is dropped, and the lanes are being cancelled. */
     @Volatile
@@ -321,8 +340,15 @@ internal class SubscriptionWorker(
         parking.holdsInLane(entry.stream.ref, source.ordinalOf(entry))
 
     /** Called under the monitor. */
-    private fun enqueue(ref: AggregateRef, item: LaneItem, first: Boolean) =
-        queued.enqueue(ref, item, first).also { holds.queued(ref) }
+    private fun enqueue(ref: AggregateRef, item: LaneItem, first: Boolean) = queued.enqueue(ref, item, first).also {
+        holds.queued(ref)
+        if (item is LaneItem.Live) {
+            earlierWakes[ref]?.takeIf { source.ordinalOf(item.entry) < it.beforeOrdinal }?.let {
+                earlierWakes.remove(ref)
+                it.signal.complete(Unit)
+            }
+        }
+    }
 
     /** Called under the monitor. */
     private fun complete(slot: LaneSlot) {
@@ -343,13 +369,109 @@ internal class SubscriptionWorker(
         val unrecorded = try {
             when (item) {
                 is LaneItem.Live -> if (runs == null) runLive(item, lane) else runs.live(item, lane).let { null }
-                is LaneItem.Retry -> retryRun.runRetry(ref, item, lane).let { null }
+                is LaneItem.Retry -> retryRun.runRetry(ref, item, lane)
                 is LaneItem.Skip -> skipRun.runSkip(ref, item).let { null }
             }
         } finally {
             running.ended(ref)
         }
         unrecorded?.let { holds.hold(ref, it) { lane.items.isNotEmpty().takeUnless { abandoned } } }
+    }
+
+    /**
+     * Waits for the stored checkpoint to pass [entry] after a parked retry ended it unrecorded, before running the
+     * next entry (#8967): marks handled copies so live admission skips them, completes any already queued in [lane] so
+     * the watermark can advance past [entry], runs any earlier live entry (before [startOrdinal]) that arrived on
+     * catch-up behind the retry so it cannot block the watermark, and gives up immediately if the worker stops.
+     */
+    private suspend fun awaitUnrecordedInRetry(
+        ref: AggregateRef,
+        lane: Lane<LaneItem>,
+        startOrdinal: Long,
+        entry: SourcedEntry,
+    ) {
+        val throughOrdinal = source.ordinalOf(entry)
+        var stored = false
+        while (!stored) {
+            var earlier: LaneItem.Live? = null
+            var wake: CompletableDeferred<Unit>? = null
+            val signaled = synchronized(this) {
+                parking.retriedInRun(ref, startOrdinal, throughOrdinal)
+                val drained = drainRetriedLocked(lane, startOrdinal, throughOrdinal)
+                earlier = pollEarlierLiveLocked(lane, startOrdinal)
+                if (earlier == null && !running.stop.isCompleted) {
+                    wake = CompletableDeferred<Unit>().also { earlierWakes[ref] = EarlierWake(startOrdinal, it) }
+                }
+                drained
+            }
+            signalSkipped(signaled)
+            val earlierLive = earlier
+            if (earlierLive != null) {
+                runLive(earlierLive, lane)
+                continue
+            }
+            val currentWake = wake
+            stored = try {
+                holds.holdWhileRunning(ref, entry.position.sequence, running.stop, currentWake)
+            } finally {
+                if (currentWake != null) {
+                    synchronized(this) {
+                        if (earlierWakes[ref]?.signal === currentWake) {
+                            earlierWakes.remove(ref)
+                        }
+                    }
+                }
+            }
+            if (!stored && running.stop.isCompleted) {
+                running.givenUp(ref)
+                awaitCancellation()
+            }
+        }
+    }
+
+    /** Called under the monitor: pops the first live item in [lane] whose ordinal precedes [beforeOrdinal], else null. */
+    private fun pollEarlierLiveLocked(lane: Lane<LaneItem>, beforeOrdinal: Long): LaneItem.Live? {
+        val iterator = lane.items.iterator()
+        while (iterator.hasNext()) {
+            val queued = iterator.next()
+            if (queued is LaneItem.Live && source.ordinalOf(queued.entry) < beforeOrdinal) {
+                iterator.remove()
+                return queued
+            }
+        }
+        return null
+    }
+
+    /**
+     * Called under the monitor: removes and completes any live items already queued in [lane] whose ordinal lies in
+     * [fromOrdinal]..[throughOrdinal], returning those whose wait hops must be signaled once the monitor is released.
+     */
+    private fun drainRetriedLocked(
+        lane: Lane<LaneItem>,
+        fromOrdinal: Long,
+        throughOrdinal: Long,
+    ): List<SourcedEntry> {
+        val signaled = ArrayList<SourcedEntry>()
+        val iterator = lane.items.iterator()
+        while (iterator.hasNext()) {
+            val queued = iterator.next()
+            if (queued is LaneItem.Live && source.ordinalOf(queued.entry) in fromOrdinal..throughOrdinal) {
+                iterator.remove()
+                queued.observation?.also { queued.observation = null }?.skipped()
+                complete(queued.slot)
+                if (hops.waitsHere(queued.entry)) {
+                    signaled += queued.entry
+                }
+            }
+        }
+        return signaled
+    }
+
+    private fun signalSkipped(entries: List<SourcedEntry>) {
+        if (entries.isEmpty()) return
+        lanes.launch {
+            entries.forEach { hops.signal(it, Result.success(HandledEntry.NOTHING), parked = false) }
+        }
     }
 
     /** [failure] escaped [item] of [ref]: its lane ends ([AggregateLanes]), a fatal error recorded with its partition. */

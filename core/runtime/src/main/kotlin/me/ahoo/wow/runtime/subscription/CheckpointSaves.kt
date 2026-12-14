@@ -13,8 +13,13 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -57,5 +62,26 @@ internal class CheckpointSaves(
     /** Returns once a position at or past [sequence] is stored: a handling of the source again starts after it. */
     suspend fun awaitStored(sequence: Long) {
         saved.first { it >= sequence }
+    }
+
+    /**
+     * Returns true once a position at or past [sequence] is stored, or false when [stop] or [wake] completes first
+     * (#8967).
+     */
+    suspend fun awaitStored(sequence: Long, stop: Deferred<Unit>, wake: Deferred<Unit>? = null): Boolean {
+        if (saved.value >= sequence) return true
+        if (stop.isCompleted || wake?.isCompleted == true) return false
+        return coroutineScope {
+            val stored = async(start = CoroutineStart.UNDISPATCHED) { saved.first { it >= sequence } }
+            try {
+                select<Boolean> {
+                    stop.onAwait { false }
+                    wake?.onAwait { false }
+                    stored.onAwait { true }
+                }
+            } finally {
+                stored.cancel()
+            }
+        }
     }
 }

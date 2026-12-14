@@ -43,6 +43,8 @@ class WaitPlanJavaTest {
         assertThat(plan.getHops()).containsExactly(Hop.snapshot(null));
         assertThatThrownBy(() -> WaitPlan.COMMITTED.within(Duration.ZERO))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> WaitPlan.COMMITTED.within(Duration.ofNanos(500_000)))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

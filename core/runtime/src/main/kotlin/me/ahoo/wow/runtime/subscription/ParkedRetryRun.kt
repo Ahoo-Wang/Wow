@@ -16,7 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.kernel.AttemptSlot
+import me.ahoo.wow.runtime.subscription.AggregateLanes.Lane
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 
@@ -37,64 +37,65 @@ internal class ParkedRetryRun(
     private val passesOver: (SourcedEntry) -> Boolean,
     /** Tells of a parking the run made anew, as a live park's: a replay's, which has no entry to repark. */
     private val tellParked: (ParkedAggregate) -> Unit,
+    /** Waits for the stored checkpoint to pass an unrecorded entry before running the next (#8967). */
+    private val awaitUnrecorded: suspend (AggregateRef, Lane<LaneItem>, Long, SourcedEntry) -> Unit,
+    /** Completes live copies already queued in the lane up to an unrecorded entry before returning to hold (#8967). */
+    private val drainRetried: (Lane<LaneItem>, Long, Long) -> List<SourcedEntry>,
+    /** Signals wait hops of drained skipped live entries outside the monitor (#8967). */
+    private val signalSkipped: (List<SourcedEntry>) -> Unit,
     private val parking: ParkStates,
     private val lock: Any,
 ) {
+    /**
+     * Runs [item] in [ref]'s [lane], returning the sequence of a trailing unrecorded entry whose lane must wait for
+     * the stored checkpoint to pass before handling a later live entry (#8967), else null.
+     */
     @Suppress("TooGenericExceptionCaught") // The failure goes to the caller of retry; the aggregate stays parked.
-    internal suspend fun runRetry(ref: AggregateRef, item: LaneItem.Retry, lane: AttemptSlot) {
+    internal suspend fun runRetry(ref: AggregateRef, item: LaneItem.Retry, lane: Lane<LaneItem>): Long? {
         var parked = item.parked
         try {
-            parked = currentEntry(ref, item) ?: return
+            parked = currentEntry(ref, item) ?: return null
+            val startOrdinal = source.ordinalOf(parked)
             // At every version, the entries stream on from where they are expected, unless an operator accepts a gap.
             val walk = RetryWalk(parked, source, gaps != null, item.acceptGaps, subscription.name)
-            // After an unrecorded entry (nothing written to the log), move the parked position past it before running
-            // the next entry so a crash before resolve cannot replay it behind a later commit (#7816).
-            var unrecorded = false
+            // After an unrecorded entry (nothing written to the log), wait for the stored checkpoint to pass it and
+            // move the parked position past it before running the next entry, so a crash before or after resolve cannot
+            // replay it behind a later commit (#7816, #8967).
+            var unrecorded: SourcedEntry? = null
             val stopped = try {
                 walk.run(source.retryEntries(parked)) { entry ->
                     if (!subscription.takes(entry.stream) || passesOver(entry)) {
                         return@run null
                     }
-                    if (unrecorded) {
+                    val pending = unrecorded
+                    if (pending != null) {
+                        awaitUnrecorded(ref, lane, startOrdinal, pending)
                         if (!item.replay) {
                             parked = writes.advance(parked, entry)
                         }
-                        unrecorded = false
+                        unrecorded = null
                     }
                     val handled = handling.handle(entry, lane)
                     if (handled.getOrNull()?.unrecorded == true) {
-                        unrecorded = true
+                        unrecorded = entry
                     }
                     handled.exceptionOrNull()
                 }
             } catch (gone: UnrecoverableException) {
                 if (item.replay) {
                     notReplayed(ref, item, gone)
-                    return
+                    return null
                 }
                 restoreParked(ref, item, writes.unrecoverable(parked, gone))
                 item.result.complete(RetryOutcome.PARKED)
-                return
+                return null
             }
             val last = walk.last
             if (stopped != null) {
                 parked = finishStopped(ref, item, parked, stopped, last)
-                return
+                return null
             }
-            // In the partition read, and the parking it ran from: an entry re-homed meanwhile stays parked, its entries
-            // there unhandled here, and so does one another writer parked the aggregate by while it ran (#8834). An
-            // entry gone already, a replay's, is resolved.
-            val standing = writes.resolve(parked)
-            if (standing != null) {
-                restoreParked(ref, item, standing.inPartitionOf(parked))
-                item.result.complete(RetryOutcome.PARKED)
-                return
-            }
-            synchronized(lock) {
-                parking.resolved(ref)
-                parking.retried(ref, last)
-            }
-            item.result.complete(RetryOutcome.RESOLVED)
+            return finishResolved(ref, item, lane, parked, last, unrecorded)
         } catch (cancelled: CancellationException) {
             restoreParked(ref, item, parked)
             item.result.cancel(cancelled)
@@ -102,7 +103,40 @@ internal class ParkedRetryRun(
         } catch (failure: Exception) {
             restoreParked(ref, item, parked)
             item.result.completeExceptionally(failure)
+            return null
         }
+    }
+
+    /**
+     * Resolves [parked] in the ledger once every entry succeeded, restores a standing parking left by another writer
+     * (#8834), or clears the park state and drains queued copies through [unrecorded] before returning its sequence to
+     * hold the lane (#8967).
+     */
+    private suspend fun finishResolved(
+        ref: AggregateRef,
+        item: LaneItem.Retry,
+        lane: Lane<LaneItem>,
+        parked: ParkedAggregate,
+        last: Long?,
+        unrecorded: SourcedEntry?,
+    ): Long? {
+        // In the partition read, and the parking it ran from: an entry re-homed meanwhile stays parked, its entries
+        // there unhandled here, and so does one another writer parked the aggregate by while it ran (#8834). An
+        // entry gone already, a replay's, is resolved.
+        val standing = writes.resolve(parked)
+        if (standing != null) {
+            restoreParked(ref, item, standing.inPartitionOf(parked))
+            item.result.complete(RetryOutcome.PARKED)
+            return null
+        }
+        val signaled = synchronized(lock) {
+            parking.resolved(ref)
+            parking.retried(ref, last)
+            unrecorded?.let { drainRetried(lane, Long.MIN_VALUE, source.ordinalOf(it)) }.orEmpty()
+        }
+        signalSkipped(signaled)
+        item.result.complete(RetryOutcome.RESOLVED)
+        return unrecorded?.position?.sequence
     }
 
     /**
