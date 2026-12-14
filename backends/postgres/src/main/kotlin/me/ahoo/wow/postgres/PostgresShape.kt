@@ -161,6 +161,7 @@ internal object PostgresShape {
         val original = connection.autoCommit
         connection.autoCommit = false
         val savepoint = if (original) null else connection.setSavepoint()
+        var primary: Throwable? = null
         try {
             try {
                 val current = connection.createStatement().use { statement ->
@@ -176,21 +177,26 @@ internal object PostgresShape {
                     statements.forEach { statement.execute(temporaryOf(it)) }
                 }
             } catch (denied: SQLException) {
-                if (denied.sqlState != INSUFFICIENT_PRIVILEGE) throw denied
-                throw IllegalStateException(
-                    "Checking the tables against the schema this version of Wow makes runs its statements on " +
-                        "temporary tables, which the store's role may not create: grant it TEMPORARY on the database " +
-                        "(GRANT TEMPORARY ON DATABASE <database> TO <role>).",
-                    denied,
-                )
+                throw if (denied.sqlState == INSUFFICIENT_PRIVILEGE) {
+                    IllegalStateException(
+                        "Checking the tables against the schema this version of Wow makes runs its statements on " +
+                            "temporary tables, which the store's role may not create: grant it TEMPORARY on the " +
+                            "database (GRANT TEMPORARY ON DATABASE <database> TO <role>).",
+                        denied,
+                    )
+                } else {
+                    denied
+                }
             }
             return block()
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            primary = failure
+            throw failure
         } finally {
             if (savepoint == null) {
-                connection.rollback()
-                connection.autoCommit = original
+                finishTransaction(connection, committed = false, original = original, primary = primary)
             } else {
-                connection.rollback(savepoint)
+                runCleanup(primary) { connection.rollback(savepoint) }
             }
         }
     }
