@@ -26,6 +26,7 @@ import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.jdbc
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -133,18 +134,85 @@ class PostgresFailureLedger(
         subscription: SubscriptionId,
         partitions: Collection<Int>,
         now: Long,
-        after: AggregateRef?,
+        after: DueCursor?,
         limit: Int,
     ): List<ParkedAggregate> {
         require(limit >= 1) { "A page holds at least one entry." }
-        if (partitions.isEmpty()) {
+        val sorted = partitions.asSequence().distinct().sorted().toList()
+        if (sorted.isEmpty()) {
             return emptyList()
         }
-        return page(if (after == null) tables.dueFirst else tables.dueAfter, subscription, after) { query, next ->
-            query.setArray(next, query.connection.createArrayOf("integer", partitions.toTypedArray()))
-            query.setLong(next + 1, now)
-            query.setInt(next + 2, limit)
+        if (after == null) {
+            return queryDue(tables.dueFirst) { bindDuePartitions(1, subscription, sorted, now, limit) }
         }
+        val later = sorted.filter { it > after.partition }
+        val at = after.nextAttemptAt
+        val samePartition = after.partition in sorted && (at == null || at <= now)
+        if (!samePartition) {
+            return if (later.isEmpty()) {
+                emptyList()
+            } else {
+                queryDue(tables.dueFirst) { bindDuePartitions(1, subscription, later, now, limit) }
+            }
+        }
+        return if (at == null) {
+            queryDue(tables.dueAfterUnscheduled) {
+                var i = setSubscription(subscription, 1)
+                setInt(i++, after.partition)
+                i = setRef(after.ref, i)
+                setInt(i++, limit)
+                i = setSubscription(subscription, i)
+                setInt(i++, after.partition)
+                setLong(i++, now)
+                setInt(i++, limit)
+                i = bindDuePartitions(i, subscription, later, now, limit)
+                setInt(i, limit)
+            }
+        } else {
+            queryDue(tables.dueAfterScheduled) {
+                var i = setSubscription(subscription, 1)
+                setInt(i++, after.partition)
+                setLong(i++, now)
+                setLong(i++, at)
+                i = setRef(after.ref, i)
+                setInt(i++, limit)
+                i = bindDuePartitions(i, subscription, later, now, limit)
+                setInt(i, limit)
+            }
+        }
+    }
+
+    private suspend fun queryDue(sql: String, bind: PreparedStatement.() -> Unit): List<ParkedAggregate> =
+        jdbc { connection ->
+            connection.prepareStatement(sql).use { query ->
+                query.bind()
+                query.executeQuery().use { rows ->
+                    buildList {
+                        while (rows.next()) {
+                            add(entryOf(rows))
+                        }
+                    }
+                }
+            }
+        }
+
+    /** Binds [PostgresFailureLedgerTables.dueFirst]'s parameters from [first] and returns the next parameter index. */
+    private fun PreparedStatement.bindDuePartitions(
+        first: Int,
+        subscription: SubscriptionId,
+        partitions: List<Int>,
+        now: Long,
+        limit: Int,
+    ): Int {
+        var i = first
+        setArray(i++, connection.createArrayOf("integer", partitions.toTypedArray()))
+        i = setSubscription(subscription, i)
+        setInt(i++, limit)
+        i = setSubscription(subscription, i)
+        setLong(i++, now)
+        setInt(i++, limit)
+        setInt(i++, limit)
+        return i
     }
 
     override suspend fun count(subscription: SubscriptionId, max: Int): Int {
@@ -338,11 +406,21 @@ class PostgresFailureLedger(
     private fun PreparedStatement.setKey(subscription: SubscriptionId, ref: AggregateRef, first: Int = 1) =
         bindKey(service, subscription, ref, first)
 
-    /** Binds the service and [subscription]'s context and name to the first [SUBSCRIPTION_COLUMNS] parameters. */
-    private fun PreparedStatement.setSubscription(subscription: SubscriptionId) {
-        setString(1, service)
-        setString(2, subscription.context)
-        setString(SUBSCRIPTION_COLUMNS, subscription.name)
+    /** Binds the service and [subscription]'s context and name from [first], returning the next parameter index. */
+    private fun PreparedStatement.setSubscription(subscription: SubscriptionId, first: Int = 1): Int {
+        setString(first, service)
+        setString(first + 1, subscription.context)
+        setString(first + 2, subscription.name)
+        return first + SUBSCRIPTION_COLUMNS
+    }
+
+    /** Binds [ref]'s four aggregate columns from [first], returning the next parameter index. */
+    private fun PreparedStatement.setRef(ref: AggregateRef, first: Int): Int {
+        setString(first, ref.type.context)
+        setString(first + 1, ref.type.name)
+        setString(first + 2, ref.tenantId)
+        setString(first + 3, ref.id)
+        return first + REF_COLUMNS
     }
 
     private suspend fun <T> jdbc(block: (Connection) -> T): T =
@@ -354,6 +432,7 @@ class PostgresFailureLedger(
         /** The service of a ledger built without one: a database of one service. */
         const val DEFAULT_SERVICE = ""
         const val SUBSCRIPTION_COLUMNS = 3
+        const val REF_COLUMNS = 4
         const val KEY_COLUMNS = 7
         const val SPEC_COLUMNS = 3
 

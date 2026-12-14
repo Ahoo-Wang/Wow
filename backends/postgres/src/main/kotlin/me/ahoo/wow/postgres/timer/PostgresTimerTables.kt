@@ -24,7 +24,7 @@ import me.ahoo.wow.postgres.PostgresIdentifiers
  * from the log.
  *
  * One row per timer, keyed by its owner's tenant and id and `key`; `timer_id` is the timer's id, its command sent with
- * the request id `timer_id#slot`; the rule is a `jsonb` object (`{type, ...}`, as Wow's JSON writes it) and the slot a
+ * the request id `timer_id#slot`; the rule is JSON text (`{type, ...}`, as Wow's JSON writes it) and the slot a
  * counter from 1. The target takes four columns; the body is the command's JSON as text, given back as written; the
  * causation is two nullable columns, both null or both set; the operator is three nullable columns,
  * `operator_id`, `operator_tenant_id` and `operator_acted_elsewhere`; the scope the command is sent in is two nullable
@@ -179,7 +179,7 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
             timer_id text COLLATE "C" NOT NULL,
             version integer NOT NULL,
             partition integer NOT NULL,
-            rule jsonb NOT NULL,
+            rule text NOT NULL,
             slot bigint NOT NULL,
             due_at bigint NOT NULL,
             slot_due_at bigint NOT NULL,
@@ -191,7 +191,7 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
             body text NOT NULL,
             correlation_id text,
             causation_id text,
-            headers jsonb NOT NULL,
+            headers text NOT NULL,
             status text NOT NULL,
             attempts integer NOT NULL,
             outcome text,
@@ -218,8 +218,8 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
      * slot's due time and the skipped slots.
      */
     val put = """
-        INSERT INTO $table AS held (${PostgresTimerTables.COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?::jsonb, 'pending', 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO $table AS held (${PostgresTimerTables.COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, 'pending', 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (aggregate_tenant_id, aggregate_id, key) DO UPDATE
         SET timer_id = excluded.timer_id, version = excluded.version, partition = excluded.partition,
             rule = excluded.rule, slot = excluded.slot, due_at = excluded.due_at, target_context = excluded.target_context,

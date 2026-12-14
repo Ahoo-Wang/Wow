@@ -114,7 +114,7 @@ class PostgresTimerStoreTest : TimerStoreSpec() {
             behind.forEachIndexed { at, ref -> store.put(timer(ref, dueAt = 100L + at)).assert().isTrue() }
             val table = PostgresTimerTables(context).aggregate("order").table
             PostgresFixture.dataSource.connection.use { connection ->
-                connection.prepareStatement("UPDATE $table SET rule = ?::jsonb WHERE due_at < 100").use {
+                connection.prepareStatement("UPDATE $table SET rule = ? WHERE due_at < 100").use {
                     it.setString(1, LATER_RULE)
                     it.executeUpdate().assert().isEqualTo(ahead.size)
                 }
@@ -140,7 +140,7 @@ class PostgresTimerStoreTest : TimerStoreSpec() {
         same.forEachIndexed { at, ref -> store.put(timer(ref, dueAt = at + 1L)).assert().isTrue() }
         val table = PostgresTimerTables(context).aggregate("order").table
         PostgresFixture.dataSource.connection.use { connection ->
-            connection.prepareStatement("UPDATE $table SET rule = ?::jsonb WHERE due_at <= ?").use {
+            connection.prepareStatement("UPDATE $table SET rule = ? WHERE due_at <= ?").use {
                 it.setString(1, LATER_RULE)
                 it.setLong(2, PAGE + 1L)
                 it.executeUpdate().assert().isEqualTo(PAGE + 1)
@@ -162,7 +162,7 @@ class PostgresTimerStoreTest : TimerStoreSpec() {
         val table = PostgresTimerTables(context).aggregate("invoice").table
         PostgresFixture.dataSource.connection.use { connection ->
             connection.prepareStatement("UPDATE $table SET status = 'parked'").use { it.executeUpdate() }
-            connection.prepareStatement("UPDATE $table SET rule = ?::jsonb WHERE aggregate_id = ?").use {
+            connection.prepareStatement("UPDATE $table SET rule = ? WHERE aggregate_id = ?").use {
                 it.setString(1, LATER_TYPE)
                 it.setString(2, later.id)
                 it.executeUpdate().assert().isEqualTo(1)

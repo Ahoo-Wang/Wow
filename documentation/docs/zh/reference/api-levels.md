@@ -145,6 +145,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spi.id.AggregateIdGeneratorSource` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.id.IdGenerators` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.FailureLedger` | interface | `wow-spi` |
+| `me.ahoo.wow.spi.ledger.DueCursor` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.ParkedAggregate` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.ParkedRetrySpec` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.amended` | fun | `wow-spi` |

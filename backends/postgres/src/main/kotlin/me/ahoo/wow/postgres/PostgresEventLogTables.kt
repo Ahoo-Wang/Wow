@@ -155,7 +155,7 @@ internal class PostgresEventLogTables(val context: String) {
     fun appendGroup(partition: Int, tables: List<AggregateLogTable>, branches: List<Int>): String {
         val values = branches.withIndex().joinToString(", ") { (ord, branch) ->
             "($ord, $branch, ?::text, ?::text, ?::integer, ?::text, ?::text, ?::text, ?::bigint, ?::jsonb, ?::text, " +
-                "?::text, ?::text, ?::text, ?::jsonb, ?::bytea, ?::text, ?::text, ?::boolean, ?::jsonb, ?::integer)"
+                "?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, ?::jsonb, ?::integer)"
         }
         val current = tables.withIndex().joinToString(" UNION ALL ") { (branch, table) ->
             "SELECT input.ord, coalesce((SELECT max(log.version) FROM ${table.log} AS log " +
@@ -213,7 +213,7 @@ internal class PostgresEventLogTables(val context: String) {
     fun appendGroupAcross(tables: List<AggregateLogTable>, branches: List<Int>): String {
         val values = branches.withIndex().joinToString(", ") { (ord, branch) ->
             "($ord, $branch, ?::integer, ?::text, ?::text, ?::integer, ?::text, ?::text, ?::text, ?::bigint, " +
-                "?::jsonb, ?::text, ?::text, ?::text, ?::text, ?::jsonb, ?::bytea, ?::text, ?::text, ?::boolean, ?::jsonb, " +
+                "?::jsonb, ?::text, ?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, ?::jsonb, " +
                 "?::integer)"
         }
         return appendAcross(tables, "WITH input (ord, branch, part, ${AggregateLogTable.COLUMNS}) AS (VALUES $values)")
@@ -232,7 +232,7 @@ internal class PostgresEventLogTables(val context: String) {
             "SELECT (t.ord - 1)::integer, t.branch, t.part, " +
             columns.joinToString(", ") { if (it == "transport") "decode(t.transport, 'hex')" else "t.$it" } + " " +
             "FROM unnest(?::integer[], ?::integer[], ?::text[], ?::text[], ?::integer[], ?::text[], " +
-            "?::text[], ?::text[], ?::bigint[], ?::jsonb[], ?::text[], ?::text[], ?::text[], ?::text[], ?::jsonb[], " +
+            "?::text[], ?::text[], ?::bigint[], ?::jsonb[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], " +
             "?::text[], ?::text[], ?::text[], ?::boolean[], ?::jsonb[], ?::integer[]) " +
             "WITH ORDINALITY AS t (branch, part, ${AggregateLogTable.COLUMNS}, ord))"
         return appendAcross(tables, input)
@@ -349,7 +349,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
             space_id text,
             correlation_id text,
             causation_id text,
-            headers jsonb,
+            headers text,
             transport bytea,
             operator_id text,
             operator_tenant_id text,
@@ -390,7 +390,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
         INSERT INTO $log (partition, sequence, tenant_id, aggregate_id, version, command_id, request_id,
             command_type, commit_time, events, owner_id, space_id, correlation_id, causation_id, headers, transport,
             operator_id, operator_tenant_id, operator_acted_elsewhere, access, access_version)
-        SELECT ?, bump.sequence, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?::jsonb, ?::bytea, ?, ?, ?, ?::jsonb, ?
+        SELECT ?, bump.sequence, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::bytea, ?, ?, ?, ?::jsonb, ?
         FROM bump
         RETURNING sequence
     """.trimIndent()

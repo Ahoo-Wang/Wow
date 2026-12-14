@@ -19,11 +19,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -249,19 +251,106 @@ abstract class FailureLedgerSpec {
 
             refs(ledger.due(subscription, listOf(0), FAILED_AT + 99)).assert().containsExactly(ref("a"))
             refs(ledger.due(subscription, listOf(0), FAILED_AT + 100)).assert().containsExactly(ref("a"), ref("c"))
-            refs(ledger.due(subscription, listOf(0, 1), FAILED_AT + 100)).assert()
-                .containsExactly(ref("a"), ref("b"), ref("c"))
+            // Ordered by partition ascending (0 before 1), then nextAttemptAt (null first, then ascending), then ref.
+            refs(ledger.due(subscription, listOf(1, 0, 1), FAILED_AT + 100)).assert()
+                .containsExactly(ref("a"), ref("c"), ref("b"))
             refs(ledger.due(subscription, listOf(1, 2), FAILED_AT)).assert().containsExactly(ref("b"))
             // At NEVER, every entry of the partitions: what a node reads as it acquires them.
             refs(ledger.due(subscription, listOf(0), ParkedAggregate.NEVER)).assert()
                 .containsExactly(ref("a"), ref("c"), ref("d"))
             val first = ledger.due(subscription, listOf(0, 1), FAILED_AT + 100, limit = 2)
-            refs(first).assert().containsExactly(ref("a"), ref("b"))
-            refs(ledger.due(subscription, listOf(0, 1), FAILED_AT + 100, after = first.last().ref, limit = 2))
-                .assert().containsExactly(ref("c"))
+            refs(first).assert().containsExactly(ref("a"), ref("c"))
+            refs(
+                ledger.due(subscription, listOf(0, 1), FAILED_AT + 100, after = DueCursor.of(first.last()), limit = 2),
+            ).assert().containsExactly(ref("b"))
             ledger.due(subscription, emptyList(), ParkedAggregate.NEVER).assert().isEmpty()
             ledger.due(subscription, listOf(7), ParkedAggregate.NEVER).assert().isEmpty()
+            assertThrownBy<IllegalArgumentException> {
+                runBlocking { ledger.due(subscription, emptyList(), FAILED_AT, limit = 0) }
+            }
         }
+
+    @Test
+    fun `due pages across partitions, unscheduled, scheduled ties, and timestamp extremes`(): Unit = runBlocking {
+        val entries = listOf(
+            entry(ref("u2"), 1, partition = 0),
+            entry(ref("u1"), 1, partition = 0),
+            entry(ref("min"), 1, partition = 0).copyWith(nextAttemptAt = Long.MIN_VALUE),
+            entry(ref("t1b"), 1, partition = 0).copyWith(nextAttemptAt = FAILED_AT + 10),
+            entry(ref("t1a"), 1, partition = 0).copyWith(nextAttemptAt = FAILED_AT + 10),
+            entry(ref("t2"), 1, partition = 0).copyWith(nextAttemptAt = FAILED_AT + 20),
+            entry(ref("never2"), 1, partition = 0).copyWith(nextAttemptAt = ParkedAggregate.NEVER),
+            entry(ref("never1"), 1, partition = 0).copyWith(nextAttemptAt = ParkedAggregate.NEVER),
+            entry(ref("p2u"), 1, partition = 2),
+            entry(ref("p2s"), 1, partition = 2).copyWith(nextAttemptAt = FAILED_AT + 5),
+            entry(ref("p2future"), 1, partition = 2).copyWith(nextAttemptAt = FAILED_AT + 50),
+        )
+        entries.forEach { ledger.park(it).assert().isTrue() }
+
+        val paged = pageDue(listOf(2, 0), FAILED_AT + 20, limit = 2)
+        paged.assert().isEqualTo(
+            listOf(ref("u1"), ref("u2"), ref("min"), ref("t1a"), ref("t1b"), ref("t2"), ref("p2u"), ref("p2s")),
+        )
+
+        // Paging with limit 1 across NEVER (Long.MAX_VALUE) ties must never overflow or drop an entry.
+        val allAtNever = pageDue(listOf(0, 2), ParkedAggregate.NEVER, limit = 1)
+        allAtNever.assert().isEqualTo(
+            listOf(
+                ref("u1"),
+                ref("u2"),
+                ref("min"),
+                ref("t1a"),
+                ref("t1b"),
+                ref("t2"),
+                ref("never1"),
+                ref("never2"),
+                ref("p2u"),
+                ref("p2s"),
+                ref("p2future"),
+            ),
+        )
+
+        // Null (unscheduled) precedes Long.MIN_VALUE even when now == Long.MIN_VALUE.
+        ledger.due(subscription, listOf(0), Long.MIN_VALUE).map { it.ref }.assert()
+            .containsExactly(ref("u1"), ref("u2"), ref("min"))
+        ledger.due(subscription, listOf(0), Long.MIN_VALUE, after = DueCursor.of(0, null, ref("u2")))
+            .map { it.ref }.assert().containsExactly(ref("min"))
+        ledger.due(subscription, listOf(0), Long.MIN_VALUE, after = DueCursor.of(0, Long.MIN_VALUE, ref("min")))
+            .assert().isEmpty()
+    }
+
+    @Test
+    fun `due cursor handles absent partitions, future timestamps, and exact boundary matches`(): Unit = runBlocking {
+        listOf(
+            entry(ref("t1a"), 1, partition = 0).copyWith(nextAttemptAt = FAILED_AT + 10),
+            entry(ref("t1b"), 1, partition = 0).copyWith(nextAttemptAt = FAILED_AT + 10),
+            entry(ref("t2"), 1, partition = 0).copyWith(nextAttemptAt = FAILED_AT + 20),
+            entry(ref("p2u"), 1, partition = 2),
+            entry(ref("p2s"), 1, partition = 2).copyWith(nextAttemptAt = FAILED_AT + 5),
+        ).forEach { ledger.park(it).assert().isTrue() }
+
+        // Cursor in a partition absent from the request skips lower partitions and reads higher ones from start.
+        ledger.due(subscription, listOf(0, 2), FAILED_AT + 20, after = DueCursor.of(1, FAILED_AT + 10, ref("z")))
+            .map { it.ref }.assert().containsExactly(ref("p2u"), ref("p2s"))
+        // Cursor past all requested partitions yields empty.
+        ledger.due(subscription, listOf(0, 2), FAILED_AT + 20, after = DueCursor.of(5, null, ref("a")))
+            .assert().isEmpty()
+        // Cursor with nextAttemptAt > now skips its own partition, but still reads later partitions.
+        ledger.due(subscription, listOf(0, 2), FAILED_AT + 15, after = DueCursor.of(0, FAILED_AT + 30, ref("a")))
+            .map { it.ref }.assert().containsExactly(ref("p2u"), ref("p2s"))
+        // Single-partition cursor with nextAttemptAt == now reads only later refs at that exact timestamp.
+        ledger.due(subscription, listOf(0), FAILED_AT + 10, after = DueCursor.of(0, FAILED_AT + 10, ref("t1a")))
+            .map { it.ref }.assert().containsExactly(ref("t1b"))
+    }
+
+    private suspend fun pageDue(partitions: Collection<Int>, now: Long, limit: Int): List<AggregateRef> = buildList {
+        var after: DueCursor? = null
+        do {
+            val page = ledger.due(subscription, partitions, now, after, limit)
+            addAll(page.map { it.ref })
+            after = page.lastOrNull()?.let(DueCursor::of)
+        } while (page.size == limit)
+    }
 
     @Test
     fun `every stored change of an entry gives it the next revision`(): Unit = runBlocking {

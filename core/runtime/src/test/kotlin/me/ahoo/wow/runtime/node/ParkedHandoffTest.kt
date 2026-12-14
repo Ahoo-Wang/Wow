@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.subscription.cart
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -244,7 +245,7 @@ class ParkedHandoffTest {
                 subscription: SubscriptionId,
                 partitions: Collection<Int>,
                 now: Long,
-                after: AggregateRef?,
+                after: DueCursor?,
                 limit: Int,
             ): List<ParkedAggregate> = inner.due(subscription, partitions, now, after, limit).also {
                 dueReads.incrementAndGet()

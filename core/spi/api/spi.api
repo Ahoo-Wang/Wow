@@ -222,13 +222,30 @@ public final class me/ahoo/wow/spi/json/WowJson {
 	public final fun readerBuilder ()Ltools/jackson/databind/json/JsonMapper$Builder;
 }
 
+public final class me/ahoo/wow/spi/ledger/DueCursor {
+	public static final field Companion Lme/ahoo/wow/spi/ledger/DueCursor$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNextAttemptAt ()Ljava/lang/Long;
+	public final fun getPartition ()I
+	public final fun getRef ()Lme/ahoo/wow/api/aggregate/AggregateRef;
+	public fun hashCode ()I
+	public static final fun of (ILjava/lang/Long;Lme/ahoo/wow/api/aggregate/AggregateRef;)Lme/ahoo/wow/spi/ledger/DueCursor;
+	public static final fun of (Lme/ahoo/wow/spi/ledger/ParkedAggregate;)Lme/ahoo/wow/spi/ledger/DueCursor;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/ledger/DueCursor$Companion {
+	public final fun of (ILjava/lang/Long;Lme/ahoo/wow/api/aggregate/AggregateRef;)Lme/ahoo/wow/spi/ledger/DueCursor;
+	public final fun of (Lme/ahoo/wow/spi/ledger/ParkedAggregate;)Lme/ahoo/wow/spi/ledger/DueCursor;
+}
+
 public abstract interface class me/ahoo/wow/spi/ledger/FailureLedger {
 	public static final field Companion Lme/ahoo/wow/spi/ledger/FailureLedger$Companion;
 	public static final field DEFAULT_PAGE I
 	public abstract fun amend (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/ledger/ParkedAmendment;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun count (Lme/ahoo/wow/spi/subscription/SubscriptionId;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun due (Lme/ahoo/wow/spi/subscription/SubscriptionId;Ljava/util/Collection;JLme/ahoo/wow/api/aggregate/AggregateRef;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun due$default (Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/subscription/SubscriptionId;Ljava/util/Collection;JLme/ahoo/wow/api/aggregate/AggregateRef;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun due (Lme/ahoo/wow/spi/subscription/SubscriptionId;Ljava/util/Collection;JLme/ahoo/wow/spi/ledger/DueCursor;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun due$default (Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/subscription/SubscriptionId;Ljava/util/Collection;JLme/ahoo/wow/spi/ledger/DueCursor;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public fun isParked (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun list (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun list$default (Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;

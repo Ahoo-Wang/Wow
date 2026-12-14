@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -94,7 +95,8 @@ abstract class FailureLedgerContextsSpec {
         ledger.due(board, listOf(PARTITION), FAILED_AT).assert().containsExactly(entry(board, 3))
         ledger.due(board, listOf(PARTITION), ParkedAggregate.NEVER).assert().containsExactly(entry(board, 3))
         ledger.due(other, listOf(PARTITION), ParkedAggregate.NEVER).assert().containsExactly(others)
-        ledger.due(board, listOf(PARTITION), ParkedAggregate.NEVER, after = ref).assert().isEmpty()
+        ledger.due(board, listOf(PARTITION), ParkedAggregate.NEVER, after = DueCursor.of(PARTITION, null, ref))
+            .assert().isEmpty()
     }
 
     @Test

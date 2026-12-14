@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS "wow_log__shop__order" (
     space_id text,
     correlation_id text,
     causation_id text,
-    headers jsonb,
+    headers text,
     transport bytea,
     operator_id text,
     operator_tenant_id text,
@@ -100,7 +100,7 @@ CREATE TABLE IF NOT EXISTS "wow_timer__shop__order" (
     timer_id text COLLATE "C" NOT NULL,
     version integer NOT NULL,
     partition integer NOT NULL,
-    rule jsonb NOT NULL,
+    rule text NOT NULL,
     slot bigint NOT NULL,
     due_at bigint NOT NULL,
     slot_due_at bigint NOT NULL,
@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS "wow_timer__shop__order" (
     body text NOT NULL,
     correlation_id text,
     causation_id text,
-    headers jsonb NOT NULL,
+    headers text NOT NULL,
     status text NOT NULL,
     attempts integer NOT NULL,
     outcome text,
@@ -171,7 +171,7 @@ revision bigint NOT NULL DEFAULT 0,
             CONSTRAINT "wow_failure_ledger__pkey" PRIMARY KEY (service, subscription_context, subscription, context, aggregate, tenant_id, aggregate_id)
         );
 
-CREATE INDEX IF NOT EXISTS "wow_failure_ledger__due" ON "wow_failure_ledger" (service, subscription_context, subscription, partition, next_attempt_at);
+CREATE INDEX IF NOT EXISTS "wow_failure_ledger__due" ON "wow_failure_ledger" (service, subscription_context, subscription, partition, next_attempt_at, context, aggregate, tenant_id, aggregate_id);
 
 CREATE INDEX IF NOT EXISTS "wow_failure_ledger__tenant" ON "wow_failure_ledger" (service, subscription_context, subscription, tenant_id, context, aggregate, aggregate_id);
 

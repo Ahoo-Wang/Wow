@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -81,9 +82,23 @@ class InMemoryFailureLedger : FailureLedger {
         subscription: SubscriptionId,
         partitions: Collection<Int>,
         now: Long,
-        after: AggregateRef?,
+        after: DueCursor?,
         limit: Int,
-    ): List<ParkedAggregate> = page(subscription, after, limit) { it.dueIn(partitions, now) }
+    ): List<ParkedAggregate> {
+        require(limit >= 1) { "A page holds at least one entry." }
+        if (partitions.isEmpty()) {
+            return emptyList()
+        }
+        return lock.withLock {
+            val parked = subscriptions[subscription] ?: return emptyList()
+            parked.values.asSequence()
+                .filter { it.dueIn(partitions, now) }
+                .sortedWith(DUE_ORDER)
+                .let { entries -> if (after == null) entries else entries.filter { compareDue(it, after) > 0 } }
+                .take(limit)
+                .toList()
+        }
+    }
 
     override suspend fun count(subscription: SubscriptionId, max: Int): Int {
         require(max >= 1) { "At least one parked entry is counted." }
@@ -136,6 +151,46 @@ class InMemoryFailureLedger : FailureLedger {
                 ?: compareCodePoints(left.type.name, right.type.name).takeIf { it != 0 }
                 ?: compareCodePoints(left.tenantId, right.tenantId).takeIf { it != 0 }
                 ?: compareCodePoints(left.id, right.id)
+        }
+
+        /** The due scan's order: partition ascending, nextAttemptAt ascending (null first), then [REF_ORDER]. */
+        val DUE_ORDER: Comparator<ParkedAggregate> = Comparator { left, right ->
+            compareDueKey(
+                left.partition,
+                left.nextAttemptAt,
+                left.ref,
+                right.partition,
+                right.nextAttemptAt,
+                right.ref,
+            )
+        }
+
+        fun compareDue(entry: ParkedAggregate, cursor: DueCursor): Int = compareDueKey(
+            entry.partition,
+            entry.nextAttemptAt,
+            entry.ref,
+            cursor.partition,
+            cursor.nextAttemptAt,
+            cursor.ref,
+        )
+
+        fun compareDueKey(
+            leftPartition: Int,
+            leftNextAttemptAt: Long?,
+            leftRef: AggregateRef,
+            rightPartition: Int,
+            rightNextAttemptAt: Long?,
+            rightRef: AggregateRef,
+        ): Int = leftPartition.compareTo(rightPartition).takeIf { it != 0 }
+            ?: compareNullableDue(leftNextAttemptAt, rightNextAttemptAt).takeIf { it != 0 }
+            ?: REF_ORDER.compare(leftRef, rightRef)
+
+        /** Null (unscheduled) precedes every scheduled timestamp. */
+        fun compareNullableDue(left: Long?, right: Long?): Int = when {
+            left == right -> 0
+            left == null -> -1
+            right == null -> 1
+            else -> left.compareTo(right)
         }
     }
 }

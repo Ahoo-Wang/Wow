@@ -153,7 +153,7 @@ object MongoFormat {
      * order, `unique`, `sparse`, its partial filter and no collation ([MongoIndexDefinition]): false when no index has
      * its name. Refuses an index of its name that differs, naming each difference (#6748), and one that holds its keys
      * under another name, which Wow does not read: the log tells a duplicate request from a version conflict by the
-     * key's name in the server's refusal, and the failure ledger hints its due read by its key's name. An index that
+     * key's name in the server's refusal. An index that
      * differs is to be dropped and then, as [remedy] says, made again: `ddl: auto` does under `validate`, where the
      * structures have their format records; under `none` they need not, and the operator creates it as Wow does.
      */

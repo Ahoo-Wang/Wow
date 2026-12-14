@@ -27,6 +27,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.timer.TestClock
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -87,7 +88,7 @@ class LateSharedMemberTakeoverTest {
             subscription: SubscriptionId,
             partitions: Collection<Int>,
             now: Long,
-            after: AggregateRef?,
+            after: DueCursor?,
             limit: Int,
         ): List<ParkedAggregate> {
             check(subscription != onCId || !refusingMemberReads.get()) { "The ledger refuses to read onC's entries." }
@@ -478,7 +479,7 @@ class LateSharedMemberTakeoverTest {
                 subscription: SubscriptionId,
                 partitions: Collection<Int>,
                 now: Long,
-                after: AggregateRef?,
+                after: DueCursor?,
                 limit: Int,
             ): List<ParkedAggregate> = throw CancellationException("The scan is stopped.")
         }

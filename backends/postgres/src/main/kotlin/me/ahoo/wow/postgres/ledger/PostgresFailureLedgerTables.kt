@@ -51,14 +51,15 @@ internal class PostgresFailureLedgerTables(val name: String) {
     """.trimIndent()
 
     /**
-     * The table, then its indexes: on (service, subscription, partition, next attempt), which answers what is due in
-     * a node's partitions ([dueFirst]), and on (service, subscription, tenant, then the key's context, aggregate and
-     * id), which answers a tenant's listing in its order ([listTenantFirst]), the tenant being fixed, a subscription
-     * being its context and name. The primary key answers [count] and the other listings.
+     * The table, then its indexes: on (service, subscription, partition, next attempt, then the aggregate key), which
+     * answers what is due in a node's partitions in due order with no sort ([dueFirst], [dueAfterUnscheduled],
+     * [dueAfterScheduled]), and on (service, subscription, tenant, then the key's context, aggregate and id), which
+     * answers a tenant's listing in its order ([listTenantFirst]), the tenant being fixed, a subscription being its
+     * context and name. The primary key answers [count] and the other listings.
      */
     val ddls = listOf(
         ddl,
-        "CREATE INDEX IF NOT EXISTS \"$dueIndex\" ON $table ($SUBSCRIPTION_COLUMNS, partition, next_attempt_at)",
+        "CREATE INDEX IF NOT EXISTS \"$dueIndex\" ON $table ($SUBSCRIPTION_COLUMNS, partition, next_attempt_at, $ORDER)",
         "CREATE INDEX IF NOT EXISTS \"$tenantIndex\" ON $table ($SUBSCRIPTION_COLUMNS, $TENANT_ORDER)",
     )
 
@@ -108,12 +109,72 @@ internal class PostgresFailureLedgerTables(val name: String) {
     val listTenantAfter = "SELECT * FROM $table WHERE $OF_SUBSCRIPTION AND ($ORDER) > (?, ?, ?, ?) " +
         "AND tenant_id = ? ORDER BY $ORDER LIMIT ?"
 
-    /** What is due: the service, the subscription (context, name), the partitions (an array), the time, the limit. */
-    val dueFirst = "SELECT * FROM $table WHERE $OF_SUBSCRIPTION AND $DUE ORDER BY $ORDER LIMIT ?"
+    /**
+     * What is due in sorted distinct partitions, ordered by partition ascending, then `next_attempt_at` ascending with
+     * `NULL` (unscheduled) first, then aggregate order ([ORDER]): for each partition, unscheduled entries first and
+     * scheduled entries up to `now` next, each an index scan on [dueIndex] stopped at `limit`.
+     * Parameters: partitions (`integer[]`), subscription (3), limit, subscription (3), now, limit, limit.
+     */
+    val dueFirst = """
+        SELECT due.*
+        FROM unnest(?::integer[]) AS owned(partition)
+        CROSS JOIN LATERAL (
+            (SELECT * FROM $table
+             WHERE $OF_SUBSCRIPTION AND partition = owned.partition AND next_attempt_at IS NULL
+             ORDER BY next_attempt_at, $ORDER
+             LIMIT ?)
+            UNION ALL
+            (SELECT * FROM $table
+             WHERE $OF_SUBSCRIPTION AND partition = owned.partition AND next_attempt_at <= ?
+             ORDER BY next_attempt_at, $ORDER
+             LIMIT ?)
+        ) AS due
+        LIMIT ?
+    """.trimIndent()
 
-    /** What is due after a key: the key read last, the partitions, the time, the limit. */
-    val dueAfter = "SELECT * FROM $table WHERE $OF_SUBSCRIPTION AND ($ORDER) > (?, ?, ?, ?) " +
-        "AND $DUE ORDER BY $ORDER LIMIT ?"
+    /**
+     * What is due after an unscheduled entry (`next_attempt_at IS NULL`) in its partition, followed by any due entries
+     * in later partitions: first the remaining unscheduled entries of `after.partition`, then its scheduled entries up
+     * to `now`, then [dueFirst] over the partitions strictly after `after.partition`.
+     * Parameters: subscription (3), partition, ref (4), limit, subscription (3), partition, now, limit, then
+     * [dueFirst]'s parameters for the later partitions, then outer limit.
+     */
+    val dueAfterUnscheduled = """
+        SELECT * FROM (
+            (SELECT * FROM $table
+             WHERE $OF_SUBSCRIPTION AND partition = ? AND next_attempt_at IS NULL AND ($ORDER) > (?, ?, ?, ?)
+             ORDER BY next_attempt_at, $ORDER
+             LIMIT ?)
+            UNION ALL
+            (SELECT * FROM $table
+             WHERE $OF_SUBSCRIPTION AND partition = ? AND next_attempt_at <= ?
+             ORDER BY next_attempt_at, $ORDER
+             LIMIT ?)
+            UNION ALL
+            ($dueFirst)
+        ) AS page
+        LIMIT ?
+    """.trimIndent()
+
+    /**
+     * What is due after a scheduled entry (`next_attempt_at <= now`) in its partition, followed by any due entries in
+     * later partitions: first the remaining scheduled entries of `after.partition` up to `now`, then [dueFirst] over
+     * the partitions strictly after `after.partition`.
+     * Parameters: subscription (3), partition, now, nextAttemptAt, ref (4), limit, then [dueFirst]'s parameters for
+     * the later partitions, then outer limit.
+     */
+    val dueAfterScheduled = """
+        SELECT * FROM (
+            (SELECT * FROM $table
+             WHERE $OF_SUBSCRIPTION AND partition = ? AND next_attempt_at <= ?
+               AND (next_attempt_at, $ORDER) > (?, ?, ?, ?, ?)
+             ORDER BY next_attempt_at, $ORDER
+             LIMIT ?)
+            UNION ALL
+            ($dueFirst)
+        ) AS page
+        LIMIT ?
+    """.trimIndent()
 
     /** Counts up to a bound: the service, the subscription's context and name, the bound. */
     val count = "SELECT count(*) FROM (SELECT 1 FROM $table WHERE $OF_SUBSCRIPTION LIMIT ?) AS parked"
@@ -210,7 +271,6 @@ internal class PostgresFailureLedgerTables(val name: String) {
         private const val OF_PARKING = "failed_at = coalesce(?::bigint, failed_at)"
         private const val RETRY_STATE = "retries, last_retry_at, retry_max_retries, retry_initial_backoff_millis, " +
             "retry_claim_ttl_millis, recoverable, request, next_attempt_at"
-        private const val DUE = "partition = ANY (?) AND (next_attempt_at IS NULL OR next_attempt_at <= ?)"
         private const val UNSCHEDULED = "next_attempt_at = NULL"
         private const val NEXT_REVISION = "revision = revision + 1"
 

@@ -25,6 +25,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.timer.TestClock
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -103,7 +104,7 @@ class ParkedRetriesTest {
             subscription: SubscriptionId,
             partitions: Collection<Int>,
             now: Long,
-            after: AggregateRef?,
+            after: DueCursor?,
             limit: Int,
         ): List<ParkedAggregate> = ledger.due(subscription, partitions, now, after, limit).also {
             scans.incrementAndGet()
@@ -296,7 +297,7 @@ class ParkedRetriesTest {
             subscription: SubscriptionId,
             partitions: Collection<Int>,
             now: Long,
-            after: AggregateRef?,
+            after: DueCursor?,
             limit: Int,
         ): List<ParkedAggregate> = ledger.due(subscription, partitions, now, after, limit).also { page ->
             if (page.isNotEmpty() && armed.compareAndSet(true, false)) {
