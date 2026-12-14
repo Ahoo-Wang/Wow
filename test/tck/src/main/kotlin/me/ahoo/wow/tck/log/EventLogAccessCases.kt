@@ -135,7 +135,7 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
     @Test
     fun `a type's aggregates are paged once each, in the log's order, whatever their tenants`(): Unit =
         runBlocking {
-            val log = createLog()
+            val log = createLog(partitions = 4)
             Assumptions.assumeTrue(log is AccessWalks, "This log keeps no walks.")
             val walks = log as AccessWalks
             val refs = (1..7).flatMap { listOf(type.ref("tenant", "a-$it"), type.ref("tenant ü", "a-$it")) }
@@ -144,18 +144,74 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
                 log.append(stream(ref.id, 2, tenant = ref.tenantId))
             }
             log.append(stream("a-1", 1, aggregate = other))
-            val pages = ArrayList<AggregatePage>()
-            var after: String? = null
-            do {
-                val page = walks.aggregates(type, after, limit = 3)
-                pages += page
-                after = page.next
-            } while (after != null)
-            pages.flatMap { it.refs }.assert().containsExactlyInAnyOrderElementsOf(refs)
-            pages.dropLast(1).forEach { it.refs.assert().hasSize(3) }
+
+            val full = walks.aggregates(type, after = null, limit = refs.size + 1)
+            full.next.assert().isNull()
+            full.refs.assert().containsExactlyInAnyOrderElementsOf(refs)
+            val ordered = full.refs
+            // A log uses its own key order (e.g. (id, tenant), (tenant, id), or (partition, id, tenant)),
+            // ascending by id within any partition and tenant, and stable across reads and page sizes.
+            ordered.groupBy { Partitioner.partitionOf(it, log.partitions) to it.tenantId }.values
+                .filter { it.size > 1 }
+                .also { it.assert().describedAs("multiple aggregates share a partition and tenant").isNotEmpty() }
+                .forEach { group -> group.map { it.id }.assert().isEqualTo(group.map { it.id }.sorted()) }
+            walks.aggregates(type, after = null, limit = refs.size + 1).assert().isEqualTo(full)
+
+            val maxPages = refs.size + 1
+            val pages = walks.pageAll(type, after = null, limit = 3, maxPages = maxPages)
+            pages.flatMap { it.refs }.assert().isEqualTo(ordered)
+            pages.dropLast(1).forEach {
+                it.refs.assert().hasSize(3)
+                it.next.assert().isNotNull()
+            }
+            pages.last().refs.assert().hasSize(refs.size % 3)
+            pages.last().next.assert().isNull()
+
+            // A page size that evenly divides the aggregate count preserves the same order and terminates cleanly.
+            val byTwo = walks.pageAll(type, after = null, limit = 2, maxPages = maxPages)
+            byTwo.flatMap { it.refs }.assert().isEqualTo(ordered)
+            byTwo.dropLast(1).forEach { it.refs.assert().hasSize(2) }
+            byTwo.last().next.assert().isNull()
+
+            // Resuming from any intermediate cursor yields the exact remaining suffix in the log's order.
+            var seen = 0
+            pages.dropLast(1).forEach { page ->
+                seen += page.refs.size
+                val cursor = page.next!!
+                val suffix = ordered.drop(seen)
+                walks.aggregates(type, cursor, limit = refs.size + 1).assert().isEqualTo(AggregatePage(suffix, null))
+                walks.pageAll(type, after = cursor, limit = 2, maxPages = maxPages)
+                    .flatMap { it.refs }.assert().isEqualTo(suffix)
+            }
+
+            // Appending a later version of an already-walked aggregate keeps its order and cursor position.
+            val first = ordered.first()
+            log.append(stream(first.id, 3, tenant = first.tenantId))
+                .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            walks.aggregates(type, after = null, limit = refs.size + 1).assert().isEqualTo(full)
+            walks.aggregates(type, pages.first().next, limit = refs.size + 1).assert()
+                .isEqualTo(AggregatePage(ordered.drop(3), null))
+
             val none = walks.aggregates(AggregateType(context, "none"), null, limit = 3)
             none.assert().isEqualTo(AggregatePage(emptyList(), null))
         }
+
+    private suspend fun AccessWalks.pageAll(
+        type: AggregateType,
+        after: String?,
+        limit: Int,
+        maxPages: Int,
+    ): List<AggregatePage> {
+        val pages = ArrayList<AggregatePage>()
+        var cursor = after
+        do {
+            (pages.size < maxPages).assert().describedAs("aggregates paging exceeded $maxPages pages").isTrue()
+            val page = aggregates(type, cursor, limit = limit)
+            pages += page
+            cursor = page.next
+        } while (cursor != null)
+        return pages
+    }
 
     @Test
     fun `an aggregate whose first append conflicted is none of its type's aggregates`(): Unit = runBlocking {
