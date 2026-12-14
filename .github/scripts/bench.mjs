@@ -67,8 +67,10 @@ import {
   GENERATOR_BOUND,
   GENERATOR_BUSY,
   generatorBound,
+  inFlightRateCap,
   median,
   modeOf,
+  nextProbeRate,
   OVERLOAD,
   PROBE,
   probeHeld,
@@ -3158,7 +3160,12 @@ function sweepTable(suite, located = false) {
 
 /** The closed-loop samples of the suites that took them (saturationSamples), a row a suite. */
 function saturationTable(suite) {
-  if (!suite.saturation || Object.keys(suite.saturation).length === 0)
+  if (
+    suite.kind === 'capacity' ||
+    !suite.saturation ||
+    Object.keys(suite.saturation).length === 0 ||
+    !suite.arms?.some(arm => Object.hasOwn(suite.saturation, arm.id))
+  )
     return [];
   const lines = [
     '| Arm | Saturation (closed loop) | Concurrency | Open-loop rate | Share of saturation |',
@@ -3904,17 +3911,28 @@ export function runSuite(name, options) {
       if (!saturation) continue;
       let rate = saturation * fraction;
       let kept = false;
+      let lastProbe;
       for (let attempt = 1; attempt <= PROBE.attempts; attempt++) {
         const probe = measureRun(`probe${attempt}-${arm.id}`, arm, rate, 0, {
           warmUp: PROBE.warmUp,
           measure: PROBE.measure,
           into: suite.probes,
         });
+        lastProbe = probe;
         if (probe.status === 'ok' && probeHeld(probe.metrics, rate)) {
           kept = true;
           break;
         }
-        if (attempt < PROBE.attempts) rate *= PROBE.step;
+        if (attempt < PROBE.attempts) {
+          rate = nextProbeRate(
+            rate,
+            probe.status === 'ok' ? probe.metrics : undefined,
+          );
+        }
+      }
+      if (!kept && lastProbe?.status === 'ok') {
+        const byCap = inFlightRateCap(lastProbe.metrics);
+        if (Number.isFinite(byCap) && byCap < rate) rate = byCap;
       }
       suite.rates[arm.id] = rate;
       suite.calibration[arm.id] = {

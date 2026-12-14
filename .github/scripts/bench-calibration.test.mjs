@@ -10,7 +10,9 @@ import {
   confidence,
   heldInFlight,
   IN_FLIGHT_PER_TARGET,
+  inFlightRateCap,
   keptUp,
+  nextProbeRate,
   PROBE,
   probeHeld,
   refusedRound,
@@ -340,5 +342,42 @@ test('a store call given up at its timeout is an anomaly beside a tail read of t
       },
     }),
     [],
+  );
+});
+
+test('heldInFlight rejects worst-second p99 spikes and generator refusals, and nextProbeRate drops straight under the cap (#8639)', () => {
+  const spiked = {
+    ok: 25_000,
+    failed: 0,
+    throughput: 2_500,
+    inFlightCap: 2048,
+    p99: 150,
+    worstSecondP99: 1000,
+  };
+  // Whole-run p99 (150 ms) would fit, but worst-second p99 (1000 ms) needs 2,500 in flight (> 1,024 headroom).
+  assert.equal(heldInFlight(spiked, 2_500), false);
+  assert.equal(probeHeld(spiked, 2_500), false);
+  assert.equal(inFlightRateCap(spiked), 1024);
+  // Drops directly to 1024/s rather than stepping only 25% to 1875/s.
+  assert.equal(nextProbeRate(2_500, spiked), 1024);
+
+  // Any operation refused by the generator means the probe hit 100% of the cap and never held within headroom.
+  assert.equal(
+    heldInFlight(
+      {
+        ok: 10_000,
+        failed: 5,
+        errors: { 'E1:generator-overload': 5 },
+        inFlightCap: 2048,
+        p99: 100,
+      },
+      1_000,
+    ),
+    false,
+  );
+  // When Little's law allows more than a 25% step-down, nextProbeRate keeps the standard step.
+  assert.equal(
+    nextProbeRate(1_000, { inFlightCap: 2048, p99: 50, worstSecondP99: 80 }),
+    750,
   );
 });

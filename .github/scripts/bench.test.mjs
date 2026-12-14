@@ -4197,3 +4197,85 @@ test('a session whose up failed keeps its places in the session tables, two runs
     /\| E1 \| -; ≥ 13000\/s at 16384 \(top step\) \| 800\/s at 64; 800\/s at 64 \|/,
   );
 });
+
+test('capacity suite summary omits the arm saturation table instead of showing head as missing (#9085)', () => {
+  const suite = {
+    name: 'capacity-pg',
+    kind: 'capacity',
+    dataset: '1k',
+    measurement: 'clean',
+    distribution: 'uniform',
+    accounts: 1000,
+    warmUp: 10,
+    measure: 30,
+    p99LimitMs: 100,
+    arms: [{ id: 'head' }],
+    saturation: {
+      E1: { status: 'ok', throughput: 12000, concurrency: 256 },
+      'E4-state': { status: 'ok', throughput: 26240.1, concurrency: 512 },
+    },
+    capacity: {
+      E1: { rate: 10000, upper: 11000, p50: 4.1, p99: 28.5, cpuMsPerOp: 0.4 },
+      'E4-state': {
+        rate: 24600.1,
+        upper: 25420.1,
+        p50: 7.0,
+        p99: 50.9,
+        cpuMsPerOp: 0.21,
+      },
+    },
+    runs: [],
+  };
+  const rendered = renderSuite(suite);
+  assert.doesNotMatch(rendered, /\| head \| \*\*missing\*\* \|/);
+  assert.match(rendered, /\| E4-state \| \*\*24600\.1\/s\*\* \|/);
+  assert.match(rendered, /26240\.1\/s/);
+});
+
+test('paired calibration clamps open-loop rate under the in-flight cap when probe latency spikes (#8639)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bench-cap-'));
+  const script = join(dir, 'bench.sh');
+  writeFileSync(
+    script,
+    `#!/usr/bin/env bash
+set -euo pipefail
+cmd=$1; shift
+out=""; rate=0
+for arg in "$@"; do
+  case "$arg" in
+    --out=*) out="\${arg#--out=}" ;;
+    --rate=*) rate="\${arg#--rate=}" ;;
+  esac
+done
+mkdir -p "$out"
+if [ "$cmd" = "saturate" ]; then
+  printf '{"saturationThroughput":6000,"saturationConcurrency":2048,"steps":[{"concurrency":2048,"throughput":6000,"p50Ms":10,"p99Ms":100,"ok":48000,"failed":0}]}\n' >"$out/saturation.json"
+  exit 0
+fi
+# Above 1200/s an unprimed 1k node spikes to 1000 ms worst-second p99 (in-flight cap 2048 -> 1024/s headroom).
+p99=100; worst=100
+if awk -v r="$rate" 'BEGIN { exit !(r > 1200) }'; then p99=200; worst=1000; fi
+printf '{"load":{"rate":%s,"inFlightCap":2048,"inFlightBoundBy":"per-target ceiling"},"results":{"ok":30000,"failed":0,"errors":{},"throughput":%s,"latencyMs":{"p50":10,"p95":50,"p99":%s,"p999":%s},"worstSecondP99Ms":%s,"perSecond":[{"second":0,"ok":1000,"p50Ms":10,"p99Ms":%s}]},"resources":{"processes":{"node-1":{"averageCores":0.5}}}}\n' \
+  "$rate" "$rate" "$p99" "$worst" "$worst" "$p99" >"$out/result.json"
+`,
+  );
+  chmodSync(script, 0o755);
+  const suite = runSuite('e1-mongo-uniform', {
+    benchPath: script,
+    out: join(dir, 'out'),
+    warmUp: 1,
+    measure: 5,
+    repeats: 1,
+    fraction: 0.8,
+    aa: true,
+    dataset: '1k',
+  });
+  // Probe 1 at 4800/s (0.8 * 6000) spikes worstSecondP99=1000ms -> probe 2 drops directly to 1024/s and holds.
+  assert.equal(suite.rates.a, 1024);
+  assert.equal(suite.calibration.a.sustainable, true);
+  assert.equal(
+    suite.probes.filter(p => p.arm === 'a').length,
+    2,
+    'jumps straight under cap on probe 2',
+  );
+});
