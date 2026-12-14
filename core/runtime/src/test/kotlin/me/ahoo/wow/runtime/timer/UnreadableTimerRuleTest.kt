@@ -267,30 +267,129 @@ class UnreadableTimerRuleTest {
         }
 
     @Test
-    fun `an expired slot that failed on its rule is sent by a node that reads the rule within the attempts`(): Unit =
+    fun `an expired slot that failed on its rule is expired by a node that reads the rule within the attempts`(): Unit =
         runBlocking {
-            // main expires it: the expiry branch steps to the next slot before the claim and fails there, so nothing
-            // is written, and the reading node judges the slot late from its own time. Here the failed attempt moved
-            // its due time, from which expiry is judged as for any retried slot (#8201).
-            sentLateByReader(Misfire.CATCH_UP, late = 3.hours, failures = 1, expiresAfter = 1.hours)
+            // #8201: unreadable-rule retries preserve expireFrom apart from dueAt, so the reading owner expires the
+            // overdue slot instead of sending it.
+            expiredByReader(Misfire.CATCH_UP, late = 3.hours, failures = 1, expiresAfter = 1.hours)
         }
 
     @Test
-    fun `a coalescing slot that grows older than its expiry while its rule fails is sent by a node that reads the rule`(): Unit =
+    fun `a coalescing slot that grows older than its expiry while its rule fails is expired by a node that reads the rule`(): Unit =
         runBlocking {
-            // main expires it: catching up parses the rule before the claim and fails there at every attempt, so
-            // nothing is written, and the reading node judges the slot, by then older than its expiry, from its own
-            // time. Here no attempt passed its expiry, and the reading node judges it from the last retry's due time.
-            sentLateByReader(Misfire.COALESCE, late = Duration.ZERO, failures = 2, expiresAfter = 2.seconds)
+            // #8201: with no later slot due, the slot keeps its original expireFrom across unreadable-rule retries and
+            // is expired once a reading owner takes the partition.
+            expiredByReader(Misfire.COALESCE, late = Duration.ZERO, failures = 2, expiresAfter = 2.seconds)
+        }
+
+    @Test
+    fun `an operator's retry of a slot parked on an unreadable rule expires it once past expires-after`(): Unit =
+        runBlocking {
+            // #8201: parking after unreadable-rule attempts preserves expireFrom through the operator's retry, so the
+            // reading owner expires the overdue slot and moves on to the next one.
+            TogglingZone.known = false
+            try {
+                val slot = clock.millis()
+                store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID, Misfire.CATCH_UP), due = slot))
+                val loaded = held()
+                val runner = runner(expiresAfter = 1.hours)
+                runner.startPartition(0)
+                val parked = parkedOnceSpent("time zone", loaded)
+                parked.expireFrom.assert().isEqualTo(slot)
+                clock.advance(2.hours)
+                TogglingZone.known = true
+                runner.retry(order("o-1")).assert().isEqualTo(1)
+                eventually { held().slot == 2L && held().status == TimerStatus.PENDING }
+                sent.assert().isEmpty()
+                held().outcome.assert().isEqualTo(TimerOutcomes.EXPIRED)
+                held().expireFrom.assert().isNull()
+                held().slotDueAt.assert().isEqualTo(at(FEB))
+                entry().assert().isNull()
+            } finally {
+                TogglingZone.known = false
+            }
+        }
+
+    @Test
+    fun `a coalescing slot retried on an unreadable rule that catches up to a later slot judges expiry from that later slot`(): Unit =
+        runBlocking {
+            // #8201: once a later slot of a coalescing rule is due, caughtUp clears expireFrom and judges expiry from
+            // the later slot's own time, so that later slot is sent.
+            TogglingZone.known = false
+            try {
+                store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID, Misfire.COALESCE), due = at(FEB)))
+                clock.advance((at(FEB) - clock.millis()).milliseconds + 3.hours)
+                val loaded = held()
+                val old = runner(expiresAfter = 2.hours)
+                old.startPartition(0)
+                retried(1, "time zone", loaded).expireFrom.assert().isEqualTo(at(FEB))
+                old.stopPartition(0)
+                // Jump to 1 hour after March 1st: February's slot is expired, but March's coalesced slot is within 2h.
+                clock.advance((at("2026-03-01T01:00:00Z") - clock.millis()).milliseconds)
+                TogglingZone.known = true
+                runner(expiresAfter = 2.hours).startPartition(0)
+                eventually { held().slot == 3L }
+                sent.assert().containsExactly(ScheduleContext(held().id, KEY, 2, at("2026-03-01T00:00:00Z"), 1))
+                held().outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
+                held().expireFrom.assert().isNull()
+                held().slotDueAt.assert().isEqualTo(at("2026-04-01T00:00:00Z"))
+            } finally {
+                TogglingZone.known = false
+            }
+        }
+
+    @Test
+    fun `a send-failure retry and an operator's retry of a failed send still judge expiry from retry dueAt`(): Unit =
+        runBlocking {
+            // #8201: send-failure retries and parks leave expireFrom null, keeping main's behaviour that retried sends
+            // are judged from the retry's dueAt rather than the original slotDueAt.
+            val failSends = AtomicInteger(retry.maxAttempts)
+            val failingFirer = TimerFirer { timer ->
+                if (failSends.getAndDecrement() > 0) {
+                    throw IllegalStateException("downstream down")
+                }
+                sent += timer.context
+                TimerOutcomes.COMMITTED
+            }
+            val slot = clock.millis()
+            store.put(timer(ScheduleRule.Cron(MONTHLY, misfire = Misfire.CATCH_UP), due = slot))
+            val loop = TimerLoop(
+                TimerOptions(
+                    pollInterval = 5.milliseconds,
+                    lookahead = 1.seconds,
+                    retry = retry,
+                    expiresAfter = 2.seconds,
+                    claimTtl = CLAIM,
+                ),
+                clock,
+            ).also { loops += it }
+            val runner = TimerRunner(SHOP, store, ledger, failingFirer, loop).also { runners += it }
+            runner.startPartition(0)
+            for (n in 1 until retry.maxAttempts) {
+                val retried = afterAttempt(n)
+                retried.status.assert().isEqualTo(TimerStatus.PENDING)
+                retried.expireFrom.assert().isNull()
+                clock.advance(retry.backoff(n))
+            }
+            val parked = afterAttempt(retry.maxAttempts)
+            parked.status.assert().isEqualTo(TimerStatus.PARKED)
+            parked.expireFrom.assert().isNull()
+            // Hours past expiresAfter, an operator retries the send failure: expiry is judged from now, so it sends.
+            clock.advance(3.hours)
+            runner.retry(order("o-1")).assert().isEqualTo(1)
+            eventually { held().slot == 2L && held().status == TimerStatus.PENDING }
+            sent.assert().containsExactly(ScheduleContext(held().id, KEY, 1, slot, 0))
+            held().outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
+            held().expireFrom.assert().isNull()
         }
 
     /**
      * A timer of a monthly rule that [misfire]s as said, its slot due at the clock's now and no later time of it due,
      * first attempted [late] after it, fails [failures] attempts on a node that cannot read its zone; a node that reads
      * it, cancelling a slot sent [expiresAfter] late, then owns the partition within the attempts. Holds that the slot
-     * is sent there, older than [expiresAfter].
+     * is expired there, unsent, and moves on to the next slot with [Timer.expireFrom] cleared.
      */
-    private suspend fun sentLateByReader(misfire: Misfire, late: Duration, failures: Int, expiresAfter: Duration) {
+    private suspend fun expiredByReader(misfire: Misfire, late: Duration, failures: Int, expiresAfter: Duration) {
         TogglingZone.known = false
         try {
             val slot = clock.millis()
@@ -300,18 +399,20 @@ class UnreadableTimerRuleTest {
             val old = runner(expiresAfter = expiresAfter)
             old.startPartition(0)
             for (n in 1 until failures) {
-                retried(n, "time zone", loaded)
+                retried(n, "time zone", loaded).expireFrom.assert().isEqualTo(slot)
                 clock.advance(retry.backoff(n))
             }
-            retried(failures, "time zone", loaded)
+            retried(failures, "time zone", loaded).expireFrom.assert().isEqualTo(slot)
             old.stopPartition(0)
             TogglingZone.known = true
             runner(expiresAfter = expiresAfter).startPartition(0)
             clock.advance(retry.backoff(failures))
             eventually { held().slot == 2L }
             (clock.millis() - slot).assert().isGreaterThan(expiresAfter.inWholeMilliseconds)
-            sent.assert().containsExactly(ScheduleContext(held().id, KEY, 1, slot, 0))
-            held().outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
+            sent.assert().isEmpty()
+            held().outcome.assert().isEqualTo(TimerOutcomes.EXPIRED)
+            held().expireFrom.assert().isNull()
+            held().slotDueAt.assert().isEqualTo(at(FEB))
         } finally {
             TogglingZone.known = false
         }

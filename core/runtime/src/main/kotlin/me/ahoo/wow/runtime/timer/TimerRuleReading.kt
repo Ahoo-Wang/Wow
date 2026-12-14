@@ -57,7 +57,7 @@ internal class TimerRuleReading(private val loop: TimerLoop) {
     fun slotsOf(timer: Timer, now: Long): Slots {
         val current = ScheduleSlots.caughtUp(timer, now)
         val expiry = options.expiresAfter
-        val overdue = overdueMillis(now, current.dueAt)
+        val overdue = overdueMillis(now, current.expireFrom ?: current.dueAt)
         val expired = expiry != null && overdue > expiry.inWholeMilliseconds
         return Slots(current, expired, ScheduleSlots.afterFired(current, now), overdue.milliseconds)
     }

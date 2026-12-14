@@ -272,6 +272,7 @@ class PostgresTimerStore(
             put.setNullableString(OPERATOR_ID + 4, timer.scope.spaceId)
             put.setLong(OPERATOR_ID + 5, timer.slotDueAt)
             put.setLong(OPERATOR_ID + 6, timer.skipped)
+            put.setNullableLong(OPERATOR_ID + 7, timer.expireFrom)
             put.executeUpdate() == 1
         }
     }
@@ -385,14 +386,15 @@ class PostgresTimerStore(
                         settle.setLong(5, next.dueAt)
                         settle.setInt(6, next.attempts)
                         settle.setNullableString(7, next.outcome)
-                        settle.setOwner(8, loaded.owner)
-                        settle.setString(10, loaded.key)
-                        settle.setString(11, loaded.id)
-                        settle.setString(12, WireNames.of(loaded.status))
-                        settle.setLong(13, loaded.slot)
-                        settle.setLong(14, loaded.slotDueAt)
-                        settle.setInt(15, loaded.attempts)
-                        settle.setLong(16, loaded.dueAt)
+                        settle.setNullableLong(8, next.expireFrom)
+                        settle.setOwner(9, loaded.owner)
+                        settle.setString(11, loaded.key)
+                        settle.setString(12, loaded.id)
+                        settle.setString(13, WireNames.of(loaded.status))
+                        settle.setLong(14, loaded.slot)
+                        settle.setLong(15, loaded.slotDueAt)
+                        settle.setInt(16, loaded.attempts)
+                        settle.setLong(17, loaded.dueAt)
                         settle.addBatch()
                     }
                     settle.executeBatch().forEachIndexed { at, count -> written[ofType[at].index] = count > 0 }
@@ -546,6 +548,7 @@ class PostgresTimerStore(
         scope = Scope(row.getString("owner_id"), row.getString("space_id")),
         slotDueAt = row.getLong("slot_due_at"),
         skipped = row.getLong("skipped"),
+        expireFrom = row.getLong("expire_from").takeUnless { row.wasNull() },
     )
 
     private suspend fun <T> jdbc(block: (Connection) -> T): T =
@@ -627,6 +630,10 @@ class PostgresTimerStore(
 
         fun PreparedStatement.setNullableString(index: Int, value: String?) {
             if (value == null) setNull(index, Types.VARCHAR) else setString(index, value)
+        }
+
+        fun PreparedStatement.setNullableLong(index: Int, value: Long?) {
+            if (value == null) setNull(index, Types.BIGINT) else setLong(index, value)
         }
     }
 }

@@ -299,6 +299,9 @@
         },
         "owner_id" : "u-owner",
         "space_id" : "sp-1"
+      },
+      "$unset" : {
+        "expire_from" : ""
       }
     }
   },

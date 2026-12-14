@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS "wow_timer__shop__order" (
     owner_id text,
     space_id text,
     skipped bigint NOT NULL,
+    expire_from bigint,
     CONSTRAINT "wow_timer__shop__order__pkey" PRIMARY KEY (aggregate_tenant_id, aggregate_id, key)
 );
 

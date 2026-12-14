@@ -153,7 +153,7 @@ internal class PostgresTimerTables(private val context: String) {
         const val COLUMNS = "aggregate_tenant_id, aggregate_id, key, timer_id, version, partition, rule, slot, due_at, " +
             "target_context, target_aggregate, target_tenant_id, target_id, command_type, body, correlation_id, " +
             "causation_id, headers, status, attempts, outcome, operator_id, operator_tenant_id, " +
-            "operator_acted_elsewhere, owner_id, space_id, slot_due_at, skipped"
+            "operator_acted_elsewhere, owner_id, space_id, slot_due_at, skipped, expire_from"
     }
 }
 
@@ -201,6 +201,7 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
             owner_id text,
             space_id text,
             skipped bigint NOT NULL,
+            expire_from bigint,
             CONSTRAINT "$primaryKey" PRIMARY KEY (aggregate_tenant_id, aggregate_id, key)
         )
         """.trimIndent(),
@@ -218,7 +219,7 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
      */
     val put = """
         INSERT INTO $table AS held (${PostgresTimerTables.COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?::jsonb, 'pending', 0, NULL, ?, ?, ?, ?, ?, ?, ?)
+            ?, ?, ?, ?, ?, ?::jsonb, 'pending', 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (aggregate_tenant_id, aggregate_id, key) DO UPDATE
         SET timer_id = excluded.timer_id, version = excluded.version, partition = excluded.partition,
             rule = excluded.rule, slot = excluded.slot, due_at = excluded.due_at, target_context = excluded.target_context,
@@ -229,7 +230,7 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
             operator_id = excluded.operator_id, operator_tenant_id = excluded.operator_tenant_id,
             operator_acted_elsewhere = excluded.operator_acted_elsewhere, owner_id = excluded.owner_id,
             space_id = excluded.space_id, slot_due_at = excluded.slot_due_at,
-            skipped = excluded.skipped
+            skipped = excluded.skipped, expire_from = excluded.expire_from
         WHERE held.timer_id <> excluded.timer_id AND held.version <= excluded.version
     """.trimIndent()
 
@@ -245,11 +246,11 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
     val find = "SELECT ${PostgresTimerTables.COLUMNS} FROM $table WHERE ${PostgresTimerTables.OWNER} AND key = ?"
 
     /**
-     * Parameters: the next status, slot, slot's due at, skipped slots, due at, attempts and outcome; then the owner's
-     * two columns, key, timer id, status, slot, slot's due at, attempts and due at the row must still hold.
+     * Parameters: the next status, slot, slot's due at, skipped slots, due at, attempts, outcome and expire-from; then
+     * the owner's two columns, key, timer id, status, slot, slot's due at, attempts and due at the row must still hold.
      */
     val settle = "UPDATE $table SET status = ?, slot = ?, slot_due_at = ?, skipped = ?, due_at = ?, attempts = ?, " +
-        "outcome = ? " +
+        "outcome = ?, expire_from = ? " +
         "WHERE ${PostgresTimerTables.OWNER} AND key = ? AND timer_id = ? AND status = ? AND slot = ? " +
         "AND slot_due_at = ? AND attempts = ? AND due_at = ?"
 }

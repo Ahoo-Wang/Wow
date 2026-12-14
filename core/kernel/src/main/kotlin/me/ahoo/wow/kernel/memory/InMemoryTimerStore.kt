@@ -78,6 +78,7 @@ class InMemoryTimerStore : TimerStore {
                 dueAt = next.dueAt,
                 attempts = next.attempts,
                 outcome = next.outcome,
+                expireFrom = next.expireFrom,
             )
             true
         }

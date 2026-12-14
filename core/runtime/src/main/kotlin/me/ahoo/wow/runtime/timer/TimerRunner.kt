@@ -108,12 +108,12 @@ import kotlin.time.TimeSource
  * again, or when a node that reads the rule is refused by a busy target, whose refusals wait without spending an
  * attempt. Nor is it a bound on the time taken: a claim that lapses after a node stops mid-attempt adds to that. A node
  * that reads the rule, owning the partition by then (a rolling upgrade), fires it within those attempts with no
- * operator; after the park an operator's [retry] runs them again. Either way the slot as loaded is then sent, or
- * coalesced into a later slot as its rule's misfire says, however old it is: as for any retried slot,
- * [TimerOptions.expiresAfter] is judged from the [Timer.dueAt] the retry set, not from the slot's own time, so the slot
- * expires only when its retry is itself attempted that late; a later slot it is coalesced into is judged from its own
- * time. A timer cancelled or rescheduled since it was loaded fails the claim and is neither retried, parked nor entered
- * in the ledger.
+ * operator; after the park an operator's [retry] runs them again. Either way the slot as loaded is then sent,
+ * coalesced into a later slot as its rule's misfire says, or expired: unreadable-rule retries and parks preserve the
+ * slot's [Timer.expireFrom] apart from [Timer.dueAt] (#8201), so [TimerOptions.expiresAfter] still judges the slot
+ * from when it was due before those retries, while a later slot it is coalesced into is judged from its own time and
+ * a send-failure retry or operator retry of a failed send is judged from the [Timer.dueAt] its retry set. A timer
+ * cancelled or rescheduled since it was loaded fails the claim and is neither retried, parked nor entered in the ledger.
  *
  * At least once, applied once: a crash after sending and before writing sends the timer again, and its target finds
  * the request id committed already.
@@ -464,7 +464,7 @@ class TimerRunner(
      */
     suspend fun skip(target: AggregateRef, failedAt: Long? = null): Int? =
         actOnParked(target, failedAt, loop.clock.millis()) {
-            it.copyWith(status = TimerStatus.CANCELLED, outcome = TimerOutcomes.SKIPPED)
+            it.copyWith(status = TimerStatus.CANCELLED, outcome = TimerOutcomes.SKIPPED, expireFrom = null)
         }
 
     /**
@@ -651,7 +651,7 @@ class TimerRunner(
             logger.warn { "The timer ${timer.id} was due ${slots.overdue} ago; it expired." }
             part.busy.remove(timer.id)
             val next = slots.next?.copyWith(outcome = TimerOutcomes.EXPIRED)
-                ?: current.copyWith(status = TimerStatus.CANCELLED, outcome = TimerOutcomes.EXPIRED)
+                ?: current.copyWith(status = TimerStatus.CANCELLED, outcome = TimerOutcomes.EXPIRED, expireFrom = null)
             settle(part, timer, next)
             return
         }
@@ -678,10 +678,17 @@ class TimerRunner(
      * again at the claim's deadline. Null when the claim is lost (a timer cancelled or rescheduled since it was loaded,
      * or a store that failed), and the timer is left to the next load.
      */
-    private suspend fun claim(part: Part, loaded: Timer, current: Timer, now: Long): Timer? {
+    private suspend fun claim(
+        part: Part,
+        loaded: Timer,
+        current: Timer,
+        now: Long,
+        preserveExpiry: Boolean = false,
+    ): Timer? {
         val claimed = current.copyWith(
             status = TimerStatus.FIRING,
-            dueAt = now + options.claimTtl.inWholeMilliseconds
+            dueAt = now + options.claimTtl.inWholeMilliseconds,
+            expireFrom = if (preserveExpiry) current.expireFrom ?: current.dueAt else null,
         )
         val won = quietly("claim the timer ${loaded.id}") {
             store.settle(listOf(TimerChange(loaded, claimed))).single()
@@ -707,7 +714,7 @@ class TimerRunner(
         failure: UnreadableScheduleRuleException,
         now: Long,
     ) {
-        val claimed = claim(part, timer, timer, now) ?: return
+        val claimed = claim(part, timer, timer, now, preserveExpiry = true) ?: return
         ruleReading.unreadable(timer, failure)
         failed(part, claimed, failure, now, unreadable = failure)
     }
@@ -722,7 +729,8 @@ class TimerRunner(
             status = TimerStatus.FIRED,
             attempts = timer.attempts + 1,
             outcome = outcome,
-            dueAt = timer.slotDueAt
+            dueAt = timer.slotDueAt,
+            expireFrom = null,
         )
 
     private fun settle(part: Part, loaded: Timer, next: Timer) {
