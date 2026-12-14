@@ -78,7 +78,7 @@ resource "google_cloud_run_v2_service" "dispatcher" {
 
   template {
     service_account = google_service_account.dispatcher.email
-    timeout         = "60s"
+    timeout         = "180s"
 
     scaling {
       min_instance_count = 0

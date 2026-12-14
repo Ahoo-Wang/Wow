@@ -261,21 +261,133 @@ async function getGcpAccessToken() {
   return data.access_token;
 }
 
-/** Count currently running ephemeral CI runner VMs across configured zones. */
-async function countActiveRunners(config, gcpToken) {
-  let count = 0;
-  for (const zone of config.runnerZones) {
-    const url =
-      `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances` +
-      `?filter=${encodeURIComponent('labels.wow-ci-runner="true" AND status!="TERMINATED"')}`;
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${gcpToken}` },
-    });
-    if (!res.ok) continue;
-    const data = await res.json();
-    count += (data.items ?? []).length;
+/** List currently active ephemeral CI runner VMs (name + profile label) across configured zones. */
+async function listActiveRunners(config, gcpToken) {
+  const runners = new Map();
+  await Promise.all(
+    config.runnerZones.map(async zone => {
+      const url =
+        `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances` +
+        `?filter=${encodeURIComponent('labels.wow-ci-runner="true" AND status!="TERMINATED"')}`;
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${gcpToken}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      for (const vm of data.items ?? []) {
+        runners.set(vm.name, {
+          name: vm.name,
+          label: vm.labels?.['wow-ci-profile'] || '',
+          zone,
+        });
+      }
+    }),
+  );
+  return runners;
+}
+
+/**
+ * Drain queued GitHub Actions jobs targeting our GCP runner labels whenever capacity frees up.
+ * Matches queued demand per label against currently booting/idle VMs (active VMs not yet
+ * executing an in_progress job) so we neither starve queued jobs nor over-provision duplicates.
+ */
+async function drainQueuedJobs(config, gcpToken, ghToken) {
+  const activeRunners = await listActiveRunners(config, gcpToken);
+  const slots = config.maxConcurrentRunners - activeRunners.size;
+  if (slots <= 0) return 0;
+
+  const ghHeaders = {
+    Authorization: `Bearer ${ghToken}`,
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'wow-gcp-ci-dispatcher',
+  };
+  const inProgressRunnerNames = new Set();
+  const queuedJobs = [];
+  const seenRunIds = new Set();
+
+  for (const status of ['in_progress', 'queued']) {
+    const runsRes = await fetch(
+      `https://api.github.com/repos/${config.allowedRepository}/actions/runs?status=${status}&per_page=10`,
+      { headers: ghHeaders },
+    );
+    if (!runsRes.ok) continue;
+    const { workflow_runs: runs = [] } = await runsRes.json();
+    for (const run of runs) {
+      if (seenRunIds.has(run.id)) continue;
+      seenRunIds.add(run.id);
+      const jobsRes = await fetch(
+        `https://api.github.com/repos/${config.allowedRepository}/actions/runs/${run.id}/jobs?per_page=100`,
+        { headers: ghHeaders },
+      );
+      if (!jobsRes.ok) continue;
+      const { jobs = [] } = await jobsRes.json();
+      for (const job of jobs) {
+        if (job.status === 'in_progress' && job.runner_name) {
+          inProgressRunnerNames.add(job.runner_name);
+        } else if (job.status === 'queued') {
+          const selected = selectRunnerProfile(job.labels);
+          if (selected) {
+            queuedJobs.push({ job, run, selected });
+          }
+        }
+      }
+    }
   }
-  return count;
+
+  if (queuedJobs.length === 0) return 0;
+
+  // Count active VMs per label that have not yet claimed an in_progress job (booting/idle).
+  const bootingByLabel = new Map();
+  for (const vm of activeRunners.values()) {
+    if (!inProgressRunnerNames.has(vm.name) && vm.label) {
+      bootingByLabel.set(vm.label, (bootingByLabel.get(vm.label) || 0) + 1);
+    }
+  }
+
+  let launched = 0;
+  const maxDrainPerCall = Math.min(slots, 4);
+  const deadlineMs = Date.now() + 45_000;
+
+  for (const { job, run, selected } of queuedJobs) {
+    if (launched >= maxDrainPerCall || Date.now() >= deadlineMs) break;
+    const availableBooting = bootingByLabel.get(selected.label) || 0;
+    if (availableBooting > 0) {
+      bootingByLabel.set(selected.label, availableBooting - 1);
+      continue;
+    }
+    const baseName = instanceNameForJob(job.id);
+    const suffix = crypto.randomBytes(3).toString('hex');
+    const name = `${baseName}-${suffix}`.slice(0, 63);
+    try {
+      const jitConfig = await generateJitConfig(
+        config,
+        ghToken,
+        name,
+        selected.label,
+      );
+      const result = await createRunnerVm(config, gcpToken, {
+        name,
+        label: selected.label,
+        profile: selected.profile,
+        workflowJob: {
+          ...job,
+          workflow_name: run.name,
+          head_branch: run.head_branch,
+        },
+        jitConfig,
+      });
+      launched += 1;
+      console.log(
+        `Drained queued job ${name} (${selected.label} / ${result.machineType}) in ${result.zone}`,
+      );
+    } catch (err) {
+      console.error(`Drain failed for ${name}:`, err.message);
+      if (String(err.message).includes('QUOTA_EXCEEDED')) {
+        return launched;
+      }
+    }
+  }
+  return launched;
 }
 
 /** Wait briefly for a GCE zone operation so async quota/stockout failures trigger fallback. */
@@ -410,19 +522,47 @@ async function createRunnerVm(
   throw new Error(`All zones/families failed for ${name}: ${lastError}`);
 }
 
-/** Safety cleanup: delete a job's VM if it still exists when GitHub reports completion. */
-async function deleteRunnerVmIfPresent(config, gcpToken, name) {
-  for (const zone of config.runnerZones) {
-    const res = await fetch(
-      `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances/${name}`,
-      {
-        method: 'DELETE',
+/** Delete a specific completed runner VM by runner_name and sweep any TERMINATED runner VMs. */
+async function deleteRunnerVmIfPresent(config, gcpToken, names) {
+  const targets = new Set(names.filter(n => n && n.startsWith('wow-ci-job-')));
+  let deletedZone = null;
+  await Promise.all(
+    config.runnerZones.map(async zone => {
+      for (const name of targets) {
+        const res = await fetch(
+          `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances/${name}`,
+          {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${gcpToken}` },
+          },
+        );
+        if (res.ok) deletedZone = zone;
+      }
+      // Sweep any TERMINATED ephemeral runner VMs so stopped disks never accumulate.
+      const listUrl =
+        `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances` +
+        `?filter=${encodeURIComponent('labels.wow-ci-runner="true" AND status="TERMINATED"')}`;
+      const listRes = await fetch(listUrl, {
         headers: { Authorization: `Bearer ${gcpToken}` },
-      },
-    );
-    if (res.ok) return zone;
-  }
-  return null;
+      });
+      if (!listRes.ok) return;
+      const data = await listRes.json();
+      await Promise.all(
+        (data.items ?? [])
+          .filter(vm => !targets.has(vm.name))
+          .map(vm =>
+            fetch(
+              `https://compute.googleapis.com/compute/v1/projects/${config.projectId}/zones/${zone}/instances/${vm.name}`,
+              {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${gcpToken}` },
+              },
+            ),
+          ),
+      );
+    }),
+  );
+  return deletedZone;
 }
 
 /** Verify a Pub/Sub push OIDC token via Google's tokeninfo endpoint. */
@@ -526,14 +666,21 @@ export function createServer(config = loadConfig()) {
         const gcpToken = await getGcpAccessToken();
 
         if (payload.action === 'queued') {
-          const active = await countActiveRunners(config, gcpToken);
-          if (active >= config.maxConcurrentRunners) {
-            console.warn(`Concurrency cap reached (${active}/${config.maxConcurrentRunners}) for ${name}`);
-            res.writeHead(429).end('concurrency cap reached');
+          const activeRunners = await listActiveRunners(config, gcpToken);
+          if (activeRunners.size >= config.maxConcurrentRunners) {
+            console.warn(
+              `Concurrency cap reached (${activeRunners.size}/${config.maxConcurrentRunners}) for ${name}; will drain on next completion`,
+            );
+            res.writeHead(202).end('queued for drain');
             return;
           }
           const ghToken = await getGitHubInstallationToken(config);
-          const jitConfig = await generateJitConfig(config, ghToken, name, selected.label);
+          const jitConfig = await generateJitConfig(
+            config,
+            ghToken,
+            name,
+            selected.label,
+          );
           const result = await createRunnerVm(config, gcpToken, {
             name,
             label: selected.label,
@@ -556,9 +703,23 @@ export function createServer(config = loadConfig()) {
         }
 
         if (payload.action === 'completed') {
-          const deletedZone = await deleteRunnerVmIfPresent(config, gcpToken, name);
+          // Delete ONLY job.runner_name (never instanceNameForJob(job.id)), because a JIT runner
+          // created for job A may have picked up job B while job A ran on another VM.
+          const deletedZone = await deleteRunnerVmIfPresent(
+            config,
+            gcpToken,
+            job.runner_name ? [job.runner_name] : [],
+          );
+          const ghToken = await getGitHubInstallationToken(config);
+          const drained = await drainQueuedJobs(config, gcpToken, ghToken);
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ name, cleanedUpZone: deletedZone }));
+          res.end(
+            JSON.stringify({
+              name: job.runner_name || name,
+              cleanedUpZone: deletedZone,
+              drained,
+            }),
+          );
           return;
         }
 
