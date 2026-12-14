@@ -172,11 +172,13 @@ export function EditorBandToggle({
   //
   // Counts are joined into the name rather than left to the content: the
   // label and the badges are separate inline spans, and a name computed from
-  // them runs them together — "Filter2 not applied". Joined, what is heard is
-  // what is seen, in the same order (WCAG 2.5.3).
+  // them runs them together — "Filter2 not applied". Explicit spaces between
+  // spans and placing the numeric active-filter badge after any pending text
+  // keep the visible tokens a contiguous subsequence of the accessible name
+  // in both English and Chinese (WCAG 2.5.3 / axe label-content-name-mismatch).
   const parts = [label];
-  if (activeLabel !== null) parts.push(activeLabel);
   if (pendingLabel !== null) parts.push(pendingLabel);
+  if (activeLabel !== null) parts.push(activeLabel);
   const name = parts.length > 1 ? parts.join(' · ') : undefined;
   return (
     <ButtonGroup data-slot="editor-toggle">
@@ -187,28 +189,34 @@ export function EditorBandToggle({
       >
         <SlidersHorizontalIcon data-icon="inline-start" />
         <span className="fve:truncate">{label}</span>
-        {activeCount > 0 && (
-          <Badge
-            variant="secondary"
-            data-slot="editor-active-filters"
-            aria-hidden="true"
-            className="fve:h-4 fve:min-w-4 fve:px-1 fve:tabular-nums"
-          >
-            {activeCount}
-          </Badge>
-        )}
         {pendingLabel !== null && (
-          <span
-            className={cn(
-              'fve:flex fve:items-center fve:gap-1 fve:font-normal',
-              TEXT_UI,
-            )}
-          >
-            {/* The same dot the pills wear. It names nothing here: the
-                count right beside it is the wording. */}
-            <PendingDot />
-            {pendingLabel}
-          </span>
+          <>
+            {' '}
+            <span
+              className={cn(
+                'fve:flex fve:items-center fve:gap-1 fve:font-normal',
+                TEXT_UI,
+              )}
+            >
+              {/* The same dot the pills wear. It names nothing here: the
+                  count right beside it is the wording. */}
+              <PendingDot />
+              {pendingLabel}
+            </span>
+          </>
+        )}
+        {activeCount > 0 && (
+          <>
+            {' '}
+            <Badge
+              variant="secondary"
+              data-slot="editor-active-filters"
+              aria-hidden="true"
+              className="fve:h-4 fve:min-w-4 fve:px-1 fve:tabular-nums"
+            >
+              {activeCount}
+            </Badge>
+          </>
         )}
       </CollapsibleTrigger>
 

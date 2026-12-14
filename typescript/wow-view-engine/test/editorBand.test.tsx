@@ -15,6 +15,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import axe from 'axe-core';
 import {
   EditorBand,
   EditorBandToggle,
@@ -22,6 +23,7 @@ import {
 } from '../src/ui/workbench/EditorBand.js';
 import { DropdownMenuItem } from '../src/ui/components/dropdown-menu.js';
 import { MessagesProvider } from '../src/ui/kit/MessagesProvider.js';
+import { zhCN } from '../src/ui/messages/zh-CN.js';
 import { ViewSurface } from '../src/ui/kit/ViewSurface.js';
 
 afterEach(cleanup);
@@ -258,7 +260,7 @@ describe('EditorBandToggle', () => {
     ).toBeNull();
   });
 
-  it('combines active filter count and pending count in the accessible name while folded', () => {
+  it('combines pending count and active filter count in the accessible name while folded', () => {
     render(
       <MessagesProvider
         messages={{ 'label.editor.active-filters': '{count} applied' }}
@@ -268,10 +270,42 @@ describe('EditorBandToggle', () => {
     );
 
     const button = screen.getByRole('button', {
-      name: 'Filter · 3 applied · 1 not applied',
+      name: 'Filter · 1 not applied · 3 applied',
     });
     expect(
       button.querySelector('[data-slot="editor-active-filters"]')?.textContent,
     ).toBe('3');
+  });
+
+  it('satisfies axe label-content-name-mismatch in English and Chinese with active and pending counts', async () => {
+    const check = async (
+      label: string,
+      activeFilters: number,
+      pending: number,
+      messages?: typeof zhCN,
+    ) => {
+      const { container, unmount } = render(
+        <ViewSurface messages={messages}>
+          <EditorFold open={false} onOpenChange={() => undefined}>
+            <EditorBandToggle
+              label={label}
+              activeFilters={activeFilters}
+              pending={pending}
+              open={false}
+            />
+          </EditorFold>
+        </ViewSurface>,
+      );
+      const result = await axe.run(container, {
+        runOnly: { type: 'rule', values: ['label-content-name-mismatch'] },
+      });
+      unmount();
+      expect(result.violations).toEqual([]);
+    };
+
+    await check('Filter', 1, 0);
+    await check('Filter', 1, 3);
+    await check('筛选', 1, 0, zhCN);
+    await check('筛选', 1, 3, zhCN);
   });
 });
