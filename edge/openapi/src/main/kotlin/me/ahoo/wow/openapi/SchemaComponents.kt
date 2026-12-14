@@ -22,9 +22,12 @@ import me.ahoo.wow.manifest.SensitiveSchemas
  * are JSON Schema 2020-12, so each is the Manifest's own, with its references (`#/$defs/<key>`) pointing to the
  * component instead (`#/components/schemas/<name>`).
  *
- * A component's name is its neutral key in `$defs` (such as `shop.cart.AddItem` or `shop.cart`), with every
- * character OpenAPI does not allow in a name (`[A-Za-z0-9._-]`) written `_`. Should two keys come out the same, or as a
- * [reserved] name (the framework's own, [WowSchemas]), the later key in order gets the first free `_<n>` suffix.
+ * A component's name is its neutral key in `$defs` (such as `shop.cart.AddItem` or `shop.cart`), with nullable type
+ * argument markers (`?`) written `_Nullable` (so `a.Box(java.lang.String)` and `a.Box(java.lang.String?)` become
+ * `a.Box_java.lang.String_` and `a.Box_java.lang.String_Nullable_` instead of differing by one underscore, #8911) and
+ * every other character OpenAPI does not allow in a name (`[A-Za-z0-9._-]`) written `_`. Should two keys come out the
+ * same, or as a [reserved] name (the framework's own, [WowSchemas]), the later key in order gets the first free `_<n>`
+ * suffix.
  *
  * A type a caller sends ([inputRoots], at any depth) that holds a read-only property, a computed one the service
  * writes and never reads, has a second component, its input, named `<name>Input` once every key has its name, the
@@ -45,7 +48,7 @@ internal class SchemaComponents(
 
     /** The component name of each key of `$defs`. */
     val names: Map<String, String> = LinkedHashMap<String, String>().also { names ->
-        defs.keys.sorted().forEach { key -> names[key] = free(key.replace(NOT_ALLOWED, "_")) }
+        defs.keys.sorted().forEach { key -> names[key] = free(sanitize(key)) }
     }
 
     /** The input component's name of each key whose input differs from it, in key order. */
@@ -90,7 +93,7 @@ internal class SchemaComponents(
     }
 
     /** The name of the component of the key [key]: an unresolved one is named as it would be. */
-    private fun nameOf(key: String): String = names[key] ?: key.replace(NOT_ALLOWED, "_")
+    private fun nameOf(key: String): String = names[key] ?: sanitize(key)
 
     private fun inputNameOf(key: String): String = inputs[key] ?: nameOf(key)
 
@@ -156,9 +159,12 @@ internal class SchemaComponents(
 
     companion object {
         private val NOT_ALLOWED = Regex("[^A-Za-z0-9._-]")
+        private const val NULLABLE_SUFFIX = "_Nullable"
         private const val REQUIRED = "required"
         private const val PROPERTIES = "properties"
         private const val READ_ONLY = "readOnly"
+
+        private fun sanitize(key: String): String = key.replace("?", NULLABLE_SUFFIX).replace(NOT_ALLOWED, "_")
 
         /**
          * The keys a caller of [manifest] sends: its domain commands' bodies, the lifecycle bodies it holds, its

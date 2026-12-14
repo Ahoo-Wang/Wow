@@ -74,13 +74,36 @@ class SchemaComponentsTest {
     }
 
     @Test
-    fun `a nullable type argument should name a component apart from its non-null sibling`() {
+    fun `a nullable type argument should name a component clearly apart from its non-null sibling (#8911)`() {
         val strict = "a.Box(java.lang.String)"
         val nullable = "a.Box(java.lang.String?)"
-        SchemaComponents(mapOf(strict to emptyMap<String, Any?>(), nullable to emptyMap<String, Any?>()), emptySet())
-            .names.assert().isEqualTo(
-                mapOf(strict to "a.Box_java.lang.String_", nullable to "a.Box_java.lang.String__")
-            )
+        val pair = "a.Pair(java.lang.String?,java.lang.Integer)"
+        val nested = "a.Box(a.Box(java.lang.String?)?)"
+        val colliding = "a.Box(java.lang.String_Nullable)"
+        val empty = emptyMap<String, Any?>()
+        val components = SchemaComponents(
+            mapOf(
+                strict to empty,
+                nullable to empty,
+                pair to empty,
+                nested to empty,
+                colliding to empty,
+            ),
+            emptySet(),
+        )
+        components.names.assert().isEqualTo(
+            mapOf(
+                nested to "a.Box_a.Box_java.lang.String_Nullable__Nullable_",
+                strict to "a.Box_java.lang.String_",
+                nullable to "a.Box_java.lang.String_Nullable_",
+                colliding to "a.Box_java.lang.String_Nullable__2",
+                pair to "a.Pair_java.lang.String_Nullable_java.lang.Integer_",
+            ),
+        )
+        // Unresolved refs spell nullable type arguments the same way.
+        SchemaComponents(emptyMap(), emptySet())
+            .ref(Manifest.schemaRef(nullable))
+            .assert().isEqualTo(ref("schemas", "a.Box_java.lang.String_Nullable_"))
     }
 
     @Test
