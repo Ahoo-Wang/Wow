@@ -161,7 +161,7 @@ class LedgerPublisher internal constructor(
     @Volatile
     private var loop: Job? = null
 
-    private class Observed(val record: LedgerEntry, val at: Long)
+    private class Observed(val record: LedgerEntry, val at: Long, var pendingAnswer: String? = null)
 
     /**
      * The resolutions whose send failed, by key, each as it was built: every scan sends them again, the same record
@@ -355,10 +355,15 @@ class LedgerPublisher internal constructor(
         val observed = unchanged ?: Observed(content, now)
         published[key] = observed
         // The scans publish an unchanged entry under the request id of its first publication: ops passes them over.
-        val answer = if (unchanged != null && answering != null) "\nanswering:$answering" else ""
+        // An operator answer whose send failed stays pending on the entry until a scan delivers it (#9042).
+        val effectiveAnswer = if (unchanged != null) answering ?: unchanged.pendingAnswer else null
+        val answer = if (effectiveAnswer != null) "\nanswering:$effectiveAnswer" else ""
         // The text the record is sent as ([trySend]), so an unchanged record keeps its request id.
         val requestId = digest(key, CommandBodyJson.text(content) + answer, observed.at)
-        trySend(key, Ledger.RECORD_PARKED, mapOf(Ledger.ENTRY to record), requestId)
+        val sent = trySend(key, Ledger.RECORD_PARKED, mapOf(Ledger.ENTRY to record), requestId)
+        if (effectiveAnswer != null) {
+            observed.pendingAnswer = if (sent) null else effectiveAnswer
+        }
     }
 
     private suspend fun publishResolved(key: ParkedKey, failedAt: Long?, outcome: String) {

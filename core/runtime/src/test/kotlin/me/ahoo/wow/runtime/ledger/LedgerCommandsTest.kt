@@ -255,6 +255,50 @@ class LedgerCommandsTest {
     }
 
     @Test
+    fun `an operator answer the broker refused is retried by scans under that answer's request id until delivered (#9042)`():
+        Unit = runBlocking {
+        val refuse = AtomicBoolean(false)
+        val refused = CopyOnWriteArrayList<CommandWire>()
+        val delivered = CopyOnWriteArrayList<CommandWire>()
+        val flakyPublisher = LedgerPublisher("shop-service", LedgerPublishing(), ops, { wire ->
+            if (refuse.get()) {
+                refused += wire
+                error("The broker is down.")
+            }
+            delivered += wire
+        })
+        val flakyCommands = LedgerCommands(ops, Ledger.OPS_CONTEXT) { flakyPublisher }
+        try {
+            parkAll("x1")
+            val failedAt = ledger.parked(SubscriptionId("shop", NAME), X1)!!.failedAt
+            val spec = ApplyParkedRetrySpec.of(NAME, X1, maxRetries = 0, failedAt = failedAt)
+            flakyCommands.execute(wire(spec)).assert().isNull()
+            val applied = delivered.last()
+
+            // The same spec again leaves the entry as it was; broker refuses the answer.
+            refuse.set(true)
+            flakyCommands.execute(wire(spec).withId("c-2")).assert().isNull()
+            val answerRequestId = refused.single().requestId
+            answerRequestId.assert().isNotEqualTo(applied.requestId)
+
+            // Broker still refuses on the next scan: the pending answer stays pending under the same request id.
+            flakyPublisher.scan()
+            refused.last().requestId.assert().isEqualTo(answerRequestId)
+
+            // Broker recovers: the next scan delivers the answer under its own request id.
+            refuse.set(false)
+            flakyPublisher.scan()
+            delivered.last().requestId.assert().isEqualTo(answerRequestId)
+
+            // Once delivered, subsequent scans revert to the entry's first publication request id.
+            flakyPublisher.scan()
+            delivered.last().requestId.assert().isEqualTo(applied.requestId)
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
     fun `a retry or a skip of another parking than the entry's is refused as stale`(): Unit = runBlocking {
         parkAll("x1")
         val failedAt = ledger.parked(SubscriptionId("shop", NAME), X1)!!.failedAt
