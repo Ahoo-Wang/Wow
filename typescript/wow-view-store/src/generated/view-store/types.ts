@@ -116,7 +116,7 @@ export interface SystemViewList {
 export type SystemViewSource = 'configured' | 'stored';
 
 /** - key: `view-store.ViewAudience` */
-export type ViewAudience = 'personal' | 'shared' | 'system';
+export type ViewAudience = 'personal' | 'shared' | 'system' | 'unknown';
 
 /**
  * A 9.x view moved to another audience; history only, never produced
@@ -166,7 +166,7 @@ export interface ViewEntry {
 
 
 /** - key: `view-store.ViewKind` */
-export type ViewKind = 'record' | 'analysis' | 'dashboard';
+export type ViewKind = 'record' | 'analysis' | 'dashboard' | 'unknown';
 
 /**
  * A definition's view preferences were set

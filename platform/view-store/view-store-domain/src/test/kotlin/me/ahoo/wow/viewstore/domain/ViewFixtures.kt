@@ -112,10 +112,32 @@ object ViewFixtures {
     private fun <S : Any> AccessScope<S>.exactSpace(space: AccessAttribute.Single<S, String>, caller: Caller) =
         caller.scope.spaceId?.let { space eq it } ?: space.isNull()
 
-    fun recordConfig(): Map<String, Any?> = mapOf("kind" to "record", "columns" to listOf("id", "status"))
+    fun emptyFilter(): Map<String, Any?> = mapOf("op" to "and", "children" to emptyList<Any>())
+
+    fun recordConfig(): Map<String, Any?> = mapOf(
+        "kind" to "record",
+        "filter" to emptyFilter(),
+        "sort" to emptyList<Any>(),
+        "table" to mapOf("columns" to listOf(mapOf("field" to "id"), mapOf("field" to "status"))),
+        "card" to mapOf("title" to "id", "fields" to listOf("status")),
+    )
+
+    fun analysisConfig(): Map<String, Any?> = mapOf(
+        "kind" to "analysis",
+        "filter" to emptyFilter(),
+        "groups" to listOf(mapOf("alias" to "status", "field" to "status")),
+        "metrics" to listOf(mapOf("alias" to "orders", "type" to "count")),
+        "sort" to listOf(mapOf("alias" to "orders", "direction" to "desc")),
+        "table" to mapOf("columns" to listOf(mapOf("alias" to "status"))),
+        "chart" to mapOf("type" to "bar"),
+    )
 
     fun dashboardConfig(vararg views: String): Map<String, Any?> = mapOf(
         "kind" to "dashboard",
+        "columns" to 24,
+        "fixed" to emptyFilter(),
+        "tabs" to emptyList<Any>(),
+        "fields" to emptyList<Any>(),
         "panels" to views.map { mapOf("instanceId" to it, "click" to mapOf("instanceId" to it)) },
     )
 }

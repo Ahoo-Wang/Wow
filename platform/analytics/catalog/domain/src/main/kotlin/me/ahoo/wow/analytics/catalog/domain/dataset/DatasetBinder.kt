@@ -458,20 +458,14 @@ internal object DatasetLineage {
      * (`true`: its mask applies to the whole value), or of a value inside it (`false`). A `{key}` segment in a mark
      * matches any concrete map key at that position. A JSON column's synthetic column-level rollup
      * ([SourceSensitivity.claimed], at the highest level of the values inside it) applies only when the whole column is
-     * read, never to unrelated sub-paths; if the column itself was tightened above every sub-path mark (for example via
-     * `ReviewSourceSensitivity` or an analyst source later adopted as Wow), that stricter mark applies to every
-     * sub-path as well.
+     * read, never to unrelated sub-paths; an explicit whole-column review ([SourceState.reviewedColumns], whether from
+     * `ReviewSourceSensitivity` on a Wow source or an analyst source later adopted as Wow) applies to every sub-path
+     * even when a sub-path carries the same sensitivity level.
      */
     private fun marks(source: SourceState, ref: DatasetExpression.Ref): List<Pair<Boolean, FieldSensitivity>> {
         val refSegments = listOf(ref.column) + ref.path
-        val marked = source.sensitivity.filter { it.level != null }
-        val insideMax = if (ref.path.isNotEmpty()) {
-            marked.filter { it.path.startsWith("${ref.column}.") }.maxOfOrNull { SourceSensitivity.rank(it.level) }
-        } else {
-            null
-        }
-        return marked.mapNotNull { mark ->
-            if (insideMax != null && mark.path == ref.column && SourceSensitivity.rank(mark.level) <= insideMax) {
+        return source.sensitivity.filter { it.level != null }.mapNotNull { mark ->
+            if (ref.path.isNotEmpty() && mark.path == ref.column && source.isSyntheticRollup(mark)) {
                 return@mapNotNull null
             }
             val markSegments = mark.path.split('.')

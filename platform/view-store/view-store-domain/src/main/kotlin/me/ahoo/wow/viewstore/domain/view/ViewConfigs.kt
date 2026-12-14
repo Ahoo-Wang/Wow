@@ -18,9 +18,9 @@ import me.ahoo.wow.viewstore.api.ViewKind
 import tools.jackson.databind.JsonNode
 
 /**
- * The only checks the server makes of a view's config: its `kind` is a view kind, it is no larger than
- * [MAX_CONFIG_BYTES], and the paths a store queries hold what a store can index ([referenceProblem]). The engine admits
- * its meaning when it opens it.
+ * The checks the server makes of a view's config before writing: its `kind` is a known view kind, it is no larger than
+ * [MAX_CONFIG_BYTES], the paths a store queries hold what a store can index ([referenceProblem]), and its container
+ * skeleton holds for its kind ([ViewConfigShapes]). The engine admits its semantics when it opens it.
  */
 object ViewConfigs {
     const val KIND = "kind"
@@ -48,17 +48,18 @@ object ViewConfigs {
     /** The most [PANELS] a config holds. */
     const val MAX_PANELS = 1000
 
+    /** The wire names of the view kinds this version writes. */
+    internal val KNOWN_KINDS: List<String> = ViewKind.entries.filter { it != ViewKind.UNKNOWN }.map { it.value }
+
     /** What is wrong with [config], or null when it passes the checks. */
     fun problemOf(config: Map<String, Any?>): String? {
-        if (kindOf(config) == null) {
-            return "A view's config kind must be one of ${ViewKind.entries.map { it.value }}."
-        }
+        val kind = kindOf(config) ?: return "A view's config kind must be one of $KNOWN_KINDS."
         val tree = WowJson.mapper.valueToTree<JsonNode>(config)
         val bytes = WowJson.mapper.writeValueAsBytes(tree).size
         if (bytes > MAX_CONFIG_BYTES) {
             return "A view's config is $bytes bytes; the limit is $MAX_CONFIG_BYTES."
         }
-        return referenceProblem(tree)
+        return referenceProblem(tree) ?: ViewConfigShapes.problemOf(kind, tree)
     }
 
     /** The kind of [config], or null when its `kind` names none. */

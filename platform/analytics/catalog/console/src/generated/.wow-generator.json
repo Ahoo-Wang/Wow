@@ -10,11 +10,11 @@
     "analytics-catalog/index.ts": "e315fabae9a569ae104f492a911ef02b48dbd643841343ae37063061723145ad",
     "analytics-catalog/manifest.ts": "e03f66e6f35dc657b7380ea93897d745efe13f28a4a3f41271e9cccefcc3a238",
     "analytics-catalog/routes.ts": "e04965d4d6a2ab75b06e8137f0484a079ee4770b03d66de4660f7f79895be79b",
-    "analytics-catalog/source/aggregate.ts": "d0b5ad452baf065e02b74611f06e2ee93d3474a6b1695ae36fe11c55938f6241",
+    "analytics-catalog/source/aggregate.ts": "f534e58f561d2e48bccfe8c54054754f1c6a89126d3a8674bfd9c612a5c5b2b2",
     "analytics-catalog/source/commandClient.ts": "3830f0cf750db93542165250883304c4fdb8c31e3710df3e4e7207ed3c809afd",
     "analytics-catalog/source/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/source/queryClient.ts": "572c9ef845f40a5bc7ebaa5b0aea7dbb52557d614829efeac935cccc0192dfd7",
-    "analytics-catalog/types.ts": "85c45ad4c688770a53ccf6c91b0c2e4dc03a056fdc1214dcb10971a1cadea45f",
+    "analytics-catalog/types.ts": "ceb59a490de17817c2d16cb78416218c2d41760a3f0d44a5b9f798286dc93fe6",
     "index.ts": "8967377c1d9185ff9a38139bfec65c29425ee5689daeeb06d46ab12bfbbce0f0"
   }
 }

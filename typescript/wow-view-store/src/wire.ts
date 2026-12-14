@@ -25,7 +25,7 @@ import type {
   ViewInstance,
   ViewInstanceSummary,
 } from '@ahoo-wang/wow-view-engine';
-import { revisionOf } from './views.js';
+import { revisionOf, toViewKind, toViewScope } from './views.js';
 import {
   SHARED_OWNER_ID,
   SYSTEM_OWNER_ID,
@@ -90,7 +90,7 @@ export function toInstance({ id, version, state }: ViewRecord): ViewInstance {
     id,
     definitionId: state.definitionId,
     title: state.title,
-    scope: state.audience,
+    scope: toViewScope(state.audience),
     revision: revisionOf(version),
     config: state.config as unknown as ViewConfig,
   };
@@ -105,8 +105,8 @@ export function toSummary({
     id,
     definitionId: state.definitionId,
     title: state.title,
-    scope: state.audience,
-    kind: state.kind,
+    scope: toViewScope(state.audience),
+    kind: toViewKind(state.kind),
     revision: revisionOf(version),
   };
 }

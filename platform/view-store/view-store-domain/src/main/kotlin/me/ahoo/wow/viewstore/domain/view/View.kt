@@ -108,6 +108,7 @@ class View(private val state: ViewState) {
             ViewAudience.SYSTEM -> systemReadOnly()
             ViewAudience.SHARED -> null
             ViewAudience.PERSONAL -> ViewShared
+            ViewAudience.UNKNOWN -> unknownAudience()
         }
     }
 
@@ -122,6 +123,9 @@ class View(private val state: ViewState) {
         ViewApps.rejectOtherApp(command, state.appId)
         if (state.audience == ViewAudience.SYSTEM) {
             systemReadOnly()
+        }
+        if (state.audience == ViewAudience.UNKNOWN) {
+            unknownAudience()
         }
         val toOwnerId = command.operator?.id?.takeUnless(ViewStoreContext::isReserved)
             ?: reject(ViewStoreRejections.OWNER_REQUIRED, "A view is claimed by a signed-in user.")
@@ -154,6 +158,12 @@ class View(private val state: ViewState) {
     private inline fun systemReadOnly(): Nothing = reject(
         ViewStoreRejections.SYSTEM_VIEW_READ_ONLY,
         "A system view never moves audience: it is neither shared nor claimed.",
+    )
+
+    @Suppress("NOTHING_TO_INLINE") // Inline like error(): the rejecting line is the caller's.
+    private inline fun unknownAudience(): Nothing = reject(
+        ViewStoreRejections.INVALID,
+        "A view of an audience this version does not know never moves audience: it is neither shared nor claimed.",
     )
 
     /**

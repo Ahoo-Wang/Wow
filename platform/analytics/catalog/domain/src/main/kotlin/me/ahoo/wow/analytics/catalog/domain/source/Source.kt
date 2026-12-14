@@ -17,6 +17,7 @@ import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.source.ApproveSensitivityChange
 import me.ahoo.wow.analytics.catalog.api.source.ApproveSource
 import me.ahoo.wow.analytics.catalog.api.source.DraftSource
+import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.MarkSourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.ReviewSourceSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.ReviseSource
@@ -184,12 +185,15 @@ class Source(private val state: SourceState) {
             }
         }
         problem?.let { reject(SourceRejections.INVALID, it) }
-        val changed = fields.filter { it != state.sensitivityOf(it.keyOf()) }
+        val changed = fields.filter(::reviewChanged)
         if (changed.isEmpty()) {
             return null
         }
         return SourceSensitivityReviewed(changed, reopened = state.status == SourceStatus.REVIEWED)
     }
+
+    private fun reviewChanged(field: FieldSensitivity): Boolean =
+        field != state.sensitivityOf(field.keyOf()) || (field.level != null && state.isSyntheticRollup(field))
 
     @OnCommand
     fun onMarkReviewed(@Suppress("UNUSED_PARAMETER") command: MarkSourceReviewed): SourceReviewed? {

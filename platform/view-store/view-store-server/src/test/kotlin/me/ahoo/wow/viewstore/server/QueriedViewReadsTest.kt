@@ -39,7 +39,7 @@ class QueriedViewReadsTest {
     private val view = ViewStoreContract.View.TYPE
     private val systemViews = StoredSystemViews(ConfiguredSystemViews(emptyList())) { null }
 
-    private fun snapshotRow(id: String, ownerId: String): ObjectNode {
+    private fun snapshotRow(id: String, ownerId: String, kind: String = "record"): ObjectNode {
         val row = WowJson.mapper.createObjectNode()
             .put("aggregateId", id)
             .put("ownerId", ownerId)
@@ -47,8 +47,8 @@ class QueriedViewReadsTest {
         val state = row.putObject("state")
             .put("definitionId", "orders")
             .put("title", "Open orders")
-            .put("kind", "record")
-        state.putObject("config").put("kind", "record")
+            .put("kind", kind)
+        state.putObject("config").put("kind", kind)
         return row
     }
 
@@ -94,5 +94,19 @@ class QueriedViewReadsTest {
         QueriedViewReads(systemViews) { unserved }
             .savedViews("t1", "console", "v1", setOf("alice"), spaceId = "space-a")
             .assert().isEmpty()
+    }
+
+    @Test
+    fun `savedViews should decode an unknown future kind in a snapshot as UNKNOWN`(): Unit = runBlocking {
+        val rows = mockk<RowQueries<ObjectNode>> {
+            every { list(any()) } returns flowOf(snapshotRow("v-future", "alice", kind = "kanban"))
+        }
+        val api = mockk<NodeQueryApi> {
+            every { trusted().snapshots(view).dynamic(ObjectNode::class.java) } returns rows
+        }
+        val reads = QueriedViewReads(systemViews) { api }
+
+        val found = reads.savedViews("t1", "console", "v-future", setOf("alice"), spaceId = null)
+        found.single().kind.assert().isEqualTo(ViewKind.UNKNOWN)
     }
 }

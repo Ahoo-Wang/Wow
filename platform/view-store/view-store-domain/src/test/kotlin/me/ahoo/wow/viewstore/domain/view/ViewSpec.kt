@@ -293,6 +293,20 @@ class ViewSpec {
     }
 
     @Test
+    fun `a view of an unknown audience should never move audience`() = viewSpec {
+        given(
+            ViewCreated("orders", "Team view", ViewKind.UNKNOWN, ViewAudience.UNKNOWN, APP, recordConfig()),
+            scope = owner(ALICE),
+        )
+        whenCommand(ShareView) {
+            expectRejected(ViewStoreRejections.INVALID) { message.assert().contains("audience") }
+        }
+        whenCommand(ClaimView) {
+            expectRejected(ViewStoreRejections.INVALID) { message.assert().contains("audience") }
+        }
+    }
+
+    @Test
     fun `a deleted view should take no command`() = viewSpec {
         created(ALICE)
         whenCommand(DeleteAggregate()) { expectEvents(AggregateDeleted()) }

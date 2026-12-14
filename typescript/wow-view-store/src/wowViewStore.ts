@@ -40,6 +40,7 @@ import {
   isStored,
   type SystemView,
   systemSummary,
+  toViewScope,
   viewInstance,
 } from './views.js';
 import { ViewCommandClient } from './generated/view-store/view/commandClient.js';
@@ -468,7 +469,7 @@ export class WowViewStore implements ViewStore {
     if (isSystemInstanceId(id) || id === '' || id === '.' || id === '..')
       throw new ViewStoreError('NOT_FOUND', `No such view: ${id}`);
     const entry = await request(() => this.routes.view(id, { signal }));
-    const place: Place = entry.scope;
+    const place: Place = toViewScope(entry.scope);
     this.places.set(id, place);
     if (place === 'system') this.rememberSystem(entry);
     return { place, instance: viewInstance(entry) };

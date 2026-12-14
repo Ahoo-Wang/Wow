@@ -19,14 +19,18 @@
 
 import type {
   SystemViewList,
+  ViewAudience as WireViewAudience,
   ViewEntry,
+  ViewKind as WireViewKind,
   ViewPreferencesState,
 } from './generated/view-store/types.js';
 import type {
   ViewConfig,
   ViewInstance,
   ViewInstanceSummary,
+  ViewKind,
   ViewPreferences,
+  ViewScope,
 } from '@ahoo-wang/wow-view-engine';
 
 /** One system view entry of `GET /view-store/system-views`. */
@@ -57,6 +61,22 @@ export function revisionOf(version: number): string {
 }
 
 /**
+ * Maps a wire audience to the engine's scope: `'unknown'` (from a newer server)
+ * degrades to `'shared'`, matching `wow-view-engine`.
+ */
+export function toViewScope(audience: WireViewAudience): ViewScope {
+  return audience === 'personal' || audience === 'system' ? audience : 'shared';
+}
+
+/**
+ * Maps a wire kind to the engine's kind: `'unknown'` (from a newer server)
+ * degrades to `'analysis'`, matching `wow-view-engine`.
+ */
+export function toViewKind(kind: WireViewKind): ViewKind {
+  return kind === 'record' || kind === 'dashboard' ? kind : 'analysis';
+}
+
+/**
  * A view read by id as the port's: a saved view's revision is its version as
  * text, a system view's its content hash, either as the server answers it.
  */
@@ -65,7 +85,7 @@ export function viewInstance(view: ViewEntry): ViewInstance {
     id: view.id,
     definitionId: view.definitionId,
     title: view.title,
-    scope: view.scope,
+    scope: toViewScope(view.scope),
     revision: view.revision,
     config: view.config as unknown as ViewConfig,
     ...(isStored(view) ? { stored: true as const } : {}),
@@ -78,7 +98,7 @@ export function systemSummary(view: SystemView): ViewInstanceSummary {
     definitionId: view.definitionId,
     title: view.title,
     scope: 'system',
-    kind: view.kind,
+    kind: toViewKind(view.kind),
     revision: view.revision,
     ...(isStored(view) ? { stored: true as const } : {}),
   };

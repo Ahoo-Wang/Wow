@@ -60,7 +60,7 @@ object ViewUpgrades {
     private fun withKind(node: ObjectNode): ObjectNode {
         val named = node.get(CONFIG)?.get(ViewConfigs.KIND)?.takeIf { it.isString }?.stringValue()
         val kind = requireNotNull(ViewKind.of(named)) {
-            "A 9.x view's config has no kind among ${ViewKind.entries.map { it.value }}: ${node.get(
+            "A 9.x view's config has no kind among ${ViewConfigs.KNOWN_KINDS}: ${node.get(
                 CONFIG
             )?.get(ViewConfigs.KIND)}."
         }

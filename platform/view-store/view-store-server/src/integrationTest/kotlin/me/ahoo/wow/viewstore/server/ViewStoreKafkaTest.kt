@@ -141,7 +141,7 @@ class ViewStoreKafkaTest {
         val definition = "orders-${UUID.randomUUID()}"
         val id = store.post(
             "/view-store/view/create-view",
-            """{"definitionId":"$definition","title":"Bob's","config":{"kind":"record","columns":["id"]}}""",
+            """{"definitionId":"$definition","title":"Bob's","config":$RECORD_JSON}""",
             Who.user(BOB_ID),
         ).assertOk().id
         val view = AggregateType(ViewStoreContext.NAME, "view").ref(Caller.DEFAULT_TENANT, id)
@@ -174,7 +174,7 @@ class ViewStoreKafkaTest {
             id = id,
             requestId = id,
             ref = ref,
-            body = CreateView(definition, "Late orders", mapOf("kind" to "record", "columns" to listOf("id"))),
+            body = CreateView(definition, "Late orders", RECORD_MAP),
             scope = Scope(ownerId = ALICE_ID),
             headers = headers,
             causation = Causation(correlationId = commit.id, causationId = UUID.randomUUID().toString()),
@@ -248,5 +248,14 @@ class ViewStoreKafkaTest {
         const val OTHER_CONTEXT = "orders"
         const val SAGA = "OrderViews.onLate"
         const val RECEIPTS = "wow.$OTHER_CONTEXT.receipts"
+        const val RECORD_JSON =
+            """{"kind":"record","filter":{"op":"and","children":[]},"sort":[],"table":{"columns":[{"field":"id"}]},"card":{"title":"id","fields":[]}}"""
+        val RECORD_MAP: Map<String, Any?> = mapOf(
+            "kind" to "record",
+            "filter" to mapOf("op" to "and", "children" to emptyList<Any>()),
+            "sort" to emptyList<Any>(),
+            "table" to mapOf("columns" to listOf(mapOf("field" to "id"))),
+            "card" to mapOf("title" to "id", "fields" to emptyList<Any>()),
+        )
     }
 }

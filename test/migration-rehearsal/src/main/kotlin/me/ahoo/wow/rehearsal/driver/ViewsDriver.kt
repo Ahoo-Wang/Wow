@@ -506,7 +506,17 @@ class ViewsDriver(private val args: List<String>, private val concurrency: Int) 
 
         fun definition(index: Int): String = "def-${index % DEFINITIONS}"
 
-        fun config(kind: String, seed: Int): String = """{"kind":"$kind","columns":["c${seed % 7}","c${(seed + 3) % 7}"]}"""
+        fun config(kind: String, seed: Int): String {
+            val first = "c${seed % 7}"
+            val second = "c${(seed + 3) % 7}"
+            val columns = """[{"field":"$first"},{"field":"$second"}]"""
+            return when (kind) {
+                "analysis" ->
+                    """{"kind":"analysis","filter":{"op":"and","children":[]},"groups":[],"metrics":[],"sort":[],"table":{"columns":$columns},"chart":{}}"""
+                else ->
+                    """{"kind":"$kind","filter":{"op":"and","children":[]},"sort":[],"table":{"columns":$columns},"card":{"title":"$first","fields":[]}}"""
+            }
+        }
 
         /**
          * A preferences body; [after] (the version it is set after) is part of it, so a set is never one the view
