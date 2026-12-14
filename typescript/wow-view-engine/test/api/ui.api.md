@@ -1419,6 +1419,7 @@ export interface DataWorkbenchProps {
     // (undocumented)
     definitionId: string;
     density?: ViewDensity;
+    editorOpen?: boolean;
     engine?: ViewEngine;
     expandable?: boolean;
     features?: WorkbenchFeatures;
@@ -1428,6 +1429,7 @@ export interface DataWorkbenchProps {
     landmark?: WorkbenchLandmark;
     locale?: string;
     messages?: ViewMessages;
+    onEditorOpenChange?(open: boolean): void;
     onInstanceChange?(id: string | null): void;
     onNavigate?(to: ViewNavigation): void;
     onRenderFailure?: RenderFailureHandler;
@@ -2619,6 +2621,7 @@ const enCatalogue: {
     'label.chart.change.unknown.previous-year': string;
     'label.chart.change.unknown': string;
     'label.chart.change.unmatched': string;
+    'label.chart.change.mixed-currency': string;
     'label.chart.period.range.in-year': string;
     'label.chart.period.range': string;
     'label.chart.period.whole-unknown': string;
@@ -2882,6 +2885,8 @@ const enCatalogue: {
     'label.chart.target.of': string;
     'label.chart.compare.against': string;
     'label.chart.compare.unmatched': string;
+    'label.chart.compare.mixed-currency': string;
+    'label.chart.metric.mixed-currency': string;
     'label.analysis.row-count': string;
     'label.analysis.caption': string;
     'label.analysis.caption-one': string;
@@ -3529,6 +3534,7 @@ const enCatalogue: {
     'label.field.deleted': string;
     'label.field.firstEventTime': string;
     'label.field.lastEventTime': string;
+    'label.field.commitTime': string;
     'label.field.firstOperator.id': string;
     'label.field.operator.id': string;
     'label.filter.operator-of': string;
@@ -3923,6 +3929,7 @@ const enCatalogue: {
     'label.board-pick.abandon': string;
     'label.board-pick.unlisted': string;
     'label.editor.pending': string;
+    'label.editor.active-filters': string;
     'label.save.save': string;
     'label.save.apply-and-save': string;
     'label.save.save-as': string;
@@ -4877,11 +4884,13 @@ interface MetricCardData {
         value: number | null;
         delta: number | null;
         unmatched?: true;
+        mixedCurrency?: true;
     };
     cut?: {
         limit: number;
     };
     measured?: number;
+    mixedCurrency?: true;
     period?: MetricPeriod;
     // (undocumented)
     target?: number;
@@ -4931,6 +4940,7 @@ interface MetricPeriod {
         delta: number;
         ratio: number | null;
     } | null;
+    mixedCurrency?: true;
     previous?: {
         at: unknown;
         value: number | null;

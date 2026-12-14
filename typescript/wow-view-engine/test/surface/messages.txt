@@ -1,4 +1,4 @@
-# Message keys — 2264.
+# Message keys — 2269.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -688,6 +688,7 @@ label.chart.change.against.quarter
 label.chart.change.against.second
 label.chart.change.against.week
 label.chart.change.against.year
+label.chart.change.mixed-currency
 label.chart.change.none
 label.chart.change.none.previous-year
 label.chart.change.points
@@ -718,6 +719,7 @@ label.chart.compare-mode
 label.chart.compare-with
 label.chart.compare.against
 label.chart.compare.delta
+label.chart.compare.mixed-currency
 label.chart.compare.percent
 label.chart.compare.unmatched
 label.chart.crowded
@@ -839,6 +841,7 @@ label.chart.mark.bar
 label.chart.mark.line
 label.chart.max-slices
 label.chart.max-slices.hint
+label.chart.metric.mixed-currency
 label.chart.missing
 label.chart.missing.gap
 label.chart.missing.gap.hint
@@ -1322,6 +1325,7 @@ label.drill.split
 label.drill.split-span
 label.drill.tap-again
 label.drill.titled
+label.editor.active-filters
 label.editor.pending
 label.embed.any
 label.embed.locked
@@ -1364,6 +1368,7 @@ label.export.selected
 label.export.title
 label.export.whole
 label.field.aggregateId
+label.field.commitTime
 label.field.deleted
 label.field.deprecated
 label.field.firstEventTime
