@@ -20,6 +20,7 @@ import me.ahoo.wow.compiler.model.symbol.GenericPayloads
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.concreteClasses
 import me.ahoo.wow.compiler.model.symbol.declaredName
+import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.sourceName
@@ -79,7 +80,7 @@ internal object TypedEventResolver {
         problems: MutableList<String>,
     ): EventParameter? {
         val typed = first.declaration.qualifiedName?.asString() == STATE_TYPED_EVENT
-        val declaredState = if (typed) first.arguments.firstOrNull()?.type?.resolve() else null
+        val declaredState = if (typed) first.arguments.firstOrNull()?.type?.resolve()?.expandAliases() else null
         val event = (if (typed) first.arguments.getOrNull(1)?.type?.resolve() else first)?.makeNotNullable()
         val eventName = event?.declaration?.sourceName()
         if (event == null || eventName == null) {

@@ -22,7 +22,7 @@ import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 import tools.jackson.module.kotlin.jacksonObjectMapper
 
-/** Type alias resolution across `onSourcing`, `@Access`, and `EventYield` (#9355). */
+/** Type alias resolution across `onSourcing`, `@Access`, `EventYield` (#9355), and subscription state types (#9395). */
 @OptIn(ExperimentalCompilerApi::class)
 class TypeAliasResolutionTest {
     @Test
@@ -284,5 +284,179 @@ class TypeAliasResolutionTest {
                 "UpdateCart" to listOf("CartUpdated"),
             ),
         )
+    }
+
+    @Suppress("LongMethod") // Real and aliased subscription sources, whole.
+    @Test
+    fun `subscription handlers whose state is a typealias should match the real state in the Manifest`() {
+        val options = mapOf(
+            ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
+            ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
+        )
+        val shop = SourceFile.kotlin(
+            "Shop.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.BoundedContext
+            import me.ahoo.wow.api.annotation.CreateAggregate
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.annotation.Projection
+            import me.ahoo.wow.api.subscribe.StateEvent
+            import me.ahoo.wow.api.subscribe.StateTypedEvent
+
+            @BoundedContext(name = "shop", description = "The shop")
+            object ShopContext
+
+            @CreateAggregate
+            data class CreateCart(val owner: String)
+            data class CartCreated(val owner: String)
+
+            @AggregateRoot
+            class Cart(private val state: CartState) {
+                fun onCommand(command: CreateCart): CartCreated = CartCreated(command.owner)
+            }
+
+            class CartState {
+                fun onSourcing(event: CartCreated) = Unit
+            }
+
+            typealias CartRef = CartState
+            typealias ChainedCartRef = CartRef
+            typealias NullableCartRef = CartState?
+
+            @Projection
+            class RealProjection {
+                @OnEvent
+                fun stream(event: StateEvent<CartState>) = Unit
+
+                @OnEvent
+                fun nullableStream(event: StateEvent<CartState?>) = Unit
+
+                @OnEvent
+                fun typed(typed: StateTypedEvent<CartState, CartCreated>) = Unit
+            }
+
+            @Projection
+            class AliasProjection {
+                @OnEvent
+                fun stream(event: StateEvent<CartRef>) = Unit
+
+                @OnEvent
+                fun chainedStream(event: StateEvent<ChainedCartRef>) = Unit
+
+                @OnEvent
+                fun nullableStream(event: StateEvent<NullableCartRef>) = Unit
+
+                @OnEvent
+                fun siteNullableStream(event: StateEvent<CartRef?>) = Unit
+
+                @OnEvent
+                fun typed(typed: StateTypedEvent<CartRef, CartCreated>) = Unit
+
+                @OnEvent
+                fun chainedTyped(typed: StateTypedEvent<ChainedCartRef, CartCreated>) = Unit
+
+                @OnEvent
+                fun starTyped(typed: StateTypedEvent<*, CartCreated>) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (compilation, result) = compileModel("generate", options, shop)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        val file = compilation.workingDir.walkTopDown().single { it.isFile && it.name == "shop-domain.json" }
+        val sources = ManifestFragmentFixtures.read(file).contexts.single().subscriptions
+            .associate { it.name to it.source }
+
+        val realStream = sources.getValue("RealProjection.stream")
+        realStream.context.assert().isEqualTo("shop")
+        realStream.aggregates.assert().containsExactly("cart")
+        realStream.nullableState.assert().isFalse()
+        sources.getValue("AliasProjection.stream").assert().isEqualTo(realStream)
+        sources.getValue("AliasProjection.chainedStream").assert().isEqualTo(realStream)
+
+        val realNullable = sources.getValue("RealProjection.nullableStream")
+        realNullable.nullableState.assert().isTrue()
+        sources.getValue("AliasProjection.nullableStream").assert().isEqualTo(realNullable)
+        sources.getValue("AliasProjection.siteNullableStream").assert().isEqualTo(realNullable)
+
+        val realTyped = sources.getValue("RealProjection.typed")
+        realTyped.context.assert().isEqualTo("shop")
+        realTyped.aggregates.assert().containsExactly("cart")
+        realTyped.events.assert().containsExactly("CartCreated")
+        sources.getValue("AliasProjection.typed").assert().isEqualTo(realTyped)
+        sources.getValue("AliasProjection.chainedTyped").assert().isEqualTo(realTyped)
+        sources.getValue("AliasProjection.starTyped").assert().isEqualTo(realTyped)
+    }
+
+    @Suppress("LongMethod") // Refused state typealias fixtures, whole.
+    @Test
+    fun `subscription handlers whose state typealias is wrong or generic should be refused`() {
+        val options = mapOf(
+            ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
+            ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
+        )
+        val broken = SourceFile.kotlin(
+            "BrokenAliasSubscriptions.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.BoundedContext
+            import me.ahoo.wow.api.annotation.CreateAggregate
+            import me.ahoo.wow.api.annotation.OnEvent
+            import me.ahoo.wow.api.annotation.Projection
+            import me.ahoo.wow.api.subscribe.StateEvent
+            import me.ahoo.wow.api.subscribe.StateTypedEvent
+
+            @BoundedContext(name = "shop")
+            object ShopContext
+
+            @CreateAggregate
+            data class CreateCart(val owner: String)
+            data class CartCreated(val owner: String)
+
+            @AggregateRoot
+            class Cart(private val state: CartState) {
+                fun onCommand(command: CreateCart): CartCreated = CartCreated(command.owner)
+            }
+
+            class CartState {
+                fun onSourcing(event: CartCreated) = Unit
+            }
+
+            class OtherState
+            typealias OtherRef = OtherState
+            typealias GenericState = Map<String, Any?>
+
+            @Projection
+            class BrokenProjection {
+                @OnEvent
+                fun wrongState(typed: StateTypedEvent<OtherRef, CartCreated>) = Unit
+
+                @OnEvent
+                fun genericStream(event: StateEvent<GenericState>) = Unit
+
+                @OnEvent
+                fun genericTyped(typed: StateTypedEvent<GenericState, CartCreated>) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", options, broken)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert()
+            .contains(
+                "handler BrokenProjection.wrongState takes sample.CartCreated, which is no event of an aggregate of " +
+                    "this module whose state is sample.OtherState",
+            )
+            .contains(
+                "handler BrokenProjection.genericStream takes a StateEvent of " +
+                    "kotlin.collections.Map<kotlin.String, kotlin.Any?>: an aggregate's state takes no type arguments",
+            )
+            .contains(
+                "handler BrokenProjection.genericTyped takes a StateTypedEvent of " +
+                    "kotlin.collections.Map<kotlin.String, kotlin.Any?>: an aggregate's state takes no type arguments",
+            )
     }
 }
