@@ -171,7 +171,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Install CI Maven Central mirror init script
@@ -304,7 +304,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
       - name: Install CI Maven Central mirror init script
@@ -374,7 +374,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Install CI Maven Central mirror init script
@@ -484,7 +484,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
       - name: Check documentation layout
         run: node .github/scripts/docs-layout.mjs
       - name: Check documentation samples
@@ -510,7 +510,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: pnpm
       - name: Check CI scripts
         run: pnpm test:ci-scripts
@@ -731,7 +731,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build dependencies
@@ -763,7 +763,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # test:type checks the package against its built dependencies.
@@ -812,7 +812,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 22.23.5
+          node-version: 22.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build dependencies
@@ -841,7 +841,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build dependencies
@@ -867,7 +867,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Check changed-file formatting
@@ -896,7 +896,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The site's tests compile the TypeScript samples of its pages and the
@@ -993,7 +993,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
       - name: Install CI Maven Central mirror init script
@@ -1060,7 +1060,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Install CI Maven Central mirror init script
@@ -1087,7 +1087,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build packages
@@ -1137,7 +1137,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
       - name: Install CI Maven Central mirror init script
@@ -1237,7 +1237,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The stories type-check against the packages' built declarations.
@@ -1272,7 +1272,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # No package build: Storybook resolves the Wow packages to their sources
@@ -1329,7 +1329,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Compare the screenshots
@@ -1375,7 +1375,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: pnpm
       - name: Install packages
         run: pnpm install --frozen-lockfile --filter wow-eshop-web...
@@ -1409,7 +1409,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Install CI Maven Central mirror init script
@@ -1435,7 +1435,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: pnpm
       - name: Install packages
         run: pnpm install --frozen-lockfile --filter wow-eshop-web...
@@ -1492,7 +1492,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: 'pnpm'
       - name: Install packages
         run: pnpm install --frozen-lockfile --filter wow-ops-console...
@@ -1530,7 +1530,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
       - name: Install CI Maven Central mirror init script
@@ -1558,7 +1558,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: 'pnpm'
       - name: Install packages
         run: pnpm install --frozen-lockfile --filter wow-ops-console...
@@ -1615,7 +1615,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: 'pnpm'
       - name: Install packages
         run: pnpm install --frozen-lockfile --filter wow-analytics-catalog-console...
@@ -1653,7 +1653,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
       - name: Install CI Maven Central mirror init script
@@ -1681,7 +1681,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           cache: 'pnpm'
       - name: Install packages
         run: pnpm install --frozen-lockfile --filter wow-analytics-catalog-console...
@@ -1739,7 +1739,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Install CI Maven Central mirror init script
