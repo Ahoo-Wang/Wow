@@ -137,12 +137,18 @@ class ProcessorSpec internal constructor(
     origin: ProcessorSpec? = null,
     /** Where the steps report when the specification is a tree of tests ([sagaSpecTests]); null otherwise. */
     private val tree: TestTree? = null,
+    /** Aggregate types fixed to a tenant for this specification (`wow.aggregates.[<context>.<aggregate>].tenant`). */
+    fixedTenants: Map<AggregateType, String> = emptyMap(),
 ) {
     /**
      * A specification of [handlers], of the [kind] given, without a fork origin or a test tree; a test builds one
      * with `sagaSpec` or the other processor DSLs.
      */
-    internal constructor(handlers: List<ProcessorBinding<*>>, kind: FunctionKind) : this(handlers, kind, null, null)
+    internal constructor(
+        handlers: List<ProcessorBinding<*>>,
+        kind: FunctionKind,
+        fixedTenants: Map<AggregateType, String> = emptyMap(),
+    ) : this(handlers, kind, null, null, fixedTenants)
 
     /**
      * Assigns a command whose ref a handler leaves out its aggregate type, as the service would:
@@ -152,7 +158,7 @@ class ProcessorSpec internal constructor(
 
     /** Calls the handlers as the runtime does, with what they derived and how their calls and reads are answered. */
     private val handling: ProcessorHandling =
-        ProcessorHandling(kind, commandTypes, origin?.handling) { aggregates.map { it.model } }
+        ProcessorHandling(kind, commandTypes, origin?.handling, fixedTenants) { aggregates.map { it.model } }
 
     /** The aggregates [givenAggregate] gave, which [whenEvent] of events commits on: a fork advances copies of its own. */
     private val aggregates: MutableList<GivenAggregate<*>> =
@@ -169,6 +175,17 @@ class ProcessorSpec internal constructor(
      */
     fun answerCalls(answer: (Command<*>) -> CommandResult) {
         handling.answerWith(answer)
+    }
+
+    /**
+     * Fixes the tenant of [type] to [tenantId] for this saga specification (`wow.aggregates.[<context>.<aggregate>].tenant`),
+     * as the runtime admits a saga's derived commands and calls: a command to [type] that names no other tenant than
+     * the execution's lands in [tenantId], while one naming another tenant fails the specification as
+     * [FrameworkCodes.COMMAND_MALFORMED].
+     */
+    fun fixedTenant(type: AggregateType, tenantId: String) {
+        require(kind == FunctionKind.SAGA) { "Only a saga specification applies fixed tenants to derived commands." }
+        handling.fixTenant(type, tenantId)
     }
 
     /**
@@ -211,16 +228,16 @@ class ProcessorSpec internal constructor(
     }
 
     /**
-     * The aggregate [id] of [model], in [tenantId], at the state and version its [history] leaves it in, one commit
-     * per event, in [scope]: the aggregate whose next commit [whenEvent] of events hands over. The model replays the
-     * history, so the state is the one the aggregate's own sourcing builds; a peer's view state the processor reads
-     * without its model is built by hand with [stateEvent].
+     * The aggregate [id] of [model], in [tenantId] (its fixed tenant when configured, else [DEFAULT_TENANT]), at the
+     * state and version its [history] leaves it in, one commit per event, in [scope]: the aggregate whose next commit
+     * [whenEvent] of events hands over. The model replays the history, so the state is the one the aggregate's own
+     * sourcing builds; a peer's view state the processor reads without its model is built by hand with [stateEvent].
      */
     fun <S : Any> givenAggregate(
         model: AggregateModel<S>,
         id: String,
         vararg history: Any,
-        tenantId: String = DEFAULT_TENANT,
+        tenantId: String = handling.fixedTenantOf(model.type) ?: DEFAULT_TENANT,
         scope: Scope = Scope.NONE,
     ): GivenAggregate<S> = givenAggregate(model, model.type.ref(tenantId, id), *history, scope = scope)
 
@@ -230,7 +247,14 @@ class ProcessorSpec internal constructor(
         ref: AggregateRef,
         vararg history: Any,
         scope: Scope = Scope.NONE,
-    ): GivenAggregate<S> = GivenAggregate(model, ref, history.toList(), scope).also { aggregates += it }
+    ): GivenAggregate<S> {
+        handling.fixedTenantOf(model.type)?.let { fixed ->
+            require(ref.tenantId == fixed) {
+                "The type ${ref.type} is fixed to tenant $fixed: its aggregate ${ref.id} is in it, not in ${ref.tenantId}."
+            }
+        }
+        return GivenAggregate(model, ref, history.toList(), scope).also { aggregates += it }
+    }
 
     /**
      * Hands the commit of [events] on [on] after its history, the next version in the state they evolve it to, to

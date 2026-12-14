@@ -254,6 +254,7 @@ public final class me/ahoo/wow/test/ProcessorExpectations {
 
 public final class me/ahoo/wow/test/ProcessorSpec {
 	public final fun answerCalls (Lkotlin/jvm/functions/Function1;)V
+	public final fun fixedTenant (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;)V
 	public final fun fork (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public static synthetic fun fork$default (Lme/ahoo/wow/test/ProcessorSpec;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
 	public final fun getHandlers ()Ljava/util/List;
@@ -294,8 +295,12 @@ public final class me/ahoo/wow/test/ProcessorSpecsKt {
 	public static final fun projectionSpecTests (Ljava/util/List;Lkotlin/jvm/functions/Function1;)Ljava/util/stream/Stream;
 	public static final fun reactorSpec (Ljava/util/List;Lkotlin/jvm/functions/Function1;)V
 	public static final fun reactorSpecTests (Ljava/util/List;Lkotlin/jvm/functions/Function1;)Ljava/util/stream/Stream;
+	public static final fun sagaSpec (Ljava/util/List;Ljava/util/Map;Lkotlin/jvm/functions/Function1;)V
 	public static final fun sagaSpec (Ljava/util/List;Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun sagaSpec$default (Ljava/util/List;Ljava/util/Map;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public static final fun sagaSpecTests (Ljava/util/List;Ljava/util/Map;Lkotlin/jvm/functions/Function1;)Ljava/util/stream/Stream;
 	public static final fun sagaSpecTests (Ljava/util/List;Lkotlin/jvm/functions/Function1;)Ljava/util/stream/Stream;
+	public static synthetic fun sagaSpecTests$default (Ljava/util/List;Ljava/util/Map;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/util/stream/Stream;
 }
 
 public final class me/ahoo/wow/test/RouteCallsKt {
@@ -334,7 +339,6 @@ public final class me/ahoo/wow/test/ScheduleSpecKt {
 }
 
 public final class me/ahoo/wow/test/ScheduledTimer {
-	public final fun getAttempts ()I
 	public final fun getCommandType ()Ljava/lang/String;
 	public final fun getDueAt ()J
 	public final fun getHeaders ()Ljava/util/Map;
