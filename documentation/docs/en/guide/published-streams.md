@@ -65,7 +65,7 @@ A subscription to another context's stream that has no checkpoint yet starts by 
 
 `@OnEvent(start = OnEvent.Start.BEGINNING)` or `END` fixes it, and the host's `wow.subscriptions.[<context>.<processor.function>].start` overrides both, with `beginning`, `end` or an instant. An instant starts at the first record of each partition, in offset order, committed at or after it, and every record after that one is handled, whatever its commit time; at the end when none is. Its first start in a partition reads the retained records from the first to find it, skipping those it cannot decode. After its first checkpoint it goes on from there.
 
-The service reads the topic without a Kafka consumer group: its offsets are in its own checkpoint store, beside its other subscriptions' positions.
+The service reads the topic without a Kafka consumer group: its offsets are in its own checkpoint store, beside its other subscriptions' positions. Each topic checkpoint also records the broker leader epoch of the last completed record; if a restart or catch-up later meets a record at a lower leader epoch than persisted, the read is refused and retried until an operator clears the affected checkpoint ([Kafka](../operate/kafka#reading-other-contexts-streams)).
 
 ## History imported from 9.x {#history-imported-from-9x}
 

@@ -156,6 +156,14 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 告警列为「none named」的检查点（broker 当时没有给出主题 id 时保存的），是分组 `topic:<topic>` 下不带代（`incarnation = ''`）的那些行。旧主题在这些检查点之后的内容随主题一起，对它的订阅来说就丢失了。
 
+**相对持久化检查点的 leader epoch 回退。** 当传输层上报 leader epoch 时，`wow_checkpoint` 中每个主题检查点还会持久化该订阅最后一条已完成记录的 broker leader epoch，检查点保存也不会向低于已存储 epoch 的值回退。在重启、分区移交或追赶读取期间——例如分区因 unclean leader 选举被截断，或者主题在相同 incarnation 或不带代检查点下被重建或恢复——只要检查点之后的记录携带的 leader epoch 低于该检查点持久化的 epoch（或 worker 已经观测到的 epoch），读取就会被 `LeaderEpochRegressionException` 拒绝：
+
+```text
+Subscription <subscription> of group <group> partition <partition> received sequence <sequence> at leader epoch <epoch>, below expected epoch <expected>: the topic was recreated or truncated across a leader change.
+```
+
+该记录不会被接纳，订阅停在它之前，节点保留租约并按退避无限重试该分区的读取：在耗尽 `wow.subscription.read-retry.error-after-attempts` 之前每次尝试记为 `WARN`，耗尽之后按最大退避持续记为 `ERROR`，直到运维人员介入。恢复时，先核查该主题的历史以确认 leader epoch 回退的原因；然后停掉读取服务的全部节点，按上文或[不带代的检查点](#checkpoints-of-no-incarnation)给出的 `DELETE` 语句删除 `wow_checkpoint` 中受影响的检查点行（按 `service`、`lease_group` 为 `topic:<topic>` 或 `intake:<context>`、`incarnation`，必要时再限定 `subscription` 与 `partition`），再重启服务，让受影响的订阅按其配置的起点继续读取（读其他服务事件流的订阅默认从头开始；若要直接从末尾继续，可为该次启动设置 `wow.subscriptions.[<context>.<name>].start: end`）。
+
 **停放条目与 unclean leader 选举。** 订阅在旧主题里停放的聚合不会挡住新主题里的任何记录：它的条目只能跳过，原因写明它指向的是先前那个主题的偏移量，跳过它也不会丢掉之后读到的任何内容。该聚合如果在新主题里再次失败，新的停放会替换那个条目，并记录一条告警，写明被替换的条目，并说明它在旧主题里拦下的内容已随那个主题而去；新的停放照常显示，按重试规格重试，也可以发起请求。主题订阅停放的条目显示在它所读 incarnation 的分组之下，按各部分给出：`service` 为 `<service>`，`group` 为 `topic:<topic>`，`incarnation` 为 `<主题 id>`，`/wow/ops/subscriptions`、`/wow/ops/parked` 与 webhook 都一样，`wow.subscription.parked.aggregates` 上则是它的 `wow.group` 与 `wow.incarnation`；订阅加入新的 incarnation 之后，它的所有条目（在旧 incarnation 里停放的也在内）都显示在新 incarnation 的分组之下。
 
 `wow.kafka.offset-gap` 只决定早于分区最早保留偏移量的那种偏移量。因 unclean leader 选举（`unclean.leader.election.enable`）而被截断的分区，同样会在正在进行的读取的偏移量之前结束，这次读取也同样结束，无论这个选项怎么设；只有等分区再次包含这个偏移量时，读取才会重新放置，因此这期间写在该偏移量之下的记录不会被读到。unclean 选举会丢弃 Kafka 已经确认过的记录，这超出了 Kafka 自身所保证的范围。读取主题 id 需要该主题的 `DESCRIBE` 权限，`READ` 已经包含它。
