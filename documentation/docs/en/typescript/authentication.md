@@ -86,6 +86,8 @@ const everyOwner = await orderQueries.list(query, {
 
 `forTenant` reads `tenant-b` in the caller's own owner and space; `everyOwner` names no owner and no space, so it reads every owner's orders there. A node of the release before reads a tenant alone as no owner and no space ([Wow-Scope](../reference/http#wow-scope)). A caller that may not act in the scope it names is refused with 403.
 
+A lightweight wrapper fetcher created with `Object.create(service)` (for instance, to suppress UI error notifications while sharing `service`'s authentication interceptors) inherits `service`'s `setWowClientOptions` defaults dynamically by walking the prototype chain (stopping before `Fetcher.prototype`, `Object.prototype`, or `null`). Calling `setWowClientOptions(wrapper, options)` on the derived fetcher shadows inherited defaults wholesale (pass `{}` to opt out of all inherited defaults), while `setWowClientOptions(wrapper, undefined)` deletes its own entry and restores inheritance from `service`.
+
 ## An interceptor of your own
 
 A request interceptor sees every request of its Fetcher before it is sent. The eShop's web UI signs its requests with headers its development servers trust instead of a token, through one:

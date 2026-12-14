@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { fetcher as defaultFetcher } from '@ahoo-wang/fetcher';
+import { Fetcher, fetcher as defaultFetcher } from '@ahoo-wang/fetcher';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { listQuery } from '../src/dsl.js';
 import {
@@ -439,5 +439,354 @@ describe('default and fetcher-scoped WowClientOptions', () => {
     const error = await rejected;
     expect(error).toBeInstanceOf(WowProblemError);
     expect((error as WowProblemError).code).toBe('wow.command.unknown');
+  });
+
+  it('inherits defaults across single- and multi-level Object.create derived fetchers', async () => {
+    const base = testFetcher();
+    const child = Object.create(base) as Fetcher;
+    const grandChild = Object.create(child) as Fetcher;
+
+    // Unconfigured chain returns undefined at every level.
+    expect(getWowClientOptions(base)).toBeUndefined();
+    expect(getWowClientOptions(child)).toBeUndefined();
+    expect(getWowClientOptions(grandChild)).toBeUndefined();
+
+    // Client instantiated before base is configured still picks up options later.
+    const lateQueryClient = new SnapshotQueryClient(PRODUCT, {
+      fetcher: grandChild,
+    });
+
+    setWowClientOptions(base, {
+      spaceHeader: 'CoSec-Space-Id',
+      basePath: '/gateway',
+      defaultWaitMs: 90_000,
+    });
+
+    const baseStored = getWowClientOptions(base);
+    expect(getWowClientOptions(child)).toBe(baseStored);
+    expect(getWowClientOptions(grandChild)).toBe(baseStored);
+    expect(Object.isFrozen(getWowClientOptions(grandChild))).toBe(true);
+
+    const { requests } = stubFetch((req: SentRequest) => {
+      if (req.url.endsWith('/c/a/1/x')) {
+        return jsonResponse(result());
+      }
+      if (req.url.endsWith('/wow/manifest')) {
+        return jsonResponse(TEST_MANIFEST);
+      }
+      if (req.url.endsWith('/c/ping')) {
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({ list: [], limited: false });
+    });
+
+    await lateQueryClient.list(listQuery(), { space: 's-grand' });
+    await new CommandClient(
+      { fetcher: child },
+      { manifest: TEST_MANIFEST },
+    ).wait({
+      command: 'c.a.X',
+      aggregateId: '1',
+      space: 's-child',
+    });
+    await fetchManifest({ fetcher: child }, { space: 's-manifest' });
+    await new ServiceRoutes(
+      { fetcher: grandChild },
+      { manifest: ROUTE_MANIFEST },
+    ).call('c', 'ping', {}, { space: 's-route' });
+
+    expect(requests.map(r => r.url)).toEqual([
+      'http://localhost:8080/gateway/eshop-catalog/product/snapshot/query',
+      'http://localhost:8080/gateway/c/a/1/x',
+      'http://localhost:8080/gateway/wow/manifest',
+      'http://localhost:8080/gateway/c/ping',
+    ]);
+    expect(requests.map(r => r.headers.get('CoSec-Space-Id'))).toEqual([
+      's-grand',
+      's-child',
+      's-manifest',
+      's-route',
+    ]);
+    for (const req of requests) {
+      expect(req.headers.get('Wow-Space')).toBeNull();
+    }
+
+    // Dynamic update on base propagates immediately to existing derived fetchers.
+    setWowClientOptions(base, {
+      spaceHeader: 'X-Updated-Space',
+      basePath: '/v2',
+    });
+    expect(getWowClientOptions(grandChild)).toEqual({
+      spaceHeader: 'X-Updated-Space',
+      basePath: '/v2',
+    });
+    await lateQueryClient.list(listQuery(), { space: 's-v2' });
+    expect(requests[4].url).toBe(
+      'http://localhost:8080/v2/eshop-catalog/product/snapshot/query',
+    );
+    expect(requests[4].headers.get('X-Updated-Space')).toBe('s-v2');
+    expect(requests[4].headers.get('CoSec-Space-Id')).toBeNull();
+
+    // Clearing base clears inherited defaults for descendants.
+    setWowClientOptions(base, undefined);
+    expect(getWowClientOptions(child)).toBeUndefined();
+    expect(getWowClientOptions(grandChild)).toBeUndefined();
+    await lateQueryClient.list(listQuery(), { space: 's-cleared' });
+    expect(requests[5].url).toBe(
+      'http://localhost:8080/eshop-catalog/product/snapshot/query',
+    );
+    expect(requests[5].headers.get('Wow-Space')).toBe('s-cleared');
+    expect(requests[5].headers.get('X-Updated-Space')).toBeNull();
+  });
+
+  it('supports wrapper fetchers overriding fetch (silentFetcher pattern) and per-client overrides', async () => {
+    const base = testFetcher();
+    setWowClientOptions(base, {
+      spaceHeader: 'CoSec-Space-Id',
+      basePath: '/gw',
+    });
+
+    const seenAttributes: unknown[] = [];
+    const silent = Object.create(base) as Fetcher;
+    silent.fetch = (url, init, options) => {
+      const merged = {
+        ...options,
+        attributes: {
+          ...(options?.attributes instanceof Map
+            ? Object.fromEntries(options.attributes)
+            : options?.attributes),
+          silent: true,
+        },
+      };
+      seenAttributes.push(merged.attributes);
+      return base.fetch(url, init, merged);
+    };
+
+    const { requests } = stubFetch(() => jsonResponse(result()));
+    const client = new CommandClient(
+      { fetcher: silent },
+      { manifest: TEST_MANIFEST },
+    );
+    await client.wait({
+      command: 'c.a.X',
+      aggregateId: '1',
+      space: 's-silent',
+      attributes: { trace: 't1' },
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toBe('http://localhost:8080/gw/c/a/1/x');
+    expect(requests[0].headers.get('CoSec-Space-Id')).toBe('s-silent');
+    expect(requests[0].headers.get('Wow-Space')).toBeNull();
+    expect(seenAttributes).toEqual([{ trace: 't1', silent: true }]);
+
+    // Per-client options override inherited defaults field-by-field.
+    const customPath = new CommandClient(
+      { fetcher: silent, basePath: '/portal' },
+      { manifest: TEST_MANIFEST },
+    );
+    await customPath.wait({
+      command: 'c.a.X',
+      aggregateId: '1',
+      space: 's-portal',
+    });
+    expect(requests[1].url).toBe('http://localhost:8080/portal/c/a/1/x');
+    expect(requests[1].headers.get('CoSec-Space-Id')).toBe('s-portal');
+
+    // RequestOptions.headers still rejects both inherited spaceHeader and Wow-Space.
+    for (const duplicate of ['CoSec-Space-Id', 'cosec-space-id', 'Wow-Space']) {
+      const failure = await client
+        .wait({
+          command: 'c.a.X',
+          aggregateId: '1',
+          headers: { [duplicate]: 's1' },
+        })
+        .catch((error: unknown) => error);
+      expect(failure, duplicate).toBeInstanceOf(TypeError);
+      expect(String(failure), duplicate).toContain('space');
+    }
+    expect(requests).toHaveLength(2);
+  });
+
+  it('inherits defaultWaitMs across derived fetchers in CommandClient bounds', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const answersAfter = (ms: number) => (request: SentRequest) =>
+      new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => resolve(jsonResponse(result())), ms);
+        request.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(request.signal?.reason);
+        });
+      });
+
+    const base = testFetcher();
+    const derived = Object.create(base) as Fetcher;
+    setWowClientOptions(base, { defaultWaitMs: 120_000 });
+
+    stubFetch(answersAfter(70_000));
+    const commands = new CommandClient(
+      { fetcher: derived },
+      { manifest: TEST_MANIFEST },
+    );
+    const pending = commands.wait({ command: 'c.a.X', aggregateId: '1' });
+    await vi.advanceTimersByTimeAsync(70_000);
+    await expect(pending).resolves.toMatchObject({ status: 'succeeded' });
+
+    // Shadowing derived with {} opts out of inherited defaultWaitMs (back to 60 s + 5 s grace).
+    setWowClientOptions(derived, {});
+    stubFetch(answersAfter(70_000));
+    const rejected = commands
+      .wait({ command: 'c.a.X', aggregateId: '1' })
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(65_000);
+    const error = await rejected;
+    expect(error).toBeInstanceOf(WowProblemError);
+    expect((error as WowProblemError).code).toBe('wow.command.unknown');
+  });
+
+  it('shadows ancestor defaults wholesale on child override and restores inheritance on undefined', async () => {
+    const base = testFetcher();
+    const child = Object.create(base) as Fetcher;
+    const grandChild = Object.create(child) as Fetcher;
+
+    setWowClientOptions(base, {
+      spaceHeader: 'CoSec-Space-Id',
+      basePath: '/gateway',
+      defaultWaitMs: 90_000,
+    });
+
+    // Setting options on child shadows base wholesale for child and grandChild, leaving base untouched.
+    setWowClientOptions(child, { basePath: '/portal' });
+    expect(getWowClientOptions(base)).toEqual({
+      spaceHeader: 'CoSec-Space-Id',
+      basePath: '/gateway',
+      defaultWaitMs: 90_000,
+    });
+    expect(getWowClientOptions(child)).toEqual({ basePath: '/portal' });
+    expect(getWowClientOptions(grandChild)).toEqual({ basePath: '/portal' });
+
+    // Setting {} on grandChild opts out of all inherited defaults without affecting child or base.
+    setWowClientOptions(grandChild, {});
+    expect(getWowClientOptions(grandChild)).toEqual({});
+    expect(getWowClientOptions(child)).toEqual({ basePath: '/portal' });
+
+    const { requests } = stubFetch(() => jsonResponse(result()));
+    const childClient = new CommandClient(
+      { fetcher: child },
+      { manifest: TEST_MANIFEST },
+    );
+    const grandClient = new CommandClient(
+      { fetcher: grandChild },
+      { manifest: TEST_MANIFEST },
+    );
+
+    await childClient.wait({
+      command: 'c.a.X',
+      aggregateId: '1',
+      space: 's-child',
+    });
+    await grandClient.wait({
+      command: 'c.a.X',
+      aggregateId: '1',
+      space: 's-grand',
+      // CoSec-Space-Id is no longer the client's spaceHeader after opting out with {}.
+      headers: { 'CoSec-Space-Id': 'explicit-pass-through' },
+    });
+
+    expect(requests[0].url).toBe('http://localhost:8080/portal/c/a/1/x');
+    expect(requests[0].headers.get('Wow-Space')).toBe('s-child');
+    expect(requests[0].headers.get('CoSec-Space-Id')).toBeNull();
+    expect(requests[1].url).toBe('http://localhost:8080/c/a/1/x');
+    expect(requests[1].headers.get('Wow-Space')).toBe('s-grand');
+    expect(requests[1].headers.get('CoSec-Space-Id')).toBe(
+      'explicit-pass-through',
+    );
+
+    // Invalid update on grandChild rejects without altering its own entry or ancestors.
+    expect(() =>
+      setWowClientOptions(grandChild, { spaceHeader: 'Bad Header' }),
+    ).toThrow(TypeError);
+    expect(getWowClientOptions(grandChild)).toEqual({});
+
+    // Clearing grandChild with undefined restores inheritance from child.
+    setWowClientOptions(grandChild, undefined);
+    expect(getWowClientOptions(grandChild)).toEqual({ basePath: '/portal' });
+
+    // Clearing child with no arguments restores inheritance from base for both child and grandChild.
+    setWowClientOptions(child);
+    expect(getWowClientOptions(child)).toBe(getWowClientOptions(base));
+    expect(getWowClientOptions(grandChild)).toBe(getWowClientOptions(base));
+
+    await grandClient.wait({
+      command: 'c.a.X',
+      aggregateId: '1',
+      space: 's-restored',
+    });
+    expect(requests[2].url).toBe('http://localhost:8080/gateway/c/a/1/x');
+    expect(requests[2].headers.get('CoSec-Space-Id')).toBe('s-restored');
+    expect(requests[2].headers.get('Wow-Space')).toBeNull();
+  });
+
+  it('inherits defaultFetcher options on Object.create(defaultFetcher) without leaking to sibling instances', () => {
+    setDefaultWowClientOptions({
+      spaceHeader: 'CoSec-Space-Id',
+      basePath: '/default',
+    });
+
+    const derivedFromDefault = Object.create(defaultFetcher) as Fetcher;
+    const standalone = testFetcher();
+    class CustomFetcher extends Fetcher {}
+    const customBase = new CustomFetcher({ baseURL: 'http://localhost:8080' });
+    const customDerived = Object.create(customBase) as Fetcher;
+    const customSibling = new CustomFetcher({
+      baseURL: 'http://localhost:8080',
+    });
+
+    expect(getWowClientOptions(derivedFromDefault)).toBe(getWowClientOptions());
+    expect(getWowClientOptions(standalone)).toBeUndefined();
+    expect(getWowClientOptions(customBase)).toBeUndefined();
+    expect(getWowClientOptions(customDerived)).toBeUndefined();
+
+    setWowClientOptions(customBase, { spaceHeader: 'Custom-Space' });
+    expect(getWowClientOptions(customDerived)).toEqual({
+      spaceHeader: 'Custom-Space',
+    });
+    expect(getWowClientOptions(customSibling)).toBeUndefined();
+  });
+
+  it('stops prototype traversal before Fetcher.prototype, Object.prototype, and null', () => {
+    // Null-prototype stub terminates cleanly at null.
+    const nullProtoBase = Object.create(null) as Fetcher;
+    const nullProtoChild = Object.create(nullProtoBase) as Fetcher;
+    expect(getWowClientOptions(nullProtoBase)).toBeUndefined();
+    expect(getWowClientOptions(nullProtoChild)).toBeUndefined();
+    setWowClientOptions(nullProtoBase, { spaceHeader: 'Null-Proto-Space' });
+    expect(getWowClientOptions(nullProtoChild)).toEqual({
+      spaceHeader: 'Null-Proto-Space',
+    });
+
+    // Plain-object stub terminates cleanly at Object.prototype.
+    const plainBase = {} as Fetcher;
+    const plainChild = Object.create(plainBase) as Fetcher;
+    expect(getWowClientOptions(plainBase)).toBeUndefined();
+    expect(getWowClientOptions(plainChild)).toBeUndefined();
+    setWowClientOptions(plainBase, { basePath: '/plain' });
+    expect(getWowClientOptions(plainChild)).toEqual({ basePath: '/plain' });
+
+    // Entries forced onto Fetcher.prototype or Object.prototype are never inherited or returned.
+    const fetcherProto = Fetcher.prototype as unknown as Fetcher;
+    const objectProto = Object.prototype as unknown as Fetcher;
+    try {
+      setWowClientOptions(fetcherProto, { spaceHeader: 'Polluted-Fetcher' });
+      setWowClientOptions(objectProto, { spaceHeader: 'Polluted-Object' });
+
+      expect(getWowClientOptions(fetcherProto)).toBeUndefined();
+      expect(getWowClientOptions(objectProto)).toBeUndefined();
+      expect(getWowClientOptions(testFetcher())).toBeUndefined();
+      expect(getWowClientOptions({} as Fetcher)).toBeUndefined();
+    } finally {
+      setWowClientOptions(fetcherProto, undefined);
+      setWowClientOptions(objectProto, undefined);
+    }
   });
 });

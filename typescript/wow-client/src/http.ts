@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { type Fetcher, fetcher as defaultFetcher } from '@ahoo-wang/fetcher';
+import { Fetcher, fetcher as defaultFetcher } from '@ahoo-wang/fetcher';
 import {
   marksNothing,
   parseJson,
@@ -98,15 +98,18 @@ const fetcherDefaults = new WeakMap<Fetcher, WowClientDefaults>();
 
 /**
  * Sets the default {@link WowClientOptions} (`basePath`, `defaultWaitMs`,
- * `spaceHeader`) for every client sending through `fetcher`. Explicit
- * per-client options passed to a client constructor take precedence
- * field-by-field.
+ * `spaceHeader`) for every client sending through `fetcher` — and any derived
+ * fetcher created with `Object.create(fetcher)`. Explicit per-client options
+ * passed to a client constructor take precedence field-by-field.
  *
  * Defaults are stored in a `WeakMap` keyed by `fetcher`, so separate
  * {@link Fetcher} instances (for multiple gateways, SSR requests, or tests)
  * stay isolated and are garbage-collected with their fetcher. Calling this
- * again replaces the previous defaults for `fetcher`; passing `undefined`
- * clears them.
+ * again replaces the previous defaults for `fetcher` (and, on a derived
+ * fetcher, shadows any defaults inherited from its prototype chain wholesale;
+ * pass `{}` to opt out of all inherited defaults). Passing `undefined` deletes
+ * `fetcher`'s own entry, clearing its defaults — or, on a derived fetcher,
+ * restoring inheritance from its prototype chain.
  *
  * @example
  * ```typescript
@@ -115,7 +118,7 @@ const fetcherDefaults = new WeakMap<Fetcher, WowClientDefaults>();
  * ```
  *
  * @param fetcher - The fetcher whose clients inherit these defaults
- * @param options - The default options, or `undefined` to clear them
+ * @param options - The default options, or `undefined` to clear `fetcher`'s own entry
  * @throws TypeError when `options.spaceHeader` is blank, contains whitespace,
  *   or names another header the client writes itself
  */
@@ -145,26 +148,46 @@ export function setWowClientOptions(
 }
 
 /**
- * Returns the default {@link WowClientOptions} attached to `fetcher`, or to
+ * Returns the default {@link WowClientOptions} resolved for `fetcher`, or for
  * `@ahoo-wang/fetcher`'s default fetcher when `fetcher` is omitted.
+ *
+ * When `fetcher` has no defaults registered directly on itself, lookup walks
+ * its prototype chain (`Object.getPrototypeOf`) until a registered ancestor is
+ * found, stopping before `Fetcher.prototype`, `Object.prototype`, or `null`.
+ * This lets lightweight wrapper fetchers created via `Object.create(base)`
+ * inherit `base`'s defaults dynamically unless shadowed by their own
+ * {@link setWowClientOptions} entry.
  *
  * @param fetcher - The fetcher to inspect; the default fetcher when absent
  */
 export function getWowClientOptions(
   fetcher: Fetcher = defaultFetcher,
 ): WowClientDefaults | undefined {
-  return fetcherDefaults.get(fetcher);
+  let current: object | null = fetcher;
+  while (
+    current !== null &&
+    current !== Fetcher.prototype &&
+    current !== Object.prototype
+  ) {
+    const defaults = fetcherDefaults.get(current as Fetcher);
+    if (defaults !== undefined) {
+      return defaults;
+    }
+    current = Object.getPrototypeOf(current) as object | null;
+  }
+  return undefined;
 }
 
 /**
  * Sets the default {@link WowClientOptions} (`basePath`, `defaultWaitMs`,
  * `spaceHeader`) for clients that rely on `@ahoo-wang/fetcher`'s default
- * fetcher (constructed without `options.fetcher`). Equivalent to calling
+ * fetcher (constructed without `options.fetcher`), and any fetcher derived
+ * from it via `Object.create`. Equivalent to calling
  * {@link setWowClientOptions} with the default fetcher.
  *
  * Explicit per-client options passed to a client constructor take precedence
- * field-by-field; clients with their own {@link Fetcher} instance are
- * unaffected. Pass `undefined` to clear the defaults.
+ * field-by-field; separate {@link Fetcher} instances are unaffected. Pass
+ * `undefined` to clear the defaults.
  *
  * @example
  * ```typescript
@@ -185,15 +208,16 @@ export interface ResolvedClientOptions extends WowClientDefaults {
 }
 
 /**
- * Resolves `client` against any defaults attached to its fetcher (or the
- * default fetcher when `client.fetcher` is omitted), with explicit per-client
- * fields taking precedence (internal).
+ * Resolves `client` against any defaults attached to its fetcher (or an
+ * ancestor in its prototype chain, or the default fetcher when
+ * `client.fetcher` is omitted), with explicit per-client fields taking
+ * precedence (internal).
  */
 export function resolveClientOptions(
   client: WowClientOptions,
 ): ResolvedClientOptions {
   const fetcher = client.fetcher ?? defaultFetcher;
-  const defaults = fetcherDefaults.get(fetcher);
+  const defaults = getWowClientOptions(fetcher);
   if (defaults === undefined) {
     return { ...client, fetcher };
   }
