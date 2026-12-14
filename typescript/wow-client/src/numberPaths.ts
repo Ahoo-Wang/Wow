@@ -14,6 +14,7 @@
 import {
   chosenBy,
   kind,
+  mapValuesOf,
   pastDouble,
   pastNumbers,
   pastSafe,
@@ -23,10 +24,11 @@ import {
 /**
  * Whether `marks` mark the value at the dotted `path` as an exact number
  * (internal): the path's members in turn, through an array's items (`*`),
- * a lazy mark followed, the object side of a {@link textNumbersOr}, and
- * every case of a {@link textNumbersBy}: a path names no case, so it is
- * marked where any case marks it (#7615), as the server reads an event body
- * path in every event that declares it.
+ * a map's values ({@link textNumbersMap}, where the segment is not an own
+ * member), a lazy mark followed, the object side of a {@link textNumbersOr},
+ * and every case of a {@link textNumbersBy}: a path names no case, so it is
+ * marked where any case marks it (#7615, #9030), as the server reads an
+ * event body path in every event that declares it.
  *
  * @param marks - The marks of the value the path starts at
  * @param path - The path, `state.ownerKey`
@@ -51,7 +53,11 @@ export function numberMarkAt(
 ): TextNumbers | undefined {
   let at: readonly TextNumbers[] = marks === undefined ? [] : [marks];
   for (const name of path.split('.')) {
-    at = at.flatMap(each => membersOf(each, name));
+    const next = new Set<TextNumbers>();
+    for (const each of at) {
+      for (const member of membersOf(each, name)) next.add(member);
+    }
+    at = [...next];
     if (at.length === 0) return undefined;
   }
   return strongest(at.map(each => numberMark(each)));
@@ -59,26 +65,28 @@ export function numberMarkAt(
 
 /**
  * The marks of a number `marks` mark: of a field of numbers, of an array of
- * them by its items. Marks already read (`seen`) are read as a number only:
- * a mark that refers to itself through `'*'` ends.
+ * them by its items (`*`), never by a map's values. Marks already read
+ * (`seen`) are read as a number only: a mark that refers to itself through
+ * `'*'` ends.
  */
 function numberMark(
   marks: TextNumbers,
   seen: Set<TextNumbers> = new Set(),
 ): TextNumbers | undefined {
+  const mine = kind(marks, false);
+  const own =
+    mine === true ? true : pastNumbers(pastSafe(mine), pastDouble(mine));
   const compound = kind(marks, true);
   if (
-    compound !== undefined &&
-    compound !== true &&
-    !readBefore(seen, marks, compound)
+    compound === undefined ||
+    compound === true ||
+    readBefore(seen, marks, compound)
   ) {
-    const items = membersOf(marks, '*');
-    if (items.length > 0) {
-      return strongest(items.map(each => numberMark(each, seen)));
-    }
+    return own;
   }
-  const mine = kind(marks, false);
-  return mine === true ? true : pastNumbers(pastSafe(mine), pastDouble(mine));
+  const items = membersOf(marks, '*');
+  if (items.length === 0) return own;
+  return strongest([own, ...items.map(each => numberMark(each, seen))]);
 }
 
 /**
@@ -108,36 +116,37 @@ function readBefore(
 }
 
 /**
- * The marks of the member `name` of a value marked `marks`, through array
- * items, and of that member in each case of a {@link textNumbersBy}. Marks
- * already read (`seen`) hold no more of it: a mark that refers to itself
- * through `'*'` ends.
+ * The marks of the member `name` of a value marked `marks`: an own member
+ * or (when not an own member) a {@link textNumbersMap}'s values, through any
+ * array items (`*`), and of that member in each case of a
+ * {@link textNumbersBy} (except its string discriminant). Marks already read
+ * (`seen`) hold no more of it: a mark that refers to itself through `'*'`
+ * ends.
  */
 function membersOf(
   marks: TextNumbers | undefined,
   name: string,
   seen: Set<TextNumbers> = new Set(),
 ): TextNumbers[] {
-  let given = marks;
-  let at = kind(given, true);
-  for (;;) {
-    if (at === undefined || at === true || readBefore(seen, given!, at)) {
-      return [];
-    }
-    const by = chosenBy(at);
-    if (by !== undefined) {
-      return Object.values(by.cases).flatMap(each =>
-        membersOf(each, name, seen),
-      );
-    }
-    const members = at as Readonly<Record<string, TextNumbers>>;
-    if (Object.prototype.hasOwnProperty.call(members, name)) {
-      return [members[name]!];
-    }
-    if (name === '*' || !Object.prototype.hasOwnProperty.call(members, '*')) {
-      return [];
-    }
-    given = members['*'];
-    at = kind(given, true);
+  const at = kind(marks, true);
+  if (at === undefined || at === true || readBefore(seen, marks!, at)) {
+    return [];
   }
+  const by = chosenBy(at);
+  if (by !== undefined) {
+    if (name === by.discriminant) return [];
+    return Object.values(by.cases).flatMap(each => membersOf(each, name, seen));
+  }
+  const members = at as Readonly<Record<string, TextNumbers>>;
+  const found: TextNumbers[] = [];
+  if (Object.prototype.hasOwnProperty.call(members, name)) {
+    found.push(members[name]!);
+  } else if (name !== '*') {
+    const map = mapValuesOf(at);
+    if (map !== undefined) found.push(map);
+  }
+  if (name !== '*' && Object.prototype.hasOwnProperty.call(members, '*')) {
+    found.push(...membersOf(members['*'], name, seen));
+  }
+  return found;
 }

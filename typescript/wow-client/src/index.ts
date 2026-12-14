@@ -38,6 +38,8 @@ export {
   type TextNumbers,
   textNumbersBy,
   type TextNumbersByName,
+  textNumbersMap,
+  type TextNumbersMap,
   type TextNumbersOr,
 } from './exactJson.js';
 export {

@@ -380,3 +380,331 @@ describe('the exact numbers of a schema', () => {
     );
   });
 });
+
+describe('map values and declared properties beside a map (#9030)', () => {
+  const string = { type: 'string' };
+  const int32 = { type: 'integer', format: 'int32' };
+  const mapOf = (value: unknown) => ({
+    type: 'object',
+    additionalProperties: value,
+  });
+
+  it('marks a plain map with map rather than array "*"', () => {
+    expect(numbers({ M: mapOf(long) }).marks(ref('M'), 'M')).toEqual({
+      map: true,
+    });
+    expect(
+      numbers({
+        Line: object({ amount: long, sku: string }),
+        M: mapOf(ref('Line')),
+      }).marks(ref('M'), 'M'),
+    ).toEqual({ map: { members: { amount: true } } });
+    expect(numbers({ M: mapOf(mapOf(long)) }).marks(ref('M'), 'M')).toEqual({
+      map: { map: true },
+    });
+    expect(
+      numbers({ M: mapOf({ type: 'array', items: long }) }).marks(
+        ref('M'),
+        'M',
+      ),
+    ).toEqual({ map: { members: { '*': true } } });
+  });
+
+  it('marks declared non-exact properties as {} beside a map (R1-A, R3-F-A, R4-1, R5-1)', () => {
+    const line = {
+      type: 'object',
+      properties: {
+        color: string,
+        count: int32,
+        id: long,
+        product: object({ name: string, qty: int32 }),
+      },
+      additionalProperties: long,
+    };
+    const expectedLine = {
+      map: true,
+      members: {
+        id: true,
+        color: { members: {} },
+        count: { members: {} },
+        product: { members: {} },
+      },
+    };
+    expect(numbers({ Line: line }).marks(ref('Line'), 'Line')).toEqual(
+      expectedLine,
+    );
+    expect(
+      numbers({
+        Line: line,
+        Holder: object({
+          lines: { type: 'array', items: ref('Line') },
+          ll: {
+            type: 'array',
+            items: { type: 'array', items: ref('Line') },
+          },
+        }),
+      }).marks(ref('Holder'), 'Holder'),
+    ).toEqual({
+      members: {
+        lines: { members: { '*': expectedLine } },
+        ll: { members: { '*': { members: { '*': expectedLine } } } },
+      },
+    });
+  });
+
+  it('carries declared properties beside a $ref and through allOf any-getter shapes (F2b)', () => {
+    const item = object({ label: string, qty: int32 });
+    expect(
+      numbers({
+        Item: item,
+        RefBeside: { ...ref('Item'), additionalProperties: long },
+        AllOfBeside: { allOf: [ref('Item'), mapOf(long)] },
+      }).marks(ref('RefBeside'), 'RefBeside'),
+    ).toEqual({
+      map: true,
+      members: { label: { members: {} }, qty: { members: {} } },
+    });
+    expect(
+      numbers({
+        Item: item,
+        AllOfBeside: { allOf: [ref('Item'), mapOf(long)] },
+      }).marks(ref('AllOfBeside'), 'AllOfBeside'),
+    ).toEqual({
+      map: true,
+      members: { label: { members: {} }, qty: { members: {} } },
+    });
+  });
+
+  it('carries declared properties and map into discriminated cases, inline or via allOf (F2a, G1, G2)', () => {
+    const cases = [
+      object({ kind: { const: 'a' }, amount: long, title: string }),
+      object({ kind: { const: 'b' }, amount: int32, code: string }),
+    ];
+    const inline = {
+      type: 'object',
+      properties: { label: string },
+      additionalProperties: long,
+      oneOf: cases,
+    };
+    const viaAllOf = {
+      allOf: [
+        { oneOf: cases },
+        {
+          type: 'object',
+          properties: { label: string },
+          additionalProperties: long,
+        },
+      ],
+    };
+    const expected = {
+      by: 'kind',
+      cases: {
+        a: {
+          map: true,
+          members: {
+            amount: true,
+            kind: { members: {} },
+            label: { members: {} },
+            title: { members: {} },
+          },
+        },
+        b: {
+          map: true,
+          members: {
+            amount: { members: {} },
+            code: { members: {} },
+            kind: { members: {} },
+            label: { members: {} },
+          },
+        },
+      },
+    };
+    expect(numbers({ Inline: inline }).marks(ref('Inline'), 'Inline')).toEqual(
+      expected,
+    );
+    expect(
+      numbers({ ViaAllOf: viaAllOf }).marks(ref('ViaAllOf'), 'ViaAllOf'),
+    ).toEqual(expected);
+  });
+
+  it('drops declared properties only where another union alternative has a map without them (F3, G3, F4)', () => {
+    // F3: declared property + map | plain map -> drop color
+    expect(
+      numbers({
+        U: {
+          anyOf: [
+            {
+              type: 'object',
+              properties: { color: string },
+              additionalProperties: long,
+            },
+            mapOf(long),
+          ],
+        },
+      }).marks(ref('U'), 'U'),
+    ).toEqual({ map: true });
+
+    // G3: two maps with shared + distinct declared properties -> keep only shared
+    expect(
+      numbers({
+        U: {
+          oneOf: [
+            {
+              type: 'object',
+              properties: { shared: string, onlyA: string },
+              additionalProperties: long,
+            },
+            {
+              type: 'object',
+              properties: { shared: string, onlyB: int32 },
+              additionalProperties: long,
+            },
+          ],
+        },
+      }).marks(ref('U'), 'U'),
+    ).toEqual({ map: true, members: { shared: { members: {} } } });
+
+    // F4: int64[] | { name: string } + int64 map -> keep items '*', map, and name: {}
+    expect(
+      numbers({
+        U: {
+          oneOf: [
+            { type: 'array', items: long },
+            {
+              type: 'object',
+              properties: { name: string },
+              additionalProperties: long,
+            },
+          ],
+        },
+      }).marks(ref('U'), 'U'),
+    ).toEqual({
+      map: true,
+      members: { '*': true, name: { members: {} } },
+    });
+  });
+
+  it('keeps array items apart from declared properties when no map exists (G9, R2-F1)', () => {
+    // G9: one-schema object|array with properties and items, no map
+    expect(
+      numbers({
+        U: {
+          type: ['object', 'array'],
+          properties: { label: string },
+          items: long,
+        },
+      }).marks(ref('U'), 'U'),
+    ).toEqual({ members: { '*': true } });
+
+    // R2-F1: sealed union of object and array subtypes
+    expect(
+      numbers({
+        Shape: {
+          oneOf: [
+            object({
+              type: { const: 'circle' },
+              points: object({ r: long }),
+              values: object({ a: long }),
+            }),
+            object({
+              type: { const: 'poly' },
+              points: { type: 'array', items: object({ x: long }) },
+              values: { type: 'array', items: long },
+            }),
+          ],
+        },
+      }).marks(ref('Shape'), 'Shape'),
+    ).toEqual({
+      members: {
+        points: { members: { r: true, '*': { members: { x: true } } } },
+        values: { members: { a: true, '*': true } },
+      },
+    });
+  });
+
+  it('keeps declared properties on recursive maps and recursive refs beside a map (G5, G7)', () => {
+    const lazy = (name: string) => ({
+      lazy: { name, file: 'shop/textNumbers.ts' },
+    });
+    // Self-recursive map with declared properties + variant adding a declared property
+    const mapNode = numbers({
+      MapNode: {
+        type: 'object',
+        properties: {
+          name: string,
+          value: long,
+          extra: { allOf: [ref('MapNode'), object({ note: string })] },
+        },
+        additionalProperties: ref('MapNode'),
+      },
+    });
+    expect(mapNode.marks(ref('MapNode'), 'MapNode')).toEqual({
+      map: lazy('mapnodeNumbers'),
+      members: {
+        value: true,
+        extra: lazy('mapnodeNumbers2'),
+        name: { members: {} },
+      },
+    });
+    expect(
+      mapNode.declarations().map(({ name, marks }) => [name, marks]),
+    ).toEqual([
+      [
+        'mapnodeNumbers',
+        {
+          map: lazy('mapnodeNumbers'),
+          members: {
+            value: true,
+            extra: lazy('mapnodeNumbers2'),
+            name: { members: {} },
+          },
+        },
+      ],
+      [
+        'mapnodeNumbers2',
+        {
+          map: lazy('mapnodeNumbers'),
+          members: {
+            value: true,
+            extra: lazy('mapnodeNumbers2'),
+            name: { members: {} },
+            note: { members: {} },
+          },
+        },
+      ],
+    ]);
+
+    // G5 & G7: recursive any-getter and recursive $ref beside additionalProperties
+    const recAny = numbers({
+      Item: object({
+        sku: string,
+        children: {
+          type: 'array',
+          items: { allOf: [ref('Item'), mapOf(long)] },
+        },
+        next: { ...ref('Item'), additionalProperties: long },
+      }),
+    });
+    expect(recAny.marks(ref('Item'), 'Item')).toEqual({
+      members: {
+        children: { members: { '*': lazy('itemNumbers2') } },
+        next: lazy('itemNumbers2'),
+      },
+    });
+    expect(
+      recAny.declarations().map(({ name, marks }) => [name, marks]),
+    ).toEqual([
+      [
+        'itemNumbers2',
+        {
+          map: true,
+          members: {
+            children: { members: { '*': lazy('itemNumbers2') } },
+            next: lazy('itemNumbers2'),
+            sku: { members: {} },
+          },
+        },
+      ],
+    ]);
+  });
+});
