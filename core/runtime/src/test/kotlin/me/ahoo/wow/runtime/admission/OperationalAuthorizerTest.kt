@@ -18,7 +18,10 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
@@ -77,5 +80,49 @@ class OperationalAuthorizerTest {
         CommandAuthorizer.allOf(listOf(CommandAuthorizer.ALLOW_ALL, operators)).decidesOperational.assert().isTrue()
         CommandAuthorizer.allOf(listOf(CommandAuthorizer.ALLOW_ALL, CommandAuthorizer.ALLOW_ALL))
             .decidesOperational.assert().isFalse()
+    }
+
+    @OptIn(ExperimentalWowApi::class)
+    @Test
+    fun `operationalAuthenticated allows authenticated callers and denies anonymous callers on operational actions`():
+        Unit = runBlocking {
+        val authorizer = CommandAuthorizer.operationalAuthenticated()
+        authorizer.decidesOperational.assert().isTrue()
+
+        val runJob = CommandAction.of(
+            CommandType.of(ScheduleJobs.RUN_JOB, Any::class.java),
+            ScheduleJobs.typeOf("shop").ref("t", "daily-job"),
+            Scope.NONE,
+            Creation.NONE,
+        )
+        val fireTimer = CommandAction.of(
+            CommandType.of(Schedules.FIRE_TIMER, Any::class.java),
+            AggregateType("shop", "order").ref("t", "o-1"),
+            Scope.NONE,
+            Creation.NONE,
+        )
+        val authenticated = Caller.of(tenantId = "t", subject = "dev-user")
+        val owner = Caller.owner("alice")
+        val tenantAnonymous = Caller.of(tenantId = "t", subject = null)
+
+        listOf(rebuild, runJob, fireTimer).forEach { action ->
+            action.isOperational.assert().isTrue()
+            authorizer.authorize(authenticated, action).assert().isEqualTo(Authorization.Allowed)
+            authorizer.authorize(owner, action).assert().isEqualTo(Authorization.Allowed)
+            authorizer.authorize(Caller.ofService("ops-service"), action).assert().isEqualTo(Authorization.Allowed)
+
+            listOf(Caller.ANONYMOUS, tenantAnonymous).forEach { anonymous ->
+                val result = authorizer.authorize(anonymous, action)
+                result.assert().isInstanceOf(Authorization.Denied::class.java)
+                (result as Authorization.Denied).message.assert()
+                    .isEqualTo("Operational commands require an authenticated caller.")
+            }
+        }
+
+        authorizer.authorize(Caller.ANONYMOUS, place).assert().isEqualTo(Authorization.Allowed)
+
+        val custom = CommandAuthorizer.operationalAuthenticated("Sign in first.")
+        val denied = custom.authorize(Caller.ANONYMOUS, runJob) as Authorization.Denied
+        denied.message.assert().isEqualTo("Sign in first.")
     }
 }

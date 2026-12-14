@@ -33,6 +33,9 @@ internal class ClassPathSchemas private constructor(
     /** The schemas of [type], or null when no completed Manifest fragment on the class path describes it. */
     fun forAggregate(type: AggregateType): AggregateSchemas? = aggregates[type]
 
+    /** The aggregate types discovered from completed Manifest fragments on the class path. */
+    fun aggregateTypes(): Set<AggregateType> = aggregates.keys
+
     /**
      * One aggregate's state and event schema refs (`#/$defs/...`) alongside its fragment's `$defs` table.
      * [eventSchemas] maps each event's canonical name (qualified and local) and any declared alias to its schema ref.

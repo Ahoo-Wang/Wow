@@ -107,11 +107,16 @@ public abstract interface class me/ahoo/wow/runtime/admission/CommandAuthorizer 
 	public abstract fun authorize (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/runtime/admission/CommandAction;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getDecidesOperational ()Z
 	public static fun operational (Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
+	public static fun operationalAuthenticated ()Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
+	public static fun operationalAuthenticated (Ljava/lang/String;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
 }
 
 public final class me/ahoo/wow/runtime/admission/CommandAuthorizer$Companion {
 	public final fun allOf (Ljava/util/List;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
 	public final fun operational (Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
+	public final fun operationalAuthenticated ()Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
+	public final fun operationalAuthenticated (Ljava/lang/String;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
+	public static synthetic fun operationalAuthenticated$default (Lme/ahoo/wow/runtime/admission/CommandAuthorizer$Companion;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/runtime/admission/CommandAuthorizer;
 }
 
 public abstract interface class me/ahoo/wow/runtime/admission/CommandBody {

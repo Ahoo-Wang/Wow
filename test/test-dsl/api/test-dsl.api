@@ -101,6 +101,24 @@ public final class me/ahoo/wow/test/CommandCall {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class me/ahoo/wow/test/DeclaredQueryIndex {
+	public static final field Companion Lme/ahoo/wow/test/DeclaredQueryIndex$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDescending ()Ljava/util/Set;
+	public final fun getKeys ()Ljava/util/List;
+	public final fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/test/DeclaredQueryIndex;
+	public static final fun of (Ljava/lang/String;Ljava/util/List;Ljava/util/Set;)Lme/ahoo/wow/test/DeclaredQueryIndex;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/test/DeclaredQueryIndex$Companion {
+	public final fun of (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/test/DeclaredQueryIndex;
+	public final fun of (Ljava/lang/String;Ljava/util/List;Ljava/util/Set;)Lme/ahoo/wow/test/DeclaredQueryIndex;
+	public static synthetic fun of$default (Lme/ahoo/wow/test/DeclaredQueryIndex$Companion;Ljava/lang/String;Ljava/util/List;Ljava/util/Set;ILjava/lang/Object;)Lme/ahoo/wow/test/DeclaredQueryIndex;
+}
+
 public final class me/ahoo/wow/test/EventEnvelope {
 	public final fun getBody ()Ljava/lang/Object;
 	public final fun getCommandId ()Ljava/lang/String;
@@ -170,6 +188,27 @@ public final class me/ahoo/wow/test/GivenAggregate {
 	public final fun getScope ()Lme/ahoo/wow/api/aggregate/Scope;
 	public final fun getState ()Ljava/lang/Object;
 	public final fun getVersion ()I
+}
+
+public final class me/ahoo/wow/test/ManifestAssertionsKt {
+	public static final fun expectQueryIndexKeys (Ljava/lang/String;Ljava/lang/String;[Ljava/util/List;Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static final fun expectQueryIndexKeys (Lme/ahoo/wow/api/aggregate/AggregateType;[Ljava/util/List;Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static final fun expectQueryIndexKeys (Lme/ahoo/wow/kernel/AggregateModel;[Ljava/util/List;Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static synthetic fun expectQueryIndexKeys$default (Ljava/lang/String;Ljava/lang/String;[Ljava/util/List;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+	public static synthetic fun expectQueryIndexKeys$default (Lme/ahoo/wow/api/aggregate/AggregateType;[Ljava/util/List;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+	public static synthetic fun expectQueryIndexKeys$default (Lme/ahoo/wow/kernel/AggregateModel;[Ljava/util/List;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+	public static final fun queryIndexKeysOf (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static final fun queryIndexKeysOf (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static final fun queryIndexKeysOf (Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static synthetic fun queryIndexKeysOf$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+	public static synthetic fun queryIndexKeysOf$default (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+	public static synthetic fun queryIndexKeysOf$default (Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+	public static final fun queryIndexesOf (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static final fun queryIndexesOf (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static final fun queryIndexesOf (Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/ClassLoader;)Ljava/util/List;
+	public static synthetic fun queryIndexesOf$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+	public static synthetic fun queryIndexesOf$default (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
+	public static synthetic fun queryIndexesOf$default (Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ljava/util/List;
 }
 
 public final class me/ahoo/wow/test/ProcessorExpectations {

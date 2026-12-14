@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.mongo.query
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.mongodb.MongoCommandException
 import com.mongodb.MongoException
 import com.mongodb.MongoExecutionTimeoutException
@@ -37,6 +40,7 @@ import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
 
 /**
@@ -282,5 +286,56 @@ class MongoQueryIndexManagementAnswersTest {
         listed = listOf(Document("spec", hashedKey))
         MongoQueryIndexManagement.manage(database, admin, Ddl.AUTO, name, listOf(planned), create = false)
             .missing.assert().containsExactly(planned.name)
+    }
+
+    @Test
+    fun `sharded index startup logs Ensuring and summarizes created vs already present indexes`() {
+        val second = MongoQueryIndex.managed("ctx", "order", "ix_amount", listOf("tenant_id", "state.amount"))
+        mongos = true
+        listed = standing(index)
+        val stoodReply = Document("raw", Document("sh1", Document("numIndexesBefore", 2).append("numIndexesAfter", 2)))
+        val builtReply = Document("raw", Document("sh1", Document("numIndexesBefore", 2).append("numIndexesAfter", 3)))
+        var call = 0
+        created = { if (call++ == 0) stoodReply else builtReply }
+
+        val messages = captureIndexLogs {
+            MongoQueryIndexManagement.manage(database, admin, Ddl.AUTO, name, listOf(index, second), create = true)
+                .created.assert().containsExactly(second.name)
+        }
+
+        messages.count { it.startsWith("Ensuring the query index ") }.assert().isEqualTo(2)
+        messages.none { it.startsWith("Creating the query index ") }.assert().isTrue()
+        messages.any {
+            it == "Ensured query indexes of $name: created 1 ([${second.name}]), already present 1 ([${index.name}])."
+        }.assert().isTrue()
+    }
+
+    @Test
+    fun `replica set index build logs Creating and omits sharded summary`() {
+        mongos = false
+        listed = emptyList()
+        created = { Document("numIndexesBefore", 1).append("numIndexesAfter", 2) }
+
+        val messages = captureIndexLogs {
+            manage().created.assert().containsExactly(index.name)
+        }
+
+        messages.any { it.startsWith("Creating the query index ") }.assert().isTrue()
+        messages.none { it.startsWith("Ensuring the query index ") }.assert().isTrue()
+        messages.none { it.startsWith("Ensured query indexes of ") }.assert().isTrue()
+    }
+
+    private fun captureIndexLogs(block: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(MongoQueryIndexes::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>()
+        appender.start()
+        logger.addAppender(appender)
+        return try {
+            block()
+            appender.list.map { it.formattedMessage }
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
     }
 }
