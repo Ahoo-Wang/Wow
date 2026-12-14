@@ -210,7 +210,15 @@ private fun Changes.compareSharedHandlers(
     oldMembers.forEach { (name, oldMember) ->
         val newMember = newMembers[name]
         if (newMember == null) {
-            breaking("$path.handlers.$name", "member handler $name left shared subscription ${baseline.name}")
+            breaking(
+                "$path.handlers.$name",
+                "member handler $name left shared subscription ${baseline.name}: in a rolling upgrade, a node of the " +
+                    "release before adopts entries parked under $name (its failures and rejection receipts) into " +
+                    "${baseline.name}, and a node of this release retries and resolves them under ${baseline.name} " +
+                    "without $name, so a standalone $name never sees them. Deploy with every node of the release " +
+                    "before stopped, or keep $name in ${baseline.name}; record the break with a new major version or " +
+                    "-Pwow.manifest.allowBreaking once that stop is planned",
+            )
         } else {
             if (oldMember.events.toSet() != newMember.events.toSet()) {
                 additive(

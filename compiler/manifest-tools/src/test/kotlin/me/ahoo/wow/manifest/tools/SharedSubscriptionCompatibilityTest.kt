@@ -158,7 +158,13 @@ class SharedSubscriptionCompatibilityTest {
         )
         val report = ManifestCompatibility.compare(manifestWith(sharedAB, sharedC), manifestWith(sharedA, sharedCB))
         report.breaking.map { it.toString() }.assert().contains(
-            "BREAKING contexts[shop].subscriptions[OrderSaga.stock].handlers.OrderSaga.onB: member handler OrderSaga.onB left shared subscription OrderSaga.stock",
+            "BREAKING contexts[shop].subscriptions[OrderSaga.stock].handlers.OrderSaga.onB: member handler " +
+                "OrderSaga.onB left shared subscription OrderSaga.stock: in a rolling upgrade, a node of the release " +
+                "before adopts entries parked under OrderSaga.onB (its failures and rejection receipts) into " +
+                "OrderSaga.stock, and a node of this release retries and resolves them under OrderSaga.stock without " +
+                "OrderSaga.onB, so a standalone OrderSaga.onB never sees them. Deploy with every node of the release " +
+                "before stopped, or keep OrderSaga.onB in OrderSaga.stock; record the break with a new major version " +
+                "or -Pwow.manifest.allowBreaking once that stop is planned",
         )
     }
 
@@ -171,7 +177,13 @@ class SharedSubscriptionCompatibilityTest {
         )
         val report = ManifestCompatibility.compare(manifestWith(sharedAB), manifestWith(sharedWithoutB, onB))
         report.breaking.map { it.toString() }.assert().contains(
-            "BREAKING contexts[shop].subscriptions[OrderSaga.stock].handlers.OrderSaga.onB: member handler OrderSaga.onB left shared subscription OrderSaga.stock",
+            "BREAKING contexts[shop].subscriptions[OrderSaga.stock].handlers.OrderSaga.onB: member handler " +
+                "OrderSaga.onB left shared subscription OrderSaga.stock: in a rolling upgrade, a node of the release " +
+                "before adopts entries parked under OrderSaga.onB (its failures and rejection receipts) into " +
+                "OrderSaga.stock, and a node of this release retries and resolves them under OrderSaga.stock without " +
+                "OrderSaga.onB, so a standalone OrderSaga.onB never sees them. Deploy with every node of the release " +
+                "before stopped, or keep OrderSaga.onB in OrderSaga.stock; record the break with a new major version " +
+                "or -Pwow.manifest.allowBreaking once that stop is planned",
         )
 
         // Dissolving the entire shared subscription back into standalone handlers is also breaking.
