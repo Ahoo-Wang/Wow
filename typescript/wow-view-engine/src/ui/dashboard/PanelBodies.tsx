@@ -19,7 +19,6 @@
  */
 
 import { useState } from 'react';
-import { LockIcon, UnplugIcon } from 'lucide-react';
 import type { Issue, RecordData } from '../../model/index.js';
 import { presentationMembersOf } from '../../dashboard/index.js';
 import {
@@ -70,13 +69,11 @@ import {
 } from '../kit/MessagesProvider.js';
 import { Button } from '../components/button.js';
 import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '../components/empty.js';
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from '../components/alert.js';
+import { LineAlert } from '../kit/alerts.js';
 import { Skeleton } from '../components/skeleton.js';
 import { usePanelFollowUps } from '../../react/usePanelFollowUps.js';
 
@@ -519,10 +516,11 @@ export function presentationMark(
 }
 
 /**
- * One panel's failed query with no earlier result behind it: reported here,
- * while the others keep running, with the way to run this one again — the
- * board's refresh would re-run every panel to retry one. A panel whose
- * source refused the reader says so, under a lock, and offers no retry.
+ * One panel's failed query with no earlier result behind it: reported as a
+ * compact per-panel error bar (UI-24, #9287) while the other panels keep
+ * running, with a single-panel retry rather than repeating full-body error
+ * dialogs across the board. A panel whose source refused the reader says so
+ * in the warning tone and offers no retry.
  */
 function PanelFailed({
   error,
@@ -535,33 +533,28 @@ function PanelFailed({
   // The source refused the reader: the permission state, with no retry to
   // press into the same refusal.
   const forbidden = isForbiddenQuery(error);
+  const title = messages.label(
+    forbidden ? 'label.query.forbidden' : 'label.query.failed',
+  );
+  const detail = error ? messages.issue(error) : undefined;
   return (
-    <Empty
+    <LineAlert
+      tone={forbidden ? 'warning' : 'error'}
       data-slot="panel-failed"
       data-forbidden={forbidden || undefined}
-      className="fve:p-4"
     >
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          {forbidden ? <LockIcon /> : <UnplugIcon />}
-        </EmptyMedia>
-        <EmptyTitle>
-          {messages.label(
-            forbidden ? 'label.query.forbidden' : 'label.query.failed',
-          )}
-        </EmptyTitle>
-        <EmptyDescription>
-          {error ? messages.issue(error) : undefined}
-        </EmptyDescription>
-      </EmptyHeader>
+      <AlertTitle>{title}</AlertTitle>
       {onRetry && !forbidden && (
-        <EmptyContent>
-          <Button variant="outline" size="sm" onClick={onRetry}>
+        <AlertAction>
+          <Button variant="outline" size="xs" onClick={onRetry}>
             {messages.label('label.query.retry')}
           </Button>
-        </EmptyContent>
+        </AlertAction>
       )}
-    </Empty>
+      {detail !== undefined && detail !== title && (
+        <AlertDescription className="fve:w-full">{detail}</AlertDescription>
+      )}
+    </LineAlert>
   );
 }
 

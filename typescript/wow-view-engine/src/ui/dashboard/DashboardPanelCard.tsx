@@ -37,6 +37,7 @@ import type { DashboardPanelView } from '../../react/index.js';
 import { useAnalysisEditor, useViewRuntime } from '../../react/index.js';
 import { useStale } from '../../react/useStale.js';
 import { isRecordRuntime } from '../../runtime/index.js';
+import { isForbiddenQuery } from '../../runtime/failure/queryFailure.js';
 import { isAnalysisRuntime } from '../../runtime/viewRuntimeTypes.js';
 import {
   AnalysisPanel,
@@ -273,7 +274,8 @@ export function DashboardPanelCard({
   const messages = useViewMessages();
   const name = given ?? panelName(panel, 0, messages);
   const heading = panel.panel.kind === 'heading';
-  const childDraft = useViewRuntime(panel.runtime ?? null)?.draft;
+  const childState = useViewRuntime(panel.runtime ?? null);
+  const childDraft = childState?.draft;
   const drawn = useMemo(
     () =>
       panel.panel.kind === 'view'
@@ -320,15 +322,20 @@ export function DashboardPanelCard({
     : isRecordRuntime(panel.runtime)
       ? recordIssueNamer(panel.fields, messages)
       : outPanelNamer(panel.fields, messages);
+  const shownIssue = bodyIssue(panel);
   const marks = panelMarks({
     panel,
-    shown: bodyIssue(panel),
+    shown: shownIssue,
     nameIssue,
     unreached,
     pressesFilter,
     messages,
   });
   const warned = marks.warnings.length > 0;
+  const queryFailed = childState?.query.status === 'error';
+  const failed =
+    (queryFailed && !isForbiddenQuery(childState.query.error)) ||
+    (panel.broken && shownIssue?.code === 'dashboard.panel.failed');
   // In the board's way out: a broken panel is replaced or removed from its
   // own body while the board is built (`PanelUnavailable`).
   const wayOut = commands?.remove && {
@@ -342,6 +349,7 @@ export function DashboardPanelCard({
       data-slot="dashboard-panel"
       data-kind={panel.panel.kind === 'view' ? undefined : panel.panel.kind}
       data-warning={warned || undefined}
+      data-error={failed || undefined}
       className={cn(
         // `group/panel`: the header's menu shows under a pointer on the card.
         'fve:group/panel fve:h-full fve:gap-2 fve:overflow-hidden fve:py-(--_fve-panel-padding-block)',

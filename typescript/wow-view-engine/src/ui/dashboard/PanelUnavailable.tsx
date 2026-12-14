@@ -26,7 +26,13 @@ import {
 import type { MessageKey } from '../kit/messages.js';
 import { analysisIssueNamer } from '../analysis/issueNames.js';
 import { recordIssueNamer } from '../record/issueNames.js';
+import {
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from '../components/alert.js';
 import { Button } from '../components/button.js';
+import { LineAlert } from '../kit/alerts.js';
 import {
   Empty,
   EmptyContent,
@@ -224,6 +230,50 @@ export function PanelUnavailable({
           ? 'label.panel.way-out.edit'
           : 'label.panel.way-out.edit-content',
       );
+  // A transient outage opening this panel's view renders as a compact
+  // per-panel error bar (UI-24, #9287) with single-panel retry rather than
+  // repeating full-body error boxes across every panel on the board.
+  if (issue?.code === 'dashboard.panel.failed') {
+    return (
+      <LineAlert tone="error" data-slot="panel-unavailable">
+        <AlertTitle>{outage.reason}</AlertTitle>
+        {(remove || again) && (
+          <AlertAction>
+            {again && (
+              <Button
+                variant="outline"
+                size="xs"
+                data-slot="panel-retry"
+                onClick={again}
+              >
+                <RotateCcwIcon data-icon="inline-start" />
+                {messages.label('label.panel.retry')}
+              </Button>
+            )}
+            {replace && (
+              <Button variant="outline" size="xs" onClick={replace}>
+                <ArrowRightLeftIcon data-icon="inline-start" />
+                {messages.label('label.panel.replace')}
+              </Button>
+            )}
+            {editContent && (
+              <Button variant="outline" size="xs" onClick={editContent}>
+                <SquarePenIcon data-icon="inline-start" />
+                {messages.label('label.panel.edit-content')}
+              </Button>
+            )}
+            {remove && (
+              <Button variant="outline" size="xs" onClick={remove}>
+                <Trash2Icon data-icon="inline-start" />
+                {messages.label('label.panel.remove')}
+              </Button>
+            )}
+          </AlertAction>
+        )}
+        <AlertDescription className="fve:w-full">{wayOut}</AlertDescription>
+      </LineAlert>
+    );
+  }
   return (
     <Empty data-slot="panel-unavailable" className="fve:p-4">
       <EmptyHeader>

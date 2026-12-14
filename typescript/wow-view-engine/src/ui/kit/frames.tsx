@@ -120,7 +120,11 @@ export function PanelCard({
 }: React.ComponentProps<typeof Card>) {
   return (
     <Card
-      className={cn(CARD_LIFT, 'fve:data-[warning]:ring-warning', className)}
+      className={cn(
+        CARD_LIFT,
+        'fve:data-[warning]:ring-warning fve:data-[error]:ring-destructive',
+        className,
+      )}
       {...props}
     />
   );
