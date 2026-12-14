@@ -29,6 +29,7 @@ const DOCKERFILE = /(^|\/)(?:[Dd]ocker|[Cc]ontainer)file[^/]*$/;
 const FILES = TRACKED.filter(
   file =>
     DOCKERFILE.test(file) ||
+    /^\.github\/gcp-ci\/.*\.tf$/.test(file) ||
     // GitHub's own configuration at .github/'s top and its issue templates name no image a workflow pulls.
     (/^(?:\.github\/(?!ISSUE_TEMPLATE\/)[^/]+\/|test\/|deploy\/)/.test(file) &&
       /\.(ya?ml|sh|env)$/.test(file)),
@@ -65,6 +66,8 @@ const IMAGE_SITES = [
   /^\s*(?:export\s+|local\s+|ARG\s+)?[A-Za-z_]*IMAGE[A-Za-z_]*[=:]\s*["']?(?<ref>[^\s"'$]+)/,
   // Any variable whose value has a registry path and a tag.
   /^\s*(?:export\s+|local\s+)?[A-Za-z_][A-Za-z0-9_]*=["']?(?<ref>[a-z0-9][a-z0-9.-]*\/[^\s"'$]*:[^\s"'$]+)/,
+  // A Terraform local or variable naming a container image (`*_image = "<ref>"`).
+  /^\s*[A-Za-z0-9_]+_image\s*=\s*"(?<ref>[^\s"$]+)"/,
 ];
 
 /**
@@ -385,6 +388,7 @@ test('the scan finds the images it holds to the rule', () => {
     'test/benchmarks/harness/lease-storm/lease-storm.sh',
     'test/mongo-cluster/cluster.sh',
     '.github/ga-e2e/backends/mongodb/kustomization.yaml',
+    '.github/gcp-ci/terraform/cache-node.tf',
     'platform/ops/ops-server/Dockerfile',
   ]) {
     assert.ok(

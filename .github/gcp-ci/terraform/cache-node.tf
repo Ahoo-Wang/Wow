@@ -24,8 +24,10 @@ resource "google_project_iam_member" "cache_node_logging" {
 }
 
 locals {
-  # Pinned container image digests (kept in sync with workflow-images.test.mjs conventions).
+  # Pinned container image digests (held by workflow-images.test.mjs and Renovate).
+  # renovate: datasource=docker
   gradle_cache_node_image = "gradle/build-cache-node:21.2.2@sha256:183797af34f875472aa51e7c50042fc3422fe1e228e1b2ceecde456343c32dfa"
+  # renovate: datasource=docker
   caddy_image             = "caddy:2.9.1-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0"
   cache_max_size_mb       = max(var.cache_disk_size_gb - 10, 10) * 1000
 }

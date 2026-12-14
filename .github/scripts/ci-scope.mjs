@@ -141,7 +141,7 @@ const IMAGE_PLATFORMS = 'imagePlatforms';
 // a new directory included. workflow-images.test.mjs holds the two equal.
 const IMAGE_PINS = 'imagePins';
 const IMAGE_PINS_PATH =
-  /^(?:renovate\.json$|(?:\.github\/(?!ISSUE_TEMPLATE\/)[^/]+|test|deploy)\/.*\.(?:ya?ml|sh|env)$|(?:.*\/)?(?:[Dd]ocker|[Cc]ontainer)file[^/]*$)/;
+  /^(?:renovate\.json$|(?:\.github\/(?!ISSUE_TEMPLATE\/)[^/]+|test|deploy)\/.*\.(?:ya?ml|sh|env)$|\.github\/gcp-ci\/.*\.tf$|(?:.*\/)?(?:[Dd]ocker|[Cc]ontainer)file[^/]*$)/;
 const IMAGE_PLATFORMS_PATH =
   /^(?:\.github\/image-platforms\/|\.github\/workflows\/(?:ci|image-deploy)\.yml$)/;
 

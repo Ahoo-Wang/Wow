@@ -21,10 +21,10 @@
 
 ## 二、安全与合规保障
 
-- **公开仓库 Fork PR 强隔离**：`ci.yml` 的 `scope` 阶段自动判定来源仓库，任何外部 Fork PR 强制调度至 `ubuntu-latest`，绝不进入自托管 GCP Runner。
-- **单次有效阅后即焚**：每个 Job 通过 GitHub App 动态签发一次性 JIT Token（`--jitconfig`），执行完毕立即关机并由 Cloud Run 删除 VM（并配置 GCP `maxRunDuration` 自动删除兜底）。
+- **公开仓库 Fork PR 双重强隔离**：不仅 `ci.yml` 的 `scope` 阶段会将外部 Fork PR 路由回 `ubuntu-latest`，Cloud Run 调度器在签发任何 JIT Token 或创建 VM 之前也会先查询 `GET /repos/{owner}/{repo}/actions/runs/{run_id}`，凡 `head_repository` 不是 `Ahoo-Wang/Wow` 或校验失败（fail-closed）一律拒绝启动 VM。
+- **单次有效阅后即焚**：每个 Job 通过 GitHub App 动态签发一次性 JIT Token（`--jitconfig`），执行完毕立即关机；Cloud Run 仅在通过 GitHub Runner API 确认该 VM 已非 `busy` 后删除对应实例（并并行清扫 `TERMINATED` VM 与由 GCP `maxRunDuration` 自动删除兜底）。
 - **最小权限 IAM**：Runner VM 仅绑定 `artifactregistry.reader` 与 `logging.logWriter`，不持有任何 Compute、Secret Manager 或管理员权限。
-- **严格遵守缓存隔离规则**：发布与文档部署类工作流（如 `Documentation Build and Deploy`）永远不注入任何缓存环境变量，且启动脚本会先清空 `~/.gradle`；Build Cache 写端口（`8081`）仅对携带 `wow-ci-cache-writer` 网络标签的 `main` 分支 `GCP Cache Warm` 实例放行。
+- **严格遵守缓存隔离规则**：发布与文档部署类工作流（如 `Documentation Build and Deploy`）永远不注入任何缓存环境变量，且启动脚本会先清空 `~/.gradle`；Build Cache 写端口（`8081`）仅对携带 `wow-ci-cache-writer` 网络标签且绑定独立 `gcp-c3d-16-cache-writer` 标签的实例放行，且调度器仅在通过 Runs API 校验为 `Ahoo-Wang/Wow` `main` 分支由 `push` / `schedule` / `workflow_dispatch` 触发的 `.github/workflows/gcp-cache-warm.yml` 时才签发。
 
 ## 三、完整部署步骤
 

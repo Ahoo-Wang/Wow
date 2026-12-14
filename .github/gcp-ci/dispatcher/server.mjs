@@ -22,6 +22,17 @@ export const RUNNER_PROFILES = {
     testMaxParallelForks: 4,
     gradlePluginTestMaxParallelForks: 4,
   },
+  'gcp-c3d-16-cache-writer': {
+    machineType: 'c3d-standard-16',
+    fallbackMachineTypes: ['c2d-standard-16', 'n2-standard-16'],
+    spot: true,
+    cacheWriterOnly: true,
+    diskType: 'pd-ssd',
+    diskSizeGb: 100,
+    maxRunSeconds: 7200,
+    testMaxParallelForks: 4,
+    gradlePluginTestMaxParallelForks: 4,
+  },
   'gcp-c3d-8': {
     machineType: 'c3d-standard-8',
     fallbackMachineTypes: ['c2d-standard-8', 'n2-standard-8'],
@@ -55,8 +66,14 @@ export const CACHE_READ_WORKFLOWS = new Set([
   'GCP Cache Warm',
 ]);
 
-/** Only this workflow on `main` receives the VPC cache-writer tag and write URL. */
+/** Only this workflow file on `main` (trusted non-PR events) receives the VPC cache-writer tag and write URL. */
 export const CACHE_WRITE_WORKFLOW = 'GCP Cache Warm';
+export const CACHE_WRITE_WORKFLOW_PATH = '.github/workflows/gcp-cache-warm.yml';
+export const CACHE_WRITE_EVENTS = new Set([
+  'push',
+  'schedule',
+  'workflow_dispatch',
+]);
 
 /** GitHub repository variables cleared automatically when the monthly budget guard trips. */
 export const BUDGET_GUARD_VARIABLES = [
@@ -94,16 +111,65 @@ export function instanceNameForJob(jobId) {
   return `wow-ci-job-${String(jobId).replace(/[^0-9a-z-]/gi, '')}`.slice(0, 63);
 }
 
-/** Decide cache URLs and VPC network tags for a workflow_job without violating #8472. */
-export function cachePolicyForJob(
-  workflowJob,
-  { cacheReadUrl, cacheWriteUrl },
+/**
+ * Verify from an authoritative GitHub workflow_run object whether the run is a trusted
+ * main-branch cache-warming run of `allowedRepository` (#9429).
+ */
+export function isTrustedCacheWriterRun(workflowRun, allowedRepository) {
+  if (!workflowRun || !allowedRepository) return false;
+  return (
+    workflowRun.repository?.full_name === allowedRepository &&
+    workflowRun.head_repository?.full_name === allowedRepository &&
+    workflowRun.name === CACHE_WRITE_WORKFLOW &&
+    workflowRun.path === CACHE_WRITE_WORKFLOW_PATH &&
+    workflowRun.head_branch === 'main' &&
+    CACHE_WRITE_EVENTS.has(workflowRun.event)
+  );
+}
+
+/**
+ * Authorize whether an authoritative GitHub workflow_run may receive a GCP runner VM.
+ * Never launches a VM for an external fork (head_repository != allowedRepository) or an
+ * unverified run, and restricts cache-writer-only profiles to trusted main cache-warm runs (#9429).
+ */
+export function authorizeWorkflowRun(
+  workflowRun,
+  allowedRepository,
+  { cacheWriterOnly = false } = {},
 ) {
-  const workflowName = workflowJob?.workflow_name ?? '';
-  const headBranch = workflowJob?.head_branch ?? '';
-  const isCacheWriter =
-    workflowName === CACHE_WRITE_WORKFLOW && headBranch === 'main';
+  if (!workflowRun || !allowedRepository) {
+    return { allowed: false, reason: 'unverified workflow run' };
+  }
+  if (workflowRun.repository?.full_name !== allowedRepository) {
+    return { allowed: false, reason: 'disallowed base repository' };
+  }
+  if (workflowRun.head_repository?.full_name !== allowedRepository) {
+    return { allowed: false, reason: 'disallowed head repository' };
+  }
+  if (
+    cacheWriterOnly &&
+    !isTrustedCacheWriterRun(workflowRun, allowedRepository)
+  ) {
+    return { allowed: false, reason: 'disallowed cache writer run' };
+  }
+  return { allowed: true, reason: 'ok' };
+}
+
+/**
+ * Decide cache URLs and VPC network tags from an authoritative GitHub workflow_run object
+ * without violating #8472 / #9429. Fails closed to no cache URL and no writer tag when
+ * `allowedRepository` or the run's head/base repository does not match.
+ */
+export function cachePolicyForJob(
+  workflowRun,
+  { allowedRepository, cacheReadUrl, cacheWriteUrl },
+) {
   const tags = ['wow-ci-runner'];
+  if (!authorizeWorkflowRun(workflowRun, allowedRepository).allowed) {
+    return { tags, internalCacheUrl: '', push: false };
+  }
+  const workflowName = workflowRun?.name ?? '';
+  const isCacheWriter = isTrustedCacheWriterRun(workflowRun, allowedRepository);
   if (isCacheWriter) {
     tags.push('wow-ci-cache-writer');
   }
@@ -216,6 +282,31 @@ async function getGitHubInstallationToken(config) {
   }
   const data = await res.json();
   return data.token;
+}
+
+/**
+ * Fetch the authoritative GitHub workflow_run record for a job's run_id so trust decisions
+ * (head_repository, event, head_branch, workflow path) never trust webhook strings alone (#9429).
+ * Fails closed (`null`) on any non-200 response or network error.
+ */
+async function getWorkflowRun(config, token, runId) {
+  if (!runId) return null;
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${config.allowedRepository}/actions/runs/${runId}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'wow-gcp-ci-dispatcher',
+        },
+      },
+    );
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
 }
 
 /** Mint a single-use GitHub Actions JIT runner config scoped to the requested label. */
@@ -343,7 +434,12 @@ async function drainQueuedJobs(config, gcpToken, ghToken) {
           inProgressRunnerNames.add(job.runner_name);
         } else if (job.status === 'queued') {
           const selected = selectRunnerProfile(job.labels);
-          if (selected) {
+          if (
+            selected &&
+            authorizeWorkflowRun(run, config.allowedRepository, {
+              cacheWriterOnly: Boolean(selected.profile.cacheWriterOnly),
+            }).allowed
+          ) {
             queuedJobs.push({ job, run, selected });
           }
         }
@@ -386,11 +482,7 @@ async function drainQueuedJobs(config, gcpToken, ghToken) {
         name,
         label: selected.label,
         profile: selected.profile,
-        workflowJob: {
-          ...job,
-          workflow_name: run.name,
-          head_branch: run.head_branch,
-        },
+        workflowRun: run,
         jitConfig,
       });
       launched += 1;
@@ -427,9 +519,10 @@ async function waitZoneOperation(config, gcpToken, zone, opName) {
 async function createRunnerVm(
   config,
   gcpToken,
-  { name, label, profile, workflowJob, jitConfig },
+  { name, label, profile, workflowRun, jitConfig },
 ) {
-  const { tags, internalCacheUrl, push } = cachePolicyForJob(workflowJob, {
+  const { tags, internalCacheUrl, push } = cachePolicyForJob(workflowRun, {
+    allowedRepository: config.allowedRepository,
     cacheReadUrl: config.cacheReadUrl,
     cacheWriteUrl: config.cacheWriteUrl,
   });
@@ -721,6 +814,20 @@ export function createServer(config = loadConfig()) {
         const gcpToken = await getGcpAccessToken();
 
         if (payload.action === 'queued') {
+          const ghToken = await getGitHubInstallationToken(config);
+          const workflowRun = await getWorkflowRun(config, ghToken, job.run_id);
+          const auth = authorizeWorkflowRun(
+            workflowRun,
+            config.allowedRepository,
+            { cacheWriterOnly: Boolean(selected.profile.cacheWriterOnly) },
+          );
+          if (!auth.allowed) {
+            console.warn(
+              `Rejected GCP runner request for ${name} (run ${job.run_id}): ${auth.reason}`,
+            );
+            res.writeHead(202).end(auth.reason);
+            return;
+          }
           const activeRunners = await listActiveRunners(config, gcpToken);
           if (activeRunners.size >= config.maxConcurrentRunners) {
             console.warn(
@@ -729,7 +836,6 @@ export function createServer(config = loadConfig()) {
             res.writeHead(202).end('queued for drain');
             return;
           }
-          const ghToken = await getGitHubInstallationToken(config);
           const jitConfig = await generateJitConfig(
             config,
             ghToken,
@@ -740,7 +846,7 @@ export function createServer(config = loadConfig()) {
             name,
             label: selected.label,
             profile: selected.profile,
-            workflowJob: job,
+            workflowRun,
             jitConfig,
           });
           console.log(

@@ -60,10 +60,12 @@
       "managerFilePatterns": [
         "/^\\.github/workflows/[^/]+\\.ya?ml$/",
         "/^(?:\\.github|test)/.+\\.sh$/",
+        "/^\\.github/gcp-ci/.+\\.tf$/",
         "/^test/.+\\.env$/"
       ],
       "matchStrings": [
-        "# renovate: datasource=docker\\s+[\\w-]+(?::\\s*(?:image=)?|=)(?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+        "# renovate: datasource=docker\\s+[\\w-]+(?::\\s*(?:image=)?|=)(?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})",
+        "# renovate: datasource=docker\\s+[\\w-]+\\s*=\\s*\"(?<depName>[^\\s:@\"]+):(?<currentValue>[^\\s@\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
       ],
       "datasourceTemplate": "docker"
     }

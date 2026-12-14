@@ -11,11 +11,15 @@ import { test } from 'node:test';
 import { ROOT } from './project-version.mjs';
 import {
   BUDGET_GUARD_VARIABLES,
+  CACHE_WRITE_WORKFLOW_PATH,
   RUNNER_PROFILES,
+  authorizeWorkflowRun,
   buildStartupScript,
   cachePolicyForJob,
   createGitHubAppJwt,
+  createServer,
   instanceNameForJob,
+  isTrustedCacheWriterRun,
   selectRunnerProfile,
   selectSafeCleanupTargets,
   verifyGitHubSignature,
@@ -80,15 +84,58 @@ test('selectSafeCleanupTargets never deletes busy, missing, or non-runner VM nam
   );
 });
 
-test('cachePolicyForJob enforces read-only vs main-only cache writer and blocks deploy workflows', () => {
+test('cachePolicyForJob enforces authoritative run verification, read-only vs main-only cache writer, and blocks deploy workflows', () => {
+  const allowedRepository = 'Ahoo-Wang/Wow';
   const urls = {
+    allowedRepository,
     cacheReadUrl: 'http://10.128.0.10:8080/cache/',
     cacheWriteUrl: 'http://10.128.0.10:8081/cache/',
   };
+  const sameRepoRun = overrides => ({
+    repository: { full_name: allowedRepository },
+    head_repository: { full_name: allowedRepository },
+    name: 'CI',
+    path: '.github/workflows/ci.yml',
+    head_branch: 'feat/x',
+    event: 'pull_request',
+    ...overrides,
+  });
 
-  // Normal CI PR or push gets read-only cache and no writer tag.
+  // Same-repo CI PR or push gets read-only cache and no writer tag.
+  assert.deepEqual(cachePolicyForJob(sameRepoRun(), urls), {
+    tags: ['wow-ci-runner'],
+    internalCacheUrl: urls.cacheReadUrl,
+    push: false,
+  });
+
+  // Trusted GCP Cache Warm push/schedule/workflow_dispatch on main gets writer tag and write URL.
+  for (const event of ['push', 'schedule', 'workflow_dispatch']) {
+    const trustedWarm = sameRepoRun({
+      name: 'GCP Cache Warm',
+      path: CACHE_WRITE_WORKFLOW_PATH,
+      head_branch: 'main',
+      event,
+    });
+    assert.equal(isTrustedCacheWriterRun(trustedWarm, allowedRepository), true);
+    assert.deepEqual(cachePolicyForJob(trustedWarm, urls), {
+      tags: ['wow-ci-runner', 'wow-ci-cache-writer'],
+      internalCacheUrl: urls.cacheWriteUrl,
+      push: true,
+    });
+  }
+
+  // A pull_request event (even from the same repo on branch `main` with spoofed workflow name)
+  // NEVER receives the writer tag or write URL (#9429).
   assert.deepEqual(
-    cachePolicyForJob({ workflow_name: 'CI', head_branch: 'feat/x' }, urls),
+    cachePolicyForJob(
+      sameRepoRun({
+        name: 'GCP Cache Warm',
+        path: CACHE_WRITE_WORKFLOW_PATH,
+        head_branch: 'main',
+        event: 'pull_request',
+      }),
+      urls,
+    ),
     {
       tags: ['wow-ci-runner'],
       internalCacheUrl: urls.cacheReadUrl,
@@ -96,23 +143,51 @@ test('cachePolicyForJob enforces read-only vs main-only cache writer and blocks 
     },
   );
 
-  // GCP Cache Warm on main gets writer tag and write URL.
+  // A workflow with a spoofed name at a different path NEVER receives the writer tag.
   assert.deepEqual(
     cachePolicyForJob(
-      { workflow_name: 'GCP Cache Warm', head_branch: 'main' },
+      sameRepoRun({
+        name: 'GCP Cache Warm',
+        path: '.github/workflows/spoofed.yml',
+        head_branch: 'main',
+        event: 'push',
+      }),
       urls,
     ),
     {
-      tags: ['wow-ci-runner', 'wow-ci-cache-writer'],
-      internalCacheUrl: urls.cacheWriteUrl,
-      push: true,
+      tags: ['wow-ci-runner'],
+      internalCacheUrl: urls.cacheReadUrl,
+      push: false,
     },
   );
+
+  // An external fork run NEVER receives ANY cache URL or writer tag (#9429).
+  const forkWarm = sameRepoRun({
+    head_repository: { full_name: 'attacker/Wow' },
+    name: 'GCP Cache Warm',
+    path: CACHE_WRITE_WORKFLOW_PATH,
+    head_branch: 'main',
+    event: 'pull_request',
+  });
+  assert.equal(
+    authorizeWorkflowRun(forkWarm, allowedRepository).allowed,
+    false,
+  );
+  assert.deepEqual(cachePolicyForJob(forkWarm, urls), {
+    tags: ['wow-ci-runner'],
+    internalCacheUrl: '',
+    push: false,
+  });
 
   // GCP Cache Warm on a non-main branch NEVER gets writer tag or push.
   assert.deepEqual(
     cachePolicyForJob(
-      { workflow_name: 'GCP Cache Warm', head_branch: 'feature-branch' },
+      sameRepoRun({
+        name: 'GCP Cache Warm',
+        path: CACHE_WRITE_WORKFLOW_PATH,
+        head_branch: 'feature-branch',
+        event: 'push',
+      }),
       urls,
     ),
     {
@@ -131,7 +206,12 @@ test('cachePolicyForJob enforces read-only vs main-only cache writer and blocks 
   ]) {
     assert.deepEqual(
       cachePolicyForJob(
-        { workflow_name: workflowName, head_branch: 'main' },
+        sameRepoRun({
+          name: workflowName,
+          path: '.github/workflows/deploy.yml',
+          head_branch: 'main',
+          event: 'push',
+        }),
         urls,
       ),
       {
@@ -260,4 +340,219 @@ test('CI workflows opt in to GCP runners only via repository variables and isola
       settings.indexOf('WOW_GRADLE_CACHE_URL'),
     'settings.gradle.kts should check WOW_GRADLE_CACHE_INTERNAL_URL before WOW_GRADLE_CACHE_URL',
   );
+});
+
+test('dispatcher server verifies workflow_run via GitHub API and blocks fork PRs and spoofed cache writers (#9429)', async () => {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+  const secret = 'test-webhook-secret';
+  const config = {
+    port: 0,
+    projectId: 'probe-project',
+    runnerZones: ['us-central1-a'],
+    subnetwork: 'probe-subnetwork',
+    runnerSaEmail: 'runner@probe-project.iam.gserviceaccount.com',
+    runnerImageFamily: 'wow-ci-runner',
+    cacheReadUrl: 'http://10.128.0.10:8080/cache/',
+    cacheWriteUrl: 'http://10.128.0.10:8081/cache/',
+    allowedRepository: 'Ahoo-Wang/Wow',
+    githubWebhookSecret: secret,
+    githubAppId: '1',
+    githubAppInstallationId: '2',
+    githubAppPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    maxConcurrentRunners: 12,
+    budgetDisableThreshold: 0.9,
+    budgetInvokerSaEmail: '',
+  };
+
+  const runsById = new Map();
+  let jitCalls = [];
+  let vmCalls = [];
+  let runApiCalls = [];
+  const realFetch = globalThis.fetch;
+
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url);
+    const json = (body, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    if (target.startsWith('http://metadata.google.internal')) {
+      return json({ access_token: 'gcp-token', expires_in: 3600 });
+    }
+    if (target.includes('/access_tokens')) {
+      return json({ token: 'gh-token' });
+    }
+    const runMatch = /\/actions\/runs\/(\d+)$/.exec(target);
+    if (runMatch) {
+      runApiCalls.push(Number(runMatch[1]));
+      const run = runsById.get(Number(runMatch[1]));
+      return run ? json(run) : json({ message: 'Not Found' }, 404);
+    }
+    if (/\/instances\?/.test(target)) {
+      return json({ items: [] });
+    }
+    if (target.includes('/generate-jitconfig')) {
+      jitCalls.push(JSON.parse(init.body));
+      return json({ encoded_jit_config: 'JIT-CONFIG' });
+    }
+    if (/\/operations\/[^/]+\/wait$/.test(target)) {
+      return json({ status: 'DONE' });
+    }
+    if (target.includes('/instances')) {
+      vmCalls.push(JSON.parse(init.body));
+      return json({ name: 'op-1', status: 'RUNNING' });
+    }
+    return json({}, 404);
+  };
+
+  const server = createServer(config);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+
+  async function postQueued(workflowJob) {
+    jitCalls = [];
+    vmCalls = [];
+    runApiCalls = [];
+    const body = JSON.stringify({
+      action: 'queued',
+      repository: { full_name: 'Ahoo-Wang/Wow' },
+      workflow_job: workflowJob,
+    });
+    const signature =
+      'sha256=' +
+      crypto.createHmac('sha256', secret).update(body).digest('hex');
+    const res = await realFetch(`http://127.0.0.1:${port}/webhook`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'workflow_job',
+        'x-hub-signature-256': signature,
+      },
+      body,
+    });
+    return { status: res.status, text: await res.text() };
+  }
+
+  try {
+    // 1. Fork PR spoofing "GCP Cache Warm" on branch "main": launches NO VM and NO JIT runner.
+    runsById.set(50001, {
+      id: 50001,
+      name: 'GCP Cache Warm',
+      path: CACHE_WRITE_WORKFLOW_PATH,
+      event: 'pull_request',
+      head_branch: 'main',
+      repository: { full_name: 'Ahoo-Wang/Wow' },
+      head_repository: { full_name: 'attacker/Wow' },
+    });
+    for (const label of ['gcp-c3d-16', 'gcp-c3d-16-cache-writer']) {
+      const r = await postQueued({
+        id: 999001,
+        run_id: 50001,
+        workflow_name: 'GCP Cache Warm',
+        head_branch: 'main',
+        labels: [label],
+      });
+      assert.equal(r.status, 202);
+      assert.deepEqual(runApiCalls, [50001]);
+      assert.equal(jitCalls.length, 0);
+      assert.equal(vmCalls.length, 0);
+    }
+
+    // 2. Fork PR requesting CI on a feature branch: launches NO VM and NO JIT runner.
+    runsById.set(50002, {
+      id: 50002,
+      name: 'CI',
+      path: '.github/workflows/ci.yml',
+      event: 'pull_request',
+      head_branch: 'feature',
+      repository: { full_name: 'Ahoo-Wang/Wow' },
+      head_repository: { full_name: 'attacker/Wow' },
+    });
+    const forkCi = await postQueued({
+      id: 999002,
+      run_id: 50002,
+      workflow_name: 'CI',
+      head_branch: 'feature',
+      labels: ['gcp-c3d-16'],
+    });
+    assert.equal(forkCi.status, 202);
+    assert.equal(jitCalls.length, 0);
+    assert.equal(vmCalls.length, 0);
+
+    // 3. Same-repo pull_request requesting cache-writer label is rejected.
+    runsById.set(50003, {
+      id: 50003,
+      name: 'GCP Cache Warm',
+      path: CACHE_WRITE_WORKFLOW_PATH,
+      event: 'pull_request',
+      head_branch: 'main',
+      repository: { full_name: 'Ahoo-Wang/Wow' },
+      head_repository: { full_name: 'Ahoo-Wang/Wow' },
+    });
+    const prWriter = await postQueued({
+      id: 999003,
+      run_id: 50003,
+      workflow_name: 'GCP Cache Warm',
+      head_branch: 'main',
+      labels: ['gcp-c3d-16-cache-writer'],
+    });
+    assert.equal(prWriter.status, 202);
+    assert.equal(jitCalls.length, 0);
+    assert.equal(vmCalls.length, 0);
+
+    // 4. Unverifiable run (404 from GitHub Runs API) fails closed.
+    const missing = await postQueued({
+      id: 999004,
+      run_id: 999999,
+      workflow_name: 'CI',
+      head_branch: 'main',
+      labels: ['gcp-c3d-16'],
+    });
+    assert.equal(missing.status, 202);
+    assert.equal(jitCalls.length, 0);
+    assert.equal(vmCalls.length, 0);
+
+    // 5. Legitimate push to main on .github/workflows/gcp-cache-warm.yml gets writer tag & write URL.
+    runsById.set(50005, {
+      id: 50005,
+      name: 'GCP Cache Warm',
+      path: CACHE_WRITE_WORKFLOW_PATH,
+      event: 'push',
+      head_branch: 'main',
+      repository: { full_name: 'Ahoo-Wang/Wow' },
+      head_repository: { full_name: 'Ahoo-Wang/Wow' },
+    });
+    const warm = await postQueued({
+      id: 999005,
+      run_id: 50005,
+      workflow_name: 'GCP Cache Warm',
+      head_branch: 'main',
+      labels: ['gcp-c3d-16-cache-writer'],
+    });
+    assert.equal(warm.status, 200);
+    assert.equal(jitCalls.length, 1);
+    assert.deepEqual(jitCalls[0].labels, [
+      'self-hosted',
+      'Linux',
+      'X64',
+      'gcp-c3d-16-cache-writer',
+    ]);
+    assert.equal(vmCalls.length, 1);
+    assert.deepEqual(vmCalls[0].tags.items, [
+      'wow-ci-runner',
+      'wow-ci-cache-writer',
+    ]);
+    const startup = vmCalls[0].metadata.items[0].value;
+    assert.match(
+      startup,
+      /WOW_GRADLE_CACHE_INTERNAL_URL=http:\/\/10\.128\.0\.10:8081\/cache\//,
+    );
+    assert.match(startup, /WOW_GRADLE_CACHE_PUSH=true/);
+  } finally {
+    globalThis.fetch = realFetch;
+    await new Promise(resolve => server.close(resolve));
+  }
 });
