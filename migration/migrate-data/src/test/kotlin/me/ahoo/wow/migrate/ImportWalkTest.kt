@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.TestTimeSource
 
 /**
  * An import into a service whose nodes run: it claims each type's walk once its first streams are in, so a node that
@@ -54,6 +55,7 @@ class ImportWalkTest {
         val events = InMemoryNineXEventSource(NineXExample.streams())
         val checkpoints = InMemoryCheckpointRepository()
         val walked = CopyOnWriteArrayList<ObservedEvent.AccessWalked>()
+        val walkTime = TestTimeSource()
 
         suspend fun imported(checkpoints: InMemoryCheckpointRepository = this.checkpoints) {
             EventStreamImporter(events, NineXExample.plan, { log }, checkpoints).importAll(order)
@@ -86,6 +88,7 @@ class ImportWalkTest {
                     if (event is ObservedEvent.AccessWalked) walked += event
                 }
             },
+            time = walkTime,
         ).also { it.serve() }
 
         /** Whether each of the order's streams carries attributes. */
