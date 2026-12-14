@@ -37,7 +37,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
                 operationId = "wow.ops.subscriptions",
                 summary = "Inspect the node's subscriptions and orphaned checkpoints.",
                 responses = ok(subscriptionsResponseSchema()) +
-                    errors.of("ops.subscriptions", ErrorResponses.OPS_SUBSCRIPTIONS),
+                    errors.of("ops.subscriptions", ErrorResponses.OPS_SUBSCRIPTIONS, unexpected = true),
             ),
             false,
         )
@@ -58,14 +58,26 @@ internal class OpsOperations(private val errors: ErrorResponses) {
                         properties = mapOf("dropped" to array(type("string"))),
                         required = listOf("dropped"),
                     ),
-                ) + errors.of("ops.queryIndexes", ErrorResponses.OPS_QUERY_INDEXES, body = true, notFound = true),
+                ) + errors.of(
+                    "ops.queryIndexes",
+                    ErrorResponses.OPS_QUERY_INDEXES,
+                    body = true,
+                    unexpected = true,
+                    notFound = true,
+                ),
             ),
             false,
         )
     }
 
     private fun addSchedules(add: (String, String, Map<String, Any?>, Boolean) -> Unit) {
-        val scheduleErrors = errors.of("ops.schedules", ErrorResponses.OPS_BODY, body = true, notFound = true)
+        val scheduleErrors = errors.of(
+            "ops.schedules",
+            ErrorResponses.OPS_BODY,
+            body = true,
+            unexpected = true,
+            notFound = true,
+        )
         add(
             POST,
             "${Http.OPS_SCHEDULES_PATH}/run-job",
@@ -96,6 +108,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
             "ops.parked.action",
             ErrorResponses.OPS_PARKED_ACTION,
             body = true,
+            unexpected = true,
             notFound = true,
         )
         addParkedRetrySkip(add, parkedActionErrors)
@@ -103,8 +116,14 @@ internal class OpsOperations(private val errors: ErrorResponses) {
     }
 
     private fun addParkedReads(add: (String, String, Map<String, Any?>, Boolean) -> Unit) {
-        val parkedListErrors = errors.of("ops.parked.list", ErrorResponses.OPS_BODY, body = true)
-        val parkedEntryErrors = errors.of("ops.parked.entry", ErrorResponses.OPS_BODY, body = true, notFound = true)
+        val parkedListErrors = errors.of("ops.parked.list", ErrorResponses.OPS_BODY, body = true, unexpected = true)
+        val parkedEntryErrors = errors.of(
+            "ops.parked.entry",
+            ErrorResponses.OPS_BODY,
+            body = true,
+            unexpected = true,
+            notFound = true,
+        )
         add(
             POST,
             "${Http.OPS_PARKED_PATH}/list",

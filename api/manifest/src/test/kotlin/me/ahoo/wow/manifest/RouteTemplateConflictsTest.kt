@@ -23,7 +23,13 @@ import org.junit.jupiter.api.assertThrows
  */
 class RouteTemplateConflictsTest {
     private fun route(name: String, path: String, method: String = "GET") =
-        ServiceRouteManifest(name, RouteManifest(method, path))
+        ServiceRouteManifest(
+            name,
+            RouteManifest(method, path),
+            parameters = Regex("\\{([^/{}]+)}").findAll(path).map { it.groupValues[1] }.distinct().map { variable ->
+                RouteParameterManifest(variable, RouteParameterManifest.Location.PATH, mapOf("type" to "string"))
+            }.toList(),
+        )
 
     /** The domain's fragment, with [routes] as its context's service routes. */
     private fun domain(vararg routes: ServiceRouteManifest): ManifestFragment = Manifests.fragment().let { fragment ->

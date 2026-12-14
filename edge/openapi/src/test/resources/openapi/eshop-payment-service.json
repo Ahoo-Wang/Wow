@@ -1471,8 +1471,6 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-payment.payment.snapshot.describe",
         "parameters" : [ {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -1688,8 +1686,6 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-payment.payment.events.describe",
         "parameters" : [ {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"

@@ -115,4 +115,66 @@ class ManifestMergerRouteParametersTest {
         merge(*parameters.toTypedArray()).contexts.single().routes.single().parameters.assert()
             .isEqualTo(parameters)
     }
+
+    @Test
+    fun `a path variable not declared by a PATH parameter should conflict, naming context, route and variable`() {
+        assertThrows<ManifestConflictException> {
+            merge()
+        }.conflicts.assert().isEqualTo(
+            listOf(
+                "service route shop.lookup (a.json) names the path variable {id} in GET /shop/entries/{id}, " +
+                    "which no path parameter declares: declare a path parameter for {id} and rebuild the module " +
+                    "that owns the route, or correct what wrote a.json",
+            ),
+        )
+    }
+
+    @Test
+    fun `a query parameter of the same name should not satisfy a path template variable`() {
+        assertThrows<ManifestConflictException> {
+            merge(RouteParameterManifest("id", Location.QUERY, string, required = false))
+        }.conflicts.assert().isEqualTo(
+            listOf(
+                "service route shop.lookup (a.json) names the path variable {id} in GET /shop/entries/{id}, " +
+                    "which no path parameter declares: declare a path parameter for {id} and rebuild the module " +
+                    "that owns the route, or correct what wrote a.json",
+            ),
+        )
+    }
+
+    @Test
+    fun `a route with multiple undeclared path variables should report each once and name the server fragment`() {
+        val server = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    name = "shop",
+                    routes = listOf(
+                        ServiceRouteManifest(
+                            "summaryOfDay",
+                            RouteManifest("GET", "/shop/times/{day}/{hour}/{day}"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertThrows<ManifestConflictException> {
+            ManifestMerger.merge(
+                listOf(
+                    ManifestFragment("shop-domain.json", Manifests.fragment()),
+                    ManifestFragment("shop-server.json", server),
+                ),
+            )
+        }.conflicts.assert().isEqualTo(
+            listOf(
+                "service route shop.summaryOfDay (shop-server.json) names the path variable {day} in " +
+                    "GET /shop/times/{day}/{hour}/{day}, which no path parameter declares: declare a path " +
+                    "parameter for {day} and rebuild the module that owns the route, or correct what wrote " +
+                    "shop-server.json",
+                "service route shop.summaryOfDay (shop-server.json) names the path variable {hour} in " +
+                    "GET /shop/times/{day}/{hour}/{day}, which no path parameter declares: declare a path " +
+                    "parameter for {hour} and rebuild the module that owns the route, or correct what wrote " +
+                    "shop-server.json",
+            ),
+        )
+    }
 }

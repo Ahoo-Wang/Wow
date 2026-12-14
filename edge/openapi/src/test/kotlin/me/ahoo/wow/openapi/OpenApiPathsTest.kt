@@ -594,12 +594,12 @@ class OpenApiPathsTest {
     }
 
     @Test
-    fun `a dataset's descriptor should take the scope its caller reads in`() {
+    fun `a dataset's descriptor should take the scope its caller reads in, and a model's descriptor should not`() {
         parameters(operation("get", "/wow/dataset/{context}/{dataset}/query")).assert()
             .containsExactly("context", "dataset", "Wow-Scope", "If-None-Match", "Wow-Space")
-        // A model's descriptor reads no scope, but the public port parses Wow-Scope on every route (#7528).
-        parameters(operation("get", "/shop/cart/snapshot/query")).assert()
-            .containsExactly("Wow-Scope", "If-None-Match", "Wow-Space")
+        // A model's descriptor reads no scope (#8997): only If-None-Match and the space header, like a document.
+        parameters(operation("get", "/shop/cart/snapshot/query")).assert().containsExactly("If-None-Match", "Wow-Space")
+        parameters(operation("get", "/shop/order/events/query")).assert().containsExactly("If-None-Match", "Wow-Space")
     }
 
     @Test

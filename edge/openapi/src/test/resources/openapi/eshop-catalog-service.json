@@ -1167,8 +1167,6 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-catalog.brand.snapshot.describe",
         "parameters" : [ {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -1384,8 +1382,6 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-catalog.brand.events.describe",
         "parameters" : [ {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -2509,8 +2505,6 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-catalog.category.snapshot.describe",
         "parameters" : [ {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -2726,8 +2720,6 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-catalog.category.events.describe",
         "parameters" : [ {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -4279,8 +4271,6 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-catalog.product.snapshot.describe",
         "parameters" : [ {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
@@ -4496,8 +4486,6 @@
         "summary" : "The model's capability descriptor",
         "operationId" : "eshop-catalog.product.events.describe",
         "parameters" : [ {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
           "$ref" : "#/components/parameters/If-None-Match"
         }, {
           "$ref" : "#/components/parameters/Wow-Space"
