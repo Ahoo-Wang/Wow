@@ -293,7 +293,10 @@ class ScheduleOps internal constructor(
         val restored = runner.restoredPending(claim.loaded).copyWith(outcome = reason)
         withContext(NonCancellable) {
             try {
-                if (runner.store.settle(listOf(TimerChange(claim.claimed, restored))).single()) {
+                val written = runner.quietly("put back the failed tick timer ${claim.loaded.id}") {
+                    runner.store.settle(listOf(TimerChange(claim.claimed, restored))).single()
+                }
+                if (written == true) {
                     runner.offer(restored)
                 }
             } finally {

@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
@@ -351,6 +352,50 @@ class ManualClaimRenewalTest : TimerRunnerFixtures() {
         fired.assert().isEmpty()
         status("tick").status.assert().isEqualTo(TimerStatus.PENDING)
         status("tick").attempts.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a store error from the release write does not escape and leaves the claim for the loop to recover (#9414)`() =
+        runTimerTest {
+            store.put(timer("tick", dueIn = 2.hours))
+            val slotDueAt = status("tick").slotDueAt
+            val releaseDown = AtomicBoolean()
+            val downAtRelease = object : TimerStore by store {
+                override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+                    if (changes.single().loaded.status == TimerStatus.FIRING && releaseDown.getAndSet(false)) {
+                        throw StorageUnavailableException("The timer store is unavailable; retry later.")
+                    }
+                    return store.settle(changes)
+                }
+            }
+            val ownerLoop = loop()
+            val manual = runner(timers = downAtRelease, loop = ownerLoop)
+            manual.startPartition(0)
+            val held = claim(manual)
+            releaseDown.set(true)
+            manual.manualJobs.release(held, advance = false, realNow = clock.millis()).assert().isTrue()
+            status("tick").status.assert().isEqualTo(TimerStatus.FIRING)
+
+            // Local sending reservation was cleared in finally, so once the claim lapses the owner loop puts it back.
+            clock.advance(CLAIM + 1.milliseconds)
+            advanceRounds(4, ownerLoop)
+            status("tick").status.assert().isEqualTo(TimerStatus.PENDING)
+            status("tick").dueAt.assert().isEqualTo(slotDueAt)
+            fired.assert().isEmpty()
+        }
+
+    @Test
+    fun `a refused release whose store read fails returns true without throwing (#9414)`() = runTimerTest {
+        store.put(timer("tick", dueIn = 2.hours))
+        val faulty = Faulty()
+        val manual = runner(timers = faulty, loop = loop())
+        val held = claim(manual)
+        val current = status("tick")
+        store.settle(listOf(TimerChange(current, current.copyWith(dueAt = clock.millis() + 10_000)))).single()
+            .assert().isTrue()
+        faulty.unreadable.set(true)
+        manual.manualJobs.release(held, advance = false, realNow = clock.millis()).assert().isTrue()
+        status("tick").status.assert().isEqualTo(TimerStatus.FIRING)
     }
 
     @Test
