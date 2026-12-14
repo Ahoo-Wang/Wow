@@ -249,7 +249,7 @@ describe('a field the definition names by an alias', () => {
       expect.objectContaining({
         sort: [
           { field: 'total', direction: SortDirection.DESC },
-          { field: 'id', direction: SortDirection.ASC },
+          { field: 'id', direction: SortDirection.DESC },
         ],
       }),
       { signal: expect.any(AbortSignal) },
