@@ -26,15 +26,20 @@ import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.PagedQuery
+import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
+import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetBuilder
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.schema.QuerySchemaException
 import me.ahoo.wow.query.schema.QueryValueType
@@ -64,6 +69,52 @@ class ClickHouseDatasetStorageTest {
         ClickHouseContainers.execute("INSERT INTO $database.versions VALUES ('a', 't1', 2)")
         count(versions("NONE")).assert().isEqualTo(3L)
         count(versions("FINAL")).assert().isEqualTo(2L)
+        val target = DatasetTarget(versions("FINAL"), factory)
+        val schema = target.schema()
+        val sort = listOf(Sort(QueryField("id"), Sort.Direction.ASC))
+        val first = target.backend.paged(
+            QueryAdmission.Trusted.paged(
+                PagedQuery(MatchAllFilter, sort = sort, pagination = Pagination(1, 1), total = TotalMode.EXACT),
+                schema,
+            ),
+        )
+        first.total.assert().isEqualTo(2L)
+        first.list.map { it["id"].stringValue() }.assert().containsExactly("a")
+        first.list.single().has("__total").assert().isFalse()
+
+        val pastEnd = target.backend.paged(
+            QueryAdmission.Trusted.paged(
+                PagedQuery(MatchAllFilter, sort = sort, pagination = Pagination(5, 1), total = TotalMode.EXACT),
+                schema,
+            ),
+        )
+        pastEnd.total.assert().isEqualTo(2L)
+        pastEnd.list.assert().isEmpty()
+
+        val emptyFirst = target.backend.paged(
+            QueryAdmission.Trusted.paged(
+                PagedQuery(
+                    EqualFilter(QueryField("id"), "missing"),
+                    pagination = Pagination(1, 1),
+                    total = TotalMode.EXACT,
+                ),
+                schema,
+            ),
+        )
+        emptyFirst.total.assert().isEqualTo(0L)
+        emptyFirst.list.assert().isEmpty()
+
+        val bounded = ClickHouseDatasetBindings(
+            ClickHouseContainers.client,
+            ClickHouseDatasetOptions(database = database, maxOffsetWindow = 2),
+        )
+        val boundedSchema = DatasetTarget(versions("FINAL"), bounded).schema()
+        assertThrows<QueryRequestException> {
+            QueryAdmission.Trusted.paged(
+                PagedQuery(MatchAllFilter, pagination = Pagination(2, 2)),
+                boundedSchema,
+            )
+        }.message.assert().contains("must not exceed 2")
     }
 
     @Test

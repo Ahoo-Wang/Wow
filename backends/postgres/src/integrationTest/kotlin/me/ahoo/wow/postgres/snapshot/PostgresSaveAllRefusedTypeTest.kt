@@ -29,37 +29,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.sql.DataSource
 
 /**
- * #7898: a batch whose one aggregate type's table the store refuses (missing under `ddl: validate`) fails that type's
- * snapshots alone, each as its save would, and the other types' are written; PostgreSQL unavailable still fails the
- * whole call.
+ * PostgreSQL-specific guards for #7898 (the per-type refusal isolation case itself runs in `SnapshotStoreSpec` via
+ * `PostgresSnapshotStoreTest.refusedTypeStore`): PostgreSQL unavailable still fails the whole call, and a batch of
+ * only refused types needs no connection for the write.
  */
 class PostgresSaveAllRefusedTypeTest {
-    @Test
-    fun `a batch fails the refused type's snapshots alone and writes the others`(): Unit = runBlocking {
-        val context = PostgresFixture.newContext("refused")
-        val served = AggregateType(context, "order")
-        val forgotten = AggregateType(context, "refund")
-        // A migration made order's table and forgot refund's.
-        PostgresFixture.snapshotStore(context).save(snapshot(served, "made", 1))
-        val store = PostgresSnapshotStore(PostgresFixture.dataSource, context, ddl = Ddl.VALIDATE)
-        val alone = assertThrows<IllegalStateException> { runBlocking { store.save(snapshot(forgotten, "x", 1)) } }
-
-        // The refused ref twice: in the first round and the second, both answered by the one refusal.
-        val batch = listOf(snapshot(served, "a", 1), snapshot(forgotten, "a", 1), snapshot(served, "b", 1))
-            .plus(snapshot(forgotten, "a", 2))
-        val outcomes = store.saveAll(batch)
-
-        outcomes.size.assert().isEqualTo(batch.size)
-        outcomes[0].assert().isEqualTo(SnapshotSaveOutcome.Written)
-        outcomes[2].assert().isEqualTo(SnapshotSaveOutcome.Written)
-        listOf(outcomes[1], outcomes[3]).forEach { outcome ->
-            val cause = (outcome as SnapshotSaveOutcome.Failed).cause
-            cause.assert().isInstanceOf(IllegalStateException::class.java)
-            cause.message.assert().isEqualTo(alone.message)
-        }
-        store.load(batch[0].ref).assert().isNotNull()
-        store.load(batch[2].ref).assert().isNotNull()
-    }
 
     @Test
     fun `a batch whose type check finds PostgreSQL unavailable still fails the whole call`(): Unit = runBlocking {

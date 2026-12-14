@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.ExactJson
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -233,6 +234,38 @@ abstract class SnapshotStoreSpec : SnapshotTableCases() {
                 outcome.assert().isEqualTo(SnapshotSaveOutcome.Written)
                 store.load(refused.ref).assertSameAs(refused)
             }
+        }
+        store.load(batch[0].ref).assertSameAs(batch[0])
+        store.load(batch[2].ref).assertSameAs(batch[2])
+    }
+
+    @Test
+    fun `a batch fails a refused type's snapshots alone and writes the others`(): Unit = runBlocking {
+        val made = AggregateType(context, "made")
+        val refused = AggregateType(context, "refused")
+        val store = refusedTypeStore(context, made.name)
+            .also { assumeTrue(it != null, "refusedTypeStore is null: the store has no per-type schema refusal.") }!!
+        val alone = runCatching { store.save(snapshot("x", 1, aggregate = refused)) }.exceptionOrNull()
+        alone.assert().describedAs("save of a refused type must throw").isNotNull()
+        val expectedCause = checkNotNull(alone)
+
+        // The refused ref appears in two rounds: both outcomes carry the same refusal, while the made type's land.
+        val batch = listOf(
+            snapshot("a", 1, aggregate = made),
+            snapshot("a", 1, aggregate = refused),
+            snapshot("b", 1, aggregate = made),
+            snapshot("a", 2, aggregate = refused),
+        )
+        val outcomes = store.saveAll(batch)
+
+        outcomes.size.assert().isEqualTo(batch.size)
+        outcomes[0].assert().isEqualTo(SnapshotSaveOutcome.Written)
+        outcomes[2].assert().isEqualTo(SnapshotSaveOutcome.Written)
+        listOf(outcomes[1], outcomes[3]).forEach { outcome ->
+            outcome.assert().isInstanceOf(SnapshotSaveOutcome.Failed::class.java)
+            val cause = (outcome as SnapshotSaveOutcome.Failed).cause
+            cause.assert().isInstanceOf(expectedCause.javaClass)
+            cause.message.assert().isEqualTo(expectedCause.message)
         }
         store.load(batch[0].ref).assertSameAs(batch[0])
         store.load(batch[2].ref).assertSameAs(batch[2])

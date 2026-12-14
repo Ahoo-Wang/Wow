@@ -20,6 +20,7 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.AbsentValues
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.PagingSupport
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
 import me.ahoo.wow.query.schema.QueryPathSegment
@@ -49,6 +50,7 @@ internal class ClickHouseQuerySchemaAdapter(
     private val dataset: QueryDataset,
     private val storage: ClickHouseDatasetStorage,
     private val metadata: ClickHouseTableMetadata,
+    private val maxOffsetWindow: Int? = ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
 ) : QueryStorageAdapter {
     override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
         resolved { facts(logicalSchema, metadata.table()) }
@@ -93,7 +95,7 @@ internal class ClickHouseQuerySchemaAdapter(
         return QueryStorageFacts(
             bindings = bindings,
             approximateMetrics = setOf("PERCENTILE"),
-            storage = STORAGE_SUPPORT,
+            storage = storageSupport(maxOffsetWindow),
         )
     }
 
@@ -137,13 +139,16 @@ internal class ClickHouseQuerySchemaAdapter(
         private val ITEM = QueryPathSegment.Item
 
         /**
-         * Paging, HAVING, top-N, percentiles, distinct counts and FIRST / LAST run natively; dense fill and every
-         * window (TOTAL, RANK, RUNNING, PREVIOUS) are the core's, so they share one implementation with every
-         * storage. A `NULL` is a table's only missing value, and a dataset's rows have no elements to expand. A
-         * dataset bound to an aggregate reads its rows by the aggregate's current access records
-         * ([ClickHouseDatasetAccess]).
+         * Paging (offset window bounded by [maxOffsetWindow]), HAVING, top-N, percentiles, distinct counts and
+         * FIRST / LAST run natively; dense fill and every window (TOTAL, RANK, RUNNING, PREVIOUS) are the core's, so
+         * they share one implementation with every storage. A `NULL` is a table's only missing value, and a dataset's
+         * rows have no elements to expand. A dataset bound to an aggregate reads its rows by the aggregate's current
+         * access records ([ClickHouseDatasetAccess]).
          */
-        val STORAGE_SUPPORT = StorageSupport.of(
+        fun storageSupport(
+            maxOffsetWindow: Int? = ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
+        ): StorageSupport = StorageSupport.of(
+            paging = PagingSupport.of(maxOffsetWindow = maxOffsetWindow),
             aggregation = AggregationSupport.of(
                 denseFill = SupportMode.RESIDUAL,
                 rootGroups = SupportMode.NONE,
@@ -153,6 +158,9 @@ internal class ClickHouseQuerySchemaAdapter(
             arrayEquality = SupportMode.NONE,
             datasetAccess = SupportMode.NATIVE,
         )
+
+        /** Default [StorageSupport] with [ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW]. */
+        val STORAGE_SUPPORT: StorageSupport = storageSupport()
 
         /**
          * A non-`Nullable` column stores a default for a missing value, so only a `Nullable` one proves presence (and

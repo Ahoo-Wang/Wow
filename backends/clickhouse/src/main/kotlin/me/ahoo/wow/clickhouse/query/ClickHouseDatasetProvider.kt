@@ -24,6 +24,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetProvider
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.config.ProviderOption
+import me.ahoo.wow.spi.config.configCheck
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.toJavaDuration
 
@@ -52,6 +53,7 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
         ClickHouseClients.OPERATION_TIMEOUT,
         ENABLED,
         METADATA_TTL,
+        MAX_OFFSET_WINDOW,
         SETTINGS,
     )
 
@@ -90,12 +92,22 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
             QueryDatasetSources.NONE
         }
 
-    /** The dataset options [config] gives: its database, the metadata's time to live and the statements' settings. */
-    fun optionsOf(config: QueryDatasetConfig): ClickHouseDatasetOptions = ClickHouseDatasetOptions(
-        database = config.settings.option(ClickHouseClients.DATABASE),
-        metadataTtl = config.settings.option(METADATA_TTL).toJavaDuration(),
-        settings = config.settings.options(SETTINGS),
-    )
+    /** The dataset options [config] gives: its database, metadata TTL, offset window bound and statements' settings. */
+    fun optionsOf(config: QueryDatasetConfig): ClickHouseDatasetOptions {
+        val maxOffsetWindow = config.settings.option(MAX_OFFSET_WINDOW)
+        configCheck(
+            maxOffsetWindow >= 0,
+            "${config.key}.${MAX_OFFSET_WINDOW.key}",
+            maxOffsetWindow,
+            "Set it to 0 for no storage bound or a positive integer.",
+        ) { "The maximum offset window of ClickHouse datasets cannot be $maxOffsetWindow." }
+        return ClickHouseDatasetOptions(
+            database = config.settings.option(ClickHouseClients.DATABASE),
+            metadataTtl = config.settings.option(METADATA_TTL).toJavaDuration(),
+            settings = config.settings.options(SETTINGS),
+            maxOffsetWindow = maxOffsetWindow.takeIf { it > 0 },
+        )
+    }
 
     /** [bindings] over a [client] of their own, which closing them closes. */
     private class OwnedClientBindings(
@@ -121,6 +133,17 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
             "query.metadata-ttl",
             "how long a dataset table's columns and engine are reused before system.columns is read again.",
             1.minutes,
+        )
+
+        /**
+         * The furthest record an offset page may reach (`offset + limit`), `10_000` by default; `0` removes the
+         * storage bound so only the query budget applies.
+         */
+        val MAX_OFFSET_WINDOW: ProviderOption.Defaulted<Int> = ProviderOption.int(
+            "query.max-offset-window",
+            "the furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the " +
+                "query budget applies.",
+            ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
         )
 
         /** The server settings every dataset statement runs under. */

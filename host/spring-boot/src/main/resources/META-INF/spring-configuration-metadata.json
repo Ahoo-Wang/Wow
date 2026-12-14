@@ -401,6 +401,12 @@
     "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider",
     "defaultValue" : true
   }, {
+    "name" : "wow.clickhouse.query.max-offset-window",
+    "type" : "java.lang.Integer",
+    "description" : "The furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the query budget applies.",
+    "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider",
+    "defaultValue" : 10000
+  }, {
     "name" : "wow.clickhouse.query.metadata-ttl",
     "type" : "java.time.Duration",
     "description" : "How long a dataset table's columns and engine are reused before system.columns is read again.",

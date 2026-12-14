@@ -80,6 +80,11 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
     override fun createGatedStore(context: String, beforeRecordWrite: () -> Unit): SnapshotStore =
         PostgresSnapshotStore(gated(PostgresFixture.dataSource, beforeRecordWrite), context).also { it.createSchema() }
 
+    override suspend fun refusedTypeStore(context: String, made: String): SnapshotStore {
+        PostgresFixture.snapshotStore(context).createTable(made)
+        return PostgresSnapshotStore(PostgresFixture.dataSource, context, ddl = Ddl.VALIDATE)
+    }
+
     /**
      * [target], each statement that writes a table's record ([PostgresSnapshotTables.TABLES]) prepared once
      * [beforeRecordWrite] has returned, on the thread that prepares it, right before it runs.

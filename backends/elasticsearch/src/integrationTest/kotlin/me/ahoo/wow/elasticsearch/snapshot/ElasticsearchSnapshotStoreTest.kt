@@ -314,6 +314,11 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         return ElasticsearchSnapshotStore(ElasticsearchAsyncClient(transport), names, context)
     }
 
+    override suspend fun refusedTypeStore(context: String, made: String): SnapshotStore {
+        (ElasticsearchFixture.store().snapshots(context) as ElasticsearchSnapshotStore).createIndex(made)
+        return ElasticsearchFixture.store(Ddl.VALIDATE).snapshots(context)
+    }
+
     @Test
     fun `a write that missed an index renewed meanwhile should be told so, not that auto makes it again empty`(): Unit =
         runBlocking {

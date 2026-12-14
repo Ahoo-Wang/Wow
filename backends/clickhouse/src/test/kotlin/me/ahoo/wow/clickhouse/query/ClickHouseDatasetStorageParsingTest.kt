@@ -119,9 +119,15 @@ class ClickHouseDatasetStorageParsingTest {
 
     @Test
     fun `the options should leave the execution time to each query's budget`() {
-        ClickHouseDatasetOptions().database.assert().isEqualTo("default")
+        val defaults = ClickHouseDatasetOptions()
+        defaults.database.assert().isEqualTo("default")
+        defaults.maxOffsetWindow.assert().isEqualTo(ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW)
+        ClickHouseDatasetOptions(maxOffsetWindow = null).maxOffsetWindow.assert().isNull()
+        ClickHouseDatasetOptions(maxOffsetWindow = 100).toString().assert().contains("maxOffsetWindow=100")
         assertThrows<IllegalArgumentException> { ClickHouseDatasetOptions(database = " ") }
         assertThrows<IllegalArgumentException> { ClickHouseDatasetOptions(metadataTtl = Duration.ofSeconds(-1)) }
+        assertThrows<IllegalArgumentException> { ClickHouseDatasetOptions(maxOffsetWindow = 0) }
+        assertThrows<IllegalArgumentException> { ClickHouseDatasetOptions(maxOffsetWindow = -5) }
         assertThrows<IllegalArgumentException> {
             ClickHouseDatasetOptions(
                 settings = mapOf("max_execution_time" to "5")
