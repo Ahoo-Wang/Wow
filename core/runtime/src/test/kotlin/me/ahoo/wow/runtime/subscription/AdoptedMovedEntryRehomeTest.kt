@@ -20,6 +20,8 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.ledger.LedgerRequest
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
@@ -33,6 +35,7 @@ import me.ahoo.wow.runtime.source.ORDER
 import me.ahoo.wow.runtime.source.order
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -196,7 +199,22 @@ class AdoptedMovedEntryRehomeTest {
         val moved = orderIn(1)
         val resolved = orderIn(1, skip = 1)
         val sub = sharedSubscription()
-        ledger.park(ParkedAggregate(memberId, moved, 0, 3, "failed", 100L, 7L))
+        val spec = ParkedRetrySpec(maxRetries = 5)
+        ledger.park(
+            ParkedAggregate(
+                subscription = memberId,
+                ref = moved,
+                partition = 0,
+                fromVersion = 3,
+                reason = "failed",
+                failedAt = 100L,
+                fromPosition = 7L,
+                retrySpec = spec,
+                recoverable = Recoverable.UNRECOVERABLE,
+                request = LedgerRequest.SKIP,
+                nextAttemptAt = 500L,
+            ),
+        )
         ledger.park(ParkedAggregate(memberId, resolved, 0, 2, "failed", 100L, 5L))
         val start = ParkedAtStart(source, ledger, runScope)
 
@@ -212,6 +230,10 @@ class AdoptedMovedEntryRehomeTest {
         rehomed.partition.assert().isEqualTo(1)
         rehomed.skipOnly.assert().isTrue()
         rehomed.fromPosition.assert().isNull()
+        rehomed.retrySpec.assert().isEqualTo(spec)
+        rehomed.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+        rehomed.request.assert().isEqualTo(LedgerRequest.SKIP)
+        rehomed.nextAttemptAt.assert().isEqualTo(500L)
     }
 
     @Test

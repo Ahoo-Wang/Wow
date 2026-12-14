@@ -110,9 +110,13 @@ public abstract class me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
 	public final fun a retry's resolve racing a park anew of its parking should never remove the new one ()V
 	public final fun a skip asked of a parking a repark replaced should be refused in the ledger's write ()V
 	public final fun a skip racing a repark should never be left on the parking the repark made ()V
+	public final fun adopting a new entry should keep a claimed request's TTL and clear an automatic retry schedule (#8961) ()V
+	public final fun adopting an earlier entry should keep its request, claim TTL, retry history, and advance equal failedAt (#8961) ()V
+	public final fun adopting into an equal or earlier entry should merge missing operator state and claim TTL (#8961) ()V
 	public final fun an entry should keep the incarnation of the topic it was parked in, and one parked without it reads none ()V
 	public final fun an operator's mark, retry spec or request should apply only to the parking it names ()V
 	public final fun applyRetrySpec racing a resolve and new park at revision 0 should never overwrite the new parking (#8969) ()V
+	public final fun concurrent adoptions of disjoint operator state at the same version should merge all fields atomically (#8961) ()V
 	protected abstract fun createLedger ()Lme/ahoo/wow/spi/ledger/FailureLedger;
 	public final fun of two owners' claims of a request read at one revision, one should apply ()V
 	public final fun parking an earlier version at the same failure time should advance failedAt and clear any request (#8988) ()V

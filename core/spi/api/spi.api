@@ -242,6 +242,7 @@ public final class me/ahoo/wow/spi/ledger/DueCursor$Companion {
 public abstract interface class me/ahoo/wow/spi/ledger/FailureLedger {
 	public static final field Companion Lme/ahoo/wow/spi/ledger/FailureLedger$Companion;
 	public static final field DEFAULT_PAGE I
+	public abstract fun adopt (Lme/ahoo/wow/spi/ledger/ParkedAggregate;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun amend (Lme/ahoo/wow/spi/subscription/SubscriptionId;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/ledger/ParkedAmendment;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun count (Lme/ahoo/wow/spi/subscription/SubscriptionId;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun due (Lme/ahoo/wow/spi/subscription/SubscriptionId;Ljava/util/Collection;JLme/ahoo/wow/spi/ledger/DueCursor;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;

@@ -48,7 +48,8 @@ import kotlin.time.Duration.Companion.minutes
  * ([ParkedAmendment.Restate]).
  *
  * Every stored change of an entry gives it the next [ParkedAggregate.revision], the ledger's concurrency token: a new
- * entry is at 0, and a [repark], a [park] that replaces an entry, and every amendment add one. An amendment that acts
+ * entry is at 0, and a [repark], a [park] that replaces an entry, an [adopt] that changes an entry, and every
+ * amendment add one. An amendment that acts
  * on what its caller read ([ParkedAmendment.ClaimRetry], [ParkedAmendment.Schedule], [ParkedAmendment.ClaimRequest],
  * [ParkedAmendment.TakeRequest], [ParkedAmendment.Restate]) names the revision read and applies only at it, so nothing
  * written since, an operator's change or a repark among them, is ever covered by a decision made before it. Every
@@ -84,6 +85,36 @@ interface FailureLedger {
      * @return true when the ledger changed: the aggregate was not parked, or is now parked from an earlier version.
      */
     suspend fun park(entry: ParkedAggregate): Boolean
+
+    /**
+     * Adopts a parked [entry] (for example from a former member of a shared subscription) under [entry]'s subscription
+     * in one atomic write, preserving operator state and any claimed request's claim TTL (#8961).
+     *
+     * - When the aggregate is not parked under [entry]'s subscription, inserts [entry] at revision 0, keeping its
+     *   [ParkedAggregate.nextAttemptAt] only while it carries an operator request ([ParkedAggregate.request] or an
+     *   unrecognized wire request) so a [ParkedAmendment.ClaimRequest] TTL is preserved while an automatic-retry
+     *   schedule is cleared for the adopting subscription to compute under its own retry spec.
+     * - When the aggregate is already parked at a later from version (`entry.fromVersion < existing.fromVersion`),
+     *   replaces the standing entry's place, reason, failure time (incrementing by one millisecond when [entry]'s
+     *   equals the standing one's so fences keyed by failure time tell them apart, #8988), retry history
+     *   ([ParkedAggregate.retries], [ParkedAggregate.lastRetryAt]), and request (known or unrecognized, with
+     *   [entry]'s [ParkedAggregate.nextAttemptAt] claim TTL when present, else unscheduled); [ParkedAggregate.retrySpec]
+     *   and [ParkedAggregate.recoverable] come from [entry] when set (`!= null` / `!= Recoverable.UNKNOWN`), falling
+     *   back to the standing entry's otherwise, at the next revision.
+     * - When the aggregate is already parked at an equal or earlier from version, keeps the standing entry's place,
+     *   reason, failure time, and retry history, and adopts from [entry] any operator state the standing entry lacks:
+     *   its request (known or unrecognized, with [entry]'s [ParkedAggregate.nextAttemptAt] claim TTL), its
+     *   [ParkedAggregate.recoverable] mark when the standing entry is [Recoverable.UNKNOWN], and its
+     *   [ParkedAggregate.retrySpec] when the standing entry has none, at the next revision. When the standing entry
+     *   already holds a request, its [ParkedAggregate.nextAttemptAt] (and any claim TTL) stays; otherwise, adopting
+     *   [entry]'s request takes [entry]'s [ParkedAggregate.nextAttemptAt], and adopting only recoverability or a retry
+     *   spec clears [ParkedAggregate.nextAttemptAt] so the owner reschedules. When none of those change the standing
+     *   entry, writes nothing and keeps its revision.
+     *
+     * @return true when the ledger changed: the aggregate was inserted, replaced by an earlier version, or merged with
+     * operator state from [entry].
+     */
+    suspend fun adopt(entry: ParkedAggregate): Boolean
 
     /**
      * Replaces where the entry parking [entry]'s aggregate stands (its partition, from version and position, and
@@ -684,6 +715,68 @@ fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate = copyWith
     nextAttemptAt = null,
     revision = revision + 1,
 )
+
+/**
+ * This entry normalized for insertion by [FailureLedger.adopt]: revision 0, keeping [ParkedAggregate.nextAttemptAt]
+ * only when it carries a known or unrecognized operator request so a [ParkedAmendment.ClaimRequest] TTL survives while
+ * any automatic-retry schedule is cleared for the adopting subscription.
+ */
+@InternalWowApi
+fun ParkedAggregate.asAdopted(): ParkedAggregate = copyWith(
+    nextAttemptAt = nextAttemptAt.takeIf { request != null || unknownRequest != null },
+    revision = 0,
+)
+
+/**
+ * This standing entry merged with an adopted [entry] at the next revision, or null when [entry] changes nothing on
+ * this entry: the reference semantics of [FailureLedger.adopt] on conflict (#8961).
+ */
+@InternalWowApi
+fun ParkedAggregate.adoptedWith(entry: ParkedAggregate): ParkedAggregate? =
+    if (entry.fromVersion < fromVersion) adoptEarlier(entry) else adoptOperatorState(entry)
+
+private fun ParkedAggregate.hasRequest(): Boolean = request != null || unknownRequest != null
+
+private fun ParkedAggregate.adoptEarlier(entry: ParkedAggregate): ParkedAggregate = copyWith(
+    partition = entry.partition,
+    fromVersion = entry.fromVersion,
+    reason = entry.reason,
+    failedAt = if (entry.failedAt == failedAt) failedAt + 1 else entry.failedAt,
+    fromPosition = entry.fromPosition,
+    skipOnly = entry.skipOnly,
+    retries = entry.retries,
+    lastRetryAt = entry.lastRetryAt,
+    retrySpec = entry.retrySpec ?: retrySpec,
+    recoverable = if (entry.recoverable != Recoverable.UNKNOWN) entry.recoverable else recoverable,
+    request = entry.request,
+    unknownRequest = entry.unknownRequest,
+    nextAttemptAt = entry.nextAttemptAt.takeIf { entry.hasRequest() },
+    revision = revision + 1,
+    fromIncarnation = entry.fromIncarnation,
+)
+
+private fun ParkedAggregate.adoptOperatorState(entry: ParkedAggregate): ParkedAggregate? {
+    val existingHasRequest = hasRequest()
+    val adoptRequest = !existingHasRequest && entry.hasRequest()
+    val adoptRecoverable = recoverable == Recoverable.UNKNOWN && entry.recoverable != Recoverable.UNKNOWN
+    val adoptSpec = retrySpec == null && entry.retrySpec != null
+    if (!adoptRequest && !adoptRecoverable && !adoptSpec) {
+        return null
+    }
+    val nextAttempt = when {
+        existingHasRequest -> nextAttemptAt
+        adoptRequest -> entry.nextAttemptAt
+        else -> null
+    }
+    return copyWith(
+        retrySpec = if (adoptSpec) entry.retrySpec else retrySpec,
+        recoverable = if (adoptRecoverable) entry.recoverable else recoverable,
+        request = if (adoptRequest) entry.request else request,
+        unknownRequest = if (adoptRequest) entry.unknownRequest else unknownRequest,
+        nextAttemptAt = nextAttempt,
+        revision = revision + 1,
+    )
+}
 
 /**
  * Whether this entry is due at [now] in one of [partitions] ([FailureLedger.due]): the reference semantics, for a

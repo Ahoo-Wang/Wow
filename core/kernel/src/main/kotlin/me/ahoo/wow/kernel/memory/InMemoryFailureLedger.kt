@@ -21,7 +21,9 @@ import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.adoptedWith
 import me.ahoo.wow.spi.ledger.amendByRevision
+import me.ahoo.wow.spi.ledger.asAdopted
 import me.ahoo.wow.spi.ledger.dueIn
 import me.ahoo.wow.spi.ledger.placedAs
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -45,6 +47,18 @@ class InMemoryFailureLedger : FailureLedger {
         parked[entry.ref] = existing?.let {
             it.placedAs(if (entry.failedAt == it.failedAt) entry.copyWith(failedAt = it.failedAt + 1) else entry)
         } ?: entry.copyWith(revision = 0)
+        true
+    }
+
+    override suspend fun adopt(entry: ParkedAggregate): Boolean = lock.withLock {
+        val parked = subscriptions.getOrPut(entry.subscription) { TreeMap(REF_ORDER) }
+        val existing = parked[entry.ref]
+        if (existing == null) {
+            parked[entry.ref] = entry.asAdopted()
+            return true
+        }
+        val merged = existing.adoptedWith(entry) ?: return false
+        parked[entry.ref] = merged
         true
     }
 

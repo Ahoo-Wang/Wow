@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.ledger.LedgerRequest
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -44,6 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -557,6 +559,159 @@ class LateSharedMemberTakeoverTest {
             val standing = ledger.parked(sharedId, refs[1])!!
             standing.fromVersion.assert().isEqualTo(1)
             standing.failedAt.assert().isEqualTo(sameTime + 1)
+        }
+
+    @Test
+    fun `an adopted claimed request keeps its claim TTL and is not run twice before it lapses (#8961)`(): Unit =
+        runBlocking {
+            val refs = appendOrders()
+            checkpoints.save(group, SHARED, 0, 5L)
+            val until = clock.millis() + 2.minutes.inWholeMilliseconds
+            // A previous owner claimed an operator RETRY request on the member's entry until `until`.
+            ledger.park(
+                parking(onCId, refs[1]).copyWith(
+                    request = LedgerRequest.RETRY,
+                    nextAttemptAt = until,
+                ),
+            )
+
+            runtime().start(setOf(0))
+
+            // Adopted into sharedId with claim TTL intact: scans before `until` must not run the retry again.
+            eventually(BOUND) { ledger.parked(onCId, refs[1]) == null }
+            val adopted = ledger.parked(sharedId, refs[1])!!
+            adopted.request.assert().isEqualTo(LedgerRequest.RETRY)
+            adopted.nextAttemptAt.assert().isEqualTo(until)
+            clock.advance(1.minutes)
+            handled.assert().isEmpty()
+
+            // Once the claim TTL lapses, the shared owner runs the retry and settles the entry.
+            clock.advance(1.minutes)
+            eventually(BOUND) { ledger.parked(sharedId, refs[1]) == null }
+            handled.assert().containsExactly(2L)
+        }
+
+    @Test
+    fun `adopting a member entry into an existing equal or earlier shared entry preserves request, mark, and spec (#8961)`():
+        Unit = runBlocking {
+        val refs = appendOrders()
+        log.append(orderStream(refs[1], 2))
+        checkpoints.save(group, SHARED, 0, 6L)
+        val customSpec = ParkedRetrySpec(maxRetries = 5, initialBackoff = 10.minutes, claimTtl = 3.minutes)
+        // Shared already parks o-2 at version 1, scheduled at NEVER, with no operator metadata.
+        ledger.park(parking(sharedId, refs[1], fromVersion = 1))
+        ledger.amend(sharedId, refs[1], ParkedAmendment.Schedule(0, ParkedAggregate.NEVER))!!
+        // Member parks o-2 at version 2 with operator SKIP request, UNRECOVERABLE mark, and custom retrySpec.
+        ledger.park(
+            parking(onCId, refs[1], fromVersion = 2).copyWith(
+                recoverable = Recoverable.UNRECOVERABLE,
+                retrySpec = customSpec,
+                request = LedgerRequest.SKIP,
+            ),
+        )
+
+        val adopted = FormerMemberEntries({ group }, LogSource(log), ledger).adopt(shared(), listOf(0))
+
+        adopted.assert().isEqualTo(mapOf(ON_C to 1))
+        ledger.parked(onCId, refs[1]).assert().isNull()
+        val standing = ledger.parked(sharedId, refs[1])!!
+        standing.fromVersion.assert().isEqualTo(1)
+        standing.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+        standing.retrySpec.assert().isEqualTo(customSpec)
+        standing.request.assert().isEqualTo(LedgerRequest.SKIP)
+        standing.nextAttemptAt.assert().isNull()
+    }
+
+    @Test
+    fun `adopting an earlier member entry keeps its claimed request, unknownRequest, mark, and spec (#8961)`(): Unit =
+        runBlocking {
+            val refs = appendOrders()
+            log.append(orderStream(refs[1], 2))
+            val customSpec = ParkedRetrySpec(maxRetries = 5, initialBackoff = 10.minutes, claimTtl = 3.minutes)
+            val until = clock.millis() + 2.minutes.inWholeMilliseconds
+
+            // Earlier member entry with claimed RETRY, UNRECOVERABLE, and retrySpec replaces later shared entry.
+            ledger.park(parking(sharedId, refs[1], fromVersion = 2))
+            ledger.park(
+                parking(onCId, refs[1], fromVersion = 1).copyWith(
+                    request = LedgerRequest.RETRY,
+                    nextAttemptAt = until,
+                    recoverable = Recoverable.UNRECOVERABLE,
+                    retrySpec = customSpec,
+                ),
+            )
+            FormerMemberEntries({ group }, LogSource(log), ledger).adopt(shared(), listOf(0))
+            val standing = ledger.parked(sharedId, refs[1])!!
+            standing.fromVersion.assert().isEqualTo(1)
+            standing.request.assert().isEqualTo(LedgerRequest.RETRY)
+            standing.nextAttemptAt.assert().isEqualTo(until)
+            standing.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+            standing.retrySpec.assert().isEqualTo(customSpec)
+
+            // Unknown future request and its claim TTL survive adoption into an existing shared entry.
+            ledger.park(parking(sharedId, refs[2], fromVersion = 1))
+            ledger.park(
+                parking(onCId, refs[2], fromVersion = 2).copyWith(
+                    unknownRequest = "later-op",
+                    nextAttemptAt = until,
+                ),
+            )
+            FormerMemberEntries({ group }, LogSource(log), ledger).adopt(shared(), listOf(0))
+            val withUnknown = ledger.parked(sharedId, refs[2])!!
+            withUnknown.request.assert().isNull()
+            withUnknown.unknownRequest.assert().isEqualTo("later-op")
+            withUnknown.nextAttemptAt.assert().isEqualTo(until)
+        }
+
+    @Test
+    fun `adopting conflicting operator state keeps the standing entry and reports each dropped field (#8961)`(): Unit =
+        runBlocking {
+            val refs = appendOrders()
+            val specShared = ParkedRetrySpec(maxRetries = 3, initialBackoff = 1.minutes, claimTtl = 2.minutes)
+            val specMember = ParkedRetrySpec(maxRetries = 7, initialBackoff = 5.minutes, claimTtl = 4.minutes)
+            ledger.park(
+                parking(sharedId, refs[1], fromVersion = 1).copyWith(
+                    request = LedgerRequest.RETRY,
+                    recoverable = Recoverable.RECOVERABLE,
+                    retrySpec = specShared,
+                ),
+            )
+            val conflicting = parking(onCId, refs[1], fromVersion = 2).copyWith(
+                request = LedgerRequest.SKIP,
+                recoverable = Recoverable.UNRECOVERABLE,
+                retrySpec = specMember,
+            )
+            ledger.park(conflicting)
+
+            FormerMemberEntries({ group }, LogSource(log), ledger).adopt(shared(), listOf(0))
+            val standing = ledger.parked(sharedId, refs[1])!!
+            standing.request.assert().isEqualTo(LedgerRequest.RETRY)
+            standing.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
+            standing.retrySpec.assert().isEqualTo(specShared)
+
+            droppedAdoptedState(conflicting, standing).assert().containsExactly(
+                "request=SKIP (kept RETRY)",
+                "recoverable=UNRECOVERABLE (kept RECOVERABLE)",
+                "retrySpec=$specMember (kept $specShared)",
+            )
+            // Identical operator state (for example idempotent re-adoption) reports nothing dropped.
+            droppedAdoptedState(standing.copyWith(subscription = onCId), standing).assert().isEmpty()
+            // Each individual operator field triggers hasOperatorState().
+            val plain = parking(onCId, refs[1])
+            plain.hasOperatorState().assert().isFalse()
+            plain.copyWith(request = LedgerRequest.RETRY).hasOperatorState().assert().isTrue()
+            plain.copyWith(unknownRequest = "later-op").hasOperatorState().assert().isTrue()
+            plain.copyWith(recoverable = Recoverable.UNRECOVERABLE).hasOperatorState().assert().isTrue()
+            plain.copyWith(retrySpec = specMember).hasOperatorState().assert().isTrue()
+            // Unknown request dropped against absent or known standing request.
+            droppedAdoptedState(
+                parking(onCId, refs[1]).copyWith(unknownRequest = "later-op"),
+                parking(sharedId, refs[1]),
+            ).assert().containsExactly("request=later-op (kept none)")
+            droppedAdoptedState(
+                parking(onCId, refs[1]).copyWith(request = LedgerRequest.SKIP),
+                parking(sharedId, refs[1]).copyWith(unknownRequest = "later-op"),
+            ).assert().containsExactly("request=SKIP (kept later-op)")
         }
 
     private companion object {

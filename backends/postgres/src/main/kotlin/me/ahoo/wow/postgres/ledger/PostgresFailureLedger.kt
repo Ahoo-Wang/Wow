@@ -32,6 +32,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.amendByRevision
+import me.ahoo.wow.spi.ledger.asAdopted
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -85,12 +86,16 @@ class PostgresFailureLedger(
         }
     }
 
-    override suspend fun park(entry: ParkedAggregate): Boolean = jdbc { connection ->
-        connection.prepareStatement(tables.park).use { park ->
-            park.setKey(entry.subscription, entry.ref)
-            park.setPlace(KEY_COLUMNS + 1, entry)
-            park.setRetryState(KEY_COLUMNS + PLACE_COLUMNS + 1, entry)
-            park.executeQuery().use { rows -> rows.next() }
+    override suspend fun park(entry: ParkedAggregate): Boolean = upsert(tables.park, entry)
+
+    override suspend fun adopt(entry: ParkedAggregate): Boolean = upsert(tables.adopt, entry.asAdopted())
+
+    private suspend fun upsert(sql: String, entry: ParkedAggregate): Boolean = jdbc { connection ->
+        connection.prepareStatement(sql).use { statement ->
+            statement.setKey(entry.subscription, entry.ref)
+            statement.setPlace(KEY_COLUMNS + 1, entry)
+            statement.setRetryState(KEY_COLUMNS + PLACE_COLUMNS + 1, entry)
+            statement.executeQuery().use { rows -> rows.next() }
         }
     }
 

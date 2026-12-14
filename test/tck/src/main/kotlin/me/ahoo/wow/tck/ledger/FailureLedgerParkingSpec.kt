@@ -380,6 +380,169 @@ abstract class FailureLedgerParkingSpec {
         restated.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
     }
 
+    @Test
+    fun `adopting a new entry should keep a claimed request's TTL and clear an automatic retry schedule (#8961)`():
+        Unit = runBlocking {
+        val until = FAILED_AT + CLAIM
+        val claimed = entry(5, FAILED_AT).copyWith(
+            retries = 2,
+            lastRetryAt = FAILED_AT + 10,
+            retrySpec = SPEC,
+            recoverable = Recoverable.UNRECOVERABLE,
+            request = LedgerRequest.RETRY,
+            nextAttemptAt = until,
+            revision = 4,
+            fromIncarnation = INCARNATION,
+        )
+        ledger.adopt(claimed).assert().isTrue()
+        val stored = parked()
+        stored.assert().isEqualTo(claimed.copyWith(revision = 0))
+        ledger.due(subscription, listOf(0), until - 1).assert().isEmpty()
+        ledger.due(subscription, listOf(0), until).assert().containsExactly(stored)
+        ledger.resolveAnywhere(subscription, ref)
+
+        // Without a request, the former member's automatic schedule is cleared so the adopting owner schedules anew.
+        val scheduled = entry(3, FAILED_AT + 5).copyWith(
+            retries = 1,
+            lastRetryAt = FAILED_AT + 15,
+            nextAttemptAt = FAILED_AT + CLAIM,
+            revision = 2,
+        )
+        ledger.adopt(scheduled).assert().isTrue()
+        parked().assert().isEqualTo(scheduled.copyWith(nextAttemptAt = null, revision = 0))
+    }
+
+    @Test
+    fun `adopting into an equal or earlier entry should merge missing operator state and claim TTL (#8961)`():
+        Unit = runBlocking {
+        ledger.park(entry(2, FAILED_AT))
+        val scheduled = ledger.amend(subscription, ref, ParkedAmendment.Schedule(0, ParkedAggregate.NEVER))!!
+        val until = FAILED_AT + CLAIM
+
+        // Equal/later entry carrying a claimed request merges the request and its claim TTL.
+        val firstMember = entry(3, FAILED_AT + 10, reason = "member")
+            .copyWith(request = LedgerRequest.RETRY, nextAttemptAt = until)
+        ledger.adopt(firstMember).assert().isTrue()
+        val withRequest = parked()
+        withRequest.assert().isEqualTo(
+            scheduled.copyWith(request = LedgerRequest.RETRY, nextAttemptAt = until, revision = scheduled.revision + 1),
+        )
+        ledger.due(subscription, listOf(0), until - 1).assert().isEmpty()
+        ledger.due(subscription, listOf(0), until).assert().containsExactly(withRequest)
+
+        // A second adoption carrying conflicting request + missing mark & spec keeps the standing request & claim TTL.
+        val otherSpec = ParkedRetrySpec(maxRetries = 7, initialBackoff = 5.minutes, claimTtl = 3.minutes)
+        val secondMember = entry(2, FAILED_AT + 20, reason = "member-2").copyWith(
+            request = LedgerRequest.SKIP,
+            nextAttemptAt = until + 100,
+            recoverable = Recoverable.UNRECOVERABLE,
+            retrySpec = SPEC,
+        )
+        ledger.adopt(secondMember).assert().isTrue()
+        val withMeta = parked()
+        withMeta.assert().isEqualTo(
+            withRequest.copyWith(
+                recoverable = Recoverable.UNRECOVERABLE,
+                retrySpec = SPEC,
+                revision = withRequest.revision + 1,
+            ),
+        )
+
+        // When nothing is missing on the standing entry, equal/later adoption writes nothing and keeps its revision.
+        val redundant = entry(4, FAILED_AT + 30)
+            .copyWith(request = LedgerRequest.SKIP, recoverable = Recoverable.RECOVERABLE, retrySpec = otherSpec)
+        ledger.adopt(redundant).assert().isFalse()
+        parked().assert().isEqualTo(withMeta)
+        ledger.resolveAnywhere(subscription, ref)
+
+        // Adopting only recoverability or retrySpec when no request is present unschedules the standing entry.
+        ledger.park(entry(2, FAILED_AT))
+        ledger.amend(subscription, ref, ParkedAmendment.Schedule(0, ParkedAggregate.NEVER))!!
+        ledger.adopt(entry(3, FAILED_AT + 1).copyWith(recoverable = Recoverable.UNRECOVERABLE)).assert().isTrue()
+        parked().assert().isEqualTo(entry(2, FAILED_AT).copyWith(recoverable = Recoverable.UNRECOVERABLE, revision = 2))
+        ledger.amend(subscription, ref, ParkedAmendment.Schedule(2, ParkedAggregate.NEVER))!!
+        ledger.adopt(entry(2, FAILED_AT + 2).copyWith(retrySpec = SPEC)).assert().isTrue()
+        parked().assert().isEqualTo(
+            entry(2, FAILED_AT).copyWith(recoverable = Recoverable.UNRECOVERABLE, retrySpec = SPEC, revision = 4),
+        )
+    }
+
+    @Test
+    fun `adopting an earlier entry should keep its request, claim TTL, retry history, and advance equal failedAt (#8961)`():
+        Unit = runBlocking {
+        val otherSpec = ParkedRetrySpec(maxRetries = 7, initialBackoff = 5.minutes, claimTtl = 3.minutes)
+        ledger.park(
+            entry(5, FAILED_AT, reason = "later").copyWith(
+                retries = 1,
+                retrySpec = SPEC,
+                recoverable = Recoverable.UNRECOVERABLE,
+                request = LedgerRequest.SKIP,
+                nextAttemptAt = FAILED_AT + CLAIM,
+            ),
+        )
+
+        // Earlier unmarked entry with equal failedAt advances failedAt (#8988), clears later's request, falls back on mark/spec.
+        ledger.adopt(
+            entry(3, FAILED_AT, reason = "earlier-unmarked").copyWith(
+                retries = 4,
+                lastRetryAt = FAILED_AT - 50,
+                nextAttemptAt = FAILED_AT + 999,
+            ),
+        ).assert().isTrue()
+        parked().assert().isEqualTo(
+            entry(3, FAILED_AT + 1, reason = "earlier-unmarked").copyWith(
+                retries = 4,
+                lastRetryAt = FAILED_AT - 50,
+                retrySpec = SPEC,
+                recoverable = Recoverable.UNRECOVERABLE,
+                request = null,
+                nextAttemptAt = null,
+                revision = 1,
+            ),
+        )
+
+        // Earlier marked entry with a claimed request takes over all its own fields including claim TTL and incarnation.
+        val until = FAILED_AT + CLAIM * 2
+        val earliest = entry(1, FAILED_AT + 10, partition = 2, reason = "earliest").copyWith(
+            fromPosition = 42L,
+            skipOnly = true,
+            retries = 2,
+            lastRetryAt = FAILED_AT + 5,
+            retrySpec = otherSpec,
+            recoverable = Recoverable.RECOVERABLE,
+            request = LedgerRequest.RETRY,
+            nextAttemptAt = until,
+            fromIncarnation = INCARNATION,
+        )
+        ledger.adopt(earliest).assert().isTrue()
+        parked().assert().isEqualTo(earliest.copyWith(revision = 2))
+    }
+
+    @Test
+    fun `concurrent adoptions of disjoint operator state at the same version should merge all fields atomically (#8961)`():
+        Unit = runBlocking {
+        repeat(RACES) { race ->
+            val failedAt = FAILED_AT + race * 100
+            val until = failedAt + CLAIM
+            val base = entry(2, failedAt)
+            val candidates = listOf(
+                base.copyWith(request = LedgerRequest.RETRY, nextAttemptAt = until),
+                base.copyWith(recoverable = Recoverable.UNRECOVERABLE),
+                base.copyWith(retrySpec = SPEC),
+            )
+            coroutineScope {
+                candidates.map { candidate -> async(Dispatchers.Default) { ledger.adopt(candidate) } }.awaitAll()
+            }
+            val merged = parked()
+            merged.fromVersion.assert().isEqualTo(2)
+            merged.request.assert().isEqualTo(LedgerRequest.RETRY)
+            merged.nextAttemptAt.assert().isEqualTo(until)
+            merged.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+            merged.retrySpec.assert().isEqualTo(SPEC)
+            ledger.resolveAnywhere(subscription, ref)
+        }
+    }
+
     private companion object {
         const val INCARNATION = "5b6f1e0c-7a2e-4c1a-9d8e-2f4b6c8a0e1d"
         const val CONTEXT = "ledger-parking"

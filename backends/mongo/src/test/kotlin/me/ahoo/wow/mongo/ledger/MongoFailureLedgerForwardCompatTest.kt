@@ -13,11 +13,16 @@
 
 package me.ahoo.wow.mongo.ledger
 
+import com.mongodb.MongoCommandException
+import com.mongodb.MongoNamespace
+import com.mongodb.ServerAddress
 import com.mongodb.client.FindIterable
+import com.mongodb.client.ListIndexesIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.FindOneAndUpdateOptions
+import com.mongodb.client.model.UpdateOptions
 import com.mongodb.client.result.UpdateResult
 import io.mockk.every
 import io.mockk.mockk
@@ -29,9 +34,13 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import org.bson.BsonDocument
+import org.bson.BsonInt32
+import org.bson.BsonString
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
@@ -197,4 +206,105 @@ class MongoFailureLedgerForwardCompatTest {
                 .doesNotContain("failed_at")
         }
     }
+
+    private fun ledgerWithKeyIndex(
+        onUpdate: (Bson, List<Document>, UpdateOptions) -> UpdateResult,
+    ): MongoFailureLedger {
+        val keyIndex = Document("name", MongoFailureLedger.LEDGER_KEY)
+            .append("unique", true)
+            .append(
+                "key",
+                Document(MongoFailureLedger.SERVICE, 1)
+                    .append(MongoFailureLedger.SUBSCRIPTION_CONTEXT, 1)
+                    .append(MongoFailureLedger.SUBSCRIPTION, 1)
+                    .append(MongoFailureLedger.CONTEXT, 1)
+                    .append(MongoFailureLedger.AGGREGATE_NAME, 1)
+                    .append(MongoFailureLedger.TENANT_ID, 1)
+                    .append(MongoFailureLedger.AGGREGATE_ID, 1),
+            )
+        val indexes: ListIndexesIterable<Document> = mockk {
+            every { into(any<MutableCollection<Document>>()) } answers {
+                firstArg<MutableCollection<Document>>().apply { add(keyIndex) }
+            }
+        }
+        val collection: MongoCollection<Document> = mockk {
+            every { namespace } returns MongoNamespace("wow", MongoFailureLedger.DEFAULT_COLLECTION)
+            every { listIndexes() } returns indexes
+            every { updateOne(any<Bson>(), any<List<Document>>(), any<UpdateOptions>()) } answers {
+                onUpdate(firstArg(), secondArg(), thirdArg())
+            }
+        }
+        return ledger(collection)
+    }
+
+    @Test
+    fun `adopt builds atomic filter and pipeline preserving unknownRequest, claim TTL, and operator state (#8961)`():
+        Unit = runBlocking {
+        val spec = ParkedRetrySpec(4, 2.seconds, 10.seconds)
+        var capturedFilter: Bson? = null
+        var capturedPipeline: List<Document>? = null
+        val storeFull = ledgerWithKeyIndex { filter, pipeline, _ ->
+            capturedFilter = filter
+            capturedPipeline = pipeline
+            UpdateResult.acknowledged(0L, 0L, BsonString("upserted"))
+        }
+        val unknownClaimed = ParkedAggregate(
+            subscription = subscription,
+            ref = ref,
+            partition = 0,
+            fromVersion = 2,
+            reason = "boom",
+            failedAt = 100L,
+            retrySpec = spec,
+            recoverable = Recoverable.UNRECOVERABLE,
+            nextAttemptAt = 700L,
+            unknownRequest = "later-request",
+        )
+        storeFull.adopt(unknownClaimed).assert().isTrue()
+        capturedFilter!!.toBsonDocument().toJson().assert()
+            .contains("\$or", "from_version", "request", "recoverable", "retry_spec")
+        val fullSet = capturedPipeline!!.single().get("\$set", Document::class.java)
+        fullSet.get(MongoFailureLedger.REQUEST, Document::class.java).toJson().assert().contains("later-request")
+        fullSet.get(MongoFailureLedger.NEXT_ATTEMPT_AT, Document::class.java).toJson().assert().contains("700")
+        fullSet.get(MongoFailureLedger.RETRY_SPEC, Document::class.java).toJson().assert().contains("\$retry_spec")
+    }
+
+    @Test
+    fun `adopt clears schedule without request and handles matched and duplicate-key no-op updates (#8961)`(): Unit =
+        runBlocking {
+            val dupKey = MongoCommandException(
+                BsonDocument("code", BsonInt32(11000)).append("errmsg", BsonString("E11000 duplicate key")),
+                ServerAddress(),
+            )
+            var capturedPlainFilter: Bson? = null
+            var capturedPlainPipeline: List<Document>? = null
+            val storePlain = ledgerWithKeyIndex { filter, pipeline, options ->
+                capturedPlainFilter = filter
+                capturedPlainPipeline = pipeline
+                if (options.isUpsert) {
+                    throw dupKey
+                }
+                UpdateResult.acknowledged(0L, 0L, null)
+            }
+            val plainScheduled = ParkedAggregate(
+                subscription = subscription,
+                ref = ref,
+                partition = 0,
+                fromVersion = 3,
+                reason = "boom",
+                failedAt = 100L,
+                nextAttemptAt = 999L,
+            )
+            storePlain.adopt(plainScheduled).assert().isFalse()
+            capturedPlainFilter!!.toBsonDocument().toJson().assert()
+                .doesNotContain("\$or")
+                .contains("from_version")
+            val plainSet = capturedPlainPipeline!!.single().get("\$set", Document::class.java)
+            plainSet.get(MongoFailureLedger.NEXT_ATTEMPT_AT, Document::class.java).toJson().assert()
+                .doesNotContain("999")
+                .contains(""""${'$'}literal": null""")
+
+            val storeMatched = ledgerWithKeyIndex { _, _, _ -> UpdateResult.acknowledged(1L, 1L, null) }
+            storeMatched.adopt(plainScheduled.copyWith(request = LedgerRequest.SKIP)).assert().isTrue()
+        }
 }

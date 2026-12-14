@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.postgres.PostgresIdentifiers
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -177,6 +178,91 @@ class PostgresFailureLedgerTablesTest {
             verify { stmt.setLong(revIndex + 1, 104L) }
         }
     }
+
+    @Test
+    fun `adopt uses atomic upsert SQL and preserves request claim TTL and unknownRequest (#8961)`(): Unit =
+        runBlocking {
+            val tables = PostgresFailureLedgerTables(PostgresFailureLedger.DEFAULT_TABLE)
+            tables.adopt.assert()
+                .contains("ON CONFLICT")
+                .contains("COALESCE(parked.request, excluded.request)")
+                .contains("WHERE excluded.from_version < parked.from_version")
+                .contains("parked.request IS NULL AND excluded.request IS NOT NULL")
+
+            val subscription = SubscriptionId("shop", "OrderSaga.shared")
+            val ref = AggregateType("shop", "order").ref("t", "o-1")
+
+            suspend fun runAdopt(entry: ParkedAggregate, changed: Boolean): Pair<Boolean, PreparedStatement> {
+                val capturedSql = mutableListOf<String>()
+                val rows: ResultSet = mockk(relaxed = true) { every { next() } returns changed }
+                val statement: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns rows }
+                val connection: Connection = mockk(relaxed = true) {
+                    every { autoCommit } returns true
+                    every { prepareStatement(any()) } answers {
+                        capturedSql += firstArg<String>()
+                        statement
+                    }
+                }
+                val dataSource: DataSource = mockk { every { getConnection() } returns connection }
+                val ledger = PostgresFailureLedger(dataSource, dispatcher = Dispatchers.Unconfined)
+                val result = ledger.adopt(entry)
+                capturedSql.single().assert().isEqualTo(tables.adopt)
+                return result to statement
+            }
+
+            val nextAttemptIndex =
+                PostgresFailureLedger.KEY_COLUMNS + PostgresFailureLedger.PLACE_COLUMNS + 5 + PostgresFailureLedger.SPEC_COLUMNS
+            val requestIndex = nextAttemptIndex - 1
+
+            // Claimed unknown request preserves both raw wire request and nextAttemptAt claim TTL.
+            val unknownEntry = ParkedAggregate(
+                subscription = subscription,
+                ref = ref,
+                partition = 0,
+                fromVersion = 2,
+                reason = "boom",
+                failedAt = 100L,
+                nextAttemptAt = 500L,
+                unknownRequest = "later-request",
+            )
+            runAdopt(unknownEntry, changed = true).let { (changed, stmt) ->
+                changed.assert().isTrue()
+                verify { stmt.setString(requestIndex, "later-request") }
+                verify { stmt.setLong(nextAttemptIndex, 500L) }
+            }
+
+            // Entry without a request clears automatic nextAttemptAt before upsert and returns false when unchanged.
+            val scheduledEntry = ParkedAggregate(
+                subscription = subscription,
+                ref = ref,
+                partition = 0,
+                fromVersion = 2,
+                reason = "boom",
+                failedAt = 100L,
+                nextAttemptAt = 500L,
+            )
+            runAdopt(scheduledEntry, changed = false).let { (changed, stmt) ->
+                changed.assert().isFalse()
+                verify { stmt.setString(requestIndex, null) }
+                verify { stmt.setNull(nextAttemptIndex, Types.BIGINT) }
+            }
+
+            // park still routes through tables.park keeping nextAttemptAt untouched on insert.
+            val capturedParkSql = mutableListOf<String>()
+            val parkRows: ResultSet = mockk(relaxed = true) { every { next() } returns true }
+            val parkStmt: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns parkRows }
+            val parkConn: Connection = mockk(relaxed = true) {
+                every { autoCommit } returns true
+                every { prepareStatement(any()) } answers {
+                    capturedParkSql += firstArg<String>()
+                    parkStmt
+                }
+            }
+            val parkDs: DataSource = mockk { every { getConnection() } returns parkConn }
+            PostgresFailureLedger(parkDs, dispatcher = Dispatchers.Unconfined).park(scheduledEntry).assert().isTrue()
+            capturedParkSql.single().assert().isEqualTo(tables.park)
+            verify { parkStmt.setLong(nextAttemptIndex, 500L) }
+        }
 
     private companion object {
         val IDENTIFIER = Regex("[a-z_][a-z0-9_]{0,62}")
