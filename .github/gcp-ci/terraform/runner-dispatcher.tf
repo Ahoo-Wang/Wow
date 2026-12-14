@@ -80,9 +80,11 @@ resource "google_cloud_run_v2_service" "dispatcher" {
     service_account = google_service_account.dispatcher.email
     timeout         = "180s"
 
+    # Single instance (max 80 concurrent requests) keeps in-process capacity
+    # reservations and coalesced draining globally consistent under webhook bursts.
     scaling {
       min_instance_count = 0
-      max_instance_count = 5
+      max_instance_count = 1
     }
 
     containers {

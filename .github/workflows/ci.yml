@@ -142,7 +142,7 @@ jobs:
     if: needs.scope.outputs.jvm == 'true'
     timeout-minutes: 40
     runs-on: >-
-      ${{ (matrix.shard == 'gradle-plugin' || matrix.shard == 'compiler' || matrix.shard == 'host' || matrix.shard == 'manifest-tools') && needs.scope.outputs.heavy-runner || needs.scope.outputs.medium-runner }}
+      ${{ (matrix.shard == 'gradle-plugin' || matrix.shard == 'runtime' || matrix.shard == 'rest' || matrix.shard == 'host') && needs.scope.outputs.heavy-runner || needs.scope.outputs.medium-runner }}
     permissions:
       contents: read
     strategy:
@@ -982,7 +982,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.helm == 'true'
     timeout-minutes: 30
-    runs-on: ${{ needs.scope.outputs.medium-runner }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -1046,7 +1046,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.view-store-contract == 'true'
     timeout-minutes: 30
-    runs-on: ${{ needs.scope.outputs.medium-runner }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1115,7 +1115,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.migrate-data-image == 'true'
     timeout-minutes: 30
-    runs-on: ${{ needs.scope.outputs.medium-runner }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     defaults:
@@ -1395,7 +1395,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.web == 'true'
     timeout-minutes: 40
-    runs-on: ${{ needs.scope.outputs.medium-runner }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1516,7 +1516,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.ops-console == 'true'
     timeout-minutes: 30
-    runs-on: ${{ needs.scope.outputs.medium-runner }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1639,7 +1639,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.catalog-console == 'true'
     timeout-minutes: 30
-    runs-on: ${{ needs.scope.outputs.medium-runner }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

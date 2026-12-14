@@ -519,14 +519,45 @@ async function listActiveRunners(config, gcpToken) {
 }
 
 /**
+ * Order queued jobs for draining: cache-writer jobs run first so main's shared
+ * Gradle Build Cache stays fresh for every subsequent PR, and all remaining jobs
+ * drain in strict FIFO order (oldest created_at first) to prevent starvation.
+ */
+export function prioritizeQueuedJobs(queuedJobs) {
+  return [...queuedJobs].sort((a, b) => {
+    const aWriter = a.selected?.profile?.cacheWriterOnly ? 0 : 1;
+    const bWriter = b.selected?.profile?.cacheWriterOnly ? 0 : 1;
+    if (aWriter !== bWriter) return aWriter - bWriter;
+    const aTime =
+      Date.parse(a.job?.created_at || a.run?.created_at || '') ||
+      Number.MAX_SAFE_INTEGER;
+    const bTime =
+      Date.parse(b.job?.created_at || b.run?.created_at || '') ||
+      Number.MAX_SAFE_INTEGER;
+    if (aTime !== bTime) return aTime - bTime;
+    return (Number(a.job?.id) || 0) - (Number(b.job?.id) || 0);
+  });
+}
+
+/**
  * Drain queued GitHub Actions jobs targeting our GCP runner labels whenever capacity frees up.
  * Matches queued demand per label against currently booting/idle VMs (active VMs not yet
- * executing an in_progress job) so we neither starve queued jobs nor over-provision duplicates.
+ * executing an in_progress job, plus in-flight reservations) so we neither starve queued jobs
+ * nor over-provision duplicates.
  */
-async function drainQueuedJobs(config, gcpToken, ghToken) {
-  const activeRunners = await listActiveRunners(config, gcpToken);
-  const slots = config.maxConcurrentRunners - activeRunners.size;
-  if (slots <= 0) return 0;
+async function drainQueuedJobs(
+  config,
+  gcpToken,
+  ghToken,
+  { pendingVms = new Map(), withCapacityLock = fn => fn() } = {},
+) {
+  const initialActive = await listActiveRunners(config, gcpToken);
+  const initialEffective = new Set([
+    ...initialActive.keys(),
+    ...pendingVms.keys(),
+  ]).size;
+  const initialSlots = config.maxConcurrentRunners - initialEffective;
+  if (initialSlots <= 0) return 0;
 
   const ghHeaders = {
     Authorization: `Bearer ${ghToken}`,
@@ -539,7 +570,7 @@ async function drainQueuedJobs(config, gcpToken, ghToken) {
 
   for (const status of ['in_progress', 'queued']) {
     const runsRes = await fetch(
-      `https://api.github.com/repos/${config.allowedRepository}/actions/runs?status=${status}&per_page=10`,
+      `https://api.github.com/repos/${config.allowedRepository}/actions/runs?status=${status}&per_page=15`,
       { headers: ghHeaders },
     );
     if (!runsRes.ok) continue;
@@ -573,19 +604,28 @@ async function drainQueuedJobs(config, gcpToken, ghToken) {
 
   if (queuedJobs.length === 0) return 0;
 
-  // Count active VMs per label that have not yet claimed an in_progress job (booting/idle).
+  const prioritized = prioritizeQueuedJobs(queuedJobs);
+
+  // Count active + in-flight VMs per label that have not yet claimed an in_progress job.
   const bootingByLabel = new Map();
-  for (const vm of activeRunners.values()) {
+  const countedBooting = new Set();
+  for (const vm of initialActive.values()) {
     if (!inProgressRunnerNames.has(vm.name) && vm.label) {
+      countedBooting.add(vm.name);
       bootingByLabel.set(vm.label, (bootingByLabel.get(vm.label) || 0) + 1);
+    }
+  }
+  for (const [vmName, label] of pendingVms.entries()) {
+    if (!inProgressRunnerNames.has(vmName) && !countedBooting.has(vmName)) {
+      bootingByLabel.set(label, (bootingByLabel.get(label) || 0) + 1);
     }
   }
 
   let launched = 0;
-  const maxDrainPerCall = Math.min(slots, 4);
+  const maxDrainPerCall = Math.min(initialSlots, 4);
   const deadlineMs = Date.now() + 45_000;
 
-  for (const { job, run, selected } of queuedJobs) {
+  for (const { job, run, selected } of prioritized) {
     if (launched >= maxDrainPerCall || Date.now() >= deadlineMs) break;
     const availableBooting = bootingByLabel.get(selected.label) || 0;
     if (availableBooting > 0) {
@@ -595,6 +635,19 @@ async function drainQueuedJobs(config, gcpToken, ghToken) {
     const baseName = instanceNameForJob(job.id);
     const suffix = crypto.randomBytes(3).toString('hex');
     const name = `${baseName}-${suffix}`.slice(0, 63);
+    const reserved = await withCapacityLock(async () => {
+      const currentActive = await listActiveRunners(config, gcpToken);
+      const effectiveSize = new Set([
+        ...currentActive.keys(),
+        ...pendingVms.keys(),
+      ]).size;
+      if (effectiveSize >= config.maxConcurrentRunners) {
+        return false;
+      }
+      pendingVms.set(name, selected.label);
+      return true;
+    });
+    if (!reserved) break;
     try {
       const jitConfig = await generateJitConfig(
         config,
@@ -618,6 +671,8 @@ async function drainQueuedJobs(config, gcpToken, ghToken) {
       if (String(err.message).includes('QUOTA_EXCEEDED')) {
         return launched;
       }
+    } finally {
+      pendingVms.delete(name);
     }
   }
   return launched;
@@ -894,6 +949,42 @@ function loadConfig(env = process.env) {
 }
 
 export function createServer(config = loadConfig()) {
+  // In-process capacity reservation & single-flight drain coordination.
+  // Paired with Cloud Run `max_instance_count = 1`, this prevents concurrent
+  // burst webhooks from overshooting `maxConcurrentRunners` or draining duplicates.
+  const pendingVms = new Map();
+  let capacityChain = Promise.resolve();
+  const withCapacityLock = fn => {
+    const next = capacityChain.then(fn, fn);
+    capacityChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+  let drainInFlight = false;
+  let drainPending = false;
+  const triggerCoalescedDrain = async (gcpToken, ghToken) => {
+    if (drainInFlight) {
+      drainPending = true;
+      return 0;
+    }
+    drainInFlight = true;
+    let totalDrained = 0;
+    try {
+      do {
+        drainPending = false;
+        totalDrained += await drainQueuedJobs(config, gcpToken, ghToken, {
+          pendingVms,
+          withCapacityLock,
+        });
+      } while (drainPending);
+    } finally {
+      drainInFlight = false;
+    }
+    return totalDrained;
+  };
+
   return http.createServer(async (req, res) => {
     try {
       if (req.method === 'GET' && req.url === '/healthz') {
@@ -959,27 +1050,43 @@ export function createServer(config = loadConfig()) {
             res.writeHead(202).end(auth.reason);
             return;
           }
-          const activeRunners = await listActiveRunners(config, gcpToken);
-          if (activeRunners.size >= config.maxConcurrentRunners) {
+          const reservation = await withCapacityLock(async () => {
+            const activeRunners = await listActiveRunners(config, gcpToken);
+            const effectiveSize = new Set([
+              ...activeRunners.keys(),
+              ...pendingVms.keys(),
+            ]).size;
+            if (effectiveSize >= config.maxConcurrentRunners) {
+              return { reserved: false, effectiveSize };
+            }
+            pendingVms.set(name, selected.label);
+            return { reserved: true, effectiveSize: effectiveSize + 1 };
+          });
+          if (!reservation.reserved) {
             console.warn(
-              `Concurrency cap reached (${activeRunners.size}/${config.maxConcurrentRunners}) for ${name}; will drain on next completion`,
+              `Concurrency cap reached (${reservation.effectiveSize}/${config.maxConcurrentRunners}) for ${name}; will drain on next completion`,
             );
             res.writeHead(202).end('queued for drain');
             return;
           }
-          const jitConfig = await generateJitConfig(
-            config,
-            ghToken,
-            name,
-            selected.label,
-          );
-          const result = await createRunnerVm(config, gcpToken, {
-            name,
-            label: selected.label,
-            profile: selected.profile,
-            workflowRun,
-            jitConfig,
-          });
+          let result;
+          try {
+            const jitConfig = await generateJitConfig(
+              config,
+              ghToken,
+              name,
+              selected.label,
+            );
+            result = await createRunnerVm(config, gcpToken, {
+              name,
+              label: selected.label,
+              profile: selected.profile,
+              workflowRun,
+              jitConfig,
+            });
+          } finally {
+            pendingVms.delete(name);
+          }
           console.log(
             `Launched ${name} (${selected.label} / ${result.machineType}) in ${result.zone}`,
           );
@@ -1014,7 +1121,7 @@ export function createServer(config = loadConfig()) {
             gcpToken,
             cleanupTargets,
           );
-          const drained = await drainQueuedJobs(config, gcpToken, ghToken);
+          const drained = await triggerCoalescedDrain(gcpToken, ghToken);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(
             JSON.stringify({
