@@ -100,7 +100,7 @@ test('a ratio draws each case in its A/A band, a level case hollow and a lower b
         'm5max-axon': {
             figures: [
                 ratio('peak', {bound: '≥', id: 'p'}),
-                ratio('sustainable', {verdict: 'level (within the A/A spread)', id: 's'}),
+                ratio('sustainable', {verdict: 'level (within the A/A spread)', wow: [210, 200], axon: [110, 100], id: 's'}),
                 ratio('peak', {comparable: false, id: 'x'}),
             ],
         },
@@ -131,7 +131,8 @@ test('a ratio draws each case in its A/A band, a level case hollow and a lower b
         assert.equal(html.match(/perf-dot perf-series-1 perf-hollow/g).length, 4, 'the level case, in each layout')
         assert.equal(html.match(/<rect class="perf-band/g).length, 4, 'no band for a case not compared, in each layout')
         assert.match(html, />not compared: a data check failed</)
-        assert.match(html, /<td>E1, peak<\/td><td>≥ 1\.1–1\.3<\/td><td>±5\.0%<\/td><td>wow higher<\/td><td>210\.0<\/td><td>110\.0<\/td>/)
+        assert.match(html, /<td>E1, peak<\/td><td>≥ 1\.1–1\.3<\/td><td>±5\.0%<\/td><td>wow higher<\/td><td>205\.0<\/td><td>105\.0<\/td>/)
+        assert.match(html, /<td>E1, sustainable<\/td><td>1\.1–1\.3<\/td><td>±5\.0%<\/td><td>level \(within the A\/A spread\)<\/td><td>205\.0<\/td><td>105\.0<\/td>/)
     } finally {
         FIGURES['m5max-axon'].rows = original
     }

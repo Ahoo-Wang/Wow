@@ -297,6 +297,19 @@
       "commitMessageTopic": "Ahoo platform BOMs"
     },
     {
+      "description": "Keep compiler/gradle-plugin/build.gradle.kts pinned to unverified Jackson 3.0.3 for the offline JacksonCheckFunctionalTest fixture (#7780, #8313, #8418); runtime Jackson is managed through the Spring Boot BOM in wow-dependencies.",
+      "matchDatasources": [
+        "maven"
+      ],
+      "matchFileNames": [
+        "compiler/gradle-plugin/build.gradle.kts"
+      ],
+      "matchPackageNames": [
+        "tools.jackson:jackson-bom"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Group Ahoo Fetcher packages because the generated clients and the published packages use them as one version family.",
       "matchDatasources": [
         "npm"
