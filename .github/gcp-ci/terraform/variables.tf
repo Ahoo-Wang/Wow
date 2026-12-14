@@ -99,7 +99,7 @@ variable "cache_basic_auth_bcrypt" {
 variable "max_concurrent_runners" {
   description = "Hard upper bound on concurrent ephemeral GCP runner VMs to prevent runaway spend."
   type        = number
-  default     = 12
+  default     = 15
 }
 
 variable "runner_image_family" {
