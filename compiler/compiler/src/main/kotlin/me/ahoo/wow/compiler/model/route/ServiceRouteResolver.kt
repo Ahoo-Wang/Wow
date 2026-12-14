@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.compiler.model.route
 
+import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
@@ -28,6 +29,7 @@ import me.ahoo.wow.compiler.model.symbol.Descriptions
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.classOf
+import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.renderInFull
@@ -210,6 +212,13 @@ internal object ServiceRouteResolver {
         fun checkFunction(function: KSFunctionDeclaration, owner: KSClassDeclaration?, name: String) {
             if (owner == null || owner.classKind != ClassKind.CLASS) {
                 problems += "service route $where is not a member of a class: the host provides its handler as a bean"
+            }
+            if (function.isPrivate()) {
+                problems += "service route $where is private: the generated provider calls it, so it is public or internal"
+            }
+            if (function.isKotlinProtected()) {
+                problems += "service route $where is protected: the generated provider calls it from outside the " +
+                    "class, so it is public or internal"
             }
             if (Modifier.SUSPEND !in function.modifiers) problems += "service route $where is not a suspend function"
             if (!NAME.matches(name)) problems += "service route $where is named $name: a route's name is lowerCamelCase"
