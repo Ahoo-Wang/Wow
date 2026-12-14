@@ -19,6 +19,7 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.schedule.CancelSchedule
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.SetSchedule
+import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlerRetry
@@ -213,10 +214,16 @@ class ProcessorExpectations internal constructor(
      * The handlers scheduled [command] under [key]: they derived `wow.schedule.SetSchedule` to [target] when
      * given, which schedules [command] as [rule] says when it is given.
      */
+    @Suppress("ThrowsCount")
     fun expectScheduled(key: String, command: Any, rule: ScheduleRule? = null, target: AggregateRef? = null) {
         val set = schedules.firstOrNull { (it.body as? SetSchedule)?.key == key && (target == null || it.ref == target) }
             ?: throw AssertionError("Expected a schedule $key but got ${describe(schedules)}.")
         val body = set.body as SetSchedule
+        val expectedType = ClassPathCommandTypes.of().nameOf(set.ref.type, command.javaClass)
+            ?: CommandTypes.SIMPLE_NAMES.nameOf(set.ref.type, command.javaClass)
+        if (body.commandType != expectedType) {
+            throw AssertionError("Expected $key to schedule $expectedType but it scheduled ${body.commandType}.")
+        }
         val scheduled = CODEC.decodeTree(body.command, command.javaClass)
         val differences = StructuralDiff.ofCommands(command, scheduled, "command") +
             (rule?.let { StructuralDiff.of(it, body.rule, "rule") }.orEmpty())
