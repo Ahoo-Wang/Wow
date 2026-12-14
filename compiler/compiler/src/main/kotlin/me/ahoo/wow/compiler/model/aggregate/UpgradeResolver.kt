@@ -23,8 +23,10 @@ import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.annotation.Upgrade
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
+import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.sourceName
+import me.ahoo.wow.compiler.model.symbol.unreachableDeclaration
 
 /**
  * An `@Upgrade` function as the model processor read it: the event it upgrades, by its qualified name
@@ -96,11 +98,16 @@ internal object UpgradeResolver {
             if (function.isPrivate()) {
                 add("upgrade $name is private: the generated model calls it")
             }
-            val privateOwner = generateSequence(function.parentDeclaration) { it.parentDeclaration }
-                .firstOrNull { it.isPrivate() }
-            if (privateOwner != null) {
+            if (function.isKotlinProtected()) {
                 add(
-                    "upgrade $name is declared in private ${privateOwner.simpleName.asString()}: " +
+                    "upgrade $name is protected: the generated model calls it from outside the class, " +
+                        "so it is public or internal",
+                )
+            }
+            function.parentDeclaration?.unreachableDeclaration()?.let { unreachableOwner ->
+                val visibility = if (unreachableOwner.isPrivate()) "private" else "protected"
+                add(
+                    "upgrade $name is declared in $visibility ${unreachableOwner.simpleName.asString()}: " +
                         "the generated model names it",
                 )
             }

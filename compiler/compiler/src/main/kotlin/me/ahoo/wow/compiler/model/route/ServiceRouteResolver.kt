@@ -36,6 +36,7 @@ import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.sourceName
+import me.ahoo.wow.compiler.model.symbol.unreachableReason
 import me.ahoo.wow.manifest.Manifest
 
 /** A parameter of a service route's function, as its binding passes it. */
@@ -215,6 +216,11 @@ internal object ServiceRouteResolver {
         fun checkFunction(function: KSFunctionDeclaration, owner: KSClassDeclaration?, name: String) {
             if (owner == null || owner.classKind != ClassKind.CLASS) {
                 problems += "service route $where is not a member of a class: the host provides its handler as a bean"
+            } else {
+                owner.unreachableReason()?.let { reason ->
+                    problems += "service route $where's class ${owner.simpleName.asString()} $reason: " +
+                        "the generated provider references it, so it is public or internal"
+                }
             }
             if (function.isPrivate()) {
                 problems += "service route $where is private: the generated provider calls it, so it is public or internal"

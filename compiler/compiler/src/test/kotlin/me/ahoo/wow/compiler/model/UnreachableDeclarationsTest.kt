@@ -20,10 +20,11 @@ import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 
 /**
- * Declarations that generated code cannot reach (#9380): a private or protected `@ServiceRoute` function, an aggregate
- * root whose constructor is private or protected, an `@Upgrade` of a private object or nested inside a private class,
- * and a processor whose constructor is protected. Each is refused by the KSP processor naming the declaration, never
- * leaving the build to fail inside a generated file.
+ * Declarations that generated code cannot reach (#9380, #9411): a private or protected `@ServiceRoute` function or
+ * handler class, an aggregate root or state class or root constructor that is private or protected, an `@Upgrade`
+ * function or enclosing object/class that is private or protected, a `@MountedCommand` that is private or protected,
+ * and a processor class, enclosing class, or constructor that is private or protected. Each is refused by the KSP
+ * processor naming the declaration, never leaving the build to fail inside a generated file.
  */
 @OptIn(ExperimentalCompilerApi::class)
 class UnreachableDeclarationsTest {
@@ -259,20 +260,256 @@ class UnreachableDeclarationsTest {
     }
 
     @Test
-    fun `internal declarations for routes, root constructor, upgrades and processors should still compile`() {
-        val source = SourceFile.kotlin(
-            "InternalControls.kt",
+    fun `a processor nested in a protected or private class should be refused naming the enclosing class`() {
+        refusedNaming(
+            "NestedProcessors.kt",
             """
             package sample
 
             import me.ahoo.wow.api.annotation.AggregateRoot
             import me.ahoo.wow.api.annotation.CreateAggregate
             import me.ahoo.wow.api.annotation.OnEvent
-            import me.ahoo.wow.api.annotation.Revision
+            import me.ahoo.wow.api.annotation.Projection
+            import me.ahoo.wow.api.subscribe.StateEvent
+
+            @CreateAggregate
+            data class Ping(val owner: String)
+            data class Ponged(val owner: String)
+
+            @AggregateRoot
+            class Pinger {
+                fun onCommand(command: Ping): Ponged = Ponged(command.owner)
+                fun onSourcing(event: Ponged) = Unit
+            }
+
+            class Feature {
+                protected class Guarded {
+                    @Projection
+                    class GuardedProjection {
+                        @OnEvent
+                        fun onEvent(event: StateEvent<Pinger>) = Unit
+                    }
+                }
+
+                @Projection
+                protected class DirectProtectedProjection {
+                    @OnEvent
+                    fun onEvent(event: StateEvent<Pinger>) = Unit
+                }
+            }
+
+            private class PrivateFeature {
+                @Projection
+                class HiddenNestedProjection {
+                    @OnEvent
+                    fun onEvent(event: StateEvent<Pinger>) = Unit
+                }
+            }
+            """,
+            "processor GuardedProjection is declared in protected Guarded: the generated subscriptions construct it",
+            "processor DirectProtectedProjection is protected: the generated subscriptions construct it",
+            "processor HiddenNestedProjection is declared in private PrivateFeature: " +
+                "the generated subscriptions construct it",
+        )
+    }
+
+    @Test
+    fun `a service route in a private, protected, or nested unreachable class should be refused naming the class`() {
+        refusedNaming(
+            "UnreachableRouteClasses.kt",
+            """
+            package sample
+
             import me.ahoo.wow.api.annotation.RouteMethod
-            import me.ahoo.wow.api.annotation.Saga
             import me.ahoo.wow.api.annotation.ServiceRoute
+
+            data class Entry(val id: String)
+
+            private class PrivateShopRoutes {
+                @ServiceRoute(method = RouteMethod.GET, path = "private-entries/{id}")
+                suspend fun privateEntry(id: String): Entry = Entry(id)
+            }
+
+            class Holder {
+                protected class ProtectedShopRoutes {
+                    @ServiceRoute(method = RouteMethod.GET, path = "protected-entries/{id}")
+                    suspend fun protectedEntry(id: String): Entry = Entry(id)
+                }
+
+                protected class Guarded {
+                    class NestedShopRoutes {
+                        @ServiceRoute(method = RouteMethod.GET, path = "nested-entries/{id}")
+                        suspend fun nestedEntry(id: String): Entry = Entry(id)
+                    }
+                }
+            }
+            """,
+            "service route PrivateShopRoutes.privateEntry's class PrivateShopRoutes is private: " +
+                "the generated provider references it, so it is public or internal",
+            "service route ProtectedShopRoutes.protectedEntry's class ProtectedShopRoutes is protected: " +
+                "the generated provider references it, so it is public or internal",
+            "service route NestedShopRoutes.nestedEntry's class NestedShopRoutes is declared in protected Guarded: " +
+                "the generated provider references it, so it is public or internal",
+        )
+    }
+
+    @Test
+    fun `an aggregate root or state that is private, protected, or nested in one should be refused naming it`() {
+        refusedNaming(
+            "UnreachableRoots.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.CreateAggregate
+
+            @CreateAggregate
+            data class OpenOrder(val owner: String)
+            data class OrderOpened(val owner: String)
+
+            class OrderState {
+                fun onSourcing(event: OrderOpened) = Unit
+            }
+
+            private class HiddenState {
+                fun onSourcing(event: OrderOpened) = Unit
+            }
+
+            class Holder {
+                @AggregateRoot
+                protected class ProtectedOrder(private val state: OrderState) {
+                    fun onCommand(command: OpenOrder): OrderOpened = OrderOpened(command.owner)
+                }
+
+                protected class Guarded {
+                    @AggregateRoot
+                    class NestedOrder {
+                        fun onCommand(command: OpenOrder): OrderOpened = OrderOpened(command.owner)
+                        fun onSourcing(event: OrderOpened) = Unit
+                    }
+                }
+            }
+
+            @AggregateRoot
+            private class PrivateOrder(private val state: HiddenState) {
+                fun onCommand(command: OpenOrder): OrderOpened = OrderOpened(command.owner)
+            }
+            """,
+            "aggregate root ProtectedOrder is protected: the generated model constructs it, " +
+                "so it is public or internal",
+            "aggregate root NestedOrder is declared in protected Guarded: the generated model constructs it, " +
+                "so it is public or internal",
+            "aggregate root PrivateOrder is private: the generated model constructs it, " +
+                "so it is public or internal",
+            "state HiddenState is private: the generated model constructs it, so it is public or internal",
+        )
+    }
+
+    @Test
+    fun `an upgrade in a protected object, protected class, or protected override should be refused naming it`() {
+        refusedNaming(
+            "ProtectedUpgrades.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.CreateAggregate
+            import me.ahoo.wow.api.annotation.Revision
             import me.ahoo.wow.api.annotation.Upgrade
+            import tools.jackson.databind.node.ObjectNode
+
+            @CreateAggregate
+            data class OpenOrder(val owner: String)
+
+            @Revision(4)
+            data class OrderOpened(val owner: String)
+
+            @AggregateRoot
+            class Order(private val state: OrderState) {
+                fun onCommand(command: OpenOrder): OrderOpened = OrderOpened(command.owner)
+            }
+
+            class OrderState {
+                fun onSourcing(event: OrderOpened) = Unit
+            }
+
+            class Holder {
+                protected object OrderUpgrades {
+                    @Upgrade(event = OrderOpened::class, from = 1)
+                    fun openedFrom1(node: ObjectNode): ObjectNode = node
+                }
+
+                protected class GuardedUpgrades {
+                    companion object {
+                        @Upgrade(event = OrderOpened::class, from = 2)
+                        fun openedFrom2(node: ObjectNode): ObjectNode = node
+                    }
+                }
+            }
+
+            open class BaseUpgrades {
+                protected open fun openedFrom3(node: ObjectNode): ObjectNode = node
+            }
+
+            object OverridingUpgrades : BaseUpgrades() {
+                @Upgrade(event = OrderOpened::class, from = 3)
+                protected override fun openedFrom3(node: ObjectNode): ObjectNode = node
+            }
+            """,
+            "upgrade sample.Holder.OrderUpgrades.openedFrom1 is declared in protected OrderUpgrades: " +
+                "the generated model names it",
+            "upgrade sample.Holder.GuardedUpgrades.Companion.openedFrom2 is declared in protected GuardedUpgrades: " +
+                "the generated model names it",
+            "upgrade sample.OverridingUpgrades.openedFrom3 is protected: the generated model calls it from outside " +
+                "the class, so it is public or internal",
+        )
+    }
+
+    @Test
+    fun `a mounted command that is private, protected, or nested in one should be refused naming it`() {
+        refusedNaming(
+            "UnreachableMountedCommands.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.CreateAggregate
+            import me.ahoo.wow.api.annotation.MountedCommand
+
+            @CreateAggregate
+            data class OpenOrder(val owner: String)
+            data class OrderOpened(val owner: String)
+
+            @AggregateRoot
+            class Order {
+                fun onCommand(command: OpenOrder): OrderOpened = OrderOpened(command.owner)
+                fun onSourcing(event: OrderOpened) = Unit
+            }
+
+            @MountedCommand(aggregate = "order")
+            private data class PrivateMounted(val owner: String)
+
+            class Holder {
+                protected class Guarded {
+                    @MountedCommand(aggregate = "order")
+                    data class NestedMounted(val owner: String)
+                }
+            }
+            """,
+            "mounted command PrivateMounted is private: the generated model names it, so it is public or internal",
+            "mounted command NestedMounted is declared in protected Guarded: the generated model names it, " +
+                "so it is public or internal",
+        )
+    }
+
+    @Test
+    fun `internal declarations for routes, root constructor, upgrades and processors should still compile`() {
+        val source = SourceFile.kotlin(
+            "InternalControls.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.*
             import me.ahoo.wow.api.subscribe.StateEvent
             import tools.jackson.databind.node.ObjectNode
 
@@ -282,12 +519,17 @@ class UnreachableDeclarationsTest {
             @Revision(2)
             data class OrderOpened(val owner: String)
 
-            @AggregateRoot
-            class Order internal constructor(private val state: OrderState) {
-                fun onCommand(command: OpenOrder): OrderOpened = OrderOpened(command.owner)
+            internal class InternalScope {
+                @AggregateRoot
+                internal class Order internal constructor(private val state: OrderState) {
+                    fun onCommand(command: OpenOrder): OrderOpened = OrderOpened(command.owner)
+                }
+
+                @MountedCommand(aggregate = "order")
+                internal data class RelayOrder(val owner: String)
             }
 
-            class OrderState {
+            internal class OrderState {
                 fun onSourcing(event: OrderOpened) = Unit
             }
 
@@ -298,13 +540,13 @@ class UnreachableDeclarationsTest {
 
             data class Entry(val id: String)
 
-            class ShopRoutes {
+            internal class ShopRoutes {
                 @ServiceRoute(method = RouteMethod.GET, path = "entries/{id}")
                 internal suspend fun entry(id: String): Entry = Entry(id)
             }
 
             @Saga
-            class OrderSaga internal constructor() {
+            internal class OrderSaga internal constructor() {
                 @OnEvent
                 fun onOpened(event: StateEvent<OrderState>) = Unit
             }
