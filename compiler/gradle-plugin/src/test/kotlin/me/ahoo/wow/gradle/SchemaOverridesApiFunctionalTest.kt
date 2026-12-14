@@ -358,4 +358,127 @@ class SchemaOverridesApiFunctionalTest {
             mapOf("type" to "string", "format" to "decimal", "x-wow-class" to "shared.Money"),
         )
     }
+
+    private fun writePlainMoneySource(root: File, modulePath: String) {
+        write(
+            root,
+            "$modulePath/src/main/kotlin/shared/Money.kt",
+            """
+            package shared
+
+            data class Money(val cents: Long, val currency: String)
+            """,
+        )
+    }
+
+    @Test
+    fun `api module schemaOverrides for a plain bean are forwarded to downstream domain KSP query leaves`(
+        @TempDir root: File,
+    ) {
+        settings(root, "commerce", "shared-api", "shop-domain")
+        module(
+            root,
+            "shared-api",
+            WowPlugin.API_ID,
+            extra = """
+            wow {
+                schemaOverrides.put("shared.Money", ${"\"\"\""}{"type":"string"}${"\"\"\""})
+            }
+            """,
+        )
+        writePlainMoneySource(root, "shared-api")
+        module(
+            root,
+            "shop-domain",
+            WowPlugin.ID,
+            dependencies = """implementation(project(":shared-api"))""",
+            extra = """wow { contractPackage = "shop" }""",
+        )
+        writeOrderDomainSources(root)
+
+        val first = runner(root, ":shop-domain:${WowPlugin.GENERATE_FRAGMENT_TASK}", "--configuration-cache").build()
+        first.task(":shop-domain:${WowPlugin.GENERATE_FRAGMENT_TASK}")?.outcome.assert()
+            .isEqualTo(TaskOutcome.SUCCESS)
+        val queryProperties = File(root, "shop-domain/build/generated/ksp/main/kotlin/shop/OrderStateProperties.kt")
+        queryProperties.readText().assert()
+            .contains("STATE__TOTAL")
+            .doesNotContain("STATE__TOTAL__CENTS")
+            .doesNotContain("STATE__TOTAL__CURRENCY")
+
+        val upToDate = runner(root, ":shop-domain:${WowPlugin.GENERATE_FRAGMENT_TASK}", "--configuration-cache").build()
+        upToDate.task(":shop-domain:kspKotlin")?.outcome.assert().isEqualTo(TaskOutcome.UP_TO_DATE)
+        upToDate.task(":shop-domain:${WowPlugin.GENERATE_FRAGMENT_TASK}")?.outcome.assert()
+            .isEqualTo(TaskOutcome.UP_TO_DATE)
+
+        // Removing the override from shared-api must invalidate KSP so query properties re-generate with bean fields.
+        module(root, "shared-api", WowPlugin.API_ID)
+        val removed = runner(root, ":shop-domain:${WowPlugin.GENERATE_FRAGMENT_TASK}", "--configuration-cache").build()
+        removed.task(":shop-domain:kspKotlin")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        removed.task(":shop-domain:${WowPlugin.GENERATE_FRAGMENT_TASK}")?.outcome.assert()
+            .isEqualTo(TaskOutcome.SUCCESS)
+        queryProperties.readText().assert()
+            .contains("STATE__TOTAL__CENTS")
+            .contains("STATE__TOTAL__CURRENCY")
+    }
+
+    @Test
+    fun `packaged api jar schemaOverrides for a plain bean are forwarded to downstream domain KSP query leaves`(
+        @TempDir root: File,
+    ) {
+        val producerRoot = File(root, "producer").apply { mkdirs() }
+        settings(producerRoot, "producer", "shared-api")
+        module(
+            producerRoot,
+            "shared-api",
+            WowPlugin.API_ID,
+            extra = """
+            wow {
+                schemaOverrides.put("shared.Money", ${"\"\"\""}{"type":"string"}${"\"\"\""})
+            }
+            """,
+        )
+        writePlainMoneySource(producerRoot, "shared-api")
+        runner(producerRoot, ":shared-api:jar").build()
+        val apiJar = File(producerRoot, "shared-api/build/libs/shared-api.jar").invariantSeparatorsPath
+
+        val consumerRoot = File(root, "consumer").apply { mkdirs() }
+        settings(consumerRoot, "consumer", "shop-domain")
+        module(
+            consumerRoot,
+            "shop-domain",
+            WowPlugin.ID,
+            dependencies = """implementation(files("$apiJar"))""",
+            extra = """wow { contractPackage = "shop" }""",
+        )
+        writeOrderDomainSources(consumerRoot)
+
+        val result = runner(
+            consumerRoot,
+            ":shop-domain:${WowPlugin.GENERATE_FRAGMENT_TASK}",
+            "--configuration-cache",
+        ).build()
+        result.task(":shop-domain:${WowPlugin.GENERATE_FRAGMENT_TASK}")?.outcome.assert()
+            .isEqualTo(TaskOutcome.SUCCESS)
+        val queryProperties =
+            File(consumerRoot, "shop-domain/build/generated/ksp/main/kotlin/shop/OrderStateProperties.kt")
+        queryProperties.readText().assert()
+            .contains("STATE__TOTAL")
+            .doesNotContain("STATE__TOTAL__CENTS")
+            .doesNotContain("STATE__TOTAL__CURRENCY")
+
+        // Replacing the packaged jar without overrides must invalidate collectWowQueryLeaves and KSP even on CC hit.
+        module(producerRoot, "shared-api", WowPlugin.API_ID)
+        runner(producerRoot, ":shared-api:jar").build()
+        val updated = runner(
+            consumerRoot,
+            ":shop-domain:${WowPlugin.GENERATE_FRAGMENT_TASK}",
+            "--configuration-cache",
+        ).build()
+        updated.task(":shop-domain:kspKotlin")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        updated.task(":shop-domain:${WowPlugin.GENERATE_FRAGMENT_TASK}")?.outcome.assert()
+            .isEqualTo(TaskOutcome.SUCCESS)
+        queryProperties.readText().assert()
+            .contains("STATE__TOTAL__CENTS")
+            .contains("STATE__TOTAL__CURRENCY")
+    }
 }

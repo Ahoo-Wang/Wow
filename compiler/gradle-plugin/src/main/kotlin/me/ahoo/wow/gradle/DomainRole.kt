@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.gradle
 
+import groovy.json.JsonSlurper
 import me.ahoo.wow.gradle.WowArtifacts.GROUP
 import me.ahoo.wow.gradle.WowArtifacts.declares
 import me.ahoo.wow.gradle.WowArtifacts.documentationAttributes
@@ -29,8 +30,10 @@ import me.ahoo.wow.gradle.WowPlugin.Companion.missingKotlinJvm
 import me.ahoo.wow.gradle.WowPlugin.Companion.missingKsp
 import me.ahoo.wow.gradle.WowPlugin.Companion.requireKotlin
 import me.ahoo.wow.gradle.WowPlugin.Companion.version
+import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.Project
+import org.gradle.api.Task
 import org.gradle.api.artifacts.ArtifactView
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
@@ -38,19 +41,29 @@ import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.attributes.Category
 import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.attributes.Usage
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.FileCollection
 import org.gradle.api.file.FileTree
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.plugins.UnknownPluginException
+import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Provider
+import org.gradle.api.provider.SetProperty
+import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.api.tasks.TaskAction
 import org.gradle.jvm.toolchain.JavaToolchainService
 import org.gradle.language.jvm.tasks.ProcessResources
 import org.gradle.process.CommandLineArgumentProvider
+import java.io.File
+import java.util.zip.ZipFile
 
 /**
  * The domain role of a project ([domain]: `me.ahoo.wow`, and `me.ahoo.wow.service` on its own sources): the Wow
@@ -81,17 +94,18 @@ internal object DomainRole {
     private fun configureDomain(project: Project, extension: WowExtension, id: String) {
         requireKotlin(project.path, kotlinPluginVersion(project))
         wowDependencies(project, JavaPlugin.IMPLEMENTATION_CONFIGURATION_NAME, KERNEL)
-        configureKsp(project, extension, id)
+        val sourceSets = project.extensions.getByType(SourceSetContainer::class.java)
+        val main = sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME)
+        val runtimeClasspath = project.configurations.named(main.runtimeClasspathConfigurationName)
+        val compileClasspath = project.configurations.getByName(main.compileClasspathConfigurationName)
+        val classpathResources = resourcesOf(project, runtimeClasspath.get())
+        configureKsp(project, extension, id, classpathResources)
         // Keeps Jackson 3 aligned to the project's Spring Boot BOM on every build class path (never published).
         AlignJackson.register(project, extension)
         // Its tests run Wow's JSON, and a service's runtime too.
         CheckJackson.register(project, service = id == WowPlugin.SERVICE_ID)
 
         val tools = toolsConfiguration(project)
-        val sourceSets = project.extensions.getByType(SourceSetContainer::class.java)
-        val main = sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME)
-        val runtimeClasspath = project.configurations.named(main.runtimeClasspathConfigurationName)
-        val compileClasspath = project.configurations.getByName(main.compileClasspathConfigurationName)
         // The tests see the contracts of the build's api modules on their class paths, their own api's included: most
         // use its <Context>Contract. Main never does: the module's contract comes from compiling it.
         // A service module derives them for every source set itself (ServiceRole), published peers' included.
@@ -111,7 +125,7 @@ internal object DomainRole {
             task.classpath.from(
                 main.output.classesDirs,
                 classesOf(project, runtimeClasspath.get()),
-                resourcesOf(project, runtimeClasspath.get()),
+                classpathResources,
             )
             task.tools.from(tools)
             // The module's classes are read on the JVM that compiled them, not on the Gradle daemon's.
@@ -252,12 +266,33 @@ internal object DomainRole {
      * build script puts no KSP beside a module's own (a 9.x module of a staged migration). Without it, the module fails
      * naming the line to add ([missingKsp]).
      */
-    private fun configureKsp(project: Project, extension: WowExtension, id: String) {
+    private fun configureKsp(
+        project: Project,
+        extension: WowExtension,
+        id: String,
+        classpathResources: FileCollection,
+    ) {
         applyKsp(project, id)
         kspArg(project, MODEL_OPTION, "generate")
         kspArg(project, MODULE_OPTION, fragmentName(project.path))
         kspArg(project, ContextArgument(extension.context))
-        kspArg(project, QueryLeavesArgument(extension.queryLeaves, extension.schemaOverrides.keySet()))
+        val collectLeaves = project.tasks.register(COLLECT_QUERY_LEAVES_TASK, CollectQueryLeaves::class.java) { task ->
+            task.description = "Collects query leaves from this module and its classpath's schema overrides."
+            task.queryLeaves.set(extension.queryLeaves)
+            task.schemaOverrides.set(extension.schemaOverrides.keySet())
+            task.classpathResources.from(classpathResources)
+            task.outputFile.set(project.layout.buildDirectory.file("wow/query-leaves.txt"))
+        }
+        val leavesFile = collectLeaves.flatMap { it.outputFile }
+        val leavesProvider = leavesFile.map { it.asFile.readText(Charsets.UTF_8) }
+        // Passed on the KSP task's processorOptions (backed by a task output) rather than a CommandLineArgumentProvider
+        // so Gradle evaluates it after upstream api modules' processResources even under the configuration cache, and
+        // never resolves the runtime classpath when build scripts inspect ksp.arguments at configuration time.
+        project.tasks.configureEach { task ->
+            if (task.name.startsWith("ksp")) {
+                bindQueryLeaves(task, leavesFile, leavesProvider)
+            }
+        }
         // Added at once, not when `ksp` resolves: KSP wires a compilation's processors only when it sees a declared
         // one. A wow-compiler the module declares itself takes its place.
         project.configurations.named(KSP_CONFIGURATION) { configuration ->
@@ -339,19 +374,82 @@ internal object DomainRole {
     }
 
     /**
-     * `wow.query.leaves`, only when the module names one: the classes and properties of [queryLeaves] and of the keys of
-     * [schemaOverrides] (what the module declares the schema of), each once, sorted, comma-separated.
+     * Binds [leavesProvider] as `wow.query.leaves` on a KSP 2 task (`KspAATask`) through its public
+     * `getKspConfig().getProcessorOptions()` signature, avoiding a direct class reference across class loaders, and
+     * declares [leavesFile] as an input so [COLLECT_QUERY_LEAVES_TASK] always runs before KSP.
      */
-    internal class QueryLeavesArgument(
-        @get:Input @get:Optional val queryLeaves: Provider<Set<String>>,
-        @get:Input @get:Optional val schemaOverrides: Provider<Set<String>>,
-    ) : CommandLineArgumentProvider {
-        override fun asArguments(): Iterable<String> {
-            val leaves = (queryLeaves.getOrElse(emptySet()) + schemaOverrides.getOrElse(emptySet()))
-                .map(String::trim).filter(String::isNotEmpty).toSortedSet()
-            return if (leaves.isEmpty()) emptyList() else listOf("$QUERY_LEAVES_OPTION=${leaves.joinToString(",")}")
+    internal fun bindQueryLeaves(task: Task, leavesFile: Provider<*>, leavesProvider: Provider<String>) {
+        val getKspConfig = task.javaClass.methods.firstOrNull { it.name == "getKspConfig" && it.parameterCount == 0 }
+            ?: return
+        task.inputs.file(leavesFile)
+        val config = getKspConfig.invoke(task)
+
+        @Suppress("UNCHECKED_CAST")
+        val options = config.javaClass.getMethod("getProcessorOptions").invoke(config) as MapProperty<String, String>
+        options.put(QUERY_LEAVES_OPTION, leavesProvider)
+    }
+
+    /**
+     * Collects `wow.query.leaves` from the module's own [queryLeaves] and [schemaOverrides] keys plus every
+     * `META-INF/wow/schema-overrides.json` on [classpathResources], writing the sorted comma-separated list to
+     * [outputFile]. Using a task output preserves upstream task ordering and configuration-cache compatibility.
+     */
+    @CacheableTask
+    internal abstract class CollectQueryLeaves : DefaultTask() {
+        @get:Input
+        abstract val queryLeaves: SetProperty<String>
+
+        @get:Input
+        abstract val schemaOverrides: SetProperty<String>
+
+        @get:Classpath
+        abstract val classpathResources: ConfigurableFileCollection
+
+        @get:OutputFile
+        abstract val outputFile: RegularFileProperty
+
+        @TaskAction
+        fun collect() {
+            val leaves = (
+                queryLeaves.get() +
+                    schemaOverrides.get() +
+                    schemaOverrideKeys(classpathResources.files)
+                ).map(String::trim).filter(String::isNotEmpty).toSortedSet()
+            outputFile.get().asFile.apply { parentFile.mkdirs() }
+                .writeText(leaves.joinToString(","), Charsets.UTF_8)
         }
     }
+
+    /**
+     * The override keys declared in every `META-INF/wow/schema-overrides.json` ([ApiRole.SCHEMA_OVERRIDES_RESOURCE])
+     * found across [entries] (processed resource directories and jars).
+     */
+    internal fun schemaOverrideKeys(entries: Iterable<File>): Set<String> = buildSet {
+        entries.forEach { entry ->
+            val text = when {
+                entry.isDirectory -> File(entry, ApiRole.SCHEMA_OVERRIDES_RESOURCE)
+                    .takeIf(File::isFile)?.readText(Charsets.UTF_8)
+                entry.isFile && entry.extension.lowercase() in ARCHIVE_EXTENSIONS -> ZipFile(entry).use { zip ->
+                    zip.getEntry(ApiRole.SCHEMA_OVERRIDES_RESOURCE)?.let { resource ->
+                        zip.getInputStream(resource).reader(Charsets.UTF_8).readText()
+                    }
+                }
+                else -> null
+            } ?: return@forEach
+            addAll(parseSchemaOverrideKeys(text))
+        }
+    }
+
+    /** The keys of the `"overrides"` object in a `META-INF/wow/schema-overrides.json` document; empty if malformed. */
+    internal fun parseSchemaOverrideKeys(text: String): Set<String> {
+        val root = runCatching { JsonSlurper().parseText(text) as? Map<*, *> }.getOrNull() ?: return emptySet()
+        val overrides = root[SCHEMA_OVERRIDES_KEY] as? Map<*, *> ?: return emptySet()
+        return overrides.keys.filterIsInstance<String>().toSet()
+    }
+
+    internal const val COLLECT_QUERY_LEAVES_TASK = "collectWowQueryLeaves"
+    private const val SCHEMA_OVERRIDES_KEY = "overrides"
+    private val ARCHIVE_EXTENSIONS = setOf("jar", "zip")
 
     private const val COMPILER = "wow-compiler"
     private const val KERNEL = "wow-kernel"

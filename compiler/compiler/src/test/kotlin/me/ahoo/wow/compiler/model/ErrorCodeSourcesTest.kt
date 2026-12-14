@@ -124,6 +124,83 @@ class ErrorCodeSourcesTest {
         ErrorCodeResolver.literal("object A {\r\n    const val X = \"a.x\"\r\n}", LINES, "X").assert().isNull()
     }
 
+    @Test
+    fun `a Java error code concatenated across lines should fail the compilation instead of truncating`() {
+        val javaErrors = SourceFile.java(
+            "OrderErrors.java",
+            """
+            package sample;
+
+            import me.ahoo.wow.api.annotation.ErrorCode;
+
+            public final class OrderErrors {
+                @ErrorCode(description = "Out of stock.")
+                public static final String OUT_OF_STOCK = "shop.out"
+                    + "_of_stock";
+
+                @ErrorCode(description = "Comment before plus.")
+                public static final String COMMENTED = "shop.com" // split
+                    + "_mented";
+
+                @ErrorCode(description = "Block comment before plus.")
+                public static final String BLOCKED = "shop.block" /* split */ + "_ed";
+            }
+            """.trimIndent(),
+        )
+        val (compilation, result) = compileModel("generate", context, javaErrors)
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert().contains(
+            "@ErrorCode property sample.OrderErrors.OUT_OF_STOCK must be initialized with a string literal without templates",
+            "@ErrorCode property sample.OrderErrors.COMMENTED must be initialized with a string literal without templates",
+            "@ErrorCode property sample.OrderErrors.BLOCKED must be initialized with a string literal without templates",
+        )
+        ManifestFragmentFixtures.fragments(compilation).assert().isEmpty()
+    }
+
+    @Test
+    fun `a Java error code with trailing comments or a semicolon on the next line should still be read`() {
+        val javaErrors = SourceFile.java(
+            "FormattedErrors.java",
+            """
+            package sample;
+
+            import me.ahoo.wow.api.annotation.ErrorCode;
+
+            public final class FormattedErrors {
+                @ErrorCode(status = 409)
+                public static final String HELD = "orders.held"
+                    // trailing comment
+                    ;
+
+                @ErrorCode(status = 400)
+                public static final String CLOSED = "orders.closed" /* inline */ ;
+            }
+            """.trimIndent(),
+        )
+        errorsOf(javaErrors).assert().containsExactly(
+            ErrorManifest("orders.closed", 400),
+            ErrorManifest("orders.held", 409),
+        )
+    }
+
+    @Test
+    fun `literal end detection should handle trivia, comments, and EOF for both Kotlin and Java`() {
+        // Kotlin: trailing tab/block comment/newline/EOF/brace accepted; block comment before + or unclosed rejected.
+        ErrorCodeResolver.literal("const val X = \"a.x\"\t/* ok */", 1, "X").assert().isEqualTo("a.x")
+        ErrorCodeResolver.literal("const val X = \"a.x\" /* ok */\nconst val Y = \"a.y\"", 1, "X").assert()
+            .isEqualTo("a.x")
+        ErrorCodeResolver.literal("const val X = \"a.x\" /* split */ + \"b\"", 1, "X").assert().isNull()
+        ErrorCodeResolver.literal("const val X = \"a.x\" /* unclosed", 1, "X").assert().isNull()
+
+        // Java: multiline semicolon after CR/LF and comments accepted; missing semicolon, brace, or + rejected.
+        ErrorCodeResolver.literal("String X = \"a.x\"\r\n\t// note\r\n\t;", 1, "X", java = true).assert()
+            .isEqualTo("a.x")
+        ErrorCodeResolver.literal("String X = \"a.x\"\r\n+ \"b\";", 1, "X", java = true).assert().isNull()
+        ErrorCodeResolver.literal("String X = \"a.x\" // note", 1, "X", java = true).assert().isNull()
+        ErrorCodeResolver.literal("String X = \"a.x\" }", 1, "X", java = true).assert().isNull()
+        ErrorCodeResolver.literal("String X = \"a.x\" /* unclosed", 1, "X", java = true).assert().isNull()
+    }
+
     private companion object {
         const val LINES = 100
     }
