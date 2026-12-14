@@ -79,6 +79,59 @@ function globSource(glob) {
     .join('.*');
 }
 
+const DIFF_ESCAPES = {
+  a: 0x07,
+  b: 0x08,
+  t: 0x09,
+  n: 0x0a,
+  v: 0x0b,
+  f: 0x0c,
+  r: 0x0d,
+  '"': 0x22,
+  '\\': 0x5c,
+};
+
+/** Decodes git's C-quoted diff path (`core.quotePath`) into a UTF-8 string. */
+function unquoteDiffPath(quoted) {
+  const bytes = [];
+  for (let i = 0; i < quoted.length;) {
+    if (quoted[i] === '\\' && i + 1 < quoted.length) {
+      const next = quoted[i + 1];
+      if (/^[0-7]{3}/.test(quoted.slice(i + 1, i + 4))) {
+        bytes.push(Number.parseInt(quoted.slice(i + 1, i + 4), 8));
+        i += 4;
+      } else if (next in DIFF_ESCAPES) {
+        bytes.push(DIFF_ESCAPES[next]);
+        i += 2;
+      } else {
+        const ch = String.fromCodePoint(quoted.codePointAt(i + 1));
+        bytes.push(...Buffer.from(ch, 'utf8'));
+        i += 1 + ch.length;
+      }
+    } else {
+      const ch = String.fromCodePoint(quoted.codePointAt(i));
+      bytes.push(...Buffer.from(ch, 'utf8'));
+      i += ch.length;
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+/**
+ * The repository path from a unified diff `+++ ` header: strips git's trailing
+ * TAB separator (added for paths with spaces) and decodes C-quoted paths
+ * (non-ASCII bytes, quotes, backslashes, control characters).
+ */
+function parseDiffPath(header) {
+  const raw = header.slice(4).replace(/\t.*$/, '');
+  if (raw === '/dev/null') return null;
+  const path =
+    raw.startsWith('"') && raw.endsWith('"')
+      ? unquoteDiffPath(raw.slice(1, -1))
+      : raw;
+  return path.startsWith('b/') ? path.slice(2) : path;
+}
+
 /** The lines a unified diff (`-U0`) adds or changes, by the new file's path. */
 export function changedLines(diff) {
   const changed = new Map();
@@ -86,7 +139,7 @@ export function changedLines(diff) {
   let line = 0;
   for (const text of diff.split('\n')) {
     if (text.startsWith('+++ ')) {
-      file = text === '+++ /dev/null' ? null : text.slice(6);
+      file = parseDiffPath(text);
       continue;
     }
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);

@@ -95,6 +95,68 @@ test('a unified diff gives the lines each file adds or changes', () => {
   assert.equal(changed.has('gone.kt'), false);
 });
 
+test('diff headers with spaces, non-ASCII octal escapes, quotes, backslashes and tabs decode to repository paths (#8724)', () => {
+  const spacePath = 'typescript/wow-client/src/file with space.ts';
+  const unicodePath = 'typescript/wow-client/src/中文.ts';
+  const unicodeSpacePath = 'typescript/wow-client/src/中文 file.ts';
+  const specialPath = 'typescript/wow-client/src/a"b\\c\td.ts';
+  const diff = [
+    `diff --git a/${spacePath} b/${spacePath}`,
+    `--- a/${spacePath}\t`,
+    `+++ b/${spacePath}\t`,
+    '@@ -1,0 +2,2 @@',
+    '+export const c = 3;',
+    '+export const d = 4;',
+    'diff --git "a/typescript/wow-client/src/\\344\\270\\255\\346\\226\\207.ts" "b/typescript/wow-client/src/\\344\\270\\255\\346\\226\\207.ts"',
+    '--- "a/typescript/wow-client/src/\\344\\270\\255\\346\\226\\207.ts"',
+    '+++ "b/typescript/wow-client/src/\\344\\270\\255\\346\\226\\207.ts"',
+    '@@ -1,0 +2,1 @@',
+    '+export const e = 5;',
+    '--- "a/typescript/wow-client/src/\\344\\270\\255\\346\\226\\207 file.ts"\t',
+    '+++ "b/typescript/wow-client/src/\\344\\270\\255\\346\\226\\207 file.ts"\t',
+    '@@ -1,0 +1 @@',
+    '+export const f = 6;',
+    '--- "a/typescript/wow-client/src/a\\"b\\\\c\\td.ts"',
+    '+++ "b/typescript/wow-client/src/a\\"b\\\\c\\td.ts"',
+    '@@ -1,0 +3 @@',
+    '+export const g = 7;',
+    '--- "a/typescript/wow-client/src/deleted \\344\\270\\255.ts"',
+    '+++ /dev/null',
+    '@@ -1 +0,0 @@',
+    '-gone',
+  ].join('\n');
+
+  const changed = changedLines(diff);
+  assert.deepEqual([...changed.get(spacePath)], [2, 3]);
+  assert.deepEqual([...changed.get(unicodePath)], [2]);
+  assert.deepEqual([...changed.get(unicodeSpacePath)], [1]);
+  assert.deepEqual([...changed.get(specialPath)], [3]);
+  assert.equal(changed.size, 4);
+
+  const coverage = new Map([
+    [
+      spacePath,
+      new Map([
+        [2, 'missed'],
+        [3, 'missed'],
+      ]),
+    ],
+  ]);
+  const verdict = patchVerdict({
+    changed,
+    coverage,
+    kinds: new Set(['wow-client']),
+  });
+  assert.equal(verdict.counted, 2);
+  assert.equal(verdict.state, 'fail');
+  assert.deepEqual(verdict.uncovered, [`${spacePath}:2`, `${spacePath}:3`]);
+  assert.deepEqual(verdict.noData, [
+    unicodePath,
+    unicodeSpacePath,
+    specialPath,
+  ]);
+});
+
 test('main sources are Kotlin and Java main code and the packages’ sources, not tests or types', () => {
   for (const path of [
     KT,
