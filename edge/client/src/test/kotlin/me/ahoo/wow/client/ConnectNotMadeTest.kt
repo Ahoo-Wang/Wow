@@ -14,6 +14,7 @@
 package me.ahoo.wow.client
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -21,12 +22,14 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.net.Authenticator
 import java.net.CookieHandler
 import java.net.ProxySelector
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpConnectTimeoutException
+import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpTimeoutException
@@ -39,9 +42,9 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /**
  * An attempt whose connection is not made within the request's bound (#6993). The JDK's own request timeout, which
@@ -83,14 +86,23 @@ class ConnectNotMadeTest {
     /** A node whose connection is never made: nothing listens behind [Unmade]'s address for it. */
     private val unmade = URI.create("http://127.0.0.1:1")
 
-    private fun transport(client: HttpClient) =
-        HttpTransport(endpoints, ClientMode.Service("basket-service"), client, BOUND, RetryPolicy.NONE, silent = silent)
+    private fun transport(client: HttpClient, verdictGrace: Duration = HttpTransport.VERDICT_GRACE) = HttpTransport(
+        endpoints,
+        ClientMode.Service("basket-service"),
+        client,
+        BOUND,
+        RetryPolicy.NONE,
+        silent = silent,
+        verdictGrace = verdictGrace,
+    )
 
     private fun HttpTransport.send(): Answer<ByteArray> = runBlocking {
-        exchange(
-            PeerRequest("mail", "/mail/box/x", Caller.ANONYMOUS, null, REQUEST_ID, "{}".toByteArray()),
-            Exchange.COMMAND,
-        )
+        withTimeout(10.seconds) {
+            exchange(
+                PeerRequest("mail", "/mail/box/x", Caller.ANONYMOUS, null, REQUEST_ID, "{}".toByteArray()),
+                Exchange.COMMAND,
+            )
+        }
     }
 
     private fun Answer<*>.code(): String? = (this as? Answer.Problem)?.problem?.code
@@ -101,7 +113,7 @@ class ConnectNotMadeTest {
         listed = listOf(unmade, live.base)
         val client = Unmade(unmade, late = 150.milliseconds)
 
-        val answer = transport(client).send()
+        val answer = transport(client, verdictGrace = 5.seconds).send()
 
         answer.assert().describedAs { "${answer.code()}, bypassed ${silent.bypassed("mail")}" }
             .isInstanceOf(Answer.Ok::class.java)
@@ -116,23 +128,23 @@ class ConnectNotMadeTest {
         val live = peer(Reply(200))
         listed = listOf(unmade, live.base)
 
-        transport(Unmade(unmade, late = (-100).milliseconds)).send().assert().isInstanceOf(Answer.Ok::class.java)
+        transport(Unmade(unmade, late = (-100).milliseconds), verdictGrace = 5.seconds).send()
+            .assert().isInstanceOf(Answer.Ok::class.java)
         silent.bypassed("mail").assert().isEmpty()
     }
 
     @Test
     fun `without the JDK's word within the grace, the attempt should end as sent and not answered, as before`() {
-        // Unsent only on positive knowledge: a verdict later than the grace is no verdict.
+        // Unsent only on positive knowledge: a verdict that does not arrive within the grace is no verdict,
+        // and the attempt finishes at the grace rather than waiting for an endless JDK exchange (#8502).
         val live = peer(Reply(200))
         listed = listOf(unmade, live.base)
-        val started = TimeSource.Monotonic.markNow()
 
-        val answer = transport(Unmade(unmade, late = 3.seconds)).send()
+        val answer = transport(Unmade(unmade, late = Duration.INFINITE), verdictGrace = 100.milliseconds).send()
 
         answer.code().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         silent.bypassed("mail").assert().containsExactly(unmade.toString())
         live.taken.assert().isEmpty()
-        started.elapsedNow().assert().describedAs("the bound and at most the grace").isLessThan(BOUND + 2.seconds)
     }
 
     @Test
@@ -141,7 +153,8 @@ class ConnectNotMadeTest {
         val live = peer(Reply(200))
         listed = listOf(unmade, live.base)
 
-        val answer = transport(Unmade(unmade, late = 150.milliseconds, connected = true)).send()
+        val client = Unmade(unmade, late = 150.milliseconds, connected = true)
+        val answer = transport(client, verdictGrace = 5.seconds).send()
 
         answer.code().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         silent.bypassed("mail").assert().containsExactly(unmade.toString())
@@ -150,16 +163,35 @@ class ConnectNotMadeTest {
 
     @Test
     fun `a body slow after the response's head should end at the bound, as before, without waiting for the JDK`() {
-        // The JDK's timer no longer runs once the head is in: the transport's bound alone ends the body.
+        // The JDK's timer no longer runs once the head is in: the transport's bound alone ends the body,
+        // skipping a verdict grace no run could ever reach (#8502).
         val slow = peer(Reply(200, chunks = listOf("{"), holdAfterChunks = true))
         listed = listOf(slow.base)
-        val started = TimeSource.Monotonic.markNow()
 
-        val answer = transport(HttpCommandCaller.client()).send()
+        val answer = transport(HttpCommandCaller.client(), verdictGrace = 1.hours).send()
 
         answer.code().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
-        started.elapsedNow().assert().describedAs("no grace after the head").isLessThan(BOUND + 700.milliseconds)
         silent.bypassed("mail").assert().containsExactly(slow.base.toString().trimEnd('/'))
+    }
+
+    @Test
+    fun `once the response's head has arrived, the transport should skip verdictGrace even if the exchange stays pending`() {
+        // With verdictGrace set to 1 hour, entering the grace branch on an uncompleted exchange after HeadMark.apply
+        // would hit send()'s timeout instead of ending at the bound (#8502).
+        listed = listOf(unmade)
+
+        val client = Unmade(unmade, late = Duration.INFINITE, headArrived = true)
+        val answer = transport(client, verdictGrace = 1.hours).send()
+
+        answer.code().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        silent.bypassed("mail").assert().containsExactly(unmade.toString())
+    }
+
+    @Test
+    fun `negative verdictGrace should be rejected`() {
+        assertThrows<IllegalArgumentException> {
+            transport(HttpCommandCaller.client(), verdictGrace = (-1).milliseconds)
+        }
     }
 
     @Test
@@ -173,7 +205,7 @@ class ConnectNotMadeTest {
         listed = listOf(took.base, live.base)
         val client = Unmade(took.base, late = 150.milliseconds, deliverTo = HttpCommandCaller.client())
 
-        transport(client).send().assert().isInstanceOf(Answer.Ok::class.java)
+        transport(client, verdictGrace = 5.seconds).send().assert().isInstanceOf(Answer.Ok::class.java)
 
         took.taken.map { it.headers["Wow-Request-Id"] }.assert().containsExactly("r-1")
         live.taken.map { it.headers["Wow-Request-Id"] }.assert().containsExactly("r-1")
@@ -190,6 +222,7 @@ class ConnectNotMadeTest {
         private val pending: URI,
         private val late: Duration,
         private val connected: Boolean = false,
+        private val headArrived: Boolean = false,
         private val deliverTo: HttpClient? = null,
         private val delegate: HttpClient = HttpCommandCaller.client(),
     ) : HttpClient() {
@@ -202,7 +235,19 @@ class ConnectNotMadeTest {
             if (request.uri().port != pending.port) return delegate.sendAsync(request, handler)
             attempts.incrementAndGet()
             deliverTo?.sendAsync(request, HttpResponse.BodyHandlers.discarding())
+            if (headArrived) {
+                handler.apply(
+                    object : HttpResponse.ResponseInfo {
+                        override fun statusCode(): Int = 200
+
+                        override fun headers(): HttpHeaders = HttpHeaders.of(emptyMap()) { _, _ -> true }
+
+                        override fun version(): Version = Version.HTTP_1_1
+                    },
+                )
+            }
             val verdict = CompletableFuture<HttpResponse<T>>()
+            if (late.isInfinite()) return verdict
             val after = request.timeout().orElseThrow().toMillis() + late.inWholeMilliseconds
             CompletableFuture.delayedExecutor(after.coerceAtLeast(0), TimeUnit.MILLISECONDS).execute {
                 val failure = if (connected) {
