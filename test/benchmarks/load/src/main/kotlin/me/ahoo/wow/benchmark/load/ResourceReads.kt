@@ -147,10 +147,14 @@ private fun readProcCpu(
     val samples = mutableMapOf<String, Map<String, Any>>()
     val missing = mutableMapOf<String, String>()
     for ((name, pid) in processes) {
-        val stat = procStat?.invoke(pid) ?: try {
-            File("/proc/$pid/stat").readText()
-        } catch (_: IOException) {
-            null
+        val stat = if (procStat != null) {
+            procStat.invoke(pid)
+        } else {
+            try {
+                File("/proc/$pid/stat").readText()
+            } catch (_: IOException) {
+                null
+            }
         }
         if (stat == null) {
             missing[name] = "/proc/$pid/stat could not be read"
