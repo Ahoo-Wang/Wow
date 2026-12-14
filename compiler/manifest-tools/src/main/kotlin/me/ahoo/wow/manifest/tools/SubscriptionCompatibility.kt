@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.manifest.JobManifest
 import me.ahoo.wow.manifest.SubscriptionHandlerManifest
 import me.ahoo.wow.manifest.SubscriptionManifest
 
@@ -151,7 +152,39 @@ internal fun Changes.compareSubscription(path: String, baseline: SubscriptionMan
         current.committed?.let(commands::built),
         "commits",
     )
+    compareJob("$path.job", baseline.job, current.job)
     compareSharedHandlers(path, baseline, current)
+}
+
+/**
+ * A schedule job (`@OnSchedule`): removing a job, renaming it, or changing its [JobManifest.scope] (`SYSTEM` / `TENANT`
+ * / `SHARDED`) breaks, because stored job instances and host configuration belong to the old name and scope, and nodes
+ * of the two releases run the job under different scopes during a rolling upgrade (#9035). Its default schedule rule
+ * (`cron`, `timeZone`, `misfire`) is an operational default overridable by host configuration and is not compared.
+ */
+private fun Changes.compareJob(path: String, baseline: JobManifest?, current: JobManifest?) {
+    when {
+        baseline == null && current == null -> Unit
+        baseline == null -> additive(path, "schedule job ${current!!.name} added")
+        current == null -> breaking(path, "schedule job ${baseline.name} removed")
+        else -> {
+            if (baseline.name != current.name) {
+                breaking(
+                    "$path.name",
+                    "job name changed from ${baseline.name} to ${current.name}: existing job instances and host " +
+                        "configuration belong to the old name",
+                )
+            }
+            if (baseline.scope != current.scope) {
+                breaking(
+                    "$path.scope",
+                    "job scope changed from ${baseline.scope} to ${current.scope}: existing job instances belong to " +
+                        "the old scope and nodes of the two releases run the job under different scopes during a " +
+                        "rolling upgrade",
+                )
+            }
+        }
+    }
 }
 
 private fun Changes.compareDerives(path: String, baseline: List<String>?, current: List<String>?) {
@@ -204,7 +237,7 @@ private fun Changes.compareSharedHandlers(
  * removed breaks, one added is additive. A name removed beside one added may be the same command under another name,
  * which the description says where the gate cannot tell ([ReferencedCommands.hint]).
  */
-private fun Changes.compareCommands(path: String, baseline: List<String>, current: List<String>, noun: String) {
+internal fun Changes.compareCommands(path: String, baseline: List<String>, current: List<String>, noun: String) {
     val added = current - baseline.toSet()
     (baseline - current.toSet()).forEach { removed ->
         breaking(path, "$noun $removed removed${if (added.isEmpty()) "" else commands.hint(removed)}")

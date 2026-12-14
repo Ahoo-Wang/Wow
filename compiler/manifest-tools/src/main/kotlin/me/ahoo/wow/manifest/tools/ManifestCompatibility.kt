@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.ErrorManifest
@@ -132,10 +133,12 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   parameter is matched by where it is read from and its name (`query:limit`). A parameter removed or made required
  *   breaks, and so does a required one added; one moved between the path and the query is one removed and one added; a
  *   parameter's schema and the route's request are inputs and its response an output ([SchemaDirection]); a route that
- *   no longer takes or answers a body, or newly does, breaks. Its refusal codes are documentation for a client that
- *   handles unknown codes, so a code added or removed is additive.
+ *   no longer takes or answers a body, or newly does, breaks. Its refusal codes and its `deprecated` flag are
+ *   documentation for a client, so changing either is additive.
  * - Command creation that accepts more (`NONE` or `REQUIRED` to `ALLOWED`) is additive, any other change breaking; a
- *   produced event removed breaks a client waiting for it.
+ *   produced event removed breaks a client waiting for it. A decided command made `mounted`, or back, breaks, and a
+ *   target removed from a mounted command's `transformsTo` breaks (compared by wire name through [ReferencedCommands],
+ *   like `derives`); changing `system` breaks (already decided by the reserved name prefix on generated Manifests).
  * - A command made internal (`@InternalCommand`) breaks: the public port no longer serves its routes, which its public
  *   clients send. One made public again is additive: the internal port, and the services that call it, keep its
  *   routes either way.
@@ -147,18 +150,30 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   that name it, and so does one whose type changes or that changes between one value and several; one added is
  *   additive.
  * - Disabling snapshots, changing the ownership, a published stream's topic, or dropping its state breaks; so does a
- *   subscription changing its kind, function or source stream, no longer deriving a command, or an `@OnRejected` /
- *   `@OnCommitted` handler no longer taking a command's receipts; a removed `@OnCommitted` handler is a removed
- *   subscription, and an added one additive. The commands a subscription refers to (`derives`, `calls`, `rejected`,
- *   `committed`) are compared by their names on the wire, not by their classes ([ReferencedCommands]): a class moved
+ *   subscription changing its kind, function or source stream, no longer deriving a command, an `@OnRejected` /
+ *   `@OnCommitted` handler no longer taking a command's receipts, or a schedule job removed, renamed or changing its
+ *   `job.scope` (`SYSTEM` / `TENANT` / `SHARDED`, whose stored job instances belong to the old scope and which nodes of
+ *   two releases run under different scopes during a rolling upgrade, #9035); a removed `@OnCommitted` handler is a
+ *   removed subscription, and an added one additive. A subscription's `source.events` and a shared-subscription member
+ *   handler's `events` are additive both ways: they filter the stream whose checkpoint the subscription already holds,
+ *   while `derives` and `calls` guard the commands sent. The commands a subscription refers to (`derives`, `calls`,
+ *   `rejected`, `committed`) and a mounted command's `transformsTo` are compared by their names on the wire, not by
+ *   their classes ([ReferencedCommands]): a class moved
  *   under the same name is no change, a name changed is one removed and one added, and a recorded name a command of
  *   the service, or of a peer whose contract is on the build's class path, keeps as an alias is that command; a
  *   recorded class reference is compared under the name those contracts give it. Of a context whose contract is not
  *   there the gate cannot tell a rename from a removal, which the description says.
+ * - A context error's `retry` advice narrowed or removed (`SAME_REQUEST` or `NEW_REQUEST` to `NONE`, or `NEW_REQUEST`
+ *   to `SAME_REQUEST`) breaks clients following the earlier contract; widening it (`NONE` to retryable, or
+ *   `SAME_REQUEST` to `NEW_REQUEST`) or changing `retryAfter` with the same retry advice is additive (#9035). Top-level
+ *   framework `wow.*` errors' `retry` and `retryAfter` are left to [FrameworkText] (#9045) so framework wording/advice
+ *   updates do not break service baselines.
  * - A marker of `requires` added breaks, on the Manifest, on a context or on an aggregate, a new context's or
  *   aggregate's included: a reader that does not understand it refuses the whole Manifest. One removed is additive.
- * - Descriptions, the state fingerprint (derived from the schema), query indexes, retry budgets and start
- *   positions are not contract and are not compared. An aggregate's or a subscription's `schedules` are not compared
+ * - Descriptions, the state fingerprint (derived from the schema), query indexes, retry budgets, start positions,
+ *   schedule job rule defaults (`job.cron`, `job.timeZone`, `job.misfire`, overridable by host configuration), and
+ *   internal read metadata (`source.eventSchemas`, `source.nullableState`) are not wire contract and are not compared.
+ *   An aggregate's, a subscription's or a shared handler's `schedules` are not compared
  *   as wire contract either, but every command the baseline schedules has its body persisted by pending timers, so
  *   removing it, dropping one of its aliases, or narrowing its stored body schema is [ChangeKind.UNREADABLE] (#8482),
  *   and so is a field its body lost back at a shape the stored value does not read as (#8837). A command that leaves
@@ -226,7 +241,7 @@ internal class Changes(
             breaking("service", "the service was renamed from $baselineService to $currentService")
         }
         compareRequires("requires", baseline.requires, current.requires)
-        compareErrors("errors", baseline.errors, current.errors)
+        compareErrors("errors", baseline.errors, current.errors, compareRetry = false)
         compareNamed(
             "contexts",
             baseline.contexts,
@@ -350,10 +365,28 @@ internal class Changes(
         (current - baseline.toSet()).forEach { additive(path, "$noun $it added") }
     }
 
-    fun compareErrors(path: String, baseline: List<ErrorManifest>, current: List<ErrorManifest>) {
+    fun compareErrors(
+        path: String,
+        baseline: List<ErrorManifest>,
+        current: List<ErrorManifest>,
+        compareRetry: Boolean,
+    ) {
         compareNamed(path, baseline, current, { it.code }, "error code", { entry, old, new ->
             if (old.status != new.status) breaking(entry, "status changed from ${old.status} to ${new.status}")
+            if (compareRetry) compareErrorRetry(entry, old, new)
         })
+    }
+
+    private fun compareErrorRetry(entry: String, old: ErrorManifest, new: ErrorManifest) {
+        if (old.retry != new.retry) {
+            val widened = old.retry == RetryAdvice.NONE ||
+                (old.retry == RetryAdvice.SAME_REQUEST && new.retry == RetryAdvice.NEW_REQUEST)
+            val detail = new.retryAfter?.let { " (retry-after ${it}s)" }.orEmpty()
+            val text = "retry advice changed from ${old.retry} to ${new.retry}$detail"
+            if (widened) additive("$entry.retry", text) else breaking("$entry.retry", text)
+        } else if (old.retryAfter != new.retryAfter) {
+            additive("$entry.retryAfter", "retry-after changed from ${old.retryAfter}s to ${new.retryAfter}s")
+        }
     }
 
     fun compareRoutes(path: String, baseline: List<RouteManifest>, current: List<RouteManifest>) {
@@ -397,7 +430,7 @@ internal class Changes(
             "published stream",
             this::comparePublished,
         )
-        compareErrors("$path.errors", baseline.errors, current.errors)
+        compareErrors("$path.errors", baseline.errors, current.errors, compareRetry = true)
         // Its own commands, those of its schedule jobs, are sent by clients as an aggregate's are; a system
         // command has no alias.
         compareNamed(

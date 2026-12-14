@@ -18,6 +18,7 @@ import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.JsonSubTypes
@@ -765,6 +766,75 @@ class WrittenModelTest {
 
         val readOnly = WrittenModel.of(WriteOnlyContentNullsModel::class.java).let { it.objectOf(it.root)!! }
         readOnly.property("onlyRead")!!.contentNullHandling.assert().isEqualTo(WrittenNode.NullHandling.SKIP)
+    }
+
+    class WmShelf(val label: String = "s") {
+        var seen: Int = 0
+    }
+
+    class WmHoldsShelfAllowGetters(
+        @field:JsonIgnoreProperties(value = ["seen"], allowGetters = true) val shelf: WmShelf = WmShelf(),
+    )
+
+    class WmHoldsShelfTwice(
+        val plain: WmShelf = WmShelf(),
+        @field:JsonIgnoreProperties(value = ["seen"], allowGetters = true) val trimmed: WmShelf = WmShelf(),
+    )
+
+    class WmHoldsShelfContainers(
+        @field:JsonIgnoreProperties(value = ["seen"], allowGetters = true) val list: List<WmShelf> = emptyList(),
+        @field:JsonIgnoreProperties(
+            value = ["seen"],
+            allowGetters = true
+        ) val maybe: Optional<WmShelf> = Optional.empty(),
+        @field:JsonIncludeProperties("label") val included: WmShelf = WmShelf(),
+    )
+
+    class WmHoldsJavaRecord(
+        @field:JsonIgnoreProperties(value = ["code"], allowGetters = true) val item: JavaNullsRecord.Item,
+    )
+
+    @Test
+    fun `WrittenModel reads held values through the holder's contextual deserializer (#9195)`() {
+        val model = WrittenModel.of(WmHoldsShelfAllowGetters::class.java)
+        val shelf = model.objectOf(model.objectOf(model.root)!!.property("shelf")!!.node)!!
+        shelf.property("label")!!.let {
+            it.written.assert().isTrue()
+            it.read.assert().isEqualTo(WrittenNode.Read.CREATOR)
+        }
+        shelf.property("seen")!!.let {
+            it.written.assert().isTrue()
+            it.read.assert().isNull()
+        }
+        shelf.holderReadIgnored.assert().containsExactly("seen")
+        shelf.holderWriteIgnored.assert().isEmpty()
+
+        // Same class held plain and with allowGetters = true shares its serializer but gets two distinct objects.
+        val twice = WrittenModel.of(WmHoldsShelfTwice::class.java)
+        val twiceRoot = twice.objectOf(twice.root)!!
+        twice.objectOf(twiceRoot.property("plain")!!.node)!!.property("seen")!!.read.assert()
+            .isEqualTo(WrittenNode.Read.SETTER)
+        twice.objectOf(twiceRoot.property("trimmed")!!.node)!!.property("seen")!!.read.assert().isNull()
+        twice.objects.filter { it.type.rawClass == WmShelf::class.java }.assert().hasSize(2)
+
+        // Contextual reading applies through containers, references, and @JsonIncludeProperties too.
+        val containers = WrittenModel.of(WmHoldsShelfContainers::class.java)
+        val cRoot = containers.objectOf(containers.root)!!
+        val listElem = containers.objectOf((cRoot.property("list")!!.node as WrittenNode.Array).element)!!
+        listElem.property("seen")!!.read.assert().isNull()
+        val refElem = containers.objectOf((cRoot.property("maybe")!!.node as WrittenNode.Reference).content)!!
+        refElem.property("seen")!!.read.assert().isNull()
+        val included = containers.objectOf(cRoot.property("included")!!.node)!!
+        included.property("seen").assert().isNull()
+        included.holderIncluded.assert().containsExactly("label")
+
+        // For a Java record, contextual @JsonIgnoreProperties drops the record's creator parameter on read too.
+        val recordModel = WrittenModel.of(WmHoldsJavaRecord::class.java)
+        val item = recordModel.objectOf(recordModel.objectOf(recordModel.root)!!.property("item")!!.node)!!
+        item.property("code")!!.let {
+            it.written.assert().isTrue()
+            it.read.assert().isNull()
+        }
     }
 
     /** Each property of [type]'s root object: written or read, its internal name, how it is read, its shapes. */

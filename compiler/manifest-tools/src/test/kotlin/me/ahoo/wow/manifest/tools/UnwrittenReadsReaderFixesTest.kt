@@ -85,7 +85,12 @@ class UnwrittenReadsReaderFixesTest {
                 Row(UpHoldsResult::class.java, it, listOf("held.pin, $KNOCK")),
                 Row(UpHoldsClearedConverter::class.java, it, emptyList()),
                 Row(UpHoldsClearedDeserializer::class.java, it, emptyList()),
-                Row(UpHoldsUnwrappedAnyGetter::class.java, it, emptyList()),
+                Row(
+                    UpHoldsUnwrappedAnyGetter::class.java,
+                    it,
+                    emptyList(),
+                    if (it == Writer.WOW_JSON) listOf("pin, a setter of UpAnyGetterInner") else emptyList(),
+                ),
                 Row(UpHoldsUnwrappedDelegating::class.java, it, emptyList()),
             )
         }

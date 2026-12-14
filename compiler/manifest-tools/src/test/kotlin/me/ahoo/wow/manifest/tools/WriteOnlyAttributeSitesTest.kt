@@ -335,13 +335,6 @@ class WriteOnlyAttributeSitesTest {
             property: String = attribute,
         ) = Row(state, attribute, member, here = UNWRITTEN, property = property)
 
-        private fun refused(
-            state: Class<*>,
-            attribute: String,
-            member: String = "property $attribute",
-            property: String = attribute,
-        ) = Row(state, attribute, member, here = READ, property = property)
-
         /** A member the generation alone builds, which the processor refuses by its marks. */
         private fun marked(state: Class<*>, attribute: String, member: String = "property $attribute") =
             Row(state, attribute, member, here = BUILDS)
@@ -373,7 +366,7 @@ class WriteOnlyAttributeSitesTest {
             unwritten(AttrJavaField::class.java, "getCode", "function getCode", "code"),
             unwritten(AttrJavaSetter::class.java, "getToken", "function getToken", "token"),
             unwritten(AttrJavaBooleanField::class.java, "isOpen", "function isOpen", "open"),
-            refused(JavaAccessSites.Direct::class.java, "getCode", "function getCode", "code"),
+            unwritten(JavaAccessSites.Direct::class.java, "getCode", "function getCode", "code"),
             unwritten(AttrJvmField::class.java, "pin"),
             accepted(AttrReadWriteGetterMarkedSetter::class.java, "shown", MARKS),
             accepted(AttrReadWriteGetterMarkedField::class.java, "mixed", MARKS),

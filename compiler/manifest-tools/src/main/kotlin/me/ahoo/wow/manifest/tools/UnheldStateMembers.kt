@@ -145,11 +145,13 @@ internal object UnheldStateMembers {
         return members.mapNotNull { member ->
             val definitionNames = definitionNamesOf(member, writes, reads)
             val names = internalNamesOf(member, members, definitionNames)
+            val wireNames = wireNamesOf(member, names, writes, reads)
             val held = names.any { it in written } && names.any { it in read }
             val unpairedAnyGetter = unpairedAnyGetterName != null && (
                 unpairedAnyGetterName == member.name || unpairedAnyGetterName in names ||
                     unpairedAnyGetterName == "get${member.name.replaceFirstChar(Char::uppercase)}"
                 )
+            val holderWhy = holderUnheldWhy(owner, wireNames, names.any { it in written })
             when {
                 held -> partialHoldWhy(
                     member,
@@ -159,6 +161,7 @@ internal object UnheldStateMembers {
                 unpairedAnyGetter -> Triple(member.declaring, member.name, Why.UNREAD)
                 // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference.
                 names.any { it in read } -> null
+                holderWhy != null -> Triple(member.declaring, member.name, holderWhy)
                 else -> classifyUnheld(
                     reading,
                     writes,
@@ -177,6 +180,29 @@ internal object UnheldStateMembers {
             }
         }
     }
+
+    /**
+     * Why a holder property's contextual `@JsonIgnoreProperties` / `@JsonIncludeProperties` leaves a member unheld at
+     * [owner]'s position (#9195), bypassing [StateSnapshotProbe], which round-trips [owner]'s class at the root without
+     * the holder's annotations.
+     */
+    private fun holderUnheldWhy(owner: Node.Object, wireNames: Set<String>, isWritten: Boolean): Why? = when {
+        owner.holderIncluded != null && wireNames.none { it in owner.holderIncluded } -> Why.EXCLUDED
+        wireNames.any { it in owner.holderReadIgnored || it in owner.holderWriteIgnored } ->
+            if (isWritten) Why.UNREAD else Why.IGNORED
+        else -> null
+    }
+
+    /** Wire names Jackson assigns to [member] (from definitions owning its accessors or [names]), else [names]. */
+    private fun wireNamesOf(
+        member: Assignable,
+        names: Set<String>,
+        writes: BeanDescription,
+        reads: BeanDescription,
+    ): Set<String> = (writes.findProperties() + reads.findProperties())
+        .filter { def -> def.internalName in names || membersOf(def).any { it.member in member.accessors } }
+        .mapTo(HashSet()) { it.name }
+        .ifEmpty { names }
 
     @Suppress("LongParameterList")
     private fun classifyUnheld(

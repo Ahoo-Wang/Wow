@@ -364,9 +364,11 @@ class UnwrittenReadsCorpusAxesTest {
                     // The class read as narrows the getter, or its type argument: the `Knock` it writes and reads.
                     Row(UcHoldsKnockNarrow::class.java, it, emptyList(), listOf("held.knock.pin, $KNOCK")),
                     Row(UcHoldsBoxNarrow::class.java, it, emptyList(), listOf("held.box.value.pin, $KNOCK")),
-                    // What the class read as writes, an `@JsonAnyGetter`'s entries beside its properties: nothing to say.
-                    Row(UcHoldsGetterAny::class.java, it, emptyList(), emptyList()),
-                    Row(UcGetterAnyHeld::class.java, it, emptyList(), emptyList()),
+                    // What the class read as writes, an `@JsonAnyGetter`'s entries beside its properties: COMMAND_BODY
+                    // skips `@JsonAnyGetter` objects (`CommandBodyJson.properties` returns null), while WOW_JSON
+                    // refuses unwritten properties inside `@JsonAnyGetter` objects (#9180).
+                    Row(UcHoldsGetterAny::class.java, it, emptyList(), if (it == Writer.WOW_JSON) listOf("held.pin, a setter of UcGetterAnyHeld") else emptyList()),
+                    Row(UcGetterAnyHeld::class.java, it, emptyList(), if (it == Writer.WOW_JSON) listOf("pin, a setter of UcGetterAnyHeld") else emptyList()),
                     // The class read as reads `pin` property by property, and nothing writes it.
                     Row(UcHoldsWholeHeld::class.java, it, emptyList(), listOf("held.pin, a setter of UcWholeHeld")),
                     Row(UcWholeHeld::class.java, it, emptyList(), listOf("pin, a setter of UcWholeHeld")),

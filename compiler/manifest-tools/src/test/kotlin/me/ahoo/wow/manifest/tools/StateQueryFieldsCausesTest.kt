@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SnapshotProperties
+import me.ahoo.wow.manifest.copyWith
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -202,9 +203,22 @@ class StateQueryFieldsCausesTest {
     fun `a property Jackson reads and does not write is named with the way to have it written`(@TempDir dir: File) {
         val fragment = File(dir, "fragment.json")
         ManifestJson.write(SchemaIntrospectorFixtures.stateFragment(CausesOpenSecretState::class.java), fragment)
+        // Since #9180 UnwrittenReads refuses the unwritten property inside an @JsonAnyGetter state during completion.
         assertThrows<IllegalStateException> {
             ManifestTools.completeFragment(fragment, File(dir, "completed.json"), OVERRIDES)
-        }.message.assert().contains(
+        }.message.assert().contains("States whose classes read a value Wow's JSON leaves out", "pin, a setter of")
+
+        // StateQueryFields' own remedy for a property Jackson reads and does not write still names having it written.
+        val manifest = SchemaIntrospectorFixtures.stateFragment(CausesOpenSecretState::class.java).copyWith(
+            defs = mapOf(
+                CausesOpenSecretState::class.java.name to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("id" to mapOf("type" to "string")),
+                    "x-wow-class" to CausesOpenSecretState::class.java.name,
+                ),
+            ),
+        )
+        StateQueryFields.problem(StateQueryFields.problems(manifest, javaClass.classLoader)).assert().contains(
             "names state.pin, a property Wow's JSON does not write",
             "have Wow's JSON write ${name("OpenSecretState")}'s property pin, which it reads, under that name: a " +
                 "state's snapshot holds no value Wow's JSON does not write",

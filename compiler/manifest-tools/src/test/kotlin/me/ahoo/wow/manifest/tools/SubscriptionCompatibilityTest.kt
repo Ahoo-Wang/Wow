@@ -14,6 +14,9 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.schedule.JobScope
+import me.ahoo.wow.api.schedule.Misfire
+import me.ahoo.wow.manifest.JobManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
@@ -92,5 +95,45 @@ class SubscriptionCompatibilityTest {
             "BREAKING $saga.committed: handles the commits of [shop.cart.Checkout, shop.cart.Clear] only, not of " +
                 "any derived command",
         )
+    }
+
+    @Test
+    fun `a schedule job's presence, name, and scope should be classified while rule defaults are not compared (#9035)`() {
+        val sub = "$CONTEXT.subscriptions[CartProjector.onItemAdded]"
+        val systemJob = JobManifest("expire-carts", "0 0 3 * * *", "UTC", JobScope.SYSTEM, Misfire.COALESCE)
+        val withJob = baseline.subscription { it.copyWith(job = systemJob) }
+
+        ManifestCompatibility.compare(baseline, withJob).changes.map { it.toString() }.assert()
+            .containsExactly("ADDITIVE $sub.job: schedule job expire-carts added")
+        ManifestCompatibility.compare(withJob, baseline).changes.map { it.toString() }.assert()
+            .containsExactly("BREAKING $sub.job: schedule job expire-carts removed")
+
+        val renamedJob = withJob.subscription { it.copyWith(job = systemJob.copyWith(name = "purge-carts")) }
+        ManifestCompatibility.compare(withJob, renamedJob).changes.map { it.toString() }.assert().containsExactly(
+            "BREAKING $sub.job.name: job name changed from expire-carts to purge-carts: existing job instances and " +
+                "host configuration belong to the old name",
+        )
+
+        for ((from, to) in listOf(
+            JobScope.SYSTEM to JobScope.TENANT,
+            JobScope.TENANT to JobScope.SYSTEM,
+            JobScope.SYSTEM to JobScope.SHARDED,
+            JobScope.SHARDED to JobScope.TENANT,
+        )) {
+            val before = baseline.subscription { it.copyWith(job = systemJob.copyWith(scope = from)) }
+            val after = baseline.subscription { it.copyWith(job = systemJob.copyWith(scope = to)) }
+            ManifestCompatibility.compare(before, after).changes.map { it.toString() }.assert().containsExactly(
+                "BREAKING $sub.job.scope: job scope changed from $from to $to: existing job instances belong to the " +
+                    "old scope and nodes of the two releases run the job under different scopes during a rolling upgrade",
+            )
+        }
+
+        // Operational schedule rule defaults (cron, timeZone, misfire) are not wire contract and produce no change.
+        val retuned = withJob.subscription {
+            it.copyWith(
+                job = systemJob.copyWith(cron = "0 0 4 * * *", timeZone = "Asia/Shanghai", misfire = Misfire.CATCH_UP)
+            )
+        }
+        ManifestCompatibility.compare(withJob, retuned).changes.assert().isEmpty()
     }
 }

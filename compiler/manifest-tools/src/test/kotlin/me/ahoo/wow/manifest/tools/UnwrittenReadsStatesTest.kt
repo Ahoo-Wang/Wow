@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonBackReference
 import com.fasterxml.jackson.annotation.JsonIgnore
@@ -373,6 +374,171 @@ class UnwrittenReadsStatesTest {
             )
             .doesNotContain("States whose classes read a value Wow's JSON leaves out")
         roundTrip(DashState("k")).isFailure.assert().describedAs("its snapshot does not read back").isTrue()
+    }
+
+    /** State with `@JsonAnyGetter` + `@JsonAnySetter` beside a write-only `var` (#9180). */
+    class AnyGetterWithWriteOnly {
+        private val extra = linkedMapOf<String, Any?>()
+
+        @JsonAnyGetter
+        fun extras(): Map<String, Any?> = extra
+
+        @JsonAnySetter
+        fun put(key: String, value: Any?) {
+            extra[key] = value
+        }
+
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var pin: String = "default"
+    }
+
+    /** State with `@JsonAnyGetter` beside a private constructor param, internal param, and setter-only member (#9180). */
+    class AnyGetterWithMembers(
+        val id: String = "i",
+        private val secret: String = "s",
+        internal val region: String = "r",
+    ) {
+        private var memo: String = ""
+        private val extra = linkedMapOf<String, Any?>()
+
+        fun setMemo(value: String) {
+            memo = value
+        }
+
+        @JsonAnyGetter
+        fun extras(): Map<String, Any?> = extra
+
+        @JsonAnySetter
+        fun put(key: String, value: Any?) {
+            extra[key] = value
+        }
+
+        fun summary(): String = "$secret:$region:$memo"
+    }
+
+    /** State with `@JsonAnyGetter` + `@JsonAnySetter` and no unwritten properties: still accepted. */
+    class AnyGetterClean(val id: String = "i") {
+        private val extra = linkedMapOf<String, Any?>()
+
+        @JsonAnyGetter
+        fun extras(): Map<String, Any?> = extra
+
+        @JsonAnySetter
+        fun put(key: String, value: Any?) {
+            extra[key] = value
+        }
+    }
+
+    /** State with a forward `@JsonManagedReference` marked `WRITE_ONLY`: must NOT get the back-reference exemption (#9180). */
+    class ForwardManagedChild(val name: String = "c") {
+        @JsonBackReference
+        var parent: ForwardManagedWriteOnly? = null
+    }
+
+    class ForwardManagedWriteOnly(val note: String = "n") {
+        @JsonManagedReference
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var child: ForwardManagedChild? = null
+    }
+
+    /** State holding the same all-write-only Java class twice plus delegating/uninstantiable UnknownSerializer beans (#9180). */
+    class HoldsJavaAllWriteOnly(
+        val id: String = "i",
+        val field: JavaAllWriteOnlyFixtures.WriteOnlyField = JavaAllWriteOnlyFixtures.WriteOnlyField(),
+        val second: JavaAllWriteOnlyFixtures.WriteOnlyField = JavaAllWriteOnlyFixtures.WriteOnlyField(),
+        val delegating: JavaAllWriteOnlyFixtures.DelegatingOnly = JavaAllWriteOnlyFixtures.DelegatingOnly("d"),
+        val uninstantiable: JavaAllWriteOnlyFixtures.UninstantiableOnly = JavaAllWriteOnlyFixtures.UninstantiableOnly(
+            "u"
+        ),
+    )
+
+    class UnwrapsJavaAllWriteOnly(val id: String = "i") {
+        @field:JsonUnwrapped
+        var inner: JavaAllWriteOnlyFixtures.WriteOnlyField = JavaAllWriteOnlyFixtures.WriteOnlyField()
+    }
+
+    @Test
+    fun `an object with @JsonAnyGetter is still checked for unwritten properties on states and events (#9180)`() {
+        val models = WrittenModels()
+        for (writer in listOf(UnwrittenReads.Writer.SNAPSHOT, UnwrittenReads.Writer.WOW_JSON)) {
+            UnwrittenReads.problems("p", AnyGetterWithWriteOnly::class.java, writer, models)
+                .map { it.what }
+                .assert()
+                .containsExactly("pin, a setter of ${AnyGetterWithWriteOnly::class.java.name}")
+
+            UnwrittenReads.problems("p", AnyGetterWithMembers::class.java, writer, models)
+                .map { it.what }
+                .assert()
+                .containsExactlyInAnyOrder(
+                    "secret, a constructor parameter of ${AnyGetterWithMembers::class.java.name}",
+                    "region, a constructor parameter of ${AnyGetterWithMembers::class.java.name}",
+                    "memo, a setter of ${AnyGetterWithMembers::class.java.name}",
+                )
+
+            UnwrittenReads.problems("p", AnyGetterClean::class.java, writer, models).assert().isEmpty()
+        }
+        // Snapshot round trip confirms `pin` is lost even with @JsonAnyGetter.
+        val original = AnyGetterWithWriteOnly().apply { pin = "9999" }
+        val back = StateJson.mapper.readValue(
+            StateJson.mapper.writeValueAsString(original),
+            AnyGetterWithWriteOnly::class.java,
+        )
+        back.pin.assert().isEqualTo("default")
+    }
+
+    @Test
+    fun `a Java class whose every property is write-only is checked even through UnknownSerializer (#9180)`() {
+        val models = WrittenModels()
+        val fieldType = JavaAllWriteOnlyFixtures.WriteOnlyField::class.java
+        val setterType = JavaAllWriteOnlyFixtures.SetterOnly::class.java
+        val anySetterType = JavaAllWriteOnlyFixtures.AnySetterOnly::class.java
+        val creatorType = JavaAllWriteOnlyFixtures.CreatorOnly::class.java
+        val backRefType = JavaAllWriteOnlyFixtures.BackReferenceOnly::class.java
+
+        for (writer in listOf(UnwrittenReads.Writer.SNAPSHOT, UnwrittenReads.Writer.WOW_JSON)) {
+            UnwrittenReads.problems("p", fieldType, writer, models).map { it.what }
+                .assert().containsExactly("pin, a field of ${fieldType.name}")
+            UnwrittenReads.problems("p", HoldsJavaAllWriteOnly::class.java, writer, models).map { it.what }
+                .assert().containsExactly("field.pin, a field of ${fieldType.name}")
+            UnwrittenReads.problems("p", UnwrapsJavaAllWriteOnly::class.java, writer, models).map { it.what }
+                .assert().containsExactly("pin, a field of ${fieldType.name}")
+            UnwrittenReads.problems("p", setterType, writer, models).map { it.what }
+                .assert().containsExactly("pin, a setter of ${setterType.name}")
+            UnwrittenReads.problems("p", anySetterType, writer, models).map { it.what }
+                .assert().containsExactly("the entries the @JsonAnySetter of ${anySetterType.name} reads")
+            UnwrittenReads.problems("p", creatorType, writer, models).map { it.what }
+                .assert().containsExactly("pin, a constructor parameter of ${creatorType.name}")
+        }
+        // Back reference in an all-write-only Java class is still exempt on SNAPSHOT, refused on WOW_JSON.
+        UnwrittenReads.problems("p", backRefType, UnwrittenReads.Writer.SNAPSHOT, models).assert().isEmpty()
+        UnwrittenReads.problems("p", backRefType, UnwrittenReads.Writer.WOW_JSON, models).map { it.what }
+            .assert().containsExactly("parent, a setter of ${backRefType.name}")
+
+        // On COMMAND_BODY: CommandBodyJson writes a write-only field, so WriteOnlyField passes, while SetterOnly fails.
+        UnwrittenReads.problems("p", fieldType, UnwrittenReads.Writer.COMMAND_BODY, models).assert().isEmpty()
+        UnwrittenReads.problems("p", setterType, UnwrittenReads.Writer.COMMAND_BODY, models).map { it.what }
+            .assert().containsExactly("pin, a setter of ${setterType.name}")
+
+        // Even with schemaOverrides bypassing WrittenModelRefusals, Manifest completion still refuses it.
+        val error = complete(
+            fieldType,
+            overrides = mapOf(fieldType.name to """{"type":"object"}"""),
+        ).exceptionOrNull()
+        error.assert().isInstanceOf(IllegalStateException::class.java)
+        error!!.message.assert().contains("pin, a field of ${fieldType.name}")
+    }
+
+    @Test
+    fun `a forward @JsonManagedReference marked write-only is refused on states and events (#9180)`() {
+        val models = WrittenModels()
+        for (writer in listOf(UnwrittenReads.Writer.SNAPSHOT, UnwrittenReads.Writer.WOW_JSON)) {
+            UnwrittenReads.problems("p", ForwardManagedWriteOnly::class.java, writer, models)
+                .map { it.what }
+                .assert()
+                .containsExactly("child, a field of ${ForwardManagedWriteOnly::class.java.name}")
+        }
+        // Control: @JsonBackReference on Child is still accepted on SNAPSHOT.
+        UnwrittenReads.problems("p", Parent::class.java, UnwrittenReads.Writer.SNAPSHOT, models).assert().isEmpty()
     }
 
     @Test

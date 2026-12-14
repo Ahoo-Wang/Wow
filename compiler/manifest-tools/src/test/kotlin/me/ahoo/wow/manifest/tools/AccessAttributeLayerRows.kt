@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.manifest.tools
 
-import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.ATTRIBUTE
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.BUILDS
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.MARKS
 import me.ahoo.wow.manifest.tools.AccessAttributeLayersTest.Layer.PROCESSOR
@@ -530,7 +529,7 @@ private fun members() = listOf(
     ),
     Row(
         "F18",
-        ATTRIBUTE,
+        UNWRITTEN,
         "pin",
         members = "@Access @get:J.JsonIgnore @set:JsonProperty var pin: String = \"PIN\"\n" +
             "@J.JsonAnyGetter fun extras(): Map<String, Any> = mapOf(\"pin\" to pin)",

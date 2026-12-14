@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.ErrorManifest
@@ -48,6 +49,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.itemAdded
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.published
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.subscription
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
@@ -500,5 +502,80 @@ class ManifestCompatibilityTest {
     fun `each structural change should be classified`(name: String, current: Manifest, expected: List<String>) {
         ManifestCompatibility.compare(BASELINE, current).changes.map { it.toString() }
             .assert().describedAs(name).containsExactlyInAnyOrderElementsOf(expected)
+    }
+
+    @Test
+    fun `command mounted, transformsTo, and system should be classified (#9035)`() {
+        val addItem = "$CART.commands[AddItem]"
+        val mounted = BASELINE.addItem { it.copyWith(mounted = true) }
+        ManifestCompatibility.compare(BASELINE, mounted).changes.map { it.toString() }.assert().containsExactly(
+            "BREAKING $addItem.mounted: the command was made mounted: a transformer now turns it into another " +
+                "command instead of the aggregate deciding it",
+        )
+        ManifestCompatibility.compare(mounted, BASELINE).changes.map { it.toString() }.assert().containsExactly(
+            "BREAKING $addItem.mounted: the command is no longer mounted: the aggregate now decides it directly " +
+                "instead of transforming it",
+        )
+
+        val transformsA = mounted.addItem { it.copyWith(transformsTo = listOf("shop.cart.Checkout")) }
+        val transformsAB = mounted.addItem {
+            it.copyWith(
+                transformsTo = listOf("shop.cart.Checkout", "shop.cart.Clear")
+            )
+        }
+        val transformsB = mounted.addItem { it.copyWith(transformsTo = listOf("shop.cart.Clear")) }
+        ManifestCompatibility.compare(mounted, transformsA).changes.map { it.toString() }.assert()
+            .containsExactly("ADDITIVE $addItem.transformsTo: transformed commands declared")
+        ManifestCompatibility.compare(transformsA, mounted).changes.map { it.toString() }.assert()
+            .containsExactly("ADDITIVE $addItem.transformsTo: transformed commands no longer declared")
+        ManifestCompatibility.compare(transformsA, transformsAB).changes.map { it.toString() }.assert()
+            .containsExactly("ADDITIVE $addItem.transformsTo: transformed command shop.cart.Clear added")
+        ManifestCompatibility.compare(transformsAB, transformsB).changes.map { it.toString() }.assert()
+            .containsExactly("BREAKING $addItem.transformsTo: transformed command shop.cart.Checkout removed")
+
+        val systemCmd = BASELINE.addItem { it.copyWith(system = true) }
+        ManifestCompatibility.compare(BASELINE, systemCmd).changes.map { it.toString() }.assert()
+            .containsExactly("BREAKING $addItem.system: the command became a system command")
+        ManifestCompatibility.compare(systemCmd, BASELINE).changes.map { it.toString() }.assert()
+            .containsExactly("BREAKING $addItem.system: the command is no longer a system command")
+    }
+
+    @Test
+    fun `context error retry advice should be classified while framework retry advice stays unclassified (#9035)`() {
+        fun contextError(retry: RetryAdvice, retryAfter: Int? = null) = BASELINE.context {
+            it.copyWith(errors = listOf(ErrorManifest("shop.cart.full", 409, retry = retry, retryAfter = retryAfter)))
+        }
+        val errNone = contextError(RetryAdvice.NONE)
+        val errSame1 = contextError(RetryAdvice.SAME_REQUEST, 1)
+        val errSame5 = contextError(RetryAdvice.SAME_REQUEST, 5)
+        val errNew1 = contextError(RetryAdvice.NEW_REQUEST, 1)
+        val errPath = "$CONTEXT.errors[shop.cart.full]"
+
+        ManifestCompatibility.compare(errNone, errSame1).changes.map { it.toString() }.assert()
+            .containsExactly("ADDITIVE $errPath.retry: retry advice changed from NONE to SAME_REQUEST (retry-after 1s)")
+        ManifestCompatibility.compare(errNone, errNew1).changes.map { it.toString() }.assert()
+            .containsExactly("ADDITIVE $errPath.retry: retry advice changed from NONE to NEW_REQUEST (retry-after 1s)")
+        ManifestCompatibility.compare(errSame1, errNew1).changes.map { it.toString() }.assert()
+            .containsExactly(
+                "ADDITIVE $errPath.retry: retry advice changed from SAME_REQUEST to NEW_REQUEST (retry-after 1s)"
+            )
+        ManifestCompatibility.compare(errNew1, errSame1).changes.map { it.toString() }.assert()
+            .containsExactly(
+                "BREAKING $errPath.retry: retry advice changed from NEW_REQUEST to SAME_REQUEST (retry-after 1s)"
+            )
+        ManifestCompatibility.compare(errSame1, errNone).changes.map { it.toString() }.assert()
+            .containsExactly("BREAKING $errPath.retry: retry advice changed from SAME_REQUEST to NONE")
+        ManifestCompatibility.compare(errNew1, errNone).changes.map { it.toString() }.assert()
+            .containsExactly("BREAKING $errPath.retry: retry advice changed from NEW_REQUEST to NONE")
+        ManifestCompatibility.compare(errSame1, errSame5).changes.map { it.toString() }.assert()
+            .containsExactly("ADDITIVE $errPath.retryAfter: retry-after changed from 1s to 5s")
+
+        // Top-level framework error retry advice is owned by FrameworkText (#9045) and stays unclassified here.
+        val fwChanged = BASELINE.copyWith(
+            errors = listOf(
+                ErrorManifest("wow.command.invalid", 400, retry = RetryAdvice.SAME_REQUEST, retryAfter = 1)
+            ),
+        )
+        ManifestCompatibility.compare(BASELINE, fwChanged).changes.assert().isEmpty()
     }
 }

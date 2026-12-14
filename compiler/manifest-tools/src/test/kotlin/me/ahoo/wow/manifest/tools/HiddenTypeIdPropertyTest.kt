@@ -199,7 +199,7 @@ class HiddenTypeIdPropertyTest {
 
     class HolderOfUnwrappedPlatform(val item: UnwrappedPlatformBase)
 
-    /** Managed-reference hidden type id: snapshot writer does not lose managed references. */
+    /** Forward `@JsonManagedReference` hidden type id is NOT exempt on snapshot (only `@JsonBackReference` is, #9180). */
     class RefChild(val name: String = "c") {
         @JsonBackReference
         var parent: Any? = null
@@ -428,7 +428,14 @@ class HiddenTypeIdPropertyTest {
             models,
         ).assert().isEmpty()
         UnwrittenReads.problems("back-ref", HolderOfBackRef::class.java, UnwrittenReads.Writer.SNAPSHOT, models)
-            .assert().isEmpty()
+            .map { it.what }
+            .assert()
+            .containsExactlyInAnyOrder(
+                "item<BackRefBranch>.kind, a field of ${BackRefBranch::class.java.name} " +
+                    "(consumed by @JsonTypeInfo as its type id; set visible = true on @JsonTypeInfo)",
+                "item<UnwrappedBackRefBranch>.kind, a field of ${BackRefTag::class.java.name} " +
+                    "(consumed by @JsonTypeInfo as its type id; set visible = true on @JsonTypeInfo)",
+            )
 
         val siblingProblems = UnwrittenReads.problems(
             "wo-sibling",

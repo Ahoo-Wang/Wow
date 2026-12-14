@@ -223,6 +223,9 @@ private fun Changes.compareCommand(
         compareStoredCommandFields("$path.schema", scope, baseline, current)
     }
     compareInternal("$path.internal", baseline.internal, current.internal)
+    compareMounted("$path.mounted", baseline.mounted, current.mounted)
+    compareTransformsTo("$path.transformsTo", baseline.transformsTo, current.transformsTo)
+    compareSystem("$path.system", baseline.system, current.system)
     compareOccurredAt("$path.occurredAtProperty", baseline.occurredAtProperty, current.occurredAtProperty)
     compareIdProperty("$path.idProperty", baseline.idProperty, current.idProperty)
     if (baseline.creation != current.creation) {
@@ -291,6 +294,53 @@ private fun Changes.compareInternal(path: String, baseline: Boolean, current: Bo
         breaking(path, "the command was made internal: the public port no longer serves its routes")
     } else if (baseline && !current) {
         additive(path, "the command was made public: the public port serves its routes")
+    }
+}
+
+/**
+ * A decided command made mounted (`@MountedCommand`), or back (#9035): breaks both ways because a client waiting on
+ * its results now waits on transformed target commands (or vice versa) and generated client routing changes.
+ */
+private fun Changes.compareMounted(path: String, baseline: Boolean, current: Boolean) {
+    if (baseline == current) return
+    if (current) {
+        breaking(
+            path,
+            "the command was made mounted: a transformer now turns it into another command instead of the aggregate " +
+                "deciding it",
+        )
+    } else {
+        breaking(
+            path,
+            "the command is no longer mounted: the aggregate now decides it directly instead of transforming it",
+        )
+    }
+}
+
+/** A command switching between system and domain breaks its routing and contract (#9035). */
+private fun Changes.compareSystem(path: String, baseline: Boolean, current: Boolean) {
+    if (baseline == current) return
+    breaking(
+        path,
+        if (current) "the command became a system command" else "the command is no longer a system command",
+    )
+}
+
+/**
+ * The commands a mounted command transforms into (`@MountedCommand(transformsTo)`, #9035), compared by their wire
+ * names through [ReferencedCommands]: a target removed breaks a client waiting for it, a target added is additive, and
+ * declaring or dropping the list is additive (as for `produces` and `derives`).
+ */
+private fun Changes.compareTransformsTo(path: String, baseline: List<String>?, current: List<String>?) {
+    val oldTargets = baseline?.let(commands::recorded)
+    val newTargets = current?.let(commands::built)
+    if (oldTargets != null && newTargets != null) {
+        compareCommands(path, oldTargets, newTargets, "transformed command")
+    } else if (oldTargets != newTargets) {
+        additive(
+            path,
+            if (newTargets == null) "transformed commands no longer declared" else "transformed commands declared",
+        )
     }
 }
 

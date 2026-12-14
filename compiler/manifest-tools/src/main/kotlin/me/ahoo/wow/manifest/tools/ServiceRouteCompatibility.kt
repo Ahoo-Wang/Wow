@@ -37,6 +37,9 @@ internal fun Changes.compareServiceRoute(path: String, baseline: ServiceRouteMan
     }
     (baseline.errors - current.errors.toSet()).forEach { additive("$path.errors", "refusal code $it no longer listed") }
     (current.errors - baseline.errors.toSet()).forEach { additive("$path.errors", "refusal code $it added") }
+    if (baseline.deprecated != current.deprecated) {
+        additive("$path.deprecated", if (current.deprecated) "route deprecated" else "route no longer deprecated")
+    }
 }
 
 /**
