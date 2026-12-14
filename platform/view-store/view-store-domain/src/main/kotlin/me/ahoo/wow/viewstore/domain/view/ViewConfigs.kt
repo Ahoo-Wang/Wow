@@ -48,10 +48,13 @@ object ViewConfigs {
     /** The most [PANELS] a config holds. */
     const val MAX_PANELS = 1000
 
+    /** The wire names of the view kinds this version writes. */
+    internal val KNOWN_KINDS: List<String> = ViewKind.entries.filter { it != ViewKind.UNKNOWN }.map { it.value }
+
     /** What is wrong with [config], or null when it passes the checks. */
     fun problemOf(config: Map<String, Any?>): String? {
         if (kindOf(config) == null) {
-            return "A view's config kind must be one of ${ViewKind.entries.map { it.value }}."
+            return "A view's config kind must be one of $KNOWN_KINDS."
         }
         val tree = WowJson.mapper.valueToTree<JsonNode>(config)
         val bytes = WowJson.mapper.writeValueAsBytes(tree).size

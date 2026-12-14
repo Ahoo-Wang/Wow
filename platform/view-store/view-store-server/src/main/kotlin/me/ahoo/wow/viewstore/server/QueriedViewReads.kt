@@ -83,7 +83,7 @@ class QueriedViewReads(
             id = this["aggregateId"].asString(),
             definitionId = state["definitionId"].asString(),
             title = state["title"].asString(),
-            kind = checkNotNull(ViewKind.of(state["kind"].asString())) { "A saved view has a kind." },
+            kind = ViewKind.fromWire(state["kind"].asString()),
             scope = ViewAudience.ofOwner(this["ownerId"].asString()),
             revision = version.toString(),
             config = WowJson.mapper.convertValue(state["config"], Map::class.java) as Map<String, Any?>,

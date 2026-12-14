@@ -99,7 +99,7 @@
       "description" : "A saved view of the view engine: a record view, an analysis view or a dashboard",
       "state" : {
         "schema" : "#/$defs/view-store.view",
-        "fingerprint" : "2c9c6bb78603b672"
+        "fingerprint" : "4b9bc20871303725"
       },
       "snapshot" : {
         "enabled" : true
@@ -698,7 +698,7 @@
     },
     "view-store.ViewAudience" : {
       "type" : "string",
-      "enum" : [ "personal", "shared", "system" ],
+      "enum" : [ "personal", "shared", "system", "unknown" ],
       "x-wow-class" : "me.ahoo.wow.viewstore.api.ViewAudience"
     },
     "view-store.ViewEntry" : {
@@ -742,7 +742,7 @@
     },
     "view-store.ViewKind" : {
       "type" : "string",
-      "enum" : [ "record", "analysis", "dashboard" ],
+      "enum" : [ "record", "analysis", "dashboard", "unknown" ],
       "x-wow-class" : "me.ahoo.wow.viewstore.api.ViewKind"
     },
     "view-store.dataset_wording" : {

@@ -25,13 +25,16 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.manifest.ManifestTree
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.viewstore.api.ViewAudience
 import me.ahoo.wow.viewstore.api.ViewKind
 import me.ahoo.wow.viewstore.api.ViewStoreContract
+import me.ahoo.wow.viewstore.api.view.ViewCreated
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.exc.ValueInstantiationException
 import tools.jackson.databind.json.JsonMapper
 
 /**
@@ -119,6 +122,54 @@ class ViewHistoryTest {
         view.domainCommands.forEach { command ->
             command.produces.assert().describedAs(command.name).isNotNull()
             command.produces!!.assert().describedAs(command.name).doesNotContain("ViewAudienceChanged")
+        }
+    }
+
+    @Test
+    fun `events carrying future unknown ViewKind or ViewAudience values should replay as UNKNOWN`(): Unit = runBlocking {
+        append(
+            stream(
+                1,
+                "ViewCreated",
+                2,
+                """{"definitionId":"orders","title":"Board","kind":"kanban","audience":"team","appId":"app","config":{"kind":"kanban"}}""",
+            ),
+            stream(
+                2,
+                "ViewSaved",
+                2,
+                """{"kind":"timeline","config":{"kind":"timeline"}}""",
+            ),
+            stream(
+                3,
+                "ViewAudienceChanged",
+                1,
+                """{"audience":"role","toOwnerId":"(role:ops)"}""",
+            ),
+        )
+        val created = kernel.stateAt(model, ref, 1)!!.state as ViewState
+        created.kind.assert().isEqualTo(ViewKind.UNKNOWN)
+        created.audience.assert().isEqualTo(ViewAudience.UNKNOWN)
+
+        val saved = kernel.stateAt(model, ref, 2)!!.state as ViewState
+        saved.kind.assert().isEqualTo(ViewKind.UNKNOWN)
+        saved.config.assert().isEqualTo(mapOf("kind" to "timeline"))
+
+        val moved = kernel.stateAt(model, ref, 3)!!.state as ViewState
+        moved.audience.assert().isEqualTo(ViewAudience.UNKNOWN)
+
+        // Non-string JSON tokens for ViewKind and ViewAudience are still rejected rather than coerced to UNKNOWN.
+        assertThrows<ValueInstantiationException> {
+            WowJson.mapper.readValue(
+                """{"definitionId":"orders","title":"t","kind":123,"audience":"personal","appId":"app","config":{}}""",
+                ViewCreated::class.java,
+            )
+        }
+        assertThrows<ValueInstantiationException> {
+            WowJson.mapper.readValue(
+                """{"definitionId":"orders","title":"t","kind":"record","audience":true,"appId":"app","config":{}}""",
+                ViewCreated::class.java,
+            )
         }
     }
 }

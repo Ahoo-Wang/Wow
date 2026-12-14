@@ -52,6 +52,7 @@ public final class me/ahoo/wow/viewstore/api/ViewAudience : java/lang/Enum {
 	public static final field PERSONAL Lme/ahoo/wow/viewstore/api/ViewAudience;
 	public static final field SHARED Lme/ahoo/wow/viewstore/api/ViewAudience;
 	public static final field SYSTEM Lme/ahoo/wow/viewstore/api/ViewAudience;
+	public static final field UNKNOWN Lme/ahoo/wow/viewstore/api/ViewAudience;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getValue ()Ljava/lang/String;
 	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/viewstore/api/ViewAudience;
@@ -59,6 +60,7 @@ public final class me/ahoo/wow/viewstore/api/ViewAudience : java/lang/Enum {
 }
 
 public final class me/ahoo/wow/viewstore/api/ViewAudience$Companion {
+	public final fun fromWire (Ljava/lang/String;)Lme/ahoo/wow/viewstore/api/ViewAudience;
 	public final fun ofOwner (Ljava/lang/String;)Lme/ahoo/wow/viewstore/api/ViewAudience;
 }
 
@@ -93,6 +95,7 @@ public final class me/ahoo/wow/viewstore/api/ViewKind : java/lang/Enum {
 	public static final field Companion Lme/ahoo/wow/viewstore/api/ViewKind$Companion;
 	public static final field DASHBOARD Lme/ahoo/wow/viewstore/api/ViewKind;
 	public static final field RECORD Lme/ahoo/wow/viewstore/api/ViewKind;
+	public static final field UNKNOWN Lme/ahoo/wow/viewstore/api/ViewKind;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getValue ()Ljava/lang/String;
 	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/viewstore/api/ViewKind;
@@ -100,6 +103,7 @@ public final class me/ahoo/wow/viewstore/api/ViewKind : java/lang/Enum {
 }
 
 public final class me/ahoo/wow/viewstore/api/ViewKind$Companion {
+	public final fun fromWire (Ljava/lang/String;)Lme/ahoo/wow/viewstore/api/ViewKind;
 	public final fun of (Ljava/lang/Object;)Lme/ahoo/wow/viewstore/api/ViewKind;
 }
 

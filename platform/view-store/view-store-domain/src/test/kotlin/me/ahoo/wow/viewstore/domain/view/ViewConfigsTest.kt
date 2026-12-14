@@ -24,9 +24,11 @@ class ViewConfigsTest {
     @Test
     fun `a config should name a kind`() {
         problem(ViewFixtures.recordConfig()).assert().isNull()
-        problem(mapOf("kind" to "chart")).assert().contains("kind")
+        problem(mapOf("kind" to "chart")).assert().contains("kind").doesNotContain("unknown")
+        problem(mapOf("kind" to "unknown")).assert().contains("kind").doesNotContain("unknown")
         problem(mapOf("columns" to emptyList<String>())).assert().contains("kind")
         ViewConfigs.kindOf(mapOf("kind" to "analysis")).assert().isEqualTo(ViewKind.ANALYSIS)
+        ViewKind.of("unknown").assert().isNull()
         ViewKind.of(null).assert().isNull()
     }
 

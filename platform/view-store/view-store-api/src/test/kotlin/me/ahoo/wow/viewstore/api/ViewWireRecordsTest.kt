@@ -13,8 +13,11 @@
 
 package me.ahoo.wow.viewstore.api
 
+import com.fasterxml.jackson.annotation.JsonCreator
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.lang.reflect.InvocationTargetException
 
 class ViewWireRecordsTest {
     private fun systemView(title: String = "All"): SystemView = SystemView.of(
@@ -93,5 +96,51 @@ class ViewWireRecordsTest {
 
         val methods = SystemViewList::class.java.declaredMethods.map { it.name }.toSet()
         methods.none { it == "copy" || it.startsWith("component") }.assert().isTrue()
+    }
+
+    @Test
+    fun `ViewKind and ViewAudience tolerate unknown wire values while ViewKind of rejects unknown`() {
+        ViewKind.of("record").assert().isEqualTo(ViewKind.RECORD)
+        ViewKind.of("analysis").assert().isEqualTo(ViewKind.ANALYSIS)
+        ViewKind.of("dashboard").assert().isEqualTo(ViewKind.DASHBOARD)
+        ViewKind.of("unknown").assert().isNull()
+        ViewKind.of("kanban").assert().isNull()
+        ViewKind.of(null).assert().isNull()
+        ViewKind.of(123).assert().isNull()
+
+        ViewKind.fromWire("record").assert().isEqualTo(ViewKind.RECORD)
+        ViewKind.fromWire("analysis").assert().isEqualTo(ViewKind.ANALYSIS)
+        ViewKind.fromWire("dashboard").assert().isEqualTo(ViewKind.DASHBOARD)
+        ViewKind.fromWire("kanban").assert().isEqualTo(ViewKind.UNKNOWN)
+        ViewKind.fromWire("unknown").assert().isEqualTo(ViewKind.UNKNOWN)
+        ViewKind.UNKNOWN.value.assert().isEqualTo("unknown")
+
+        ViewAudience.ofOwner(ViewStoreContext.SHARED_OWNER_ID).assert().isEqualTo(ViewAudience.SHARED)
+        ViewAudience.ofOwner(ViewStoreContext.SYSTEM_OWNER_ID).assert().isEqualTo(ViewAudience.SYSTEM)
+        ViewAudience.ofOwner("alice").assert().isEqualTo(ViewAudience.PERSONAL)
+
+        ViewAudience.fromWire("personal").assert().isEqualTo(ViewAudience.PERSONAL)
+        ViewAudience.fromWire("shared").assert().isEqualTo(ViewAudience.SHARED)
+        ViewAudience.fromWire("system").assert().isEqualTo(ViewAudience.SYSTEM)
+        ViewAudience.fromWire("team").assert().isEqualTo(ViewAudience.UNKNOWN)
+        ViewAudience.fromWire("unknown").assert().isEqualTo(ViewAudience.UNKNOWN)
+        ViewAudience.UNKNOWN.value.assert().isEqualTo("unknown")
+
+        // Verify @JsonCreator static delegating decoders tolerate unknown strings and reject non-strings.
+        val kindDecoder = ViewKind::class.java.declaredMethods.single {
+            it.isAnnotationPresent(JsonCreator::class.java)
+        }.apply { isAccessible = true }
+        kindDecoder.invoke(null, "record").assert().isEqualTo(ViewKind.RECORD)
+        kindDecoder.invoke(null, "kanban").assert().isEqualTo(ViewKind.UNKNOWN)
+        assertThrows<InvocationTargetException> { kindDecoder.invoke(null, 123) }
+            .targetException.assert().isInstanceOf(IllegalArgumentException::class.java)
+
+        val audienceDecoder = ViewAudience::class.java.declaredMethods.single {
+            it.isAnnotationPresent(JsonCreator::class.java)
+        }.apply { isAccessible = true }
+        audienceDecoder.invoke(null, "shared").assert().isEqualTo(ViewAudience.SHARED)
+        audienceDecoder.invoke(null, "team").assert().isEqualTo(ViewAudience.UNKNOWN)
+        assertThrows<InvocationTargetException> { audienceDecoder.invoke(null, true) }
+            .targetException.assert().isInstanceOf(IllegalArgumentException::class.java)
     }
 }
