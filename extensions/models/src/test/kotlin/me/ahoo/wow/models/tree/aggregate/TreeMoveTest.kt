@@ -26,7 +26,7 @@ import me.ahoo.wow.models.tree.command.CategoryDeleted
 import me.ahoo.wow.models.tree.command.CategoryMoved
 import me.ahoo.wow.models.tree.command.CategoryUpdated
 import me.ahoo.wow.models.tree.command.Create
-import me.ahoo.wow.models.tree.command.DeleteCategory
+import me.ahoo.wow.models.tree.command.Delete
 import me.ahoo.wow.models.tree.command.Move
 import me.ahoo.wow.models.tree.command.MoveCategory
 import me.ahoo.wow.models.tree.command.Update
@@ -86,7 +86,7 @@ class TreeMoveTest {
                 CategoryState,
                 Create<CategoryCreated>,
                 Update<CategoryUpdated>,
-                DeleteCategory,
+                Delete<CategoryDeleted>,
                 Move<CategoryMoved>,
                 >(state) {
             override fun maxLevel(): Int = 3
@@ -134,6 +134,14 @@ class TreeMoveTest {
         }
         assertThrownBy<IllegalStateException> { runBlocking { tree.onUpdate(wrongUpdateSortId, scope) } }
             .hasMessageContaining("Update.toEvent() must keep the node's code [l1] and sortId [0]")
+
+        // Delete.toEvent() altering code (#9376)
+        val wrongDeleteCode = object : Delete<CategoryDeleted> {
+            override val code: String = "l1"
+            override fun toEvent(previous: Flat) = CategoryDeleted(code = "${previous.code}-forged")
+        }
+        assertThrownBy<IllegalStateException> { runBlocking { tree.onDelete(wrongDeleteCode, scope) } }
+            .hasMessageContaining("Delete.toEvent() must keep the node's code [l1], not [l1-forged].")
     }
 
     companion object {
