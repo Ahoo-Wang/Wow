@@ -135,11 +135,13 @@ internal class SchemaIntrospector(
         val events = aggregates.flatMap { it.events }.mapNotNull { types[Manifest.schemaKey(it.schema)] }
         val commands = (fragment.contexts.flatMap { it.commands } + aggregates.flatMap { it.commands })
             .mapNotNull { types[Manifest.schemaKey(it.schema)] }
-        // A service route's response is written by Jackson too; its request is read, as its schema describes it.
+        // A service route's response is written by Jackson too; its request is read by WowJson.
         val responses = fragment.contexts.flatMap { it.routes }.mapNotNull { it.response }.flatMap(Manifest::refsOf)
             .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
+        val requests = fragment.contexts.flatMap { it.routes }.mapNotNull { it.request }.flatMap(Manifest::refsOf)
+            .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
         // Refuse unsupported contract shapes, verify query/unwrapping/value-class/read rules before generating schemas.
-        verifyContractTypes(fragment, types, states, events, commands, responses, declaredOverrides.keys)
+        verifyContractTypes(fragment, types, states, events, commands, responses, requests, declaredOverrides.keys)
         val queryKeywords = QueryFieldKeywords(states.toSet())
         val overrides = SchemaOverrides(declaredOverrides, mapper)
         val anyGetters = AnyGetterValues(queryKeywords, overrides)
@@ -162,6 +164,7 @@ internal class SchemaIntrospector(
             statesAndEvents = states + events,
             commands = commands,
             responses = responses,
+            requests = requests,
             declared = declaredOverrides.keys,
             models = models,
         )
@@ -345,6 +348,7 @@ internal class SchemaIntrospector(
         events: List<Class<*>>,
         commands: List<Class<*>>,
         responses: List<Class<*>>,
+        requests: List<Class<*>>,
         declaredOverrides: Set<String>,
     ) {
         val all = types.values + states
@@ -352,9 +356,8 @@ internal class SchemaIntrospector(
         WrittenModelRefusals.requireEarly(all = all, declared = declaredOverrides, models = models)
         // A dash-named Kotlin property is written under its getter's name cut at the dash: its own cause, ahead of
         // the reads it leaves unwritten (#9077). A class only a route reads, as its request, is read by its own names.
-        val requests = fragment.contexts.flatMap { it.routes }.mapNotNull { it.request }.flatMap(Manifest::refsOf)
-            .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }.toSet()
-        DashNamedProperties.refuse(all.filterNot { it in requests && it !in payloads })
+        val requestSet = requests.toSet()
+        DashNamedProperties.refuse(all.filterNot { it in requestSet && it !in payloads }, models)
         val held = all.distinct().flatMap(StoredQueryTypes::of)
         check(held.isEmpty()) { StoredQueryTypes.problem(held) }
         val rewritten = NestedUnwrapping.problems(payloads)
