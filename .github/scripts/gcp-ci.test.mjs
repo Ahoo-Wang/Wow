@@ -126,8 +126,14 @@ test('buildStartupScript wipes ~/.gradle when cache is disallowed and exports pa
     cachePush: false,
     profile: RUNNER_PROFILES['gcp-c3d-16'],
   });
-  assert.match(withCache, /WOW_TEST_MAX_PARALLEL_FORKS=8/);
-  assert.match(withCache, /WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=6/);
+  assert.match(withCache, /WOW_TEST_MAX_PARALLEL_FORKS=4/);
+  assert.match(withCache, /WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=4/);
+  assert.match(withCache, /"default-ulimits"/);
+  assert.match(withCache, /"Hard": 65536/);
+  assert.match(
+    withCache,
+    /rm -rf \/usr\/lib\/jvm\/jdk-\* \/usr\/lib\/jvm\/temurin-\*/,
+  );
   assert.match(
     withCache,
     /WOW_GRADLE_CACHE_INTERNAL_URL=http:\/\/10\.128\.0\.10:8080\/cache\//,

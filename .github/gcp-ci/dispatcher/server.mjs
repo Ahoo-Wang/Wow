@@ -19,8 +19,8 @@ export const RUNNER_PROFILES = {
     diskType: 'pd-ssd',
     diskSizeGb: 100,
     maxRunSeconds: 7200,
-    testMaxParallelForks: 8,
-    gradlePluginTestMaxParallelForks: 6,
+    testMaxParallelForks: 4,
+    gradlePluginTestMaxParallelForks: 4,
   },
   'gcp-c3d-8': {
     machineType: 'c3d-standard-8',
@@ -29,8 +29,8 @@ export const RUNNER_PROFILES = {
     diskType: 'pd-balanced',
     diskSizeGb: 100,
     maxRunSeconds: 5400,
-    testMaxParallelForks: 4,
-    gradlePluginTestMaxParallelForks: 3,
+    testMaxParallelForks: 3,
+    gradlePluginTestMaxParallelForks: 2,
   },
   'gcp-c3d-8-ondemand': {
     machineType: 'c3d-standard-8',
@@ -39,8 +39,8 @@ export const RUNNER_PROFILES = {
     diskType: 'pd-ssd',
     diskSizeGb: 100,
     maxRunSeconds: 12600,
-    testMaxParallelForks: 4,
-    gradlePluginTestMaxParallelForks: 3,
+    testMaxParallelForks: 3,
+    gradlePluginTestMaxParallelForks: 2,
   },
 };
 
@@ -170,6 +170,23 @@ trap cleanup EXIT
 
 RUNNER_HOME="/home/runner"
 RUNNER_DIR="$RUNNER_HOME/actions-runner"
+# Ensure Docker containers inherit a 65536 nofile ulimit (Ubuntu docker.io defaults to 1024,
+# which causes MongoDB WiredTiger to hit EMFILE during high-collection TCK suites).
+cat <<'DOCKERCFG' > /etc/docker/daemon.json
+{
+  "log-driver": "json-file",
+  "log-opts": { "max-size": "10m", "max-file": "3" },
+  "default-ulimits": {
+    "nofile": { "Name": "nofile", "Hard": 65536, "Soft": 65536 }
+  },
+  "features": { "buildkit": true }
+}
+DOCKERCFG
+systemctl restart docker
+ulimit -n 65536 || true
+# Remove any pre-warm JDKs in /usr/lib/jvm so Gradle toolchain discovery always resolves
+# the exact actions/setup-java JDK (JAVA_HOME / JAVA_HOME_*_X64) as on ubuntu-latest.
+rm -rf /usr/lib/jvm/jdk-* /usr/lib/jvm/temurin-*
 ${purgeGradleHome}cat <<'ENVFILE' > "$RUNNER_DIR/.env"
 ${envLines.join('\n')}
 ENVFILE
