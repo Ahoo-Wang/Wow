@@ -33,6 +33,7 @@ import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.concreteClasses
 import me.ahoo.wow.compiler.model.symbol.declaredName
+import me.ahoo.wow.compiler.model.symbol.expandAliases
 import me.ahoo.wow.compiler.model.symbol.isOpenConcrete
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.renderInFull
@@ -74,9 +75,10 @@ internal object SourcingResolver {
         val events = sourcing.map { it.event }.toSet() + SYSTEM_EVENTS
         fun String.isEvent() = this in events || isIn(generic)
         val fix = "no sourcing function takes it; add one to the state, an empty one when the event changes nothing"
-        // `@OnCommand(produces)` is checked on its own ([producesProblems]).
-        return commands.filter { it.declaredProduces.isEmpty() }.flatMap { command ->
-            command.yields.orEmpty().filterNot { it.isEvent() }.map {
+        // Events listed in `@OnCommand(produces)` are checked on their own ([producesProblems]).
+        return commands.flatMap { command ->
+            val declared = command.declaredProduces.toSet()
+            command.yields.orEmpty().filterNot { it in declared || it.isEvent() }.map {
                 "${command.function}(${command.command}) produces $it, which is not an event of the aggregate: $fix"
             }
         } + afters.flatMap { after ->
@@ -199,8 +201,7 @@ internal object SourcingResolver {
         }
         val eventType = function.parameters.first().type.resolve()
         val event = eventType.declaration as? KSClassDeclaration
-        val returnsState = function.returnType?.resolve()?.declaration?.qualifiedName?.asString() ==
-            state.qualifiedName?.asString()
+        val returnsState = returnsState(function, name, state, problems)
         if (event == null || event.qualifiedName?.asString() in ANY_TYPES) {
             problems += "sourcing function $name takes ${eventType.render()}: a sourcing function takes the class of " +
                 "its event"
@@ -240,6 +241,26 @@ internal object SourcingResolver {
         return eventBinding(event, name, returnsState, commit, problems).also {
             revisionProblem(event, it)?.let(problems::add)
         }
+    }
+
+    /** Whether [function] returns the new [state] (reading through type aliases), refusing a nullable return. */
+    private fun returnsState(
+        function: KSFunctionDeclaration,
+        name: String,
+        state: KSClassDeclaration,
+        problems: MutableList<String>,
+    ): Boolean {
+        val returnType = function.returnType!!.resolve().expandAliases()
+        if (returnType.declaration.qualifiedName?.asString() != state.qualifiedName?.asString()) {
+            return false
+        }
+        if (returnType.isMarkedNullable) {
+            problems += "sourcing function $name returns ${function.returnType!!.resolve().renderInFull()}: a " +
+                "sourcing function returning the new state cannot return null; return a non-null " +
+                "${state.simpleName.asString()}"
+            return false
+        }
+        return true
     }
 
     /** That [event], bound as [binding], has a revision below 1, which `EventType` refuses when the model is built. */
