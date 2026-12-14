@@ -17,11 +17,16 @@ import com.clickhouse.client.api.Client
 import com.clickhouse.client.api.DataStreamWriter
 import com.clickhouse.client.api.insert.InsertSettings
 import com.clickhouse.data.ClickHouseFormat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
 import me.ahoo.wow.spi.VirtualThreads
 import java.io.OutputStream
+
+/** The aggregate [type] and [role] (`state_events`, `state`, `events`, `state_flat`) `wow_catalog` records for a table. */
+internal data class CatalogOwner(val type: AggregateType, val role: String)
 
 /** The few statements the Sink runs, so that its logic is tested without a server. */
 internal interface ClickHouseStatements {
@@ -60,6 +65,12 @@ internal interface ClickHouseStatements {
 
     /** How [database]'s materialized view [name] is defined, as `system.tables` reads it; null when absent. */
     suspend fun view(database: String, name: String): ClickHouseMaterializedView?
+
+    /**
+     * The aggregate and role `wow_catalog` records for [database]'s table or view [name] of its current uuid, or null
+     * when `wow_catalog` does not exist, cannot be read, or names no single owner for it.
+     */
+    suspend fun catalogOwner(database: String, name: String): CatalogOwner? = null
 }
 
 /**
@@ -103,11 +114,42 @@ internal class ClientStatements(
     }
 
     override suspend fun uuid(database: String, name: String): String? = dispatcher.clickhouse {
-        client.queryAll(
-            "SELECT toString(uuid) AS uuid FROM system.tables WHERE database = {database:String} AND name = {name:String}",
-            mapOf<String, Any>("database" to database, "name" to name),
-        ).firstOrNull()?.getString("uuid")
+        tableUuid(database, name)
     }
+
+    override suspend fun catalogOwner(database: String, name: String): CatalogOwner? = dispatcher.clickhouse {
+        val tableUuid = tableUuid(database, name) ?: return@clickhouse null
+        if (tableUuid(database, ClickHouseCatalog.TABLE) == null) {
+            return@clickhouse null
+        }
+        val rows = try {
+            client.queryAll(
+                "SELECT DISTINCT context, aggregate, role FROM " +
+                    "${ClickHouseSql.identifier(database)}.${ClickHouseSql.identifier(ClickHouseCatalog.TABLE)} " +
+                    "WHERE `database` = {database:String} AND `table` = {name:String} AND toString(table_uuid) = {uuid:String}",
+                mapOf<String, Any>("database" to database, "name" to name, "uuid" to tableUuid),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            // An unreadable wow_catalog leaves ownership unknown, never failing the look.
+            @Suppress("TooGenericExceptionCaught")
+            _: Exception,
+        ) {
+            return@clickhouse null
+        }
+        rows.singleOrNull()?.let {
+            CatalogOwner(
+                AggregateType(it.getString("context"), it.getString("aggregate")),
+                it.getString("role"),
+            )
+        }
+    }
+
+    private fun tableUuid(database: String, name: String): String? = client.queryAll(
+        "SELECT toString(uuid) AS uuid FROM system.tables WHERE database = {database:String} AND name = {name:String}",
+        mapOf<String, Any>("database" to database, "name" to name),
+    ).firstOrNull()?.getString("uuid")
 
     override suspend fun comment(database: String, name: String): String? = dispatcher.clickhouse {
         client.queryAll(

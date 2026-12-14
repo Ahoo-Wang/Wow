@@ -17,6 +17,10 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.query.GenericRecord
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -263,6 +267,217 @@ class ClickHouseSinkNamesTest {
         assertThrows<CancellationException> { sink.write(listOf(recordOf())) }
         recording.inserts.assert().isEmpty()
     }
+
+    @Test
+    fun `shared prefix former tables without catalog confirmation should not warn or suggest RENAME TABLE (#8990)`() =
+        runTest {
+            val first = AggregateType("a-b", "c")
+            val second = AggregateType("a", "b-c")
+            val manifest = manifestOf(first, second)
+            val statements = RecordingStatements()
+            ClickHouseSinkSchema.formerNamesOf(first).keys.forEach { former ->
+                statements.tables["default.$former"] = emptyList()
+                statements.comments["default.$former"] = ClickHouseSinkSchema.FORMAT_COMMENT
+            }
+            val sinks = ClickHouseSinks(statements, manifest, ClickHouseSinkOptions(ddl = Ddl.AUTO))
+            val firstSink = sinks.sinkOf(first.context, first.name).also { statements.create(it.schema) }
+            val secondSink = sinks.sinkOf(second.context, second.name).also { statements.create(it.schema) }
+
+            warningsOf {
+                firstSink.write(listOf(recordOf(type = first)))
+                secondSink.write(listOf(recordOf(type = second)))
+            }.assert().isEmpty()
+
+            // Under ddl=validate, neither aggregate warns or offers a dangerous RENAME TABLE for shared tables.
+            val validateStatements = RecordingStatements().apply {
+                ClickHouseSinkSchema.formerNamesOf(first).keys.forEach { former ->
+                    tables["default.$former"] = emptyList()
+                    comments["default.$former"] = ClickHouseSinkSchema.FORMAT_COMMENT
+                }
+            }
+            val validateSinks = ClickHouseSinks(
+                validateStatements,
+                manifest,
+                ClickHouseSinkOptions(ddl = Ddl.VALIDATE),
+            )
+            warningsOf {
+                runCatching { validateSinks.sinkOf(second.context, second.name).prepare() }.isFailure.assert().isTrue()
+            }.assert().isEmpty()
+        }
+
+    @Test
+    fun `shared prefix former tables confirmed by wow_catalog should warn only for their owner (#8990)`() = runTest {
+        val first = AggregateType("a-b", "c")
+        val second = AggregateType("a", "b-c")
+        val manifest = manifestOf(first, second)
+        val statements = RecordingStatements()
+        ClickHouseSinkSchema.formerNamesOf(first).keys.forEach { former ->
+            statements.tables["default.$former"] = emptyList()
+            statements.comments["default.$former"] = ClickHouseSinkSchema.FORMAT_COMMENT
+        }
+        statements.catalogOwners["default.a_b_c_state_events"] = CatalogOwner(first, CatalogEntries.STATE_EVENTS)
+        statements.catalogOwners["default.a_b_c_state"] = CatalogOwner(first, CatalogEntries.STATE)
+        statements.catalogOwners["default.a_b_c_events"] = CatalogOwner(first, CatalogEntries.EVENTS)
+        statements.catalogOwners["default.a_b_c_state_flat"] = CatalogOwner(first, CatalogEntries.STATE_FLAT)
+
+        val sinks = ClickHouseSinks(statements, manifest, ClickHouseSinkOptions(ddl = Ddl.AUTO))
+        val firstSink = sinks.sinkOf(first.context, first.name).also { statements.create(it.schema) }
+        val secondSink = sinks.sinkOf(second.context, second.name).also { statements.create(it.schema) }
+
+        val secondWarnings = warningsOf { secondSink.write(listOf(recordOf(type = second))) }
+        secondWarnings.assert().isEmpty()
+
+        val firstWarnings = warningsOf { firstSink.write(listOf(recordOf(type = first))) }
+        firstWarnings.single().assert()
+            .contains("a-b.c")
+            .contains("RENAME TABLE `default`.`a_b_c_state_events` TO `default`.`a_b__c__state_events`")
+            .contains(
+                "drop the views `default`.`a_b_c_state_flat`, " +
+                    "`default`.`a_b_c_state_mv`, `default`.`a_b_c_events_mv`",
+            )
+    }
+
+    @Test
+    fun `shared suffix former tables should not warn for the other aggregate and should omit RENAME TABLE when unconfirmed (#8990)`() =
+        runTest {
+            val order = AggregateType("shop", "order")
+            val orderState = AggregateType("shop", "order_state")
+            val manifest = manifestOf(order, orderState)
+            val statements = RecordingStatements()
+            ClickHouseSinkSchema.formerNamesOf(order).keys.forEach { former ->
+                statements.tables["default.$former"] = emptyList()
+                statements.comments["default.$former"] = ClickHouseSinkSchema.FORMAT_COMMENT
+            }
+
+            // Without wow_catalog: order_state sees only the shared shop_order_state_events -> no warning;
+            // order sees its unambiguous tables plus the unconfirmed shared table -> warns without RENAME TABLE.
+            val sinks = ClickHouseSinks(statements, manifest, ClickHouseSinkOptions(ddl = Ddl.AUTO))
+            val orderSink = sinks.sinkOf(order.context, order.name).also { statements.create(it.schema) }
+            val orderStateSink = sinks.sinkOf(orderState.context, orderState.name).also { statements.create(it.schema) }
+
+            warningsOf { orderStateSink.write(listOf(recordOf(type = orderState))) }.assert().isEmpty()
+
+            val orderWarnings = warningsOf { orderSink.write(listOf(recordOf(type = order))) }
+            orderWarnings.single().assert()
+                .contains("shop_order_state, shop_order_events")
+                .contains("shop_order_state_events is also a former name of shop.order_state")
+                .contains("do not rename the old tables by hand")
+                .doesNotContain("RENAME TABLE")
+
+            // With wow_catalog confirming shop_order_state_events belongs to shop.order (role state_events):
+            // order_state still gets no warning (wrong aggregate and wrong role); order gets full RENAME TABLE.
+            statements.catalogOwners["default.shop_order_state_events"] =
+                CatalogOwner(order, CatalogEntries.STATE_EVENTS)
+            val confirmedSinks = ClickHouseSinks(statements, manifest, ClickHouseSinkOptions(ddl = Ddl.AUTO))
+            warningsOf {
+                confirmedSinks.sinkOf(orderState.context, orderState.name).write(listOf(recordOf(type = orderState)))
+            }.assert().isEmpty()
+            val confirmedOrderWarnings = warningsOf {
+                confirmedSinks.sinkOf(order.context, order.name).write(listOf(recordOf(type = order)))
+            }
+            confirmedOrderWarnings.single().assert()
+                .contains("RENAME TABLE `default`.`shop_order_state_events` TO `default`.`shop__order__state_events`")
+        }
+
+    @Test
+    fun `a former table whose wow_catalog owner is another aggregate or role should be ignored even when unambiguous (#8990)`() =
+        runTest {
+            val other = AggregateType("a-b", "c")
+            val target = AggregateType("a", "b-c")
+            val statements = RecordingStatements()
+            ClickHouseSinkSchema.formerNamesOf(target).keys.forEach { former ->
+                statements.tables["default.$former"] = emptyList()
+                statements.comments["default.$former"] = ClickHouseSinkSchema.FORMAT_COMMENT
+            }
+            statements.catalogOwners["default.a_b_c_state_events"] = CatalogOwner(other, CatalogEntries.STATE_EVENTS)
+            statements.catalogOwners["default.a_b_c_state"] = CatalogOwner(other, CatalogEntries.STATE)
+            statements.catalogOwners["default.a_b_c_events"] = CatalogOwner(other, CatalogEntries.EVENTS)
+            statements.catalogOwners["default.a_b_c_state_flat"] = CatalogOwner(other, CatalogEntries.STATE_FLAT)
+            val schema = ClickHouseSinks(statements, manifestOf(target)).schemaOf(target)
+            FormerTables.warningOf(schema, statements).assert().isNull()
+
+            // Same aggregate type but wrong role is also treated as foreign.
+            val wrongRole = RecordingStatements().apply {
+                tables["default.shop_order_state_events"] = emptyList()
+                comments["default.shop_order_state_events"] = ClickHouseSinkSchema.FORMAT_COMMENT
+                catalogOwners["default.shop_order_state_events"] = CatalogOwner(ORDER, CatalogEntries.EVENTS)
+            }
+            val orderSchema = ClickHouseSinks(wrongRole, SinkFixtures.MANIFEST).schemaOf(ORDER)
+            FormerTables.warningOf(orderSchema, wrongRole).assert().isNull()
+
+            // Ambiguous view alone without any table confirmed in catalog stays unconfirmed (no warning).
+            val viewOnly = RecordingStatements().apply {
+                tables["default.a_b_c_state_mv"] = emptyList()
+                comments["default.a_b_c_state_mv"] = ClickHouseSinkSchema.FORMAT_COMMENT
+            }
+            val ambiguous = FormerTables.ambiguousOf(listOf(other, target))
+            FormerTables.warningOf(schema, viewOnly, ambiguous).assert().isNull()
+        }
+
+    @Test
+    fun `ClientStatements catalogOwner should read single owner and degrade to null when absent, ambiguous, or unreadable (#8990)`() =
+        runTest {
+            fun record(vararg entries: Pair<String, String>): GenericRecord = mockk {
+                entries.forEach { (key, value) -> every { getString(key) } returns value }
+            }
+
+            // Single owner row returned.
+            val client = mockk<Client>()
+            every {
+                client.queryAll(match { "system.tables" in it }, mapOf("database" to "default", "name" to "a_b_c_state"))
+            } returns listOf(record("uuid" to "uuid-1"))
+            every {
+                client.queryAll(
+                    match { "system.tables" in it },
+                    mapOf("database" to "default", "name" to ClickHouseCatalog.TABLE),
+                )
+            } returns listOf(record("uuid" to "uuid-catalog"))
+            every {
+                client.queryAll(
+                    match { "wow_catalog" in it },
+                    mapOf("database" to "default", "name" to "a_b_c_state", "uuid" to "uuid-1"),
+                )
+            } returns listOf(record("context" to "a-b", "aggregate" to "c", "role" to "state"))
+            ClientStatements(client).uuid("default", "a_b_c_state").assert().isEqualTo("uuid-1")
+            ClientStatements(client).catalogOwner("default", "a_b_c_state").assert()
+                .isEqualTo(CatalogOwner(AggregateType("a-b", "c"), "state"))
+
+            // Multiple owners -> null.
+            every {
+                client.queryAll(match { "wow_catalog" in it }, any<Map<String, Any>>())
+            } returns listOf(
+                record("context" to "a-b", "aggregate" to "c", "role" to "state"),
+                record("context" to "a", "aggregate" to "b-c", "role" to "state"),
+            )
+            ClientStatements(client).catalogOwner("default", "a_b_c_state").assert().isNull()
+
+            // Query error (e.g. no SELECT privilege on wow_catalog) -> null.
+            every {
+                client.queryAll(match { "wow_catalog" in it }, any<Map<String, Any>>())
+            } throws IllegalStateException("access denied")
+            ClientStatements(client).catalogOwner("default", "a_b_c_state").assert().isNull()
+
+            // CancellationException is rethrown.
+            every {
+                client.queryAll(match { "wow_catalog" in it }, any<Map<String, Any>>())
+            } throws CancellationException("cancelled")
+            assertThrows<CancellationException> { ClientStatements(client).catalogOwner("default", "a_b_c_state") }
+
+            // Missing wow_catalog table -> null.
+            every {
+                client.queryAll(
+                    match { "system.tables" in it },
+                    mapOf("database" to "default", "name" to ClickHouseCatalog.TABLE),
+                )
+            } returns emptyList()
+            ClientStatements(client).catalogOwner("default", "a_b_c_state").assert().isNull()
+
+            // Missing target table uuid -> null.
+            every {
+                client.queryAll(match { "system.tables" in it }, mapOf("database" to "default", "name" to "a_b_c_state"))
+            } returns emptyList()
+            ClientStatements(client).catalogOwner("default", "a_b_c_state").assert().isNull()
+        }
 
     @Test
     fun `the sink's subscriptions should be the second generation by default, and the first only when set`() {

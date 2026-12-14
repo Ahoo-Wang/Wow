@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.spi.Ddl
@@ -82,6 +83,8 @@ class ClickHouseSink internal constructor(
     private val recheckEvery: Duration = DEFAULT_RECHECK,
     private val clock: () -> Long = System::currentTimeMillis,
     private val maxBatchBytes: Int = ClickHouseSinkOptions.DEFAULT_MAX_BATCH_BYTES,
+    /** Former names shared by several aggregates of the Manifest ([FormerTables.ambiguousOf]). */
+    private val ambiguousFormer: Map<String, List<AggregateType>> = emptyMap(),
 ) : Sink {
     private val preparation = Mutex()
     private val catalog by lazy(catalog)
@@ -212,7 +215,7 @@ class ClickHouseSink internal constructor(
      */
     private suspend fun warnOfFormer() {
         try {
-            FormerTables.warningOf(schema, statements)?.let { logger.warn { it } }
+            FormerTables.warningOf(schema, statements, ambiguousFormer)?.let { logger.warn { it } }
             formerLooked = true
         } catch (cancelled: CancellationException) {
             throw cancelled

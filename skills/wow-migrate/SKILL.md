@@ -1,19 +1,21 @@
 ---
 name: "wow-migrate"
-description: "Handle breaking Wow migrations, chiefly 9.x to V10, in downstream services and their TypeScript callers: Kotlin source, configuration, generated contracts, HTTP routes, 9.x TypeScript clients, Wow event data import, reconciliation, cut-over and rollback, and reviews or failures of these. Not the Wow framework repository, an application's own database migrations (Flyway, Liquibase), or first adoption without history."
+description: "Migrate downstream Wow 9.x services and TypeScript callers to V10: Kotlin source, configuration, generated contracts, HTTP routes, 9.x TypeScript clients, event data import, reconciliation, cut-over, rollback, and reviews or failures of these. Covers 9.x to V10 only (earlier versions move to 9.x first via 9.x docs); not the Wow repository, Flyway/Liquibase, or first adoption without history."
 ---
 
-# Migrate Wow Across Breaking Boundaries
+# Migrate Wow 9.x to V10
 
 ## Scope gate
 
-Use only for a downstream application. The Wow framework repository and its modules never qualify, with one exception: porting a 9.x platform module of that repository (a view store, ops, dataset registry or analytics domain; its 9.x source is on `v9` or `v10-9x-baseline`, not on `main`) to a V10 project under `platform/`, which uses this Skill as a downstream port would. The framework itself, its releases and its other modules stay excluded. Require scoped source/target to use or introduce Wow plus a cross-major upgrade, known source/configuration/generated/runtime break, or Wow-managed storage/data change. Routine same-major non-breaking upgrades and first adoption stay with `wow-develop` unless adoption requires Wow-managed history/compatibility conversion, data reconciliation/cutover, or rollback after incompatible target writes. A migration of the application's own tables (Flyway, Liquibase) that leaves Wow's version, API, configuration, stores and runtime contracts unchanged does not qualify, nor do checkout-wide markers and unrelated application contracts. Otherwise state that this Skill does not apply and stop using it.
+This Skill covers **Wow 9.x to V10 only**. A service on an earlier major version (8.x or before) must first move to 9.x by the 9.x documentation (and the `v9` branch's plugin); state that this Skill does not apply and stop rather than jumping straight to V10.
 
-Own the complete migration task. Treat breaking release upgrades—including cross-major and same-major source/config contract changes—and storage/data cutovers as platform, source, generated-contract, data, runtime, and release migrations rather than dependency bumps.
+Use only for a downstream application. The Wow framework repository and its modules never qualify, with one exception: porting a 9.x platform module of that repository (a view store, ops, dataset registry or analytics domain; its 9.x source is on `v9` or `v10-9x-baseline`, not on `main`) to a V10 project under `platform/`, which uses this Skill as a downstream port would. The framework itself, its releases and its other modules stay excluded. Require the scoped source to be on Wow 9.x moving to V10 (code, configuration, generated contracts, TypeScript callers, or Wow-managed storage/data migration, reconciliation, cutover, or rollback). Routine V10 same-major upgrades and first adoption stay with `wow-develop` unless adoption requires Wow-managed 9.x history/compatibility conversion, data reconciliation/cutover, or rollback after incompatible V10 writes. A migration of the application's own tables (Flyway, Liquibase) that leaves Wow's version, API, configuration, stores and runtime contracts unchanged does not qualify, nor do checkout-wide markers and unrelated application contracts. Otherwise state that this Skill does not apply and stop using it.
+
+Own the complete 9.x-to-V10 migration task. Treat the upgrade and its storage/data cutover as platform, source, generated-contract, data, runtime, and release migrations rather than dependency bumps.
 
 ## Contract
 
-- Pin the exact source and target versions before implementation. “v8” alone is not an executable target.
+- Pin the exact 9.x source and 10.x target versions before implementation. “9.x” or “v10” alone is not an executable target.
 - Use the target tag's source, tests, BOM, release notes, and generated contracts as authority.
 - Distinguish audit, planning, code implementation, data rehearsal, production cutover, and review modes.
 - Treat code-write authorization, data-write authorization, and production-release authorization as separate scopes.
@@ -55,10 +57,10 @@ Execute only the stages required by the requested mode and explicitly authorized
 | Runtime dependency, isolated startup, HTTP/REST or actual transport, and shutdown validation | `references/runtime-rest-validation.md` |
 | 9.x → V10 data with `wow-migrate-data`: the map check, import, tail, compare, snapshots, tags as access attributes and the access walk that stamps them, reservations and parked executions | `references/data.md` |
 | Cut-over window, inventory, the types with no way back, rollback before and after V10 writes (`export`) | `references/cutover-evidence.md` |
-| Static discovery of v6 exposure | Read `scripts/audit-v6-usage.sh`, run it with `--help`, then execute it with the explicit target application/module root—not a monorepo default |
+| Detecting pre-9.x (v6–v8) exposure before stopping | Read `scripts/audit-v6-usage.sh`, run it with `--help`, then execute it with the explicit target application/module root—not a monorepo default; if pre-9.x usage is found, stop and direct the service to move to 9.x first by the 9.x documentation |
 | Migration plan or status report | Copy `assets/migration-matrix.md` and fill only evidence-backed fields |
 
-The audit script reports leads, not incompatibility proof or completeness. Verify every match against the pinned target tag.
+The audit script reports leads, not incompatibility proof or completeness. Verify every match against the pinned 9.x baseline and V10 target tag.
 
 ## Hard safety gates
 
