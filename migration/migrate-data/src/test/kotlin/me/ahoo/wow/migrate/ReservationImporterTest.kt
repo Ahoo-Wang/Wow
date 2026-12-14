@@ -99,11 +99,19 @@ class ReservationImporterTest {
 
     private fun comparison() = ReservationComparison(events, keys, plan, { store }, 2, imported, { reports += it })
 
+    private fun ReservationProgress.withoutTimings(): ReservationProgress =
+        copy(elapsedMillis = 0, phases = ReservationPhases())
+
+    private fun ReservationComparisonResult.withoutTimings(): ReservationComparisonResult =
+        copy(elapsedMillis = 0)
+
     @Test
     fun `confirmed keys are reserved for their owners in their tenants, pending and expired ones skipped`(): Unit =
         runTest {
             val progress = importer().importAll("order_no")
-            progress.assert().isEqualTo(ReservationProgress("order_no", 2, 0, 1, 1, 2, true))
+            progress.withoutTimings().assert().isEqualTo(
+                ReservationProgress("order_no", 2, 0, 1, 1, 2, true, total = 6, handledInRun = 6),
+            )
             store.find(scope("(0)"), "NO-1")!!.also {
                 it.owner.assert().isEqualTo(owner)
                 it.confirmed.assert().isTrue()
@@ -117,16 +125,20 @@ class ReservationImporterTest {
                         "missing; the key is not imported",
                 )
                 .contains("UNRESOLVED PrepareKey order_no/NO-6: its value has no id at orderId; $NOT_IMPORTED")
-                .contains(
-                    "PrepareKey order_no reservations done: 6 keys, 2 imported, 0 already there, 1 pending and 1 " +
-                        "expired skipped, 2 without an owner",
-                )
+                .anyMatch {
+                    it.startsWith(
+                        "PrepareKey order_no reservations done: 6 keys, 2 imported, 0 already there, 1 pending and 1 " +
+                            "expired skipped, 2 without an owner, ",
+                    ) && it.contains("keys/s in ") && it.contains("; worker time: read 9.x ")
+                }
             checkpoints.load().reservationsOf("order_no")!!.after.assert().isEqualTo("NO-6")
 
             // Complete: a run again does nothing; a restart finds every key already there.
             importer().importAll("order_no").imported.assert().isEqualTo(2)
-            importer(ImportOptions(pageSize = 2, restart = true)).importAll("order_no")
-                .assert().isEqualTo(ReservationProgress("order_no", 0, 2, 1, 1, 2, true))
+            importer(ImportOptions(pageSize = 2, restart = true)).importAll("order_no").withoutTimings()
+                .assert().isEqualTo(
+                    ReservationProgress("order_no", 0, 2, 1, 1, 2, true, total = 6, handledInRun = 6),
+                )
         }
 
     @Test
@@ -196,11 +208,15 @@ class ReservationImporterTest {
     @Test
     fun `compare finds every confirmed key reserved for its owner, and reports one that is not`(): Unit = runTest {
         importer().importAll("order_no")
-        comparison().compare("order_no").assert().isEqualTo(ReservationComparisonResult("order_no", 2, 0, 2))
-        reports.assert().contains(
-            "PrepareKey order_no compared: 2 confirmed keys, 0 differ, 2 without an owner; 0 imported keys no longer " +
-                "confirmed to their owner in 9.x",
+        comparison().compare("order_no").withoutTimings().assert().isEqualTo(
+            ReservationComparisonResult("order_no", 2, 0, 2, total = 6, walked = 6, done = true),
         )
+        reports.assert().anyMatch {
+            it.startsWith(
+                "PrepareKey order_no compared: 2 confirmed keys, 0 differ, 2 without an owner; 0 imported keys no " +
+                    "longer confirmed to their owner in 9.x, ",
+            ) && it.contains("keys/s in ")
+        }
 
         store.release(scope("(0)"), "NO-1", owner, ReservationStore.ANY_VERSION)
         store.reserve(scope("(0)"), "NO-1", owner, ReservationAttempt.of("hold", "r-hold", 1), 1.hours)
@@ -263,8 +279,10 @@ class ReservationImporterTest {
         reports.assert().contains("DIFFERS PrepareKey order_no/NO-1: V10 $owner, which 9.x no longer confirms it to")
 
         // A resumed run does not converge; the final restart releases it and forgets it.
-        importer(ImportOptions(pageSize = 2, restart = true)).importAll("order_no")
-            .assert().isEqualTo(ReservationProgress("order_no", 0, 1, 1, 1, 2, true, released = 1))
+        importer(ImportOptions(pageSize = 2, restart = true)).importAll("order_no").withoutTimings()
+            .assert().isEqualTo(
+                ReservationProgress("order_no", 0, 1, 1, 1, 2, true, released = 1, total = 5, handledInRun = 5),
+            )
         store.find(scope("(0)"), "NO-1").assert().isNull()
         store.find(scope("tenant-b"), "NO-2")!!.owner.assert().isEqualTo(ownerB)
         imported.all.map { it.key }.assert().containsExactly("NO-2")
@@ -285,8 +303,10 @@ class ReservationImporterTest {
                 it.differ.assert().isEqualTo(1)
                 it.stale.assert().isEqualTo(1)
             }
-            importer(ImportOptions(restart = true)).importAll("order_code")
-                .assert().isEqualTo(ReservationProgress("order_code", 1, 0, 0, 0, 0, true, released = 1))
+            importer(ImportOptions(restart = true)).importAll("order_code").withoutTimings()
+                .assert().isEqualTo(
+                    ReservationProgress("order_code", 1, 0, 0, 0, 0, true, released = 1, total = 1, handledInRun = 1),
+                )
             store.find(system, "C-1")!!.also {
                 it.owner.assert().isEqualTo(ownerB)
                 it.confirmed.assert().isTrue()
@@ -300,7 +320,9 @@ class ReservationImporterTest {
         // V10 already holds NO-1 for its owner, and holds NO-9 of its own, which 9.x never had.
         store.confirm(scope("(0)"), "NO-1", owner, ReservationStore.UNVERSIONED)
         store.confirm(scope("(0)"), "NO-9", owner, ReservationStore.UNVERSIONED)
-        importer().importAll("order_no").assert().isEqualTo(ReservationProgress("order_no", 1, 1, 1, 1, 2, true))
+        importer().importAll("order_no").withoutTimings().assert().isEqualTo(
+            ReservationProgress("order_no", 1, 1, 1, 1, 2, true, total = 6, handledInRun = 6),
+        )
         imported.all.map { it.key }.assert().containsExactly("NO-2")
 
         keys.remove("order_no", "NO-1")
@@ -451,5 +473,135 @@ class ReservationImporterTest {
         val restarted = importer(ImportOptions(pageSize = 2, restart = true)).importAll("order_no")
         restarted.released.assert().isEqualTo(1L)
         imported.all.map { it.key }.assert().containsExactly("NO-2")
+    }
+
+    @Test
+    fun `each page runs one batched tenant query, one batched V10 lookup, and one batched V10 confirm (#7954, #7955)`():
+        Unit = runTest {
+        val fixture = batchFixture()
+        var clockNow = now
+        val lines = mutableListOf<String>()
+        val batchCheckpoints = InMemoryCheckpointRepository(
+            ImportCheckpoints.EMPTY.with(order, AggregateCheckpoint(startedAt = 0, completed = true)),
+        )
+        val done = ReservationImporter(
+            source = fixture.source,
+            reservations = fixture.keys,
+            plan = plan,
+            store = { fixture.store },
+            checkpoints = batchCheckpoints,
+            options = ImportOptions(pageSize = 5),
+            progress = { lines += it.render() },
+            report = { lines += it },
+            clock = { clockNow.also { clockNow += 1_000 } },
+            batchOps = { fixture.batch },
+        ).importAll("order_no")
+
+        fixture.source.tenantBatches.assert().isEqualTo(1)
+        fixture.source.queriedIds.single().assert().containsExactly("order-1", "order-2", "order-3", "order-4")
+        fixture.batch.findBatches.assert().isEqualTo(1)
+        fixture.batch.confirmBatches.assert().isEqualTo(1)
+        fixture.batch.confirmedKeys.assert().containsExactly("K-1", "K-3", "K-5")
+        done.imported.assert().isEqualTo(3)
+        done.already.assert().isEqualTo(1)
+        done.pending.assert().isEqualTo(1)
+        done.total.assert().isEqualTo(5)
+        lines.first().assert().contains("keys/s (100.0% of 5)")
+        lines.last().assert().contains("keys/s in ").contains("worker time: read 9.x ")
+            .contains("tenants 9.x ").contains("lookup V10 ").contains("confirm V10 ").contains("checkpoints ")
+    }
+
+    @Test
+    fun `ReservationComparison batches tenant queries and V10 lookups per page and reports progress (#7954, #7955)`():
+        Unit = runTest {
+        val fixture = batchFixture()
+        listOf("1" to "K-1", "3" to "K-3", "4" to "K-5").forEach { (n, k) ->
+            fixture.store.confirm(
+                scope("tenant-$n"),
+                k,
+                NineXExample.orderModel.type.ref("tenant-$n", "order-$n"),
+                ReservationStore.UNVERSIONED,
+            )
+        }
+        var clockNow = now
+        val compareLines = mutableListOf<String>()
+        val compared = ReservationComparison(
+            source = fixture.source,
+            reservations = fixture.keys,
+            plan = plan,
+            store = { fixture.store },
+            pageSize = 5,
+            report = { compareLines += it },
+            clock = { clockNow.also { clockNow += 1_000 } },
+            batchOps = { fixture.batch },
+        ).compare("order_no")
+        fixture.source.tenantBatches.assert().isEqualTo(1)
+        fixture.batch.findBatches.assert().isEqualTo(1)
+        compared.passed.assert().isTrue()
+        compared.compared.assert().isEqualTo(4)
+        compareLines.first().assert().contains("PrepareKey order_no comparing: 5 keys").contains("keys/s (100.0% of 5)")
+        compareLines.last().assert().contains("PrepareKey order_no compared: 4 confirmed keys").contains("keys/s in ")
+    }
+
+    private class CountingTenantSource(private val delegate: NineXEventSource) : NineXEventSource by delegate {
+        var tenantBatches = 0
+        val queriedIds = mutableListOf<List<String>>()
+        override fun tenantsOf(aggregate: NineXAggregate, ids: Collection<String>): Map<String, List<String>> {
+            tenantBatches++
+            queriedIds += ids.toList()
+            return delegate.tenantsOf(aggregate, ids)
+        }
+    }
+
+    private class CountingBatchOps(store: ReservationStore) : ReservationBatchOps {
+        private val delegate = FallbackReservationBatchOps(store, concurrency = 4)
+        var findBatches = 0
+        var confirmBatches = 0
+        val confirmedKeys = mutableListOf<String>()
+
+        override suspend fun findAll(
+            type: me.ahoo.wow.api.aggregate.AggregateType,
+            keys: List<ReservationKeyRef>,
+        ) = delegate.findAll(type, keys).also { findBatches++ }
+
+        override suspend fun confirmAll(
+            type: me.ahoo.wow.api.aggregate.AggregateType,
+            entries: List<ReservationConfirm>,
+        ) = delegate.confirmAll(type, entries).also {
+            confirmBatches++
+            confirmedKeys += entries.map { it.key }
+        }
+    }
+
+    private data class BatchFixture(
+        val source: CountingTenantSource,
+        val keys: InMemoryNineXReservationSource,
+        val store: InMemoryReservationStore,
+        val batch: CountingBatchOps,
+    )
+
+    private suspend fun batchFixture(): BatchFixture {
+        val batchEvents = InMemoryNineXEventSource(
+            NineXExample.streams() + (1..4).map { n ->
+                created.copy(id = "stream-b-$n", aggregateId = NineXAggregateId("order-$n", "tenant-$n"))
+            },
+        )
+        val batchKeys = InMemoryNineXReservationSource(
+            listOf(
+                key("order_no", "K-1", """{"orderId":"order-1"}"""),
+                key("order_no", "K-2", """{"orderId":"order-2"}"""),
+                key("order_no", "K-3", """{"orderId":"order-3"}"""),
+                key("order_no", "K-4", """{"orderId":"order-4"}""", ttlAt = now + 60_000),
+                key("order_no", "K-5", """{"orderId":"order-4"}"""),
+            ),
+        )
+        val batchStore = InMemoryReservationStore()
+        batchStore.confirm(
+            scope("tenant-2"),
+            "K-2",
+            NineXExample.orderModel.type.ref("tenant-2", "order-2"),
+            ReservationStore.UNVERSIONED,
+        )
+        return BatchFixture(CountingTenantSource(batchEvents), batchKeys, batchStore, CountingBatchOps(batchStore))
     }
 }

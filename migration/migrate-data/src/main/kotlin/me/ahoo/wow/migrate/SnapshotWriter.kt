@@ -37,12 +37,34 @@ import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Where [SnapshotWriter]'s workers spent their time across a run (#7955): walking 9.x ids or changed log entries
+ * ([idsMillis]), reading V10 log streams ([readMillis]), replaying state and building snapshots ([replayMillis]),
+ * writing snapshots ([saveMillis]), stamping access attributes ([stampMillis]), and saving checkpoints
+ * ([checkpointMillis]).
+ */
+internal data class SnapshotPhases(
+    val idsMillis: Long = 0,
+    val readMillis: Long = 0,
+    val replayMillis: Long = 0,
+    val saveMillis: Long = 0,
+    val stampMillis: Long = 0,
+    val checkpointMillis: Long = 0,
+) {
+    fun render(): String =
+        "worker time: read 9.x ids ${seconds(idsMillis)}, read log ${seconds(readMillis)}, " +
+            "replay ${seconds(replayMillis)}, save snapshot ${seconds(saveMillis)}, " +
+            "stamp ${seconds(stampMillis)}, checkpoints ${seconds(checkpointMillis)}"
+}
 
 /**
  * The snapshot writing of one 9.x aggregate since it started: [written] V10 snapshots written, [skipped] already in the
  * store at their version, and the instances whose snapshot [failed], named in [failedInstances] (null when more than
  * [SnapshotWriter.MAX_FAILED] did); when [caughtUp], those of one run of a completed walk alone: the [retried]
- * instances an earlier run could not write, then those the V10 log changed since.
+ * instances an earlier run could not write, then those the V10 log changed since. Reports rate ([instancesPerSecond]),
+ * share done and ETA when [total] is known, and elapsed time plus [phases] once [done] (#7955).
  */
 internal data class SnapshotProgress(
     val aggregate: NineXAggregate,
@@ -53,9 +75,17 @@ internal data class SnapshotProgress(
     val caughtUp: Boolean = false,
     val failedInstances: List<NineXAggregateId>? = emptyList(),
     val retried: Long = 0,
+    val elapsedMillis: Long = 0,
+    val total: Long? = null,
+    val handledInRun: Long = written + skipped + failed,
+    val phases: SnapshotPhases = SnapshotPhases(),
 ) {
+    /** Instances handled per second in this run. */
+    val instancesPerSecond: Double get() = ratePerSecond(handledInRun, elapsedMillis)
+
     fun render(): String {
         val count = written + skipped + failed
+        val rate = instancesPerSecond
         val instances = when {
             caughtUp && retried > 0 ->
                 " caught up: $count instances, $retried that an earlier run could not write and those the V10 log " +
@@ -64,7 +94,16 @@ internal data class SnapshotProgress(
             done -> " done: $count instances"
             else -> ": $count instances"
         }
-        return "$aggregate snapshots$instances, $written V10 snapshots written, $skipped already there" + failures()
+        return buildString {
+            append("$aggregate snapshots$instances, $written V10 snapshots written, $skipped already there")
+            append(failures())
+            append(", ${formatRate(rate, "instances")}")
+            if (done) {
+                append(" in ${seconds(elapsedMillis)}; ${phases.render()}")
+            } else {
+                appendProgressEta(count, total, rate)
+            }
+        }
     }
 
     /** The instances that failed, by name; past the record, what the next run does instead. */
@@ -133,6 +172,7 @@ internal class SnapshotWriter(
     /** The most streams one stamp of an instance's history writes. */
     private val batch: Int = AccessStampOptions.DEFAULT_STAMP_BATCH,
     private val running: () -> Boolean = { true },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /**
      * Writes the snapshots of [aggregate]'s instances not yet written, and marks its snapshot writing complete, unless
@@ -145,6 +185,8 @@ internal class SnapshotWriter(
                 "The full import of $aggregate has not completed: run the import before writing snapshots.",
             )
         }
+        val startedAt = clock()
+        val stats = PhaseStats()
         val target = Target(
             aggregate,
             aggregatePlan,
@@ -155,24 +197,37 @@ internal class SnapshotWriter(
         val saved = checkpoints.load().snapshotsOf(aggregate)?.takeUnless { options.restart }
         if (saved?.completed == true && saved.failedInstances != null) {
             // A catch-up records where it stands once, at its end: it stops there.
-            return catchUp(target, saved, saved.heads).also(progress).also { caught ->
+            return catchUp(target, saved, saved.heads, startedAt, stats).also(progress).also { caught ->
                 stopIfAsked(running) { "$aggregate's snapshots caught up and recorded: ${caughtUpNext(caught)}" }
             }
         }
+        return walkAll(target, saved, startedAt, stats)
+    }
+
+    private suspend fun walkAll(
+        target: Target,
+        saved: SnapshotCheckpoint?,
+        startedAt: Long,
+        stats: PhaseStats,
+    ): SnapshotProgress {
+        val aggregate = target.aggregate
+        val total = blocking { source.countInstances(aggregate) }
+        var handledInRun = 0L
         var checkpoint = walkFrom(aggregate, saved) ?: target.log.frontiers().let { SnapshotCheckpoint(heads = it) }
         val permits = Semaphore(options.concurrency)
         while (!checkpoint.completed) {
-            val page = blocking {
-                source.aggregateIds(aggregate, checkpoint.after, options.pageSize)
+            val page = timedPhase(stats.ids) {
+                blocking { source.aggregateIds(aggregate, checkpoint.after, options.pageSize) }
             }
             if (page.isEmpty()) {
                 // Completed with its failures recorded, if any: the next run writes them first, then catches up.
                 checkpoint = checkpoint.copy(completed = true)
-                checkpoints.update { it.with(aggregate, checkpoint) }
+                timedPhase(stats.checkpoint) { checkpoints.update { it.with(aggregate, checkpoint) } }
             } else {
                 val ids = page.filterNot { plan.excludes(aggregate, it.id) }
-                val written = writePage(target, ids, permits)
+                val written = writePage(target, ids, permits, stats)
                 val failed = ids.filterIndexed { index, _ -> written[index] == null }
+                handledInRun += ids.size
                 checkpoint = checkpoint.copy(
                     after = page.last(),
                     written = checkpoint.written + written.count { it?.saved == true },
@@ -180,15 +235,22 @@ internal class SnapshotWriter(
                     failed = checkpoint.failed + failed.size,
                     failedInstances = checkpoint.failedInstances.recording(failed),
                 )
-                checkpoints.update { it.with(aggregate, checkpoint) }
-                progress(progressOf(aggregate, checkpoint))
+                timedPhase(stats.checkpoint) { checkpoints.update { it.with(aggregate, checkpoint) } }
+                progress(progressOf(aggregate, checkpoint, clock() - startedAt, total, handledInRun, stats.phases()))
                 stopIfAsked(running) {
                     "$aggregate's snapshots written up to ${checkpoint.after?.id}, " +
                         resumes("snapshot run", options.restart)
                 }
             }
         }
-        return progressOf(aggregate, checkpoint).also(progress)
+        return progressOf(
+            aggregate,
+            checkpoint,
+            clock() - startedAt,
+            total,
+            handledInRun,
+            stats.phases(),
+        ).also(progress)
     }
 
     /**
@@ -218,46 +280,57 @@ internal class SnapshotWriter(
         target: Target,
         checkpoint: SnapshotCheckpoint,
         recorded: Map<Int, Long>,
+        startedAt: Long,
+        stats: PhaseStats,
     ): SnapshotProgress {
         val retried = checkpoint.failedInstances.orEmpty()
         // Before any write: an entry the tail appends while the run writes is after these heads, so the next run reads
         // it, a retried instance's too, which the changed instances below leave out.
-        val heads = target.log.heads()
+        val heads = timedPhase(stats.ids) { target.log.heads() }
         val permits = Semaphore(options.concurrency)
         // Every instance of a step at once, as before the stamps; theirs are written together a page's worth at a time.
-        val stamps = StampBuffer(target)
-        val rewritten = writeEach(target, retried, permits, stamps)
-        val changed = target.log.changedSince(target.plan.target, recorded, heads)
-            .map { NineXAggregateId(it.id, it.tenantId) }
-            .filterNot { plan.excludes(target.aggregate, it.id) || it in retried }
+        val stamps = StampBuffer(target, stats)
+        val rewritten = writeEach(target, retried, permits, stamps, stats)
+        val changed = timedPhase(stats.ids) {
+            target.log.changedSince(target.plan.target, recorded, heads)
+                .map { NineXAggregateId(it.id, it.tenantId) }
+                .filterNot { plan.excludes(target.aggregate, it.id) || it in retried }
+        }
         val ids = retried + changed
-        val written = rewritten + writeEach(target, changed, permits, stamps)
+        val written = rewritten + writeEach(target, changed, permits, stamps, stats)
         stamps.flush()
         val failed = ids.filterIndexed { index, _ -> written[index] == null }
         val failedInstances = emptyList<NineXAggregateId>().recording(failed)
-        val progress = SnapshotProgress(
+        val writtenCount = written.count { it?.saved == true }.toLong()
+        val skippedCount = written.count { it?.saved == false }.toLong()
+        timedPhase(stats.checkpoint) {
+            checkpoints.update {
+                it.with(
+                    target.aggregate,
+                    checkpoint.copy(
+                        written = checkpoint.written + writtenCount,
+                        skipped = checkpoint.skipped + skippedCount,
+                        failed = failed.size.toLong(),
+                        heads = if (failedInstances != null) heads else recorded,
+                        failedInstances = failedInstances,
+                    ),
+                )
+            }
+        }
+        return SnapshotProgress(
             aggregate = target.aggregate,
-            written = written.count { it?.saved == true }.toLong(),
-            skipped = written.count { it?.saved == false }.toLong(),
+            written = writtenCount,
+            skipped = skippedCount,
             done = true,
             failed = failed.size.toLong(),
             caughtUp = true,
             failedInstances = failedInstances,
             retried = retried.size.toLong(),
+            elapsedMillis = clock() - startedAt,
+            total = ids.size.toLong(),
+            handledInRun = ids.size.toLong(),
+            phases = stats.phases(),
         )
-        checkpoints.update {
-            it.with(
-                target.aggregate,
-                checkpoint.copy(
-                    written = checkpoint.written + progress.written,
-                    skipped = checkpoint.skipped + progress.skipped,
-                    failed = progress.failed,
-                    heads = if (failedInstances != null) heads else recorded,
-                    failedInstances = failedInstances,
-                ),
-            )
-        }
-        return progress
     }
 
     /** Writes the snapshots of [ids], instances of [target], [permits] at a time, their stamps through [stamps]. */
@@ -266,10 +339,11 @@ internal class SnapshotWriter(
         ids: List<NineXAggregateId>,
         permits: Semaphore,
         stamps: StampBuffer,
+        stats: PhaseStats,
     ): List<Written?> = coroutineScope {
         ids.map { id ->
             async {
-                permits.withPermit { write(target, id) }?.also { it.stamp?.let { stamp -> stamps.add(stamp) } }
+                permits.withPermit { write(target, id, stats) }?.also { it.stamp?.let { stamp -> stamps.add(stamp) } }
             }
         }.awaitAll()
     }
@@ -278,11 +352,16 @@ internal class SnapshotWriter(
      * Writes the snapshots of [ids], instances of [target], [permits] at a time, then stamps their histories together,
      * at most [batch] streams a write ([stampAllIn]); what [write] gave each.
      */
-    private suspend fun writePage(target: Target, ids: List<NineXAggregateId>, permits: Semaphore): List<Written?> {
+    private suspend fun writePage(
+        target: Target,
+        ids: List<NineXAggregateId>,
+        permits: Semaphore,
+        stats: PhaseStats,
+    ): List<Written?> {
         val written = coroutineScope {
-            ids.map { id -> async { permits.withPermit { write(target, id) } } }.awaitAll()
+            ids.map { id -> async { permits.withPermit { write(target, id, stats) } } }.awaitAll()
         }
-        target.stamps?.stampAllIn(written.mapNotNull { it?.stamp }, batch)
+        timedPhase(stats.stamp) { target.stamps?.stampAllIn(written.mapNotNull { it?.stamp }, batch) }
         return written
     }
 
@@ -290,7 +369,7 @@ internal class SnapshotWriter(
      * The stamps of a catch-up's instances as they are written, written together each time [ImportOptions.pageSize] of
      * them are held, and the rest by [flush].
      */
-    private inner class StampBuffer(private val target: Target) {
+    private inner class StampBuffer(private val target: Target, private val stats: PhaseStats) {
         private val lock = Mutex()
         private val held = ArrayList<AccessStamp>()
 
@@ -299,12 +378,12 @@ internal class SnapshotWriter(
                 held += stamp
                 if (held.size < options.pageSize) null else held.toList().also { held.clear() }
             }
-            full?.let { target.stamps?.stampAllIn(it, batch) }
+            full?.let { timedPhase(stats.stamp) { target.stamps?.stampAllIn(it, batch) } }
         }
 
         suspend fun flush() {
             val rest = lock.withLock { held.toList().also { held.clear() } }
-            target.stamps?.stampAllIn(rest, batch)
+            timedPhase(stats.stamp) { target.stamps?.stampAllIn(rest, batch) }
         }
     }
 
@@ -321,7 +400,7 @@ internal class SnapshotWriter(
      * what an earlier run stamped with the same attributes. A stream it passes over keeps an earlier version's stamp of
      * the same attributes, which a stamp as of a version between could only write again.
      */
-    private suspend fun write(target: Target, id: NineXAggregateId): Written? {
+    private suspend fun write(target: Target, id: NineXAggregateId, stats: PhaseStats): Written? {
         // Named by its 9.x id until its V10 ref is built.
         var subject = "the 9.x instance ${target.aggregate}/$id"
         // Its V10 ref and its replay, whatever fails in them (an id V10 does not address, an event the model does not
@@ -330,45 +409,47 @@ internal class SnapshotWriter(
         return orFailed({ subject }, report) {
             val ref = instance { target.plan.target.ref(id.tenantId, id.id) }
             subject = "$ref, $subject"
-            written(target, ref, subject)
+            written(target, ref, subject, stats)
         }
     }
 
     /** [write] of the instance [ref], named [subject] in what it reports. */
-    private suspend fun written(target: Target, ref: AggregateRef, subject: String): Written? {
-        val streams = record { target.log.read(ref).toList() }
-        val state = instance { target.kernel.replayed(target.model, ref, streams) }
-        if (state == null) {
-            // The full import completed, so 9.x wrote the instance after it.
-            report(
-                "FAILED $subject has no complete history in the V10 log: 9.x wrote it after the import, so run the " +
-                    "tail (tail --once), then snapshot again.",
-            )
-            return null
+    private suspend fun written(target: Target, ref: AggregateRef, subject: String, stats: PhaseStats): Written? {
+        val streams = timedPhase(stats.read) { record { target.log.read(ref).toList() } }
+        val (snapshot, stamp) = timedPhase(stats.replay) {
+            val state = instance { target.kernel.replayed(target.model, ref, streams) }
+            if (state == null) {
+                // The full import completed, so 9.x wrote the instance after it.
+                report(
+                    "FAILED $subject has no complete history in the V10 log: 9.x wrote it after the import, so run the " +
+                        "tail (tail --once), then snapshot again.",
+                )
+                return null
+            }
+            val first = streams.first()
+            val last = streams.last()
+            instance {
+                val access = codec.accessOf(target.model, state.state)
+                val current = AccessValues.ofStream(access, state.scope)
+                val stamp = streams.firstOrNull { it.access != current }
+                    ?.let { AccessStamp(ref, current, last.version, it.version, last.version + 1) }
+                codec.snapshotOf(
+                    target.model,
+                    ref,
+                    codec.stateText(state.state),
+                    last.version,
+                    state.scope,
+                    first.commitTime,
+                    last.commitTime,
+                    state.deleted,
+                    last.operator,
+                    first.operator,
+                    state.schedules,
+                    access,
+                ) to stamp
+            }
         }
-        val first = streams.first()
-        val last = streams.last()
-        val (snapshot, stamp) = instance {
-            val access = codec.accessOf(target.model, state.state)
-            val current = AccessValues.ofStream(access, state.scope)
-            val stamp = streams.firstOrNull { it.access != current }
-                ?.let { AccessStamp(ref, current, last.version, it.version, last.version + 1) }
-            codec.snapshotOf(
-                target.model,
-                ref,
-                codec.stateText(state.state),
-                last.version,
-                state.scope,
-                first.commitTime,
-                last.commitTime,
-                state.deleted,
-                last.operator,
-                first.operator,
-                state.schedules,
-                access,
-            ) to stamp
-        }
-        return Written(record { target.store.save(snapshot) }, stamp)
+        return Written(timedPhase(stats.save) { record { target.store.save(snapshot) } }, stamp)
     }
 
     /**
@@ -425,14 +506,43 @@ internal class SnapshotWriter(
         val stamps: AccessStamps? = log as? AccessStamps
     }
 
-    private fun progressOf(aggregate: NineXAggregate, checkpoint: SnapshotCheckpoint) = SnapshotProgress(
-        aggregate,
-        checkpoint.written,
-        checkpoint.skipped,
-        checkpoint.completed,
-        checkpoint.failed,
+    private fun progressOf(
+        aggregate: NineXAggregate,
+        checkpoint: SnapshotCheckpoint,
+        elapsedMillis: Long,
+        total: Long?,
+        handledInRun: Long,
+        phases: SnapshotPhases,
+    ) = SnapshotProgress(
+        aggregate = aggregate,
+        written = checkpoint.written,
+        skipped = checkpoint.skipped,
+        done = checkpoint.completed,
+        failed = checkpoint.failed,
         failedInstances = checkpoint.failedInstances,
+        elapsedMillis = elapsedMillis,
+        total = total,
+        handledInRun = handledInRun,
+        phases = phases,
     )
+
+    private class PhaseStats {
+        val ids = AtomicLong()
+        val read = AtomicLong()
+        val replay = AtomicLong()
+        val save = AtomicLong()
+        val stamp = AtomicLong()
+        val checkpoint = AtomicLong()
+
+        fun phases(): SnapshotPhases = SnapshotPhases(
+            idsMillis = ids.get() / NANOS_PER_MILLI,
+            readMillis = read.get() / NANOS_PER_MILLI,
+            replayMillis = replay.get() / NANOS_PER_MILLI,
+            saveMillis = save.get() / NANOS_PER_MILLI,
+            stampMillis = stamp.get() / NANOS_PER_MILLI,
+            checkpointMillis = checkpoint.get() / NANOS_PER_MILLI,
+        )
+    }
 
     companion object {
         /** The failed instances a checkpoint records at most, as a comparison records its differing ones. */

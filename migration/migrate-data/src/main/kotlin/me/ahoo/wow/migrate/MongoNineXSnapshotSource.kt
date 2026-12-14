@@ -80,6 +80,9 @@ internal class MongoNineXSnapshotSource(database: MongoDatabase) : NineXSnapshot
         database.getCollection(aggregate.name + MongoNineXEventSource.SUFFIX)
             .countDocuments(Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), Filters.eq(VERSION, 1)))
 
+    override fun count(aggregate: NineXAggregate): Long =
+        database.getCollection(aggregate.name + SUFFIX).countDocuments(Filters.eq(CONTEXT_NAME, aggregate.context))
+
     override fun deleted(aggregate: NineXAggregate): Long = database.getCollection(aggregate.name + SUFFIX)
         .countDocuments(Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), Filters.eq(DELETED, true)))
 

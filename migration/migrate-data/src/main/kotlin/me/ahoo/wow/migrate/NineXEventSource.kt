@@ -239,6 +239,19 @@ internal interface NineXEventSource {
     fun tenantsOf(aggregate: NineXAggregate, id: String): List<String>
 
     /**
+     * Batched [tenantsOf] for all aggregate [ids] in a page (#7954): a store answers in one `$in` query when it can;
+     * the default delegates to [tenantsOf] per distinct id.
+     */
+    fun tenantsOf(aggregate: NineXAggregate, ids: Collection<String>): Map<String, List<String>> =
+        ids.distinct().associateWith { tenantsOf(aggregate, it) }
+
+    /**
+     * How many instances of [aggregate] the 9.x store holds (version-1 streams), for progress percentages and ETA
+     * (#7955); null when the source does not report a total.
+     */
+    fun countInstances(aggregate: NineXAggregate): Long? = null
+
+    /**
      * The number of [aggregate]'s streams whose owner is not their aggregate id, by their instance and the owner they
      * record (blank for none): the candidates [MappingCheck] decides by the kernel's rule, for an aggregate whose id
      * is its owner's in V10. A full read of the aggregate's streams, once per such aggregate.

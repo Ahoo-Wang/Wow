@@ -73,7 +73,55 @@ internal data class ImportProgress(
 }
 
 /** [millis] in seconds, to the tenth. */
-private fun seconds(millis: Long): String = "%.1f s".format(Locale.ROOT, millis / 1000.0)
+internal fun seconds(millis: Long): String = "%.1f s".format(Locale.ROOT, millis / MILLIS_PER_SECOND)
+
+/** Items handled per second over [elapsedMillis], clamped to at least 1 ms so a fast step never divides by zero. */
+internal fun ratePerSecond(items: Long, elapsedMillis: Long): Double =
+    items * MILLIS_PER_SECOND / elapsedMillis.coerceAtLeast(1)
+
+/** [rate] formatted as `<n.n> <unit>/s` with [Locale.ROOT]. */
+internal fun formatRate(rate: Double, unit: String): String = "${"%.1f".format(Locale.ROOT, rate)} $unit/s"
+
+/**
+ * Formats [etaSeconds] concisely for progress lines: `45s`, `3m 12s`, or `2h 15m`.
+ */
+internal fun formatEtaDuration(etaSeconds: Long): String {
+    val clamped = etaSeconds.coerceAtLeast(0)
+    return when {
+        clamped < SECONDS_PER_MINUTE -> "${clamped}s"
+        clamped < SECONDS_PER_HOUR -> "${clamped / SECONDS_PER_MINUTE}m ${clamped % SECONDS_PER_MINUTE}s"
+        else -> "${clamped / SECONDS_PER_HOUR}h ${(clamped % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE}m"
+    }
+}
+
+/**
+ * Appends ` (<pct>% of <total>[, ETA <duration>])` to this [StringBuilder] when [total] is known and positive.
+ */
+internal fun StringBuilder.appendProgressEta(doneCount: Long, total: Long?, rate: Double) {
+    if (total == null || total <= 0L) {
+        return
+    }
+    val pct = (doneCount * PERCENT / total).coerceIn(0.0, PERCENT)
+    append(" (${"%.1f".format(Locale.ROOT, pct)}% of $total")
+    val remaining = (total - doneCount).coerceAtLeast(0L)
+    if (remaining > 0L && rate > 0.0) {
+        append(", ETA ${formatEtaDuration((remaining / rate).toLong())}")
+    }
+    append(')')
+}
+
+/**
+ * Runs [block], adding its elapsed nanoseconds to [phase]. Inline so [block] suspends or blocks in its caller's
+ * context and allocates no lambda on hot paths.
+ */
+internal inline fun <T> timedPhase(phase: AtomicLong, block: () -> T): T {
+    val started = System.nanoTime()
+    try {
+        return block()
+    } finally {
+        phase.addAndGet(System.nanoTime() - started)
+    }
+}
 
 /**
  * What one import or tail pass of [aggregate] counted since [startedAt]: what it walked, imported, skipped and
@@ -96,14 +144,7 @@ internal class ImportStats(val aggregate: NineXAggregate, val startedAt: Long, p
      * Runs [block], adding its time to [phase]. Inline, so the block suspends or blocks in its caller's context,
      * as each phase's does, and no lambda is allocated per stream.
      */
-    inline fun <T> timed(phase: AtomicLong, block: () -> T): T {
-        val started = System.nanoTime()
-        try {
-            return block()
-        } finally {
-            phase.addAndGet(System.nanoTime() - started)
-        }
-    }
+    inline fun <T> timed(phase: AtomicLong, block: () -> T): T = timedPhase(phase, block)
 
     fun imported(record: EventStreamRecord) {
         imported.incrementAndGet()
@@ -133,4 +174,8 @@ internal class ImportStats(val aggregate: NineXAggregate, val startedAt: Long, p
     )
 }
 
-private const val NANOS_PER_MILLI = 1_000_000L
+internal const val NANOS_PER_MILLI = 1_000_000L
+private const val MILLIS_PER_SECOND = 1000.0
+private const val PERCENT = 100.0
+private const val SECONDS_PER_MINUTE = 60L
+private const val SECONDS_PER_HOUR = 3600L

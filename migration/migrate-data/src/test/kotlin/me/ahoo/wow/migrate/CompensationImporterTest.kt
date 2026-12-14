@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -352,7 +353,8 @@ class CompensationImporterTest {
             val entries = ledger.list(cartSaga) + ledger.list(orderCreated)
             executions.update(retriedInNineX(later))
             executions.update(retriedInNineX(NineXCompensationExample.execution(2)))
-            importer(ImportOptions(restart = true), executions).importAll().restated.assert().isEqualTo(0)
+            importer(ImportOptions(restart = true, overwriteCompensation = true), executions).importAll()
+                .restated.assert().isEqualTo(0)
             (ledger.list(cartSaga) + ledger.list(orderCreated)).assert().isEqualTo(entries)
 
             // An operator marks the entry between the import's read and its restate: the restate writes nothing.
@@ -363,7 +365,14 @@ class CompensationImporterTest {
                         ledger.amend(subscription, ref, ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE))
                     }
             }
-            CompensationImporter(executions, plan, { log }, { marking }, checkpoints, ImportOptions(restart = true))
+            CompensationImporter(
+                executions,
+                plan,
+                { log },
+                { marking },
+                checkpoints,
+                ImportOptions(restart = true, overwriteCompensation = true),
+            )
                 .importAll().restated.assert().isEqualTo(0)
             ledger.parked(cartSaga, ref)!!.also {
                 it.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
@@ -381,7 +390,8 @@ class CompensationImporterTest {
         ledger.repark(ledger.parked(orderCreated, ref)!!.copyWith(reason = "Conflict: again"))
 
         source.update(NineXCompensationExample.execution(2).copy(status = NineXExecutionFailed.SUCCEEDED))
-        importer(ImportOptions(pageSize = 2, restart = true)).importAll().resolved.assert().isEqualTo(0)
+        importer(ImportOptions(pageSize = 2, restart = true, overwriteCompensation = true)).importAll()
+            .resolved.assert().isEqualTo(0)
         ledger.isParked(cartSaga, other).assert().isTrue()
         ledger.parked(orderCreated, ref)!!.reason.assert().isEqualTo("Conflict: again")
         comparison().compare().stale.assert().isEqualTo(0)
@@ -638,6 +648,81 @@ class CompensationImporterTest {
             it.failedAt.assert().isEqualTo(imported.failedAt + 99)
             it.revision.assert().isEqualTo(0L)
         }
+    }
+
+    @Test
+    fun `re-importing refuses to overwrite operator marks or V10 activity by default, and succeeds with explicit override (#8912)`():
+        Unit = runTest {
+        importStreams()
+        importer().importAll().imported.assert().isEqualTo(3)
+
+        // 1. Operator marks recoverable in V10 (orderState was UNRECOVERABLE in 9.x).
+        ledger.amend(orderState, ref, ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE)).assert().isNotNull()
+        assertThrows<MigrationException> {
+            importer(ImportOptions(restart = true)).importAll()
+        }.message!!.assert()
+            .contains("Refusing to overwrite V10 failure ledger marks")
+            .contains(ORDER_STATE)
+            .contains("operator marks modified in V10")
+            .contains(MigrateData.OVERWRITE_COMPENSATION)
+        // Refusal left the operator's mark untouched.
+        ledger.parked(orderState, ref)!!.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
+
+        // Dry run writes nothing, so it does not refuse.
+        importer(ImportOptions(dryRun = true, restart = true)).importAll().done.assert().isTrue()
+
+        // Explicit override allows overwriting back to 9.x state.
+        importer(ImportOptions(restart = true, overwriteCompensation = true)).importAll().restated.assert().isEqualTo(1)
+        ledger.parked(orderState, ref)!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+
+        // 2. Operator applies a custom retry spec in V10.
+        val customSpec = ParkedRetrySpec.of(20, 30.seconds, 15.seconds)
+        ledger.amend(cartSaga, ref, ParkedAmendment.ApplyRetrySpec(customSpec)).assert().isNotNull()
+        assertThrows<MigrationException> {
+            importer(ImportOptions(restart = true)).importAll()
+        }.message!!.assert().contains(CART_SAGA).contains("operator marks modified in V10")
+        ledger.parked(cartSaga, ref)!!.retrySpec.assert().isEqualTo(customSpec)
+        importer(ImportOptions(restart = true, overwriteCompensation = true)).importAll().restated.assert().isEqualTo(1)
+
+        // 3. Operator leaves a RETRY/SKIP request in V10.
+        ledger.amend(cartSaga, ref, ParkedAmendment.Request(LedgerRequest.SKIP)).assert().isNotNull()
+        assertThrows<MigrationException> {
+            importer(ImportOptions(restart = true)).importAll()
+        }.message!!.assert().contains(CART_SAGA).contains("carries an operator request (SKIP)")
+        ledger.amend(cartSaga, ref, ParkedAmendment.TakeRequest(ledger.parked(cartSaga, ref)!!.revision))
+
+        // 4. A running V10 node schedules the entry (sets nextAttemptAt).
+        val scheduled = ledger.parked(orderCreated, ref)!!
+        ledger.amend(orderCreated, ref, ParkedAmendment.Schedule(scheduled.revision, FAILED_AT + 500_000))
+            .assert().isNotNull()
+        assertThrows<MigrationException> {
+            importer(ImportOptions(restart = true)).importAll()
+        }.message!!.assert().contains(ORDER_CREATED).contains("already scheduled by a running V10 node")
+
+        // 5. A running V10 node claims a retry (clears nextAttemptAt, increments retries above 9.x).
+        val retried = ledger.parked(orderCreated, ref)!!
+        ledger.amend(orderCreated, ref, ParkedAmendment.ClaimRetry(retried.revision, FAILED_AT + 600_000))
+            .assert().isNotNull()
+        assertThrows<MigrationException> {
+            importer(ImportOptions(restart = true)).importAll()
+        }.message!!.assert().contains(ORDER_CREATED).contains("was retried in V10")
+
+        // 6. V10 parks its own entries (more than 5 findings verifies the summary truncation).
+        (1..6).forEach { n ->
+            ledger.park(
+                ParkedAggregate.of(
+                    cartSaga,
+                    NineXExample.orderModel.type.ref(TENANT, "v10-own-$n"),
+                    0,
+                    1,
+                    "V10OwnFailure: boom",
+                    FAILED_AT,
+                ),
+            )
+        }
+        assertThrows<MigrationException> {
+            importer(ImportOptions(restart = true)).importAll()
+        }.message!!.assert().contains("was parked or re-parked by V10").contains("and 2 more")
     }
 
     private companion object {

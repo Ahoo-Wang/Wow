@@ -29,6 +29,7 @@ import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.postgresql.ds.PGSimpleDataSource
 import java.util.UUID
+import kotlin.time.TestTimeSource
 
 /**
  * The guides' flow on PostgreSQL: the V10 node starts on standby, which creates its types' tables (its query indexes
@@ -64,6 +65,7 @@ class ImportOnStandbyWalkTest {
     fun `a node on standby creates the tables, the import claims their walk, and the node walks it once activated`(): Unit =
         runBlocking {
             val nodeLog = log()
+            val walkTime = TestTimeSource()
             val walking = AccessWalking(
                 type.context,
                 LeaseGroup.of("service", type.context),
@@ -72,6 +74,7 @@ class ImportOnStandbyWalkTest {
                 Kernel(nodeLog),
                 { nodeLog },
                 InMemoryLeaseStore(),
+                time = walkTime,
             )
             // The node's assembly, then its start on standby: its query indexes make sure of the table.
             walking.serve()

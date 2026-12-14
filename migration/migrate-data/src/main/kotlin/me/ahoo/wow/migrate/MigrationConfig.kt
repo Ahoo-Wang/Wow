@@ -130,7 +130,11 @@ internal data class MigrationConfig(
     val checkpointName: String? get() = checkpoint.takeIf { it.startsWith(TARGET_PREFIX) }?.removePrefix(TARGET_PREFIX)
 
     /** The options of an import, a dry run when [dryRun], a final complete pass when [restart]. */
-    fun options(dryRun: Boolean = false, restart: Boolean = false): ImportOptions = ImportOptions(
+    fun options(
+        dryRun: Boolean = false,
+        restart: Boolean = false,
+        overwriteCompensation: Boolean = false,
+    ): ImportOptions = ImportOptions(
         pageSize = pageSize,
         streamBatch = streamBatch,
         concurrency = concurrency,
@@ -138,6 +142,7 @@ internal data class MigrationConfig(
         restart = restart,
         lookbackMillis = lookbackMillis,
         readParallelism = readParallelism,
+        overwriteCompensation = overwriteCompensation,
     )
 
     /**
@@ -435,6 +440,10 @@ internal interface MigrationConnections : Closeable {
     /** The V10 reservation store, one for every context, on the target backend; its schema created. */
     suspend fun reservationStore(): ReservationStore
 
+    /** Batch reservation reads and confirms on the target backend (#7954); defaults to [FallbackReservationBatchOps]. */
+    suspend fun reservationBatchOps(concurrency: Int): ReservationBatchOps =
+        FallbackReservationBatchOps(reservationStore(), concurrency)
+
     /** The V10 checkpoint store on the target backend, where the import's cut-over is kept; its schema created. */
     suspend fun checkpointStore(): CheckpointStore
 
@@ -588,6 +597,20 @@ internal class ConfiguredConnections(
     }
 
     override suspend fun reservationStore(): ReservationStore = openedOnce(reservationStore)
+
+    private val reservationBatchOps: Lazy<ReservationBatchOps> = lazy {
+        val store = reservationStore.value
+        if (targetClient != null) {
+            MongoReservationBatchOps(targetClient, targetDatabase, store)
+        } else {
+            PostgresReservationBatchOps(dataSource.value, store)
+        }
+    }
+
+    override suspend fun reservationBatchOps(concurrency: Int): ReservationBatchOps {
+        reservationStore()
+        return reservationBatchOps.value
+    }
 
     private val checkpointStore: Lazy<CheckpointStore> = lazy {
         opened {

@@ -56,6 +56,9 @@ internal interface NineXReservationSource {
     /** Every `PrepareKey` the store holds, by its name, with the number of its keys. */
     fun prepareKeys(): Map<String, Long>
 
+    /** How many keys the `PrepareKey` [name] currently holds, for progress percentages and ETA (#7955). */
+    fun count(name: String): Long? = prepareKeys()[name]
+
     /** At most [limit] keys of the `PrepareKey` [name] after the key [after] (from the first when null), in key order. */
     fun keys(name: String, after: String?, limit: Int): List<NineXPreparedKey>
 
@@ -70,6 +73,8 @@ internal class MongoNineXReservationSource(database: MongoDatabase) : NineXReser
         database.listCollectionNames().filter { it.startsWith(PREFIX) }.sorted().associate { collection ->
             collection.removePrefix(PREFIX) to database.getCollection(collection).countDocuments()
         }
+
+    override fun count(name: String): Long = database.getCollection(PREFIX + name).countDocuments()
 
     override fun keys(name: String, after: String?, limit: Int): List<NineXPreparedKey> =
         database.getCollection(PREFIX + name)

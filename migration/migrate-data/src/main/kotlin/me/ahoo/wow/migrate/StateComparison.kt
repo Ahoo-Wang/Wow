@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
 import tools.jackson.databind.JsonNode
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The options of a comparison: [pageSize] snapshots per page, [concurrency] of them at a time, [sample] the percentage
@@ -64,12 +65,29 @@ internal data class CompareOptions(
 }
 
 /**
+ * Where [StateComparison]'s workers spent their time across a run (#7955): reading 9.x snapshots or change lists
+ * ([readNineXMillis]), reading V10 log streams ([readLogMillis]), replaying and diffing states ([compareMillis]), and
+ * saving checkpoints ([checkpointMillis]).
+ */
+internal data class ComparePhases(
+    val readNineXMillis: Long = 0,
+    val readLogMillis: Long = 0,
+    val compareMillis: Long = 0,
+    val checkpointMillis: Long = 0,
+) {
+    fun render(): String =
+        "worker time: read 9.x ${seconds(readNineXMillis)}, read log ${seconds(readLogMillis)}, " +
+            "compare ${seconds(compareMillis)}, checkpoints ${seconds(checkpointMillis)}"
+}
+
+/**
  * The comparison of one 9.x aggregate so far: of its [instances] in the 9.x store, [snapshots] have a 9.x snapshot,
  * [compared] of those were compared (the sample less the [failed], which do not compare: [orFailed]) and [differing]
  * differ, by the [kinds] of difference ([FieldDifference.kind]) with the number of instances that have each. A
  * comparison again gives [changed], the instances changed on either side since the last comparison or found differing
  * or failed then, of which [recompared] had a snapshot in the sample and were compared; [differing], [kinds] and
- * [failed] are then those of every instance.
+ * [failed] are then those of every instance. Reports rate ([itemsPerSecond]), share done and ETA when [total] is
+ * known, and elapsed time plus [phases] once [done] (#7955).
  */
 internal data class ComparisonReport(
     val aggregate: NineXAggregate,
@@ -82,13 +100,21 @@ internal data class ComparisonReport(
     val changed: Long? = null,
     val recompared: Long = 0,
     val failed: Long = 0,
+    val elapsedMillis: Long = 0,
+    val total: Long? = null,
+    val handledInRun: Long = if (changed != null) recompared else snapshots,
+    val phases: ComparePhases = ComparePhases(),
 ) {
     /** Whether every instance compared equals its 9.x snapshot. */
     val passed: Boolean get() = differing == 0L
 
+    /** Snapshots (or changed instances in an incremental comparison) handled per second in this run. */
+    val itemsPerSecond: Double get() = ratePerSecond(handledInRun, elapsedMillis)
+
     fun render(): String = buildString {
         if (changed != null) {
-            append("$aggregate compared again: $changed instances changed since the last comparison or differing ")
+            val verb = if (done) "compared again" else "comparing again"
+            append("$aggregate $verb: $changed instances changed since the last comparison or differing ")
             append("or failed then, $recompared compared; $differing differ in all")
         } else {
             append("$aggregate${if (done) " compared" else ""}: $snapshots of $instances instances have a 9.x snapshot")
@@ -101,6 +127,15 @@ internal data class ComparisonReport(
         if (kinds.isNotEmpty()) {
             append("; differing fields: ")
             append(kinds.entries.sortedBy { it.key }.joinToString(", ") { "${it.key} (${it.value})" })
+        }
+        val unit = if (changed != null) "instances" else "snapshots"
+        val rate = itemsPerSecond
+        append(", ${formatRate(rate, unit)}")
+        if (done) {
+            append(" in ${seconds(elapsedMillis)}; ${phases.render()}")
+        } else {
+            val count = if (changed != null) handledInRun else snapshots
+            appendProgressEta(count, total ?: changed, rate)
         }
     }
 
@@ -171,6 +206,8 @@ internal class StateComparison(
         if (checkpoints.load().of(aggregate)?.completed != true) {
             throw MigrationException("The full import of $aggregate has not completed: run the import before compare.")
         }
+        val startedAt = clock()
+        val stats = PhaseStats()
         val log = logOf(aggregatePlan.target.context)
         val target = Target(aggregatePlan, models.of(aggregatePlan), Kernel(log, codec), log)
         val instances = blocking { snapshots.instances(aggregate) }
@@ -181,29 +218,36 @@ internal class StateComparison(
         }
         if (saved?.completed == true) {
             againFrom(aggregate, saved)?.let { from ->
-                again(target, instances, saved, from)?.let { return it.also { report(it.render()) } }
+                again(target, instances, saved, from, startedAt, stats)?.let { return it.also { report(it.render()) } }
             }
         }
+        val total = blocking { snapshots.count(aggregate) }
+        var handledInRun = 0L
         var checkpoint = saved?.takeUnless { it.completed } ?: started(log).let { since ->
             CompareCheckpoint(sample = options.sample, since = since, differs = emptyMap())
         }
         val permits = Semaphore(options.concurrency)
         while (!checkpoint.completed) {
-            val page = pageAfter(aggregate, checkpoint.after)
+            val page = timedPhase(stats.readNineX) { pageAfter(aggregate, checkpoint.after) }
             checkpoint = if (page.last == null) {
                 checkpoint.copy(completed = true)
             } else {
-                comparedPage(target, page, permits, checkpoint)
+                handledInRun += page.reads.size
+                comparedPage(target, page, permits, checkpoint, stats)
             }
-            checkpoints.update { it.with(aggregate, checkpoint) }
+            timedPhase(stats.checkpoint) { checkpoints.update { it.with(aggregate, checkpoint) } }
             if (!checkpoint.completed) {
-                report(reportOf(aggregate, instances, checkpoint).render())
+                report(
+                    reportOf(aggregate, instances, checkpoint, clock() - startedAt, total, handledInRun, stats.phases())
+                        .render(),
+                )
                 stopIfAsked(running) {
                     "$aggregate compared up to ${checkpoint.after}, ${resumes("compare", options.restart)}"
                 }
             }
         }
-        return reportOf(aggregate, instances, checkpoint).also { report(it.render()) }
+        return reportOf(aggregate, instances, checkpoint, clock() - startedAt, total, handledInRun, stats.phases())
+            .also { report(it.render()) }
     }
 
     /** [checkpoint] moved past [page], its snapshots in the sample compared [CompareOptions.concurrency] at a time. */
@@ -212,6 +256,7 @@ internal class StateComparison(
         page: Page,
         permits: Semaphore,
         checkpoint: CompareCheckpoint,
+        stats: PhaseStats,
     ): CompareCheckpoint {
         // An instance the map excludes has no V10 state to compare.
         val sampled = page.reads.filter {
@@ -219,7 +264,7 @@ internal class StateComparison(
         }
         val outcomes = coroutineScope {
             sampled.map { read ->
-                async { permits.withPermit { read.id.id to compare(target, read) } }
+                async { permits.withPermit { read.id.id to compare(target, read, stats) } }
             }.awaitAll()
         }
         val failed = outcomes.filter { it.second == null }.map { it.first }
@@ -328,13 +373,15 @@ internal class StateComparison(
         instances: Long,
         saved: CompareCheckpoint,
         from: AgainFrom,
+        startedAt: Long,
+        stats: PhaseStats,
     ): ComparisonReport? {
         val aggregate = target.plan.source
         val resumed = saved.again
         val start = resumed?.start ?: started(target.log)
         val since = from.since.at - options.lookbackMillis
         val taken = try {
-            takenSince(aggregate, since)
+            timedPhase(stats.readNineX) { takenSince(aggregate, since) }
         } catch (unreadable: MigrationException) {
             report(
                 "$aggregate is compared in full again: a 9.x snapshot taken since does not read: " +
@@ -342,49 +389,104 @@ internal class StateComparison(
             )
             return null
         }
-        val changed = changedOf(target, taken.keys, since, from)
+        val changed = timedPhase(stats.readNineX) { changedOf(target, taken.keys, since, from) }
         var at = resumed ?: AgainCheckpoint(start, differs = from.differs, failed = from.failed)
         val pages = changed.filter { id -> at.after.let { it == null || id > it } }.chunked(options.pageSize)
+        var handledInRun = 0L
         // Where a run stopped resumes: the last page recorded, none past MAX_RECORDED differing or failed instances.
         var recorded = resumed?.after
         pages.forEachIndexed { index, page ->
-            at = comparedAgain(target, page, taken, at)
+            at = comparedAgain(target, page, taken, at, stats)
+            handledInRun += page.size
             if (index < pages.lastIndex) {
                 if (at.differs.size <= MAX_RECORDED && at.failed.size <= MAX_RECORDED) {
-                    checkpoints.update { it.with(aggregate, saved.copy(again = at)) }
+                    timedPhase(stats.checkpoint) { checkpoints.update { it.with(aggregate, saved.copy(again = at)) } }
                     recorded = at.after
                 }
+                report(
+                    againReport(
+                        aggregate,
+                        instances,
+                        saved,
+                        changed.size.toLong(),
+                        at,
+                        done = false,
+                        clock() - startedAt,
+                        handledInRun,
+                        stats,
+                    ).render(),
+                )
                 stopIfAsked(running) { againStopped(aggregate, at.after, recorded) }
             }
         }
-        val kinds = at.differs.values.flatten().groupingBy { it }.eachCount().mapValues { it.value.toLong() }
-        checkpoints.update {
-            it.with(
-                aggregate,
-                saved.copy(
-                    differing = at.differs.size.toLong(),
-                    kinds = kinds,
-                    since = start,
-                    differs = at.differs.takeIf { found -> found.size <= MAX_RECORDED },
-                    failed = at.failed.size.toLong(),
-                    failedInstances = emptyList<String>().recording(at.failed),
-                    again = null,
-                ),
-            )
-        }
-        return ComparisonReport(
-            aggregate = aggregate,
-            instances = instances,
-            snapshots = saved.snapshots,
-            compared = saved.compared,
-            differing = at.differs.size.toLong(),
-            kinds = kinds,
-            done = true,
-            changed = changed.size.toLong(),
-            recompared = at.recompared,
-            failed = at.failed.size.toLong(),
+        return completeAgain(
+            aggregate,
+            instances,
+            saved,
+            changed.size.toLong(),
+            at,
+            start,
+            clock() - startedAt,
+            handledInRun,
+            stats,
         )
     }
+
+    @Suppress("LongParameterList")
+    private suspend fun completeAgain(
+        aggregate: NineXAggregate,
+        instances: Long,
+        saved: CompareCheckpoint,
+        changed: Long,
+        at: AgainCheckpoint,
+        start: ComparisonStart,
+        elapsedMillis: Long,
+        handledInRun: Long,
+        stats: PhaseStats,
+    ): ComparisonReport {
+        val updated = saved.copy(
+            differing = at.differs.size.toLong(),
+            kinds = kindsCountOf(at.differs),
+            since = start,
+            differs = at.differs.takeIf { found -> found.size <= MAX_RECORDED },
+            failed = at.failed.size.toLong(),
+            failedInstances = emptyList<String>().recording(at.failed),
+            again = null,
+        )
+        timedPhase(stats.checkpoint) { checkpoints.update { it.with(aggregate, updated) } }
+        return againReport(aggregate, instances, saved, changed, at, true, elapsedMillis, handledInRun, stats)
+    }
+
+    private fun kindsCountOf(differs: Map<String, List<String>>): Map<String, Long> =
+        differs.values.flatten().groupingBy { it }.eachCount().mapValues { it.value.toLong() }
+
+    @Suppress("LongParameterList")
+    private fun againReport(
+        aggregate: NineXAggregate,
+        instances: Long,
+        saved: CompareCheckpoint,
+        changed: Long,
+        at: AgainCheckpoint,
+        done: Boolean,
+        elapsedMillis: Long,
+        handledInRun: Long,
+        stats: PhaseStats,
+    ): ComparisonReport = ComparisonReport(
+        aggregate = aggregate,
+        instances = instances,
+        snapshots = saved.snapshots,
+        compared = saved.compared,
+        differing = at.differs.size.toLong(),
+        kinds = kindsCountOf(at.differs),
+        done = done,
+        changed = changed,
+        recompared = at.recompared,
+        failed = at.failed.size.toLong(),
+        elapsedMillis = elapsedMillis,
+        total = changed,
+        handledInRun = handledInRun,
+        phases = stats.phases(),
+    )
 
     /**
      * The ids, in order, of [target]'s instances a comparison again from [from] compares: those [taken] or committed in
@@ -418,6 +520,7 @@ internal class StateComparison(
         page: List<String>,
         taken: Map<String, NineXSnapshot>,
         at: AgainCheckpoint,
+        stats: PhaseStats,
     ): AgainCheckpoint {
         val permits = Semaphore(options.concurrency)
         val compared = coroutineScope {
@@ -425,9 +528,9 @@ internal class StateComparison(
                 async {
                     permits.withPermit {
                         val read = taken[id]?.let { Read(it.aggregateId, Result.success(it)) }
-                            ?: read(target.plan.source, NineXAggregateId(id, ""))
+                            ?: timedPhase(stats.readNineX) { read(target.plan.source, NineXAggregateId(id, "")) }
                         read?.takeIf { it.snapshot.isFailure || options.sampled(it.id) }
-                            ?.let { id to compare(target, it) }
+                            ?.let { id to compare(target, it, stats) }
                     }
                 }
             }.awaitAll()
@@ -480,7 +583,7 @@ internal class StateComparison(
      * instance not compared, as the snapshot writing answers it. Any other failure of the log ends the run, naming the
      * instance.
      */
-    private suspend fun compare(target: Target, read: Read): List<FieldDifference>? {
+    private suspend fun compare(target: Target, read: Read, stats: PhaseStats): List<FieldDifference>? {
         val snapshot = read.snapshot.getOrElse { unreadable ->
             // Named by its aggregate id alone, which keys a 9.x snapshot: a comparison again reads it by that id.
             report("FAILED the 9.x snapshot ${read.id.id} of ${target.plan.source}: ${reasonOf(unreadable)}")
@@ -491,7 +594,7 @@ internal class StateComparison(
         return orFailed({ subject }, report) {
             val ref = instance { target.plan.target.ref(snapshot.aggregateId.tenantId, snapshot.aggregateId.id) }
             subject = "$ref, $subject"
-            differencesAt(target, ref, snapshot)
+            differencesAt(target, ref, snapshot, stats)
         }
     }
 
@@ -500,15 +603,18 @@ internal class StateComparison(
         target: Target,
         ref: AggregateRef,
         snapshot: NineXSnapshot,
+        stats: PhaseStats,
     ): List<FieldDifference> {
-        val streams = record { target.log.read(ref, 1, snapshot.version).toList() }
-        val differences = instance {
-            val rebuilt = streams.takeIf { it.lastOrNull()?.version == snapshot.version }
-                ?.let { target.kernel.replayed(target.model, ref, it) }
-            if (rebuilt == null) {
-                listOf(FieldDifference(VERSION, node(snapshot.version), streams.lastOrNull()?.version?.let(::node)))
-            } else {
-                differencesOf(target.plan, snapshot, rebuilt) + accessDifferences(target, snapshot, rebuilt)
+        val streams = timedPhase(stats.readLog) { record { target.log.read(ref, 1, snapshot.version).toList() } }
+        val differences = timedPhase(stats.compare) {
+            instance {
+                val rebuilt = streams.takeIf { it.lastOrNull()?.version == snapshot.version }
+                    ?.let { target.kernel.replayed(target.model, ref, it) }
+                if (rebuilt == null) {
+                    listOf(FieldDifference(VERSION, node(snapshot.version), streams.lastOrNull()?.version?.let(::node)))
+                } else {
+                    differencesOf(target.plan, snapshot, rebuilt) + accessDifferences(target, snapshot, rebuilt)
+                }
             }
         }
         if (differences.isNotEmpty()) {
@@ -568,7 +674,15 @@ internal class StateComparison(
         }
     }
 
-    private fun reportOf(aggregate: NineXAggregate, instances: Long, checkpoint: CompareCheckpoint) = ComparisonReport(
+    private fun reportOf(
+        aggregate: NineXAggregate,
+        instances: Long,
+        checkpoint: CompareCheckpoint,
+        elapsedMillis: Long,
+        total: Long?,
+        handledInRun: Long,
+        phases: ComparePhases,
+    ) = ComparisonReport(
         aggregate = aggregate,
         instances = instances,
         snapshots = checkpoint.snapshots,
@@ -577,7 +691,25 @@ internal class StateComparison(
         kinds = checkpoint.kinds,
         done = checkpoint.completed,
         failed = checkpoint.failed,
+        elapsedMillis = elapsedMillis,
+        total = total,
+        handledInRun = handledInRun,
+        phases = phases,
     )
+
+    private class PhaseStats {
+        val readNineX = AtomicLong()
+        val readLog = AtomicLong()
+        val compare = AtomicLong()
+        val checkpoint = AtomicLong()
+
+        fun phases(): ComparePhases = ComparePhases(
+            readNineXMillis = readNineX.get() / NANOS_PER_MILLI,
+            readLogMillis = readLog.get() / NANOS_PER_MILLI,
+            compareMillis = compare.get() / NANOS_PER_MILLI,
+            checkpointMillis = checkpoint.get() / NANOS_PER_MILLI,
+        )
+    }
 
     private fun node(value: Any?): JsonNode =
         value?.let { WowJson.mapper.valueToTree<JsonNode>(it) } ?: WowJson.mapper.nodeFactory.nullNode()

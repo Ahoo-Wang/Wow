@@ -399,4 +399,33 @@ class ConfiguredConnectionsTest {
             dir.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun `reservationBatchOps opens the backend-specific batch implementation for postgres and mongo targets`(): Unit =
+        runBlocking {
+            ConfiguredConnections(config()).use { pg ->
+                pg.reservationBatchOps(4).assert().isInstanceOf(PostgresReservationBatchOps::class.java)
+            }
+            val database = mockk<MongoDatabase>(relaxed = true) {
+                every { withCodecRegistry(any()) } returns this
+                every { withWriteConcern(any()) } returns this
+                every { withReadPreference(any()) } returns this
+                every { withTimeout(any(), any()) } returns this
+            }
+            val client = mockk<MongoClient>(relaxed = true) {
+                every { getDatabase(any()) } returns database
+            }
+            val mongoCfg = config().copy(
+                target = TargetConfig(
+                    TargetConfig.MONGO,
+                    uri = "mongodb://target",
+                    database = "wow",
+                    ddl = "none",
+                    sharding = "none",
+                ),
+            )
+            ConfiguredConnections(mongoCfg, mongoClient = { client }).use { mongo ->
+                mongo.reservationBatchOps(4).assert().isInstanceOf(MongoReservationBatchOps::class.java)
+            }
+        }
 }
