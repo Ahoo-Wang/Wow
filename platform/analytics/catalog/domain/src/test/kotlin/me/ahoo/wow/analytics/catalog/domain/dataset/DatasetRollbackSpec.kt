@@ -159,6 +159,32 @@ class DatasetRollbackSpec {
     }
 
     @Test
+    fun `a rollback republishing under tighter protection should keep the rolled-back version's title`() = spec {
+        givenCommands(
+            DraftDataset("shop", "orders", DEFINITION, title = "Version One Title"),
+            PublishDataset,
+            ReviseDataset(
+                DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null),
+                title = "Version Two Title",
+            ),
+            PublishDataset,
+            ReviseDataset(
+                DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null),
+                title = "Unpublished WIP Title",
+            ),
+        )
+        catalog[ORDERS_ID] = confidentialOrders()
+        whenCommand(RollbackDataset(1)) {
+            expectEventTypes(DatasetPublished::class)
+            expectState {
+                current.assert().isEqualTo(3)
+                serving()!!.title.assert().isEqualTo("Version One Title")
+                title.assert().isEqualTo("Unpublished WIP Title")
+            }
+        }
+    }
+
+    @Test
     fun `a rollback to a version that compiles as it was published should serve that version again`() = spec {
         publishedOnce()
         val fewer = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)

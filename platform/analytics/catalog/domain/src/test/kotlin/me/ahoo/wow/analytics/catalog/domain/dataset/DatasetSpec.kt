@@ -360,6 +360,44 @@ class DatasetSpec {
         }
 
     @Test
+    fun `a recompilation should keep the published title instead of publishing an unpublished draft title`() = spec {
+        givenCommands(
+            DraftDataset("shop", "orders", DEFINITION, title = "Published Title"),
+            PublishDataset,
+            ReviseDataset(DEFINITION, title = "Unpublished WIP Title"),
+        )
+        // No source change: the unpublished draft title must not trigger a recompile publication.
+        whenCommand(RecompileDataset) {
+            expectUnchanged()
+            expectState {
+                title.assert().isEqualTo("Unpublished WIP Title")
+                serving()!!.title.assert().isEqualTo("Published Title")
+            }
+        }
+        // Source tightening triggers a recompiled publication, which must still carry the published title.
+        catalog[MEMBERS_ID] = tighterMembers()
+        whenCommand(RecompileDataset) {
+            expectEventTypes(DatasetPublished::class)
+            expectState {
+                current.assert().isEqualTo(2)
+                serving()!!.title.assert().isEqualTo("Published Title")
+                title.assert().isEqualTo("Unpublished WIP Title")
+            }
+        }
+        // Recovering from NEEDS_REVISION must clear the revision instead of failing title equality against the draft.
+        catalog[REGIONS_ID] = null
+        givenCommands(RecompileDataset)
+        catalog[REGIONS_ID] = SOURCES[REGIONS_ID]
+        whenCommand(RecompileDataset) {
+            expectEvents(DatasetRevisionCleared(2))
+            expectState {
+                status.assert().isEqualTo(DatasetStatus.PUBLISHED)
+                serving()!!.title.assert().isEqualTo("Published Title")
+            }
+        }
+    }
+
+    @Test
     fun `a revision should say what is wrong with the revised definition, not with the one it replaced`() = spec {
         drafted()
         givenCommands(PublishDataset)

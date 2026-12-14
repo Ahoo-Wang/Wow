@@ -194,7 +194,7 @@ class Dataset(private val state: DatasetState) {
         val published = state.published()
         if (published == null || state.status !in RECOMPILED) return Decision.NoOp
         val current = published.artifact
-        val compiled = compiled(published.definition, sources, policy)
+        val compiled = compiled(published.definition, sources, policy, title = current.title)
         val artifact = (compiled as? DatasetCompilation.Compiled)?.artifact
         if (artifact != null && same(current, artifact)) {
             return if (state.status == DatasetStatus.NEEDS_REVISION) {
@@ -252,17 +252,21 @@ class Dataset(private val state: DatasetState) {
     }
 
     /** [definition] as the next version, against the catalog's [sources] and the [policy]'s database. */
-    private suspend fun compiled(definition: DatasetDefinition, sources: DatasetSources, policy: DatasetPolicy) =
-        DatasetCompiler.compile(
-            definition,
-            statesOf(definition, sources),
-            state.context,
-            state.name,
-            state.nextVersion(),
-            policy.database,
-            state.title,
-            approvedOnly = policy.approveSources,
-        )
+    private suspend fun compiled(
+        definition: DatasetDefinition,
+        sources: DatasetSources,
+        policy: DatasetPolicy,
+        title: String? = state.title,
+    ) = DatasetCompiler.compile(
+        definition,
+        statesOf(definition, sources),
+        state.context,
+        state.name,
+        state.nextVersion(),
+        policy.database,
+        title,
+        approvedOnly = policy.approveSources,
+    )
 
     /** [artifact] published: its view created, the end of a retirement cancelled. */
     private suspend fun published(
@@ -306,7 +310,9 @@ class Dataset(private val state: DatasetState) {
         if (state.status == DatasetStatus.PUBLISHED && state.current == command.version) {
             return Decision.NoOp
         }
-        val artifact = when (val compiled = compiled(version.definition, sources, policy)) {
+        val artifact = when (
+            val compiled = compiled(version.definition, sources, policy, title = version.artifact.title)
+        ) {
             is DatasetCompilation.Invalid ->
                 return Decision.reject(DatasetRejections.DEFINITION_INVALID, compiled.problems.joinToString(" "))
 
@@ -317,7 +323,7 @@ class Dataset(private val state: DatasetState) {
             if (state.requested == version.definition) return Decision.NoOp
             return Decision.events(DatasetPublicationRequested(version.definition, reasons))
         }
-        if (!same(version.artifact, artifact.copy(title = version.artifact.title))) {
+        if (!same(version.artifact, artifact)) {
             return Decision.events(published(artifact, version.definition, warehouse, scope))
         }
         try {
