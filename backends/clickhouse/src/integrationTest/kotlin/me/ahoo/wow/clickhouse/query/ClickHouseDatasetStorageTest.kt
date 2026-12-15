@@ -128,6 +128,58 @@ class ClickHouseDatasetStorageTest {
     }
 
     @Test
+    fun `FINAL on Distributed tables should require a deterministic sharding key and a merging local engine`(): Unit =
+        runBlocking {
+            listOf("dist_det", "dist_rand", "dist_nokey", "dist_plain", "dist_remote", "dist_local", "dist_plain_local")
+                .forEach { ClickHouseContainers.execute("DROP TABLE IF EXISTS $database.$it") }
+            ClickHouseContainers.execute(
+                "CREATE TABLE $database.dist_local (id String, tenant_id String, version UInt64) " +
+                    "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, id)",
+            )
+            ClickHouseContainers.execute("SYSTEM STOP MERGES $database.dist_local")
+            ClickHouseContainers.execute("INSERT INTO $database.dist_local VALUES ('a', 't1', 1), ('b', 't1', 1)")
+            ClickHouseContainers.execute("INSERT INTO $database.dist_local VALUES ('a', 't1', 2)")
+            ClickHouseContainers.execute(
+                "CREATE TABLE $database.dist_det AS $database.dist_local " +
+                    "ENGINE = Distributed('default', $database, dist_local, sipHash64(tenant_id, id))",
+            )
+            ClickHouseContainers.execute(
+                "CREATE TABLE $database.dist_rand AS $database.dist_local " +
+                    "ENGINE = Distributed('default', $database, dist_local, rand())",
+            )
+            ClickHouseContainers.execute(
+                "CREATE TABLE $database.dist_nokey AS $database.dist_local " +
+                    "ENGINE = Distributed('default', $database, dist_local)",
+            )
+            ClickHouseContainers.execute(
+                "CREATE TABLE $database.dist_plain_local (id String, tenant_id String, version UInt64) " +
+                    "ENGINE = MergeTree ORDER BY (tenant_id, id)",
+            )
+            ClickHouseContainers.execute(
+                "CREATE TABLE $database.dist_plain AS $database.dist_plain_local " +
+                    "ENGINE = Distributed('default', $database, dist_plain_local, sipHash64(tenant_id, id))",
+            )
+            // Coordinator-node topology: local table is not present on this node; deterministic sharding key allows FINAL.
+            ClickHouseContainers.execute(
+                "CREATE TABLE $database.dist_remote AS $database.dist_local " +
+                    "ENGINE = Distributed('default', $database, remote_only_local, sipHash64(tenant_id, id))",
+            )
+
+            count(dataset("dist_det", "NONE") { field("version") { types(QueryValueType.INTEGER) } })
+                .assert().isEqualTo(3L)
+            count(dataset("dist_det", "FINAL") { field("version") { types(QueryValueType.INTEGER) } })
+                .assert().isEqualTo(2L)
+            schema(dataset("dist_remote", "FINAL") { field("version") { types(QueryValueType.INTEGER) } })
+                .field(QueryField("version")).assert().isNotNull()
+
+            listOf("dist_rand", "dist_nokey", "dist_plain").forEach { rejected ->
+                assertThrows<QuerySchemaException>(rejected) {
+                    schema(dataset(rejected, "FINAL") { field("version") { types(QueryValueType.INTEGER) } })
+                }.message.assert().contains("FINAL")
+            }
+        }
+
+    @Test
     fun `a table that does not exist should leave the dataset unavailable`(): Unit = runBlocking {
         ClickHouseContainers.execute("DROP TABLE IF EXISTS $database.absent")
         val error = assertThrows<QuerySchemaException> { schema(dataset("absent", "NONE") { }) }

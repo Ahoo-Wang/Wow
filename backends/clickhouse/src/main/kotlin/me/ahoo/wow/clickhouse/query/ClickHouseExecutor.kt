@@ -122,16 +122,19 @@ internal class ClickHouseExecutor(
     suspend fun serverVersion(): String? =
         all(ClickHouseStatement(ClickHouseServerVersion.VERSION_QUERY)).firstOrNull()?.get("version")?.stringValue()
 
-    /** Reads the engine and the columns of a table or view; one that does not exist is unavailable. */
+    /** Reads the engine, full engine definition, and columns of a table or view; one that does not exist is unavailable. */
     suspend fun table(database: String, name: String): ClickHouseTable {
         val parameters = mapOf<String, Any>("database" to database, "table" to name)
-        val engine = all(
+        val tableRow = all(
             ClickHouseStatement(
-                "SELECT engine FROM system.tables WHERE database = {database:String} AND name = {table:String}",
+                "SELECT engine, engine_full FROM system.tables WHERE database = {database:String} AND name = {table:String}",
                 parameters,
             ),
-        ).firstOrNull()?.get("engine")?.stringValue()
+        ).firstOrNull()
             ?: throw QuerySchemaUnavailableException("ClickHouse table [$database.$name] does not exist.")
+        val engine = tableRow.get("engine").stringValue()
+        val engineFull = tableRow.get("engine_full")?.stringValue().orEmpty()
+        val localEngine = localEngineOf(database, engine, engineFull)
         val columns = all(
             ClickHouseStatement(
                 "SELECT name, type FROM system.columns WHERE database = {database:String} AND table = {table:String} " +
@@ -139,7 +142,22 @@ internal class ClickHouseExecutor(
                 parameters,
             ),
         ).map { ClickHouseColumn(it.get("name").stringValue(), it.get("type").stringValue()) }
-        return ClickHouseTable(database, name, engine, columns)
+        return ClickHouseTable(database, name, engine, columns, engineFull, localEngine)
+    }
+
+    /**
+     * When [engine] is `Distributed` and its local target table exists on this node, reads that local table's engine;
+     * returns null on coordinator-only nodes where local tables reside only on remote shards.
+     */
+    private suspend fun localEngineOf(database: String, engine: String, engineFull: String): String? {
+        if (engine != ClickHouseTable.DISTRIBUTED) return null
+        val (localDb, localTable) = DistributedEngine.localTarget(database, engineFull) ?: return null
+        return all(
+            ClickHouseStatement(
+                "SELECT engine FROM system.tables WHERE database = {database:String} AND name = {table:String}",
+                mapOf<String, Any>("database" to localDb, "table" to localTable),
+            ),
+        ).firstOrNull()?.get("engine")?.stringValue()
     }
 
     @Suppress("TooGenericExceptionCaught") // Best-effort server kill: never mask cancellation or leak out of watcher.
