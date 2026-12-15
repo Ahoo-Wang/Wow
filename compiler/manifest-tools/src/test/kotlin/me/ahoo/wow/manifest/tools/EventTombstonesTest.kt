@@ -504,23 +504,103 @@ class EventTombstonesTest {
     }
 
     @Test
-    fun `EventTombstones next should return empty on generatorRevision mismatch and handle missing contexts or aggregates`() {
+    fun `EventTombstones next should carry prior tombstones without diffing schemas on generatorRevision mismatch`() {
         val v1 = BASELINE.def(
             "shop.ItemAdded",
             schema("productId" to STRING, "count" to int32, required = listOf("productId"))
         )
         val v2 = BASELINE.def("shop.ItemAdded", schema("productId" to STRING, required = listOf("productId")))
         val oldBaseline = Baseline.of(v1, 10, generatorRevision = 1)
+        // Without prior tombstones, a revision change does not diff schemas across generator revisions.
         EventTombstones.next(oldBaseline, v2, generatorRevision = 2).assert().isEmpty()
         EventTombstones.next(null, v2).assert().isEmpty()
-        // Lowering revision clears higher-revision tombstones on next.
+        // With prior tombstones, a revision change carries them forward intact (#8944).
+        val prior = mapOf("shop.cart.ItemAdded" to EventTombstone(1, mapOf("count" to int32)))
+        val withTombstone = Baseline.of(v2, 10, generatorRevision = 1, eventTombstones = prior)
+        EventTombstones.next(withTombstone, v2, generatorRevision = 2).assert().isEqualTo(prior)
+        // Raising or lowering revision clears tombstones even across a generator revision change.
         val lowered = v2.itemAdded { it.copyWith(revision = 0) }
-        val withTombstone = Baseline.of(
-            v2,
-            10,
-            eventTombstones = mapOf("shop.cart.ItemAdded" to EventTombstone(1, mapOf("count" to int32)))
-        )
         EventTombstones.next(withTombstone, lowered).assert().isEmpty()
+        EventTombstones.next(withTombstone, lowered, generatorRevision = 2).assert().isEmpty()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `event tombstones and defs should survive a schema generator revision upgrade and still refuse incompatible re-adds`(
+        @TempDir directory: File,
+    ) {
+        val baseline = File(directory, "manifest/baseline.json")
+        val current = File(directory, "build/manifest.json")
+        val report = File(directory, "build/report/compatibility.txt")
+        val recordReport = File(directory, "build/report/baseline.txt")
+        val moneyRef = mapOf("\$ref" to Manifest.schemaRef("shop.Money"))
+
+        // Release 1: ItemAdded holds productId, count: Int, and money: Money.
+        val v1 = BASELINE
+            .def(
+                "shop.ItemAdded",
+                schema("productId" to STRING, "count" to int32, "money" to moneyRef, required = listOf("productId")),
+            )
+            .def("shop.Money", schema("amount" to int32, required = listOf("amount")))
+        writeCurrent(v1, "10.1.0", current)
+        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+
+        // Release 2: remove count and money -> tombstones recorded with snapshotted shop.Money def.
+        val v2 = v1
+            .copyWith(defs = v1.defs - "shop.Money")
+            .def("shop.ItemAdded", schema("productId" to STRING, required = listOf("productId")))
+        writeCurrent(v2, "11.0.0", current)
+        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        val recordedBeforeUpgrade = Baseline.read(baseline)
+        recordedBeforeUpgrade.eventTombstones.getValue("shop.cart.ItemAdded").let { tombstone ->
+            tombstone.fields.keys.assert().containsExactlyInAnyOrder("count", "money")
+            tombstone.defs.keys.assert().containsExactly("shop.Money")
+        }
+
+        // Simulate baseline recorded under an earlier schema generator revision, then re-record under current revision.
+        recordedBeforeUpgrade.copy(generatorRevision = SchemaIntrospector.REVISION + 1).write(baseline)
+        val warnings = mutableListOf<String>()
+        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner, warn = { warnings += it })
+        warnings.assert().isNotEmpty()
+        val afterUpgrade = Baseline.read(baseline)
+        afterUpgrade.generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
+        afterUpgrade.eventTombstones.assert().isEqualTo(recordedBeforeUpgrade.eventTombstones)
+        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+
+        // Release 3 after generator upgrade: re-adding count or money at an incompatible type is still UNREADABLE!
+        val v3Incompatible = v2.def(
+            "shop.ItemAdded",
+            schema(
+                "productId" to STRING,
+                "count" to nullableString,
+                "money" to nullableString,
+                required = listOf("productId"),
+            ),
+        )
+        writeCurrent(v3Incompatible, "12.0.0", current)
+        assertThrows<IllegalStateException> {
+            ManifestTools.checkCompatibility(baseline, current, report, owner)
+        }.message.assert().contains(
+            "leave the service's own stored history unreadable",
+            "$eventPath.schema.count",
+            "$eventPath.schema.money",
+        )
+
+        // Renaming via @Alias across a generator revision change carries tombstones under the new name.
+        afterUpgrade.copy(generatorRevision = SchemaIntrospector.REVISION + 1).write(baseline)
+        val renamed = v2.itemAdded { it.copyWith(name = "LineAdded", aliases = listOf("ItemAdded")) }
+        writeCurrent(renamed, "12.0.0", current)
+        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        Baseline.read(baseline).eventTombstones.keys.assert().containsExactly("shop.cart.LineAdded")
+        Baseline.read(baseline).eventTombstones.getValue("shop.cart.LineAdded").fields.keys.assert()
+            .containsExactlyInAnyOrder("count", "money")
+
+        // Raising @Revision across a generator revision change clears the event's tombstones.
+        Baseline.read(baseline).copy(generatorRevision = SchemaIntrospector.REVISION + 1).write(baseline)
+        val revised = renamed.itemAdded { it.copyWith(revision = 2) }
+        writeCurrent(revised, "13.0.0", current)
+        ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        Baseline.read(baseline).eventTombstones.assert().isEmpty()
     }
 
     @Test

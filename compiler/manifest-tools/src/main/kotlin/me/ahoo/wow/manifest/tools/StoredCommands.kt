@@ -71,7 +71,8 @@ internal object StoredCommands {
         peers: List<Manifest>,
         generatorRevision: Int = SchemaIntrospector.REVISION,
     ): Map<String, StoredCommand> {
-        if (existing == null || existing.generatorRevision != generatorRevision) return emptyMap()
+        if (existing == null) return emptyMap()
+        val revisionChanged = existing.generatorRevision != generatorRevision
         val wasScheduled = ScheduledCommands(existing.manifest, peers)
         val isScheduled = ScheduledCommands(current, peers)
         val result = sortedMapOf<String, StoredCommand>()
@@ -95,6 +96,7 @@ internal object StoredCommands {
                         currentCommand,
                         wasScheduled.isScheduled(scope, oldCommand),
                         isScheduled.isScheduled(scope, currentCommand),
+                        revisionChanged,
                     )?.let { result["$scope.${currentCommand.name}"] = it }
                 }
             }
@@ -104,7 +106,9 @@ internal object StoredCommands {
 
     /**
      * The entry of [currentCommand], which was [oldCommand] in [existing]: none for a command with no entry there that
-     * [existing] did not schedule ([wasScheduled]), or that lost no field and is still scheduled ([isScheduled]).
+     * [existing] did not schedule ([wasScheduled]), or that lost no field and is still scheduled ([isScheduled]). Across
+     * a schema generator revision change ([revisionChanged]), prior tombstones and once-scheduled markers are carried
+     * forward without comparing schemas from different generator revisions (#8944).
      */
     @Suppress("LongParameterList") // The two sides of one command, and whether each is scheduled.
     private fun nextOf(
@@ -115,17 +119,22 @@ internal object StoredCommands {
         currentCommand: CommandManifest,
         wasScheduled: Boolean,
         isScheduled: Boolean,
+        revisionChanged: Boolean,
     ): StoredCommand? {
         val prior = existing.storedCommands["$scope.${oldCommand.name}"]
         if (prior == null && !wasScheduled) return null
-        val (fields, defs) = EventTombstones.nextRemoved(
-            oldCommand.schema,
-            currentCommand.schema,
-            existing.manifest.defs,
-            current.defs,
-            prior?.fields.orEmpty(),
-            prior?.defs.orEmpty(),
-        )
+        val (fields, defs) = if (revisionChanged) {
+            EventTombstones.carryPrior(prior?.fields.orEmpty(), prior?.defs.orEmpty())
+        } else {
+            EventTombstones.nextRemoved(
+                oldCommand.schema,
+                currentCommand.schema,
+                existing.manifest.defs,
+                current.defs,
+                prior?.fields.orEmpty(),
+                prior?.defs.orEmpty(),
+            )
+        }
         // A command that leaves `schedules` keeps an entry for the timers stored while it was scheduled (#8943).
         val left = wasScheduled && !isScheduled
         return StoredCommand(fields, defs).takeIf { prior != null || fields.isNotEmpty() || left }
