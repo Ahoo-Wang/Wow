@@ -53,14 +53,37 @@ class CatalogWatcher(
     private val commands: () -> CommandClient,
     private val interval: Duration,
     private val sources: CatalogSources,
+    private val maxBackoff: Duration = DEFAULT_MAX_BACKOFF,
+    private val clock: () -> Long = System::nanoTime,
 ) : SmartLifecycle {
+    constructor(
+        catalog: WarehouseCatalog,
+        commands: () -> CommandClient,
+        interval: Duration,
+        sources: CatalogSources,
+    ) : this(catalog, commands, interval, sources, DEFAULT_MAX_BACKOFF, System::nanoTime)
+
+    private data class FailureBackoff(
+        val listing: String?,
+        val attempts: Int,
+        val nextAttemptAtNanos: Long,
+    )
+
     /** Each table's listing as of its last successful sync, by `<database>\u0000<table>`. */
     private val seen = HashMap<String, String>()
+
+    /** Per-table failure backoff while a failing table's listing stays unchanged, by `<database>\u0000<table>`. */
+    private val backoffs = HashMap<String, FailureBackoff>()
 
     /** The databases whose sources the catalog holds were read into [seen]: once each, at their first look. */
     private val reconciled = HashSet<String>()
     private var scope: CoroutineScope? = null
     private var job: Job? = null
+
+    init {
+        require(!interval.isNegative) { "The catalog watch interval is never negative." }
+        require(!maxBackoff.isNegative) { "The catalog watch max backoff is never negative." }
+    }
 
     /** Looks at the warehouse once: the tables whose listing changed since the last look are synced. */
     suspend fun look(): Int {
@@ -70,37 +93,87 @@ class CatalogWatcher(
                 sources.present(catalog.connection, database).forEach { seen.putIfAbsent(keyOf(database, it), HELD) }
                 reconciled += database
             }
+            val prefix = "$database\u0000"
             val changes = catalog.catalogChanges(database)
             val now = catalog.tables(database).associate { table ->
                 keyOf(database, table.name) to
                     "${table.uuid}|${table.modifiedAt}|${table.columns}|${changes[table.name].orEmpty()}"
             }
-            val gone = seen.keys.filter { it.startsWith("$database\u0000") && it !in now }
+            backoffs.keys.removeIf { it.startsWith(prefix) && it !in now && it !in seen }
+            val gone = seen.keys.filter { it.startsWith(prefix) && it !in now }
             val changed = now.filter { (key, listing) -> seen[key] != listing }.keys + gone
             changed.forEach { key ->
-                if (sync(database, key.substringAfter('\u0000'))) {
+                if (syncIfDue(database, key, now[key])) {
                     synced++
-                    now[key]?.let { seen[key] = it } ?: seen.remove(key)
                 }
             }
         }
         return synced
     }
 
+    private suspend fun syncIfDue(database: String, key: String, listing: String?): Boolean {
+        val backoff = backoffs[key]
+        if (backoff != null && backoff.listing != listing) {
+            backoffs.remove(key)
+        } else if (backoff != null && clock() - backoff.nextAttemptAtNanos < 0) {
+            return false
+        }
+        val table = key.substringAfter('\u0000')
+        val failure = sync(database, table)
+        if (failure == null) {
+            listing?.let { seen[key] = it } ?: seen.remove(key)
+            backoffs.remove(key)?.let { previous ->
+                logger.info {
+                    "SyncSource of $database.$table recovered after ${previous.attempts} failed attempt(s)."
+                }
+            }
+            return true
+        }
+        recordFailure(database, table, key, listing, failure)
+        return false
+    }
+
+    private fun recordFailure(database: String, table: String, key: String, listing: String?, failure: String) {
+        val attempts = (backoffs[key]?.attempts ?: 0) + 1
+        val delay = backoffDelay(attempts)
+        backoffs[key] = FailureBackoff(listing, attempts, clock() + delay.toNanos())
+        if (attempts == 1) {
+            logger.warn {
+                "SyncSource of $database.$table $failure; backing off for $delay " +
+                    "(retries immediately if the table changes)."
+            }
+        } else {
+            logger.debug {
+                "SyncSource of $database.$table $failure (attempt $attempts); backing off for $delay."
+            }
+        }
+    }
+
+    private fun backoffDelay(attempts: Int): Duration {
+        val baseNanos = interval.toNanos()
+        val maxNanos = maxOf(maxBackoff.toNanos(), baseNanos)
+        val shift = (attempts - 1).coerceAtMost(MAX_BACKOFF_SHIFT)
+        val factor = 1L shl shift
+        val scaled = if (baseNanos > 0 && baseNanos > maxNanos / factor) {
+            maxNanos
+        } else {
+            minOf(baseNanos * factor, maxNanos)
+        }
+        return Duration.ofNanos(scaled)
+    }
+
     private fun keyOf(database: String, table: String): String = "$database\u0000$table"
 
-    /** Sends `SyncSource` of [database]'s [table]; whether it succeeded, so a failed one is sent again next time. */
-    private suspend fun sync(database: String, table: String): Boolean {
+    /** Sends `SyncSource` of [database]'s [table]; null when it succeeded, else why it was rejected or failed. */
+    private suspend fun sync(database: String, table: String): String? {
         val id = AnalyticsCatalogContext.sourceIdOf(catalog.connection, database, table)
         return try {
             commands().of(CALLER).wait(SyncSource(database, table), id)
-            true
+            null
         } catch (rejected: CommandRejectedException) {
-            logger.warn { "SyncSource of $database.$table was rejected: ${rejected.code} ${rejected.error.message}" }
-            false
+            "was rejected: ${rejected.code} ${rejected.error.message}"
         } catch (failed: WowProblemException) {
-            logger.warn { "SyncSource of $database.$table did not succeed: ${failed.code} ${failed.message}" }
-            false
+            "did not succeed: ${failed.code} ${failed.message}"
         }
     }
 
@@ -138,6 +211,11 @@ class CatalogWatcher(
     companion object {
         /** The listing of a table the catalog holds a source of and the watcher has not synced: no table's listing. */
         private const val HELD = ""
+
+        /** The longest a failing table waits before its next retry while its warehouse listing is unchanged. */
+        @JvmField
+        val DEFAULT_MAX_BACKOFF: Duration = Duration.ofMinutes(30)
+        private const val MAX_BACKOFF_SHIFT = 62
 
         /** The catalog administrator the watcher sends as. */
         @JvmField

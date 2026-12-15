@@ -17,6 +17,7 @@ import com.clickhouse.client.api.Client
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -31,6 +32,7 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
@@ -54,7 +56,23 @@ class ClickHouseWarehouseCatalog(
     private val client: Client,
     override val connection: String,
     override val databases: List<String>,
+    private val metadataTtl: Duration = DEFAULT_METADATA_TTL,
+    private val clock: () -> Long = System::nanoTime,
 ) : WarehouseCatalog {
+    private enum class CatalogState {
+        ABSENT,
+        PRESENT,
+        TRUSTWORTHY,
+    }
+
+    private data class CachedCatalogState(val state: CatalogState, val checkedAtNanos: Long)
+
+    private val catalogStates = ConcurrentHashMap<String, CachedCatalogState>()
+
+    init {
+        require(!metadataTtl.isNegative) { "The catalog metadata TTL is never negative." }
+    }
+
     override val engine: String = ENGINE
 
     override suspend fun tables(database: String): List<WarehouseTableInfo> = rows(
@@ -85,65 +103,134 @@ class ClickHouseWarehouseCatalog(
     }
 
     override suspend fun catalogRows(database: String, table: String): List<CatalogRow> {
-        if (!hasCatalog(database)) {
+        if (!ensureTrustworthyCatalog(database)) {
             return emptyList()
         }
-        requireTrustworthy(database)
-        return rows(
-            "SELECT `database`, `table`, toString(table_uuid) AS table_uuid, role, service, context, aggregate, " +
-                "ownership, tenant_column, owner_column, space_column, sensitive, `references`, event_revisions, " +
-                "fingerprint, columns_hash, toString(written_at) AS written_at, writer, access, $DECLARED_PATHS " +
-                "FROM ${identifier(database)}.$CATALOG FINAL " +
-                "WHERE format = $FORMAT AND `database` = {database:String} AND `table` = {table:String}",
-            mapOf("database" to database, "table" to table),
-        ).map(::catalogRowOf)
+        return try {
+            rows(
+                "SELECT `database`, `table`, toString(table_uuid) AS table_uuid, role, service, context, aggregate, " +
+                    "ownership, tenant_column, owner_column, space_column, sensitive, `references`, event_revisions, " +
+                    "fingerprint, columns_hash, toString(written_at) AS written_at, writer, access, $DECLARED_PATHS " +
+                    "FROM ${identifier(database)}.$CATALOG FINAL " +
+                    "WHERE format = $FORMAT AND `database` = {database:String} AND `table` = {table:String}",
+                mapOf("database" to database, "table" to table),
+            ).map(::catalogRowOf)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Any warehouse error invalidates cached catalog metadata.
+            failure: Exception,
+        ) {
+            catalogStates.remove(database)
+            throw failure
+        }
     }
 
     override suspend fun catalogChanges(database: String): Map<String, String> {
         if (!hasCatalog(database)) {
             return emptyMap()
         }
-        return rows(
-            "SELECT `table`, toString(max(written_at)) AS written_at FROM ${identifier(database)}.$CATALOG " +
-                "WHERE `database` = {database:String} GROUP BY `table`",
-            mapOf("database" to database),
-        ).associate { it.text("table") to it.text("written_at") }
-    }
-
-    /**
-     * Refuses [database]'s `wow_catalog` unless its `writer` is `MATERIALIZED currentUser()` on a
-     * `ReplacingMergeTree` (a replicated or shared one included), as the ClickHouse sink creates it: with a plain
-     * column, a row says whatever writer its inserter wrote, and an account that may create a table there could name a
-     * trusted one.
-     */
-    private suspend fun requireTrustworthy(database: String) {
-        val engine = rows(
-            "SELECT engine FROM system.tables WHERE database = {database:String} AND name = '$CATALOG'",
-            mapOf("database" to database),
-        ).single().text("engine")
-        val writer = rows(
-            "SELECT default_kind, default_expression FROM system.columns " +
-                "WHERE database = {database:String} AND table = '$CATALOG' AND name = '$WRITER'",
-            mapOf("database" to database),
-        ).singleOrNull()
-        val kind = writer?.text("default_kind").orEmpty()
-        val expression = writer?.text("default_expression").orEmpty()
-        check(engine.endsWith(REPLACING_ENGINE) && kind == MATERIALIZED && expression == WRITER_EXPRESSION) {
-            val found = when {
-                writer == null -> "no `$WRITER` column"
-                kind.isEmpty() -> "a plain `$WRITER` column"
-                else -> "`$WRITER` $kind $expression"
-            }
-            "${identifier(database)}.$CATALOG is not read: the analytics catalog reads one whose `$WRITER` is " +
-                "`$MATERIALIZED $WRITER_EXPRESSION` on a $REPLACING_ENGINE, as the ClickHouse sink creates it, and " +
-                "this one has $found on $engine."
+        return try {
+            rows(
+                "SELECT `table`, toString(max(written_at)) AS written_at FROM ${identifier(database)}.$CATALOG " +
+                    "WHERE `database` = {database:String} GROUP BY `table`",
+                mapOf("database" to database),
+            ).associate { it.text("table") to it.text("written_at") }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Any warehouse error invalidates cached catalog metadata.
+            failure: Exception,
+        ) {
+            catalogStates.remove(database)
+            throw failure
         }
     }
 
-    private suspend fun hasCatalog(database: String): Boolean = rows(
-        "SELECT name FROM system.tables WHERE database = {database:String} AND name = '$CATALOG'",
-        mapOf("database" to database),
-    ).isNotEmpty()
+    /**
+     * Checks whether [database] has a trustworthy `wow_catalog`, caching absence and verified trustworthiness for
+     * [metadataTtl]: refuses one whose `writer` is not `MATERIALIZED currentUser()` on a `ReplacingMergeTree` (a
+     * replicated or shared one included), as the ClickHouse sink creates it, and never caches an untrustworthy one.
+     */
+    private suspend fun ensureTrustworthyCatalog(database: String): Boolean {
+        when (freshState(database)) {
+            CatalogState.ABSENT -> return false
+            CatalogState.TRUSTWORTHY -> return true
+            CatalogState.PRESENT, null -> Unit
+        }
+        return try {
+            val engineRow = rows(
+                "SELECT engine FROM system.tables WHERE database = {database:String} AND name = '$CATALOG'",
+                mapOf("database" to database),
+            ).firstOrNull()
+            if (engineRow == null) {
+                cacheState(database, CatalogState.ABSENT)
+                return false
+            }
+            val engine = engineRow.text("engine")
+            val writer = rows(
+                "SELECT default_kind, default_expression FROM system.columns " +
+                    "WHERE database = {database:String} AND table = '$CATALOG' AND name = '$WRITER'",
+                mapOf("database" to database),
+            ).singleOrNull()
+            val kind = writer?.text("default_kind").orEmpty()
+            val expression = writer?.text("default_expression").orEmpty()
+            check(engine.endsWith(REPLACING_ENGINE) && kind == MATERIALIZED && expression == WRITER_EXPRESSION) {
+                val found = when {
+                    writer == null -> "no `$WRITER` column"
+                    kind.isEmpty() -> "a plain `$WRITER` column"
+                    else -> "`$WRITER` $kind $expression"
+                }
+                "${identifier(database)}.$CATALOG is not read: the analytics catalog reads one whose `$WRITER` is " +
+                    "`$MATERIALIZED $WRITER_EXPRESSION` on a $REPLACING_ENGINE, as the ClickHouse sink creates it, and " +
+                    "this one has $found on $engine."
+            }
+            cacheState(database, CatalogState.TRUSTWORTHY)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Any probe failure or refusal clears cached catalog metadata.
+            failure: Exception,
+        ) {
+            catalogStates.remove(database)
+            throw failure
+        }
+    }
+
+    private suspend fun hasCatalog(database: String): Boolean {
+        freshState(database)?.let { return it != CatalogState.ABSENT }
+        return try {
+            val present = rows(
+                "SELECT name FROM system.tables WHERE database = {database:String} AND name = '$CATALOG'",
+                mapOf("database" to database),
+            ).isNotEmpty()
+            cacheState(database, if (present) CatalogState.PRESENT else CatalogState.ABSENT)
+            present
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Any metadata probe error clears cached catalog metadata.
+            failure: Exception,
+        ) {
+            catalogStates.remove(database)
+            throw failure
+        }
+    }
+
+    private fun freshState(database: String): CatalogState? {
+        if (metadataTtl.isZero) {
+            return null
+        }
+        val entry = catalogStates[database] ?: return null
+        return if (clock() - entry.checkedAtNanos < metadataTtl.toNanos()) entry.state else null
+    }
+
+    private fun cacheState(database: String, state: CatalogState) {
+        if (!metadataTtl.isZero) {
+            catalogStates[database] = CachedCatalogState(state, clock())
+        }
+    }
 
     private suspend fun rows(sql: String, parameters: Map<String, Any>): List<JsonNode> = withContext(Dispatchers.IO) {
         val settings = QuerySettings().setFormat(ClickHouseFormat.JSONEachRow)
@@ -159,6 +246,9 @@ class ClickHouseWarehouseCatalog(
         const val ENGINE: String = "clickhouse"
         const val CATALOG: String = "wow_catalog"
         const val FORMAT: Int = 1
+
+        /** How long a database's `wow_catalog` existence and trustworthiness check stays cached. */
+        val DEFAULT_METADATA_TTL: Duration = Duration.ofSeconds(60)
         private const val WRITER = "writer"
         private const val DECLARED_PATHS = "declared_paths"
         private const val MATERIALIZED = "MATERIALIZED"

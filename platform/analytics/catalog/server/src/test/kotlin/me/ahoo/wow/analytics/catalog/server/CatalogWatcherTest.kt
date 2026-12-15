@@ -25,6 +25,7 @@ import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.test.answeringCommandClient
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -56,8 +57,9 @@ class CatalogWatcherTest {
 
     @Test
     fun `a table is synced until its SyncSource succeeds, as the catalog administrator`(): Unit = runBlocking {
+        var nowNanos = 0L
         val commands = commands()
-        val watcher = CatalogWatcher(catalog, { commands }, Duration.ofSeconds(1), NONE)
+        val watcher = CatalogWatcher(catalog, { commands }, Duration.ofSeconds(1), NONE, clock = { nowNanos })
         watcher.look().assert().isEqualTo(1)
         sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("ok", "bad", "down")
         sent.all { it.first == CatalogWatcher.CALLER }.assert().isTrue()
@@ -66,7 +68,11 @@ class CatalogWatcherTest {
             .isEqualTo(CommandRequest.of(SyncSource("db", "ok"), AnalyticsCatalogContext.sourceIdOf("ch", "db", "ok")))
         sent.clear()
         down = false
-        // The table that synced is not sent again; the two that did not are.
+        // Within the backoff window, unchanged failing tables are skipped.
+        watcher.look().assert().isEqualTo(0)
+        sent.assert().isEmpty()
+        // Once the backoff window elapses, the table that synced is not sent again; the two that did not are.
+        nowNanos += Duration.ofSeconds(1).toNanos()
         watcher.look().assert().isEqualTo(1)
         sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("bad", "down")
     }
@@ -125,17 +131,231 @@ class CatalogWatcherTest {
         }
 
     @Test
-    fun `a dropped table whose sync failed is synced again at the next look`(): Unit = runBlocking {
+    fun `a dropped table whose sync failed is synced again once its backoff elapses`(): Unit = runBlocking {
+        var nowNanos = 0L
         val commands = commands()
         val warehouse = object : WarehouseCatalog by WarehouseCatalog.NONE {
             override val connection: String = "ch"
             override val databases: List<String> = listOf("db")
         }
-        val watcher = CatalogWatcher(warehouse, { commands }, Duration.ofSeconds(1)) { _, _ -> setOf("down") }
+        val watcher = CatalogWatcher(
+            warehouse,
+            { commands },
+            Duration.ofSeconds(1),
+            CatalogSources { _, _ -> setOf("down") },
+            clock = { nowNanos },
+        )
         watcher.look().assert().isEqualTo(0)
         down = false
+        // Before backoff elapses, the failed drop sync is skipped.
+        watcher.look().assert().isEqualTo(0)
+        nowNanos += Duration.ofSeconds(1).toNanos()
         watcher.look().assert().isEqualTo(1)
         sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("down", "down")
+    }
+
+    @Test
+    fun `backs off failing tables exponentially up to maxBackoff and resets on recovery`(): Unit = runBlocking {
+        var nowNanos = 0L
+        val commands = commands()
+        val singleBad = object : WarehouseCatalog by WarehouseCatalog.NONE {
+            override val connection: String = "ch"
+            override val databases: List<String> = listOf("db")
+
+            override suspend fun tables(database: String): List<WarehouseTableInfo> =
+                listOf(WarehouseTableInfo("down", "u-down", "MergeTree", "0"))
+        }
+        val watcher = CatalogWatcher(
+            catalog = singleBad,
+            commands = { commands },
+            interval = Duration.ofSeconds(10),
+            sources = NONE,
+            maxBackoff = Duration.ofSeconds(35),
+            clock = { nowNanos },
+        )
+
+        // Attempt 1 fails -> 10s backoff.
+        watcher.look().assert().isEqualTo(0)
+        sent.assert().hasSize(1)
+
+        // 9s later: still in backoff.
+        nowNanos += Duration.ofSeconds(9).toNanos()
+        watcher.look().assert().isEqualTo(0)
+        sent.assert().hasSize(1)
+
+        // 10s total: attempt 2 fails -> 20s backoff.
+        nowNanos += Duration.ofSeconds(1).toNanos()
+        watcher.look().assert().isEqualTo(0)
+        sent.assert().hasSize(2)
+
+        // 19s later: still in backoff.
+        nowNanos += Duration.ofSeconds(19).toNanos()
+        watcher.look().assert().isEqualTo(0)
+        sent.assert().hasSize(2)
+
+        // 20s later: attempt 3 fails -> capped at 35s maxBackoff (instead of 40s).
+        nowNanos += Duration.ofSeconds(1).toNanos()
+        watcher.look().assert().isEqualTo(0)
+        sent.assert().hasSize(3)
+
+        // 34s later: still in backoff.
+        nowNanos += Duration.ofSeconds(34).toNanos()
+        watcher.look().assert().isEqualTo(0)
+        sent.assert().hasSize(3)
+
+        // 35s later: recovers and clears backoff.
+        down = false
+        nowNanos += Duration.ofSeconds(1).toNanos()
+        watcher.look().assert().isEqualTo(1)
+        sent.assert().hasSize(4)
+
+        // Subsequent look sends nothing because table is now seen.
+        nowNanos += Duration.ofMinutes(10).toNanos()
+        watcher.look().assert().isEqualTo(0)
+        sent.assert().hasSize(4)
+    }
+
+    @Test
+    fun `immediately clears backoff and retries when a failing table listing or catalog change updates`(): Unit =
+        runBlocking {
+            var nowNanos = 0L
+            var columnsFingerprint = "c-1"
+            var catalogWrittenAt = "2026-01-01 00:00:00"
+            val commands = commands()
+            val dynamicWarehouse = object : WarehouseCatalog by WarehouseCatalog.NONE {
+                override val connection: String = "ch"
+                override val databases: List<String> = listOf("db")
+
+                override suspend fun tables(database: String): List<WarehouseTableInfo> =
+                    listOf(WarehouseTableInfo("down", "u-down", "MergeTree", "0", columnsFingerprint))
+
+                override suspend fun catalogChanges(database: String): Map<String, String> =
+                    mapOf("down" to catalogWrittenAt)
+            }
+            val watcher = CatalogWatcher(
+                catalog = dynamicWarehouse,
+                commands = { commands },
+                interval = Duration.ofSeconds(30),
+                sources = NONE,
+                maxBackoff = Duration.ofMinutes(30),
+                clock = { nowNanos },
+            )
+
+            // Attempt 1 fails -> 30s backoff; attempt 2 at +30s fails -> 60s backoff.
+            watcher.look().assert().isEqualTo(0)
+            nowNanos += Duration.ofSeconds(30).toNanos()
+            watcher.look().assert().isEqualTo(0)
+            sent.assert().hasSize(2)
+
+            // Still inside 60s backoff: unchanged listing is skipped.
+            nowNanos += Duration.ofSeconds(10).toNanos()
+            watcher.look().assert().isEqualTo(0)
+            sent.assert().hasSize(2)
+
+            // Columns change -> backoff is cleared immediately and retried right away (even still failing -> resets to 30s).
+            columnsFingerprint = "c-2"
+            watcher.look().assert().isEqualTo(0)
+            sent.assert().hasSize(3)
+
+            // Because attempt counter reset to 1, backoff is 30s (not 120s).
+            nowNanos += Duration.ofSeconds(29).toNanos()
+            watcher.look().assert().isEqualTo(0)
+            sent.assert().hasSize(3)
+
+            // Catalog written_at changes while still in backoff -> immediately retries and succeeds.
+            down = false
+            catalogWrittenAt = "2026-01-01 00:01:00"
+            watcher.look().assert().isEqualTo(1)
+            sent.assert().hasSize(4)
+        }
+
+    @Test
+    fun `cleans up backoff when an unseen failing table disappears and immediately syncs a seen failing table when dropped`(): Unit =
+        runBlocking {
+            var nowNanos = 0L
+            var tables = listOf(
+                WarehouseTableInfo("down", "u-down", "MergeTree", "0", "c-1"),
+                WarehouseTableInfo("bad", "u-bad", "MergeTree", "0", "c-1"),
+            )
+            val commands = commands()
+            val dynamicWarehouse = object : WarehouseCatalog by WarehouseCatalog.NONE {
+                override val connection: String = "ch"
+                override val databases: List<String> = listOf("db")
+
+                override suspend fun tables(database: String): List<WarehouseTableInfo> = tables
+            }
+            val watcher = CatalogWatcher(
+                catalog = dynamicWarehouse,
+                commands = { commands },
+                interval = Duration.ofSeconds(30),
+                sources = NONE,
+                clock = { nowNanos },
+            )
+
+            // First sync "down" successfully so it enters seen, while "bad" fails (not in seen).
+            down = false
+            watcher.look().assert().isEqualTo(1)
+            sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("down", "bad")
+            sent.clear()
+
+            // "down" changes and fails -> enters backoff while still in seen.
+            down = true
+            tables = listOf(
+                WarehouseTableInfo("down", "u-down", "MergeTree", "0", "c-2"),
+                WarehouseTableInfo("bad", "u-bad", "MergeTree", "0", "c-1"),
+            )
+            watcher.look().assert().isEqualTo(0)
+            sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("down")
+            sent.clear()
+
+            // Both tables disappear before backoff expires:
+            // - "down" was in seen, so its listing changes from non-null to null (gone) and syncs immediately!
+            // - "bad" was never in seen, so its backoff is evicted cleanly.
+            down = false
+            tables = emptyList()
+            watcher.look().assert().isEqualTo(1)
+            sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("down")
+            sent.clear()
+
+            // If "bad" reappears immediately (without advancing clock), it is synced right away because its stale backoff was removed.
+            tables = listOf(WarehouseTableInfo("bad", "u-bad", "MergeTree", "0", "c-1"))
+            watcher.look().assert().isEqualTo(0)
+            sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("bad")
+        }
+
+    @Test
+    fun `validates non-negative durations and handles zero interval or interval above maxBackoff`(): Unit = runBlocking {
+        val commands = commands()
+        assertThrows<IllegalArgumentException> {
+            CatalogWatcher(catalog, { commands }, Duration.ofSeconds(-1), NONE)
+        }
+        assertThrows<IllegalArgumentException> {
+            CatalogWatcher(catalog, { commands }, Duration.ofSeconds(1), NONE, maxBackoff = Duration.ofSeconds(-1))
+        }
+
+        // Zero interval retries on every look without overflow or division by zero.
+        val zeroWatcher = CatalogWatcher(catalog, { commands }, Duration.ZERO, NONE, clock = { 0L })
+        zeroWatcher.look().assert().isEqualTo(1)
+        down = false
+        zeroWatcher.look().assert().isEqualTo(1)
+
+        // Interval larger than maxBackoff never shrinks below interval.
+        var nowNanos = 0L
+        down = true
+        val wideWatcher = CatalogWatcher(
+            catalog,
+            { commands },
+            Duration.ofSeconds(60),
+            NONE,
+            maxBackoff = Duration.ofSeconds(10),
+            clock = { nowNanos },
+        )
+        wideWatcher.look().assert().isEqualTo(1)
+        nowNanos += Duration.ofSeconds(59).toNanos()
+        wideWatcher.look().assert().isEqualTo(0)
+        down = false
+        nowNanos += Duration.ofSeconds(1).toNanos()
+        wideWatcher.look().assert().isEqualTo(1)
     }
 
     private companion object {

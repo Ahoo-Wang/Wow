@@ -1,0 +1,312 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.analytics.catalog.server
+
+import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.query.QueryResponse
+import com.clickhouse.client.api.query.QuerySettings
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.io.ByteArrayInputStream
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+
+/** Database-level TTL caching and cache invalidation for `wow_catalog` checks in [ClickHouseWarehouseCatalog]. */
+class ClickHouseWarehouseCatalogCacheTest {
+    private val queries = mutableListOf<Pair<String, String>>()
+
+    private fun responseOf(body: String): CompletableFuture<QueryResponse> {
+        val response = mockk<QueryResponse>(relaxed = true)
+        every { response.inputStream } returns ByteArrayInputStream(body.toByteArray(Charsets.UTF_8))
+        return CompletableFuture.completedFuture(response)
+    }
+
+    private fun clientOf(
+        handler: (sql: String, params: Map<String, Any>) -> CompletableFuture<QueryResponse>,
+    ): Client {
+        val client = mockk<Client>()
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+            val sql = firstArg<String>()
+            val params = secondArg<Map<String, Any>>()
+            queries += sql to (params["database"]?.toString().orEmpty())
+            handler(sql, params)
+        }
+        return client
+    }
+
+    private fun catalogRowJson(database: String, table: String): String =
+        """{"database":"$database","table":"$table","table_uuid":"u-$table","role":"state",""" +
+            """"service":"svc","context":"shop","aggregate":"order","ownership":"tenant",""" +
+            """"tenant_column":"tenant_id","owner_column":"","space_column":"","sensitive":[],""" +
+            """"references":[],"event_revisions":{},"fingerprint":"fp-1","columns_hash":"h-1",""" +
+            """"written_at":"2026-01-01 00:00:00.000","writer":"sink","access":"default","declared_paths":[]}"""
+
+    @Test
+    fun `caches trustworthy wow_catalog per database within TTL and re-checks after expiry`(): Unit = runBlocking {
+        var nowNanos = 0L
+        val client = clientOf { sql, params ->
+            val db = params["database"].toString()
+            when {
+                "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""" + "\n")
+                "SELECT engine FROM system.tables" in sql ->
+                    responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
+                "FROM system.columns" in sql ->
+                    responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                "max(written_at)" in sql ->
+                    responseOf("""{"table":"t1","written_at":"2026-01-01 00:00:00.000"}""" + "\n")
+                else -> responseOf(catalogRowJson(db, params["table"].toString()) + "\n")
+            }
+        }
+        val catalog = ClickHouseWarehouseCatalog(
+            client = client,
+            connection = "ch",
+            databases = listOf("db1", "db2"),
+            metadataTtl = Duration.ofSeconds(60),
+            clock = { nowNanos },
+        )
+
+        // catalogChanges probes system.tables once (caches PRESENT).
+        catalog.catalogChanges("db1").assert().containsEntry("t1", "2026-01-01 00:00:00.000")
+        // First catalogRows verifies trustworthiness (engine + writer) once and caches TRUSTWORTHY.
+        catalog.catalogRows("db1", "t1").single().table.assert().isEqualTo("t1")
+        // Subsequent catalogRows and catalogChanges for db1 within TTL issue zero system.tables / system.columns probes.
+        catalog.catalogRows("db1", "t2").single().table.assert().isEqualTo("t2")
+        catalog.catalogRows("db1", "t3").single().table.assert().isEqualTo("t3")
+        catalog.catalogChanges("db1").assert().containsEntry("t1", "2026-01-01 00:00:00.000")
+
+        val db1MetaBeforeExpiry = queries.count { (sql, db) ->
+            db == "db1" && ("system.tables" in sql || "system.columns" in sql)
+        }
+        // 1 from catalogChanges (name) + 2 from first catalogRows (engine + writer) = 3 total across 5 calls.
+        db1MetaBeforeExpiry.assert().isEqualTo(3)
+
+        // Another database is cached independently.
+        catalog.catalogRows("db2", "t1").single().table.assert().isEqualTo("t1")
+        catalog.catalogRows("db2", "t2").single().table.assert().isEqualTo("t2")
+        queries.count { (sql, db) -> db == "db2" && ("system.tables" in sql || "system.columns" in sql) }
+            .assert().isEqualTo(2)
+
+        // Advance time to TTL expiry -> db1 re-checks engine + writer once.
+        nowNanos += Duration.ofSeconds(60).toNanos()
+        catalog.catalogRows("db1", "t1").single().table.assert().isEqualTo("t1")
+        catalog.catalogRows("db1", "t2").single().table.assert().isEqualTo("t2")
+        queries.count { (sql, db) -> db == "db1" && ("system.tables" in sql || "system.columns" in sql) }
+            .assert().isEqualTo(5)
+    }
+
+    @Test
+    fun `caches absent wow_catalog within TTL and re-checks after expiry`(): Unit = runBlocking {
+        var nowNanos = 0L
+        var present = false
+        val client = clientOf { sql, params ->
+            when {
+                "SELECT name FROM system.tables" in sql ->
+                    responseOf(if (present) """{"name":"wow_catalog"}""" + "\n" else "")
+                "SELECT engine FROM system.tables" in sql ->
+                    responseOf(if (present) """{"engine":"ReplacingMergeTree"}""" + "\n" else "")
+                "FROM system.columns" in sql ->
+                    responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
+            }
+        }
+        val catalog = ClickHouseWarehouseCatalog(
+            client = client,
+            connection = "ch",
+            databases = listOf("empty_db", "cold_db"),
+            metadataTtl = Duration.ofSeconds(60),
+            clock = { nowNanos },
+        )
+
+        // Absence discovered via catalogChanges is reused by catalogRows and further catalogChanges within TTL.
+        catalog.catalogChanges("empty_db").assert().isEmpty()
+        catalog.catalogRows("empty_db", "t1").assert().isEmpty()
+        catalog.catalogChanges("empty_db").assert().isEmpty()
+        queries.count { (_, db) -> db == "empty_db" }.assert().isEqualTo(1)
+
+        // Absence discovered via cold catalogRows is reused by subsequent catalogRows within TTL.
+        catalog.catalogRows("cold_db", "t1").assert().isEmpty()
+        catalog.catalogRows("cold_db", "t2").assert().isEmpty()
+        queries.count { (_, db) -> db == "cold_db" }.assert().isEqualTo(1)
+
+        // Once TTL expires and wow_catalog appears, catalogRows picks it up.
+        present = true
+        nowNanos += Duration.ofSeconds(60).toNanos()
+        catalog.catalogRows("cold_db", "t1").single().table.assert().isEqualTo("t1")
+    }
+
+    @Test
+    fun `never caches an untrustworthy wow_catalog and always refuses forged tables`(): Unit = runBlocking {
+        var nowNanos = 0L
+        var engine = "MergeTree"
+        var writerRow = """{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}"""
+        val client = clientOf { sql, _ ->
+            when {
+                "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""" + "\n")
+                "SELECT engine FROM system.tables" in sql -> responseOf("""{"engine":"$engine"}""" + "\n")
+                "FROM system.columns" in sql -> responseOf(if (writerRow.isEmpty()) "" else "$writerRow\n")
+                else -> responseOf("")
+            }
+        }
+        val catalog = ClickHouseWarehouseCatalog(
+            client = client,
+            connection = "ch",
+            databases = listOf("forged"),
+            metadataTtl = Duration.ofSeconds(60),
+            clock = { nowNanos },
+        )
+
+        // catalogChanges caches PRESENT, yet catalogRows still checks trustworthiness, refuses, and clears cache.
+        catalog.catalogChanges("forged").assert().isEmpty()
+        assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("forged", "t1") } }
+            .message.assert().contains("on MergeTree.")
+        // Repeated call within TTL must STILL be refused (never cached trustworthy).
+        assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("forged", "t1") } }
+            .message.assert().contains("on MergeTree.")
+
+        // Plain writer column -> refused.
+        engine = "ReplacingMergeTree"
+        writerRow = """{"default_kind":"","default_expression":""}"""
+        assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("forged", "t1") } }
+            .message.assert().contains("a plain `writer` column")
+
+        // Missing writer column -> refused.
+        writerRow = ""
+        assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("forged", "t1") } }
+            .message.assert().contains("no `writer` column")
+
+        // Wrong materialized expression -> refused.
+        writerRow = """{"default_kind":"MATERIALIZED","default_expression":"'trusted'"}"""
+        assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("forged", "t1") } }
+            .message.assert().contains("`writer` MATERIALIZED 'trusted'")
+    }
+
+    @Test
+    fun `invalidates cached catalog metadata on query errors`(): Unit = runBlocking {
+        var failDataQuery = false
+        var failMetaQuery = false
+        val client = clientOf { sql, params ->
+            when {
+                "system.tables" in sql || "system.columns" in sql -> {
+                    if (failMetaQuery) {
+                        CompletableFuture<QueryResponse>().apply {
+                            completeExceptionally(IllegalStateException("meta failed"))
+                        }
+                    } else if ("SELECT name FROM system.tables" in sql) {
+                        responseOf("""{"name":"wow_catalog"}""" + "\n")
+                    } else if ("SELECT engine FROM system.tables" in sql) {
+                        responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
+                    } else {
+                        responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                    }
+                }
+                failDataQuery -> CompletableFuture<QueryResponse>().apply {
+                    completeExceptionally(IllegalStateException("UNKNOWN_TABLE"))
+                }
+                "max(written_at)" in sql ->
+                    responseOf("""{"table":"t1","written_at":"2026-01-01 00:00:00.000"}""" + "\n")
+                else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
+            }
+        }
+        val catalog = ClickHouseWarehouseCatalog(
+            client = client,
+            connection = "ch",
+            databases = listOf("db"),
+            metadataTtl = Duration.ofSeconds(60),
+            clock = { 0L },
+        )
+
+        // Warm up TRUSTWORTHY cache.
+        catalog.catalogRows("db", "t1").single().table.assert().isEqualTo("t1")
+        queries.clear()
+
+        // Failure while reading catalogRows invalidates cache -> next call re-probes system.tables + system.columns.
+        failDataQuery = true
+        assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("db", "t1") } }
+        failDataQuery = false
+        catalog.catalogRows("db", "t1").single().table.assert().isEqualTo("t1")
+        queries.count { (sql, _) -> "system.tables" in sql || "system.columns" in sql }.assert().isEqualTo(2)
+        queries.clear()
+
+        // Failure while reading catalogChanges also invalidates cache.
+        failDataQuery = true
+        assertThrows<IllegalStateException> { runBlocking { catalog.catalogChanges("db") } }
+        failDataQuery = false
+        catalog.catalogChanges("db").assert().containsKey("t1")
+        queries.count { (sql, _) -> "system.tables" in sql }.assert().isEqualTo(1)
+        queries.clear()
+
+        // Failure during metadata probe does not cache anything.
+        failMetaQuery = true
+        assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("db2", "t1") } }
+        assertThrows<IllegalStateException> { runBlocking { catalog.catalogChanges("db2") } }
+        failMetaQuery = false
+        catalog.catalogRows("db2", "t1").single().table.assert().isEqualTo("t1")
+    }
+
+    @Test
+    fun `propagates CancellationException from metadata probes and catalog reads`(): Unit = runBlocking {
+        var cancelQuery = false
+        val client = clientOf { sql, params ->
+            if (cancelQuery) {
+                return@clientOf CompletableFuture<QueryResponse>().apply { cancel(true) }
+            }
+            when {
+                "SELECT engine FROM system.tables" in sql -> responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
+                "FROM system.columns" in sql ->
+                    responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
+            }
+        }
+        val catalog = ClickHouseWarehouseCatalog(
+            client = client,
+            connection = "ch",
+            databases = listOf("db"),
+            metadataTtl = Duration.ofSeconds(60),
+            clock = { 0L },
+        )
+
+        // Warm TRUSTWORTHY for "db", then cancel on cached data reads and cold metadata probes.
+        catalog.catalogRows("db", "t1").single().table.assert().isEqualTo("t1")
+        cancelQuery = true
+        assertThrows<CancellationException> { runBlocking { catalog.catalogRows("db", "t1") } }
+        assertThrows<CancellationException> { runBlocking { catalog.catalogChanges("db") } }
+        assertThrows<CancellationException> { runBlocking { catalog.catalogRows("cold_db", "t1") } }
+        assertThrows<CancellationException> { runBlocking { catalog.catalogChanges("cold_db") } }
+    }
+
+    @Test
+    fun `rejects negative TTL and skips caching when TTL is zero`(): Unit = runBlocking {
+        val client = clientOf { sql, params ->
+            when {
+                "SELECT engine FROM system.tables" in sql -> responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
+                "FROM system.columns" in sql ->
+                    responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
+            }
+        }
+        assertThrows<IllegalArgumentException> {
+            ClickHouseWarehouseCatalog(client, "ch", listOf("db"), metadataTtl = Duration.ofSeconds(-1))
+        }
+
+        val uncached = ClickHouseWarehouseCatalog(client, "ch", listOf("db"), metadataTtl = Duration.ZERO)
+        uncached.catalogRows("db", "t1").single().table.assert().isEqualTo("t1")
+        uncached.catalogRows("db", "t2").single().table.assert().isEqualTo("t2")
+        queries.count { (sql, _) -> "system.tables" in sql || "system.columns" in sql }.assert().isEqualTo(4)
+    }
+}

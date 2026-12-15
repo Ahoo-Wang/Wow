@@ -20,7 +20,9 @@ import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseClients
+import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import java.security.MessageDigest
@@ -138,8 +140,22 @@ class ClickHouseSink internal constructor(
         val history = schema.aggregate.history
         inserting.withLock {
             forEachBatch(records, history) { chunk ->
-                statements.insert(table, tokenOf(chunk)) { output ->
-                    ClickHouseRows.writeBody(chunk, output, history, includeClientFacts)
+                try {
+                    statements.insert(table, tokenOf(chunk)) { output ->
+                        ClickHouseRows.writeBody(chunk, output, history, includeClientFacts)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (unavailable: StorageUnavailableException) {
+                    throw unavailable
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") // Non-transient insert errors trigger immediate DDL recheck.
+                    failure: Exception,
+                ) {
+                    if (ddl.checks && !ClickHouseFailures.isUnavailable(failure)) {
+                        checkedAt = null
+                    }
+                    throw failure
                 }
             }
         }
@@ -469,7 +485,7 @@ class ClickHouseSink internal constructor(
         private val INTERVAL_SETTING = "${ClickHouseClients.PREFIX}.${ClickHouseSinkProvider.INSERT_INTERVAL.key}"
 
         /** How long the Sink writes before it checks its tables again. */
-        val DEFAULT_RECHECK: Duration = 1.minutes
+        val DEFAULT_RECHECK: Duration = 15.minutes
 
         private val logger = KotlinLogging.logger {}
 
