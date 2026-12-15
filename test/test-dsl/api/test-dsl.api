@@ -200,6 +200,14 @@ public final class me/ahoo/wow/test/GivenAggregate {
 	public final fun getVersion ()I
 }
 
+public final class me/ahoo/wow/test/InterleavingExpectations {
+	public final fun expectSameOrderAt (Lme/ahoo/wow/api/aggregate/AggregateRef;)V
+	public final fun expectSameOrderAtEachTarget ()V
+	public final fun getInOrder ()Ljava/util/Map;
+	public final fun getTargets ()Ljava/util/Set;
+	public final fun sequencesAt (Lme/ahoo/wow/api/aggregate/AggregateRef;)Ljava/util/List;
+}
+
 public final class me/ahoo/wow/test/ManifestAssertionsKt {
 	public static final fun expectQueryIndexKeys (Ljava/lang/String;Ljava/lang/String;[Ljava/util/List;Ljava/lang/ClassLoader;)Ljava/util/List;
 	public static final fun expectQueryIndexKeys (Lme/ahoo/wow/api/aggregate/AggregateType;[Ljava/util/List;Ljava/lang/ClassLoader;)Ljava/util/List;
@@ -274,6 +282,10 @@ public final class me/ahoo/wow/test/ProcessorSpec {
 	public static synthetic fun givenAggregate$default (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ILjava/lang/Object;)Lme/ahoo/wow/test/GivenAggregate;
 	public static synthetic fun givenAggregate$default (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/kernel/AggregateModel;Lme/ahoo/wow/api/aggregate/AggregateRef;[Ljava/lang/Object;Lme/ahoo/wow/api/aggregate/Scope;ILjava/lang/Object;)Lme/ahoo/wow/test/GivenAggregate;
 	public final fun givenQueries (Lme/ahoo/wow/api/read/NodeQueryApi;)V
+	public final fun whenCommitsInterleaved (Ljava/util/List;Lkotlin/jvm/functions/Function1;)V
+	public final fun whenCommitsInterleaved ([Lme/ahoo/wow/api/subscribe/StateEvent;Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun whenCommitsInterleaved$default (Lme/ahoo/wow/test/ProcessorSpec;Ljava/util/List;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public static synthetic fun whenCommitsInterleaved$default (Lme/ahoo/wow/test/ProcessorSpec;[Lme/ahoo/wow/api/subscribe/StateEvent;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
 	public final fun whenCommitted (Lme/ahoo/wow/api/decide/Command;ILjava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public final fun whenCommitted (Lme/ahoo/wow/api/subscribe/CommandReceipt$Committed;Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function1;)V
 	public static synthetic fun whenCommitted$default (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/api/decide/Command;ILjava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
