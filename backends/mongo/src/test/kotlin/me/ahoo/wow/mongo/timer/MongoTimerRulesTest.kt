@@ -18,7 +18,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.mongodb.Function
 import com.mongodb.MongoNamespace
-import com.mongodb.client.AggregateIterable
 import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
@@ -98,7 +97,6 @@ class MongoTimerRulesTest {
     }
 
     private fun timerDoc(id: String, rule: Any, status: String, dueAt: Long): Document = Document()
-        .append(MongoTimerStore.BRANCH, 0)
         .append(MongoTimerStore.TIMER_ID, id)
         .append(MongoTimerStore.OWNER, Document(MongoTimerStore.TENANT_ID, "t").append(MongoTimerStore.ID, id))
         .append(MongoTimerStore.KEY, "k")
@@ -119,6 +117,11 @@ class MongoTimerRulesTest {
         .append(MongoTimerStore.SLOT_DUE_AT, dueAt)
         .append(MongoTimerStore.SKIPPED, 0L)
 
+    private fun <T : Any> mockIterable(items: List<T>): MongoIterable<T> = mockk(relaxed = true) {
+        every { iterator() } answers { cursorOf(items) }
+        every { (this@mockk as Iterable<T>).iterator() } answers { cursorOf(items) }
+    }
+
     private fun <T : Any> cursorOf(items: List<T>): MongoCursor<T> {
         val iter = items.iterator()
         return mockk(relaxed = true) {
@@ -127,33 +130,38 @@ class MongoTimerRulesTest {
         }
     }
 
-    private fun dueStore(aggregated: List<Document>): MongoTimerStore {
+    private fun dueStore(found: List<Document>): MongoTimerStore {
         val regDoc = Document(MongoTimerStore.REGISTRY_ID, "wow_timer__shop__order")
             .append(MongoTimerStore.CONTEXT, "shop")
             .append(MongoTimerStore.AGGREGATE, "order")
         val regFind = mockk<FindIterable<Document>>(relaxed = true) {
             every { sort(any()) } returns this
+            every { projection(any()) } returns this
             every { map(any<Function<Document, Any>>()) } answers {
                 val fn = firstArg<Function<Document, Any>>()
                 val mapped = listOf(fn.apply(regDoc))
-                mockk<MongoIterable<Any>>(relaxed = true) {
-                    every { iterator() } answers { cursorOf(mapped) }
-                    every { (this@mockk as Iterable<Any>).iterator() } answers { cursorOf(mapped) }
-                }
+                mockIterable(mapped)
             }
             every { iterator() } answers { cursorOf(listOf(regDoc)) }
             every { (this@mockk as Iterable<Document>).iterator() } answers { cursorOf(listOf(regDoc)) }
         }
-        val aggIterable = mockk<AggregateIterable<Document>>(relaxed = true) {
-            every { iterator() } answers { cursorOf(aggregated) }
-            every { (this@mockk as Iterable<Document>).iterator() } answers { cursorOf(aggregated) }
+        val timerFind = mockk<FindIterable<Document>>(relaxed = true) {
+            every { sort(any()) } returns this
+            every { limit(any()) } returns this
+            every { map(any<Function<Document, Any>>()) } answers {
+                val fn = firstArg<Function<Document, Any>>()
+                val mapped = found.map { fn.apply(it) }
+                mockIterable(mapped)
+            }
+            every { iterator() } answers { cursorOf(found) }
+            every { (this@mockk as Iterable<Document>).iterator() } answers { cursorOf(found) }
         }
         val registry = mockk<MongoCollection<Document>>(relaxed = true) {
             every { find(any<Bson>()) } returns regFind
-            every { aggregate(any<List<Bson>>()) } returns aggIterable
         }
         val timerCollection = mockk<MongoCollection<Document>>(relaxed = true) {
             every { namespace } returns MongoNamespace("wow", "wow_timer__shop__order")
+            every { find(any<Bson>()) } returns timerFind
         }
         val database = mockk<MongoDatabase>(relaxed = true) {
             every { withCodecRegistry(any()) } returns this
@@ -186,7 +194,6 @@ class MongoTimerRulesTest {
             val at40 = Document.parse("""{"type":"at","epochMillis":40}""")
             val store = dueStore(
                 listOf(
-                    Document(MongoTimerStore.REGISTERED, 0),
                     timerDoc("t-1", Document.parse("""{"type":"at","epochMillis":10}"""), "pending", 10L),
                     timerDoc("t-bad-rule", futureRule, "pending", 20L),
                     timerDoc("t-bad-misfire", futureMisfire, "pending", 30L),
@@ -230,6 +237,15 @@ class MongoTimerRulesTest {
         }
         MongoRules.unreadableForWarning(indexedPathNullTarget, "rule").assert()
             .isEqualTo("rule.0" to "InvalidFormatException")
+    }
+
+    @Test
+    fun `probeLimitOf caps multi-partition probes without overflowing and always admits at least perPartition`() {
+        MongoTimerStore.probeLimitOf(remainingPartitions = 64, perPartition = 1_000).assert().isEqualTo(1_000)
+        MongoTimerStore.probeLimitOf(remainingPartitions = 3, perPartition = 2).assert().isEqualTo(6)
+        MongoTimerStore.probeLimitOf(remainingPartitions = 64, perPartition = 5_000).assert().isEqualTo(5_000)
+        MongoTimerStore.probeLimitOf(remainingPartitions = 1_024, perPartition = Int.MAX_VALUE)
+            .assert().isEqualTo(Int.MAX_VALUE)
     }
 
     @Test

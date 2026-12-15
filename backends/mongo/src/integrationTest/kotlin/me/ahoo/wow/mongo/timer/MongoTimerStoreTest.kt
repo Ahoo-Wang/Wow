@@ -13,8 +13,13 @@
 
 package me.ahoo.wow.mongo.timer
 
+import com.mongodb.ConnectionString
+import com.mongodb.MongoClientSettings
+import com.mongodb.client.MongoClients
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Updates
+import com.mongodb.event.CommandListener
+import com.mongodb.event.CommandStartedEvent
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
@@ -25,9 +30,13 @@ import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerStore
+import me.ahoo.wow.tck.containers.WowContainers
 import me.ahoo.wow.tck.timer.TimerStoreSpec
 import org.bson.Document
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
+import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 
 class MongoTimerStoreTest : TimerStoreSpec() {
     /** A context of each test's own: the due read takes every aggregate type of the context. */
@@ -75,23 +84,138 @@ class MongoTimerStoreTest : TimerStoreSpec() {
     }
 
     @Test
-    fun `the due read takes each type's collection over its partial index`(): Unit = runBlocking {
-        // Decision D308: no ABAB for the read across types; its plan shows each branch over its collection's due index.
+    fun `the due read takes each type's collection over its partial index with no blocking sort`(): Unit = runBlocking {
+        // Each collection is read directly over its partial index timer_due in index order, with zero $unionWith and
+        // zero blocking SORT (scanAndOrder), for both multi-partition and single-partition queries.
         val types = listOf("order", "invoice", "shipment")
         val store = store(context)
         types.forEach { store.put(timer(AggregateType(context, it).ref("t", "$it-1"))) }
-        val explained = store.duePipelines(setOf(0, 1, 2, 3), Long.MAX_VALUE, 100)
-            .map { store.registryCollection.aggregate(it).explain() }
-        // The explain echoes the command's stages beside their plans: each collection's are taken together.
-        val branches = documentsWith(explained, "\$unionWith")
-            .groupBy { it.get("\$unionWith", Document::class.java).getString("coll") }
-        branches.keys.assert().containsExactlyInAnyOrderElementsOf(types.map(store::collectionName))
-        branches.values.forEach { stages ->
-            val plans = stages.map { it.toJson() }
-            plans.any { "\"indexName\": \"timer_due\"" in it }.assert().isTrue()
-            plans.none { "COLLSCAN" in it }.assert().isTrue()
+        val multi = store.explainDue((0 until CHUNKED_PARTITIONS).toSet(), Long.MAX_VALUE, 100)
+        multi.keys.assert().containsExactlyInAnyOrderElementsOf(types.map(store::collectionName))
+        multi.values.forEach(::assertIndexedWithoutSort)
+
+        val single = store.explainDue(setOf(0), Long.MAX_VALUE, 100)
+        single.keys.assert().containsExactlyInAnyOrderElementsOf(types.map(store::collectionName))
+        single.values.forEach(::assertIndexedWithoutSort)
+    }
+
+    @Test
+    fun `six collections across 64 partitions execute zero scanAndOrder and examine zero docs when idle`(): Unit =
+        runBlocking {
+            assumeFalse(MongoLogFixture.sharded, "A mongos has no profiler.")
+            val databaseName = "wow_v10_timer_plan_${UUID.randomUUID().toString().replace('-', '_')}"
+            val database = MongoLogFixture.client.getDatabase(databaseName)
+            try {
+                val store = MongoTimerStore(MongoLogFixture.client, databaseName, context, CHUNKED_PARTITIONS)
+                    .also { it.createSchema() }
+                val types = (1..6).map { "svc$it" }
+                types.forEach {
+                    val ref = AggregateType(context, it).ref("t", "$it-1")
+                    store.put(timer(ref, CHUNKED_PARTITIONS, dueAt = 10_000L))
+                    // Cancel so the document leaves the partial timer_due index (steady-state idle collection).
+                    store.cancel(ref, "k", 2).assert().isTrue()
+                }
+                // Keep one future pending timer in svc1 to verify future timers still examine zero documents.
+                val futureRef = AggregateType(context, "svc1").ref("t", "future-1")
+                store.put(timer(futureRef, CHUNKED_PARTITIONS, dueAt = 10_000L))
+                val collectionNames = types.mapTo(HashSet(), store::collectionName)
+                val all = (0 until CHUNKED_PARTITIONS).toSet()
+                // Warm registry cache so the profiled poll reflects steady-state empty polling.
+                store.due(all, until = 0L, perPartition = 1_000).assert().isEmpty()
+
+                database.runCommand(Document("profile", 2))
+                store.due(all, until = 0L, perPartition = 1_000).assert().isEmpty()
+                val profiled = database.getCollection("system.profile")
+                    .find(Filters.eq("op", "query"))
+                    .toList()
+                    .filter { it.getString("ns").substringAfter('.') in collectionNames }
+                profiled.size.assert().isEqualTo(types.size)
+                profiled.forEach { entry ->
+                    entry.getString("planSummary").assert()
+                        .contains("IXSCAN { partition: 1, due_at: 1, timer_id: 1 }")
+                        .doesNotContain("SORT ")
+                        .doesNotContain("COLLSCAN")
+                    entry.getBoolean("hasSortStage", false).assert().isFalse()
+                    entry.getInteger("docsExamined").assert().isZero()
+                    val coll = entry.getString("ns").substringAfter('.')
+                    if (coll == store.collectionName("svc1")) {
+                        entry.getInteger("keysExamined").assert().isLessThanOrEqualTo(1)
+                    } else {
+                        entry.getInteger("keysExamined").assert().isZero()
+                    }
+                }
+            } finally {
+                database.runCommand(Document("profile", 0))
+                database.drop()
+            }
+        }
+
+    @Test
+    fun `the due read issues lightweight per-collection finds with zero unionWith aggregations`(): Unit = runBlocking {
+        val commands = ConcurrentLinkedQueue<String>()
+        MongoClients.create(
+            MongoClientSettings.builder()
+                .applyConnectionString(ConnectionString(WowContainers.mongoUrl))
+                .addCommandListener(
+                    object : CommandListener {
+                        override fun commandStarted(event: CommandStartedEvent) {
+                            commands += event.commandName
+                        }
+                    },
+                )
+                .build(),
+        ).use { client ->
+            val store = MongoTimerStore(client, MongoLogFixture.DATABASE, context, CHUNKED_PARTITIONS)
+                .also { it.createSchema() }
+            val types = listOf("order", "invoice", "shipment")
+            types.forEach { store.put(timer(AggregateType(context, it).ref("t", "$it-1"), CHUNKED_PARTITIONS)) }
+
+            commands.clear()
+            val all = (0 until CHUNKED_PARTITIONS).toSet()
+            // Empty due read (until = 0): 1 tiny registry find + 1 tiny find per known collection, zero aggregate.
+            store.due(all, until = 0L, perPartition = 1_000).assert().isEmpty()
+            val sent = commands.filter { it !in MONITORING }
+            sent.assert().containsOnly("find")
+            // First due() call calls register() (1 find on registry) + 3 finds on timer collections = 4 finds.
+            sent.size.assert().isEqualTo(1 + types.size)
+
+            commands.clear()
+            // Subsequent due() call: 1 unseen registry find + 3 timer finds, still zero aggregate.
+            val due = store.due(all, until = Long.MAX_VALUE, perPartition = 1_000)
+            due.size.assert().isEqualTo(types.size)
+            val second = commands.filter { it !in MONITORING }
+            second.assert().containsOnly("find")
+            second.size.assert().isEqualTo(1 + types.size)
         }
     }
+
+    @Test
+    fun `a saturated hot partition never starves other partitions and preserves exact perPartition order`(): Unit =
+        runBlocking {
+            val store = store(context, CHUNKED_PARTITIONS)
+            val type = AggregateType(context, "order")
+            // Partition 0 has 10 due timers, partition 1 has 3, partition 2 has 3. With perPartition = 2 and
+            // partitions = {0, 1, 2}, probeLimit = min(3 * 2, 1000) = 6:
+            //   probe 1 ([0, 1, 2], limit 6) saturates entirely in partition 0 (lastComplete = true -> keeps first 2),
+            //   probe 2 ([1, 2], limit 4) reads 3 from partition 1 + 1 from partition 2 (lastComplete = false ->
+            //     keeps first 2 of partition 1 and re-reads partition 2 completely),
+            //   probe 3 ([2], limit 2) reads the first 2 of partition 2.
+            val p0 = refsIn(type, 0, 10)
+            val p1 = refsIn(type, 1, 3)
+            val p2 = refsIn(type, 2, 3)
+            p0.forEachIndexed { idx, ref ->
+                store.put(timer(ref, CHUNKED_PARTITIONS, dueAt = 10L + idx, id = "p0-$idx"))
+            }
+            p1.forEachIndexed { idx, ref ->
+                store.put(timer(ref, CHUNKED_PARTITIONS, dueAt = 20L + idx, id = "p1-$idx"))
+            }
+            p2.forEachIndexed { idx, ref ->
+                store.put(timer(ref, CHUNKED_PARTITIONS, dueAt = 5L + idx, id = "p2-$idx"))
+            }
+
+            val due = store.due(setOf(0, 1, 2), until = Long.MAX_VALUE, perPartition = 2)
+            due.map { it.id }.assert().containsExactly("p2-0", "p2-1", "p0-0", "p0-1", "p1-0", "p1-1")
+        }
 
     @Test
     fun `a node that owns every partition of the default 64 reads the due timers of 16 aggregate types`(): Unit =
@@ -136,11 +260,6 @@ class MongoTimerStoreTest : TimerStoreSpec() {
                 store.put(timer(refIn(type, PARTITION_A), CHUNKED_PARTITIONS, dueAt = dueAt, id = "a-$n"))
                 store.put(timer(refIn(type, PARTITION_B), CHUNKED_PARTITIONS, dueAt = 15, id = "b-${100 - n}"))
             }
-            // The collections in registry order (type1, type10 to type16, type2 to type9) times 64 partitions, 500
-            // unions an aggregation: types 1 and 10 to 16 of both partitions in the first, types 2 to 8 in the second,
-            // type 9 of partition 45 in the third. Each of the first two reads three of partition 45 that a cut drops.
-            store.duePipelines(all, Long.MAX_VALUE, LIMIT).size.assert().isEqualTo(3)
-
             val due = store.due(all, Long.MAX_VALUE, LIMIT)
 
             due.map { it.id }.assert().containsExactly("a-9", "b-84", "b-85", "b-86", "a-16", "a-2")
@@ -198,15 +317,10 @@ class MongoTimerStoreTest : TimerStoreSpec() {
     fun `the due read should stay the plain read of each partition's first due timers`(): Unit = runBlocking {
         val store = store(context)
         store.put(timer(AggregateType(context, "order").ref("t", "o-1"))).assert().isTrue()
-        val branches = store.duePipelines(setOf(0, 1), Long.MAX_VALUE, PAGE).flatMap { pipeline ->
-            documentsWith(pipeline.map { Document.parse(it.toBsonDocument().toJson()) }, "\$unionWith")
-        }
-        branches.assert().hasSize(2)
-        branches.forEach { union ->
-            val stages = union.get("\$unionWith", Document::class.java).getList("pipeline", Document::class.java)
-            stages.map { it.keys.single() }.assert().containsExactly("\$match", "\$sort", "\$limit", "\$set")
-            stages.first().toJson().assert().doesNotContain("rule")
-        }
+        val filter = store.dueFilter(setOf(0, 1), Long.MAX_VALUE).toBsonDocument().toJson()
+        filter.assert().contains("partition").contains("due_at").contains("status").doesNotContain("rule")
+        val singleFilter = store.dueFilter(setOf(0), Long.MAX_VALUE).toBsonDocument().toJson()
+        singleFilter.assert().contains("partition").contains("due_at").contains("status").doesNotContain("rule")
     }
 
     @Test
@@ -231,10 +345,25 @@ class MongoTimerStoreTest : TimerStoreSpec() {
     private fun timers(store: MongoTimerStore, aggregate: String) =
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(store.collectionName(aggregate))
 
+    /** Asserts that [explained] scans `timer_due` with no `COLLSCAN` and no blocking `SORT` (`scanAndOrder`). */
+    private fun assertIndexedWithoutSort(explained: Document) {
+        val winningPlan = explained.get("queryPlanner", Document::class.java).get("winningPlan")
+        val stages = documentsWith(winningPlan, "stage").map { it.getString("stage") }
+        val indexes = documentsWith(winningPlan, "indexName").map { it.getString("indexName") }
+        indexes.assert().contains(MongoTimerStore.DUE_INDEX)
+        stages.assert().contains("IXSCAN").doesNotContain("COLLSCAN").doesNotContain("SORT")
+    }
+
+    /** [count] distinct aggregates of [type] in [partition] of [CHUNKED_PARTITIONS]. */
+    private fun refsIn(type: AggregateType, partition: Int, count: Int): List<AggregateRef> =
+        generateSequence(0) { it + 1 }
+            .map { type.ref("t", "p$partition-$it") }
+            .filter { Partitioner.partitionOf(it, CHUNKED_PARTITIONS) == partition }
+            .take(count)
+            .toList()
+
     /** An aggregate of [type] in [partition] of [CHUNKED_PARTITIONS]. */
-    private fun refIn(type: AggregateType, partition: Int): AggregateRef = generateSequence(0) { it + 1 }
-        .map { type.ref("t", "p$partition-$it") }
-        .first { Partitioner.partitionOf(it, CHUNKED_PARTITIONS) == partition }
+    private fun refIn(type: AggregateType, partition: Int): AggregateRef = refsIn(type, partition, 1).single()
 
     /** Every document in [value], however deep, that has [key]. */
     private fun documentsWith(value: Any?, key: String): List<Document> = when (value) {
@@ -282,5 +411,7 @@ class MongoTimerStoreTest : TimerStoreSpec() {
 
         /** A rule of a type a later version adds. */
         const val LATER_TYPE = """{"type":"later","at":5}"""
+
+        val MONITORING = setOf("hello", "isMaster", "ismaster", "buildInfo", "endSessions", "ping")
     }
 }

@@ -13,13 +13,13 @@
 
 package me.ahoo.wow.mongo.timer
 
+import com.mongodb.ExplainVerbosity
 import com.mongodb.MongoException
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
-import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.BulkWriteOptions
-import com.mongodb.client.model.Field
 import com.mongodb.client.model.Filters
+import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
@@ -79,15 +79,15 @@ import kotlin.time.Duration
  * Every write is one single-document operation, but for [cancelAll] and [settle]. A put is a conditional upsert (see
  * [conditionalUpsert]) whose filter admits only another timer at the same or a later version; a cancel is a
  * conditional update; a settle is one unordered bulk write of conditional updates per collection, each on the document
- * as it was loaded. The due read is an aggregation over the registry: the count of the context's collections, then,
- * through `$unionWith`, each collection's first due timers of each partition over its partial index on
- * `(partition, due_at, timer_id)` of the PENDING and FIRING (claimed) timers, merged by due time. Its unions, one a
- * partition and collection, go in aggregations of at most [UNIONS] each, below MongoDB's 1,000 stages, whose timers
- * are merged as one aggregation would have merged them ([MongoTimerMerge]). A count other than the collections read
- * tells the store to read the registry again, so a collection another node created is read at once. A timer whose
- * rule this version cannot read (a later version's) is skipped and warned of once per value; only a partition whose
- * page came back full and held such a timer is read on past it, from the last document read, so those documents never
- * starve the timers behind them. The body is kept
+ * as it was loaded. The due read first checks the registry for unseen collections of this context, then reads each
+ * known collection directly over its partial index on `(partition, due_at, timer_id)` of the PENDING and FIRING
+ * (claimed) timers, ordered by `(partition, due_at, timer_id)` with no `$unionWith` and no blocking `SORT`
+ * (`scanAndOrder`). Under empty or normal load each collection takes one bounded `find`; if a probe saturates, the
+ * store advances past every completed partition so a backlog in one partition never starves another, then merges and
+ * caps each partition to `perPartition` in memory ([MongoTimerMerge]). A timer whose rule this version cannot read
+ * (a later version's) is skipped and warned of once per value; only a partition whose page came back full and held
+ * such a timer is read on past it, from the last document read, so those documents never starve the timers behind
+ * them. The body is kept
  * as the command's JSON text, the rule as a subdocument (`{type, ...}`, as Wow's JSON writes it). The layout is one
  * collection per aggregate type; the timers are a view rebuilt from the log.
  *
@@ -242,9 +242,28 @@ class MongoTimerStore(
         return registered.updateAndGet { previous -> (read + previous.orEmpty()).distinctBy { it.name } }!!
     }
 
-    /** The collections this store knows: the registry as last read, and the ones it made sure of since. */
-    private fun known(): List<TimerCollection> =
-        ((registered.get() ?: register()) + ensured.values).distinctBy { it.name }
+    /** The collections this store knows, discovering any unseen registry entries for this context in one query. */
+    private fun currentCollections(): List<TimerCollection> {
+        val cached = registered.get() ?: return (register() + ensured.values).distinctBy { it.name }
+        val current = (cached + ensured.values).distinctBy { it.name }
+        val knownNames = current.map { it.name }
+        val filter = if (knownNames.isEmpty()) {
+            Filters.eq(CONTEXT, context)
+        } else {
+            Filters.and(Filters.eq(CONTEXT, context), Filters.nin(REGISTRY_ID, knownNames))
+        }
+        val added = registry.find(filter)
+            .projection(Projections.include(REGISTRY_ID, AGGREGATE))
+            .map { TimerCollection(it.getString(AGGREGATE), database.getCollection(it.getString(REGISTRY_ID))) }
+            .toList()
+        if (added.isEmpty()) {
+            return current
+        }
+        val updated = registered.updateAndGet { previous ->
+            (previous.orEmpty() + added).distinctBy { it.name }.sortedBy { it.aggregate }
+        }!!
+        return (updated + ensured.values).distinctBy { it.name }
+    }
 
     override suspend fun put(timer: Timer): Boolean = dispatcher.mongo {
         require(timer.partition == partitionOf(timer.owner)) {
@@ -315,9 +334,14 @@ class MongoTimerStore(
         if (partitions.isEmpty()) {
             return emptyList()
         }
-        val branches = dueBranches(partitions, until, perPartition)
+        val sortedPartitions = partitions.sorted()
         return dispatcher.mongo {
-            val rows = unioned(branches, perPartition)
+            val collections = currentCollections()
+            if (collections.isEmpty()) {
+                return@mongo emptyList()
+            }
+            val raw = collections.flatMap { dueOf(it, sortedPartitions, until, perPartition) }
+            val rows = MongoTimerMerge.merged(raw, perPartition)
             val timers = rows.mapNotNull { it.timer }
             // A partition whose page came back full and held documents whose rule this version cannot read: those
             // stay at the head of its due order, so the store reads on past them for the readable timers behind them.
@@ -328,7 +352,7 @@ class MongoTimerStore(
             } else {
                 val behind = skipping.flatMap { (partition, page) ->
                     val wanted = perPartition - page.count { it.timer != null }
-                    readOn(partition, until, perPartition, wanted, page.last())
+                    readOn(collections, partition, until, perPartition, wanted, page.last())
                 }
                 (timers + behind).sortedWith(MongoTimerMerge.TIMERS)
             }
@@ -336,14 +360,74 @@ class MongoTimerStore(
     }
 
     /**
+     * Reads up to the first [perPartition] due timers of each partition in [sortedPartitions] from [collection], using
+     * the partial index [DUE_INDEX] in index order with no blocking `SORT`. A single bounded `find` finishes in one
+     * round trip whenever total due timers in [collection] are below the probe limit; when saturated, completed
+     * partition prefixes are retained and remaining partitions advance strictly so no hot partition starves others.
+     */
+    private fun dueOf(
+        collection: TimerCollection,
+        sortedPartitions: List<Int>,
+        until: Long,
+        perPartition: Int,
+    ): List<DueRow> {
+        val result = ArrayList<DueRow>()
+        var start = 0
+        while (start < sortedPartitions.size) {
+            val remaining = sortedPartitions.size - start
+            if (remaining == 1) {
+                val partition = sortedPartitions[start]
+                collection.timers.find(partitionDueFilter(partition, until))
+                    .sort(DUE_ORDER)
+                    .limit(perPartition)
+                    .forEach { result += dueRowOf(it, collection.aggregate) }
+                break
+            }
+            val slice = if (start == 0) sortedPartitions else sortedPartitions.subList(start, sortedPartitions.size)
+            val probeLimit = probeLimitOf(remaining, perPartition)
+            val batch = collection.timers.find(partitionsDueFilter(slice, until))
+                .sort(PARTITION_DUE_ORDER)
+                .limit(probeLimit)
+                .map { dueRowOf(it, collection.aggregate) }
+                .toList()
+            if (batch.size < probeLimit) {
+                appendCapped(result, batch, perPartition, excludePartition = null)
+                break
+            }
+            val lastPartition = batch.last().partition
+            val lastComplete = batch.count { it.partition == lastPartition } >= perPartition
+            appendCapped(result, batch, perPartition, excludePartition = if (lastComplete) null else lastPartition)
+            val lastIndex = sortedPartitions.binarySearch(lastPartition, fromIndex = start)
+            check(lastIndex >= start) { "Partition $lastPartition was not among the requested partitions." }
+            start = if (lastComplete) lastIndex + 1 else lastIndex
+        }
+        return result
+    }
+
+    /**
      * Up to [wanted] readable due timers of [partition] after [last], read [page] documents at a time in due order
      * until there are [wanted] or the due documents end: the due read's continuation past documents it skipped, run
      * in that case alone.
      */
-    private fun readOn(partition: Int, until: Long, page: Int, wanted: Int, last: DueRow): List<Timer> = buildList {
+    private fun readOn(
+        collections: List<TimerCollection>,
+        partition: Int,
+        until: Long,
+        page: Int,
+        wanted: Int,
+        last: DueRow,
+    ): List<Timer> = buildList {
         var after = last
         while (size < wanted) {
-            val rows = unioned(afterBranches(partition, until, after, page), perPartition = null).take(page)
+            val filter = afterFilter(partition, until, after)
+            val raw = collections.flatMap { collection ->
+                collection.timers.find(filter)
+                    .sort(DUE_ORDER)
+                    .limit(page)
+                    .map { dueRowOf(it, collection.aggregate) }
+                    .toList()
+            }
+            val rows = MongoTimerMerge.merged(raw, perPartition = null).take(page)
             rows.forEach { row -> if (row.timer != null && size < wanted) add(row.timer) }
             if (rows.size < page) {
                 break
@@ -352,122 +436,85 @@ class MongoTimerStore(
         }
     }
 
-    /** Each collection's share of the read on past [after]: [partition]'s next [limit] due timers, in due order. */
-    private fun afterBranches(partition: Int, until: Long, after: DueRow, limit: Int): List<List<Bson>> = listOf(
-        listOf(
-            Aggregates.match(
-                Filters.and(
-                    Filters.eq(PARTITION, partition),
-                    Filters.`in`(STATUS, DUE_STATUSES),
-                    Filters.lte(DUE_AT, until),
-                    Filters.or(
-                        Filters.gt(DUE_AT, after.dueAt),
-                        Filters.and(Filters.eq(DUE_AT, after.dueAt), Filters.gt(TIMER_ID, after.id)),
-                    ),
-                ),
-            ),
-            Aggregates.sort(DUE_ORDER),
-            Aggregates.limit(limit),
+    private fun dueRowOf(document: Document, aggregate: String): DueRow = DueRow(
+        partition = document.getInteger(PARTITION),
+        dueAt = document.getLong(DUE_AT),
+        id = document.getString(TIMER_ID),
+        timer = readableTimerOf(document, aggregate),
+    )
+
+    private fun partitionDueFilter(partition: Int, until: Long): Bson = Filters.and(
+        Filters.eq(PARTITION, partition),
+        Filters.`in`(STATUS, DUE_STATUSES),
+        Filters.lte(DUE_AT, until),
+    )
+
+    private fun partitionsDueFilter(partitions: List<Int>, until: Long): Bson = Filters.and(
+        Filters.`in`(PARTITION, partitions),
+        Filters.`in`(STATUS, DUE_STATUSES),
+        Filters.lte(DUE_AT, until),
+    )
+
+    private fun afterFilter(partition: Int, until: Long, after: DueRow): Bson = Filters.and(
+        Filters.eq(PARTITION, partition),
+        Filters.`in`(STATUS, DUE_STATUSES),
+        Filters.gte(DUE_AT, after.dueAt),
+        Filters.lte(DUE_AT, until),
+        Filters.or(
+            Filters.gt(DUE_AT, after.dueAt),
+            Filters.and(Filters.eq(DUE_AT, after.dueAt), Filters.gt(TIMER_ID, after.id)),
         ),
     )
 
-    /**
-     * Each collection's share of the due read: for each of [partitions], its first [limit] timers due by [until],
-     * earliest first, each read over the collection's partial index.
-     */
-    private fun dueBranches(partitions: Set<Int>, until: Long, limit: Int): List<List<Bson>> = partitions.map {
-        listOf(
-            Aggregates.match(
-                Filters.and(
-                    Filters.eq(PARTITION, it),
-                    Filters.`in`(STATUS, DUE_STATUSES),
-                    Filters.lte(DUE_AT, until),
-                ),
-            ),
-            Aggregates.sort(DUE_ORDER),
-            Aggregates.limit(limit),
-        )
-    }
-
-    /**
-     * The aggregations over [known] that read each of [branches] over each collection, each union tagged with the
-     * collection's index in [known]: at most [UNIONS] unions an aggregation, after the registry's count of the
-     * context's collections, merged by due time, and with [perPartition] cut to the first [perPartition] of each
-     * partition. One aggregation of every union would pass MongoDB's 1,000 stages once the partitions times the
-     * collections reach it (#6743). A test asserts the due read's plan: each branch over the collection's partial
-     * index.
-     */
-    private fun pipelines(
-        known: List<TimerCollection>,
-        branches: List<List<Bson>>,
-        perPartition: Int?,
-    ): List<List<Bson>> {
-        val unions = known.withIndex().flatMap { (index, collection) ->
-            branches.map { Aggregates.unionWith(collection.name, it + Aggregates.set(Field(BRANCH, index))) }
-        }
-        // No collection known: one aggregation all the same, for the unseen count that tells whether there is one now.
-        val knownNames = known.map { it.name }
-        return unions.chunked(UNIONS).ifEmpty { listOf(emptyList()) }.map { chunk ->
-            buildList {
-                add(Aggregates.match(Filters.and(Filters.eq(CONTEXT, context), Filters.nin(REGISTRY_ID, knownNames))))
-                add(Aggregates.count(REGISTERED))
-                addAll(chunk)
-                if (perPartition != null) {
-                    // Each partition's first [perPartition] in due order; the count has no partition, a group of its
-                    // own.
-                    add(Aggregates.sort(DUE_ORDER))
-                    val first = Document("\$firstN", Document("input", "\$\$ROOT").append("n", perPartition))
-                    add(Document("\$group", Document("_id", "\$$PARTITION").append(PARTITION_TIMERS, first)))
-                    add(Aggregates.unwind("\$$PARTITION_TIMERS"))
-                    add(Aggregates.replaceRoot("\$$PARTITION_TIMERS"))
-                }
-                // The count has no due time: it sorts first.
-                add(Aggregates.sort(DUE_ORDER))
+    private fun appendCapped(
+        target: MutableList<DueRow>,
+        batch: List<DueRow>,
+        perPartition: Int,
+        excludePartition: Int?,
+    ) {
+        var currentPartition: Int? = null
+        var taken = 0
+        for (row in batch) {
+            if (row.partition == excludePartition) {
+                continue
+            }
+            if (row.partition != currentPartition) {
+                currentPartition = row.partition
+                taken = 0
+            }
+            if (taken < perPartition) {
+                target += row
+                taken++
             }
         }
     }
 
-    /** The due read's aggregations as this store runs them now, for [partitions] and [until]: a test explains them. */
-    internal fun duePipelines(partitions: Set<Int>, until: Long, perPartition: Int): List<List<Bson>> =
-        pipelines(known(), dueBranches(partitions, until, perPartition), perPartition)
+    /** Explains the due `find` query this store runs against each known timer collection: a test asserts its plan. */
+    internal fun explainDue(partitions: Set<Int>, until: Long, perPartition: Int): Map<String, Document> {
+        val sorted = partitions.sorted()
+        return currentCollections().associate { collection ->
+            val explained = if (sorted.size == 1) {
+                collection.timers.find(partitionDueFilter(sorted.single(), until))
+                    .sort(DUE_ORDER)
+                    .limit(perPartition)
+                    .explain(ExplainVerbosity.EXECUTION_STATS)
+            } else {
+                collection.timers.find(partitionsDueFilter(sorted, until))
+                    .sort(PARTITION_DUE_ORDER)
+                    .limit(probeLimitOf(sorted.size, perPartition))
+                    .explain(ExplainVerbosity.EXECUTION_STATS)
+            }
+            collection.name to explained
+        }
+    }
 
-    /** The registry, which the due read aggregates over: a test explains it. */
-    internal val registryCollection: MongoCollection<Document> get() = registry
-
-    /**
-     * Runs [branches] over every timer collection of the context, in the aggregations [pipelines] gives, and merges
-     * what they read ([MongoTimerMerge]); when the registry holds other collections than those read, reads the registry
-     * and runs them once more.
-     */
-    private fun unioned(branches: List<List<Bson>>, perPartition: Int?): List<DueRow> {
-        var known = known()
-        while (true) {
-            val counts = ArrayList<Int>()
-            val rows = buildList {
-                pipelines(known, branches, perPartition).forEach { pipeline ->
-                    // No count when the registry lists none of the context's collections.
-                    var count = 0
-                    registry.aggregate(pipeline).forEach { document ->
-                        val branchIndex = document.getInteger(BRANCH)
-                        if (branchIndex == null) {
-                            count = document.getInteger(REGISTERED)
-                        } else {
-                            val timer = readableTimerOf(document, known[branchIndex].aggregate)
-                            val dueAt = document.getLong(DUE_AT)
-                            add(DueRow(document.getInteger(PARTITION), dueAt, document.getString(TIMER_ID), timer))
-                        }
-                    }
-                    counts += count
-                }
-            }
-            if (counts.all { it == 0 }) {
-                return MongoTimerMerge.merged(rows, perPartition)
-            }
-            val refreshed = (register() + ensured.values).distinctBy { it.name }
-            if (refreshed.map { it.name }.toSet() == known.map { it.name }.toSet()) {
-                return MongoTimerMerge.merged(rows, perPartition)
-            }
-            known = refreshed
+    /** The due `find` filter this store runs for [partitions] and [until]: a test asserts its shape. */
+    internal fun dueFilter(partitions: Set<Int>, until: Long): Bson {
+        val sorted = partitions.sorted()
+        return if (sorted.size == 1) {
+            partitionDueFilter(sorted.single(), until)
+        } else {
+            partitionsDueFilter(sorted, until)
         }
     }
 
@@ -554,7 +601,10 @@ class MongoTimerStore(
             Filters.eq(TARGET_ID, target.id),
             Filters.eq(STATUS, WireNames.of(TimerStatus.PARKED)),
         )
-        unioned(listOf(listOf(Aggregates.match(filter))), perPartition = null).mapNotNull { it.timer }
+        val rows = currentCollections().flatMap { collection ->
+            collection.timers.find(filter).map { dueRowOf(it, collection.aggregate) }.toList()
+        }
+        MongoTimerMerge.merged(rows, perPartition = null).mapNotNull { it.timer }
     }
 
     private fun partitionOf(owner: AggregateRef): Int = Partitioner.partitionOf(owner, partitions)
@@ -686,11 +736,6 @@ class MongoTimerStore(
         const val REGISTRY = "wow_timer_aggregate"
         const val REGISTRY_ID = "_id"
         const val CONTEXT = "context"
-        const val REGISTERED = "registered"
-        const val BRANCH = "branch"
-
-        /** The due read's merge: a partition's first due timers, grouped. */
-        const val PARTITION_TIMERS = "partition_timers"
         const val TIMER_KEY = "timer_key"
         const val DUE_INDEX = "timer_due"
         const val PARKED_INDEX = "timer_parked"
@@ -729,12 +774,17 @@ class MongoTimerStore(
         const val OWNER_ID = "owner_id"
         const val SPACE_ID = "space_id"
         val DUE_ORDER: Bson = Sorts.ascending(DUE_AT, TIMER_ID)
+        val PARTITION_DUE_ORDER: Bson = Sorts.ascending(PARTITION, DUE_AT, TIMER_ID)
 
         /**
-         * The most `$unionWith` reads one aggregation of the due read holds, a partition's per collection: MongoDB
-         * refuses a pipeline of more than 1,000 stages by default (`internalPipelineLengthLimit`), as the log's heads
-         * read keeps below it (`MongoTailReads`).
+         * Maximum documents fetched by one multi-partition probe `find` when [perPartition] is smaller; always at
+         * least `perPartition` so every saturated probe guarantees forward progress across remaining partitions.
          */
-        const val UNIONS = 500
+        const val PROBE_LIMIT = 1_000
+
+        internal fun probeLimitOf(remainingPartitions: Int, perPartition: Int): Int = minOf(
+            remainingPartitions.toLong() * perPartition.toLong(),
+            maxOf(perPartition, PROBE_LIMIT).toLong(),
+        ).toInt()
     }
 }

@@ -17,9 +17,9 @@ import me.ahoo.wow.query.backend.compareCodePoints
 import me.ahoo.wow.spi.timer.Timer
 
 /**
- * The merge of the due read ([MongoTimerStore.due]), whose unions go in several aggregations (#6743): what they read,
- * as one aggregation of all their unions gives it. That aggregation sorts by the due time, then the timer's id, as
- * MongoDB compares strings without a collation (by code point), and keeps the first timers of each partition.
+ * The in-memory merge of the due and parked reads ([MongoTimerStore.due], [MongoTimerStore.parked]) across a context's
+ * timer collections: sorts by the due time, then the timer's id, as MongoDB compares strings without a collation (by
+ * code point), and keeps the first timers of each partition.
  */
 internal object MongoTimerMerge {
     /**
@@ -38,10 +38,8 @@ internal object MongoTimerMerge {
         leftDueAt.compareTo(rightDueAt).takeIf { it != 0 } ?: compareCodePoints(leftId, rightId)
 
     /**
-     * [rows], read by several aggregations, in [DUE] order, and with [perPartition] the first [perPartition] of each
-     * partition. Each aggregation kept the first [perPartition] of each partition among the rows its own unions read,
-     * so it kept every row of the partition's first [perPartition] overall that it read: cutting the merge keeps the
-     * rows one aggregation would. The rows of one aggregation come back as they were.
+     * [rows], read across one or more timer collections, in [DUE] order, and with [perPartition] the first
+     * [perPartition] of each partition.
      */
     fun merged(rows: List<DueRow>, perPartition: Int?): List<DueRow> {
         val ordered = rows.sortedWith(DUE)
