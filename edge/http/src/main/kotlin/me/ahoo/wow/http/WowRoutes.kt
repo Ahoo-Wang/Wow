@@ -64,16 +64,12 @@ import me.ahoo.wow.runtime.state.StateReads
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
-import org.springframework.http.MediaType
 import org.springframework.http.server.PathContainer
-import org.springframework.web.reactive.function.server.CoRouterFunctionDsl
 import org.springframework.web.reactive.function.server.HandlerFunction
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
-import org.springframework.web.reactive.function.server.bodyValueAndAwait
-import org.springframework.web.reactive.function.server.coRouter
 import reactor.core.publisher.Mono
 import java.util.Locale
 
@@ -156,7 +152,7 @@ fun wowRoutes(
     val serviceRoutes = ServiceRouteHandling(routes, authenticator, headers, statuses, targets, options)
     // Which query parameters each route reads, as it is built: the public port's filter refuses the rest.
     val parameters = RouteParameters()
-    return coRouter {
+    return wowRouter {
         if (options.manifestEndpoint) {
             val document = HttpJson.write(ManifestTree.write(manifest.withoutClassNames()))
             document(WowPaths.MANIFEST, document, problems, authenticator)
@@ -177,14 +173,14 @@ fun wowRoutes(
             // State reads and traces mount before command routes so no command route can shadow them (#7929).
             // A state read and a trace check their own parameters (version, at, minVersion; from, to, limit).
             listOf(state, "$state/${WowPaths.TRACE}").forEach(parameters::own)
-            GET(state) { request -> problems.answering { states.handle(request, type) } }
-            GET("$state/${WowPaths.TRACE}") { request -> problems.answering { states.trace(request, type) } }
+            get(state) { request -> problems.answering { states.handle(request, type) } }
+            get("$state/${WowPaths.TRACE}") { request -> problems.answering { states.trace(request, type) } }
             if (aggregate.idSource == AggregateIdSource.OWNER) {
                 // The caller's own aggregate, whose id is its owner's: the same reads by no id.
                 val own = "/$context/${aggregate.name}/${WowPaths.STATE}"
                 listOf(own, "$own/${WowPaths.TRACE}").forEach(parameters::own)
-                GET(own) { request -> problems.answering { states.handle(request, type) } }
-                GET("$own/${WowPaths.TRACE}") { request -> problems.answering { states.trace(request, type) } }
+                get(own) { request -> problems.answering { states.handle(request, type) } }
+                get("$own/${WowPaths.TRACE}") { request -> problems.answering { states.trace(request, type) } }
             }
             commandRoutes(context, aggregate, commands, problems, publicPort = true, parameters)
             queryRoutes(type, aggregate, queries, queryHandler, parameters)
@@ -196,7 +192,7 @@ fun wowRoutes(
                 val handler = boundRoutes.getValue(context.name to route.name)
                 // A service route checks the query parameters it declares (#7053).
                 parameters.own(route.route.path)
-                (method(HttpMethod.valueOf(route.route.method)) and path(route.route.path)).invoke { request ->
+                route(HttpMethod.valueOf(route.route.method), route.route.path) { request ->
                     problems.answering(context.name) { serviceRoutes.handle(request, context, route, handler) }
                 }
             }
@@ -220,15 +216,15 @@ fun wowFallbackRoutes(
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val parameters = RouteParameters()
-    return coRouter { contextFallback(manifest, parameters) }
+    return wowRouter { contextFallback(manifest, parameters) }
         .filter(PublicRequests.of(statuses, options, parameters))
 }
 
-private fun CoRouterFunctionDsl.contextFallback(manifest: Manifest, parameters: RouteParameters) {
+private fun WowRouterDsl.contextFallback(manifest: Manifest, parameters: RouteParameters) {
     manifest.contexts.map { it.name }.distinct().forEach { context ->
         parameters.noRoute("/$context/**")
-        path("/$context/**").invoke { request ->
-            Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}.").respond()
+        path("/$context/**") { request ->
+            Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}.").toResponse()
         }
     }
 }
@@ -290,17 +286,17 @@ internal fun openApiOf(
 private fun HttpQueries.serves(type: AggregateType, model: String): Boolean = gateway(type, model) != null
 
 /** `GET [path]`: [body], as JSON, to an authenticated caller that accepts it. */
-private fun CoRouterFunctionDsl.document(
+private fun WowRouterDsl.document(
     path: String,
     body: ByteArray,
     problems: FailureProblems,
     authenticator: Authenticator,
 ) {
-    GET(path) { request ->
+    get(path) { request ->
         problems.answering {
             authenticator.authenticate(request)
             Negotiation.checkAcceptable(request, alsoEventStream = false)
-            ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(body)
+            jsonBytesResponse(HttpStatus.OK, body)
         }
     }
 }
@@ -357,7 +353,7 @@ fun callRoutes(
     )
     // The internal port: the failures the framework knows, never the application's mappers.
     val problems = FailureProblems(statuses)
-    return coRouter {
+    return wowRouter {
         aggregateRoutes(manifest) { context, aggregate ->
             commandRoutes(context, aggregate, commands, problems, publicPort = false)
         }
@@ -370,10 +366,10 @@ fun callRoutes(
         // route for (#7692). Reserved segments (`query`, `state`, `trace`, `wow.*`) are excluded so an unknown peer
         // read or system route is never executed as a command (#8558).
         manifest.contexts.forEach { context ->
-            POST("/${context.name}/{$AGGREGATE}/${CommandRoutes.ID}/{$COMMAND}") { request ->
+            post("/${context.name}/{$AGGREGATE}/${CommandRoutes.ID}/{$COMMAND}") { request ->
                 problems.answering { unknownCall(context.name, request, byId = true, commands, statuses) }
             }
-            POST("/${context.name}/{$AGGREGATE}/{$COMMAND}") { request ->
+            post("/${context.name}/{$AGGREGATE}/{$COMMAND}") { request ->
                 problems.answering { unknownCall(context.name, request, byId = false, commands, statuses) }
             }
         }
@@ -388,9 +384,9 @@ fun callRoutes(
  * `/{context}/{aggregate}/` (a Manifest read from elsewhere may say any path), the routes stay one list, in order, so
  * that no request matches another route than before.
  */
-private fun CoRouterFunctionDsl.aggregateRoutes(
+private fun WowRouterDsl.aggregateRoutes(
     served: Manifest,
-    routes: CoRouterFunctionDsl.(context: String, aggregate: AggregateManifest) -> Unit,
+    routes: WowRouterDsl.(context: String, aggregate: AggregateManifest) -> Unit,
 ) {
     val prefixed = served.contexts.all { context ->
         context.aggregates.all { aggregate ->
@@ -405,7 +401,7 @@ private fun CoRouterFunctionDsl.aggregateRoutes(
     }
     val byContext = served.contexts.groupBy { it.name }.mapValues { (name, contexts) ->
         contexts.flatMap { it.aggregates }.associate { aggregate ->
-            aggregate.name to coRouter { routes(name, aggregate) }
+            aggregate.name to wowRouter { routes(name, aggregate) }
         }
     }
     add(AggregateRouter(byContext))
@@ -473,7 +469,7 @@ private fun unknownTarget(context: String, request: ServerRequest, byId: Boolean
  * The routes of [aggregate]'s commands, its system commands among them; on the [publicPort], its internal commands'
  * left out, each named in the public port's [parameters] as checking its own query parameters (none, on either port).
  */
-private fun CoRouterFunctionDsl.commandRoutes(
+private fun WowRouterDsl.commandRoutes(
     context: String,
     aggregate: AggregateManifest,
     handler: CommandHandler,
@@ -507,7 +503,7 @@ private fun CoRouterFunctionDsl.commandRoutes(
  * when it has jobs, `POST /{context}/schedule/{id}/wow.schedule.enable-job`, `.../wow.schedule.reschedule-job` and
  * `.../wow.schedule.disable-job`, the instance's id being the job's name.
  */
-private fun CoRouterFunctionDsl.contextRoutes(
+private fun WowRouterDsl.contextRoutes(
     context: ContextManifest,
     handler: CommandHandler,
     problems: FailureProblems,
@@ -525,7 +521,7 @@ private fun CoRouterFunctionDsl.contextRoutes(
  * [route] sends [target] through [handler], which refuses every query parameter itself (#7053), as [parameters]
  * records on the public port.
  */
-private fun CoRouterFunctionDsl.route(
+private fun WowRouterDsl.route(
     route: RouteManifest,
     target: CommandTarget,
     handler: CommandHandler,
@@ -533,7 +529,7 @@ private fun CoRouterFunctionDsl.route(
     parameters: RouteParameters?,
 ) {
     parameters?.own(route.path)
-    (method(HttpMethod.valueOf(route.method.uppercase(Locale.ROOT))) and path(route.path)).invoke { request ->
+    route(HttpMethod.valueOf(route.method.uppercase(Locale.ROOT)), route.path) { request ->
         problems.answering { handler.handle(request, target) }
     }
 }
@@ -580,7 +576,7 @@ private fun systemTarget(
  * The query routes of [aggregate]'s query models ([AggregateManifest.queries]) that [queries] serves:
  * `POST` runs a query, `GET` answers the descriptor; neither reads a query parameter ([parameters]).
  */
-private fun CoRouterFunctionDsl.queryRoutes(
+private fun WowRouterDsl.queryRoutes(
     type: AggregateType,
     aggregate: AggregateManifest,
     queries: HttpQueries,
@@ -594,9 +590,9 @@ private fun CoRouterFunctionDsl.queryRoutes(
             parameters.read(route.path)
             val httpMethod = HttpMethod.valueOf(route.method.uppercase(Locale.ROOT))
             if (httpMethod == HttpMethod.GET) {
-                GET(route.path) { request -> handler.describe(request, target) }
+                get(route.path) { request -> handler.describe(request, target) }
             } else {
-                (method(httpMethod) and path(route.path)).invoke { request -> handler.query(request, target) }
+                route(httpMethod, route.path) { request -> handler.query(request, target) }
             }
         }
     }
@@ -606,19 +602,19 @@ private fun CoRouterFunctionDsl.queryRoutes(
  * The dataset routes: the list, and each dataset's query and descriptor by its path variables; none reads a query
  * parameter ([parameters]).
  */
-private fun CoRouterFunctionDsl.datasetRoutes(
+private fun WowRouterDsl.datasetRoutes(
     handler: QueryHandler,
     actions: DatasetActionsHandler?,
     parameters: RouteParameters,
 ) {
-    GET(WowPaths.DATASETS) { request -> handler.listDatasets(request) }
+    get(WowPaths.DATASETS) { request -> handler.listDatasets(request) }
     val path = "${WowPaths.DATASETS}/{$DATASET_CONTEXT}/{$DATASET_NAME}/${QueryRoutes.SEGMENT}"
     parameters.own(WowPaths.DATASETS)
     parameters.read(path)
-    POST(path) { request ->
+    post(path) { request ->
         datasetOf(request)?.let { handler.queryDataset(request, it) } ?: handler.noDataset(request)
     }
-    GET(path) { request ->
+    get(path) { request ->
         datasetOf(request)?.let { handler.describeDataset(request, it) } ?: handler.noDataset(request)
     }
     if (actions != null) {
@@ -628,14 +624,14 @@ private fun CoRouterFunctionDsl.datasetRoutes(
         parameters.read(actionsPath)
         parameters.own(statePath)
         parameters.read(commandPath)
-        GET(actionsPath) { request ->
+        get(actionsPath) { request ->
             datasetOf(request)?.let { actions.actions(request, it) } ?: handler.noDataset(request)
         }
-        GET(statePath) { request ->
+        get(statePath) { request ->
             datasetOf(request)?.let { actions.readState(request, it, request.pathVariable(DATASET_FIELD)) }
                 ?: handler.noDataset(request)
         }
-        POST(commandPath) { request ->
+        post(commandPath) { request ->
             datasetOf(request)?.let {
                 actions.send(request, it, request.pathVariable(DATASET_FIELD), request.pathVariable(DATASET_COMMAND))
             } ?: handler.noDataset(request)

@@ -44,10 +44,17 @@ internal object SecurityHeaders {
 
     /** Sets each default security header on [headers] that is not already present. */
     fun applyDefaults(headers: HttpHeaders) {
-        DEFAULTS.forEach { (name, value) ->
-            if (headers.getFirst(name) == null) {
-                headers.set(name, value)
-            }
+        if (headers.getFirst(CONTENT_TYPE_OPTIONS) == null) {
+            headers.set(CONTENT_TYPE_OPTIONS, CONTENT_TYPE_OPTIONS_VALUE)
+        }
+        if (headers.getFirst(FRAME_OPTIONS) == null) {
+            headers.set(FRAME_OPTIONS, FRAME_OPTIONS_VALUE)
+        }
+        if (headers.getFirst(REFERRER_POLICY) == null) {
+            headers.set(REFERRER_POLICY, REFERRER_POLICY_VALUE)
+        }
+        if (headers.getFirst(CONTENT_SECURITY_POLICY) == null) {
+            headers.set(CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_VALUE)
         }
     }
 

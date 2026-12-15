@@ -178,9 +178,16 @@ internal class RequestHeaders(
      * The request id of `Wow-Request-Id`, or else of the first other header of [names] the request carries, not
      * blank: the ones an integration adds ([me.ahoo.wow.http.WowHttpOptions.requestIdHeaders]); null without any.
      */
-    fun requestId(request: ServerRequest, names: List<String> = listOf(WowHeaders.REQUEST_ID)): String? =
-        request.header(WowHeaders.REQUEST_ID)
-            ?: names.firstNotNullOfOrNull { name -> request.header(name)?.takeIf { it.isNotEmpty() } }
+    fun requestId(request: ServerRequest, names: List<String> = listOf(WowHeaders.REQUEST_ID)): String? {
+        request.header(WowHeaders.REQUEST_ID)?.let { return it }
+        for (i in names.indices) {
+            val name = names[i]
+            if (name == WowHeaders.REQUEST_ID) continue
+            val value = request.header(name)
+            if (!value.isNullOrEmpty()) return value
+        }
+        return null
+    }
 
     /**
      * The request facts [names] lists that [request] carries, as named in [names], and, on the public port, the standard
@@ -207,20 +214,55 @@ internal class RequestHeaders(
      * keeps the facts the edge recorded.
      */
     fun facts(request: ServerRequest, names: Set<String>): Map<String, String> {
-        val listed = names.filter { it.lowercase() !in RequestFacts.STANDARD }
-            .mapNotNull { name -> request.header(name)?.let { name to it } }
-            .toMap()
-        val standard = buildMap {
-            if (publicPort && clientFacts) {
-                request.header(HttpHeaders.USER_AGENT)?.takeIf { it.isNotEmpty() }
-                    ?.let { put(RequestFacts.USER_AGENT, it) }
-                request.remoteAddress().ifPresent { remote ->
-                    put(RequestFacts.REMOTE_IP, remote.address?.hostAddress ?: remote.hostString)
-                }
-            }
+        val collectClient = publicPort && clientFacts
+        if (names.isEmpty() && !collectClient) {
+            return emptyMap()
         }
-        return (listed + standard).mapValues { (_, value) -> value.truncateUtf16(MAX_FACT_LENGTH) }
+        var map: MutableMap<String, String>? = null
+        if (names.isNotEmpty()) {
+            map = appendListedFacts(request, names)
+        }
+        if (collectClient) {
+            map = appendClientFacts(request, map)
+        }
+        return map ?: emptyMap()
     }
+
+    private fun appendListedFacts(
+        request: ServerRequest,
+        names: Set<String>,
+    ): MutableMap<String, String>? {
+        var map: MutableMap<String, String>? = null
+        for (name in names) {
+            if (isStandardFact(name)) continue
+            val value = request.header(name) ?: continue
+            val target = map ?: LinkedHashMap<String, String>(names.size + CLIENT_FACT_SLOTS).also { map = it }
+            target[name] = value.truncateUtf16(MAX_FACT_LENGTH)
+        }
+        return map
+    }
+
+    private fun appendClientFacts(
+        request: ServerRequest,
+        existing: MutableMap<String, String>?,
+    ): MutableMap<String, String>? {
+        var map = existing
+        val userAgent = request.header(HttpHeaders.USER_AGENT)
+        if (!userAgent.isNullOrEmpty()) {
+            val target = map ?: LinkedHashMap<String, String>(CLIENT_FACT_SLOTS).also { map = it }
+            target[RequestFacts.USER_AGENT] = userAgent.truncateUtf16(MAX_FACT_LENGTH)
+        }
+        val remote = request.remoteAddress().orElse(null)
+        if (remote != null) {
+            val ip = remote.address?.hostAddress ?: remote.hostString
+            val target = map ?: LinkedHashMap<String, String>(CLIENT_FACT_SLOTS).also { map = it }
+            target[RequestFacts.REMOTE_IP] = ip.truncateUtf16(MAX_FACT_LENGTH)
+        }
+        return map
+    }
+
+    private fun isStandardFact(name: String): Boolean =
+        RequestFacts.STANDARD.any { it.equals(name, ignoreCase = true) }
 
     private fun problem(code: String, detail: String) = ProblemException(statuses.problemOf(code, detail))
 
@@ -237,11 +279,18 @@ internal class RequestHeaders(
      * The lines of the list header [name] as one, joined by commas: a dictionary (`Wow-Scope`, RFC 8941 §3.2) or a
      * list (`If-Match`, RFC 9110 §5.3) given in several lines is the one its lines make. Null without it.
      */
-    private fun ServerRequest.lines(name: String): String? =
-        headers().header(name).takeIf { it.isNotEmpty() }?.joinToString(", ") { it.trim() }
+    private fun ServerRequest.lines(name: String): String? {
+        val values = headers().header(name)
+        return when (values.size) {
+            0 -> null
+            1 -> values[0].trim()
+            else -> values.joinToString(", ") { it.trim() }
+        }
+    }
 
     companion object {
         private val logger = KotlinLogging.logger {}
+        private const val CLIENT_FACT_SLOTS = 4
 
         /** The most characters of one request fact a command records; the rest is cut off. */
         const val MAX_FACT_LENGTH: Int = CallerAdmission.MAX_FACT_LENGTH
@@ -254,28 +303,91 @@ internal class RequestHeaders(
  */
 internal object Negotiation {
     private val ANSWERED = listOf(MediaType.APPLICATION_JSON, MediaType.APPLICATION_PROBLEM_JSON)
+    private val ANSWERED_WITH_STREAM = listOf(
+        MediaType.APPLICATION_JSON,
+        MediaType.APPLICATION_PROBLEM_JSON,
+        MediaType.TEXT_EVENT_STREAM,
+    )
+    private const val APPLICATION_JSON_UTF8 = "application/json;charset=utf-8"
+    private const val APPLICATION_JSON_UTF8_SPACED = "application/json; charset=utf-8"
+
+    /**
+     * Single-pass negotiation for routes that may answer JSON or server-sent events: validates `Accept` (throwing 406
+     * when unacceptable) and returns whether the client asked for server-sent events (when [allowEventStream] is true),
+     * fast-pathing absent, `application/json`, wildcard-all, and `text/event-stream` headers without parsing
+     * `MediaType` lists.
+     */
+    fun negotiateEventStream(
+        request: ServerRequest,
+        allowEventStream: Boolean,
+        alsoEventStream: Boolean = true,
+    ): Boolean {
+        val acceptHeaders = request.headers().header(HttpHeaders.ACCEPT)
+        if (acceptHeaders.isEmpty()) return false
+        if (acceptHeaders.size == 1) {
+            val raw = acceptHeaders[0]
+            if (isPlainJsonOrAny(raw)) return false
+            if (raw.equals(MediaType.TEXT_EVENT_STREAM_VALUE, ignoreCase = true)) {
+                if (!alsoEventStream) throw notAcceptable(ANSWERED)
+                return allowEventStream
+            }
+        }
+        val parsed = accept(request)
+        val eventStream = allowEventStream && wantsEventStream(parsed)
+        checkAcceptable(parsed, alsoEventStream)
+        return eventStream
+    }
 
     /**
      * Whether the client asked for server-sent events: it names `text/event-stream` itself, not through a wildcard,
      * and weighs it above zero and no lower than JSON.
      */
     fun wantsEventStream(request: ServerRequest): Boolean {
-        val accept = accept(request)
+        val acceptHeaders = request.headers().header(HttpHeaders.ACCEPT)
+        if (acceptHeaders.isEmpty()) return false
+        if (acceptHeaders.size == 1) {
+            val raw = acceptHeaders[0]
+            if (isPlainJsonOrAny(raw)) return false
+            if (raw.equals(MediaType.TEXT_EVENT_STREAM_VALUE, ignoreCase = true)) return true
+        }
+        return wantsEventStream(accept(request))
+    }
+
+    /** Fails with 406 when the client accepts none of the JSON types [alsoEventStream] or event stream. */
+    fun checkAcceptable(request: ServerRequest, alsoEventStream: Boolean) {
+        val acceptHeaders = request.headers().header(HttpHeaders.ACCEPT)
+        if (acceptHeaders.isEmpty()) return
+        if (acceptHeaders.size == 1) {
+            val raw = acceptHeaders[0]
+            if (isPlainJsonOrAny(raw)) return
+            if (raw.equals(MediaType.TEXT_EVENT_STREAM_VALUE, ignoreCase = true)) {
+                if (alsoEventStream) return
+                throw notAcceptable(ANSWERED)
+            }
+        }
+        checkAcceptable(accept(request), alsoEventStream)
+    }
+
+    private fun isPlainJsonOrAny(raw: String): Boolean =
+        raw.equals(MediaType.APPLICATION_JSON_VALUE, ignoreCase = true) || raw == MediaType.ALL_VALUE
+
+    private fun wantsEventStream(accept: List<MediaType>): Boolean {
         if (accept.none { it.equalsTypeAndSubtype(MediaType.TEXT_EVENT_STREAM) }) return false
         val stream = quality(accept, MediaType.TEXT_EVENT_STREAM)
         return stream > 0 && stream >= quality(accept, MediaType.APPLICATION_JSON)
     }
 
-    /** Fails with 406 when the client accepts none of the JSON types [alsoEventStream] or event stream. */
-    fun checkAcceptable(request: ServerRequest, alsoEventStream: Boolean) {
-        val accept = accept(request)
-        val answered = if (alsoEventStream) ANSWERED + MediaType.TEXT_EVENT_STREAM else ANSWERED
-        if (answered.none { quality(accept, it) > 0 }) {
-            throw ProblemException(
-                Problem.ofStatus(HttpStatus.NOT_ACCEPTABLE, "The route answers in ${answered.joinToString()}."),
-            )
+    private fun checkAcceptable(accept: List<MediaType>, alsoEventStream: Boolean) {
+        val answered = if (alsoEventStream) ANSWERED_WITH_STREAM else ANSWERED
+        for (i in answered.indices) {
+            if (quality(accept, answered[i]) > 0) return
         }
+        throw notAcceptable(answered)
     }
+
+    private fun notAcceptable(answered: List<MediaType>): ProblemException = ProblemException(
+        Problem.ofStatus(HttpStatus.NOT_ACCEPTABLE, "The route answers in ${answered.joinToString()}."),
+    )
 
     /**
      * Fails with 415 when the request body is given as another type than JSON, `application/json` or an
@@ -290,6 +402,14 @@ internal object Negotiation {
      * it with no type when there is no body, which the route would read as an empty object.
      */
     fun checkJsonBody(request: ServerRequest, what: String = "A command", typeRequired: Boolean = false) {
+        val raw = request.headers().firstHeader(HttpHeaders.CONTENT_TYPE)
+            ?: return checkUntyped(request, what, typeRequired)
+        if (raw.equals(MediaType.APPLICATION_JSON_VALUE, ignoreCase = true) ||
+            raw.equals(APPLICATION_JSON_UTF8, ignoreCase = true) ||
+            raw.equals(APPLICATION_JSON_UTF8_SPACED, ignoreCase = true)
+        ) {
+            return
+        }
         val type = contentType(request) ?: return checkUntyped(request, what, typeRequired)
         val json = type.type == MediaType.APPLICATION_JSON.type &&
             (type.subtype == MediaType.APPLICATION_JSON.subtype || type.subtype.endsWith(JSON_SUFFIX))
@@ -337,7 +457,14 @@ internal object Negotiation {
     /** The quality [accept] gives [type]: 1 without `Accept`, else that of the most specific range including it. */
     private fun quality(accept: List<MediaType>, type: MediaType): Double {
         if (accept.isEmpty()) return 1.0
-        return accept.filter { it.includes(type) }.maxWithOrNull(SPECIFICITY)?.qualityValue ?: 0.0
+        var best: MediaType? = null
+        for (i in accept.indices) {
+            val candidate = accept[i]
+            if (candidate.includes(type) && (best == null || SPECIFICITY.compare(candidate, best) > 0)) {
+                best = candidate
+            }
+        }
+        return best?.qualityValue ?: 0.0
     }
 
     /** A range's specificity: a concrete type above a subtype wildcard, above the full wildcard; then its parameters. */

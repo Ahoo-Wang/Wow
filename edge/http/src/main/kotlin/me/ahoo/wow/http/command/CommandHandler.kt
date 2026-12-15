@@ -36,6 +36,7 @@ import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.handingOver
+import me.ahoo.wow.http.jsonBytesResponse
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
@@ -53,7 +54,6 @@ import org.springframework.http.codec.ServerSentEvent
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyAndAwait
-import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -171,8 +171,7 @@ internal class CommandHandler(
                 )
             }
         }
-        val eventStream = call == null && Negotiation.wantsEventStream(request)
-        Negotiation.checkAcceptable(request, alsoEventStream = true)
+        val eventStream = Negotiation.negotiateEventStream(request, allowEventStream = call == null)
         // A POST takes its type with no body too, which a cross-site page cannot send without a preflight (#7331).
         Negotiation.checkJsonBody(request, typeRequired = request.method() == HttpMethod.POST)
         refuseIfMatch(request, target)
@@ -248,7 +247,9 @@ internal class CommandHandler(
      * later be given a meaning that changes what a request already does.
      */
     private fun refuseQueryParameters(request: ServerRequest) {
-        val name = request.queryParams().keys.firstOrNull() ?: return
+        val params = request.queryParams()
+        if (params.isEmpty()) return
+        val name = params.keys.firstOrNull() ?: return
         val detail = "'$name' is a query parameter, which no command route takes: a command reads its body and its " +
             "headers alone."
         throw ProblemException(
@@ -260,11 +261,10 @@ internal class CommandHandler(
     private suspend fun execute(command: ServerCommandRequest, ifMatch: Boolean): ServerResponse {
         val result = gateway.execute(command)
         if (result.status != CommandResult.Status.SUCCEEDED) {
-            return statuses.problemOf(result, ifMatch).respond()
+            return statuses.problemOf(result, ifMatch).toResponse()
         }
         val status = if (result.hop.stage == Stage.ACCEPTED) HttpStatus.ACCEPTED else HttpStatus.OK
-        return ServerResponse.status(status).contentType(MediaType.APPLICATION_JSON)
-            .bodyValueAndAwait(HttpJson.write(result))
+        return jsonBytesResponse(status, HttpJson.write(result))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class) // produce: the results of one collection, handed to the response.

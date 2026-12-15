@@ -47,6 +47,7 @@ import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.command.RequestHeaders
 import me.ahoo.wow.http.entityTag
 import me.ahoo.wow.http.handingOver
+import me.ahoo.wow.http.jsonBytesResponse
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
@@ -72,6 +73,7 @@ import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.codec.ServerSentEvent
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -145,8 +147,7 @@ internal class QueryHandler(
     suspend fun query(request: ServerRequest, target: QueryTarget): ServerResponse =
         answering(target.type.context) {
             val caller = caller(request, target.type)
-            val body = body(request)
-            val eventStream = body.kind == QueryKind.LIST && Negotiation.wantsEventStream(request)
+            val (body, eventStream) = bodyAndStream(request)
             run(
                 checkNotNull(queries.gateway(target.type, target.model)),
                 body,
@@ -180,8 +181,7 @@ internal class QueryHandler(
         answering(name.context) {
             val caller = caller(request, name)
             val gateway = dataset(name, caller)
-            val body = body(request)
-            val eventStream = body.kind == QueryKind.LIST && Negotiation.wantsEventStream(request)
+            val (body, eventStream) = bodyAndStream(request)
             run(gateway, body, caller, eventStream, lastEventId(request))
         }
 
@@ -270,12 +270,17 @@ internal class QueryHandler(
     suspend fun noDataset(request: ServerRequest): ServerResponse =
         statuses.problemOf(QueryErrors.DATASET_NOT_FOUND, "No dataset at ${request.path()}.").respond()
 
-    /** The query of [request]'s body, once the body and the response it asks for can be served. */
-    private suspend fun body(request: ServerRequest): QueryBody {
+    /** The query of [request]'s body and whether it streams, once the body and response type are negotiated. */
+    private suspend fun bodyAndStream(request: ServerRequest): Pair<QueryBody, Boolean> {
         Negotiation.checkJsonBody(request, "A query")
         val body = QueryBodies.read(request.awaitBytesOrNull())
-        Negotiation.checkAcceptable(request, alsoEventStream = body.kind == QueryKind.LIST)
-        return body
+        val isList = body.kind == QueryKind.LIST
+        val eventStream = Negotiation.negotiateEventStream(
+            request,
+            allowEventStream = isList,
+            alsoEventStream = isList,
+        )
+        return body to eventStream
     }
 
     /**
@@ -347,10 +352,12 @@ internal class QueryHandler(
     /** The list default of [queries] under [budget]: what a list naming no limit runs with (null, every match). */
     private fun QueryBudget.listDefault(): Int? = listDefault(queries.defaultListSize)
 
-    private suspend fun json(value: Any, rebuilding: Boolean = false): ServerResponse =
-        ServerResponse.ok().rebuilding(rebuilding).contentType(
-            MediaType.APPLICATION_JSON
-        ).bodyValueAndAwait(QueryJson.mapper.writeValueAsBytes(value))
+    private fun json(value: Any, rebuilding: Boolean = false): ServerResponse = jsonBytesResponse(
+        statusCode = HttpStatus.OK,
+        body = QueryJson.mapper.writeValueAsBytes(value),
+        extraHeaderName = if (rebuilding) WowHeaders.REBUILDING else null,
+        extraHeaderValue = if (rebuilding) "true" else null,
+    )
 
     private suspend fun single(record: ObjectNode?, type: AggregateType, rebuilding: Boolean = false): ServerResponse =
         json(
