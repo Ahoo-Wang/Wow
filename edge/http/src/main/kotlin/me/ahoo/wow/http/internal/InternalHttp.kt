@@ -37,6 +37,9 @@ object InternalHttp {
     /** Takes a [me.ahoo.wow.runtime.cluster.ForwardCommand] and answers its [me.ahoo.wow.runtime.cluster.ForwardReply]. */
     const val FORWARD_PATH: String = "/wow/internal/forward"
 
+    /** Takes a [me.ahoo.wow.runtime.cluster.ParkedNotification] for a log partition held on this node; answers 204. */
+    const val PARKED_PATH: String = "/wow/internal/parked"
+
     /** Takes a [WaitSignal] for a wait started on this node; answers 204. */
     const val SIGNALS_PATH: String = "/wow/internal/signals"
 

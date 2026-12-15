@@ -26,6 +26,7 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ClusterStream
 import me.ahoo.wow.runtime.cluster.ForwardCommand
 import me.ahoo.wow.runtime.cluster.ForwardReply
+import me.ahoo.wow.runtime.cluster.ParkedNotification
 import me.ahoo.wow.runtime.cluster.UnknownFormatException
 import tools.jackson.core.JacksonException
 import java.io.IOException
@@ -98,6 +99,8 @@ class HttpClusterChannel(
     override val answerGrace: Duration = InternalHttp.ANSWER_GRACE,
     /** How long an idle peer's connection and stream pool stay cached before eviction. */
     private val idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
+    /** How long a best-effort parked notification waits for the peer's 204 answer. */
+    private val notifyTimeout: Duration = DEFAULT_NOTIFY_TIMEOUT,
 ) : ClusterChannel {
     /** The connections opened or opening, by peer address: completed once the peer answered. */
     private val connections = ConcurrentHashMap<String, ConnectionEntry>()
@@ -115,6 +118,7 @@ class HttpClusterChannel(
         require(streams >= 1) { "A forward takes a stream." }
         require(!answerGrace.isNegative()) { "The answer grace is never negative." }
         require(idleTimeout.isPositive()) { "The idle timeout is positive." }
+        require(notifyTimeout.isPositive()) { "The notify timeout is positive." }
     }
 
     override suspend fun connect(address: String) {
@@ -167,7 +171,9 @@ class HttpClusterChannel(
      * Takes one of the [streams] to [address], waiting for one, in order, with no bound of its own: the router's bound
      * ends the wait at the forward's deadline, before anything is sent.
      */
-    override suspend fun reserve(address: String): ClusterStream {
+    override suspend fun reserve(address: String): ClusterStream = Reserved(address, acquirePool(address))
+
+    private suspend fun acquirePool(address: String): StreamPool {
         val now = clock()
         evictIdle(now)
         val pool = freeStreams.compute(address) { _, existing ->
@@ -182,7 +188,7 @@ class HttpClusterChannel(
             pool.releaseActivity(clock())
             throw failure
         }
-        return Reserved(address, pool)
+        return pool
     }
 
     /** Evicts peer connection and stream pool entries that have been idle for at least [idleTimeout]. */
@@ -223,6 +229,21 @@ class HttpClusterChannel(
         }
     }
 
+    override suspend fun notifyParked(address: String, notification: ParkedNotification) {
+        val body = ClusterCodec.encode(notification)
+        val deadline = clock() + notifyTimeout.inWholeMilliseconds
+        val pool = acquirePool(address)
+        val response = send("Notifying $address", address, pool, deadline, Duration.ZERO) { remaining ->
+            jsonPost(address, InternalHttp.PARKED_PATH, remaining, body)
+        }
+        val status = response.statusCode()
+        checkAccepted("parked notification", address, status)
+        if (status != HttpURLConnection.HTTP_NO_CONTENT && status != HttpURLConnection.HTTP_OK) {
+            throw ClusterChannelException("$address answered the parked notification with HTTP $status.")
+        }
+        connections[address]?.lastUsed = clock()
+    }
+
     /** One of the [streams] to [address], taken from [pool]: freed once, by [release] or by the forward sent on it. */
     private inner class Reserved(private val address: String, private val pool: StreamPool) : ClusterStream {
         private val unused = AtomicBoolean(true)
@@ -245,50 +266,13 @@ class HttpClusterChannel(
     /** Posts the forward [body] due by [deadline] to [address] on the stream taken from [pool]: the peer's reply. */
     @Suppress("ThrowsCount") // Each way a reply fails to arrive, as its own ClusterChannelException.
     private suspend fun post(address: String, pool: StreamPool, deadline: Long, body: ByteArray): ForwardReply {
-        val response = try {
-            exchange(address, pool, deadline) { remaining ->
-                HttpRequest.newBuilder(InternalHttp.uri(address, InternalHttp.FORWARD_PATH))
-                    .timeout((remaining + answerGrace).toJavaDuration())
-                    .header("Content-Type", InternalHttp.JSON)
-                    .apply { service?.let { header(WowHeaders.SERVICE, it) } }
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(body))
-                    .build()
-            }
-        } catch (unconnected: HttpConnectTimeoutException) {
-            // No connection was opened in time: the request was not sent.
-            connections.remove(address)
-            throw ClusterChannelException("Forwarding to $address failed: $unconnected", unconnected, unsent = true)
-        } catch (timeout: HttpTimeoutException) {
-            throw ClusterChannelException("Forwarding to $address failed: $timeout", timeout)
-        } catch (refused: ConnectException) {
-            // No connection could be opened: the request was not sent.
-            connections.remove(address)
-            throw ClusterChannelException("Forwarding to $address failed: $refused", refused, unsent = true)
-        } catch (failure: IOException) {
-            // The connection may be gone: the next forward opens one first. The request may have reached the peer.
-            connections.remove(address)
-            throw ClusterChannelException("Forwarding to $address failed: $failure", failure)
+        val response = send("Forwarding to $address", address, pool, deadline, answerGrace) { remaining ->
+            jsonPost(address, InternalHttp.FORWARD_PATH, remaining + answerGrace, body)
         }
-        if (response.statusCode() in REFUSED) {
-            // The peer refused the forward before reading it, as another service's node: it surely did not run it.
-            logger.warn {
-                "$address refused a forward of service $service (HTTP ${response.statusCode()}): it is no node of it."
-            }
-            throw ClusterChannelException(
-                "$address refused the forward of service $service with HTTP ${response.statusCode()}.",
-                unsent = true,
-            )
-        }
-        if (response.statusCode() == HttpURLConnection.HTTP_NOT_FOUND) {
-            // No handler matched the forward route: the peer surely did not run the command.
-            logger.warn { "$address has no route for the forward (HTTP 404); it did not run it." }
-            throw ClusterChannelException(
-                "$address answered the forward with HTTP ${HttpURLConnection.HTTP_NOT_FOUND}.",
-                unsent = true,
-            )
-        }
-        if (response.statusCode() != HttpURLConnection.HTTP_OK) {
-            throw ClusterChannelException("$address answered the forward with HTTP ${response.statusCode()}.")
+        val status = response.statusCode()
+        checkAccepted("forward", address, status)
+        if (status != HttpURLConnection.HTTP_OK) {
+            throw ClusterChannelException("$address answered the forward with HTTP $status.")
         }
         connections[address]?.lastUsed = clock()
         return try {
@@ -304,9 +288,62 @@ class HttpClusterChannel(
         }
     }
 
+    private fun jsonPost(address: String, path: String, timeout: Duration, body: ByteArray): HttpRequest =
+        HttpRequest.newBuilder(InternalHttp.uri(address, path))
+            .timeout(timeout.toJavaDuration())
+            .header("Content-Type", InternalHttp.JSON)
+            .apply { service?.let { header(WowHeaders.SERVICE, it) } }
+            .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+            .build()
+
+    private fun checkAccepted(what: String, address: String, status: Int) {
+        if (status in REFUSED) {
+            // The peer refused the request before reading it, as another service's node: it surely did not run it.
+            logger.warn { "$address refused a $what of service $service (HTTP $status): it is no node of it." }
+            throw ClusterChannelException(
+                "$address refused the $what of service $service with HTTP $status.",
+                unsent = true,
+            )
+        }
+        if (status == HttpURLConnection.HTTP_NOT_FOUND) {
+            // No handler matched the route: an older peer lacking a route added later surely did not run it.
+            logger.warn { "$address has no route for the $what (HTTP 404); it did not run it." }
+            throw ClusterChannelException(
+                "$address answered the $what with HTTP ${HttpURLConnection.HTTP_NOT_FOUND}.",
+                unsent = true,
+            )
+        }
+    }
+
+    @Suppress("ThrowsCount") // Each transport failure maps to its own ClusterChannelException with unsent accuracy.
+    private suspend fun send(
+        action: String,
+        address: String,
+        pool: StreamPool,
+        deadline: Long,
+        grace: Duration,
+        build: (remaining: Duration) -> HttpRequest,
+    ): HttpResponse<ByteArray> = try {
+        exchange(address, pool, deadline, grace, build)
+    } catch (unconnected: HttpConnectTimeoutException) {
+        // No connection was opened in time: the request was not sent.
+        connections.remove(address)
+        throw ClusterChannelException("$action failed: $unconnected", unconnected, unsent = true)
+    } catch (timeout: HttpTimeoutException) {
+        throw ClusterChannelException("$action failed: $timeout", timeout)
+    } catch (refused: ConnectException) {
+        // No connection could be opened: the request was not sent.
+        connections.remove(address)
+        throw ClusterChannelException("$action failed: $refused", refused, unsent = true)
+    } catch (failure: IOException) {
+        // The connection may be gone: the next request opens one first. The request may have reached the peer.
+        connections.remove(address)
+        throw ClusterChannelException("$action failed: $failure", failure)
+    }
+
     /**
      * [address]'s response to the request [build] makes for the time left until [deadline], on the stream taken from
-     * [free], waited for until [deadline] and the [answerGrace] after it: an [HttpTimeoutException] when none came by
+     * [pool], waited for until [deadline] and [grace] after it: an [HttpTimeoutException] when none came by
      * then. The stream stays taken until the response, or the request's own timeout, ends it. A request the JDK refuses
      * for the peer's limit (a stream that just ended it has not released yet) is sent again on the same stream after a
      * short pause, until [deadline]: then it is [unsent][ClusterChannelException.unsent], as it never was sent.
@@ -315,6 +352,7 @@ class HttpClusterChannel(
         address: String,
         pool: StreamPool,
         deadline: Long,
+        grace: Duration,
         build: (remaining: Duration) -> HttpRequest,
     ): HttpResponse<ByteArray> {
         // The last request given to the JDK, which frees the stream once it ends; a refused one has ended.
@@ -324,15 +362,15 @@ class HttpClusterChannel(
             while (true) {
                 if (deadline <= clock()) {
                     throw ClusterChannelException(
-                        "The streams to $address stayed taken until the forward's deadline; it was not sent.",
+                        "The streams to $address stayed taken until the request's deadline; it was not sent.",
                         unsent = true,
                     )
                 }
                 val attempt = client.sendAsync(build(remaining(deadline)), HttpResponse.BodyHandlers.ofByteArray())
                 sending = attempt
-                responseTo(attempt, deadline)?.let { return it }
+                responseTo(attempt, deadline, grace)?.let { return it }
                 // Not sent: the peer's streams were all taken, one of them only just ended. Again after a pause.
-                logger.debug { "The streams to $address are all taken; the forward waits for one." }
+                logger.debug { "The streams to $address are all taken; the request waits for one." }
                 delay(pause)
                 pause = minOf(pause * 2, MAX_STREAM_PAUSE)
             }
@@ -351,17 +389,18 @@ class HttpClusterChannel(
     }
 
     /**
-     * The response [attempt] gets, waited for until [deadline] and the [answerGrace] after it; null when the JDK refused
+     * The response [attempt] gets, waited for until [deadline] and [grace] after it; null when the JDK refused
      * it for the peer's limit, unsent.
      */
     private suspend fun responseTo(
         attempt: CompletableFuture<HttpResponse<ByteArray>>,
-        deadline: Long
+        deadline: Long,
+        grace: Duration,
     ): HttpResponse<ByteArray>? =
         try {
             // A copy: cancelling the JDK's own future completes it, which would free a stream still open.
-            withTimeoutOrNull(remaining(deadline) + answerGrace) { attempt.copy().await() }
-                ?: throw HttpTimeoutException("No reply by the forward's deadline and its grace.")
+            withTimeoutOrNull(remaining(deadline) + grace) { attempt.copy().await() }
+                ?: throw HttpTimeoutException("No reply by the request's deadline and its grace.")
         } catch (failure: IOException) {
             if (failure.isStreamLimit()) null else throw failure
         }
@@ -389,6 +428,9 @@ class HttpClusterChannel(
 
         /** How long an idle peer's connection and stream pool stay cached, aligned with [HttpSignalSenderOptions]. */
         val DEFAULT_IDLE_TIMEOUT: Duration = HttpSignalSenderOptions.DEFAULT_IDLE_TIMEOUT
+
+        /** How long a best-effort parked notification waits for the peer's answer before degrading to the scan. */
+        val DEFAULT_NOTIFY_TIMEOUT: Duration = 2.seconds
 
         private val REFUSED = setOf(HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN)
         private val logger = KotlinLogging.logger {}

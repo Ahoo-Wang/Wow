@@ -113,6 +113,7 @@ private fun routes(
         val reply = scope.async { forward.forward(command) }.await()
         ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(ClusterCodec.encode(reply))
     }
+    POST(InternalHttp.PARKED_PATH) { handleParked(it, forward, scope, service) }
     POST(InternalHttp.SIGNALS_PATH) { request ->
         request.refusal(service, anyService = true)?.let { return@POST it.respond() }
         val batch = try {
@@ -137,6 +138,28 @@ private fun routes(
     if (standby != null) {
         standbyRoutes(service, standby)
     }
+}
+
+private suspend fun handleParked(
+    request: ServerRequest,
+    forward: ClusterChannelHandler,
+    scope: CoroutineScope,
+    service: String?,
+): ServerResponse {
+    request.refusal(service, anyService = false)?.let { return it.respond() }
+    val notification = try {
+        request.decode(ClusterCodec::decodeParked)
+            ?: return malformed("The body is not a parked notification.")
+    } catch (_: DataBufferLimitException) {
+        return tooLargeProblem().respond()
+    } catch (unknown: UnknownFormatException) {
+        logger.warn { "Refused a parked notification on ${request.path()}: ${unknown.message}" }
+        return malformed(
+            "The body holds a parked notification of a format this node does not read: ${unknown.message}",
+        )
+    }
+    scope.async { forward.parked(notification) }.await()
+    return ServerResponse.noContent().buildAndAwait()
 }
 
 private fun org.springframework.web.reactive.function.server.CoRouterFunctionDsl.standbyRoutes(

@@ -472,6 +472,14 @@ object ClusterCodec {
             readable("A cluster member list", it.format, ClusterMembers.FORMAT)
         }
 
+    fun encode(notification: ParkedNotification): ByteArray = mapper.writeValueAsBytes(notification)
+
+    /** The parked notification [bytes] hold; an [UnknownFormatException] when it is of another format. */
+    fun decodeParked(bytes: ByteArray): ParkedNotification =
+        mapper.readValue(bytes, ParkedNotification::class.java).also {
+            readable("A parked notification", it.format, ParkedNotification.FORMAT)
+        }
+
     fun encode(signal: WaitSignal): ByteArray = mapper.writeValueAsBytes(signal)
 
     /** The signal [bytes] hold; an [UnknownFormatException] when it, or its result, is of another format. */

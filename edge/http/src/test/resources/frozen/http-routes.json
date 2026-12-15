@@ -53,12 +53,13 @@
   "internal_and_node_routes" : {
     "paths" : {
       "forward" : "/wow/internal/forward",
+      "parked" : "/wow/internal/parked",
       "signals" : "/wow/internal/signals",
       "members" : "/wow/internal/members",
       "standby" : "/wow/node/standby",
       "activate" : "/wow/node/activate"
     },
-    "registered" : [ "GET /wow/internal/members", "GET /wow/node/standby", "POST /wow/internal/forward", "POST /wow/internal/signals", "POST /wow/node/activate" ],
+    "registered" : [ "GET /wow/internal/members", "GET /wow/node/standby", "POST /wow/internal/forward", "POST /wow/internal/parked", "POST /wow/internal/signals", "POST /wow/node/activate" ],
     "members_response" : {
       "format" : 1,
       "service" : "shop-service",

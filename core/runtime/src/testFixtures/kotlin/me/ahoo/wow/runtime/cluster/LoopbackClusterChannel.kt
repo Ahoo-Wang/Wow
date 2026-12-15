@@ -52,4 +52,14 @@ class LoopbackClusterChannel(
         }
         return ClusterCodec.decodeReply(reply.await())
     }
+
+    override suspend fun notifyParked(address: String, notification: ParkedNotification) {
+        val handler = handlers[address] ?: throw ClusterChannelException("Connection refused: $address", unsent = true)
+        val sent = ClusterCodec.encode(notification)
+        val delivered = scope.async {
+            handler.parked(ClusterCodec.decodeParked(sent))
+            latency(address)
+        }
+        delivered.await()
+    }
 }
