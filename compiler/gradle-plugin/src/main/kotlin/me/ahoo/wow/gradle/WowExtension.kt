@@ -161,6 +161,17 @@ abstract class WowExtension {
      * Set to `false` to leave Jackson resolution entirely to the build.
      */
     abstract val alignJackson: Property<Boolean>
+
+    /**
+     * Whether the plugin automatically applies Wow's aggregate `decide`-purity detekt rules (`ForbiddenMethodCall` and
+     * `ForbiddenImport` for non-deterministic clock and random reads) to `detektMain` when the Detekt Gradle plugin
+     * (`io.gitlab.arturbosch.detekt`) is applied to this module (`true` by default).
+     *
+     * Does nothing when Detekt is not applied (the plugin never adds a Detekt dependency). Wow's purity config is
+     * layered before the project's own `detekt { config }` files so any custom rules in the project's configuration
+     * take precedence. Set to `false` to opt out completely.
+     */
+    abstract val detektPurity: Property<Boolean>
 }
 
 /**

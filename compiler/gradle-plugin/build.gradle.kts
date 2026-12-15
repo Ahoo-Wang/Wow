@@ -47,6 +47,8 @@ dependencies {
     testImplementation("org.jetbrains.kotlin:kotlin-gradle-plugin:${libs.versions.kotlin.asProvider().get()}")
     // ... and the KSP plugin the domain role applies, which a domain module's marker brings.
     testImplementation(ksp)
+    // ... and Detekt for in-process DetektPurityTest (never added to the plugin's own runtime or POM).
+    testImplementation("io.gitlab.arturbosch.detekt:detekt-gradle-plugin:${libs.versions.detekt.get()}")
 }
 
 // What the TestKit fixture builds with: the Kotlin Gradle plugin the fixture applies, the Wow modules it compiles
@@ -86,10 +88,16 @@ val fixtureExternalTestClasspath: Configuration = configurations.create("fixture
 val fixtureExternalTestCompileClasspath: Configuration = configurations.create("fixtureExternalTestCompileClasspath")
 val fixtureExternalJacksonUnverifiedClasspath: Configuration =
     configurations.create("fixtureExternalJacksonUnverifiedClasspath")
+val fixtureExternalDetektClasspath: Configuration =
+    configurations.create("fixtureExternalDetektClasspath")
+val fixtureExternalDetektPluginClasspath: Configuration =
+    configurations.create("fixtureExternalDetektPluginClasspath")
 listOf(
     fixtureExternalKspClasspath,
     fixtureExternalTestClasspath,
     fixtureExternalJacksonUnverifiedClasspath,
+    fixtureExternalDetektClasspath,
+    fixtureExternalDetektPluginClasspath,
 ).forEach { configuration ->
     configuration.isCanBeConsumed = false
     configuration.attributes {
@@ -97,6 +105,12 @@ listOf(
         attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
         attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
     }
+}
+fixtureExternalDetektPluginClasspath.attributes {
+    attribute(
+        GradlePluginApiVersion.GRADLE_PLUGIN_API_VERSION_ATTRIBUTE,
+        objects.named(GradleVersion.current().version),
+    )
 }
 // Compile-time test API dependencies (such as JSpecify annotations from JUnit 6's apiElements) that JAVA_RUNTIME omits (#7780).
 fixtureExternalTestCompileClasspath.isCanBeConsumed = false
@@ -124,12 +138,17 @@ dependencies {
     fixtureExternalJacksonUnverifiedClasspath(enforcedPlatform("tools.jackson:jackson-bom:3.0.3"))
     fixtureExternalJacksonUnverifiedClasspath("tools.jackson.core:jackson-databind")
     fixtureExternalJacksonUnverifiedClasspath("tools.jackson.module:jackson-module-kotlin")
+    // Detekt CLI and plugin resolved by DetektPurityFunctionalTest (#9279) so TestKit builds stay offline.
+    fixtureExternalDetektClasspath("io.gitlab.arturbosch.detekt:detekt-cli:${libs.versions.detekt.get()}")
+    fixtureExternalDetektPluginClasspath("io.gitlab.arturbosch.detekt:detekt-gradle-plugin:${libs.versions.detekt.get()}")
 }
 val fixtureExternalClasspath: FileCollection = files(
     fixtureExternalKspClasspath,
     fixtureExternalTestClasspath,
     fixtureExternalTestCompileClasspath,
     fixtureExternalJacksonUnverifiedClasspath,
+    fixtureExternalDetektClasspath,
+    fixtureExternalDetektPluginClasspath,
     configurations.named("kotlinBuildToolsApiClasspath"),
     configurations.named("kotlinCompilerPluginClasspathMain"),
 )
@@ -300,6 +319,7 @@ tasks.test {
     doFirst {
         systemProperty("wow-test.plugin.markers", markers.get().asFile.path)
         systemProperty("wow-test.plugin.apiClasspath", apiClasspath.asPath)
+        systemProperty("wow-test.fixture.detektPluginClasspath", fixtureExternalDetektPluginClasspath.asPath)
         systemProperty("wow-test.fixture.repository", repository.get().asFile.toURI().toString())
         systemProperty("wow-test.fixture.compileClasspath", compileClasspath.asPath)
         systemProperty("wow-test.fixture.processorClasspath", processorClasspath.asPath)

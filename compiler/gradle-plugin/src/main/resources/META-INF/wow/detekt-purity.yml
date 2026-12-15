@@ -1,0 +1,54 @@
+# Aggregate decide-purity detekt rules applied automatically by the `me.ahoo.wow` Gradle plugin (#9279).
+# Domain states and command handlers must not read clocks or random sources directly;
+# time comes from `scope.now` / `commit.commitTime` and ids / random values from `scope.ids` or the event.
+style:
+  ForbiddenMethodCall:
+    active: true
+    excludes:
+      - '**/build/generated/**'
+    methods:
+      - value: 'java.lang.System.currentTimeMillis'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.lang.System.nanoTime'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.time.Instant.now'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.time.LocalDate.now'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.time.LocalDateTime.now'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.time.LocalTime.now'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.time.OffsetDateTime.now'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.time.ZonedDateTime.now'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.time.YearMonth.now'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.time.Year.now'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.time.Clock.systemUTC'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.time.Clock.systemDefaultZone'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'kotlin.time.Clock.System.now'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.util.Date.<init>()'
+        reason: 'A state reads no clock: the time comes from the event or the commit.'
+      - value: 'java.util.UUID.randomUUID'
+        reason: 'A state reads no random source: the event carries the value.'
+      - value: 'kotlin.uuid.Uuid.Companion.random'
+        reason: 'A state reads no random source: the event carries the value.'
+      - value: 'java.lang.Math.random'
+        reason: 'A state reads no random source: the event carries the value.'
+      - value: 'java.util.Random.<init>()'
+        reason: 'A state reads no random source: the event carries the value.'
+      - value: 'java.util.concurrent.ThreadLocalRandom.current'
+        reason: 'A state reads no random source: the event carries the value.'
+  ForbiddenImport:
+    active: true
+    excludes:
+      - '**/build/generated/**'
+    imports:
+      - value: 'kotlin.random.Random'
+        reason: 'A state reads no random source: the event carries the value.'
