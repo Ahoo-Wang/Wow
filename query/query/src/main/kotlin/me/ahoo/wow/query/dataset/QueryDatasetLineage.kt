@@ -46,8 +46,10 @@ enum class QueryDatasetLineage {
 
     /**
      * Its declaration's: whoever built it already derived its protection from its source, as the analytics catalog
-     * does from `wow_catalog`, where loosening a protection takes an approver. A dataset file cannot state it.
+     * does from `wow_catalog`, where loosening a protection takes an approver. A dataset file cannot state it, and
+     * choosing it programmatically requires opting in to [WowSpi].
      */
+    @WowSpi
     DECLARED,
 }
 

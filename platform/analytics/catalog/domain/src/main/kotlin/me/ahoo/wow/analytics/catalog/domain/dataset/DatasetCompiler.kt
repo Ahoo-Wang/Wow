@@ -20,7 +20,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.CaseFolding
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -344,7 +344,7 @@ object DatasetCompiler {
      * ([CaseFolding.pattern]), case-sensitively, anchored as the test says: no store's own case functions decide it, as
      * none decides the query protocol's (#7071).
      */
-    @OptIn(ExperimentalWowApi::class)
+    @OptIn(WowSpi::class)
     private fun call(call: DatasetExpression.Call, dataset: BoundDataset): String {
         val arguments = call.arguments.map { expression(it, dataset) }
         if (call.function.endsWith(DatasetExpression.IGNORE_CASE)) {

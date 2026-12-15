@@ -25,6 +25,7 @@ package me.ahoo.wow.api.annotation
     AnnotationTarget.CLASS,
     AnnotationTarget.FUNCTION,
     AnnotationTarget.PROPERTY,
+    AnnotationTarget.FIELD,
     AnnotationTarget.TYPEALIAS,
 )
 @MustBeDocumented
