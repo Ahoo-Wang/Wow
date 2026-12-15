@@ -91,12 +91,24 @@ object FrameworkCodes {
     const val QUERY_TIMEOUT: String = "wow.query.timeout"
     const val QUERY_BUSY: String = "wow.query.busy"
     const val QUERY_MIN_VERSION_NOT_REACHED: String = "wow.query.min-version-not-reached"
+
+    /**
+     * A served dataset (or a snapshot model whose snapshots were removed from their store) cannot be queried now.
+     * Dataset queries are currently an experimental feature.
+     */
     const val QUERY_DATASET_UNAVAILABLE: String = "wow.query.dataset-unavailable"
     const val QUERY_NOT_FOUND: String = "wow.query.not-found"
+
+    /** No dataset of the requested name is served to the caller. Currently thrown by experimental dataset queries. */
     const val QUERY_DATASET_NOT_FOUND: String = "wow.query.dataset-not-found"
+
+    /** An unsorted aggregation exceeded its group limit. Currently thrown by experimental aggregation queries. */
     const val QUERY_TOO_MANY_GROUPS: String = "wow.query.too-many-groups"
 
-    /** A computed value of the query went beyond a double's range on its backend, which refused the query. */
+    /**
+     * A computed value of the query went beyond a double's range on its backend, which refused the query.
+     * Currently thrown by experimental aggregation and expression queries.
+     */
     const val QUERY_OUT_OF_RANGE: String = "wow.query.out-of-range"
 
     /**

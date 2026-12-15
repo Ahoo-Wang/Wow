@@ -225,6 +225,32 @@ class SurfaceRulesTest {
         )
     }
 
+    @Test
+    fun `FrameworkCodes dataset and aggregation codes should stay public with KDoc noting experimental features`() {
+        val path = "api/api/src/main/kotlin/me/ahoo/wow/api/result/FrameworkCodes.kt"
+        val source = File(repositoryRoot, path).readLines()
+        listOf(
+            "QUERY_DATASET_UNAVAILABLE",
+            "QUERY_DATASET_NOT_FOUND",
+            "QUERY_TOO_MANY_GROUPS",
+            "QUERY_OUT_OF_RANGE",
+        ).forEach { code ->
+            val declarationLine = source.indexOfFirst { "const val $code:" in it }
+            declarationLine.assert().describedAs(code).isGreaterThan(0)
+            val preceding = source.subList(0, declarationLine).asReversed()
+                .takeWhile { it.trim().startsWith("@") || it.trim().startsWith("*") || it.trim().startsWith("/**") }
+                .asReversed()
+                .joinToString("\n")
+            preceding.assert().describedAs("$code annotations")
+                .doesNotContain("@ExperimentalWowApi")
+                .doesNotContain("@WowSpi")
+                .doesNotContain("@InternalWowApi")
+            preceding.assert().describedAs("$code KDoc")
+                .contains("/**")
+                .contains("experimental")
+        }
+    }
+
     private companion object {
         const val REPOSITORY_ROOT = "wow-test.repository.root"
     }

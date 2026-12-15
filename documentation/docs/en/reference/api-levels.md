@@ -48,7 +48,6 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.api.query.AggregationFunction` | class | `wow-query-api` |
 | `me.ahoo.wow.api.query.AggregationQuery` | class | `wow-query-api` |
 | `me.ahoo.wow.api.query.AggregationElement` | class | `wow-query-api` |
-| `me.ahoo.wow.api.query.CaseFolding` | object | `wow-query-api` |
 | `me.ahoo.wow.api.query.ComparisonOperator` | class | `wow-query-api` |
 | `me.ahoo.wow.api.query.DerivedExpression` | interface | `wow-query-api` |
 | `me.ahoo.wow.api.query.WindowFunction` | class | `wow-query-api` |
@@ -104,6 +103,8 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.http.ops.OpsPaths` | object | `wow-http` |
 | `me.ahoo.wow.http.ops.WebhookNotifier` | class | `wow-http` |
 | `me.ahoo.wow.client.java.JavaQueryModels.datasets` | fun | `wow-client` |
+| `me.ahoo.wow.client.java.JavaRowQueries.aggregate` | fun | `wow-client` |
+| `me.ahoo.wow.client.java.JavaRowQueries.aggregateAsync` | fun | `wow-client` |
 | `me.ahoo.wow.cosec.CoSecActions` | object | `wow-cosec` |
 | `me.ahoo.wow.cosec.CoSecCallerOptions` | class | `wow-cosec` |
 | `me.ahoo.wow.cosec.CoSecCallerResolver` | class | `wow-cosec` |
@@ -127,6 +128,7 @@ The two lists below are generated from the sources of the published modules: the
 | Declaration | Kind | Module |
 | --- | --- | --- |
 | `me.ahoo.wow.api.ledger.LedgerRequest` | class | `wow-api` |
+| `me.ahoo.wow.api.query.CaseFolding` | object | `wow-query-api` |
 | `me.ahoo.wow.spi.Ddl` | class | `wow-spi` |
 | `me.ahoo.wow.spi.Ddl.apply` | fun | `wow-spi` |
 | `me.ahoo.wow.spi.Ddl.ensure` | fun | `wow-spi` |
@@ -282,6 +284,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.backend.CachedQueryBindings` | class | `wow-query` |
 | `me.ahoo.wow.query.backend.PositionedRecord` | class | `wow-query` |
 | `me.ahoo.wow.query.backend.chunks` | fun | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDatasetLineage.DECLARED` | enum entry | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetSources` | interface | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetProvider` | interface | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetConfig` | class | `wow-query` |

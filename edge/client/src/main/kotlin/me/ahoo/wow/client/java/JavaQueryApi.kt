@@ -160,10 +160,13 @@ open class JavaRowQueries<R : Any> internal constructor(private val delegate: Ro
 
     fun countAsync(query: CountQuery): CompletableFuture<CountResult> = JavaFlows.async { delegate.count(query) }
 
-    /** The groups of [query], each as [groupType] ([RowQueries.aggregate]). */
+    /** The groups of [query], each as [groupType] ([RowQueries.aggregate]). Experimental, as the aggregation protocol is. */
+    @ExperimentalWowApi
     fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): List<G> =
         JavaFlows.blocking { delegate.aggregate(query, groupType).toList() }
 
+    /** The groups of [query] asynchronously, each as [groupType] ([RowQueries.aggregate]). Experimental, as the aggregation protocol is. */
+    @ExperimentalWowApi
     fun <G : Any> aggregateAsync(query: AggregationQuery, groupType: Class<G>): CompletableFuture<List<G>> =
         JavaFlows.async { delegate.aggregate(query, groupType).toList() }
 }

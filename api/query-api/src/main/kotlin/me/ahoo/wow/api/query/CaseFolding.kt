@@ -13,8 +13,8 @@
 
 package me.ahoo.wow.api.query
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 
 /**
  * How an ignore-case `contains`, `starts-with` or `ends-with` compares letter case, on every backend: both texts
@@ -32,7 +32,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * does a compiler of SQL outside Wow's modules that must mean what the query protocol means, as the analytics
  * catalog's dataset definitions do (#7071): [pattern] is the one entry for it; the rest is Wow's own.
  */
-@ExperimentalWowApi
+@WowSpi
 object CaseFolding {
     private const val RESOURCE = "/me/ahoo/wow/api/query/case-folding.txt"
     private const val HEX = 16

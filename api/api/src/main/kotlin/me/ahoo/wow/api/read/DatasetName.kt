@@ -15,16 +15,23 @@ package me.ahoo.wow.api.read
 
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.naming.NameRules
 
 /**
  * The name of a dataset: the bounded context that publishes it and its name there, `context.dataset`
  * on the wire. A dataset is a read model of its own, not an aggregate, so it has a name type of its own.
+ * Both [context] and [name] follow the model naming rule (a letter, then letters, digits, `_` and `-`),
+ * keeping them unambiguous on the wire and safe as URL path segments.
  */
 @ExperimentalWowApi
 class DatasetName @InternalWowApi constructor(val context: String, val name: String) {
     init {
-        require(context.isNotBlank()) { "A dataset name needs a context." }
-        require(name.isNotBlank()) { "A dataset name needs a name." }
+        NameRules.nameProblem(context)?.let { problem ->
+            throw IllegalArgumentException("Dataset context \"$context\" $problem.")
+        }
+        NameRules.nameProblem(name)?.let { problem ->
+            throw IllegalArgumentException("Dataset name \"$name\" $problem.")
+        }
     }
 
     override fun equals(other: Any?): Boolean =

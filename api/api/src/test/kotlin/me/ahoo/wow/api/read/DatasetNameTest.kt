@@ -30,4 +30,42 @@ class DatasetNameTest {
         assertThrownBy<IllegalArgumentException> { DatasetName.of(" ", "sales") }
         assertThrownBy<IllegalArgumentException> { DatasetName.of("shop", "") }
     }
+
+    @Test
+    fun `a dataset name should accept valid NameRules names and reject invalid path characters`() {
+        listOf(
+            "shop" to "sales",
+            "eshop-catalog" to "order_summary",
+            "Analytics" to "DailySales2026",
+            "a" to "b-1_2",
+        ).forEach { (context, name) ->
+            val dataset = DatasetName.of(context, name)
+            dataset.context.assert().isEqualTo(context)
+            dataset.name.assert().isEqualTo(name)
+            dataset.toString().assert().isEqualTo("$context.$name")
+        }
+
+        val invalidSegments = listOf(
+            "",
+            " ",
+            "shop/sales",
+            "shop\\sales",
+            "..",
+            "../secret",
+            "shop.sales",
+            "my shop",
+            "sales?limit=1",
+            "sales#frag",
+            "sales%20x",
+            "1shop",
+            "-sales",
+            "_sales",
+        )
+        invalidSegments.forEach { bad ->
+            assertThrownBy<IllegalArgumentException> { DatasetName.of(bad, "sales") }
+                .message().describedAs("context=$bad").contains("is not a name")
+            assertThrownBy<IllegalArgumentException> { DatasetName.of("shop", bad) }
+                .message().describedAs("name=$bad").contains("is not a name")
+        }
+    }
 }
