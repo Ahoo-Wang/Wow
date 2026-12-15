@@ -7,7 +7,7 @@ description: "宿主 wow.* 配置的每个键：类型、默认值与含义。"
 
 # 配置项
 
-Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 309 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
+Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 310 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
 
 ## `wow`
 
@@ -582,6 +582,7 @@ What the queries may do with sensitive fields.
 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
+| `wow.query.sensitivity.display-aggregation-filterable` | `Boolean` | `false` | Whether aggregation filters (root, element, and metric filters) may compare a field whose sensitivity is `DISPLAY` (off by default, and still requires `display-comparable`). Leaving this off prevents callers from using filtered counts or aggregation buckets as a binary-search oracle over masked values even when `display-comparable` is on for normal list, paged, single, and count queries. |
 | `wow.query.sensitivity.display-comparable` | `Boolean` | `false` | Whether filters and sorts may compare a field whose sensitivity is `DISPLAY` (off by default). |
 | `wow.query.sensitivity.display-shared` | `Boolean` | `true` | Whether this service shares the raw value of its `DISPLAY` fields outside itself, both ways a value leaves it: with a peer service that asks for it on the internal port (`Wow-Reveal`), and on a published stream its owner declares revealing (`@AggregateRoot(revealsDisplay = true)`). Off, it shares none: a peer's read that asks is refused (403), whatever service the peer names, and every published stream masks its `DISPLAY` values, a stream declared revealing included. It only tightens: on, a stream still masks them unless it is declared revealing. Its own revealing reads in process are unaffected. A control that does not depend on who asks: a deployment that leaves `display-comparable` off, so that no range condition approaches a `DISPLAY` value either, turns this off too and has a barrier that needs no service authentication. |
 

@@ -1109,6 +1109,7 @@ public final class me/ahoo/wow/query/schema/QueryFieldDeclarationBuilder {
 public abstract interface class me/ahoo/wow/query/schema/QueryMask {
 	public static final field Companion Lme/ahoo/wow/query/schema/QueryMask$Companion;
 	public static final field FULL Lme/ahoo/wow/query/schema/QueryMask;
+	public static final field REDACT Lme/ahoo/wow/query/schema/QueryMask;
 }
 
 public final class me/ahoo/wow/query/schema/QueryMask$Companion {
@@ -1131,6 +1132,13 @@ public final class me/ahoo/wow/query/schema/QueryMask$Keep$Companion {
 	public final fun of (I)Lme/ahoo/wow/query/schema/QueryMask$Keep;
 	public final fun of (II)Lme/ahoo/wow/query/schema/QueryMask$Keep;
 	public static synthetic fun of$default (Lme/ahoo/wow/query/schema/QueryMask$Keep$Companion;IIILjava/lang/Object;)Lme/ahoo/wow/query/schema/QueryMask$Keep;
+}
+
+public final class me/ahoo/wow/query/schema/QueryMask$Redact : me/ahoo/wow/query/schema/QueryMask {
+	public static final field INSTANCE Lme/ahoo/wow/query/schema/QueryMask$Redact;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/query/schema/QueryMask$Strategy : me/ahoo/wow/query/schema/QueryMask {
@@ -1241,16 +1249,21 @@ public final class me/ahoo/wow/query/schema/QuerySemanticType$Unknown : me/ahoo/
 public final class me/ahoo/wow/query/schema/QuerySensitivityPolicy {
 	public static final field Companion Lme/ahoo/wow/query/schema/QuerySensitivityPolicy$Companion;
 	public static final field DEFAULT Lme/ahoo/wow/query/schema/QuerySensitivityPolicy;
+	public final fun aggregationFilterable (Lme/ahoo/wow/api/query/annotation/SensitivityLevel;)Z
 	public final fun comparable (Lme/ahoo/wow/api/query/annotation/SensitivityLevel;)Z
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDisplayAggregationFilterable ()Z
 	public final fun getDisplayComparable ()Z
 	public fun hashCode ()I
 	public static final fun of (Z)Lme/ahoo/wow/query/schema/QuerySensitivityPolicy;
+	public static final fun of (ZZ)Lme/ahoo/wow/query/schema/QuerySensitivityPolicy;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/query/schema/QuerySensitivityPolicy$Companion {
 	public final fun of (Z)Lme/ahoo/wow/query/schema/QuerySensitivityPolicy;
+	public final fun of (ZZ)Lme/ahoo/wow/query/schema/QuerySensitivityPolicy;
+	public static synthetic fun of$default (Lme/ahoo/wow/query/schema/QuerySensitivityPolicy$Companion;ZZILjava/lang/Object;)Lme/ahoo/wow/query/schema/QuerySensitivityPolicy;
 }
 
 public abstract interface class me/ahoo/wow/query/schema/QueryStorageAdapter {

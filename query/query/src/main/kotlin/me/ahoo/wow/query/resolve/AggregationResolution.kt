@@ -46,7 +46,7 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
     fun aggregate(query: AggregationQuery): AggregationQuery {
         // What the storage cannot run at all is rejected first; the field records then assume it can.
         requireSupported(query, resolver.schema.storage)
-        val filter = resolver.rootFilter(query.filter)
+        val filter = resolver.rootFilter(query.filter, aggregation = true)
         var scope = ROOT
         // What each element's expansion keeps besides its own filter: the events an inner element or a group reads.
         val guards = ArrayList<MutableList<FilterExpression>>()
@@ -60,7 +60,10 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
             resolver.declaredBodies(scope)?.guard(listOf(path))?.let { guards[index - 1] += it }
             scope = resolver.elementScope(reference, path)
             guards += ArrayList<FilterExpression>()
-            AggregationElement(path, resolver.storedEvents(resolver.filter(element.filter, At(scope)), scope))
+            AggregationElement(
+                path,
+                resolver.storedEvents(resolver.filter(element.filter, At(scope, aggregation = true)), scope),
+            )
         }
         val inner = scope
         // A ROOT group reads its field on the record the elements belong to (AggregationGroup.scope).

@@ -121,8 +121,16 @@ internal class QueryResolver(
     /** An element scope: its canonical logical container, its physical container and the ancestors it requires. */
     internal class Scope(val logical: QueryField<*>?, val physical: QueryField<*>?, val ancestors: List<QueryField<*>>?)
 
-    /** Where a filter node sits: its scope, whether admission appended it, and whether it is a metric filter. */
-    internal class At(val scope: Scope, val trusted: Boolean = false, val metric: Boolean = false)
+    /**
+     * Where a filter node sits: its scope, whether admission appended it, whether it is a metric filter, and whether
+     * it belongs to an aggregation (root, element, or metric filter).
+     */
+    internal class At(
+        val scope: Scope,
+        val trusted: Boolean = false,
+        val metric: Boolean = false,
+        val aggregation: Boolean = metric,
+    )
 
     /** A field reference looked up once: its canonical name as written, and the model's record of it. */
     internal class Reference(
@@ -182,9 +190,11 @@ internal class QueryResolver(
     }
 
     /** Resolves the client's [client] filter and [trustedFilters] apart, then returns their simplified conjunction. */
-    internal fun rootFilter(client: FilterExpression): FilterExpression {
-        clientFilter = filter(client, At(ROOT))
-        trustedFilter = normalizer.simplifyAnd(trustedFilters.map { filter(it, At(ROOT, trusted = true)) })
+    internal fun rootFilter(client: FilterExpression, aggregation: Boolean = false): FilterExpression {
+        clientFilter = filter(client, At(ROOT, aggregation = aggregation))
+        trustedFilter = normalizer.simplifyAnd(
+            trustedFilters.map { filter(it, At(ROOT, trusted = true, aggregation = aggregation)) },
+        )
         return normalizer.simplifyAnd(listOf(clientFilter, trustedFilter))
     }
 
@@ -239,8 +249,9 @@ internal class QueryResolver(
     )
 
     /** A field whose raw value is compared; callers may not compare a protected field, admission itself may. */
-    private fun compared(reference: Reference, trusted: Boolean): Reference = reference.also {
-        requireValid(trusted || it.definition.comparable) { QueryViolation.ProtectedComparison(it.logical) }
+    private fun compared(reference: Reference, at: At): Reference = reference.also {
+        val allowed = if (at.aggregation) it.definition.aggregationFilterable else it.definition.comparable
+        requireValid(at.trusted || allowed) { QueryViolation.ProtectedComparison(it.logical) }
     }
 
     /** A field whose values are aggregated; a protected field never is. */
@@ -289,7 +300,7 @@ internal class QueryResolver(
     /** A system-field filter (ID, TENANT_ID, DELETION, ...), compared as a predicate is: keyed by its fresh node. */
     private fun system(fresh: FilterExpression, original: FilterExpression, at: At): FilterExpression {
         val field = schema.systemField(checkNotNull(original.spec.systemField))
-        val reference = compared(reference(field, at.scope, original.requiredCapability()), at.trusted)
+        val reference = compared(reference(field, at.scope, original.requiredCapability()), at)
         requireValid(systemValues(original).none { it.hasUnpairedSurrogate() }) {
             QueryViolation.ValueMismatch(reference.logical)
         }
@@ -300,12 +311,13 @@ internal class QueryResolver(
     private fun search(expression: SearchFilter, at: At): FilterExpression {
         val capability = expression.requiredCapability()
         if (expression.fields.isEmpty()) {
-            requireValid(schema.supports(capability) && !schema.hasIncomparableFields) {
+            val incomparable = if (at.aggregation) schema.hasAggregationIncomparableFields else schema.hasIncomparableFields
+            requireValid(schema.supports(capability) && !incomparable) {
                 QueryViolation.ModelSearchUnsupported
             }
         }
         val fields = expression.fields.mapTo(LinkedHashSet()) {
-            register(compared(reference(it, at.scope, capability), at.trusted), at.scope)
+            register(compared(reference(it, at.scope, capability), at), at.scope)
         }
         requireValid(!at.metric) { QueryViolation.MetricFilterSearch }
         return expression.copy(fields = fields)
@@ -316,9 +328,9 @@ internal class QueryResolver(
         val reference = reference(expression.field, at.scope, expression.requiredCapability())
         requireValid(!at.metric) { QueryViolation.MetricFilterElementMatch }
         val container = register(reference, at.scope)
-        val inner = At(elementScope(reference, container), at.trusted, at.metric)
+        val inner = At(elementScope(reference, container), at.trusted, at.metric, at.aggregation)
         val predicate = filter(expression.predicate, inner)
-        if (predicate === MatchAllFilter || predicate === MatchNoneFilter) compared(reference, at.trusted)
+        if (predicate === MatchAllFilter || predicate === MatchNoneFilter) compared(reference, at)
         return ElementMatchFilter(container, storedEvents(predicate, inner.scope))
     }
 
@@ -400,7 +412,7 @@ internal class QueryResolver(
     private fun predicate(expression: FilterExpression, at: At): FilterExpression {
         val reference = compared(
             reference(checkNotNull(expression.predicateField()), at.scope, expression.requiredCapability()),
-            at.trusted,
+            at,
         )
         requireWellFormedText(expression, reference.logical)
         val rule = expression.spec.valueRule
@@ -604,7 +616,7 @@ internal class QueryResolver(
             if (cursor) {
                 requireValid(reference.effective.cursorSortable) { QueryViolation.CursorNotAllowed(reference.logical) }
             } else {
-                compared(reference, trusted = false)
+                compared(reference, At(ROOT))
             }
             schema.storage.requireSorts(reference.definition.value, reference.logical)
             Sort(register(reference, ROOT), it.direction)

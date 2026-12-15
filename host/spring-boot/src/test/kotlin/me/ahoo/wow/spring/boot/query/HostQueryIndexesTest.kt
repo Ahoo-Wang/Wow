@@ -69,6 +69,15 @@ class HostQueryIndexesTest {
         policy.http.allowExactCount.assert().isFalse()
         policy.inProcessTimeout.assert().isEqualTo(QueryBudget.DEFAULT_TIMEOUT)
         properties.sensitivity.policy().displayComparable.assert().isFalse()
+        properties.sensitivity.policy().displayAggregationFilterable.assert().isFalse()
+        properties.sensitivity.displayComparable = true
+        properties.sensitivity.displayAggregationFilterable = true
+        properties.sensitivity.policy().assert().isEqualTo(
+            me.ahoo.wow.query.schema.QuerySensitivityPolicy(
+                displayComparable = true,
+                displayAggregationFilterable = true,
+            ),
+        )
         // Unset: on wherever the store is in memory.
         properties.memory.enabled.assert().isTrue()
         properties.budgets.http.defaultListSize.assert().isEqualTo(HttpQueries.DEFAULT_LIST_SIZE)

@@ -228,8 +228,8 @@ internal class QueryProtectedSources(schema: QueryModelSchema) {
                         if (targetValue == null) {
                             narrowed.withMask(rule)
                         } else {
-                            targetValue.stringMaskShape(rule)
-                                ?: throw QuerySchemaConflictException("Protected aliases disagree on their string wire domain.")
+                            targetValue.maskShape(rule)
+                                ?: throw QuerySchemaConflictException("Protected aliases disagree on their masked wire domain.")
                         },
                         targetValue ?: allowed,
                     )
@@ -337,21 +337,12 @@ private fun QueryValueSchema.withMask(rule: MaskRule): QueryValueSchema = QueryV
     aliases = aliases, deprecated = deprecated, text = text, declaredNames = declaredNames,
 )
 
-private fun QueryValueSchema.stringMaskShape(rule: MaskRule): QueryValueSchema? = when (kind) {
-    QueryValueKind.SCALAR -> if (QueryValueType.STRING in valueTypes) {
-        QueryValueSchema(
-            kind,
-            valueTypes = setOf(QueryValueType.STRING),
-            nullable = nullable,
-            maskRule = rule
-        )
-    } else {
-        null
-    }
-    QueryValueKind.ARRAY -> items?.stringMaskShape(rule)?.let {
+private fun QueryValueSchema.maskShape(rule: MaskRule): QueryValueSchema? = when (kind) {
+    QueryValueKind.SCALAR -> scalarMaskShape(rule)
+    QueryValueKind.ARRAY -> items?.maskShape(rule)?.let {
         QueryValueSchema(kind, items = it, nullable = nullable, maskRule = rule)
     }
-    QueryValueKind.UNION -> alternatives.mapNotNull { it.stringMaskShape(rule) }.let {
+    QueryValueKind.UNION -> alternatives.mapNotNull { it.maskShape(rule) }.let {
         when (it.size) {
             0 -> null
             1 -> it.single()
@@ -360,3 +351,22 @@ private fun QueryValueSchema.stringMaskShape(rule: MaskRule): QueryValueSchema? 
     }
     else -> null
 }
+
+private fun QueryValueSchema.scalarMaskShape(rule: MaskRule): QueryValueSchema? {
+    val allowedTypes = if (rule.level == SensitivityLevel.CONFIDENTIAL && rule.mask == QueryMask.REDACT) {
+        REDACTABLE_SCALAR_TYPES
+    } else {
+        STRING_SCALAR_TYPES
+    }
+    val maskedTypes = valueTypes.filterTo(linkedSetOf()) { it in allowedTypes }
+    if (maskedTypes.isEmpty()) return null
+    return QueryValueSchema(
+        kind,
+        valueTypes = maskedTypes,
+        nullable = nullable,
+        semanticType = semanticType.takeIf { it is Temporal },
+        maskRule = rule,
+    )
+}
+
+private val STRING_SCALAR_TYPES: Set<QueryValueType> = setOf(QueryValueType.STRING)

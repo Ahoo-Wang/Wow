@@ -149,8 +149,10 @@ private fun QueryFieldDeclaration.patchAt(
 @Suppress("ThrowsCount") // Publication reports distinct declaration conflicts without changing their exception type.
 private fun QueryFieldDeclaration.materialize(): QueryValueSchema {
     val valueKind = inferredKind()
-    if (maskRule is DeclarationValue.Set && !isMaskStringDomain()) {
-        throw QuerySchemaConflictException("Masked query schema field must have STRING value type.")
+    if (maskRule is DeclarationValue.Set && !isMaskDomain(maskRule.value)) {
+        throw QuerySchemaConflictException(
+            "Masked query schema field must have STRING value type (or INTEGER, DECIMAL, or Temporal with CONFIDENTIAL + REDACT)."
+        )
     }
     // A removal holds on an object alone, as a mask on a string (#7711).
     if (removed.isNotEmpty() && valueKind != QueryValueKind.OBJECT) {

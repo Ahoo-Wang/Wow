@@ -219,6 +219,14 @@ class QueryProperties {
         var displayComparable: Boolean = QuerySensitivityPolicy.DEFAULT.displayComparable
 
         /**
+         * Whether aggregation filters (root, element, and metric filters) may compare a field whose sensitivity is
+         * `DISPLAY` (off by default, and still requires `display-comparable`). Leaving this off prevents callers from
+         * using filtered counts or aggregation buckets as a binary-search oracle over masked values even when
+         * `display-comparable` is on for normal list, paged, single, and count queries.
+         */
+        var displayAggregationFilterable: Boolean = QuerySensitivityPolicy.DEFAULT.displayAggregationFilterable
+
+        /**
          * Whether this service shares the raw value of its `DISPLAY` fields outside itself, both ways a value leaves
          * it: with a peer service that asks for it on the internal port (`Wow-Reveal`), and on a published stream its
          * owner declares revealing (`@AggregateRoot(revealsDisplay = true)`). Off, it shares none: a peer's read that
@@ -230,7 +238,8 @@ class QueryProperties {
          */
         var displayShared: Boolean = true
 
-        fun policy(): QuerySensitivityPolicy = QuerySensitivityPolicy(displayComparable)
+        fun policy(): QuerySensitivityPolicy =
+            QuerySensitivityPolicy(displayComparable, displayAggregationFilterable)
     }
 
     /**

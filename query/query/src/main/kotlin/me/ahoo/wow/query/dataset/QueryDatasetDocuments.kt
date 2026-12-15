@@ -95,6 +95,7 @@ internal object QueryDatasetProperties {
     const val LEVEL = "level"
     const val KEEP_PREFIX = "keepPrefix"
     const val KEEP_SUFFIX = "keepSuffix"
+    const val REDACT = "redact"
     const val KIND = "kind"
     const val TYPES = "types"
     const val NULLABLE = "nullable"
@@ -113,7 +114,7 @@ internal object QueryDatasetProperties {
     internal val FILE_LINEAGES = listOf(QueryDatasetLineage.SOURCE, QueryDatasetLineage.NONE)
     internal val SCOPE_PROPERTIES = setOf(TENANT, OWNER, SPACE, TENANTLESS, ACCESS)
     internal val ACCESS_PROPERTIES = setOf(AGGREGATE, ID)
-    internal val SENSITIVE_PROPERTIES = setOf(LEVEL, KEEP_PREFIX, KEEP_SUFFIX)
+    internal val SENSITIVE_PROPERTIES = setOf(LEVEL, KEEP_PREFIX, KEEP_SUFFIX, REDACT)
     internal val FIELD_PROPERTIES =
         setOf(KIND, TYPES, NULLABLE, ENUM, SEMANTIC, DESCRIPTION, PROPERTIES, ITEMS, VALUES)
     internal val ENUM_PROPERTIES = setOf(ENUM_VALUE, ENUM_DESCRIPTION)
@@ -224,17 +225,30 @@ private fun ObjectNode.toDatasetFieldDeclaration(field: String): QueryFieldDecla
         require(it.isInt && it.intValue() >= 0) { "Dataset field [$path.$name] must be a non-negative integer." }
         it.intValue()
     } ?: 0
+    val redact = sensitive.get(QueryDatasetProperties.REDACT)?.let {
+        require(it.isBoolean && it.booleanValue()) {
+            "Dataset field [$path.${QueryDatasetProperties.REDACT}] must be true when present."
+        }
+        true
+    } ?: false
+    val mask = if (redact) {
+        require(
+            !sensitive.has(QueryDatasetProperties.KEEP_PREFIX) &&
+                !sensitive.has(QueryDatasetProperties.KEEP_SUFFIX)
+        ) {
+            "Dataset field [$path] cannot combine [${QueryDatasetProperties.REDACT}] with " +
+                "[${QueryDatasetProperties.KEEP_PREFIX}] or [${QueryDatasetProperties.KEEP_SUFFIX}]."
+        }
+        QueryMask.REDACT
+    } else {
+        QueryMask.Keep(
+            prefix = keep(QueryDatasetProperties.KEEP_PREFIX),
+            suffix = keep(QueryDatasetProperties.KEEP_SUFFIX),
+        )
+    }
     val rest = deepCopy().apply { remove(QueryDatasetProperties.SENSITIVE) }
     return rest.toDeclaration(field).copy(
-        maskRule = DeclarationValue.Set(
-            MaskRule(
-                level,
-                QueryMask.Keep(
-                    prefix = keep(QueryDatasetProperties.KEEP_PREFIX),
-                    suffix = keep(QueryDatasetProperties.KEEP_SUFFIX),
-                ),
-            ),
-        ),
+        maskRule = DeclarationValue.Set(MaskRule(level, mask)),
     )
 }
 

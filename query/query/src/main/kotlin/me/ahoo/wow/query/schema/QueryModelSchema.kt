@@ -262,6 +262,14 @@ class QueryModelSchema(
         !definition.sensitivity.comparable(it.second.maskRule?.level)
     } || definition.root.removesAny()
 
+    /**
+     * Whether some field's raw value must not be compared inside an aggregation filter (root, element, or metric):
+     * a masked value its sensitivity keeps from aggregation filtering, or a write-only one.
+     */
+    internal val hasAggregationIncomparableFields: Boolean = maskedValues.any {
+        !definition.sensitivity.aggregationFilterable(it.second.maskRule?.level)
+    } || definition.root.removesAny()
+
     /** Where each protected value is stored, projected and returned; read by every field's [QueryFieldSchema.protection]. */
     internal val protectedSources = QueryProtectedSources(this)
 
@@ -501,6 +509,10 @@ class QueryFieldSchema internal constructor(
     /** Whether filters and paged sorts may compare this field's raw value. */
     val comparable: Boolean
         get() = schema.definition.sensitivity.comparable(protection)
+
+    /** Whether aggregation filters (root, element, or metric) may compare this field's raw value. */
+    internal val aggregationFilterable: Boolean
+        get() = schema.definition.sensitivity.aggregationFilterable(protection)
 
     /**
      * The field's effective capabilities, the one record admission and entry gates read. A static field's record is
