@@ -43,6 +43,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.FailureLedgerBatch
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
@@ -92,7 +93,7 @@ class MongoFailureLedger(
     private val ddl: Ddl = Ddl.AUTO,
     /** How long each of its calls may take (`wow.mongo.operation-timeout`, [MongoTimeouts]). */
     operationTimeout: Duration = MongoTimeouts.OPERATION,
-) : FailureLedger {
+) : FailureLedger, FailureLedgerBatch {
     private val database = MongoDatabases.of(client, databaseName, operationTimeout)
     private val ledger: MongoCollection<Document> = database.getCollection(collection)
 
@@ -318,6 +319,29 @@ class MongoFailureLedger(
         listOfNotNull(tenantId?.let { Filters.eq(TENANT_ID, it) })
     )
 
+    override suspend fun parkedSubscriptions(subscriptions: Collection<SubscriptionId>): Set<SubscriptionId> {
+        if (subscriptions.isEmpty()) {
+            return emptySet()
+        }
+        val byContext = subscriptions.groupBy({ it.context }, { it.name })
+        return dispatcher.mongo {
+            buildSet {
+                byContext.forEach { (context, names) ->
+                    val requested = names.toSet()
+                    val filter = Filters.and(
+                        Filters.eq(SERVICE, service),
+                        Filters.eq(SUBSCRIPTION_CONTEXT, context),
+                    )
+                    ledger.distinct(SUBSCRIPTION, filter, String::class.java).forEach { name ->
+                        if (name in requested) {
+                            add(SubscriptionId(context, name))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     override suspend fun due(
         subscription: SubscriptionId,
         partitions: Collection<Int>,
@@ -341,9 +365,11 @@ class MongoFailureLedger(
     }
 
     /**
-     * Flat `$or` branches over [DUE_INDEX] for [subscription]'s due entries in [sorted] partitions up to [now] after
-     * [after]; `null` when no partition in [sorted] can hold an entry after [after]. Every branch is a tight prefix
-     * equality + range scan on [DUE_INDEX], so MongoDB merges them in [DUE_SORT] order with no blocking sort.
+     * Prefix filter over [DUE_INDEX] for [subscription]'s due entries in [sorted] partitions up to [now] after
+     * [after]; `null` when no partition in [sorted] can hold an entry after [after]. When [now] is
+     * [ParkedAggregate.NEVER] and [after] is null, every `next_attempt_at` matches so the filter collapses to a single
+     * tight prefix equality/in scan with no `$or`; otherwise every `$or` branch is a tight prefix equality + range
+     * scan on [DUE_INDEX], so MongoDB merges them in [DUE_SORT] order with no blocking sort.
      */
     private fun dueFilter(
         subscription: SubscriptionId,
@@ -358,7 +384,11 @@ class MongoFailureLedger(
             samePartitionBranches(prefix, sorted, now, after) +
                 fullPartitionBranches(prefix, sorted.filter { it > after.partition }, now)
         }
-        return if (branches.isEmpty()) null else Filters.or(branches)
+        return when (branches.size) {
+            0 -> null
+            1 -> branches.single()
+            else -> Filters.or(branches)
+        }
     }
 
     private fun fullPartitionBranches(prefix: List<Bson>, partitions: List<Int>, now: Long): List<Bson> {
@@ -369,6 +399,9 @@ class MongoFailureLedger(
             Filters.eq(PARTITION, partitions.single())
         } else {
             Filters.`in`(PARTITION, partitions)
+        }
+        if (now == ParkedAggregate.NEVER) {
+            return listOf(Filters.and(prefix + inParts))
         }
         return listOf(
             Filters.and(prefix + listOf(inParts, Filters.eq(NEXT_ATTEMPT_AT, null))),
@@ -395,9 +428,12 @@ class MongoFailureLedger(
         val atTime = inSame + Filters.eq(NEXT_ATTEMPT_AT, at)
         val afterRef = afterBranches(after.ref).map { Filters.and(atTime + it) }
         return if (at < now) {
-            afterRef + Filters.and(
-                inSame + listOf(Filters.gt(NEXT_ATTEMPT_AT, at), Filters.lte(NEXT_ATTEMPT_AT, now)),
-            )
+            val later = if (now == ParkedAggregate.NEVER) {
+                listOf(Filters.gt(NEXT_ATTEMPT_AT, at))
+            } else {
+                listOf(Filters.gt(NEXT_ATTEMPT_AT, at), Filters.lte(NEXT_ATTEMPT_AT, now))
+            }
+            afterRef + Filters.and(inSame + later)
         } else {
             afterRef
         }

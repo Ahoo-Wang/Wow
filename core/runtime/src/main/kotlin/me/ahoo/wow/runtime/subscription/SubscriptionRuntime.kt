@@ -242,7 +242,8 @@ class SubscriptionRuntime internal constructor(
                 orphansTold = true
                 orphanCheckpoints.tellOrphans(saved)
             }
-            partitions.forEach { open(run, it, workerStarts.startsIn(run, subscriptions.values, it)) }
+            val startsByPartition = workerStarts.startsIn(run, subscriptions.values, partitions)
+            partitions.forEach { open(run, it, startsByPartition.getValue(it)) }
             started = true
         } finally {
             if (!started) {

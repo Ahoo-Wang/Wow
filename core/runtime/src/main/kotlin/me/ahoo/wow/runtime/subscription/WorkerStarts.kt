@@ -106,19 +106,60 @@ internal class WorkerStarts(
      * at or below it). Those first checkpoints are saved in one write. The partition's cut-over row is read alongside,
      * for its workers.
      */
-    suspend fun startsIn(run: Running, named: Collection<Subscription>, partition: Int): Map<String, WorkerStart> {
-        val loaded = coroutineScope {
-            launch { importedThrough(partition) }
+    suspend fun startsIn(run: Running, named: Collection<Subscription>, partition: Int): Map<String, WorkerStart> =
+        startsIn(run, named, setOf(partition)).getValue(partition)
+
+    /**
+     * Where each of [named] starts across [partitions] of [run], batching former-member adoptions and startup parked
+     * ledger reads across all of [named] and [partitions] together.
+     */
+    suspend fun startsIn(
+        run: Running,
+        named: Collection<Subscription>,
+        partitions: Set<Int>,
+    ): Map<Int, Map<String, WorkerStart>> {
+        if (partitions.isEmpty()) {
+            return emptyMap()
+        }
+        if (named.isEmpty()) {
+            coroutineScope { partitions.forEach { launch { importedThrough(it) } } }
+            return partitions.associateWith { emptyMap() }
+        }
+        val checkpointsAndTakeover = coroutineScope {
+            partitions.forEach { partition -> launch { importedThrough(partition) } }
             named.map { subscription ->
                 async {
-                    val saved = loadCheckpoint(subscription.name, partition)
-                    val takeover = takeOverIfNeeded(subscription, saved, partition, run)
-                    val parked = run.parked.parkedIn(subscription, listOf(partition))[partition].orEmpty()
-                    Loaded(subscription, saved, takeover, parked)
+                    if (subscription.memberNames.isNotEmpty()) {
+                        formerMembers.adopt(subscription, partitions) { run.workers[subscription.name to it] }
+                    }
+                    subscription to partitions.associateWith { partition ->
+                        val saved = loadCheckpoint(subscription.name, partition)
+                        val takeover = takeOverCheckpointIfNeeded(subscription, saved, partition)
+                        saved to takeover
+                    }
                 }
             }.awaitAll()
         }
-        checkLoadedIn(partition, loaded, run.startHeads.remove(partition))
+        val parkedBySubscription = run.parked.parkedIn(named, partitions)
+        val loadedByPartition = partitions.associateWith { partition ->
+            checkpointsAndTakeover.map { (subscription, byPartition) ->
+                val (saved, takeover) = byPartition.getValue(partition)
+                Loaded(subscription, saved, takeover, parkedBySubscription[subscription.id]?.get(partition).orEmpty())
+            }
+        }
+        loadedByPartition.forEach { (partition, loaded) ->
+            checkLoadedIn(partition, loaded, run.startHeads.remove(partition))
+        }
+        return loadedByPartition.mapValues { (partition, loaded) ->
+            resolveAndSaveStarts(run, partition, loaded)
+        }
+    }
+
+    private suspend fun resolveAndSaveStarts(
+        run: Running,
+        partition: Int,
+        loaded: List<Loaded>,
+    ): Map<String, WorkerStart> {
         val starts = coroutineScope {
             loaded.map { entry ->
                 async {
@@ -150,9 +191,12 @@ internal class WorkerStarts(
      */
     suspend fun startsFor(subscription: Subscription, run: Running): Map<Int, WorkerStart> {
         val partitions = run.partitions.keys
+        if (subscription.memberNames.isNotEmpty() && partitions.isNotEmpty()) {
+            formerMembers.adopt(subscription, partitions) { run.workers[subscription.name to it] }
+        }
         val loaded = partitions.associateWith { partition ->
             val saved = loadCheckpoint(subscription.name, partition)
-            val takenOver = takeOverIfNeeded(subscription, saved, partition, run)
+            val takenOver = takeOverCheckpointIfNeeded(subscription, saved, partition)
             saved to takenOver
         }
         val positive = loaded.mapNotNull { (partition, pair) ->
@@ -192,24 +236,18 @@ internal class WorkerStarts(
     }
 
     /**
-     * Takes the entries parked under the former names of [subscription]'s members in [partition] over
-     * ([FormerMemberEntries.adopt]) at every start, and returns where [subscription], a shared ordered saga, starts
-     * from them: the lowest of its former members' checkpoints in [partition] when it has none of its own there
-     * ([saved] is null) and no operator `start` override; else, or when none of them has one, null. A checkpoint only
-     * moves forward, so a member that moves in after [subscription] saved one does not take it back; an override says
-     * where [subscription] reads from, not what becomes of its members' parked aggregates.
+     * Returns where [subscription], a shared ordered saga, starts from its former members' checkpoints in [partition]:
+     * the lowest of its former members' checkpoints in [partition] when it has none of its own there ([saved] is null)
+     * and no operator `start` override; else, or when none of them has one, null. A checkpoint only moves forward, so a
+     * member that moves in after [subscription] saved one does not take it back; an override says where [subscription]
+     * reads from, not what becomes of its members' parked aggregates.
      */
-    private suspend fun takeOverIfNeeded(
+    private suspend fun takeOverCheckpointIfNeeded(
         subscription: Subscription,
         saved: Checkpoint?,
         partition: Int,
-        run: Running,
     ): Checkpoint? {
-        if (subscription.memberNames.isEmpty()) {
-            return null
-        }
-        formerMembers.adopt(subscription, listOf(partition)) { run.workers[subscription.name to it] }
-        if (saved != null || options.starts.containsKey(subscription.id)) {
+        if (subscription.memberNames.isEmpty() || saved != null || options.starts.containsKey(subscription.id)) {
             return null
         }
         val former = subscription.memberNames.mapNotNull { member ->
