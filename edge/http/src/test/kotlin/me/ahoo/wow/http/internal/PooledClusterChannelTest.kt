@@ -303,6 +303,116 @@ class PooledClusterChannelTest {
         channel.forward(ipv6Address, forwardCommand("c-v6")).result!!.commandId.assert().isEqualTo("c-v6")
     }
 
+    @Test
+    fun `fast forward handler handles empty body, multi-chunk streaming, chunked oversize, service-less mode, and handler failures`():
+        Unit = runBlocking {
+        val failNext = AtomicInteger()
+        val handler = ClusterChannelHandler { request ->
+            when (failNext.getAndSet(0)) {
+                1 -> throw IllegalStateException("boom")
+                2 -> throw kotlinx.coroutines.CancellationException("cancelled-by-owner")
+                else -> ForwardReply(result = committed(request.command.id, request.command.ref.type.context))
+            }
+        }
+        // Service-less fast forward handler accepts requests without Wow-Service header.
+        val openPort = startPort(handler, service = null, maxMessageSize = 4096)
+        val openAddr = "127.0.0.1:${openPort.boundPort}"
+        val jdkHttp1 = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
+
+        // Empty body -> 200 Refusal.MALFORMED.
+        val emptyReply = jdkHttp1.send(
+            HttpRequest.newBuilder(URI.create("http://$openAddr${InternalHttp.FORWARD_PATH}"))
+                .header("Content-Type", InternalHttp.JSON)
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build(),
+            HttpResponse.BodyHandlers.ofByteArray(),
+        )
+        emptyReply.statusCode().assert().isEqualTo(200)
+        ClusterCodec.decodeReply(emptyReply.body()).refused.assert().isEqualTo(Refusal.MALFORMED)
+
+        // Multi-chunk transfer-encoding body within maxMessageSize is reassembled and forwarded cleanly.
+        val validBytes = ClusterCodec.encode(forwardCommand("c-chunked"))
+        val half = validBytes.size / 2
+        val multiChunkReply = sendChunked(
+            openPort.boundPort,
+            listOf(validBytes.copyOfRange(0, half), validBytes.copyOfRange(half, validBytes.size)),
+        )
+        multiChunkReply.first.assert().isEqualTo(200)
+        ClusterCodec.decodeReply(multiChunkReply.second).result!!.commandId.assert().isEqualTo("c-chunked")
+
+        // Chunked body exceeding maxMessageSize (no Content-Length) -> 200 Refusal.TOO_LARGE.
+        val chunk1 = ByteArray(2500) { 'a'.code.toByte() }
+        val chunk2 = ByteArray(2500) { 'b'.code.toByte() }
+        val oversizeChunked = sendChunked(openPort.boundPort, listOf(chunk1, chunk2))
+        oversizeChunked.first.assert().isEqualTo(200)
+        ClusterCodec.decodeReply(oversizeChunked.second).refused.assert().isEqualTo(Refusal.TOO_LARGE)
+
+        // Unexpected handler exception & cancellation propagate as transport/server error.
+        val channel = pooledChannel(service = null)
+        failNext.set(1)
+        failsWith<ClusterChannelException> {
+            channel.forward(openAddr, forwardCommand("c-fail"))
+        }.unsent.assert().isFalse()
+
+        failNext.set(2)
+        failsWith<ClusterChannelException> {
+            channel.forward(openAddr, forwardCommand("c-cancel"))
+        }.unsent.assert().isFalse()
+
+        // Already-expired deadline before sending fails immediately with unsent = true.
+        failsWith<ClusterChannelException> {
+            channel.forward(openAddr, forwardCommand("c-expired", deadline = 1L))
+        }.unsent.assert().isTrue()
+
+        // Peer dropping connection mid-response marks disconnected with unsent = false.
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { dropServer ->
+            val dropJob = async(Dispatchers.IO) {
+                dropServer.accept().use { socket ->
+                    socket.getInputStream().read(ByteArray(256))
+                    socket.close()
+                }
+            }
+            failsWith<ClusterChannelException> {
+                channel.forward("127.0.0.1:${dropServer.localPort}", forwardCommand("c-drop"))
+            }.unsent.assert().isFalse()
+            dropJob.await()
+        }
+    }
+
+    private fun sendChunked(port: Int, chunks: List<ByteArray>): Pair<Int, ByteArray> {
+        java.net.Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 5000
+            val out = socket.getOutputStream()
+            val header = buildString {
+                append("POST ${InternalHttp.FORWARD_PATH} HTTP/1.1\r\n")
+                append("Host: 127.0.0.1:$port\r\n")
+                append("Content-Type: ${InternalHttp.JSON}\r\n")
+                append("Transfer-Encoding: chunked\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            out.write(header.toByteArray(Charsets.US_ASCII))
+            out.flush()
+            for (chunk in chunks) {
+                out.write("${chunk.size.toString(16)}\r\n".toByteArray(Charsets.US_ASCII))
+                out.write(chunk)
+                out.write("\r\n".toByteArray(Charsets.US_ASCII))
+                out.flush()
+                Thread.sleep(10)
+            }
+            out.write("0\r\n\r\n".toByteArray(Charsets.US_ASCII))
+            out.flush()
+            val raw = socket.getInputStream().readAllBytes()
+            val sep = raw.indexOfHeaderEnd()
+            val statusLine = String(raw, 0, sep, Charsets.US_ASCII).lineSequence().first()
+            val status = statusLine.split(' ')[1].toInt()
+            val body = raw.copyOfRange(sep + 4, raw.size)
+            return status to body
+        }
+    }
+
+    private fun ByteArray.indexOfHeaderEnd(): Int =
+        String(this, Charsets.ISO_8859_1).indexOf("\r\n\r\n").takeIf { it >= 0 } ?: size
+
     private companion object {
         const val SERVICE = "bank-service"
     }

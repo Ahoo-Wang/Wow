@@ -195,4 +195,104 @@ class ForwardCodecTest {
         SharedStateOptions().capacity.assert().isEqualTo(16_384)
         SharedStateOptions.DEFAULT_CAPACITY.assert().isEqualTo(16_384)
     }
+
+    @Test
+    fun `fromRawBytes and fromRawText factories default optional fields and re-encode identically`() {
+        val rawText = """{"amount":42.50,"note":"raw"}"""
+        val rawBytes = rawText.toByteArray()
+
+        val fromBytes = CommandWire.fromRawBytes(
+            type = "bank.ledger.RichCommand",
+            id = "c-bytes",
+            requestId = "r-bytes",
+            ref = ref,
+            rawBodyBytes = rawBytes,
+        )
+        fromBytes.expectedVersion.assert().isNull()
+        fromBytes.scope.assert().isEqualTo(Scope.NONE)
+        fromBytes.headers.assert().isEmpty()
+        fromBytes.relayed.assert().isFalse()
+        fromBytes.assigned.assert().isFalse()
+        fromBytes.decidedAt.assert().isNull()
+
+        val fromText = CommandWire.fromRawText(
+            type = "bank.ledger.RichCommand",
+            id = "c-bytes",
+            requestId = "r-bytes",
+            ref = ref,
+            rawBodyText = rawText,
+        )
+        fromText.expectedVersion.assert().isNull()
+        fromText.scope.assert().isEqualTo(Scope.NONE)
+        fromText.headers.assert().isEmpty()
+        fromText.assert().isEqualTo(fromBytes)
+
+        // Encoding a decoded wire carrying rawBodyBytes preserves the exact payload.
+        val reEncoded = ClusterCodec.encode(ForwardCommand(command = fromBytes, deadline = 999L))
+        val reDecoded = ClusterCodec.decodeCommand(reEncoded)
+        val parsed = ClusterCodec.command(model, reDecoded.command) as WireCommand.Of
+        (parsed.command.body as RichCommand).amount.assert().isEqualTo(BigDecimal("42.50"))
+        (parsed.command.body as RichCommand).note.assert().isEqualTo("raw")
+    }
+
+    @Test
+    fun `streaming decoder handles unassigned null id, empty scope, ignored fields, and array bodies`() {
+        val base = validForwardTemplate()
+        val valid = ClusterCodec.decodeCommand(base.toByteArray())
+        valid.command.ref.id.assert().isEqualTo(me.ahoo.wow.api.aggregate.AggregateRef.UNASSIGNED)
+        valid.command.scope.assert().isEqualTo(Scope.NONE)
+        valid.command.decidedAt.assert().isNull()
+        valid.command.expectedVersion.assert().isNull()
+
+        val arrayBody = base.replace("""{"amount": 5.00, "note": "ok"}""", """[1, 2, 3]""")
+        val decodedArray = ClusterCodec.decodeCommand(arrayBody.toByteArray())
+        String(decodedArray.command.rawBodyBytes!!).assert().isEqualTo("[1, 2, 3]")
+    }
+
+    @Test
+    fun `streaming decoder rejects missing fields, invalid refs or scopes, and strict primitive mismatches`() {
+        val base = validForwardTemplate()
+        val invalidPayloads = listOf(
+            base.replace(""""deadline": 5000""", """"extra": 1"""),
+            """{"format":1,"command":123,"deadline":1}""",
+            """{"format":1,"command":{"type":"t","id":"1","requestId":"1","ref":"bad","body":{}},"deadline":1}""",
+            """{"format":1,"command":{"type":"t","id":"1","requestId":"1","ref":{"type":"bad","tenantId":"t"},"body":{}},"deadline":1}""",
+            base.replace(""""tenantId": "t-1"""", """"tenantId": "   """"),
+            base.replace(""""id": null""", """"id": "${me.ahoo.wow.api.aggregate.AggregateRef.UNASSIGNED}""""),
+            base.replace("""{"ownerId": null, "spaceId": null, "ignoredScope": true}""", """"bad""""),
+            base.replace(""""ownerId": null""", """"ownerId": "   """"),
+            base.replace(""""headers": {}""", """"headers": []"""),
+            base.replace(""""deadline": 5000""", """"deadline": "5000""""),
+            base.replace(""""type": "bank.ledger.RichCommand"""", """"type": 99"""),
+            base.replace(""""headers": {}""", """"headers": {}, "relayed": "true""""),
+        )
+        for (payload in invalidPayloads) {
+            assertThrows<MismatchedInputException> {
+                ClusterCodec.decodeCommand(payload.toByteArray())
+            }
+        }
+    }
+
+    private fun validForwardTemplate(): String = """
+        {
+          "format": 1,
+          "command": {
+            "type": "bank.ledger.RichCommand",
+            "id": "c-v",
+            "requestId": "r-v",
+            "ref": {
+              "type": {"context": "bank", "name": "ledger", "ignoredTypeExtra": 1},
+              "tenantId": "t-1",
+              "id": null,
+              "ignoredRefExtra": [1, 2]
+            },
+            "body": {"amount": 5.00, "note": "ok"},
+            "expectedVersion": null,
+            "scope": {"ownerId": null, "spaceId": null, "ignoredScope": true},
+            "headers": {},
+            "decidedAt": null
+          },
+          "deadline": 5000
+        }
+    """.trimIndent()
 }
