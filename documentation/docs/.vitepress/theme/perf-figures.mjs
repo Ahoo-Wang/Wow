@@ -29,11 +29,19 @@ const WORDS = {
     notCompared: 'not compared: a data check failed',
     table: 'The figure as a table',
     build: (commit, cpu, jdk) => `Build ${commit}, ${cpu}, JDK ${jdk}.`,
+    panelTitle: (scenario, nodes, multiNode) =>
+      multiNode ? `${scenario} (${nodes === 1 ? '1 node' : `${nodes} nodes`})` : scenario,
+    metaPrefix: 'Dedicated GCP VMs',
+    metaVpcRtt: ms => `VPC RTT ${ms} ms`,
+    metaPool: pool => `pool ${pool}`,
+    metaJoin: ', ',
+    metaEnd: '.',
     measure: { peak: 'peak', sustainable: 'sustainable' },
     keys: { uniform: '', zipf: ', Zipf keys', hot: ', one hot account' },
     pools: ', both pools 32',
     columns: {
       sweep: ['Store', 'Scenario', 'Clients', 'Answered/s', 'p50 ms', 'p99 ms', 'Refused'],
+      sweepMultiNode: ['Store', 'Nodes', 'Scenario', 'Clients', 'Answered/s', 'p50 ms', 'p99 ms', 'Refused'],
       ratio: ['Case', 'Wow ÷ Axon', 'A/A band', 'Verdict', 'Wow /s', 'Axon /s'],
     },
   },
@@ -49,11 +57,18 @@ const WORDS = {
     notCompared: '未比较：数据校验未通过',
     table: '图中数据（表格）',
     build: (commit, cpu, jdk) => `构建 ${commit}，${cpu}，JDK ${jdk}。`,
+    panelTitle: (scenario, nodes, multiNode) => (multiNode ? `${scenario}（${nodes} 节点）` : scenario),
+    metaPrefix: 'GCP 独立虚拟机',
+    metaVpcRtt: ms => `VPC RTT ${ms} ms`,
+    metaPool: pool => `连接池 ${pool}`,
+    metaJoin: '，',
+    metaEnd: '。',
     measure: { peak: '峰值', sustainable: '可持续' },
     keys: { uniform: '', zipf: '，Zipf 键', hot: '，单一热点账户' },
     pools: '，两侧连接池均为 32',
     columns: {
       sweep: ['存储', '场景', '客户端', '应答/s', 'p50 ms', 'p99 ms', '拒绝'],
+      sweepMultiNode: ['存储', '节点', '场景', '客户端', '应答/s', 'p50 ms', 'p99 ms', '拒绝'],
       ratio: ['用例', 'Wow ÷ Axon', 'A/A 区间', '结论', 'Wow /s', 'Axon /s'],
     },
   },
@@ -98,6 +113,30 @@ export const FIGURES = {
       'axon.m5max-axon-contention-e1-hot.e1-hot.peak',
     ],
   },
+  'gcp-sweep': {
+    kind: 'sweep',
+    report: 'gcp-snapshot',
+    panels: [
+      ['sweep.postgres.1.e1-sweep', 'sweep.mongo.1.e1-sweep'],
+      ['sweep.postgres.1.e3-sweep', 'sweep.mongo.1.e3-sweep'],
+      ['sweep.postgres.3.e1-sweep', 'sweep.mongo.3.e1-sweep'],
+      ['sweep.postgres.3.e3-sweep', 'sweep.mongo.3.e3-sweep'],
+    ],
+  },
+  'gcp-axon': {
+    kind: 'ratio',
+    report: 'gcp-axon',
+    rows: [
+      'axon.gcp-axon-peak-e1.e1.peak',
+      'axon.gcp-axon-peak-e1.e1.sustainable',
+      'axon.gcp-axon-peak-e3.e3.peak',
+      'axon.gcp-axon-peak-e3.e3.sustainable',
+      'axon.gcp-axon-pool-32-e1.e1.peak',
+      'axon.gcp-axon-pool-32-e3.e3.peak',
+      'axon.gcp-axon-contention-e1-zipf.e1-zipf.peak',
+      'axon.gcp-axon-contention-e1-hot.e1-hot.peak',
+    ],
+  },
 };
 
 const escape = text =>
@@ -131,7 +170,7 @@ export function figuresOf(headlines, report, ids, name) {
 const logScale = (lo, hi, from, to) => value =>
   from + ((Math.log10(value) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo))) * (to - from);
 const linearScale = (lo, hi, from, to) => value => from + ((value - lo) / (hi - lo)) * (to - from);
-const TICKS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+const TICKS = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
 const ticksIn = (lo, hi) => TICKS.filter(t => t >= lo && t <= hi);
 /** Round ticks from 0 past [value]: a step of 1, 2 or 5 times a power of ten, at most five steps. */
 const niceTicks = value => {
@@ -150,18 +189,19 @@ const text = (cls, x, y, content, anchor = 'start') =>
 const hline = (cls, x1, x2, y) =>
   `<line class="${cls}" x1="${round(x1)}" x2="${round(x2)}" y1="${round(y)}" y2="${round(y)}"/>`;
 
-function sweepPanel(figures, words) {
+function sweepPanel(figures, words, multiNode = false) {
   const [W, H, L, R, T, B] = [360, 290, 56, 16, 30, 46];
   const steps = figures.flatMap(f => f.steps);
-  const xTicks = niceTicks(Math.max(...steps.map(s => s.value)));
+  const xTicks = niceTicks(Math.max(1, ...steps.map(s => s.value)));
   const xMax = xTicks.at(-1);
-  const yLo = 10 ** Math.floor(Math.log10(Math.min(...steps.map(s => s.p99Ms))));
-  const yHi = 10 ** Math.ceil(Math.log10(Math.max(200, ...steps.map(s => s.p99Ms))));
+  const yLo = 10 ** Math.floor(Math.log10(Math.min(...steps.map(s => Math.max(0.1, s.p99Ms)))));
+  const yHi = 10 ** Math.ceil(Math.log10(Math.max(200, ...steps.map(s => Math.max(0.1, s.p99Ms)))));
   const x = linearScale(0, xMax, L, W - R);
   const y = logScale(yLo, yHi, H - B, T);
-  let body = text('perf-title', L, 18, figures[0].scenario);
+  const panelTitle = words.panelTitle(figures[0].scenario, figures[0].nodes ?? 1, multiNode);
+  let body = text('perf-title', L, 18, panelTitle);
   for (const t of ticksIn(yLo, yHi))
-    body += hline('perf-grid', L, W - R, y(t)) + text('perf-tick', L - 6, y(t) + 4, grouped(t, 0), 'end');
+    body += hline('perf-grid', L, W - R, y(t)) + text('perf-tick', L - 6, y(t) + 4, grouped(t, t < 1 ? 1 : 0), 'end');
   for (const t of xTicks) body += text('perf-tick', x(t), H - B + 16, compact(t), 'middle');
   body += hline('perf-axis', L, W - R, H - B);
   body += hline('perf-limit', L, W - R, y(200)) + text('perf-note', L + 4, y(200) - 5, '200 ms');
@@ -171,7 +211,7 @@ function sweepPanel(figures, words) {
     `text-anchor="middle">${escape(words.p99)}</text>`;
   for (const figure of figures) {
     const series = `perf-series-${SERIES[figure.store]}`;
-    const points = figure.steps.map(s => `${round(x(s.value))},${round(y(s.p99Ms))}`).join(' ');
+    const points = figure.steps.map(s => `${round(x(s.value))},${round(y(Math.max(0.1, s.p99Ms)))}`).join(' ');
     body += `<polyline class="perf-line ${series}" points="${points}"/>`;
     for (const step of figure.steps) {
       const refused = step.failedShare > 0.01;
@@ -180,12 +220,12 @@ function sweepPanel(figures, words) {
         (refused ? `, ${grouped(step.failedShare * 100)}% ${words.refused}` : '');
       body +=
         `<circle class="perf-dot ${series}${refused ? ' perf-hollow' : ''}" cx="${round(x(step.value))}" ` +
-        `cy="${round(y(step.p99Ms))}" r="4"><title>${escape(title)}</title></circle>`;
+        `cy="${round(y(Math.max(0.1, step.p99Ms)))}" r="4"><title>${escape(title)}</title></circle>`;
     }
     const best = figure.steps.find(s => s.clients === figure.sustainable?.clients);
     if (best)
       body +=
-        `<circle class="perf-dot perf-best ${series}" cx="${round(x(best.value))}" cy="${round(y(best.p99Ms))}" r="6">` +
+        `<circle class="perf-dot perf-best ${series}" cx="${round(x(best.value))}" cy="${round(y(Math.max(0.1, best.p99Ms)))}" r="6">` +
         `<title>${escape(`${STORES[figure.store]}, ${words.sustainable}: ${grouped(best.value)}/s, p99 ${best.p99Ms} ms`)}</title></circle>`;
   }
   const key = figures
@@ -193,7 +233,7 @@ function sweepPanel(figures, words) {
     .map(f => `${STORES[f.store]} ${grouped(f.sustainable.value)}/s`)
     .join(' · ');
   return (
-    `<div class="perf-panel">${svg(W, H, `${figures[0].scenario}: ${words.rate}, ${words.p99}`, body)}` +
+    `<div class="perf-panel">${svg(W, H, `${panelTitle}: ${words.rate}, ${words.p99}`, body)}` +
     `<p class="perf-key-line">${glyph('perf-best')}${escape(words.sustainable)}: ${escape(key)}</p></div>`
   );
 }
@@ -218,23 +258,37 @@ const table = (columns, rows) =>
 function sweepFigure(definition, words, headlines, name) {
   const all = figuresOf(headlines, definition.report, definition.panels.flat(), name);
   const panels = definition.panels.map(ids => ids.map(id => all.find(f => f.id === id)));
+  const multiNode = new Set(all.map(f => f.nodes ?? 1)).size > 1;
   const rows = all.flatMap(f =>
-    f.steps.map(s => [
-      STORES[f.store],
-      f.scenario,
-      s.clients,
-      grouped(s.value),
-      s.p50Ms,
-      s.p99Ms,
-      s.failedShare ? `${grouped(s.failedShare * 100)}%` : '0',
-    ]),
+    f.steps.map(s =>
+      multiNode
+        ? [
+            STORES[f.store],
+            f.nodes ?? 1,
+            f.scenario,
+            s.clients,
+            grouped(s.value),
+            s.p50Ms,
+            s.p99Ms,
+            s.failedShare ? `${grouped(s.failedShare * 100)}%` : '0',
+          ]
+        : [
+            STORES[f.store],
+            f.scenario,
+            s.clients,
+            grouped(s.value),
+            s.p50Ms,
+            s.p99Ms,
+            s.failedShare ? `${grouped(s.failedShare * 100)}%` : '0',
+          ],
+    ),
   );
   return {
     first: all[0],
     chart:
       legend([...new Set(all.map(f => f.store))], words) +
-      `<div class="perf-panels">${panels.map(p => sweepPanel(p, words)).join('')}</div>`,
-    data: table(words.columns.sweep, rows),
+      `<div class="perf-panels">${panels.map(p => sweepPanel(p, words, multiNode)).join('')}</div>`,
+    data: table(multiNode ? words.columns.sweepMultiNode : words.columns.sweep, rows),
   };
 }
 
@@ -319,6 +373,24 @@ function ratioFigure(definition, words, headlines, name) {
   return { first: figures[0], chart: charts, data: table(words.columns.ratio, rows) };
 }
 
+/** Concise localized multi-VM metadata suffix for `<figcaption>` when a report carries `metadata`. */
+function captionMeta(metadata, words) {
+  if (!metadata || typeof metadata !== 'object') return '';
+  const parts = [];
+  if (metadata.machines && typeof metadata.machines === 'object') {
+    const vms = Object.entries(metadata.machines)
+      .map(([role, type]) => `${role} ${type}`)
+      .join(', ');
+    parts.push(`${words.metaPrefix} (${vms})`);
+  } else if (metadata.topology) {
+    parts.push(`${words.metaPrefix} (${metadata.topology})`);
+  }
+  if (typeof metadata.storage === 'string') parts.push(metadata.storage);
+  if (Number.isFinite(metadata.vpcRttMs)) parts.push(words.metaVpcRtt(metadata.vpcRttMs));
+  if (metadata.pool !== undefined && typeof metadata.pool !== 'object') parts.push(words.metaPool(metadata.pool));
+  return parts.length > 0 ? ` ${parts.join(words.metaJoin)}${words.metaEnd}` : '';
+}
+
 /** The HTML of figure [name] in [locale] (`en` or `zh`), drawn from [headlines] (each report's headline, by name). */
 export function figureHtml(name, locale, headlines) {
   const definition = FIGURES[name];
@@ -327,9 +399,10 @@ export function figureHtml(name, locale, headlines) {
   if (!words) throw new Error(`figure ${name}: no words for the locale ${locale}`);
   const draw = definition.kind === 'sweep' ? sweepFigure : ratioFigure;
   const { first, chart, data } = draw(definition, words, headlines, name);
+  const caption = words.build(first.commit, cpuModel(first.cpu), first.jdk) + captionMeta(headlines[definition.report]?.metadata, words);
   return (
     `<figure class="perf-figure">${chart}` +
-    `<figcaption>${escape(words.build(first.commit, cpuModel(first.cpu), first.jdk))}</figcaption>` +
+    `<figcaption>${escape(caption)}</figcaption>` +
     `<details><summary>${escape(words.table)}</summary>${data}</details></figure>`
   );
 }

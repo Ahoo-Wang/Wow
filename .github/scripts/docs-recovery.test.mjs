@@ -199,3 +199,88 @@ test('a table refuses rows that differ in where they ran, and a missing headline
     /no figure handover\.mongo\.main/,
   );
 });
+
+test('gcp-recovery renders current-HEAD multi-VM lost-leases and handover tables in EN and ZH', () => {
+  const gcpMeta = {
+    environment: 'gcp',
+    cpu: 'Intel(R) Xeon(R) Platinum 8481C',
+    jdk: '25.0.5+8',
+  };
+  const gcpRecovery = [
+    {
+      report: 'gcp-recovery',
+      environment: 'gcp',
+      figures: [
+        {
+          id: 'lost-leases.head',
+          kind: 'lost-leases',
+          store: 'mongo',
+          nodes: 1,
+          lost: 64,
+          rounds: 3,
+          firstBackSeconds: [2.1, 2.3],
+          lastBackSeconds: [2.8, 3.1],
+          backAtEnd: [64, 64, 64],
+          commit: 'c1d2e3f4a5',
+          changed: false,
+          source: 'gcp-recovery/lost-leases',
+          ...gcpMeta,
+        },
+        {
+          id: 'handover.postgres.head',
+          kind: 'handover',
+          store: 'postgres',
+          nodes: 3,
+          sent: [4500, 4500, 4500],
+          failedWaits: [0, 0, 0],
+          p99Ms: [21, 26],
+          rounds: 3,
+          commit: 'c1d2e3f4a5',
+          changed: false,
+          source: 'gcp-recovery/handover',
+          ...gcpMeta,
+        },
+        {
+          id: 'handover.mongo.head',
+          kind: 'handover',
+          store: 'mongo',
+          nodes: 3,
+          sent: [4500, 4500, 4500],
+          failedWaits: [0, 1, 0],
+          p99Ms: [45, 72],
+          rounds: 3,
+          commit: 'c1d2e3f4a5',
+          changed: false,
+          source: 'gcp-recovery/handover',
+          ...gcpMeta,
+        },
+      ],
+    },
+  ];
+  const leasesEn = leasesBlock('en', gcpRecovery);
+  assert.match(
+    leasesEn,
+    /Xeon 8481C, JDK 25\.0\.5\+8, dedicated GCP VMs, MongoDB/,
+  );
+  assert.match(
+    leasesEn,
+    /\| current build `c1d2e3f4a5` \| 2\.1–2\.3 s \| 2\.8–3\.1 s \| 64, 64, 64 of 64 \|/,
+  );
+  assert.match(leasesBlock('zh', gcpRecovery), /GCP 独立虚拟机，MongoDB/);
+  assert.match(leasesBlock('zh', gcpRecovery), /当前构建 `c1d2e3f4a5`/);
+
+  const handoverEn = handoverBlock('en', gcpRecovery);
+  assert.match(
+    handoverEn,
+    /dedicated GCP VMs, 3 nodes over VPC, 4,500 commands a round/,
+  );
+  assert.match(
+    handoverEn,
+    /\| current build `c1d2e3f4a5` \| PostgreSQL \| 0, 0, 0 \| 21–26 ms \|/,
+  );
+  assert.doesNotMatch(handoverEn, /\*\*Batch 1:\*\*/);
+  assert.match(
+    handoverBlock('zh', gcpRecovery),
+    /GCP 独立虚拟机，VPC 下 3 个节点/,
+  );
+});

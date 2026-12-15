@@ -28,14 +28,20 @@ const sweep = (store, scenario, extra = {}) => ({
 const synthetic = figures => ({'m5max-snapshot': {figures}})
 const sweeps = [sweep('postgres', 'E1'), sweep('mongo', 'E1'), sweep('postgres', 'E3'), sweep('mongo', 'E3')]
 
-test('every figure is drawn from the committed headlines, in both languages', () => {
-    for (const name of Object.keys(FIGURES))
+test('every figure whose report is committed is drawn from the committed headlines, in both languages', () => {
+    const drawn = []
+    for (const [name, definition] of Object.entries(FIGURES)) {
+        if (!committed[definition.report]) continue
+        drawn.push(name)
         for (const locale of ['en', 'zh']) {
             const html = figureHtml(name, locale, committed)
             assert.match(html, /^<figure class="perf-figure"><.*<\/figure>$/s, `${name} ${locale}`)
             assert.match(html, /<svg class="perf-chart[ "]/)
             assert.match(html, /<table>/)
         }
+    }
+    assert.ok(drawn.includes('m5max-sweep'))
+    assert.ok(drawn.includes('m5max-axon'))
 })
 
 test("a figure's caption names its build, CPU and JDK, in the page's language", () => {
@@ -167,4 +173,134 @@ test("no grid line crosses a committed ratio figure's case name or value, in eit
                     assert.ok(!(crossesRow && withinText), `${name}: a line at ${lx} crosses "${content}"`)
                 }
         }
+})
+
+test('gcp-sweep renders 1-node and 3-node multi-VM saturation panels, multi-node table, and GCP metadata in EN and ZH', () => {
+    const gcpSweep = (store, nodes, scenario, peak, sustain) => ({
+        id: `sweep.${store}.${nodes}.${scenario.toLowerCase()}-sweep`,
+        kind: 'sweep',
+        store,
+        nodes,
+        scenario,
+        keys: 'uniform',
+        commit: 'a1b2c3d4e5',
+        cpu: 'Intel(R) Xeon(R) Platinum 8481C',
+        jdk: '25.0.5+8',
+        sustainable: {value: sustain, clients: 256},
+        steps: [
+            step(16, sustain * 0.4, 6),
+            step(256, sustain, 45),
+            step(2048, peak, 360, 0.08),
+        ],
+    })
+    const headlines = {
+        'gcp-snapshot': {
+            schema: 'wow-headline/1',
+            report: 'gcp-snapshot',
+            environment: 'gcp',
+            metadata: {
+                topology: 'multi-vm',
+                machines: {load: 'c3-highcpu-22', app: 'c3-standard-8', store: 'c3-standard-8-lssd'},
+                storage: 'Local NVMe SSD',
+                vpcRttMs: 0.23,
+                pool: 10,
+            },
+            figures: [
+                gcpSweep('postgres', 1, 'E1', 31200, 24800),
+                gcpSweep('mongo', 1, 'E1', 26500, 21400),
+                gcpSweep('postgres', 1, 'E3', 9800, 8100),
+                gcpSweep('mongo', 1, 'E3', 9400, 7700),
+                gcpSweep('postgres', 3, 'E1', 54100, 45200),
+                gcpSweep('mongo', 3, 'E1', 42800, 35900),
+                gcpSweep('postgres', 3, 'E3', 18200, 15100),
+                gcpSweep('mongo', 3, 'E3', 16400, 13600),
+            ],
+        },
+    }
+    const en = figureHtml('gcp-sweep', 'en', headlines)
+    assert.equal(en.match(/<div class="perf-panel">/g).length, 4, '1-node and 3-node panels for E1 and E3')
+    assert.equal(en.match(/<polyline class="perf-line perf-series-1"/g).length, 4)
+    assert.equal(en.match(/<polyline class="perf-line perf-series-2"/g).length, 4)
+    assert.match(en, />E1 \(1 node\)</)
+    assert.match(en, />E3 \(1 node\)</)
+    assert.match(en, />E1 \(3 nodes\)</)
+    assert.match(en, />E3 \(3 nodes\)</)
+    assert.match(en, /<th>Nodes<\/th>/)
+    assert.match(
+        en,
+        /<figcaption>Build a1b2c3d4e5, Xeon 8481C, JDK 25\.0\.5\+8\. Dedicated GCP VMs \(load c3-highcpu-22, app c3-standard-8, store c3-standard-8-lssd\), Local NVMe SSD, VPC RTT 0\.23 ms, pool 10\.<\/figcaption>/,
+    )
+
+    const zh = figureHtml('gcp-sweep', 'zh', headlines)
+    assert.match(zh, />E1（1 节点）</)
+    assert.match(zh, />E3（3 节点）</)
+    assert.match(zh, /<th>节点<\/th>/)
+    assert.match(zh, /GCP 独立虚拟机/)
+})
+
+test('gcp-axon renders all 8 ratio cases matching m5max-axon layout with GCP metadata in EN and ZH, with no overlapping grid lines', () => {
+    const ratio = (suite, slug, scenario, keys, measure, lo, hi, extra = {}) => ({
+        id: `axon.${suite}.${slug}.${measure}`,
+        kind: 'ratio',
+        measure,
+        suite,
+        scenario,
+        keys,
+        lo,
+        hi,
+        bound: '',
+        band: 0.04,
+        verdict: 'wow higher',
+        comparable: true,
+        wow: [24000, 24400],
+        axon: [4000, 4100],
+        commit: 'a1b2c3d4e5',
+        cpu: 'Intel(R) Xeon(R) Platinum 8481C',
+        jdk: '25.0.5+8',
+        ...extra,
+    })
+    const headlines = {
+        'gcp-axon': {
+            schema: 'wow-headline/1',
+            report: 'gcp-axon',
+            environment: 'gcp',
+            metadata: {
+                topology: 'T4',
+                machines: {load: 'c3-highcpu-22', app: 'c3-standard-8', store: 'c3-standard-8-lssd'},
+                storage: 'Local NVMe SSD',
+                vpcRttMs: 0.23,
+            },
+            figures: [
+                ratio('gcp-axon-peak-e1', 'e1', 'E1', 'uniform', 'peak', 5.8, 6.1),
+                ratio('gcp-axon-peak-e1', 'e1', 'E1', 'uniform', 'sustainable', 5.4, 5.7),
+                ratio('gcp-axon-peak-e3', 'e3', 'E3', 'uniform', 'peak', 5.1, 5.5),
+                ratio('gcp-axon-peak-e3', 'e3', 'E3', 'uniform', 'sustainable', 4.6, 5.0),
+                ratio('gcp-axon-pool-32-e1', 'e1', 'E1', 'uniform', 'peak', 3.1, 3.4),
+                ratio('gcp-axon-pool-32-e3', 'e3', 'E3', 'uniform', 'peak', 3.2, 3.6),
+                ratio('gcp-axon-contention-e1-zipf', 'e1-zipf', 'E1', 'zipf', 'peak', 4.9, 5.2, {bound: '≥'}),
+                ratio('gcp-axon-contention-e1-hot', 'e1-hot', 'E1', 'hot', 'peak', 12.1, 13.0, {bound: '≥'}),
+            ],
+        },
+    }
+    for (const locale of ['en', 'zh']) {
+        const html = figureHtml('gcp-axon', locale, headlines)
+        assert.match(html, /<svg class="perf-chart perf-wide"[\s\S]*<svg class="perf-chart perf-narrow"/)
+        assert.match(html, /Xeon 8481C/)
+        assert.match(html, /VPC RTT 0\.23 ms/)
+        assert.equal(html.match(/<tr><td>/g).length, 8)
+        for (const layout of html.match(/<svg class="perf-chart perf-(?:wide|narrow)"[\s\S]*?<\/svg>/g)) {
+            const narrow = layout.includes('perf-narrow')
+            const texts = [
+                ...[...layout.matchAll(/<text class="perf-label" x="([\d.]+)" y="([\d.]+)"[^>]*>([^<]*)</g)],
+                ...(narrow ? [...layout.matchAll(/<text class="perf-tick" x="12" y="([\d.]+)"[^>]*>([^<]*)</g)].map(m => [m[0], '12', m[1], m[2]]) : []),
+            ]
+            const lines = [...layout.matchAll(/<line class="perf-(?:grid|axis)" x1="([\d.]+)" x2="[\d.]+" y1="([\d.]+)" y2="([\d.]+)"/g)]
+            for (const [, tx, ty, content] of texts)
+                for (const [, lx, y1, y2] of lines) {
+                    const crossesRow = Number(y1) <= Number(ty) && Number(y2) >= Number(ty) - 10
+                    const withinText = Number(lx) >= Number(tx) && Number(lx) <= Number(tx) + content.length * 6.5
+                    assert.ok(!(crossesRow && withinText), `gcp-axon (${locale}): a line at ${lx} crosses "${content}"`)
+                }
+        }
+    }
 })
