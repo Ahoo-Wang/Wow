@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.problem.WowProblemException
@@ -25,11 +24,13 @@ import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.dynamic
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.ObjectNode
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -37,7 +38,6 @@ import kotlin.time.Duration.Companion.seconds
  * [DatasetEntry] metadata, describing by [DatasetName] or authoritative [DatasetEntry.path], querying through
  * [DatasetDirectory.queries], and propagating RFC 9457 problems.
  */
-@OptIn(ExperimentalWowApi::class)
 class DatasetDirectoryTest {
     private val peer = FakePeer()
 
@@ -121,6 +121,7 @@ class DatasetDirectoryTest {
             peer.reply(Reply.json(mapOf("model" to "dataset", "version" to "v2", "fields" to emptyList<Any>())))
             peer.reply(Reply.json(mapOf("model" to "dataset", "version" to "v3", "fields" to emptyList<Any>())))
             peer.reply(Reply.json(mapOf("list" to listOf(mapOf("id" to "s-1", "amount" to 42)))))
+            peer.reply(Reply.json(mapOf("list" to listOf(mapOf("id" to "s-2")))))
             peer.reply(Reply.json(mapOf("count" to 7, "exact" to true)))
 
             val endpoints = EndpointResolver.of(emptyMap(), mapOf("ordering" to peer.base))
@@ -137,10 +138,15 @@ class DatasetDirectoryTest {
 
                 directory.describe(name)["version"].asString().assert().isEqualTo("v2")
                 directory.describe(entry)["version"].asString().assert().isEqualTo("v3")
-                directory.queries<SaleRow>(entry).list(ListQuery(MatchAllFilter)).toList()
+                val entryQueries = directory.queries<SaleRow>(entry)
+                entryQueries.name.assert().isEqualTo(name)
+                entryQueries.list(ListQuery(MatchAllFilter)).toList()
                     .assert().containsExactly(SaleRow("s-1", 42L))
-                directory.queries<SaleRow>(name).count(CountQuery(MatchAllFilter)).count
-                    .assert().isEqualTo(7L)
+                val dynamicRows = entryQueries.dynamic<ObjectNode>().list(ListQuery(MatchAllFilter)).toList()
+                dynamicRows.single()["id"].asString().assert().isEqualTo("s-2")
+                val nameQueries = directory.queries<SaleRow>(name)
+                nameQueries.name.assert().isEqualTo(name)
+                nameQueries.count(CountQuery(MatchAllFilter)).count.assert().isEqualTo(7L)
             }
 
             peer.taken[0].method.assert().isEqualTo("GET")
@@ -155,7 +161,10 @@ class DatasetDirectoryTest {
             peer.taken[2].path.assert().isEqualTo("/api/datasets/ordering/wow/dataset/shop/sales/query")
 
             peer.taken[3].method.assert().isEqualTo("POST")
-            peer.taken[3].path.assert().isEqualTo("/wow/dataset/shop/sales/query")
+            peer.taken[3].path.assert().isEqualTo("/api/datasets/ordering/wow/dataset/shop/sales/query")
+
+            peer.taken[4].method.assert().isEqualTo("POST")
+            peer.taken[4].path.assert().isEqualTo("/wow/dataset/shop/sales/query")
         }
 
     @Test

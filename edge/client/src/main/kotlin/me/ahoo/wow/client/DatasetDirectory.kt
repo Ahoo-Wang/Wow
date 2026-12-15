@@ -13,14 +13,13 @@
 
 package me.ahoo.wow.client
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.read.DatasetName
-import me.ahoo.wow.api.read.RowQueries
+import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WowHeaders
@@ -34,7 +33,6 @@ import tools.jackson.databind.node.ObjectNode
  * One dataset entry returned by `GET /wow/dataset`: its `{context}.{dataset}` [name], human [title], authoritative
  * query route [path], and optional metadata ([description], [version], [tags], and row-actions route [actionsPath]).
  */
-@ExperimentalWowApi
 class DatasetEntry @InternalWowApi constructor(
     val name: String,
     val context: String,
@@ -98,7 +96,6 @@ class DatasetEntry @InternalWowApi constructor(
  * Wow implements it and an application calls it: implementing it needs an opt-in to [InternalWowApi], so members may
  * be added in a minor release.
  */
-@ExperimentalWowApi
 @SubclassOptInRequired(InternalWowApi::class)
 interface DatasetDirectory {
     /** Lists the datasets visible and describable to the caller, optionally filtered by [tag]. */
@@ -110,24 +107,22 @@ interface DatasetDirectory {
     /** Reads the capability descriptor JSON of [entry] at its authoritative [DatasetEntry.path]. */
     suspend fun describe(entry: DatasetEntry): ObjectNode
 
-    /** Returns typed [RowQueries] targeting [entry]'s authoritative [DatasetEntry.path] on this peer. */
-    fun <R : Any> queries(entry: DatasetEntry, rowType: Class<R>): RowQueries<R>
+    /** Returns typed [DatasetQueries] targeting [entry]'s authoritative [DatasetEntry.path] on this peer. */
+    fun <R : Any> queries(entry: DatasetEntry, rowType: Class<R>): DatasetQueries<R>
 
-    /** Returns typed [RowQueries] targeting `/wow/dataset/{context}/{dataset}/query` on this peer. */
-    fun <R : Any> queries(name: DatasetName, rowType: Class<R>): RowQueries<R>
+    /** Returns typed [DatasetQueries] targeting `/wow/dataset/{context}/{dataset}/query` on this peer. */
+    fun <R : Any> queries(name: DatasetName, rowType: Class<R>): DatasetQueries<R>
 }
 
-/** Typed [RowQueries] targeting [entry]'s authoritative [DatasetEntry.path]; see [DatasetDirectory.queries]. */
-@ExperimentalWowApi
-inline fun <reified R : Any> DatasetDirectory.queries(entry: DatasetEntry): RowQueries<R> =
+/** Typed [DatasetQueries] targeting [entry]'s authoritative [DatasetEntry.path]; see [DatasetDirectory.queries]. */
+inline fun <reified R : Any> DatasetDirectory.queries(entry: DatasetEntry): DatasetQueries<R> =
     queries(entry, R::class.java)
 
-/** Typed [RowQueries] targeting [name] on this peer; see [DatasetDirectory.queries]. */
-@ExperimentalWowApi
-inline fun <reified R : Any> DatasetDirectory.queries(name: DatasetName): RowQueries<R> =
+/** Typed [DatasetQueries] targeting [name] on this peer; see [DatasetDirectory.queries]. */
+inline fun <reified R : Any> DatasetDirectory.queries(name: DatasetName): DatasetQueries<R> =
     queries(name, R::class.java)
 
-@OptIn(ExperimentalWowApi::class, InternalWowApi::class)
+@OptIn(InternalWowApi::class)
 internal class HttpDatasetDirectory(
     private val peer: String,
     private val caller: Caller,
@@ -155,11 +150,11 @@ internal class HttpDatasetDirectory(
     override suspend fun describe(entry: DatasetEntry): ObjectNode =
         describePath(entry.path, "Describing dataset ${entry.name} on $peer")
 
-    override fun <R : Any> queries(entry: DatasetEntry, rowType: Class<R>): RowQueries<R> =
-        queryApi.datasetRows(peer, entry.path, caller, target, rowType)
+    override fun <R : Any> queries(entry: DatasetEntry, rowType: Class<R>): DatasetQueries<R> =
+        queryApi.datasetRows(peer, entry.datasetName, entry.path, caller, target, rowType)
 
-    override fun <R : Any> queries(name: DatasetName, rowType: Class<R>): RowQueries<R> =
-        queryApi.datasetRows(peer, HttpQueryApi.datasetPath(name.context, name.name), caller, target, rowType)
+    override fun <R : Any> queries(name: DatasetName, rowType: Class<R>): DatasetQueries<R> =
+        queryApi.datasetRows(peer, name, HttpQueryApi.datasetPath(name.context, name.name), caller, target, rowType)
 
     private suspend fun describePath(path: String, what: String): ObjectNode = getJsonObject(path, what)
 

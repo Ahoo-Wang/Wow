@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.dataset
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.query.backend.QueryBackend
@@ -28,7 +27,7 @@ import me.ahoo.wow.spi.Closing
  * delegating, and forwards [QueryDatasetSources] lineage lookups.
  */
 @InternalWowApi
-@OptIn(ExperimentalWowApi::class, WowSpi::class)
+@OptIn(WowSpi::class)
 open class RoutingDatasetBindings internal constructor(
     val providers: Map<String, QueryBindings<QueryDataset>>,
 ) : QueryBindings<QueryDataset>, QueryDatasetSources {

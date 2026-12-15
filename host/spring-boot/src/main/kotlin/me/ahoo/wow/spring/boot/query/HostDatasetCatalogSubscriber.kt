@@ -26,7 +26,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -170,7 +169,6 @@ internal class HttpCatalogFeedClient(
  * - Enforces [DatasetPrecedence] (`FILE_FIRST`, `CATALOG_FIRST`, `REJECT_CONFLICT`) against initial file datasets.
  */
 @InternalWowApi
-@OptIn(ExperimentalWowApi::class)
 class HostDatasetCatalogSubscriber internal constructor(
     private val datasets: QueryDatasets,
     private val options: HostDatasetCatalogOptions,

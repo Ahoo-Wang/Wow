@@ -16,7 +16,6 @@ package me.ahoo.wow.client
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
@@ -353,7 +352,6 @@ class HttpQueryEnvelopeDiagnosticsTest {
                 .assert().contains("The state of mail.box/t1/b-1").contains("JSON object").contains("got array")
                 .doesNotContain(SECRET)
 
-            @OptIn(ExperimentalWowApi::class)
             val orders = queries.datasets(DatasetName.of("mail", "orders"), Map::class.java)
             peer.reply(rawJson(WowJson.mapper.writeValueAsString(listOf(mapOf("secret" to SECRET)))))
             caught<IllegalStateException> { runBlocking { orders.list(ListQuery(MatchAllFilter)).toList() } }.message

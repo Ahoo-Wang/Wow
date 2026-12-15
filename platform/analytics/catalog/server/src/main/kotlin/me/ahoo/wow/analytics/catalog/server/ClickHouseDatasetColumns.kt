@@ -17,7 +17,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
 import me.ahoo.wow.query.schema.QueryValueType
@@ -29,7 +28,6 @@ import me.ahoo.wow.query.schema.Temporal
  * integer, a decimal (floats too), a boolean, or an array of text; `Nullable` and `LowCardinality` wrap any of them.
  * Any other type (a map, a tuple, a `JSON` column) is not one a dataset serves.
  */
-@OptIn(ExperimentalWowApi::class)
 internal object ClickHouseDatasetColumns {
     private const val NULLABLE = "Nullable("
     private const val LOW_CARDINALITY = "LowCardinality("

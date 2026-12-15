@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformWhile
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -121,14 +120,15 @@ internal class HttpQueryApi(
      */
     override fun of(caller: Caller, target: TargetScope): Queries = Scoped(caller, target = target)
 
-    /** Typed dataset [RowQueries] targeting an explicit [peer] and authoritative [path]. */
+    /** Typed [DatasetQueries] targeting an explicit [peer], [name], and authoritative [path]. */
     internal fun <R : Any> datasetRows(
         peer: String,
+        name: DatasetName,
         path: String,
         caller: Caller,
         target: TargetScope?,
         rowType: Class<R>,
-    ): RowQueries<R> = Rows(peer, path, Scoped(caller, target = target)) { decode(it, rowType) }
+    ): DatasetQueries<R> = Datasets(name, Scoped(caller, target = target), peer, path) { decode(it, rowType) }
 
     /**
      * The queries of [caller], a service's own identity, asking the peer for the raw value of its `DISPLAY` fields
@@ -159,7 +159,6 @@ internal class HttpQueryApi(
 
         override fun events(type: AggregateType): EventQueries = Events(type, this)
 
-        @ExperimentalWowApi
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> =
             Datasets(name, this) { decode(it, rowType) }
 
@@ -529,15 +528,16 @@ internal class HttpQueryApi(
             Rows(context, path, scoped) { decode(it, rowType) }
     }
 
-    @OptIn(ExperimentalWowApi::class)
     private inner class Datasets<R : Any>(
         override val name: DatasetName,
         scoped: Scoped,
+        context: String = name.context,
+        path: String = datasetPath(name),
         row: (ObjectNode) -> R,
-    ) : Rows<R>(name.context, datasetPath(name), scoped, row = row),
+    ) : Rows<R>(context, path, scoped, row = row),
         DatasetQueries<R> {
         override fun <T : Any> dynamic(rowType: Class<T>): DatasetQueries<T> =
-            Datasets(name, scoped) { decode(it, rowType) }
+            Datasets(name, scoped, context, path) { decode(it, rowType) }
     }
 
     /** Why a request of a stream stopped short of complete: its [cause], and the wait the peer asked for. */
@@ -582,7 +582,6 @@ internal class HttpQueryApi(
         private fun statePath(type: AggregateType, id: String, query: String) =
             "/${encode(type.context)}/${encode(type.name)}/${encode(id)}/state$query"
 
-        @OptIn(ExperimentalWowApi::class)
         internal fun datasetPath(name: DatasetName): String = datasetPath(name.context, name.name)
 
         internal fun datasetPath(context: String, dataset: String): String =

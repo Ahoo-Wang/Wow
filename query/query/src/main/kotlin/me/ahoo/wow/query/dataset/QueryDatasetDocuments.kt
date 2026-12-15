@@ -14,7 +14,6 @@
 package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -92,7 +91,6 @@ import tools.jackson.databind.node.ObjectNode
  * its table's source protects, at least as strictly as the source; `none` asserts the table holds no value a state
  * marks sensitive, for a table whose source the backend cannot tell.
  */
-@ExperimentalWowApi
 internal object QueryDatasetProperties {
     const val TITLE = "title"
     const val IDENTITY = "identity"

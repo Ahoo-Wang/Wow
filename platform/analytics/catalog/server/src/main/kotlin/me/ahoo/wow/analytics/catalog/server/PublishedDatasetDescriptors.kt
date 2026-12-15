@@ -29,7 +29,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetStorage
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
@@ -50,7 +49,6 @@ import java.util.HexFormat
  * Converts compiled catalog artifacts into storage-neutral [PublishedDatasetDescriptor] contracts and materializes
  * them into runtime [QueryDataset] instances.
  */
-@OptIn(ExperimentalWowApi::class)
 internal object PublishedDatasetDescriptors {
     private const val DIGEST_HEX_LENGTH = 16
 

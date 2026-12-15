@@ -20,7 +20,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.read.DatasetName
@@ -41,7 +40,6 @@ import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
 
 /** Decision D259: every handler reads through its context's queries, in the tenant of the commit it handles. */
-@OptIn(ExperimentalWowApi::class)
 class ContextQueriesTest {
     private val order = AggregateType("shop", "order")
     private val event = StateEvent(

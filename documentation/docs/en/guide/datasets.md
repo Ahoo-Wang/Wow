@@ -6,7 +6,7 @@ outline: deep
 
 # Publish Datasets from a Service
 
-A dataset is a read-only table for analysis, declared over the service's warehouse tables and queried like a snapshot model: filters, groups and metrics, in the caller's scope. A service declares its own datasets in files; the analytics catalog defines datasets across services. This page declares one. Dataset queries are experimental in 10.0: their API may still change.
+A dataset is a read-only table for analysis, declared over the service's warehouse tables and queried like a snapshot model: filters, groups and metrics, in the caller's scope. A service declares its own datasets in files; the analytics catalog defines datasets across services. This page declares one.
 
 ## Declare a dataset
 
@@ -98,7 +98,7 @@ Datasets are served when a dataset backend is wired; in 10.0, ClickHouse's: `wow
 | `GET /wow/dataset/<context>/<dataset>/query` | Its capability descriptor |
 | `GET /wow/dataset` | The datasets the caller sees |
 
-The body is a query of the [Query Language](../reference/query-language): a buyer's sales by status, say, is an `aggregate` grouped by `status` with a sum of `totalAmount`. Each caller reads only the rows of its own tenant, owner and space. In Kotlin, `QueryApi.of(caller).datasets(DatasetName.of(context, dataset), rowType)` runs the same queries; dataset queries are experimental (`@OptIn(ExperimentalWowApi::class)`).
+The body is a query of the [Query Language](../reference/query-language): a buyer's sales by status, say, is an `aggregate` grouped by `status` with a sum of `totalAmount`. Each caller reads only the rows of its own tenant, owner and space. In Kotlin, `QueryApi.of(caller).datasets(DatasetName.of(context, dataset), rowType)` runs the same queries.
 
 `wow.query.dataset.max-concurrent` (8) bounds how many dataset queries a node runs at once, under a bulkhead of their own, so analytics never take the warehouse the sink is writing to; a query beyond it waits briefly, then answers `429 wow.query.busy`. A dataset that is served but cannot be queried now answers `409 wow.query.dataset-unavailable`, and an unknown one `404 wow.query.dataset-not-found`.
 

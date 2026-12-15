@@ -14,7 +14,6 @@
 package me.ahoo.wow.query.policy
 
 import me.ahoo.wow.api.access.AccessPredicate
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
@@ -139,7 +138,6 @@ class DatasetPolicyDecision @InternalWowApi constructor(
  * [SensitivityLevel.CONFIDENTIAL] lineage back to plaintext ([DatasetPolicyDecisions.enforceConfidentialFloor]).
  */
 @WowSpi
-@OptIn(ExperimentalWowApi::class)
 fun interface DatasetPolicyResolver {
     /** Resolves enterprise policy restrictions for [caller] reading [dataset] via [action]. */
     suspend fun resolve(caller: Caller, dataset: QueryDataset, action: ReadAction): DatasetPolicyDecision
@@ -185,7 +183,6 @@ fun interface DatasetPolicyResolver {
  * `CONFIDENTIAL` lineage enforcement).
  */
 @WowSpi
-@OptIn(ExperimentalWowApi::class)
 object DatasetPolicyDecisions {
     /** Monotonically intersects [left] and [right] (tighten-only). */
     @JvmStatic

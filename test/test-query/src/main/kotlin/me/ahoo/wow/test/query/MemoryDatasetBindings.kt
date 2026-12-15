@@ -16,7 +16,6 @@ package me.ahoo.wow.test.query
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationQuery
@@ -48,7 +47,7 @@ import java.util.concurrent.ConcurrentHashMap
  * [InMemoryDatasetStorage], adding provisional cold-start simulation while keeping every read on the real
  * `QueryEngine` and `InMemoryQueryBackend` pipeline.
  */
-@OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
+@OptIn(InternalWowApi::class, WowSpi::class)
 internal class MemoryDatasetBindings(
     val storage: InMemoryDatasetStorage = InMemoryDatasetStorage(),
 ) : QueryBindings<QueryDataset>,
