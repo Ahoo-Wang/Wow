@@ -36,4 +36,13 @@ describe("the dev server's proxies", () => {
       ].target,
     ).toBe("http://127.0.0.1:54321");
   });
+
+  it("forward dataset and view-store routes when ESHOP_DATASETS_URL or ESHOP_VIEW_STORE_URL is set", () => {
+    const proxies = serviceProxies({
+      ESHOP_DATASETS_URL: "http://127.0.0.1:8090",
+      ESHOP_VIEW_STORE_URL: "http://127.0.0.1:8091",
+    });
+    expect(proxies["/wow/"].target).toBe("http://127.0.0.1:8090");
+    expect(proxies["/view-store/"].target).toBe("http://127.0.0.1:8091");
+  });
 });

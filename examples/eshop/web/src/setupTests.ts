@@ -46,8 +46,50 @@ class MemoryStorage implements Storage {
 }
 
 // The node-environment suites (generated.test.ts) have no window.
-if (typeof window !== "undefined")
+if (typeof window !== "undefined") {
   Object.defineProperty(window, "localStorage", {
     configurable: true,
     value: new MemoryStorage(),
   });
+
+  const globals = globalThis as Record<string, unknown>;
+  const VIEWPORT = { width: 1024, height: 768 };
+
+  class ResizeObserverStub {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element): void {
+      this.callback(
+        [{ target, contentRect: VIEWPORT } as unknown as ResizeObserverEntry],
+        this as unknown as ResizeObserver,
+      );
+    }
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+
+  class IntersectionObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+    takeRecords(): [] {
+      return [];
+    }
+  }
+
+  globals.ResizeObserver ??= ResizeObserverStub;
+  globals.IntersectionObserver ??= IntersectionObserverStub;
+  globals.matchMedia ??= (query: string): MediaQueryList =>
+    ({
+      matches: query.includes("prefers-reduced-motion: reduce"),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList;
+
+  HTMLCanvasElement.prototype.getContext = (() =>
+    null) as typeof HTMLCanvasElement.prototype.getContext;
+}

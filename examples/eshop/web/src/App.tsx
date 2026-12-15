@@ -26,6 +26,7 @@ import { USERS } from "@/shop/session";
 import { useSession } from "@/shop/session";
 import { useLoad, useTitle } from "@/shop/useLoad";
 import { AdminPage } from "@/pages/AdminPage";
+import { AnalyticsPage } from "@/pages/AnalyticsPage";
 import { BasketPage } from "@/pages/BasketPage";
 import { OrderPage } from "@/pages/OrderPage";
 import { OrdersPage } from "@/pages/OrdersPage";
@@ -105,6 +106,7 @@ function Shell() {
         ]
       : []),
     { to: "/orders", label: "Orders" },
+    { to: "/analytics", label: "Analytics" },
     ...(user.role === "employee" ? [{ to: "/admin", label: "Catalog admin" }] : []),
   ];
   return (
@@ -159,6 +161,7 @@ export const routes: RouteObject[] = [
       { path: "basket", element: <BasketPage /> },
       { path: "orders", element: <OrdersPage /> },
       { path: "orders/:id", element: <OrderPage /> },
+      { path: "analytics", element: <AnalyticsPage /> },
       { path: "admin", element: <AdminPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
