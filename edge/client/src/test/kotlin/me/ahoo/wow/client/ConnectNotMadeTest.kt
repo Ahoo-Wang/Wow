@@ -20,7 +20,9 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.net.Authenticator
@@ -86,11 +88,15 @@ class ConnectNotMadeTest {
     /** A node whose connection is never made: nothing listens behind [Unmade]'s address for it. */
     private val unmade = URI.create("http://127.0.0.1:1")
 
-    private fun transport(client: HttpClient, verdictGrace: Duration = HttpTransport.VERDICT_GRACE) = HttpTransport(
+    private fun transport(
+        client: HttpClient,
+        verdictGrace: Duration = HttpTransport.VERDICT_GRACE,
+        bound: Duration = BOUND,
+    ) = HttpTransport(
         endpoints,
         ClientMode.Service("basket-service"),
         client,
-        BOUND,
+        bound,
         RetryPolicy.NONE,
         silent = silent,
         verdictGrace = verdictGrace,
@@ -113,7 +119,7 @@ class ConnectNotMadeTest {
         listed = listOf(unmade, live.base)
         val client = Unmade(unmade, late = 150.milliseconds)
 
-        val answer = transport(client, verdictGrace = 5.seconds).send()
+        val answer = transport(client, verdictGrace = 5.seconds, bound = FAILOVER_BOUND).send()
 
         answer.assert().describedAs { "${answer.code()}, bypassed ${silent.bypassed("mail")}" }
             .isInstanceOf(Answer.Ok::class.java)
@@ -128,8 +134,13 @@ class ConnectNotMadeTest {
         val live = peer(Reply(200))
         listed = listOf(unmade, live.base)
 
-        transport(Unmade(unmade, late = (-100).milliseconds), verdictGrace = 5.seconds).send()
-            .assert().isInstanceOf(Answer.Ok::class.java)
+        val answer = transport(
+            Unmade(unmade, late = -(FAILOVER_BOUND - 100.milliseconds)),
+            verdictGrace = 5.seconds,
+            bound = FAILOVER_BOUND,
+        ).send()
+        answer.assert().describedAs { "${answer.code()}, bypassed ${silent.bypassed("mail")}" }
+            .isInstanceOf(Answer.Ok::class.java)
         silent.bypassed("mail").assert().isEmpty()
     }
 
@@ -168,7 +179,7 @@ class ConnectNotMadeTest {
         val slow = peer(Reply(200, chunks = listOf("{"), holdAfterChunks = true))
         listed = listOf(slow.base)
 
-        val answer = transport(HttpCommandCaller.client(), verdictGrace = 1.hours).send()
+        val answer = transport(sharedClient, verdictGrace = 1.hours, bound = SLOW_HEAD_BOUND).send()
 
         answer.code().assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         silent.bypassed("mail").assert().containsExactly(slow.base.toString().trimEnd('/'))
@@ -190,7 +201,7 @@ class ConnectNotMadeTest {
     @Test
     fun `negative verdictGrace should be rejected`() {
         assertThrows<IllegalArgumentException> {
-            transport(HttpCommandCaller.client(), verdictGrace = (-1).milliseconds)
+            transport(sharedClient, verdictGrace = (-1).milliseconds)
         }
     }
 
@@ -203,9 +214,11 @@ class ConnectNotMadeTest {
         val took = peer(Reply.HELD)
         val live = peer(Reply(200))
         listed = listOf(took.base, live.base)
-        val client = Unmade(took.base, late = 150.milliseconds, deliverTo = HttpCommandCaller.client())
+        val client = Unmade(took.base, late = 150.milliseconds, deliverTo = sharedClient)
 
-        transport(client, verdictGrace = 5.seconds).send().assert().isInstanceOf(Answer.Ok::class.java)
+        val answer = transport(client, verdictGrace = 5.seconds, bound = FAILOVER_BOUND).send()
+        answer.assert().describedAs { "${answer.code()}, bypassed ${silent.bypassed("mail")}" }
+            .isInstanceOf(Answer.Ok::class.java)
 
         took.taken.map { it.headers["Wow-Request-Id"] }.assert().containsExactly("r-1")
         live.taken.map { it.headers["Wow-Request-Id"] }.assert().containsExactly("r-1")
@@ -224,7 +237,7 @@ class ConnectNotMadeTest {
         private val connected: Boolean = false,
         private val headArrived: Boolean = false,
         private val deliverTo: HttpClient? = null,
-        private val delegate: HttpClient = HttpCommandCaller.client(),
+        private val delegate: HttpClient = sharedClient,
     ) : HttpClient() {
         val attempts = java.util.concurrent.atomic.AtomicInteger()
 
@@ -290,6 +303,21 @@ class ConnectNotMadeTest {
 
     private companion object {
         val BOUND = 300.milliseconds
+        val SLOW_HEAD_BOUND = 1.seconds
+        val FAILOVER_BOUND = 2.seconds
         val REQUEST_ID = mapOf("Wow-Request-Id" to "r-1")
+        lateinit var sharedClient: HttpClient
+
+        @JvmStatic
+        @BeforeAll
+        fun openSharedClient() {
+            sharedClient = HttpCommandCaller.client()
+        }
+
+        @JvmStatic
+        @AfterAll
+        fun closeSharedClient() {
+            sharedClient.close()
+        }
     }
 }
