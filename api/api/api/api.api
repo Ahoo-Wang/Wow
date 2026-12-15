@@ -49,21 +49,62 @@ public final class me/ahoo/wow/api/access/AccessOperator : java/lang/Enum {
 
 public final class me/ahoo/wow/api/access/AccessPolicy {
 	public final fun getAggregate ()Lme/ahoo/wow/api/aggregate/AggregateType;
+	public final fun getPolicyDigest ()Ljava/lang/String;
+	public final fun getPolicyMode ()Lme/ahoo/wow/api/access/AccessPolicyMode;
+	public final fun getReadRule ()Lme/ahoo/wow/api/access/AccessRule;
 	public final fun getStateType ()Ljava/lang/Class;
+	public final fun getWriteRule ()Lme/ahoo/wow/api/access/AccessRule;
 	public final fun read (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/aggregate/Ownership;)Lme/ahoo/wow/api/access/AccessPredicate;
 	public fun toString ()Ljava/lang/String;
 	public final fun write (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/aggregate/Ownership;)Lme/ahoo/wow/api/access/AccessPredicate;
 }
 
 public final class me/ahoo/wow/api/access/AccessPolicyBuilder {
+	public final fun allOf ([Lme/ahoo/wow/api/access/AccessRule;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun allowAll ()Lme/ahoo/wow/api/access/AccessRule;
+	public final fun anyOf ([Lme/ahoo/wow/api/access/AccessRule;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun callerApp ()Lme/ahoo/wow/api/access/AccessValue$Single;
+	public final fun callerClaim (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessValue$Single;
+	public final fun callerClaims (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessValue$Multiple;
+	public final fun callerHasRole (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun callerOwner ()Lme/ahoo/wow/api/access/AccessValue$Single;
+	public final fun callerSpace ()Lme/ahoo/wow/api/access/AccessValue$Single;
+	public final fun callerSubject ()Lme/ahoo/wow/api/access/AccessValue$Single;
+	public final fun callerTenant ()Lme/ahoo/wow/api/access/AccessValue$Single;
+	public final fun contains (Lme/ahoo/wow/api/access/AccessAttribute$Multiple;Ljava/lang/Object;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun contains (Lme/ahoo/wow/api/access/AccessAttribute$Multiple;Lme/ahoo/wow/api/access/AccessValue$Single;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun containsAny (Lme/ahoo/wow/api/access/AccessAttribute$Multiple;Ljava/util/Collection;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun containsAny (Lme/ahoo/wow/api/access/AccessAttribute$Multiple;Lme/ahoo/wow/api/access/AccessValue$Multiple;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun denyAll ()Lme/ahoo/wow/api/access/AccessRule;
+	public final fun eq (Lme/ahoo/wow/api/access/AccessAttribute$Single;Ljava/lang/Object;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun eq (Lme/ahoo/wow/api/access/AccessAttribute$Single;Lme/ahoo/wow/api/access/AccessValue$Single;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun isEmpty (Lme/ahoo/wow/api/access/AccessAttribute$Multiple;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun isIn (Lme/ahoo/wow/api/access/AccessAttribute$Single;Ljava/util/Collection;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun isIn (Lme/ahoo/wow/api/access/AccessAttribute$Single;Lme/ahoo/wow/api/access/AccessValue$Multiple;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun isNull (Lme/ahoo/wow/api/access/AccessAttribute$Single;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun not (Lme/ahoo/wow/api/access/AccessRule;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun ownerAndSpace ()Lme/ahoo/wow/api/access/AccessRule;
 	public final fun read (Lkotlin/jvm/functions/Function2;)V
+	public final fun read (Lme/ahoo/wow/api/access/AccessRule;)V
 	public final fun readWrite (Lkotlin/jvm/functions/Function2;)V
+	public final fun readWrite (Lme/ahoo/wow/api/access/AccessRule;)V
+	public final fun startsWith (Lme/ahoo/wow/api/access/AccessAttribute$Single;Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessRule;
+	public final fun startsWith (Lme/ahoo/wow/api/access/AccessAttribute$Single;Lme/ahoo/wow/api/access/AccessValue$Single;)Lme/ahoo/wow/api/access/AccessRule;
 	public final fun write (Lkotlin/jvm/functions/Function2;)V
+	public final fun write (Lme/ahoo/wow/api/access/AccessRule;)V
 }
 
 public final class me/ahoo/wow/api/access/AccessPolicyKt {
 	public static final fun accessPolicy (Ljava/lang/Class;Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/api/access/AccessPolicy;
 	public static synthetic fun accessPolicy$default (Ljava/lang/Class;Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/api/access/AccessPolicy;
+}
+
+public final class me/ahoo/wow/api/access/AccessPolicyMode : java/lang/Enum {
+	public static final field DECLARATIVE Lme/ahoo/wow/api/access/AccessPolicyMode;
+	public static final field DELEGATED Lme/ahoo/wow/api/access/AccessPolicyMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessPolicyMode;
+	public static fun values ()[Lme/ahoo/wow/api/access/AccessPolicyMode;
 }
 
 public abstract interface class me/ahoo/wow/api/access/AccessPredicate {
@@ -120,6 +161,68 @@ public final class me/ahoo/wow/api/access/AccessPredicate$Unknown : me/ahoo/wow/
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class me/ahoo/wow/api/access/AccessRule {
+}
+
+public final class me/ahoo/wow/api/access/AccessRule$AllOf : me/ahoo/wow/api/access/AccessRule {
+	public fun <init> (Ljava/util/List;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRules ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessRule$Allow : me/ahoo/wow/api/access/AccessRule {
+	public static final field INSTANCE Lme/ahoo/wow/api/access/AccessRule$Allow;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessRule$AnyOf : me/ahoo/wow/api/access/AccessRule {
+	public fun <init> (Ljava/util/List;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRules ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessRule$Comparison : me/ahoo/wow/api/access/AccessRule {
+	public fun <init> (Ljava/lang/String;Lme/ahoo/wow/api/access/AccessValueType;Lme/ahoo/wow/api/access/AccessOperator;Lme/ahoo/wow/api/access/AccessValue;)V
+	public synthetic fun <init> (Ljava/lang/String;Lme/ahoo/wow/api/access/AccessValueType;Lme/ahoo/wow/api/access/AccessOperator;Lme/ahoo/wow/api/access/AccessValue;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAttribute ()Ljava/lang/String;
+	public final fun getOperator ()Lme/ahoo/wow/api/access/AccessOperator;
+	public final fun getValue ()Lme/ahoo/wow/api/access/AccessValue;
+	public final fun getValueType ()Lme/ahoo/wow/api/access/AccessValueType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessRule$Deny : me/ahoo/wow/api/access/AccessRule {
+	public static final field INSTANCE Lme/ahoo/wow/api/access/AccessRule$Deny;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessRule$HasRole : me/ahoo/wow/api/access/AccessRule {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRole ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessRule$Not : me/ahoo/wow/api/access/AccessRule {
+	public fun <init> (Lme/ahoo/wow/api/access/AccessRule;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRule ()Lme/ahoo/wow/api/access/AccessRule;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessRule$OwnerAndSpace : me/ahoo/wow/api/access/AccessRule {
+	public static final field INSTANCE Lme/ahoo/wow/api/access/AccessRule$OwnerAndSpace;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class me/ahoo/wow/api/access/AccessScope {
 	public final fun allOf ([Lme/ahoo/wow/api/access/AccessPredicate;)Lme/ahoo/wow/api/access/AccessPredicate;
 	public final fun allowAll ()Lme/ahoo/wow/api/access/AccessPredicate;
@@ -137,6 +240,82 @@ public final class me/ahoo/wow/api/access/AccessScope {
 	public final fun not (Lme/ahoo/wow/api/access/AccessPredicate;)Lme/ahoo/wow/api/access/AccessPredicate;
 	public final fun ownerAndSpace (Lme/ahoo/wow/api/caller/Caller;)Lme/ahoo/wow/api/access/AccessPredicate;
 	public final fun startsWith (Lme/ahoo/wow/api/access/AccessAttribute$Single;Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessPredicate;
+}
+
+public abstract interface class me/ahoo/wow/api/access/AccessValue {
+}
+
+public final class me/ahoo/wow/api/access/AccessValue$CallerApp : me/ahoo/wow/api/access/AccessValue$Single {
+	public static final field INSTANCE Lme/ahoo/wow/api/access/AccessValue$CallerApp;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessValue$CallerClaim : me/ahoo/wow/api/access/AccessValue$Single {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessValue$CallerClaims : me/ahoo/wow/api/access/AccessValue$Multiple {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessValue$CallerOwner : me/ahoo/wow/api/access/AccessValue$Single {
+	public static final field INSTANCE Lme/ahoo/wow/api/access/AccessValue$CallerOwner;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessValue$CallerSpace : me/ahoo/wow/api/access/AccessValue$Single {
+	public static final field INSTANCE Lme/ahoo/wow/api/access/AccessValue$CallerSpace;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessValue$CallerSubject : me/ahoo/wow/api/access/AccessValue$Single {
+	public static final field INSTANCE Lme/ahoo/wow/api/access/AccessValue$CallerSubject;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessValue$CallerTenant : me/ahoo/wow/api/access/AccessValue$Single {
+	public static final field INSTANCE Lme/ahoo/wow/api/access/AccessValue$CallerTenant;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessValue$Literal : me/ahoo/wow/api/access/AccessValue$Single {
+	public fun <init> (Ljava/lang/Object;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/access/AccessValue$Literals : me/ahoo/wow/api/access/AccessValue$Multiple {
+	public fun <init> (Ljava/util/List;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValues ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class me/ahoo/wow/api/access/AccessValue$Multiple : me/ahoo/wow/api/access/AccessValue {
+}
+
+public abstract interface class me/ahoo/wow/api/access/AccessValue$Single : me/ahoo/wow/api/access/AccessValue {
+}
+
+public final class me/ahoo/wow/api/access/AccessValueType : java/lang/Enum {
+	public static final field BOOLEAN Lme/ahoo/wow/api/access/AccessValueType;
+	public static final field INT Lme/ahoo/wow/api/access/AccessValueType;
+	public static final field LONG Lme/ahoo/wow/api/access/AccessValueType;
+	public static final field STRING Lme/ahoo/wow/api/access/AccessValueType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessValueType;
+	public static fun values ()[Lme/ahoo/wow/api/access/AccessValueType;
 }
 
 public final class me/ahoo/wow/api/access/ScopeAccess {
