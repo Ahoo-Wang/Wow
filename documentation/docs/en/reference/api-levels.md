@@ -70,6 +70,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.cosec.CoSecCallerResolver` | class | `wow-cosec` |
 | `me.ahoo.wow.cosec.CoSecCommandAuthorizer` | class | `wow-cosec` |
 | `me.ahoo.wow.cosec.CoSecIdentity` | class | `wow-cosec` |
+| `me.ahoo.wow.cosec.CoSecIdentityCallerResolver` | class | `wow-cosec` |
 | `me.ahoo.wow.cosec.CoSecProblemRenderer` | class | `wow-cosec` |
 | `me.ahoo.wow.cosec.CoSecServiceRouteAuthorizer` | class | `wow-cosec` |
 | `me.ahoo.wow.spring.boot.security.CoSecAutoConfiguration` | class | `wow-spring-boot` |
@@ -281,6 +282,10 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.observe.QueryObserver` | interface | `wow-query` |
 | `me.ahoo.wow.query.policy.AccessRuleEvaluator` | object | `wow-query` |
 | `me.ahoo.wow.query.policy.AccessRuleJson` | object | `wow-query` |
+| `me.ahoo.wow.query.policy.ColumnAction` | class | `wow-query` |
+| `me.ahoo.wow.query.policy.DatasetPolicyDecision` | class | `wow-query` |
+| `me.ahoo.wow.query.policy.DatasetPolicyResolver` | interface | `wow-query` |
+| `me.ahoo.wow.query.policy.DatasetPolicyDecisions` | object | `wow-query` |
 | `me.ahoo.wow.query.resolve.ignoreCase` | val | `wow-query` |
 | `me.ahoo.wow.query.resolve.ResolvedField` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.MaskRule` | class | `wow-query` |
@@ -316,6 +321,10 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.store.QueryIndexReport` | class | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexBuild` | class | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueryOptions` | class | `wow-query` |
+| `me.ahoo.wow.client.AccessResolveRequest` | class | `wow-client` |
+| `me.ahoo.wow.client.AccessResolveResult` | class | `wow-client` |
+| `me.ahoo.wow.client.AccessResolveException` | class | `wow-client` |
+| `me.ahoo.wow.client.AccessResolveClient` | class | `wow-client` |
 | `me.ahoo.wow.test.server.publishStateEvent` | fun | `wow-test-spring-boot` |
 | `me.ahoo.wow.tck.ExactJson` | object | `wow-tck` |
 | `me.ahoo.wow.tck.MutableClock` | class | `wow-tck` |

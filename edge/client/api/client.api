@@ -1,3 +1,66 @@
+public final class me/ahoo/wow/client/AccessResolveClient {
+	public static final field ACCESS_RESOLVE_PATH Ljava/lang/String;
+	public static final field Companion Lme/ahoo/wow/client/AccessResolveClient$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Lme/ahoo/wow/client/EndpointResolver;Lkotlin/jvm/functions/Function2;Ljava/net/http/HttpClient;JJILkotlin/time/TimeSource$WithComparableMarks;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Lme/ahoo/wow/client/EndpointResolver;Lkotlin/jvm/functions/Function2;Ljava/net/http/HttpClient;JJILkotlin/time/TimeSource$WithComparableMarks;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun cacheSize ()I
+	public static final fun callerDigestOf (Lme/ahoo/wow/api/caller/Caller;)Ljava/lang/String;
+	public final fun invalidateAll ()V
+	public final fun resolve (Lme/ahoo/wow/api/caller/Caller;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class me/ahoo/wow/client/AccessResolveClient$Companion {
+	public final fun callerDigestOf (Lme/ahoo/wow/api/caller/Caller;)Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/client/AccessResolveException : java/lang/RuntimeException {
+	public fun <init> (Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getStatus ()Ljava/lang/Integer;
+}
+
+public final class me/ahoo/wow/client/AccessResolveRequest {
+	public static final field Companion Lme/ahoo/wow/client/AccessResolveRequest$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAggregate ()Lme/ahoo/wow/api/aggregate/AggregateType;
+	public final fun getPolicyVersion ()Ljava/lang/String;
+	public final fun getQueryType ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/client/AccessResolveRequest$Companion {
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
+	public static synthetic fun of$default (Lme/ahoo/wow/client/AccessResolveRequest$Companion;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/client/AccessResolveRequest;
+}
+
+public final class me/ahoo/wow/client/AccessResolveResult {
+	public static final field Companion Lme/ahoo/wow/client/AccessResolveResult$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAggregate ()Lme/ahoo/wow/api/aggregate/AggregateType;
+	public final fun getAuthorized ()Z
+	public final fun getDenyCode ()Ljava/lang/String;
+	public final fun getPolicyVersion ()Ljava/lang/String;
+	public final fun getPredicate ()Lme/ahoo/wow/api/access/AccessPredicate;
+	public final fun getTtlSeconds ()I
+	public fun hashCode ()I
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;ZLjava/lang/String;I)Lme/ahoo/wow/client/AccessResolveResult;
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;ZLjava/lang/String;Ljava/lang/String;I)Lme/ahoo/wow/client/AccessResolveResult;
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;ZLjava/lang/String;Lme/ahoo/wow/api/access/AccessPredicate;Ljava/lang/String;I)Lme/ahoo/wow/client/AccessResolveResult;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/client/AccessResolveResult$Companion {
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;ZLjava/lang/String;I)Lme/ahoo/wow/client/AccessResolveResult;
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;ZLjava/lang/String;Ljava/lang/String;I)Lme/ahoo/wow/client/AccessResolveResult;
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;ZLjava/lang/String;Lme/ahoo/wow/api/access/AccessPredicate;Ljava/lang/String;I)Lme/ahoo/wow/client/AccessResolveResult;
+	public static synthetic fun of$default (Lme/ahoo/wow/client/AccessResolveResult$Companion;Lme/ahoo/wow/api/aggregate/AggregateType;ZLjava/lang/String;Lme/ahoo/wow/api/access/AccessPredicate;Ljava/lang/String;IILjava/lang/Object;)Lme/ahoo/wow/client/AccessResolveResult;
+}
+
 public abstract interface class me/ahoo/wow/client/EndpointResolver {
 	public static final field Companion Lme/ahoo/wow/client/EndpointResolver$Companion;
 	public static final field NONE Lme/ahoo/wow/client/EndpointResolver;
