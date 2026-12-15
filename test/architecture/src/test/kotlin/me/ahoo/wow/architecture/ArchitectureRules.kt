@@ -125,6 +125,9 @@ object ArchitectureRules {
     val PLATFORM_MODULES =
         listOf(OPS_API, OPS_DOMAIN, VIEW_STORE_API, VIEW_STORE_DOMAIN, ANALYTICS_CATALOG_API, ANALYTICS_CATALOG_DOMAIN)
 
+    /** Shared runtime `/console-config.json` and `/view-store/...` relay for the platform's console servers (#9102). */
+    val CONSOLE_RELAY = WowProject("console-relay", "platform/console-relay")
+
     /** The ops service (roadmap 7.1a): an application of the Wow modules, on the Spring Boot host. */
     val OPS_SERVER = WowProject("ops-server", "platform/ops/ops-server")
 
@@ -136,10 +139,11 @@ object ArchitectureRules {
         WowProject("analytics-catalog-server", "platform/analytics/catalog/server")
 
     /**
-     * The platform's services (roadmap M7): applications of the Wow modules, as the eShop's servers are, not modules
-     * of the framework, so the rules of [MODULES] (Spring Boot only in the host, say) do not apply to them.
+     * The platform's services and their shared Spring Boot server helpers (roadmap M7, #9102): applications of the Wow
+     * modules, as the eShop's servers are, not modules of the framework, so the rules of [MODULES] (Spring Boot only in
+     * the host, say) do not apply to them.
      */
-    val PLATFORM_SERVERS = listOf(VIEW_STORE_SERVER, OPS_SERVER, ANALYTICS_CATALOG_SERVER)
+    val PLATFORM_SERVERS = listOf(CONSOLE_RELAY, VIEW_STORE_SERVER, OPS_SERVER, ANALYTICS_CATALOG_SERVER)
 
     val MODULES = listOf(
         ANNOTATIONS, API, MANIFEST, QUERY_API, SPI, KERNEL, RUNTIME, REACTOR, QUERY, POSTGRES, MONGO, KAFKA, CLICKHOUSE, ELASTICSEARCH,
@@ -359,13 +363,18 @@ object ArchitectureRules {
      * fixtures for its tests, and the compiler as its build-time processor ([SERVER_PROCESSORS]).
      */
     val ALLOWED_SERVER_DEPENDENCIES: Map<WowProject, Set<String>> = mapOf(
-        OPS_SERVER to setOf("ops-domain", "spring-boot", "kafka", "mongo", "postgres", "query", "cosec", "observability"),
+        CONSOLE_RELAY to setOf("spring-boot"),
+        OPS_SERVER to setOf(
+            "ops-domain", "console-relay", "spring-boot", "kafka", "mongo", "postgres", "query", "cosec",
+            "observability",
+        ),
         VIEW_STORE_SERVER to setOf(
             "view-store-domain", "spring-boot", "kafka", "mongo", "postgres", "query", "cosec", "observability",
         ),
         // ClickHouse: the warehouse its catalog reads (decision D241), whose client the host builds.
         ANALYTICS_CATALOG_SERVER to setOf(
-            "analytics-catalog-domain", "spring-boot", "mongo", "postgres", "clickhouse", "query", "cosec", "observability",
+            "analytics-catalog-domain", "console-relay", "spring-boot", "mongo", "postgres", "clickhouse", "query",
+            "cosec", "observability",
         ),
     ).mapValues { (_, allowed) -> allowed + SERVER_PROCESSORS }
 

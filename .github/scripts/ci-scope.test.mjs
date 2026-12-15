@@ -1464,3 +1464,18 @@ test('skills and validator changes turn on the skills scope, gated by ci-gate (#
   const gate = ci.split(/^ {2}ci-gate:$/m)[1] ?? '';
   assert.match(gate, /\bskills,/);
 });
+
+test('shared console-relay changes run JVM apps/platform shards and both console E2E suites (#9102)', () => {
+  const main =
+    'platform/console-relay/src/main/kotlin/me/ahoo/wow/platform/console/ConsoleViewStoreRoutes.kt';
+  const result = scopes([main]);
+  assert.equal(result.jvm, true);
+  assert.equal(result.opsConsole, true);
+  assert.equal(result.catalogConsole, true);
+  assert.equal(result.typescript, false);
+  // `:eshop-e2e` (in check shard `rest` and integration shard `eshop`) depends on `:ops-server`, which depends on `:console-relay`.
+  assert.deepEqual(jvmShards([main]), {
+    checkShards: ['apps', 'rest'],
+    integrationShards: ['eshop', 'platform'],
+  });
+});

@@ -14,30 +14,36 @@
 package me.ahoo.wow.ops.server
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.platform.console.ConsoleProperties
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spring.boot.ConfigurationMetadata
 import org.junit.jupiter.api.Test
+import kotlin.io.path.readText
 
 /**
- * The configuration metadata of the ops service's own keys, `META-INF/spring-configuration-metadata.json`, generated
- * from its properties class and its KDoc ([ConfigurationMetadata]): so the host knows the keys, refuses any other, and
- * every key has a description. `WOW_UPDATE_SNAPSHOTS=1` rewrites it.
+ * The ops service defines no configuration keys of its own: `wow.console.*` metadata ships in `:console-relay`
+ * (#9102). The server's own metadata file stays empty (no duplicate keys) while `:console-relay`'s metadata on the
+ * classpath supplies every `wow.console.view-store.*` key.
  */
 class OpsMetadataTest {
-    private val metadata = ConfigurationMetadata(
-        listOf(ConsoleProperties::class.java to ConsoleProperties.PREFIX),
-    )
-
     @Test
-    fun `the committed metadata should be what the properties class gives`() {
-        val (committed, expected) = metadata.committed()
-        committed.assert()
-            .describedAs("Run with ${ConfigurationMetadata.UPDATE}=1 to rewrite ${ConfigurationMetadata.FILE}.")
-            .isEqualTo(expected)
-    }
+    fun `ops-server should ship no duplicate metadata of its own and inherit console-relay metadata on the classpath`() {
+        val local = WowJson.mapper.readTree(ConfigurationMetadata.FILE.readText())
+        local["groups"].isEmpty.assert().isTrue()
+        local["properties"].isEmpty.assert().isTrue()
 
-    @Test
-    fun `every key should have a plain description`() {
-        metadata.undocumented().assert().isEmpty()
-        metadata.withIds().assert().isEmpty()
+        val classpathNames = javaClass.classLoader.getResources("META-INF/spring-configuration-metadata.json")
+            .asSequence()
+            .flatMap { url -> WowJson.mapper.readTree(url.readText())["properties"].values().asSequence() }
+            .map { it["name"].asString() }
+            .toSet()
+        classpathNames.assert().containsAll(
+            listOf(
+                "${ConsoleProperties.PREFIX}.view-store.enabled",
+                "${ConsoleProperties.PREFIX}.view-store.base-path",
+                "${ConsoleProperties.PREFIX}.view-store.upstream-url",
+                "${ConsoleProperties.PREFIX}.view-store.timeout",
+            ),
+        )
     }
 }

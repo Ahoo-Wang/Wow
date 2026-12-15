@@ -30,6 +30,7 @@ distributions {
 // writes its OpenAPI document and gates `check` on manifest/baseline.json (decision D76).
 dependencies {
     implementation(project(":ops-domain"))
+    implementation(project(":console-relay"))
     implementation("me.ahoo.wow:wow-spring-boot")
     // A Bean Validation provider: the host checks each command's constraints with it (decision D106).
     implementation("org.springframework.boot:spring-boot-starter-validation")
@@ -68,15 +69,6 @@ dependencies {
     // The same flow on PostgreSQL in a container (decision D196).
     integrationTestImplementation(sourceSets["test"].output)
     integrationTestImplementation("me.ahoo.wow:wow-tck-containers")
-}
-
-// The console relay's suite (OpsViewStoreRelayTest) runs against the view store service of this build, in a JVM of its
-// own, as the view store contract job runs it.
-val viewStoreLib = rootDir.resolve("platform/view-store/view-store-server/build/install/view-store-server/lib")
-tasks.named<Test>("integrationTest") {
-    dependsOn(":view-store-server:installDist")
-    inputs.dir(viewStoreLib).withPropertyName("viewStoreLib").withPathSensitivity(PathSensitivity.RELATIVE)
-    systemProperty("test.view-store.lib", viewStoreLib.absolutePath)
 }
 
 // `./gradlew :ops-server:run` is a local run: the `dev` profile joins whatever profiles `--args` activates (#7057), so

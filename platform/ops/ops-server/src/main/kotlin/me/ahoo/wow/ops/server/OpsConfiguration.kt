@@ -16,6 +16,8 @@ package me.ahoo.wow.ops.server
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
+import me.ahoo.wow.platform.console.ConsoleProperties
+import me.ahoo.wow.platform.console.ConsoleViewStoreRoutes
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver

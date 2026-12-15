@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.analytics.catalog.server
+package me.ahoo.wow.platform.console
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.wire.DevelopmentHeaders
@@ -25,18 +25,16 @@ import java.net.ServerSocket
 import java.util.UUID
 
 /**
- * The console's `/view-store/...` relay of the analytics catalog server, against the view store service of this build ([ViewStoreService]):
+ * The shared console `/view-store/...` relay against the view store service of this build ([ViewStoreService]):
  * what it forwards (the method, path, query and body, the caller's `Wow-*` identity, scope and wait, `If-Match`), what
  * it passes back unchanged (the service's answers and refusals), and what it hides (the service's URL). The relay's
- * timeouts and a stalled stream are held by `AnalyticsCatalogConsoleViewStoreTest`, against a server that stalls on purpose.
- *
- * Keep it textually parallel with `OpsViewStoreRelayTest` (#9102).
+ * timeouts and a stalled stream are held by `ConsoleViewStoreRoutesTest`, against a server that stalls on purpose.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class AnalyticsCatalogViewStoreRelayTest {
+class ConsoleViewStoreRelayIntegrationTest {
     private val service = ViewStoreService.start()
     private val node = startConsole(service.url)
-    private val console: WowHttp = node.server.http
+    private val console: WowHttp = node.http
 
     @AfterAll
     fun close() {
@@ -44,8 +42,8 @@ class AnalyticsCatalogViewStoreRelayTest {
         service.close()
     }
 
-    /** The analytics catalog server with its relay on, to [upstreamUrl]. */
-    private fun startConsole(upstreamUrl: String) = startCatalog(
+    /** The console relay host with its relay on, to [upstreamUrl]. */
+    private fun startConsole(upstreamUrl: String) = startConsoleRelay(
         "wow.console.view-store.enabled" to true,
         "wow.console.view-store.upstream-url" to upstreamUrl,
     )
@@ -132,7 +130,7 @@ class AnalyticsCatalogViewStoreRelayTest {
     fun `an unreachable service should be answered 502 without its URL, and an unsafe path 400 without calling it`() {
         val closed = ServerSocket(0).use { it.localPort }
         startConsole("http://127.0.0.1:$closed").use {
-            val http = it.server.http
+            val http = it.http
             val answer = http.post(VIEW_QUERY, """{"kind":"list"}""", ALICE)
             answer.status.assert().isEqualTo(BAD_GATEWAY)
             answer.header(CONTENT_TYPE).assert().isEqualTo(PROBLEM_JSON)

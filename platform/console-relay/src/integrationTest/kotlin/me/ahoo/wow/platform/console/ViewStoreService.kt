@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.ops.server
+package me.ahoo.wow.platform.console
 
 import me.ahoo.wow.test.server.WowHttp
 import java.io.File
@@ -26,8 +26,6 @@ import java.util.concurrent.TimeoutException
  * in [LIB_PROPERTY]) in a JVM of its own, as the view store contract job runs it: on the memory backend, in the
  * development profile, where it takes its callers from the `Wow-*` headers, every port bound to 0. The upstream of the
  * console's `/view-store/...` relay.
- *
- * Keep it textually parallel with its copy in the analytics catalog server's integration tests (#9102).
  */
 class ViewStoreService private constructor(
     private val process: Process,
@@ -76,7 +74,7 @@ class ViewStoreService private constructor(
                     LISTENING.find(line)?.let { port.complete(it.groupValues[1].toInt()) }
                 }
                 port.completeExceptionally(
-                    IllegalStateException("The view store service exited:\n${output.takeLast(4000)}")
+                    IllegalStateException("The view store service exited:\n${output.takeLast(4000)}"),
                 )
             }.apply { isDaemon = true }.start()
             val listening = try {

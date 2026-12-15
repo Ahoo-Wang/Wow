@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.analytics.catalog.server
+package me.ahoo.wow.platform.console
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.http.problem.Problem
@@ -55,7 +55,7 @@ internal data class ViewStoreConfigResponse(
  * Unauthenticated runtime console config (`GET /console-config.json`) and optional server-side `/view-store/...` relay
  * (registered only when `wow.console.view-store.enabled` is true and `wow.console.view-store.upstream-url` is set).
  */
-internal object ConsoleViewStoreRoutes {
+object ConsoleViewStoreRoutes {
     const val CONFIG_PATH: String = "/console-config.json"
     const val VIEW_STORE_PATH: String = "/view-store"
 

@@ -281,6 +281,10 @@ component_management:
       name: migrate-data
       paths:
         - migration/migrate-data/src/main/**
+    - component_id: console-relay
+      name: console-relay
+      paths:
+        - platform/console-relay/src/main/**
     - component_id: ops-api
       name: ops-api
       paths:
