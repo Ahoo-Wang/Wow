@@ -1,0 +1,103 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type {
+  DatasetClient,
+  DatasetEntry,
+  Problem,
+  RequestOptions,
+} from '@ahoo-wang/wow-client';
+import { useTaggedResource } from '../internal/useTaggedResource.js';
+
+const EMPTY_DATASETS: readonly DatasetEntry[] = [];
+
+/**
+ * Options for {@link useDatasets}.
+ *
+ * @experimental
+ */
+export interface UseDatasetsOptions {
+  /** Optional discovery tag filter (`GET /wow/dataset?tag=<tag>`). */
+  readonly tag?: string;
+  /** Whether to fetch on mount and when inputs change; `true` by default. */
+  readonly enabled?: boolean;
+  /** Additional request options forwarded to `client.listTagged(...)`. */
+  readonly requestOptions?: Omit<RequestOptions, 'signal'>;
+}
+
+/**
+ * Return value of {@link useDatasets}.
+ *
+ * @experimental
+ */
+export interface UseDatasetsReturn {
+  /** The datasets visible to the caller; empty until loaded. */
+  readonly datasets: readonly DatasetEntry[];
+  /** Current `ETag` version of the dataset list, when reported by the server. */
+  readonly version: string | undefined;
+  /** Whether a directory fetch is currently in flight. */
+  readonly loading: boolean;
+  /** Why the latest fetch failed, or `undefined`. */
+  readonly error: Error | undefined;
+  /** The RFC 9457 problem when `error` is a `WowProblemError`, else `undefined`. */
+  readonly problem: Problem | undefined;
+  /** Reloads the dataset directory conditionally via `If-None-Match`. */
+  readonly reload: () => Promise<void>;
+}
+
+/**
+ * Headless hook that discovers datasets from `GET /wow/dataset` via a
+ * {@link DatasetClient}, supporting optional `tag` filtering and `ETag`/304
+ * reloads.
+ *
+ * @param client - The {@link DatasetClient} to fetch through, or `null`/`undefined` to stay idle
+ * @param options - Optional tag filter, enable flag, and request options
+ * @experimental
+ */
+export function useDatasets(
+  client: DatasetClient | null | undefined,
+  options?: UseDatasetsOptions,
+): UseDatasetsReturn {
+  const tag = options?.tag;
+  const enabled = options?.enabled ?? true;
+  const active = client != null && enabled;
+  const resource = useTaggedResource<readonly DatasetEntry[]>({
+    active,
+    owner: client,
+    subKey: tag,
+    clearWhenInactive: client == null,
+    requestOptions: options?.requestOptions,
+    fetch: async (version, requestOptions) => {
+      const result = await client!.listTagged(version, {
+        ...requestOptions,
+        ...(tag ? { tag } : {}),
+      });
+      return result.notModified
+        ? result
+        : {
+            notModified: false,
+            version: result.version,
+            data: result.list.datasets,
+          };
+    },
+  });
+
+  return {
+    datasets: resource.data ?? EMPTY_DATASETS,
+    version: resource.version,
+    loading: resource.loading,
+    error: resource.error,
+    problem: resource.problem,
+    reload: resource.reload,
+  };
+}

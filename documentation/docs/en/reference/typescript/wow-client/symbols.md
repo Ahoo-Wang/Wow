@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 143 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 165 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -27,6 +27,7 @@ Every name `@ahoo-wang/wow-client` exports — 143 — with its kind and the fir
 | `CommandClient` | class | Sends commands to the command routes of a Wow service as its Manifest lists them (`POST /{context}/{aggregate}/{id}/{command}`, the route without `{id}` for a request that names none, `DELETE /{context}/{aggregate}/{id}` for `DeleteAggregate`): the Manifest the client is given, else the service's, fetched once (`GET /wow/manifest`). | — |
 | `CommandClientOptions` | interface | How a `CommandClient` sends, beside how it reaches the service. | — |
 | `CommandFailedError` | class | The command failed technically (`CommandResultStatus.FAILED`), thrown when `CommandRequest.throwOnFailed` is `true`. | — |
+| `CommandInput` | interface | One input property of a dataset reference command's flat body. | — |
 | `CommandManifest` | interface | A command of an aggregate or a context, and the routes that send it. | — |
 | `CommandOptions` | type | The options of a generated client's command method: a `CommandRequest` without what the method fixes, its command, body and type. | — |
 | `CommandRef` | interface | The aggregate a command names: an `AggregateRef` whose `id` is null while admission has not chosen it, as for a creation that leaves its id to the server and was refused before one was chosen. | — |
@@ -40,9 +41,18 @@ Every name `@ahoo-wang/wow-client` exports — 143 — with its kind and the fir
 | `ContextManifest` | interface | A bounded context: its aggregates, subscriptions, published streams, error codes and job commands. | — |
 | `CreateCommandOptions` | interface | The options of a command that may create its aggregate, with its id or not. | — |
 | `Creation` | type | Whether a command creates its aggregate. | — |
+| `DatasetActionRequest` | interface | Request body sent to `POST {actionsPath}/{field}/{command}`. | — |
+| `DatasetActionSendOptions` | interface | Options for `DatasetActionsClient.send`: forwards `Wow-Request-Id`, `Wow-Wait` / `Wow-Wait-Timeout`, `If-Match`, exact-number marks for the command payload, and standard request options. | — |
+| `DatasetActionTarget` | interface | Identifies the target aggregate instance for a dataset row action or live state preview. | — |
+| `DatasetActionsClient` | class | Client for dataset reference row actions and live state preview (`GET {actionsPath}`, `POST {actionsPath}/{field}/{command}`, and `GET {actionsPath}/{field}/state?id={id}&tenantId={tenantId?}`). | — |
+| `DatasetActionsSource` | type | Identifies a dataset's actions route: either a `DatasetEntry` (using its authoritative `actionsPath`) or an `actionsPath` string directly. | — |
 | `DatasetClient` | class | The datasets of a Wow service: registered at run time, so not in the Manifest. | — |
 | `DatasetEntry` | interface | One dataset of `GET /wow/dataset`. | — |
 | `DatasetList` | interface | What `GET /wow/dataset` answers: the datasets the caller sees. | — |
+| `DatasetListOptions` | interface | Options for listing datasets (`GET /wow/dataset`). | — |
+| `DatasetListResult` | type | Conditional read result of `GET /wow/dataset` (`ETag` / `304`): the dataset list and its current entity tag, or `notModified` when the caller's version is still current. | — |
+| `DatasetOpenResult` | interface | Result of `DatasetClient.open`: the dataset's capability descriptor, its `ETag` version when provided, and a query client pre-configured via `QueryModelClient.withDescriptor`. | — |
+| `DatasetTarget` | type | Identifies a dataset to open with `DatasetClient.open`: either a `DatasetEntry` (whose authoritative `path` is used verbatim, preserving federated BFF prefixes) or a `{ context, dataset }` pair. | — |
 | `DevelopmentCaller` | interface | Who a request comes from, as a development run of a Wow service reads it (`DevelopmentCallerHeaders`). | — |
 | `DevelopmentCallerHeaders` | const | The identity headers a development run of a Wow service reads the caller from (the host's development callers, in a profile of `wow.dev-profiles`, when CoSec is off): any client can set them, so a deployment never reads them. | — |
 | `ErrorInfo` | interface | Why a command was rejected or failed. | — |
@@ -78,6 +88,10 @@ Every name `@ahoo-wang/wow-client` exports — 143 — with its kind and the fir
 | `QueryManifest` | interface | A query model of an aggregate (snapshot, events) and its routes. | — |
 | `QueryModelClient` | class | Queries one query model of a Wow service: `POST {path}` with a body whose `kind` names the operation, `GET {path}` for the capability descriptor. | — |
 | `ReadAllPagesOptions` | interface | Options for `iterateAll` and `readAllPages`. | — |
+| `ReferenceActions` | interface | What `GET {actionsPath}` answers: the reference fields of a dataset and their available row commands. | — |
+| `ReferenceActionsResult` | type | Conditional read result of `GET {actionsPath}` (`ETag` / `304`): the discovered actions and current entity tag, or `notModified` when the caller's version is still current. | — |
+| `ReferenceCommand` | interface | One command offered on the aggregate a dataset reference field points to. | — |
+| `ReferenceField` | interface | One reference field of a dataset, the target aggregate it points to, whether live state preview is available, and the commands offered on it. | — |
 | `RefusedResult` | interface | A result that may not have succeeded, as a rejection or a problem carries it (`CommandRejectedError.result`, `WowProblemError.result`): a command refused before an aggregate id was decided names none (`CommandRef`). | — |
 | `RequestOptions` | interface | What every request may carry beside its own parameters. | — |
 | `RetryAdvice` | type | What a retry of a request answered with an error may do, as the error catalog declares it for the error's code and every problem carries it (`retry`): `none`, a retry fails alike; `same-request`, send it again with the same request id (`Wow-Request-Id`), so a command that did commit is answered as its duplicate; `new-request`, send it again as it is. | — |
@@ -120,6 +134,13 @@ Every name `@ahoo-wang/wow-client` exports — 143 — with its kind and the fir
 | `TransferOwner` | interface | The body of `wow.lifecycle.TransferOwner`. | — |
 | `TransferSpace` | interface | The body of `wow.lifecycle.TransferSpace`. | — |
 | `TransformedFrom` | interface | The command a request named before a transformer turned it into the one that ran. | — |
+| `ViewStoreAudienceCapabilities` | interface | Per-audience write capabilities reported by `GET /view-store/capabilities`. | — |
+| `ViewStoreAudienceWriteCapabilities` | interface | Write permissions for personal or shared views reported by `GET /view-store/capabilities`. | — |
+| `ViewStoreCapabilities` | interface | Wire contract for `GET /view-store/capabilities`, mapping 1:1 to view-store permissions so clients do not guess capabilities from role names. | — |
+| `ViewStoreDatasetWordingCapabilities` | interface | Dataset wording edit permissions reported by `GET /view-store/capabilities`. | — |
+| `ViewStoreLimits` | interface | Optional server-enforced storage limits reported by `GET /view-store/capabilities`. | — |
+| `ViewStorePreferenceCapabilities` | interface | View preference write permissions reported by `GET /view-store/capabilities`. | — |
+| `ViewStoreSystemCapabilities` | interface | Write permissions for stored system views reported by `GET /view-store/capabilities`. | — |
 | `Violation` | interface | Why a request broke a rule, one field or part at a time: a command's body that failed its validation, or a query the server refused (`QueryViolation` narrows its `code`). | — |
 | `WaitPlan` | class | How far a command is waited for, and for how long: the hops, in order, and a timeout in milliseconds. | — |
 | `WowClientDefaults` | type | Default `WowClientOptions` attached to a `Fetcher`, applied underneath any explicit per-client options passed to a client constructor. | — |
@@ -154,6 +175,7 @@ Every name `@ahoo-wang/wow-client` exports — 143 — with its kind and the fir
 | `setWowClientOptions` | function | Sets the default `WowClientOptions` (`basePath`, `defaultWaitMs`, `spaceHeader`) for every client sending through `fetcher` — and any derived fetcher created with `Object.create(fetcher)`. | — |
 | `stringifyJson` | function | `value` written as `JSON.stringify` writes it, but each string `marks` marks goes on the wire as the JSON number it spells, unquoted: `{"price": "19.99"}` marked `{price: true}` is `{"price":19.99}`. | — |
 | `textNumbersBy` | function | The marks of an object chosen by the string value of its member `discriminant`: `textNumbersBy('name', { 'shop.cart.ItemAdded': { body: { price: true } } })` reads an event by its name. | — |
+| `textNumbersFromDescriptor` | function | Derives `TextNumbers` marks for a query model's rows from its `QueryModelDescriptor`: | — |
 | `textNumbersMap` | function | The marks of a map's values (an object's dynamic keys), optionally beside declared `members`: `textNumbersMap(true)` reads every value of a `Record<string, int64>` as its exact text; `textNumbersMap(true, { color: {} })` keeps the declared `color` property unmarked while reading every other key as its exact text (#9030). | — |
 | `textNumbersOr` | function | The marks of a value that is either an exact number or an object or array marked `marks`: `textNumbersOr({ amount: true })` reads `12.50` and `{ "amount": 12.50 }` both as their text. | — |
 | `toWowProblemError` | function | The `WowProblemError` of an error a request rejected with: the fetcher's `ExchangeError` of a response that is not 2xx, read as a problem. | — |

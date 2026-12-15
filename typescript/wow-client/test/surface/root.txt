@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client — 143 names, from src/index.ts.
+# @ahoo-wang/wow-client — 165 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AccessAttributeManifest
@@ -13,6 +13,7 @@ type  AllPagesQuery
 value CommandClient
 type  CommandClientOptions
 value CommandFailedError
+type  CommandInput
 type  CommandManifest
 type  CommandOptions
 type  CommandRef
@@ -26,9 +27,18 @@ type  CommittedEvent
 type  ContextManifest
 type  CreateCommandOptions
 type  Creation
+type  DatasetActionRequest
+type  DatasetActionSendOptions
+type  DatasetActionTarget
+value DatasetActionsClient
+type  DatasetActionsSource
 value DatasetClient
 type  DatasetEntry
 type  DatasetList
+type  DatasetListOptions
+type  DatasetListResult
+type  DatasetOpenResult
+type  DatasetTarget
 type  DevelopmentCaller
 value DevelopmentCallerHeaders
 type  ErrorInfo
@@ -64,6 +74,10 @@ value QUERYABLE_SUBSCRIPTION
 type  QueryManifest
 value QueryModelClient
 type  ReadAllPagesOptions
+type  ReferenceActions
+type  ReferenceActionsResult
+type  ReferenceCommand
+type  ReferenceField
 type  RefusedResult
 type  RequestOptions
 type  RetryAdvice
@@ -106,6 +120,13 @@ type  TextNumbersOr
 type  TransferOwner
 type  TransferSpace
 type  TransformedFrom
+type  ViewStoreAudienceCapabilities
+type  ViewStoreAudienceWriteCapabilities
+type  ViewStoreCapabilities
+type  ViewStoreDatasetWordingCapabilities
+type  ViewStoreLimits
+type  ViewStorePreferenceCapabilities
+type  ViewStoreSystemCapabilities
 type  Violation
 value WaitPlan
 type  WowClientDefaults
@@ -140,6 +161,7 @@ value setDefaultWowClientOptions
 value setWowClientOptions
 value stringifyJson
 value textNumbersBy
+value textNumbersFromDescriptor
 value textNumbersMap
 value textNumbersOr
 value toWowProblemError

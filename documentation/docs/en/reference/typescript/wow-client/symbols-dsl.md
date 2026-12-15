@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client/dsl exports, generated from its T
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client/dsl` exports — 162 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client/dsl` exports — 165 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
 
 ::: v-pre
 
@@ -54,6 +54,8 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 162 — with its kind and the
 | `CursorQuery` | interface | The body of a forward-only cursor query, which `QueryModelClient.cursor` sends; build it with `cursorQuery`. | — |
 | `CursorQueryOptions` | type | What `cursorQuery` takes: a cursor query whose `filter` may be absent. | — |
 | `DEFAULT_PAGINATION` | const | Default pagination configuration. | — |
+| `DatasetAccessDescriptor` | interface | Caller-scoped row and column access summary attached to a dataset's `QueryModelDescriptor.access` so clients can gently communicate active data scoping and column masking. | — |
+| `DatasetJoinMaskDescriptor` | interface | Per-join conditional column masking summary reported inside `DatasetAccessDescriptor.joinMasks`. | — |
 | `DateDiffAggregationExpression` | interface | The time from the instant in `from` to the instant in `to`, `to − from`, in `unit`, as a signed decimal: negative when `to` is earlier, and no value when either is absent. | — |
 | `DateDiffUnit` | type, const | A `DateDiffUnit` value. | — |
 | `DateHistogramAggregationGroup` | interface | Calendar buckets over a time field in epoch milliseconds; `aggregation.dateHistogram`. | — |
@@ -151,6 +153,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 162 — with its kind and the
 | `SearchFilter` | type | Full-text search. | — |
 | `SearchFilterOptions` | interface | Options for `filter.search`. | — |
 | `SearchMode` | type, const | A `SearchMode` value. | — |
+| `SemanticMetricDescriptor` | interface | A predefined semantic business metric (KPI) declared on a dataset, carried at the top level of `QueryModelDescriptor.metrics` so it never collides with `analysis.metrics` (`AggregationMetricType[]`). | — |
 | `SensitivityDescriptor` | interface | How a sensitive field is protected. | — |
 | `SensitivityLevel` | type, const | A `SensitivityLevel` value. | — |
 | `SingleQuery` | interface | The body of a `single` query: the first match of the filter, or nothing; Kotlin's `SingleQuery`. | — |

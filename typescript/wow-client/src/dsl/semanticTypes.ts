@@ -142,6 +142,11 @@ export interface DurationSemantic {
 export type ReferenceSemantic = {
   /** The discriminator. */
   type: typeof QuerySemanticTypes.REFERENCE;
+  /**
+   * Optional sibling field path holding the referenced aggregate's tenant id,
+   * supporting cross-tenant aggregate references in wide tables.
+   */
+  tenantField?: string;
 } & (
   | {
       /** The referenced aggregate's bounded context. */

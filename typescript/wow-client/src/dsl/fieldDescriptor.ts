@@ -154,6 +154,16 @@ export interface SensitivityDescriptor {
    * filter, sort or search is refused with `PROTECTED_COMPARISON`.
    */
   comparable: boolean;
+  /**
+   * Whether aggregations (grouping, metrics, or metric filters) may inspect
+   * its raw value; `false` when protected against aggregation side channels.
+   */
+  aggregatable?: boolean;
+  /**
+   * How the field's value is masked in query results (such as `redact` or a
+   * masking strategy name); absent when not specified by the server.
+   */
+  mask?: string;
 }
 
 /** The filter operators a field admits. */
@@ -254,6 +264,18 @@ export interface FieldDescriptor {
    * never listed as a field of its own.
    */
   aliases: string[];
+  /**
+   * When `true`, clients keep every value of this numeric field as its exact
+   * JSON text (`string`) rather than passing through JavaScript `number`;
+   * when `false`, the field needs no exact-number handling; when absent,
+   * dataset clients fall back to overflow-only fidelity.
+   */
+  exactNumber?: boolean;
+  /**
+   * Logical field group name (such as a source entity or domain section) for
+   * organizing wide-table columns in UIs.
+   */
+  group?: string;
 }
 
 /**

@@ -504,6 +504,10 @@ export type EventStreamField =
 /**
  * One dataset of `GET /wow/dataset`.
  *
+ * `path` and `actionsPath` are authoritative routes (supporting federated BFF
+ * rewritten prefixes); clients must not probe actions when `actionsPath` is
+ * absent.
+ *
  * @experimental
  */
 export interface DatasetEntry {
@@ -512,8 +516,19 @@ export interface DatasetEntry {
   readonly context: string;
   readonly dataset: string;
   readonly title?: string | null;
-  /** The path of its query route. */
+  /** Human-readable description of the dataset, when declared. */
+  readonly description?: string;
+  /** The authoritative path of its query route. */
   readonly path: string;
+  /** Current descriptor version (matching the descriptor ETag), when provided. */
+  readonly version?: string;
+  /** Discovery tags for grouping and filtering datasets. */
+  readonly tags?: readonly string[];
+  /**
+   * Authoritative path of its reference row-actions route; absent when the
+   * dataset exposes no reference actions.
+   */
+  readonly actionsPath?: string;
 }
 
 /**
@@ -523,4 +538,90 @@ export interface DatasetEntry {
  */
 export interface DatasetList {
   readonly datasets: readonly DatasetEntry[];
+}
+
+/**
+ * Write permissions for personal or shared views reported by
+ * `GET /view-store/capabilities`.
+ */
+export interface ViewStoreAudienceWriteCapabilities {
+  /** Whether the caller may create views in this audience. */
+  readonly create: boolean;
+  /** Whether the caller may save updates to views in this audience. */
+  readonly save: boolean;
+  /** Whether the caller may rename views in this audience. */
+  readonly rename: boolean;
+  /** Whether the caller may delete views in this audience. */
+  readonly delete: boolean;
+}
+
+/**
+ * Write permissions for stored system views reported by
+ * `GET /view-store/capabilities`.
+ */
+export interface ViewStoreSystemCapabilities {
+  /** Whether the caller may create and edit stored system views. */
+  readonly edit: boolean;
+}
+
+/**
+ * Per-audience write capabilities reported by `GET /view-store/capabilities`.
+ */
+export interface ViewStoreAudienceCapabilities {
+  /** Personal view permissions. */
+  readonly personal: ViewStoreAudienceWriteCapabilities;
+  /** Shared view permissions. */
+  readonly shared: ViewStoreAudienceWriteCapabilities;
+  /** Stored system view permissions. */
+  readonly system: ViewStoreSystemCapabilities;
+}
+
+/**
+ * View preference write permissions reported by `GET /view-store/capabilities`.
+ */
+export interface ViewStorePreferenceCapabilities {
+  /** Whether the caller may persist view ordering. */
+  readonly reorder: boolean;
+  /** Whether the caller may persist the default view selection. */
+  readonly setDefault: boolean;
+}
+
+/**
+ * Dataset wording edit permissions reported by `GET /view-store/capabilities`.
+ */
+export interface ViewStoreDatasetWordingCapabilities {
+  /** Whether the caller may edit tenant-level dataset wording. */
+  readonly edit: boolean;
+}
+
+/**
+ * Optional server-enforced storage limits reported by
+ * `GET /view-store/capabilities`.
+ */
+export interface ViewStoreLimits {
+  /** Maximum page size accepted when listing views, when bounded. */
+  readonly maxPageSize?: number | null;
+  /** Maximum serialized size of one view configuration in bytes, when bounded. */
+  readonly maxViewConfigBytes?: number | null;
+  /** Additional backend-declared limit keys. */
+  readonly [limit: string]: number | null | undefined;
+}
+
+/**
+ * Wire contract for `GET /view-store/capabilities`, mapping 1:1 to view-store
+ * permissions so clients do not guess capabilities from role names.
+ */
+export interface ViewStoreCapabilities {
+  /** Whether the remote view store is available for the current caller. */
+  readonly available: boolean;
+  /** Per-audience write capabilities. */
+  readonly audiences: ViewStoreAudienceCapabilities;
+  /** Whether the caller may move views between personal and shared audiences. */
+  readonly changeAudience: boolean;
+  /** View ordering and default-selection permissions. */
+  readonly preferences: ViewStorePreferenceCapabilities;
+  /** Tenant-level dataset wording permissions. */
+  readonly datasetWording: ViewStoreDatasetWordingCapabilities;
+  /** Optional server-enforced storage limits. */
+  readonly limits?: ViewStoreLimits;
 }

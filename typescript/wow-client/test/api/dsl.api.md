@@ -365,6 +365,20 @@ export type CursorQueryOptions<FIELDS extends string = string> = Omit<CursorQuer
 };
 
 // @public
+export interface DatasetAccessDescriptor {
+    readonly joinMasks?: readonly DatasetJoinMaskDescriptor[];
+    readonly maskedColumns?: readonly string[];
+    readonly scoped: boolean;
+}
+
+// @public
+export interface DatasetJoinMaskDescriptor {
+    readonly columns: readonly string[];
+    readonly mode?: string;
+    readonly source: string;
+}
+
+// @public
 export interface DateDiffAggregationExpression<FIELDS extends string = string> {
     from: QueryField<FIELDS>;
     to: QueryField<FIELDS>;
@@ -673,7 +687,9 @@ export interface FieldDescriptor {
     deprecated?: QueryDeprecation;
     description?: string;
     enum?: EnumValueDescriptor[];
+    exactNumber?: boolean;
     filter: FieldFilterDescriptor;
+    group?: string;
     kind: QueryValueKind | (string & {});
     nullable: boolean;
     path: string;
@@ -1293,12 +1309,14 @@ export type QueryModel = (typeof QueryModels)[keyof typeof QueryModels] | (strin
 
 // @public
 export interface QueryModelDescriptor {
+    access?: DatasetAccessDescriptor;
     analysis: AnalysisDescriptor;
     constraints: ConstraintDescriptor[];
     dynamic: DynamicFieldDescriptor[];
     elements: ElementDescriptor[];
     fields: FieldDescriptor[];
     limits: LimitsDescriptor;
+    metrics?: readonly SemanticMetricDescriptor[];
     model: QueryModel;
     record: RecordDescriptor;
     timeZone: string;
@@ -1376,6 +1394,7 @@ export interface RecordDescriptor {
 // @public
 export type ReferenceSemantic = {
     type: typeof QuerySemanticTypes.REFERENCE;
+    tenantField?: string;
 } & ({
     contextName: string;
     aggregateName: string;
@@ -1447,9 +1466,21 @@ export const SearchMode: {
 export type SearchMode = (typeof SearchMode)[keyof typeof SearchMode];
 
 // @public
+export interface SemanticMetricDescriptor {
+    readonly description?: string;
+    readonly group?: string;
+    readonly metric: AggregationMetric;
+    readonly name: string;
+    readonly semantic?: QuerySemanticType;
+    readonly title?: string;
+}
+
+// @public
 export interface SensitivityDescriptor {
+    aggregatable?: boolean;
     comparable: boolean;
     level: SensitivityLevel | (string & {});
+    mask?: string;
 }
 
 // @public

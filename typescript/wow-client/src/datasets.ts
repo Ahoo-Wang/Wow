@@ -15,19 +15,17 @@ import type {
   DescriptorResult,
   QueryModelDescriptor,
 } from './dsl/descriptor.js';
-import {
-  pastDoubles,
-  pastSafeIntegers,
-  textNumbersMap,
-  type TextNumbers,
-} from './exactJson.js';
+import { textNumbersFromDescriptor } from './descriptorNumbers.js';
+import type { TextNumbers } from './exactJson.js';
 import { marksNumberAt } from './numberPaths.js';
 import { WowProblemError } from './problem.js';
 import {
+  entityTag,
   pathSegment,
   type RequestOptions,
   send,
   type WowClientOptions,
+  WowHeaders,
 } from './http.js';
 import {
   invalidQueryAnswer,
@@ -35,7 +33,62 @@ import {
   readQueryJson,
 } from './queries.js';
 import type { ShapeField } from './streams.js';
-import type { DatasetList } from './wire.js';
+import type { DatasetEntry, DatasetList } from './wire.js';
+
+/**
+ * Options for listing datasets (`GET /wow/dataset`).
+ *
+ * @experimental
+ */
+export interface DatasetListOptions extends RequestOptions {
+  /** Optional discovery tag filter (`?tag=<tag>`). */
+  readonly tag?: string;
+}
+
+/**
+ * Conditional read result of `GET /wow/dataset` (`ETag` / `304`): the dataset
+ * list and its current entity tag, or `notModified` when the caller's version
+ * is still current.
+ *
+ * @experimental
+ */
+export type DatasetListResult =
+  | {
+      readonly notModified: false;
+      readonly version?: string;
+      readonly list: DatasetList;
+    }
+  | {
+      readonly notModified: true;
+      readonly version: string;
+    };
+
+/**
+ * Identifies a dataset to open with {@link DatasetClient.open}: either a
+ * {@link DatasetEntry} (whose authoritative `path` is used verbatim,
+ * preserving federated BFF prefixes) or a `{ context, dataset }` pair.
+ *
+ * @experimental
+ */
+export type DatasetTarget =
+  | Pick<DatasetEntry, 'path'>
+  | { readonly context: string; readonly dataset: string };
+
+/**
+ * Result of {@link DatasetClient.open}: the dataset's capability descriptor,
+ * its `ETag` version when provided, and a query client pre-configured via
+ * {@link QueryModelClient.withDescriptor}.
+ *
+ * @experimental
+ */
+export interface DatasetOpenResult<
+  R = Record<string, unknown>,
+  FIELDS extends string = string,
+> {
+  readonly descriptor: QueryModelDescriptor;
+  readonly version?: string;
+  readonly client: QueryModelClient<R, FIELDS>;
+}
 
 /**
  * The datasets of a Wow service: registered at run
@@ -48,11 +101,15 @@ export class DatasetClient {
   /** @param options - How the service is reached */
   constructor(private readonly options: WowClientOptions = {}) {}
 
-  /** The datasets the caller sees, by name. */
-  async list(options?: RequestOptions): Promise<DatasetList> {
+  /**
+   * The datasets the caller sees, optionally filtered by `options.tag`
+   * (`GET /wow/dataset?tag=<tag>`).
+   */
+  async list(options?: DatasetListOptions): Promise<DatasetList> {
     const answer = await send(this.options, {
       method: 'GET',
       path: '/wow/dataset',
+      ...(options?.tag ? { query: { tag: options.tag } } : {}),
       numbers: {},
       options,
     });
@@ -61,6 +118,41 @@ export class DatasetClient {
       'dataset list',
       DATASET_LIST_FIELDS,
     );
+  }
+
+  /**
+   * Lists the datasets the caller sees, conditionally on a previously held
+   * `ETag` `version` (`If-None-Match`): a 304 response answers `notModified`.
+   */
+  async listTagged(
+    version?: string,
+    options?: DatasetListOptions,
+  ): Promise<DatasetListResult> {
+    const answer = await send(this.options, {
+      method: 'GET',
+      path: '/wow/dataset',
+      ...(options?.tag ? { query: { tag: options.tag } } : {}),
+      headers: {
+        [WowHeaders.IF_NONE_MATCH]:
+          version === undefined ? undefined : `"${version}"`,
+      },
+      numbers: {},
+      options,
+      notModified: true,
+    });
+    const tag = entityTag(answer.response);
+    if (answer.response.status === 304) {
+      return { notModified: true, version: tag ?? version ?? '' };
+    }
+    return {
+      notModified: false,
+      ...(tag === undefined ? {} : { version: tag }),
+      list: await readQueryJson<DatasetList>(
+        answer,
+        'dataset list',
+        DATASET_LIST_FIELDS,
+      ),
+    };
   }
 
   /**
@@ -73,7 +165,8 @@ export class DatasetClient {
    * A value of a decimal field (a `Decimal`, and a float, which a source
    * writes as its shortest text) is its exact text, in plain digits with its
    * scale, where a double does not hold it, and the `number` it is otherwise
-   * (#9023). Such a string goes back in a filter as the number it spells; a
+   * (#9023). Fields declaring `exactNumber: true` always read as exact text.
+   * Such a string goes back in a filter as the number it spells; a
    * `MIN`, `MAX` or `SUM` of a decimal field is a `number`. A field
    * declared to hold a string as well is read as JSON reads it, as on
    * earlier versions: a digit string read from it could be either, and one
@@ -103,6 +196,67 @@ export class DatasetClient {
       ? new DescribedQueryClient<R, FIELDS>(path, this.options)
       : new QueryModelClient<R, FIELDS>(path, this.options, textNumbers);
   }
+
+  /**
+   * Returns a query client bound directly to `entry.path`, treating `path` as
+   * the authoritative route (supporting federated BFF rewritten prefixes such
+   * as `/api/datasets/{upstream}/wow/dataset/{context}/{dataset}/query`).
+   *
+   * @typeParam R - The row's type.
+   * @typeParam FIELDS - The dataset's field paths.
+   * @param entry - A {@link DatasetEntry} (or `{ path }`) from `list()`
+   * @param textNumbers - Explicit exact-number marks in place of descriptor inference
+   */
+  fromEntry<R = Record<string, unknown>, FIELDS extends string = string>(
+    entry: Pick<DatasetEntry, 'path'>,
+    textNumbers?: TextNumbers,
+  ): QueryModelClient<R, FIELDS> {
+    const path = authoritativePath(entry.path);
+    return textNumbers === undefined
+      ? new DescribedQueryClient<R, FIELDS>(path, this.options)
+      : new QueryModelClient<R, FIELDS>(path, this.options, textNumbers);
+  }
+
+  /**
+   * Opens a dataset in one step: fetches its capability descriptor (`describe`)
+   * and returns `{ descriptor, version?, client }` where `client` has
+   * {@link QueryModelClient.withDescriptor} already applied.
+   *
+   * @typeParam R - The row's type.
+   * @typeParam FIELDS - The dataset's field paths.
+   * @param target - A {@link DatasetEntry} (preserving BFF `path`) or `{ context, dataset }`
+   * @param options - Request options forwarded to `describe()`
+   */
+  async open<R = Record<string, unknown>, FIELDS extends string = string>(
+    target: DatasetTarget,
+    options?: RequestOptions,
+  ): Promise<DatasetOpenResult<R, FIELDS>> {
+    const raw =
+      'path' in target
+        ? this.fromEntry<R, FIELDS>(target)
+        : this.dataset<R, FIELDS>(target.context, target.dataset);
+    const described = await raw.describe(undefined, options);
+    if (described.notModified) {
+      throw invalidQueryAnswer(
+        'describe',
+        'received 304 Not Modified without If-None-Match.',
+      );
+    }
+    return {
+      descriptor: described.descriptor,
+      ...(described.version === undefined
+        ? {}
+        : { version: described.version }),
+      client: raw.withDescriptor(described.descriptor),
+    };
+  }
+}
+
+function authoritativePath(path: string): string {
+  if (typeof path !== 'string' || path.trim() === '') {
+    throw new TypeError('Dataset entry path must be a non-empty string.');
+  }
+  return path;
 }
 
 const DATASET_LIST_FIELDS: readonly ShapeField[] = [
@@ -147,7 +301,7 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
           'its fields, their paths or their types are missing.',
         );
       }
-      this.described = descriptorNumbers(result.descriptor);
+      this.described = textNumbersFromDescriptor(result.descriptor);
     }
     return result;
   }
@@ -215,7 +369,8 @@ function markable(descriptor: unknown): boolean {
         text(field.path) &&
         texts(field.types) &&
         optional(field.aliases, texts) &&
-        optional(field.scope, text),
+        optional(field.scope, text) &&
+        optional(field.exactNumber, value => typeof value === 'boolean'),
     ) &&
     optional(dynamic, value =>
       each(
@@ -227,143 +382,5 @@ function markable(descriptor: unknown): boolean {
       ),
     ) &&
     optional(elements, value => each(value, element => text(element.path)))
-  );
-}
-
-/**
- * The marks of a member path, built up path by path: whether its own value
- * may be an integer a double would round (past 2^53, {@link pastSafeIntegers})
- * or a decimal a double does not hold ({@link pastDoubles}), its named members
- * and array items (`'*'`), and its dynamic map values (`map`, `{key}`).
- */
-interface Node {
-  integers: boolean;
-  doubles: boolean;
-  readonly members: Map<string, Node>;
-  map?: Node;
-}
-
-const node = (): Node => ({
-  integers: false,
-  doubles: false,
-  members: new Map(),
-});
-
-/**
- * The exact numbers of a dataset's records, as its descriptor declares
- * them (internal): each field, and each dynamic key's pattern, whose value
- * types hold an integer or a decimal, at its logical path and at each of
- * its aliases. An integer is read as its text past ±(2^53 − 1)
- * ({@link pastSafeIntegers}, #8975); a decimal where a double does not hold
- * it ({@link pastDoubles}, #9023), which a float a source writes as its
- * shortest text never is. An array of elements is crossed by `'*'`; a map's
- * `{key}` is marked with {@link textNumbersMap} (#9030), so filters and
- * aggregations on a key path stay exact without mistaking an array's items
- * for a map. `undefined` when no field holds either.
- */
-export function descriptorNumbers(
-  descriptor: QueryModelDescriptor,
-): TextNumbers | undefined {
-  const arrays = new Set<string>(
-    (descriptor.elements ?? []).map(element => element.path),
-  );
-  for (const field of descriptor.fields) {
-    if (typeof field.scope === 'string') arrays.add(field.scope);
-  }
-  const root = node();
-  const nodeAt = (path: string): Node => {
-    let at = root;
-    let prefix = '';
-    for (const segment of path.split('.')) {
-      at = segment === '{key}' ? mapStep(at) : step(at, segment);
-      prefix = prefix === '' ? segment : `${prefix}.${segment}`;
-      if (arrays.has(prefix)) at = step(at, '*');
-    }
-    return at;
-  };
-  const mark = (path: string, types: readonly string[]) => {
-    const at = nodeAt(path);
-    at.integers ||= types.includes('integer');
-    at.doubles ||= types.includes('decimal');
-  };
-  // A field that may also hold a string is left as JSON reads it: a digit
-  // string read from it could be either, and one written to it would change
-  // what it is compared with.
-  const exact = (types: readonly string[]) =>
-    (types.includes('integer') || types.includes('decimal')) &&
-    !types.includes('string');
-  // A map key a pattern excludes at one `{key}` slot is a field of its own,
-  // whose marks are its own: none unless it is declared a number, never the
-  // pattern's (#9162).
-  for (const entry of descriptor.dynamic ?? []) {
-    if (!exact(entry.types) || !entry.excludedKeys?.length) continue;
-    const segments = entry.pattern.split('.');
-    let slot = 0;
-    for (let index = 0; index < segments.length; index++) {
-      if (segments[index] !== '{key}') continue;
-      const keys = entry.excludedKeys[slot++];
-      if (!keys?.length) continue;
-      const prefix = segments.slice(0, index);
-      for (const key of keys) {
-        nodeAt([...prefix, key].join('.'));
-      }
-    }
-  }
-  for (const field of descriptor.fields) {
-    if (!exact(field.types)) continue;
-    mark(field.path, field.types);
-    // A query may name the field by an alias, which the server reads as its
-    // path: a filter's operand or a group's key on it is exact too.
-    for (const alias of field.aliases ?? []) mark(alias, field.types);
-  }
-  for (const entry of descriptor.dynamic ?? []) {
-    if (exact(entry.types)) mark(entry.pattern, entry.types);
-  }
-  return root.members.size === 0 && root.map === undefined
-    ? undefined
-    : marks(root);
-}
-
-function step(at: Node, name: string): Node {
-  let next = at.members.get(name);
-  if (next === undefined) {
-    next = node();
-    at.members.set(name, next);
-  }
-  return next;
-}
-
-function mapStep(at: Node): Node {
-  if (at.map === undefined) at.map = node();
-  return at.map;
-}
-
-/**
- * A node's marks: its members' and dynamic map values', and a number of its
- * own read as its text where a double would change it. A leaf's are its
- * items' too: a descriptor's types are an array's items', and an array of
- * arrays of numbers is not one a dataset serves.
- */
-function marks(at: Node): TextNumbers {
-  if (at.members.size === 0 && at.map === undefined) {
-    return at.integers || at.doubles ? own(at, { '*': own(at, {}) }) : {};
-  }
-  const named = members(at);
-  const compound =
-    at.map === undefined ? named : textNumbersMap(marks(at.map), named);
-  return own(at, compound as Record<string, TextNumbers>);
-}
-
-/** `members`, with the kinds of number `at` reads as its text. */
-function own(at: Node, members: Record<string, TextNumbers>): TextNumbers {
-  const doubles = at.doubles ? pastDoubles(members) : members;
-  return at.integers
-    ? pastSafeIntegers(doubles as Record<string, TextNumbers>)
-    : doubles;
-}
-
-function members(at: Node): Record<string, TextNumbers> {
-  return Object.fromEntries(
-    [...at.members].map(([name, child]) => [name, marks(child)]),
   );
 }

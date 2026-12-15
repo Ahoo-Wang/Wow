@@ -4,20 +4,32 @@
 
 ```ts
 
+import { AccessValues } from '@ahoo-wang/wow-client';
 import { AggregationQuery } from '@ahoo-wang/wow-client/dsl';
 import { AggregationResult } from '@ahoo-wang/wow-client/dsl';
+import { CommandResult } from '@ahoo-wang/wow-client';
 import { CountQuery } from '@ahoo-wang/wow-client/dsl';
 import { CountResult } from '@ahoo-wang/wow-client/dsl';
 import { CursorPage } from '@ahoo-wang/wow-client/dsl';
 import { CursorQuery } from '@ahoo-wang/wow-client/dsl';
+import { DatasetActionRequest } from '@ahoo-wang/wow-client';
+import { DatasetActionsClient } from '@ahoo-wang/wow-client';
+import { DatasetActionSendOptions } from '@ahoo-wang/wow-client';
+import { DatasetActionTarget } from '@ahoo-wang/wow-client';
+import { DatasetClient } from '@ahoo-wang/wow-client';
+import { DatasetEntry } from '@ahoo-wang/wow-client';
 import { ListQuery } from '@ahoo-wang/wow-client/dsl';
 import { ListResult } from '@ahoo-wang/wow-client/dsl';
 import { PagedList } from '@ahoo-wang/wow-client/dsl';
 import { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { Positioned } from '@ahoo-wang/wow-client';
 import { Problem } from '@ahoo-wang/wow-client';
+import { QueryModelClient } from '@ahoo-wang/wow-client';
+import { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
+import { ReferenceActions } from '@ahoo-wang/wow-client';
 import { RequestOptions } from '@ahoo-wang/wow-client';
 import { SingleQuery } from '@ahoo-wang/wow-client/dsl';
+import { Snapshot } from '@ahoo-wang/wow-client';
 import { StreamOptions } from '@ahoo-wang/wow-client';
 
 // @public
@@ -105,6 +117,47 @@ export interface UseCursorQueryReturn<R, FIELDS extends string = string, Q exten
 }
 
 // @public
+export function useDatasetActions(client: DatasetActionsClient | null | undefined, entry: Pick<DatasetEntry, 'actionsPath'> | string | null | undefined, options?: UseDatasetActionsOptions): UseDatasetActionsReturn;
+
+// @public
+export interface UseDatasetActionsOptions {
+    readonly enabled?: boolean;
+    readonly requestOptions?: Omit<RequestOptions, 'signal'>;
+}
+
+// @public
+export interface UseDatasetActionsReturn {
+    readonly actions: ReferenceActions | undefined;
+    readonly error: Error | undefined;
+    readonly loading: boolean;
+    readonly problem: Problem | undefined;
+    readonly readState: <S = unknown, A = AccessValues>(field: string, target: DatasetActionTarget, options?: RequestOptions) => Promise<Snapshot<S, A>>;
+    readonly reload: () => Promise<void>;
+    readonly send: <R = Record<string, unknown>>(field: string, command: string, request: DatasetActionRequest, options?: DatasetActionSendOptions) => Promise<CommandResult<R>>;
+    readonly version: string | undefined;
+}
+
+// @public
+export function useDatasets(client: DatasetClient | null | undefined, options?: UseDatasetsOptions): UseDatasetsReturn;
+
+// @public
+export interface UseDatasetsOptions {
+    readonly enabled?: boolean;
+    readonly requestOptions?: Omit<RequestOptions, 'signal'>;
+    readonly tag?: string;
+}
+
+// @public
+export interface UseDatasetsReturn {
+    readonly datasets: readonly DatasetEntry[];
+    readonly error: Error | undefined;
+    readonly loading: boolean;
+    readonly problem: Problem | undefined;
+    readonly reload: () => Promise<void>;
+    readonly version: string | undefined;
+}
+
+// @public
 export function useListQuery<R, FIELDS extends string = string>(options: UseListQueryOptions<R, FIELDS, ListQuery<FIELDS>>): UseListQueryReturn<R, FIELDS, ListQuery<FIELDS>>;
 
 // @public
@@ -130,6 +183,26 @@ export interface UsePagedQueryOptions<R, FIELDS extends string = string, Q exten
 
 // @public
 export interface UsePagedQueryReturn<R, FIELDS extends string = string, Q extends PagedQuery<FIELDS> = PagedQuery<FIELDS>> extends QueryHookReturn<Q, PagedList<R>> {
+}
+
+// @public
+export function useQueryDescriptor<R = Record<string, unknown>, FIELDS extends string = string>(client: QueryModelClient<R, FIELDS> | null | undefined, options?: UseQueryDescriptorOptions): UseQueryDescriptorReturn<R, FIELDS>;
+
+// @public
+export interface UseQueryDescriptorOptions {
+    readonly enabled?: boolean;
+    readonly requestOptions?: Omit<RequestOptions, 'signal'>;
+}
+
+// @public
+export interface UseQueryDescriptorReturn<R = Record<string, unknown>, FIELDS extends string = string> {
+    readonly descriptor: QueryModelDescriptor | undefined;
+    readonly error: Error | undefined;
+    readonly loading: boolean;
+    readonly problem: Problem | undefined;
+    readonly readyClient: QueryModelClient<R, FIELDS> | undefined;
+    readonly reload: () => Promise<void>;
+    readonly version: string | undefined;
 }
 
 // @public
