@@ -149,7 +149,7 @@ class MongoLogCollectionsTest : MongoLogFixtures() {
     @Test
     fun `an entry's _id is its position, a placeholder's too, and the position has no index of its own`(): Unit =
         runBlocking {
-            // Roadmap §6 item 17: `partition << 51 | sequence`, so a partition's entries are one range of _id. One
+            // `partition << 51 | sequence` packs a partition's entries into one range of _id. One
             // partition, so the second request meets the first.
             val context = MongoLogFixture.newContext()
             val log = MongoLogFixture.log(1, context)

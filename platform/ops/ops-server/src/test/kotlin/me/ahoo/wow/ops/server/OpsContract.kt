@@ -43,7 +43,7 @@ import org.junit.jupiter.api.assertThrows
 import java.util.UUID
 
 /**
- * The ops service end to end over HTTP (roadmap 7.1a, decision D141): an owning service's ledger publishes its entries
+ * The ops service end to end over HTTP (decision D141): an owning service's ledger publishes its entries
  * to `wow.ops.commands`, an operator finds them through the snapshot query routes and acts on them, and each action
  * goes back to the owning context's command topic as the ledger's system command. Each test works on a context of its
  * own, so the tests share the server without seeing each other's entries. It runs on the memory backend

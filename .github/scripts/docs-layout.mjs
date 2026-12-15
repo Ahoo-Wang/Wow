@@ -35,7 +35,7 @@ export const MARKDOWN_LOCATIONS = [
   /^typescript\/storybook\/docs\/scenarios\.md$/,
   // The eShop's developer-experience gaps, to close before M7.
   /^examples\/eshop\/DX-GAPS\.md$/,
-  // The TypeScript ledger and release runbooks (the JVM's ledger is the roadmap's §6).
+  // The TypeScript ledger and release runbooks.
   /^typescript\/(?:TODO|RELEASING|RELEASE_NOTES_TEMPLATE)\.md$/,
   // A minor release's notes draft, deleted once the release is published.
   /^typescript\/release-notes\/v[^/]+\.md$/,

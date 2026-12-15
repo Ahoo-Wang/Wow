@@ -44,7 +44,7 @@ const PACKAGE = 'package';
 // tests. Not a TypeScript scope. Decided apart from RULES, by JVM_PATH: the
 // Wow modules, their tests and spikes, the examples (the eShop, the Java
 // smoke test and the quickstart), the end-to-end benchmark (test/benchmarks, D224; not its README or
-// reports), the migration rehearsal's host and scripts (test/migration-rehearsal, roadmap 8c.1), the platform
+// reports), the migration rehearsal's host and scripts (test/migration-rehearsal), the platform
 // they import, the coverage reports ci.yml uploads (test/code-coverage-report:
 // coverageReport), and the root build and Gradle configuration every module
 // reads. Also every packaged file of the wow-service chart (Chart.yaml,
@@ -345,12 +345,12 @@ const RULES = [
     /^skills\/wow-(?:view-definition|view-host|client)\/(?!evals\/).+\.md$/,
     [DOCS],
   ],
-  // The ops console (roadmap 7.1b), a pnpm workspace member under the
+  // The ops console, a pnpm workspace member under the
   // platform: no package, story or site builds on it; the ops-console jobs
   // check it (OPS_CONSOLE_PATH), and the JVM jobs run with the ops server that
   // serves it (JVM_PATH).
   [/^platform\/ops\/console\//, []],
-  // The analytics catalog console (roadmap 7.2c), the same way: the
+  // The analytics catalog console, the same way: the
   // catalog-console jobs check it (CATALOG_CONSOLE_PATH).
   [/^platform\/analytics\/catalog\/console\//, []],
   // The site's samples compile against the eShop's committed generated

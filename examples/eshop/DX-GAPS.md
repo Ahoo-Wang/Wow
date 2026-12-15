@@ -1,6 +1,6 @@
 # eShop DX gaps
 
-This file lists the developer-experience gaps the eShop runs into (decision D159). The eShop is written as a Wow user would write it. That user reads only the public documentation (wow.ahoo.me, the `README`s) and the Skills (`skills/`). They do not read Wow's sources, design records or tests. Anything that user would find unclear, missing or awkward goes here. The gaps marked as blocking M7 must be closed before M7 starts (roadmap, M6e). This file is a ledger: delete an entry once its gap is closed.
+This file lists the developer-experience gaps the eShop runs into (decision D159). The eShop is written as a Wow user would write it. That user reads only the public documentation (wow.ahoo.me, the `README`s) and the Skills (`skills/`). They do not read Wow's sources, design records or tests. Anything that user would find unclear, missing or awkward goes here. The gaps marked as blocking M7 must be closed before M7 starts. This file is a ledger: delete an entry once its gap is closed.
 
 ## Format
 
@@ -25,7 +25,7 @@ Each entry gets a heading `### G<n>. <short title>`, followed by these fields:
 - **Workaround**: `OrderStockSaga` is a `@Saga`.
 - **Proposed fix**: Word the decision and the guide as "a saga". State plainly in the programming model page that sending a command makes the processor a saga.
 - **Blocks M7**: no.
-- **Met again**: in E.5. The guide now says it ("A reactor cannot send a command"), but the roadmap still calls the payment "a reactor over a simulated payment gateway". The gateway's answer becomes a command on the payment, so `PaymentGatewaySaga` is a saga that does the outside call itself.
+- **Met again**: in E.5. The guide now says it ("A reactor cannot send a command"), though earlier notes still called the payment "a reactor over a simulated payment gateway". The gateway's answer becomes a command on the payment, so `PaymentGatewaySaga` is a saga that does the outside call itself.
 
 ### G13. Tenants across services match only by convention
 

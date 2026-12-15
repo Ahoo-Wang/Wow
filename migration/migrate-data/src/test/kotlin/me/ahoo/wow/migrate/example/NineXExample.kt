@@ -39,8 +39,7 @@ import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
 
 /**
- * The 9.x example's data and its V10 port, the fixtures of the import tests (roadmap 8b.1: the 9.x example's data
- * imported).
+ * The 9.x example's data and its V10 port, the fixtures of the import tests.
  *
  * The streams under `ninex-example/` are what the 9.x example (`example-domain`, `example-api`) wrote for an order
  * (create, change address, pay, ship) and a cart (add two items, change a quantity, remove one), serialized by the 9.x

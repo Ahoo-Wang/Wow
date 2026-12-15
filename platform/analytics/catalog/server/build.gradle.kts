@@ -1,4 +1,4 @@
-description = "Wow analytics catalog: the analytics catalog service on the Spring Boot host (roadmap 9.3b)"
+description = "Wow analytics catalog: the analytics catalog service on the Spring Boot host"
 
 // The analytics catalog service (decisions D238, D241), in place of the 9.x analytics-catalog/ starter:
 // `./gradlew :analytics-catalog-server:run` starts it on the memory backend, its catalog on the ClickHouse
@@ -21,7 +21,7 @@ application {
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
-// The console (roadmap 7.2c), served by the server as static resources from the distribution's ui/ folder
+// The console, served by the server as static resources from the distribution's ui/ folder
 // (`spring.web.resources.static-locations`): `pnpm --filter wow-analytics-catalog-console... build` first, or the
 // folder is empty.
 distributions {
@@ -54,7 +54,7 @@ dependencies {
     implementation("me.ahoo.wow:wow-mongo")
     // The `postgres` profile: the sources' log and snapshots on PostgreSQL, their snapshot queries served there.
     implementation("me.ahoo.wow:wow-postgres")
-    // The `cosec` profile (roadmap P.15): CoSec reads the identity the CoSec gateway forwards, and the edge the caller.
+    // The `cosec` profile: CoSec reads the identity the CoSec gateway forwards, and the edge the caller.
     implementation("me.ahoo.wow:wow-cosec")
     implementation(libs.cosec.spring.boot)
     implementation(libs.cosec.webflux)

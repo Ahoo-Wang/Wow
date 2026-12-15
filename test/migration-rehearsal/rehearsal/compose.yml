@@ -1,4 +1,4 @@
-# The stores of the blue-green rehearsal (roadmap 8c.1): MongoDB, the 9.x example's event store and its compensation
+# The stores of the blue-green rehearsal: MongoDB, the 9.x example's event store and its compensation
 # service's database, and PostgreSQL, the V10 log migrate-data imports into. The images are the ones the repository's
 # tests already use. rehearse.sh starts them and removes them, with their volumes, after the run.
 name: wow-migration-rehearsal

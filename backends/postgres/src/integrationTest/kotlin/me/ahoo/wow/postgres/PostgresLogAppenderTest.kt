@@ -363,7 +363,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
     @Test
     fun `a group of several partitions is one statement, and a duplicate in one retries each partition alone`(): Unit =
         runBlocking {
-            // Roadmap §6 item 15: the append queue's mergers hand several partitions' groups to one call.
+            // The append queue's mergers hand several partitions' groups to one call.
             val counted = CountedDataSource(PostgresFixture.dataSource)
             val context = PostgresFixture.newContext()
             val log = PostgresEventLog(counted.dataSource, context, ACROSS).also { it.createSchema() }

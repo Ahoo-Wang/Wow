@@ -181,7 +181,7 @@ golden：`expected/eshop-manifest/`、`expected/openai-spec/.wow-generator.json`
 
 平方复杂度的根因（逐条增量改 ts-morph 文件）和 B4 之后的各阶段耗时见附录 §7。`pnpm --filter @ahoo-wang/wow-generator bench [spec ...]` 在构建后按阶段计时（配置、解析、Wow 模型、分析、发射、index、收尾、落盘），不进 CI；B7 之后 OpenAI 文档最大的一块是收尾（格式化、整理导入、类型导入、校验，约 0.57 秒），其次是解析文档（约 0.21 秒）。
 
-## 6. 从 Manifest 生成（roadmap 5a.3，2026-10-14）
+## 6. 从 Manifest 生成（2026-10-14）
 
 V10 的服务契约是 Manifest（D17、D73～D76），不是 OpenAPI。生成器在 9.x 的 OpenAPI 路径之外加一条 Manifest 路径，产物建在 `@ahoo-wang/wow-client` 上。
 
@@ -190,7 +190,7 @@ V10 的服务契约是 Manifest（D17、D73～D76），不是 OpenAPI。生成�
 - **布局。** 每个上下文一个目录：`types.ts`（它的聚合能达到的 `$defs`；两个上下文都达到的 schema 声明在第一个，另一个导入）、`contract.ts`（上下文常量、领域错误码与状态、订阅名、`<ctx>Wait` 跳构建器）、`manifest.ts`（路由清单）、`client.ts`（上下文客户端），以及有服务路由时的 `routes.ts`；每个聚合一个子目录：`aggregate.ts`（聚合常量、`state.*` 字段路径、事件联合）、`commandClient.ts`（路由常量、每个命令一个方法与它的 `…Stream`、聚合列出的生命周期命令）、`queryClient.ts`（列出快照模型时的快照查询客户端、事件查询客户端、状态客户端）。
 - **类型。** `$defs` 的键是类的二进制名，类型名取简单类名（`Outer$Inner` → `OuterInner`），冲突时逐级加包名限定（`one.Item`、`two.Item` → `OneItem`、`TwoItem`），包名用尽仍冲突才加序号。带类型参数的键（Kotlin 的 `Map<String, Any?>` 写成 `java.util.Map(java.lang.String,java.lang.Object)`，`List<Item>` 同理）不声明类型，在引用处原地写出（`Record<string, unknown>`、`Item[]`、`null | Record<string, unknown>`）：按最后一个类型参数取名会得到 `Object`、`String`，在 `types.ts` 里遮住同名的全局；它引用的类型照常导入（7.3a 后续，2026-10-14）。schema 到类型：`$ref`、`const`、`enum`、`oneOf`/`anyOf`（联合）、`allOf`（交叉）、`type` 数组（可空）、`items`、`prefixItems`（元组，其后是 `items` 的元素；没有 `items` 时是任意值，`items: false` 时没有）、`properties`（不在 `required` 里的可选）、`additionalProperties`（只有它时是 `Record`；与属性并存时索引签名是 `unknown`，类型化的索引签名必须容下每个属性的类型）。一个 schema 的关键字同时成立，类型是它们的交叉：引用、引用旁边写的关键字（递归子类型的判别属性）、组合（带 `@JsonUnwrapped` 成员的类自己的 `properties` 与 `allOf` 部分）；组合旁边只有 `type: object` 时不再写出（#7512）。写入方能写的每个关键字，生成器或读取，或说明为什么不读（`test/manifest/writerKeywords.test.ts`）。`$defs` 里找不到的引用是 `unknown` 并给一条警告。
 - **命令方法的形状。** 只有带 `{id}` 路由的命令收 `id` 作第一个参数；两条路由都有的（创建、挂载命令）把 `id` 放进可选的选项，给了走带 `{id}` 的路由；只有不带 `{id}` 路由的不收 `id`。命令 schema 不要求任何属性时正文可省（`= {}`）。与生命周期方法同名的领域命令加 `Command` 后缀。
-- **描述与生命周期正文（roadmap 5a.1c）。** Manifest 的 schema 带 `required`（Kotlin 非空且无默认值的属性，以及类体里非空的状态属性），所以生成的状态属性按实际可空性生成。命令的 `description` 写在方法 JSDoc 的第一行，schema 的 `description` 写在类型注释里。生命周期命令的正文始终使用 `@ahoo-wang/wow-client` 内置的类型（`LIFECYCLE_BODIES`），不从 `$defs` 生成类型或 `<Name>Input`；生命周期命令的 schema 有 `description` 时写在它方法的注释里。
+- **描述与生命周期正文。** Manifest 的 schema 带 `required`（Kotlin 非空且无默认值的属性，以及类体里非空的状态属性），所以生成的状态属性按实际可空性生成。命令的 `description` 写在方法 JSDoc 的第一行，schema 的 `description` 写在类型注释里。生命周期命令的正文始终使用 `@ahoo-wang/wow-client` 内置的类型（`LIFECYCLE_BODIES`），不从 `$defs` 生成类型或 `<Name>Input`；生命周期命令的 schema 有 `description` 时写在它方法的注释里。
 - **把关。** `test/manifests/` 提交了 eShop 五个服务 `GET /wow/manifest` 的应答；`test/goldens/manifestDocuments.test.ts` 把它们生成到 `expected/eshop-manifest/` 逐字节比对、在 `bundler` 与 `NodeNext` 下类型检查，并对桩 `fetch` 运行产物核对线协议；`test/probes/manifestTypes.test.ts`、`manifestAggregates.test.ts`、`manifestCommands.test.ts` 覆盖 eShop 没有的形状（各种 schema、名字冲突、跨上下文共用、缺失引用、拒绝的输入；聚合的访问属性与事件；命令的所有者、id 与生命周期命令）。
 
 ---

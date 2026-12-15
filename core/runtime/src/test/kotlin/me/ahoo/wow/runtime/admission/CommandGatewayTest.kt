@@ -38,7 +38,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Admission (design 02 §1; decisions D92–D97, D100, D106, D114, D115), including its security cases (roadmap 5b.1).
+ * Admission (design 02 §1; decisions D92–D97, D100, D106, D114, D115), including its security cases.
  */
 class CommandGatewayTest : CommandGatewayFixtures() {
     @Test

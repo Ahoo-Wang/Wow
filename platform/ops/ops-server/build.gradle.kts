@@ -1,4 +1,4 @@
-description = "Wow ops: the ops service on the Spring Boot host (roadmap 7.1a)"
+description = "Wow ops: the ops service on the Spring Boot host"
 
 // The aggregation and operation surface of every service's failure ledger (decisions D14, D141), in place of the 9.x
 // compensation server: `./gradlew :ops-server:run --args='--spring.profiles.active=kafka'` starts it on the memory
@@ -14,7 +14,7 @@ application {
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
-// The console (roadmap 7.1b), served by the server as static resources from the distribution's ui/ folder
+// The console, served by the server as static resources from the distribution's ui/ folder
 // (`spring.web.resources.static-locations`): `pnpm --filter wow-ops-console... build` first, or the folder is empty.
 distributions {
     main {
@@ -47,7 +47,7 @@ dependencies {
     implementation("me.ahoo.wow:wow-mongo")
     // The `postgres` profile: the entries' log and snapshots on PostgreSQL, their snapshot queries served there.
     implementation("me.ahoo.wow:wow-postgres")
-    // The `cosec` profile (roadmap P.15, decision D229 G-3): CoSec reads the identity the CoSec gateway forwards, and
+    // The `cosec` profile (decision D229 G-3): CoSec reads the identity the CoSec gateway forwards, and
     // the edge reads the operator from CoSec's security context; CoSec itself is the application's to bring.
     implementation("me.ahoo.wow:wow-cosec")
     implementation(libs.cosec.spring.boot)

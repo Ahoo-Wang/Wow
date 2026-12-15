@@ -38,7 +38,7 @@ import org.springframework.http.HttpMethod
 import tools.jackson.databind.JsonNode
 
 /**
- * `GET /wow/openapi` (roadmap 5a.2): the document of the routes the node serves, from the same Manifest; every route
+ * `GET /wow/openapi`: the document of the routes the node serves, from the same Manifest; every route
  * it lists is one the node routes, and what the routes answer holds to its schemas.
  */
 class OpenApiRouteTest {

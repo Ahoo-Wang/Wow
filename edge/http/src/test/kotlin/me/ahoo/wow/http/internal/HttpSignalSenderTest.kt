@@ -314,7 +314,7 @@ class HttpSignalSenderTest {
 
     @Test
     fun `a signal waits on a lagging origin as long as its wait does`(): Unit = runBlocking {
-        // The origin answers after 1.5 s, as one whose event loops lag under load did (roadmap §6 item 1): the
+        // The origin answers after 1.5 s, as one whose event loops lag under load did: the
         // wait has 5 s left, so its signal is still worth delivering.
         val taken = CopyOnWriteArrayList<WaitSignal>()
         InternalServer(

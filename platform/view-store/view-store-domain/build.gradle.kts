@@ -1,6 +1,6 @@
-description = "Wow view store: the view, view preferences and dataset wording aggregates (roadmap 7.2a)"
+description = "Wow view store: the view, view preferences and dataset wording aggregates"
 
-// The 9.x view store's domain (view-store/wow-view-store-domain), ported with the migration Skill (roadmap M7, H5).
+// The 9.x view store's domain (view-store/wow-view-store-domain), ported with the migration Skill.
 // The plugin `me.ahoo.wow` compiles the aggregates and the saga into kernel models, their binding index and the
 // module's Manifest fragment, and offers its contract to :view-store-api, as the eShop's domains do.
 plugins {

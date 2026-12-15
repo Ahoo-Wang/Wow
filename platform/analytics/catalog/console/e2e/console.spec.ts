@@ -21,7 +21,7 @@ import { CONNECTION, DATABASE, putTable, views } from "./warehouse.ts";
 import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
 
 /*
- * The analytics catalog console end to end (roadmap 7.2c): the console as
+ * The analytics catalog console end to end: the console as
  * the catalog server serves it, against the server's own routes on its
  * memory backend, its warehouse the server's warehouse simulator. Everything
  * the console does goes through the catalog as a data owner's would.

@@ -45,7 +45,7 @@ import org.junit.jupiter.api.Test
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.KotlinModule
 
-/** The lifecycle commands every model handles without user code (design 01 §6, roadmap 2.4). */
+/** The lifecycle commands every model handles without user code (design 01 §6). */
 class KernelLifecycleTest {
     private val codec = EventCodec()
     private val log = InMemoryEventLog()

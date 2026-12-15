@@ -58,7 +58,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Roadmap 8b.4 (decision D229 G-1): the 9.x compensation service's executions, as it stored them in its own MongoDB
+ * Compensation import (decision D229 G-1): the 9.x compensation service's executions, as it stored them in its own MongoDB
  * database, imported by the command line into the V10 service's failure ledger, after the 9.x example's streams.
  *
  * Without subscription mappings the check fails; with them, the unresolved executions park the order for their

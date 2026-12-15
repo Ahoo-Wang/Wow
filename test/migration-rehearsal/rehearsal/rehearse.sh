@@ -11,7 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# The blue-green rehearsal of roadmap 8c.1 (design 07 §3, decision D32): one complete 9.x → V10 cut-over of the 9.x
+# The blue-green migration rehearsal (design 07 §3, decision D32): one complete 9.x → V10 cut-over of the 9.x
 # example and of the view store it embeds, with both rollbacks, and before it an offline cut-over of the same data, the
 # default way (decision D267 ⑳). Two V10 hosts take over: the rehearsal host (context example) and the V10 view store
 # service (context view-store, platform/view-store), both on one PostgreSQL database. Every step is timed into

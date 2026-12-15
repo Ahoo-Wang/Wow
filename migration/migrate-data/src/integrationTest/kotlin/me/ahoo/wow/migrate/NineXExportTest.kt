@@ -35,7 +35,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Roadmap 8c.1's rollback after V10 has written (decision D32): the 9.x example imported into a V10 log on MongoDB,
+ * Rollback after V10 has written (decision D32): the 9.x example imported into a V10 log on MongoDB,
  * V10 then writes, and `export` writes those streams back to the 9.x MongoDB store as 9.x writes them, which the
  * import reads back as the same V10 streams; a run again writes nothing, and a V10-only type refuses it.
  */

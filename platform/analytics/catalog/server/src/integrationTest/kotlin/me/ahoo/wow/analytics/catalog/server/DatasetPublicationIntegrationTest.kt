@@ -32,7 +32,7 @@ import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.TimeUnit
 
 /**
- * A wide table end to end on a ClickHouse server (roadmap 9.3b): a Wow table the catalog adopts from its trusted
+ * A wide table end to end on a ClickHouse server: a Wow table the catalog adopts from its trusted
  * `wow_catalog` row and an analyst's table, joined, published into the datasets' database and queried through the
  * dataset route, each sensitive value masked as its source says, each tenant reading its own rows; then retired.
  */

@@ -1,4 +1,4 @@
-description = "Wow view store: the view store service on the Spring Boot host (roadmap 7.2a)"
+description = "Wow view store: the view store service on the Spring Boot host"
 
 // The 9.x standalone view store server (view-store/wow-view-store-server) on 10.x: `./gradlew :view-store-server:run`
 // starts it on the memory backend, `--args='--spring.profiles.active=postgres'` on PostgreSQL, `postgres,kafka` with the
@@ -35,7 +35,7 @@ dependencies {
     // command client) come in on wow.view-store.commands. Without wow.kafka.bootstrap-servers the node takes no Kafka
     // transport: in development its topics are in the JVM, elsewhere it needs none (decision D322).
     implementation("me.ahoo.wow:wow-kafka")
-    // The `cosec` profile (roadmap P.15, decision D229 G-3): CoSec reads the identity the CoSec gateway forwards, and
+    // The `cosec` profile (decision D229 G-3): CoSec reads the identity the CoSec gateway forwards, and
     // the edge reads the user and the app of its scope from CoSec's security context (decisions D232, D236); CoSec
     // itself is the application's to bring.
     implementation("me.ahoo.wow:wow-cosec")

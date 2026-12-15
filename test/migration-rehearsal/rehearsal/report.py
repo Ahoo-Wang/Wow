@@ -189,7 +189,7 @@ if any(step["step"].startswith("bench-") for step in steps):
     print("\n".join(lines))
     sys.exit(0)
 
-lines = ["# Blue-green rehearsal (roadmap 8c.1)", "", *jvms(), *([""] if data("jvms") else [])]
+lines = ["# Blue-green rehearsal", "", *jvms(), *([""] if data("jvms") else [])]
 seed = data("seed")
 seeded = data("ninex-seeded")
 lines += [

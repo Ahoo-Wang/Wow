@@ -21,7 +21,7 @@ import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/** Roadmap P.3: a handler's own in-process retry budget, from its `@Retry` and its processor's. */
+/** A handler's own in-process retry budget, from its `@Retry` and its processor's. */
 class HandlerRetryTest {
     @Test
     fun `an annotation that gives nothing is no budget`() {

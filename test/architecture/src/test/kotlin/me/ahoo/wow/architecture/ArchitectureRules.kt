@@ -102,44 +102,44 @@ object ArchitectureRules {
         SIMULATION,
     )
 
-    /** The ops context's API: its commands and events (roadmap 6.3f, 7.1a; decision D141). */
+    /** The ops context's API: its commands and events (decision D141). */
     val OPS_API = WowProject("ops-api", "platform/ops/ops-api")
 
     /** The ops domain: the `parked` aggregate, the read model of every service's failure ledger (decision D141). */
     val OPS_DOMAIN = WowProject("ops-domain", "platform/ops/ops-domain")
 
-    /** The view store's API: its commands, events and value types (roadmap 7.2a). */
+    /** The view store's API: its commands, events and value types. */
     val VIEW_STORE_API = WowProject("view-store-api", "platform/view-store/view-store-api")
 
-    /** The view store's domain: the view, view preferences and dataset wording aggregates (roadmap 7.2a). */
+    /** The view store's domain: the view, view preferences and dataset wording aggregates. */
     val VIEW_STORE_DOMAIN = WowProject("view-store-domain", "platform/view-store/view-store-domain")
 
-    /** The analytics catalog's API: the commands, events and value types of its data sources (roadmap 9.3b). */
+    /** The analytics catalog's API: the commands, events and value types of its data sources. */
     val ANALYTICS_CATALOG_API = WowProject("analytics-catalog-api", "platform/analytics/catalog/api")
 
     /** The analytics catalog's domain: the source aggregate and its warehouse catalog port (decisions D238, D241). */
     val ANALYTICS_CATALOG_DOMAIN =
         WowProject("analytics-catalog-domain", "platform/analytics/catalog/domain")
 
-    /** The platform modules (roadmap M7): domains of their own, built on the kernel as an application's domain is. */
+    /** The platform modules: domains of their own, built on the kernel as an application's domain is. */
     val PLATFORM_MODULES =
         listOf(OPS_API, OPS_DOMAIN, VIEW_STORE_API, VIEW_STORE_DOMAIN, ANALYTICS_CATALOG_API, ANALYTICS_CATALOG_DOMAIN)
 
     /** Shared runtime `/console-config.json` and `/view-store/...` relay for the platform's console servers (#9102). */
     val CONSOLE_RELAY = WowProject("console-relay", "platform/console-relay")
 
-    /** The ops service (roadmap 7.1a): an application of the Wow modules, on the Spring Boot host. */
+    /** The ops service: an application of the Wow modules, on the Spring Boot host. */
     val OPS_SERVER = WowProject("ops-server", "platform/ops/ops-server")
 
-    /** The view store service (roadmap 7.2a): an application of the Wow modules, on the Spring Boot host. */
+    /** The view store service: an application of the Wow modules, on the Spring Boot host. */
     val VIEW_STORE_SERVER = WowProject("view-store-server", "platform/view-store/view-store-server")
 
-    /** The analytics catalog service (roadmap 9.3b): an application of the Wow modules, on the Spring Boot host. */
+    /** The analytics catalog service: an application of the Wow modules, on the Spring Boot host. */
     val ANALYTICS_CATALOG_SERVER =
         WowProject("analytics-catalog-server", "platform/analytics/catalog/server")
 
     /**
-     * The platform's services and their shared Spring Boot server helpers (roadmap M7, #9102): applications of the Wow
+     * The platform's services and their shared Spring Boot server helpers (#9102): applications of the Wow
      * modules, as the eShop's servers are, not modules of the framework, so the rules of [MODULES] (Spring Boot only in
      * the host, say) do not apply to them.
      */
@@ -177,7 +177,7 @@ object ArchitectureRules {
     /**
      * The projects that are neither modules, platform services nor examples (review R2.5-7): the BOM, these
      * rules, the spikes H2 and H6, the Wow side of the end-to-end benchmark (decision D224) and the Wow 10 host of
-     * the blue-green migration rehearsal (roadmap 8c.1), and a third-party store on the public SPI alone. Spike H3, `:kernel-benchmarks`, ran the 9.x kernel beside
+     * the blue-green migration rehearsal, and a third-party store on the public SPI alone. Spike H3, `:kernel-benchmarks`, ran the 9.x kernel beside
      * the Wow 10 one and left with the 9.x code (decision D262).
      */
     val TOOLS = listOf(
@@ -250,7 +250,7 @@ object ArchitectureRules {
         CLICKHOUSE to setOf("spi", "query"),
         // query for the snapshot and events query backends (decisions D131, D235).
         ELASTICSEARCH to setOf("spi", "query"),
-        // The Manifest only (roadmap 5a.2); the eShop's domains only for the snapshot tests, which document its services.
+        // The Manifest only; the eShop's domains only for the snapshot tests, which document its services.
         OPENAPI to setOf("manifest") + ESHOP_CONTEXTS.map { "eshop-$it-domain" },
         // query for the query routes (06 §3, decisions D118, D127); openapi for GET /wow/openapi; client for the tests
         // only, which call the routes as a peer does (the main code shares only `:api`'s wire grammar, decision D286:
@@ -307,9 +307,9 @@ object ArchitectureRules {
         ),
         // Domain code's API only (decision D187); the compiler only for the tests, which compile a sample tree.
         MODELS to setOf("api", "compiler"),
-        // The event log on either first-class backend, which the import writes to (roadmap 8b.1); runtime for the
+        // The event log on either first-class backend, which the import writes to; runtime for the
         // node's assembly of a service's Manifest from its modules' fragments on the class path, and for the tests,
-        // which list and retry the imported parked entries as the ops routes do (roadmap 8b.4).
+        // which list and retry the imported parked entries as the ops routes do.
         MIGRATE_DATA to setOf("kernel", "postgres", "mongo", "runtime"),
         // kernel and reactor only for the tests, which compile the generated models.
         COMPILER to setOf("api", "manifest", "kernel", "reactor"),
@@ -341,7 +341,7 @@ object ArchitectureRules {
         SIMULATION to setOf("kernel", "runtime", "tck"),
         // A platform domain is an application's domain (decision D149): its API on wow-api, its domain on the kernel,
         // compiled by the compiler; never the runtime. The ops domain declares its state's times to the query engine
-        // (`@QueryTemporal`, roadmap 7.1c), as the eShop's catalog declares its indexes.
+        // (`@QueryTemporal`), as the eShop's catalog declares its indexes.
         OPS_API to setOf("api"),
         OPS_DOMAIN to setOf("ops-api", "kernel", "compiler", "query-api"),
         VIEW_STORE_API to setOf("api"),
@@ -359,7 +359,7 @@ object ArchitectureRules {
 
     /**
      * The project dependencies each platform service may declare: its domain, the host and the backends it runs on
-     * (decision D110: MongoDB, the default of deploy/, and PostgreSQL; Kafka for the commands other contexts send it), CoSec and OpenTelemetry for its production shape (roadmap P.15), the query module's test
+     * (decision D110: MongoDB, the default of deploy/, and PostgreSQL; Kafka for the commands other contexts send it), CoSec and OpenTelemetry for its production shape, the query module's test
      * fixtures for its tests, and the compiler as its build-time processor ([SERVER_PROCESSORS]).
      */
     val ALLOWED_SERVER_DEPENDENCIES: Map<WowProject, Set<String>> = mapOf(

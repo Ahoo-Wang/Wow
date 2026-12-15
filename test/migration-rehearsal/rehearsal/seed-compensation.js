@@ -1,4 +1,4 @@
-// The 9.x compensation service's unresolved executions of the rehearsal (roadmap 8c.1): `count` failed executions of
+// The 9.x compensation service's unresolved executions of the rehearsal: `count` failed executions of
 // the 9.x CartSaga.onOrderCreated, one per order the example created, written as the compensation service keeps them,
 // the snapshot of its `execution_failed` aggregate (migrate-data's README, "Compensation"). The 9.x compensation
 // service receives failures over Kafka, which the rehearsal's 9.x example runs without, so the rehearsal writes them

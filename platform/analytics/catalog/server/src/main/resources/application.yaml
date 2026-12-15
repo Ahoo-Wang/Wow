@@ -3,7 +3,7 @@ spring:
     name: analytics-catalog-service
   web:
     resources:
-      # The console (roadmap 7.2c, platform/analytics/catalog/console): the distribution's ui/ folder, or the console's
+      # The console (platform/analytics/catalog/console): the distribution's ui/ folder, or the console's
       # own build when the server runs from its project directory (`./gradlew :analytics-catalog-server:run`).
       static-locations: file:./ui/, file:../console/dist/
 server:
@@ -67,7 +67,7 @@ wow:
       base-path: ""
       upstream-url: ""
 ---
-# CoSec (roadmap P.15) behind the CoSec gateway (decision D296): the gateway verifies each request's credential and
+# CoSec behind the CoSec gateway (decision D296): the gateway verifies each request's credential and
 # forwards the identity it verified in CoSec-Identity, which CoSec's gateway mode here reads, with no secret, no
 # documents and no Redis; the edge reads the caller from it: its tenant, its id, its roles (analytics.catalog.admin,
 # analytics.catalog.approver, analytics.catalog.editor, analytics.catalog.viewer). CoSec decides no path here: what a

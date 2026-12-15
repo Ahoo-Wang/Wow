@@ -178,7 +178,7 @@ project(":test-matrix").projectDir = file("test/matrix")
 // The simulation of several writers (#8447): nodes of the kernel over one log, on a seeded virtual-time scheduler.
 include(":simulation")
 project(":simulation").projectDir = file("test/simulation")
-// The platform (roadmap M7): shared console view-store relay (#9102) and the ops context, the aggregation and
+// The platform: shared console view-store relay (#9102) and the ops context, the aggregation and
 // operation surface of every service's failure ledger (decision D141); work package 6.3f gives it its API and the
 // parked aggregate, 7.1a its service.
 include(":console-relay")
@@ -189,7 +189,7 @@ include(":ops-domain")
 project(":ops-domain").projectDir = file("platform/ops/ops-domain")
 include(":ops-server")
 project(":ops-server").projectDir = file("platform/ops/ops-server")
-// The view store (roadmap 7.2a): the view engine's saved views, view preferences and dataset wording, ported from the
+// The view store: the view engine's saved views, view preferences and dataset wording, ported from the
 // 9.x view-store/ (decision D146) with the migration Skill.
 include(":view-store-api")
 project(":view-store-api").projectDir = file("platform/view-store/view-store-api")
@@ -197,7 +197,7 @@ include(":view-store-domain")
 project(":view-store-domain").projectDir = file("platform/view-store/view-store-domain")
 include(":view-store-server")
 project(":view-store-server").projectDir = file("platform/view-store/view-store-server")
-// The analytics catalog (roadmap 9.3b, decisions D238, D241, D251): the control plane of the analytics platform, the
+// The analytics catalog (decisions D238, D241, D251): the control plane of the analytics platform, the
 // warehouse's data sources, their trust and review, and the wide tables built on them; in place of the 9.x
 // dataset-registry/.
 include(":analytics-catalog-api")
@@ -255,7 +255,7 @@ include(":quickstart")
 project(":quickstart").projectDir = file("examples/quickstart")
 include(":java-smoke")
 project(":java-smoke").projectDir = file("examples/java-smoke")
-// The 10.x side of the end-to-end architecture benchmark (decision D224, roadmap M7.5 B.0): the twin benchmark domain
+// The 10.x side of the end-to-end architecture benchmark (decision D224): the twin benchmark domain
 // and its server on Wow modules only. Never published.
 include(":benchmark-server")
 project(":benchmark-server").projectDir = file("test/benchmarks/server")

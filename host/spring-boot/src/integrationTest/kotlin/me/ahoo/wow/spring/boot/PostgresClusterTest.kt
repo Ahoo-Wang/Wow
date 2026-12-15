@@ -30,7 +30,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 
 /**
- * Two hosts of one service in one JVM, on one PostgreSQL database (roadmap 5b.3): each serves its public port and its
+ * Two hosts of one service in one JVM, on one PostgreSQL database: each serves its public port and its
  * internal port, so a command sent to one node runs on the owner of its partition, forwarded over real h2c, and the
  * owner's snapshot subscription signals the wait back to the node the command arrived at.
  *

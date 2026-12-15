@@ -15,7 +15,7 @@
 # on its own port and named localhost:<port>, so the members reach each other and a client on the host reaches them
 # under the same names through the published ports, on Docker Desktop and on Linux alike. A member that stops, as a
 # test's shutdown command stops it, is started again on the same data after RESTART_DELAY seconds: a crash and a
-# restart. Roadmap §6 item 18.
+# restart.
 #
 #   supervise.sh rs        three members of the replica set rs0 on 27101-27103
 #   supervise.sh sharded   mongos routers on 27200 and 27202; the config server cfg on 27201; shards sh1 (27211-27213),

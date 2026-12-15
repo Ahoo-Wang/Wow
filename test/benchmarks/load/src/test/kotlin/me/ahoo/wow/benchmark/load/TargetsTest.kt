@@ -23,7 +23,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.util.concurrent.atomic.AtomicInteger
 
-/** The open loop's nodes (roadmap §6 performance item 6): a stopped node is left out, and what it refused moves on. */
+/** The open loop's nodes: a stopped node is left out, and what it refused moves on. */
 class TargetsTest {
     private val answered = AtomicInteger()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {

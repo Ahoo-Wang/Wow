@@ -48,8 +48,8 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The long-horizon retries of parked entries, the operator's routes and the failure webhook on one host (roadmap
- * P.1), end to end over HTTP: `flaky` fails twice and then succeeds, `broken` always fails and may retry once.
+ * The long-horizon retries of parked entries, the operator's routes and the failure webhook on one host, end to end
+ * over HTTP: `flaky` fails twice and then succeeds, `broken` always fails and may retry once.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class HostParkedOpsTest {

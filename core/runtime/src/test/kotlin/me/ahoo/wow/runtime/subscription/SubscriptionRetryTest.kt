@@ -47,7 +47,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
 /**
- * The in-process retry budget of each subscription (roadmap P.3): the host's for its name, over its handler's own
+ * The in-process retry budget of each subscription: the host's for its name, over its handler's own
  * (`@Retry`), over the global one; a timeout counts as a failed attempt.
  */
 class SubscriptionRetryTest {

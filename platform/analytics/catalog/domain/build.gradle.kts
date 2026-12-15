@@ -1,4 +1,4 @@
-description = "Wow analytics catalog: the source aggregate and the warehouse catalog it reads (roadmap 9.3b)"
+description = "Wow analytics catalog: the source aggregate and the warehouse catalog it reads"
 
 // The analytics catalog's domain (decisions D238, D241). The plugin `me.ahoo.wow` compiles the aggregate into its
 // kernel model, the binding index and the module's Manifest fragment, and offers its contract to

@@ -52,7 +52,7 @@ class Invariant(val name: String, val description: String) {
     }
 }
 
-/** The invariants of C.1 (roadmap, decision D196), in the order the report lists them. */
+/** The soak invariants (decision D196), in the order the report lists them. */
 class Invariants {
     val exactlyOnce = Invariant(
         "commands.exactly-once",

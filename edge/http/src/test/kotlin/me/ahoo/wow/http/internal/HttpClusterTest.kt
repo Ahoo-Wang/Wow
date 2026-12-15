@@ -62,7 +62,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Two nodes of one service in one JVM, each serving its internal port on bare Reactor Netty and reaching the other's
- * through [HttpClusterChannel] and [HttpSignalSender] over h2c (roadmap 4.2b): they share an in-memory log and lease
+ * through [HttpClusterChannel] and [HttpSignalSender] over h2c: they share an in-memory log and lease
  * store, as nodes share their backend.
  */
 class HttpClusterTest {

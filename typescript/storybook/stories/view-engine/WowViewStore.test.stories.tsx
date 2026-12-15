@@ -46,7 +46,7 @@ import '@ahoo-wang/wow-view-engine/styles.css';
 
 /**
  * The record workbench on a Wow service, through
- * `@ahoo-wang/wow-view-store` (roadmap 7.3a): the views, the
+ * `@ahoo-wang/wow-view-store`: the views, the
  * preferences and the system views in the view store service, the rows through
  * a dataset query route (the dataset's client, the source as it is). The
  * service is the in-memory stand-in `wow-view-store`'s own suites run on,

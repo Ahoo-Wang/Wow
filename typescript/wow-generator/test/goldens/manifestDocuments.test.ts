@@ -33,7 +33,7 @@ import {
 } from '../support/generation';
 
 /**
- * The Manifests of the eShop's five services (roadmap 5a.3), as each server
+ * The Manifests of the eShop's five services, as each server
  * answers `GET /wow/manifest`, committed under test/manifests/, generate the
  * clients under expected/eshop-manifest/, byte for byte. Each is a copy of its
  * service's recorded baseline (`manifest/baseline.json`, which the build

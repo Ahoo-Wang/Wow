@@ -10,8 +10,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# The MongoDB backend's integration tests and TCK on a cluster (roadmap §6
-# item 18, decision D277): a replica set of three, whose failover tests step its
+# The MongoDB backend's integration tests and TCK on a cluster (decision D277):
+# a replica set of three, whose failover tests step its
 # primary down and kill it, and a sharded cluster of two shards of three behind
 # mongos, each in one container (test/mongo-cluster/cluster.sh). nightly.yml
 # dispatches it every night main moved; it can also be dispatched by hand.

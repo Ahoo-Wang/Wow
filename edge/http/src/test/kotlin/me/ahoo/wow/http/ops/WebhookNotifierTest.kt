@@ -68,7 +68,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-/** The webhook of parked entries (roadmap P.1), against a stub server on the loopback interface. */
+/** The webhook of parked entries, against a stub server on the loopback interface. */
 class WebhookNotifierTest {
     private val received = CopyOnWriteArrayList<Pair<Map<String, String>, String>>()
     private val status = AtomicInteger(200)

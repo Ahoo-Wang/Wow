@@ -260,7 +260,7 @@ class MongoFailuresTest {
     @Test
     fun `a write may have landed after a timeout, a failed socket or an unconfirmed write concern, not after an answer`() {
         // Finding A2-6, decision D271: an insert whose result is unknown leaves the outcome unknown. A write concern
-        // a stepping-down primary interrupted applied the write there (roadmap §6 item 18, the failover test).
+        // a stepping-down primary interrupted applied the write there (covered by the failover test).
         val interrupted = MongoNodeIsRecoveringException(
             BsonDocument("code", BsonInt32(INTERRUPTED_DUE_TO_REPL_STATE_CHANGE)),
             address,

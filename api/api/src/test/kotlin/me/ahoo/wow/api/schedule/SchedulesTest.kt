@@ -34,7 +34,7 @@ class SchedulesTest {
         ScheduleRule.after(1.minutes).assert().isEqualTo(ScheduleRule.After(60_000))
         ScheduleRule.After(60_000).firstDue(100).assert().isEqualTo(60_100)
         ScheduleRule.After(10).firstDue(Long.MAX_VALUE - 5).assert().isEqualTo(Long.MAX_VALUE)
-        // A cron rule is evaluated by the runtime (roadmap 6.8c).
+        // A cron rule is evaluated by the runtime.
         ScheduleRule.cron("0 0 9 * * *").assert().isEqualTo(ScheduleRule.Cron("0 0 9 * * *", "UTC", Misfire.COALESCE))
         ScheduleRule.Cron("0 0 9 * * *", "Asia/Shanghai", Misfire.CATCH_UP).firstDue(100).assert().isNull()
     }

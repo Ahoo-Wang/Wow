@@ -58,7 +58,7 @@ class LocalSignalSenderTest {
         }
         sender.send(Origin("order", "node-1"), WaitSignal(waitId = "w-5", result = result), DEADLINE)
         sender.send(Origin("order", "node-2"), WaitSignal(waitId = "w-4", result = result), DEADLINE)
-        // The remote sender is given the wait's deadline, which bounds its request (roadmap §6 item 1).
+        // The remote sender is given the wait's deadline, which bounds its request.
         sent.assert().containsExactly("node-2:w-4@$DEADLINE")
     }
 }

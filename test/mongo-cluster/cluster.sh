@@ -11,7 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# The MongoDB backend on a cluster (roadmap §6 item 18): a three-member replica set, or a sharded cluster of two
+# The MongoDB backend on a cluster: a three-member replica set, or a sharded cluster of two
 # three-member shards behind mongos, in one container (supervise.sh), and the backend's integration tests and TCK
 # against it. The tests take the cluster's URL from wow-test.mongo.url in place of their single-member container; the
 # replica set's failover tests run only on a cluster of three members. Runs on macOS's bash 3.2.

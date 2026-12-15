@@ -41,7 +41,7 @@ import org.springframework.web.bind.annotation.RestController
 import tools.jackson.databind.JsonNode
 
 /**
- * The springdoc bridge on the catalog service (decision D233, roadmap P.19): `/v3/api-docs` lists the catalog's Wow
+ * The springdoc bridge on the catalog service (decision D233): `/v3/api-docs` lists the catalog's Wow
  * routes beside an application controller and is an OpenAPI 3.1 document, the `wow` group lists the Wow routes alone,
  * Swagger UI opens with both and sends the caller's header, and a controller that takes a Wow route fails the startup.
  */

@@ -12,9 +12,9 @@
 #
 
 # Every night that main moved: the eShop's fault-injection soak (C.1),
-# soak.yml, the MongoDB backend on a replica set of three and a sharded cluster
-# (roadmap §6 item 18), mongo-cluster.yml, the eShop deployed on a kind cluster
-# (roadmap 9.3g, D317), ga-e2e.yml, the Storybook interactions in Firefox and
+# soak.yml, the MongoDB backend on a replica set of three and a sharded cluster,
+# mongo-cluster.yml, the eShop deployed on a kind cluster (decision D317),
+# ga-e2e.yml, the Storybook interactions in Firefox and
 # WebKit, typescript-storybook-browsers.yml, and a full ci.yml run on main,
 # which also runs the Node 22 jobs pull requests leave out. GitHub runs a schedule from the default branch only,
 # which main is.

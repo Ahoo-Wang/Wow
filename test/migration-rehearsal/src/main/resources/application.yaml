@@ -1,4 +1,4 @@
-# The V10 side of the blue-green rehearsal (roadmap 8c.1): one node on PostgreSQL, whose log migrate-data imported the
+# The V10 side of the blue-green rehearsal: one node on PostgreSQL, whose log migrate-data imported the
 # 9.x example into. rehearse.sh overrides the addresses and the ports on the command line.
 spring:
   application:

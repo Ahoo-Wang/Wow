@@ -36,7 +36,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * The built-in snapshot subscription (design 03 §3, roadmap 4.6) and the default wait it completes (D69).
+ * The built-in snapshot subscription (design 03 §3) and the default wait it completes (D69).
  */
 class SnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
     @Test

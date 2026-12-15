@@ -21,7 +21,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.hours
 
-/** Partitions start and stop one at a time as the node acquires and hands them off (roadmap 4.2, decision D71). */
+/** Partitions start and stop one at a time as the node acquires and hands them off (decision D71). */
 class SubscriptionPartitionTest {
     private val log = InMemoryEventLog(partitions = 4)
     private val appender = Appender(log)

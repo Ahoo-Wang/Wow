@@ -34,7 +34,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
 
-/** A batch of one aggregate's queued commands, decided in turn and committed with one append (roadmap §6 item 10). */
+/** A batch of one aggregate's queued commands, decided in turn and committed with one append. */
 class KernelBatchTest {
     private val ref = cartModel.type.ref("tenant", "cart-1")
     private var sequence = 0

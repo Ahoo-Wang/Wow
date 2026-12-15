@@ -32,7 +32,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * `@Retry` on a subscription processor and its handlers (roadmap P.3): the generated binding carries the budget, a
+ * `@Retry` on a subscription processor and its handlers: the generated binding carries the budget, a
  * handler's settings over its processor's, and the Manifest's subscription entry records it.
  */
 @OptIn(ExperimentalCompilerApi::class)

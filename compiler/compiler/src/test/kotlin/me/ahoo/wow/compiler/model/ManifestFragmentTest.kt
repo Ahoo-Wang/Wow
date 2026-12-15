@@ -23,7 +23,7 @@ import me.ahoo.wow.compiler.model.ManifestFragmentFixtures.read
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 
-/** Roadmap 5a.1: the model processor writes the module's Manifest fragment (decisions D73, D74). */
+/** The model processor writes the module's Manifest fragment (decisions D73, D74). */
 @OptIn(ExperimentalCompilerApi::class)
 class ManifestFragmentTest {
     @Test

@@ -16,7 +16,7 @@ package me.ahoo.wow.viewstore.server
 import me.ahoo.wow.tck.containers.WowContainers
 
 /**
- * The view store's contract on PostgreSQL (roadmap 7.2a, decision D196): the views' log and snapshots in a container,
+ * The view store's contract on PostgreSQL (decision D196): the views' log and snapshots in a container,
  * and their snapshot queries served there.
  */
 class ViewStorePostgresTest : ViewStoreContract() {
