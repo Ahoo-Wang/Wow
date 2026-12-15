@@ -1,0 +1,95 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.migrate
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.migrate.example.NineXExample
+import org.junit.jupiter.api.Test
+
+internal class MappingCheckStoreTest : MappingCheckFixtures() {
+    @Test
+    fun `every 9x PrepareKey the store holds is mapped once`() {
+        val mapping = ReservationMapping("order_no", "order.no", ownerId = "orderId")
+        val map = NineXExample.map.order { copy(reservations = listOf(mapping, mapping.copy(from = "order_code"))) }
+        val report = MappingCheck(MigrationPlan(map, NineXExample.manifest))
+            .check(example, mapOf("order_no" to 3L, "user_name" to 2L))
+        report.problems.assert().containsExactly(
+            "the 9.x PrepareKey user_name (2 keys) has no reservation mapping: its keys would be free in V10",
+        )
+        report.warnings.assert().contains("the 9.x store holds no PrepareKey order_code")
+        report.render().assert().contains("  PrepareKey order_no: 3 keys")
+    }
+
+    @Test
+    fun `deleted 9x instances of an aggregate whose map deletes none should warn, and not when it does`() {
+        val counted = mutableListOf<NineXAggregate>()
+        val deleted = { aggregate: NineXAggregate ->
+            counted += aggregate
+            if (aggregate == order) 2L else 0L
+        }
+        val report = MappingCheck(NineXExample.plan).check(example, deleted = deleted)
+        report.passed.assert().isTrue()
+        report.warnings.filter { "mark their instance deleted" in it }.assert().containsExactly(
+            "example-service.order: 2 9.x snapshots mark their instance deleted, but no event of the map deletes in " +
+                "V10, so V10 holds them alive: map the 9.x event that deleted them with \"lifecycle\": " +
+                "{ \"to\": \"wow.lifecycle.AggregateDeleted\" }, or to wow.lifecycle.AggregateDeleted when its " +
+                "class is gone",
+        )
+        counted.assert().containsExactlyInAnyOrder(order, NineXAggregate("example-service", "cart"))
+        // A map that deletes the order does not count its deleted snapshots.
+        counted.clear()
+        listOf(
+            EventMapping("order_deleted", to = Lifecycle.AGGREGATE_DELETED),
+            EventMapping(
+                "order_removed",
+                to = "OrderRemoved",
+                lifecycle = LifecycleMapping(Lifecycle.AGGREGATE_DELETED),
+            ),
+        ).forEach { deletion ->
+            val deleting = NineXExample.map.order { copy(events = events + deletion) }
+            MappingCheck(MigrationPlan(deleting, NineXExample.manifest)).check(example, deleted = deleted).warnings
+                .filter { "mark their instance deleted" in it }.assert().isEmpty()
+        }
+        counted.assert().doesNotContain(order)
+    }
+
+    @Test
+    fun `a collection the tail has no index on should warn with the command that creates it, not fail`() {
+        val report = MappingCheck(NineXExample.plan).check(
+            example,
+            commitTimeIndexes = mapOf("cart_event_stream" to "db.getCollection(\"cart_event_stream\").createIndex(…)"),
+        )
+        report.passed.assert().isTrue()
+        report.warnings.filter { "(createTime, _id)" in it }.assert().containsExactly(
+            "the 9.x collection cart_event_stream has no (createTime, _id) index, which the tail reads it by and " +
+                "refuses to start without: create it on the 9.x side before the cut-over, " +
+                "db.getCollection(\"cart_event_stream\").createIndex(…), or set \"source\": { \"createCommitTimeIndex\": " +
+                "true } to let the tail create it, a write to the 9.x store",
+        )
+    }
+
+    @Test
+    fun `a collection without the index the import walks it in should fail with the command that creates it`() {
+        val report = MappingCheck(NineXExample.plan).check(
+            example,
+            walkIndexes = mapOf("cart_event_stream" to "db.getCollection(\"cart_event_stream\").createIndex(…)"),
+        )
+        report.passed.assert().isFalse()
+        report.problems.assert().containsExactly(
+            "the 9.x collection cart_event_stream has no (aggregateId, version) index, which 9.x creates and the " +
+                "import walks it in: create it on the 9.x side, db.getCollection(\"cart_event_stream\").createIndex(…)",
+        )
+    }
+}
