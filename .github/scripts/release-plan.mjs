@@ -29,8 +29,8 @@ import { distTag, newestOfLine } from './publish-npm.mjs';
 //   stable version of that minor line. When it is the latest line (the highest
 //   stable v* tag, publish-npm.mjs distTag), npm publishes it under `latest`,
 //   the images get `latest` and its GitHub release is marked latest; the
-//   highest patch of an older line gets `release-<major>.<minor>` and moves
-//   neither `latest`; a superseded older patch gets
+//   highest patch of an older line gets `release-<major>.<minor>` and does not
+//   move `latest`; a superseded older patch gets
 //   `release-<major>.<minor>.<patch>` and moves neither `latest` nor
 //   `release-<major>.<minor>`.
 
