@@ -190,8 +190,12 @@ class ClickHouseServerVersionTest {
                 query(ClickHouseServerVersion.VERSION_QUERY, any<Map<String, Any>>(), any<QuerySettings>())
             } answers { jsonResponse("""{"version":"24.12.1.1"}""") }
             every {
-                query(match { it.startsWith("SELECT engine FROM system.tables") }, any<Map<String, Any>>(), any<QuerySettings>())
-            } answers { jsonResponse("""{"engine":"MergeTree"}""") }
+                query(
+                    match { it.startsWith("SELECT engine, engine_full FROM system.tables") },
+                    any<Map<String, Any>>(),
+                    any<QuerySettings>(),
+                )
+            } answers { jsonResponse("""{"engine":"MergeTree","engine_full":"MergeTree ORDER BY id"}""") }
             every {
                 query(match { it.startsWith("SELECT name, type FROM system.columns") }, any<Map<String, Any>>(), any<QuerySettings>())
             } answers { jsonResponse("""{"name":"id","type":"String"}""", """{"name":"tenant_id","type":"String"}""") }
