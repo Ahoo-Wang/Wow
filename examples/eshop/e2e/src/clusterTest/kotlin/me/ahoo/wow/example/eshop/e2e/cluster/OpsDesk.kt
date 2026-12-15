@@ -13,7 +13,11 @@
 
 package me.ahoo.wow.example.eshop.e2e.cluster
 
-import me.ahoo.wow.example.eshop.e2e.json
+import kotlinx.coroutines.flow.toList
+import me.ahoo.wow.api.query.dsl.listQuery
+import me.ahoo.wow.api.read.snapshots
+import me.ahoo.wow.ops.api.parked.OpsContract
+import me.ahoo.wow.ops.api.parked.ParkedStateView
 import java.time.Instant
 
 /**
@@ -35,29 +39,26 @@ class OpsDesk(private val kube: Kube, private val report: ClusterReport, private
         kube.pods("eshop-payment-service").filter { !it.deleting }.forEach { pod ->
             kube.exec(
                 pod.name,
-                *command
+                *command,
             ).let { check(it.ok) { "${command.joinToString(" ")} in ${pod.name}: ${it.err}" } }
         }
     }
 
     /** The ids of the entries ops lists as exhausted that failed since [since], as an operator queries them. */
-    fun exhausted(since: Long): List<String> {
-        val filter = """{"op":"and","operands":[{"op":"eq","field":"state.context","value":"eshop-payment"},""" +
-            """{"op":"eq","field":"state.status","value":"exhausted"},{"op":"gte","field":"state.failedAt","value":$since}]}"""
-        val answer = shop.post("/ops/parked/snapshot/query", """{"kind":"list","filter":$filter}""", Who.OPERATOR)
-        check(
-            answer.status == ShopFlows.OK
-        ) { "the ops query answered ${answer.status}: ${answer.body.take(ShopFlows.BODY)}" }
-        return json.readTree(answer.body)["list"].values().map { it["aggregateId"].asString() }
+    fun exhausted(since: Long): List<String> = shop.query(Who.OPERATOR) {
+        snapshots<ParkedStateView>().list(
+            listQuery {
+                filter {
+                    OpsContract.Parked.STATE__CONTEXT eq "eshop-payment"
+                    OpsContract.Parked.STATE__STATUS eq "exhausted"
+                    OpsContract.Parked.STATE__FAILED_AT gte since
+                }
+            },
+        ).toList().map { it.ref.id }
     }
 
-    fun entry(id: String): tools.jackson.databind.JsonNode? {
-        val answer = shop.get("/ops/parked/$id/state", Who.OPERATOR)
-        if (answer.status == ShopFlows.NOT_FOUND) return null
-        check(
-            answer.status == ShopFlows.OK
-        ) { "GET the ops view of $id answered ${answer.status}: ${answer.body.take(ShopFlows.BODY)}" }
-        return json.readTree(answer.body)["state"]
+    fun entry(id: String): ParkedStateView? = shop.query(Who.OPERATOR) {
+        snapshots<ParkedStateView>().state(id)?.state
     }
 
     private companion object {

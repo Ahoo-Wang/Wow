@@ -19,7 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.example.eshop.e2e.json
+import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.example.eshop.ordering.api.order.EshopOrderingContract
 import me.ahoo.wow.runtime.cluster.Hrw
 import me.ahoo.wow.spi.log.Partitioner
@@ -82,7 +82,8 @@ class ClusterProbes(
         } else {
             added
         }
-        val served = answer.status == ShopFlows.OK && json.readTree(answer.body)["status"]?.asString() == "succeeded"
+        val served = answer.status == ShopFlows.OK &&
+            ClusterResponses.commandResultOrNull(answer.body)?.status == CommandResult.Status.SUCCEEDED
         // The first failures, with why, for the report: a window is only as meaningful as its probes.
         if (!served && probeFailures.incrementAndGet() <= LISTED * 2) {
             report.note("probe $buyer failed: ${answer.status} ${answer.body.take(ShopFlows.BODY)}")

@@ -14,6 +14,7 @@
 package me.ahoo.wow.example.eshop.e2e.cluster
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.example.eshop.ordering.api.order.OrderStatus
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
@@ -308,24 +309,24 @@ class GaE2eTest {
         flows.eventually("the parked payment of $number in ops", OPS_BOUND) { ops.exhausted(started).contains(id) }
         flows.eventually(
             "$number cancelled by its grace period",
-            GRACE.plusSeconds(90)
-        ) { flows.orderStatus(number) == "CANCELLED" }
+            GRACE.plusSeconds(90),
+        ) { flows.orderStatus(number) == OrderStatus.CANCELLED }
         val cancelled = System.currentTimeMillis() - started
         ops.outage(false)
         // The charge the gateway never made is skipped: the order it was for is cancelled. The skip names the parking
         // the operator reads, as a skip must.
-        val failedAt = checkNotNull(ops.entry(id)) { "the ops view of $id" }["failedAt"].asLong()
+        val failedAt = checkNotNull(ops.entry(id)) { "the ops view of $id" }.failedAt
         with(flows) {
             command(
                 "/ops/parked/$id/skip",
                 """{"reason":"Its order was cancelled.","failedAt":$failedAt}""",
-                Who.OPERATOR
+                Who.OPERATOR,
             ).committed("skip $id")
         }
         flows.eventually(
             "the entry of $number resolved in ops",
-            OPS_BOUND
-        ) { ops.entry(id)?.get("status")?.asString() == "resolved" }
+            OPS_BOUND,
+        ) { ops.entry(id)?.status == "resolved" }
         val events = flows.trace("/eshop-ordering/order/$number").flatMap { it.events }
         events.assert().contains("ScheduleSet")
         "$number cancelled ${cancelled / MILLIS} s after its checkout (grace ${GRACE.seconds} s): ${events.joinToString(

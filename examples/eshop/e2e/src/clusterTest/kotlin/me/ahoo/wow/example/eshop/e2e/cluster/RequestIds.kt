@@ -74,9 +74,9 @@ class RequestIds(private val kube: Kube, private val flows: ShopFlows) {
         check(answer.status == ShopFlows.OK) {
             "add-basket-item answered ${answer.status}: ${answer.body.take(ShopFlows.BODY)}"
         }
-        val result = json.readTree(answer.body)
-        val requestId = result.text("requestId")
-        val commandId = result.text("commandId")
+        val result = ClusterResponses.commandResult(answer.body)
+        val requestId = result.requestId
+        val commandId = result.commandId
         check(requestId.isNotBlank() && requestId != commandId) {
             "without Wow-Request-Id the command's request id is $requestId, its command id $commandId: the " +
                 "CoSec-Request-Id was not taken (D328)"

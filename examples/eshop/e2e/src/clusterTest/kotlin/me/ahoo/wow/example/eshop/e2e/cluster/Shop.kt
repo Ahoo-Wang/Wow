@@ -13,7 +13,17 @@
 
 package me.ahoo.wow.example.eshop.e2e.cluster
 
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.client.EndpointResolver
+import me.ahoo.wow.client.ForwardedHeaders
+import me.ahoo.wow.client.RetryPolicy
+import me.ahoo.wow.client.UserCredential
+import me.ahoo.wow.client.WowClient
+import me.ahoo.wow.client.WowClientOptions
 import me.ahoo.wow.cosec.CoSecIdentity
 import me.ahoo.wow.example.eshop.e2e.Answer
 import me.ahoo.wow.example.eshop.e2e.json
@@ -28,6 +38,7 @@ import java.util.Base64
 import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import kotlin.time.toKotlinDuration
 
 /**
  * Who sends a request: a CoSec principal ([id], [roles]) of [tenant], whose token the gateway verifies, decides with
@@ -111,6 +122,30 @@ class Shop(private val gateway: String, private val tokens: Tokens) {
         .version(HttpClient.Version.HTTP_1_1)
         .connectTimeout(Duration.ofSeconds(5))
         .build()
+
+    /**
+     * Wow's typed user-mode client over the same gateway URL and JDK [HttpClient], forwarding each request's bearer
+     * token through [ForwardedHeaders] so every query and state read uses the wire contract directly (#8655).
+     */
+    private val client: WowClient by lazy {
+        val target = URI.create(gateway)
+        WowClient.user(
+            UserCredential.FORWARDED,
+            EndpointResolver { _, _ -> target },
+            WowClientOptions(
+                httpClient = http,
+                timeout = TIMEOUT.toKotlinDuration(),
+                retry = RetryPolicy.NONE,
+            ),
+        )
+    }
+
+    /** Runs a typed [Queries] read through the gateway authenticated as [who]. */
+    fun <T> query(who: Who, block: suspend Queries.() -> T): T = runBlocking {
+        withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer ${tokens.of(who)}"))) {
+            client.queries.of(Caller.ANONYMOUS).block()
+        }
+    }
 
     fun get(path: String, who: Who?, headers: Map<String, String> = emptyMap(), timeout: Duration = TIMEOUT): Answer =
         send(HttpRequest.newBuilder(URI.create("$gateway$path")).GET(), who, headers, timeout)
