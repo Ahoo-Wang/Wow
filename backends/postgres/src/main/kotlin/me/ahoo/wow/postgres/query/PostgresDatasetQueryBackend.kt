@@ -262,13 +262,13 @@ internal class PostgresDatasetQueryBackend(
         table: PostgresDatasetTable,
     ): SqlStatement {
         val parameters = SqlParameters()
-        val where = PostgresDatasetFilterCompiler(admitted, table, parameters).compile(filter)
+        val plan = PostgresDatasetAccessPlan.of(dataset, admitted, table, parameters, filter)
         if (limit == null) {
-            return parameters.statement("SELECT count(*) FROM ${table.qualifiedName} WHERE $where")
+            return parameters.statement("SELECT count(*) FROM ${plan.fromSource} WHERE ${plan.where}")
         }
         val bound = parameters.bind(SqlParameter.Int8(limit))
         return parameters.statement(
-            "SELECT count(*) FROM (SELECT 1 FROM ${table.qualifiedName} WHERE $where LIMIT $bound) AS bounded",
+            "SELECT count(*) FROM (SELECT 1 FROM ${plan.fromSource} WHERE ${plan.where} LIMIT $bound) AS bounded",
         )
     }
 
@@ -353,23 +353,25 @@ internal class PostgresDatasetQueryBackend(
 
     private inner class Select(
         private val admitted: AdmittedQuery<Queryable<*>>,
-        private val table: PostgresDatasetTable,
+        table: PostgresDatasetTable,
     ) {
         private val query = admitted.query
         private val parameters = SqlParameters()
-        private val filters = PostgresDatasetFilterCompiler(admitted, table, parameters)
-        private val columns: List<PostgresDatasetColumn> = selectedColumns(query.projection).map(table::column)
+        private val plan = PostgresDatasetAccessPlan.of(dataset, admitted, table, parameters, query.filter)
+        private val effectiveTable = plan.effectiveTable
+        private val filters = PostgresDatasetFilterCompiler(admitted, effectiveTable, parameters)
+        private val columns: List<PostgresDatasetColumn> = selectedColumns(query.projection).map(effectiveTable::column)
         private val sort: List<Pair<PostgresDatasetColumn, Sort.Direction>> = query.sort.map {
             filters.columnOf(it.field) to it.direction
         }
-        private val positionAliases: List<String> = sort.indices.map { table.ownName("__pos$it") }
-        private val placeholder: String? = if (columns.isEmpty()) table.ownName("__rec") else null
+        private val positionAliases: List<String> = sort.indices.map { effectiveTable.ownName("__pos$it") }
+        private val placeholder: String? = if (columns.isEmpty()) effectiveTable.ownName("__rec") else null
 
         fun records(limit: Int?, offset: Long): SqlStatement =
-            statement(filters.compile(query.filter), limit, offset, positions = false, order = sort + tieBreaker())
+            statement(plan.where, limit, offset, positions = false, order = sort + tieBreaker())
 
         private fun tieBreaker(): List<Pair<PostgresDatasetColumn, Sort.Direction>> {
-            val identity = dataset.identity?.let { table.column(it.path) } ?: return emptyList()
+            val identity = dataset.identity?.let { effectiveTable.column(it.path) } ?: return emptyList()
             return if (sort.any { (column, _) -> column.name == identity.name }) {
                 emptyList()
             } else {
@@ -382,7 +384,7 @@ internal class PostgresDatasetQueryBackend(
                 if (position.values.size != sort.size) throw QueryExecutionException("Cursor does not match its sort.")
                 after(position.values)
             }
-            val where = listOfNotNull(filters.compile(query.filter), after).joinToString(" AND ") { "($it)" }
+            val where = listOfNotNull(plan.where, after).joinToString(" AND ") { "($it)" }
             return statement(where, window.limit, 0, positions = true, order = sort)
         }
 
@@ -415,7 +417,7 @@ internal class PostgresDatasetQueryBackend(
 
             val sql = buildString {
                 append("SELECT ").append(selected.joinToString(", "))
-                append(" FROM ").append(table.qualifiedName)
+                append(" FROM ").append(plan.fromSource)
                 append(" WHERE ").append(where)
                 if (order.isNotEmpty()) {
                     val terms = order.map { (column, direction) ->

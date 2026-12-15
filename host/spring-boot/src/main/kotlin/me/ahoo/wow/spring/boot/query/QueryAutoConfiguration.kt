@@ -20,8 +20,11 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.read.NodeQueryApi
+import me.ahoo.wow.client.AccessResolveClient
+import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.PeerClients
 import me.ahoo.wow.client.RoutedQueryApi
+import me.ahoo.wow.client.UserCredential
 import me.ahoo.wow.http.ops.QueryIndexDrops
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.read.CommittedStateReads
@@ -41,6 +44,8 @@ import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.observe.QueryObserver
+import me.ahoo.wow.query.policy.DatasetAccessSourceResolver
+import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.policy.GovernedAggregates
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.ReadAuthorizer
@@ -60,7 +65,9 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.config.configNotNull
 import me.ahoo.wow.spi.store.facet
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
+import me.ahoo.wow.spring.boot.WowAutoConfiguration.Companion.INTERNAL_HTTP_CLIENT
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.node.NodeIdentity
 import me.ahoo.wow.spring.boot.node.QueryStreamsLifecycle
 import me.ahoo.wow.spring.boot.node.WowModels
 import me.ahoo.wow.spring.boot.observability.NodeReadinessPart
@@ -70,6 +77,7 @@ import me.ahoo.wow.spring.boot.store.storeDdlKey
 import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
 import me.ahoo.wow.spring.boot.transport.ProviderSettingsSource
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
@@ -79,7 +87,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
+import java.net.http.HttpClient
 import java.nio.file.Path
+import kotlin.time.toKotlinDuration
 
 /**
  * The query plane, active when wow-query is on the classpath (wow-http brings it)
@@ -245,7 +255,41 @@ class QueryAutoConfiguration {
         @ConditionalOnMissingBean
         @InternalWowApi
         fun wowGovernedAggregates(engine: ObjectProvider<QueryEngine>): GovernedAggregates =
-            GovernedAggregates { type -> engine.getObject().access.governs(type) }
+            GovernedAggregates.deferred { engine.getObject().access.governedAggregates() }
+
+        /**
+         * Layer 2 remote partial-evaluation client calling each owning context's internal
+         * `POST /wow/internal/access/resolve` endpoint with the request's forwarded end-user identity headers
+         * ([UserCredential.FORWARDED], never bare `Wow-Call`) and short-TTL fail-closed caching.
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        @ConditionalOnBean(EndpointResolver::class, NodeIdentity::class)
+        @InternalWowApi
+        fun wowAccessResolveClient(
+            identity: NodeIdentity,
+            endpoints: EndpointResolver,
+            @Qualifier(INTERNAL_HTTP_CLIENT) client: HttpClient,
+            wow: ObjectProvider<WowProperties>,
+        ): AccessResolveClient = AccessResolveClient(
+            service = identity.service,
+            endpoints = endpoints,
+            identityHeaders = UserCredential.FORWARDED::headers,
+            httpClient = client,
+            requestTimeout = (wow.ifAvailable ?: WowProperties()).peer.timeout.toKotlinDuration(),
+        )
+
+        /**
+         * Resolves governed wide-table sources without a local policy or Layer 1 declarative IR via Layer 2
+         * [AccessResolveClient] when available, failing closed otherwise.
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        @InternalWowApi
+        fun wowDatasetAccessSourceResolver(
+            client: ObjectProvider<AccessResolveClient>,
+        ): DatasetAccessSourceResolver =
+            client.ifAvailable?.let(::RemoteDatasetAccessSourceResolver) ?: DatasetAccessSourceResolver.FAIL_CLOSED
 
         /**
          * The node's read side: the [QueryEngine] of the Manifest over the snapshot, events and dataset
@@ -290,6 +334,10 @@ class QueryAutoConfiguration {
                 strict = wow.ifAvailable?.contexts?.selection()?.isAll != false,
             )
             .readAuthorizers(beans.readers.orderedStream().toList())
+            .datasetAccessSourceResolver(
+                beans.datasetAccessSources.getIfAvailable { DatasetAccessSourceResolver.FAIL_CLOSED },
+            )
+            .datasetPolicyResolvers(beans.datasetPolicies.orderedStream().toList())
             .filters(beans.filters.orderedStream().toList())
             .observers(beans.observers.orderedStream().toList())
             .entryPolicy(entryPolicy)
@@ -433,6 +481,8 @@ class QueryAutoConfiguration {
             observers: ObjectProvider<QueryObserver>,
             access: ObjectProvider<AccessPolicy<*>>,
             readers: ObjectProvider<ReadAuthorizer>,
+            datasetAccessSources: ObjectProvider<DatasetAccessSourceResolver>,
+            datasetPolicies: ObjectProvider<DatasetPolicyResolver>,
         ): QueryBeans = QueryBeans(
             datasetBindings,
             datasetVisibility,
@@ -442,6 +492,8 @@ class QueryAutoConfiguration {
             observers,
             access,
             readers,
+            datasetAccessSources,
+            datasetPolicies,
         )
 
         /** The engine's schema Catalog. */

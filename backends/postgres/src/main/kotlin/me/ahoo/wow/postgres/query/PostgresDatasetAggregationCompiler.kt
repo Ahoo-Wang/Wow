@@ -46,7 +46,8 @@ internal class PostgresDatasetAggregationCompiler(
     fun compile(admitted: AdmittedQuery<AggregationQuery>, window: GroupWindow): SqlStatement {
         val query = admitted.query
         val parameters = SqlParameters()
-        val filters = PostgresDatasetFilterCompiler(admitted, table, parameters, tableAlias = "t")
+        val effectiveTable = PostgresDatasetAccessPlan.effectiveTable(dataset, table)
+        val filters = PostgresDatasetFilterCompiler(admitted, effectiveTable, parameters, tableAlias = "t")
         val columns = HashMap<String, String>()
         query.groupBy.forEachIndexed { index, group -> columns[group.alias] = PostgresAggregationCompiler.group(index) }
         query.metrics.forEachIndexed { index, metric -> columns[metric.alias] = PostgresAggregationCompiler.metric(index) }
@@ -69,12 +70,14 @@ internal class PostgresDatasetAggregationCompiler(
             }
         }
 
+        // Compile FROM/WHERE access plan after SELECT/derived so SQL parameters match exact left-to-right SQL order.
+        val plan = PostgresDatasetAccessPlan.of(dataset, admitted, table, parameters, query.filter, tableAlias = "t")
         val where = ArrayList<String>()
-        where += filters.compile(query.filter)
+        where += plan.where
         present.forEach { where += "$it IS NOT NULL" }
 
         var sql = "SELECT " + select.joinToString(", ") +
-            " FROM ${table.qualifiedName} AS t WHERE " + where.joinToString(" AND ")
+            " FROM ${plan.fromSource} WHERE " + where.joinToString(" AND ")
         if (query.groupBy.isNotEmpty()) sql += " GROUP BY " + (1..query.groupBy.size).joinToString(", ")
         if (derived.isNotEmpty()) sql = "SELECT a.*, " + derived.joinToString(", ") + " FROM ($sql) AS a"
 

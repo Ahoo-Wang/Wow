@@ -158,7 +158,9 @@ object DependencyRules {
         // Which aggregates the engine's access policies govern, a resource the host gives the Sinks it opens.
         "policy.GovernedAggregates",
         // The application's ports the engine is built of.
-        "policy.ReadAuthorizer", "observe.QueryObserver", "filter.QueryFilter", "schema.QuerySchemaSource", "schema.MaskStrategyResolver",
+        "policy.ReadAuthorizer", "policy.DatasetPolicyResolver", "policy.DatasetAccessSourceResolver",
+        "policy.SourceAccessDecision", "dataset.QueryDatasetAccessSource", "filter.QueryType",
+        "observe.QueryObserver", "filter.QueryFilter", "schema.QuerySchemaSource", "schema.MaskStrategyResolver",
         "schema.QuerySensitivityPolicy", "dataset.DatasetVisibility",
         // Refused at startup: an application's QueryPolicy bean, which the node no longer applies.
         "policy.QueryPolicy",
