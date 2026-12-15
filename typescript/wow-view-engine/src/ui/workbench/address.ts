@@ -45,6 +45,7 @@ import type {
 } from '../../runtime/routes.js';
 import type { RecordDetailControl } from '../../react/index.js';
 import { useBoardsInAddress, useViewRouter } from './ViewEngineProvider.js';
+import { readAddressViews, stripViewFromPath } from './viewAddress.js';
 
 /** The search parameter naming the open view (or board). */
 const VIEW_PARAM = 'view';
@@ -201,6 +202,7 @@ export function useAddressedInstance(
   definitionId: string,
   instanceId: string | null | undefined,
   onInstanceChange: ((id: string | null) => void) | undefined,
+  leavingViewId?: () => string | null,
 ): {
   instanceId: string | null | undefined;
   onInstanceChange: ((id: string | null) => void) | undefined;
@@ -269,6 +271,10 @@ export function useAddressedInstance(
   useLayoutEffect(() => {
     judge.current = owned;
   });
+  const latestLeaving = useRef(leavingViewId);
+  useLayoutEffect(() => {
+    latestLeaving.current = leavingViewId;
+  });
   const change = useCallback(
     (id: string | null) => {
       const now = latest();
@@ -283,7 +289,18 @@ export function useAddressedInstance(
           ...current,
           named: new Set(current.named).add(id),
         }));
-      const path = withParam(now.location, VIEW_PARAM, id);
+      let path = withParam(now.location, VIEW_PARAM, id);
+      const leaving = latestLeaving.current?.() ?? null;
+      const existingViews = readAddressViews(now.location.search);
+      for (const key of Object.keys(existingViews)) {
+        if (key === id) continue;
+        if (
+          key === at ||
+          key === leaving ||
+          owns(definitionId, key, judge.current) === true
+        )
+          path = stripViewFromPath(path, key);
+      }
       // The view the page was handed, opened: named on the entry it came
       // with, which keeps it for a reload. Any other is a step of its own.
       const handed = routeStateOf(now.location).handOver;

@@ -3510,6 +3510,14 @@ export interface ViewEngineOptions {
 }
 
 // @public
+export interface ViewEphemeralState {
+    // (undocumented)
+    filter?: FilterTree;
+    // (undocumented)
+    sort?: readonly (RecordSort | AnalysisSort)[];
+}
+
+// @public
 export interface ViewErrorContexts {
     action: ViewErrorPlace & {
         operation: string;
@@ -3728,6 +3736,7 @@ export interface ViewRouteState {
     filters?: DashboardFilters;
     handOver?: ViewHandOver;
     tab?: string | null;
+    views?: Record<string, ViewEphemeralState>;
 }
 
 // @public

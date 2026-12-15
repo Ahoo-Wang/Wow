@@ -1822,6 +1822,14 @@ type ViewDefinition = DataViewDefinition | DashboardDefinition;
 export type ViewDestination = ViewRoute | ViewNavigation;
 
 // @public
+interface ViewEphemeralState {
+    // (undocumented)
+    filter?: FilterTree;
+    // (undocumented)
+    sort?: readonly (RecordSort | AnalysisSort)[];
+}
+
+// @public
 type ViewHandOver = SavedViewTarget | UnsavedViewTarget;
 
 // @public
@@ -1855,6 +1863,7 @@ interface ViewRouteState {
     filters?: DashboardFilters;
     handOver?: ViewHandOver;
     tab?: string | null;
+    views?: Record<string, ViewEphemeralState>;
 }
 
 // @public

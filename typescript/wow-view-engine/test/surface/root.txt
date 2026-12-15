@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine — 442 names, from src/index.ts.
+# @ahoo-wang/wow-view-engine — 443 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ActionConfirm
@@ -360,6 +360,7 @@ type  ViewDefinition
 type  ViewDestination
 value ViewEngine
 type  ViewEngineOptions
+type  ViewEphemeralState
 type  ViewErrorContexts
 type  ViewErrorEvent
 type  ViewErrorKind

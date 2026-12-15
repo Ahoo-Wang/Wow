@@ -1437,6 +1437,7 @@ export interface DataWorkbenchProps {
     optionsFor?(remote: string): FieldOption[] | undefined;
     preset?: ViewPreset;
     record?: RecordViewOptions;
+    stateInAddress?: boolean;
     templates?: {
         record?: RecordViewConfig;
         analysis?: AnalysisViewConfig;
@@ -7878,6 +7879,14 @@ interface ViewEngineOptions {
 }
 
 // @public
+export interface ViewEphemeralState {
+    // (undocumented)
+    filter?: FilterTree;
+    // (undocumented)
+    sort?: readonly (RecordSort | AnalysisSort)[];
+}
+
+// @public
 interface ViewErrorContexts {
     action: ViewErrorPlace & {
         operation: string;
@@ -7987,6 +7996,7 @@ export interface ViewHostProps {
     rememberColorMode?: string;
     router?: ViewRouter;
     tokenSource?: 'host';
+    viewsInAddress?: boolean;
 }
 
 // @public
@@ -8256,6 +8266,7 @@ export interface ViewRouteState {
     filters?: DashboardFilters;
     handOver?: ViewHandOver;
     tab?: string | null;
+    views?: Record<string, ViewEphemeralState>;
 }
 
 // @public

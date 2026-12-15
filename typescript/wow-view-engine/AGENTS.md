@@ -922,6 +922,7 @@ src/
       LeaveGuard.tsx          — `LeaveDialog`: draws the headless guard's question
       ViewEngineProvider.tsx  — `ViewEngineProvider`, `ViewHost`'s inside and not an export: the context every surface reads — the engine, its starting words for `useSay`, its words checked for missing keys (`setText`, the outermost naming it), the route, the bindings (with the address's `?id=` merged into a bound reading), the router; it provides `/react`'s `EngineContext` as well; `useRoutedNavigate`, `useBindings`, `useViewRouter`
       address.ts              — The address a router port keeps: `?view=` for a workbench, `?id=` for a bound detail, the history entry's `ViewRouteState` (a view handed over, a board's filters and tab), and the router's handling of a way off
+      viewAddress.ts          — Ephemeral data-view query state (`?views=`, UI-19): validates and syncs active filter and sort diffs to `ViewRouter` with `replace: true`, URL length ceilings, and graceful fallback on malformed or stale parameters
       bindings.ts             — `bind`: a definition's behaviour in the host — `route`, `reading` (D60), its declared `actions` and its `slots`
       RefreshControl.tsx      — Refresh now, and the auto-refresh cadence menu, as one split button
       ResultToolbar.tsx       — Selection, bulk slot, layout, columns, refresh

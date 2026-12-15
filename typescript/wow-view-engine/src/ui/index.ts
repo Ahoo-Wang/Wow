@@ -231,6 +231,7 @@ export {
 export type {
   RoutedTarget,
   ViewDestination,
+  ViewEphemeralState,
   ViewLocation,
   ViewRoute,
   ViewRouteState,

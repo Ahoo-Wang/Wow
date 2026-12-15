@@ -437,6 +437,7 @@ export { isRecordRuntime } from './runtime/recordRuntime.js';
 export type {
   RoutedTarget,
   ViewDestination,
+  ViewEphemeralState,
   ViewLocation,
   ViewRoute,
   ViewRouteOf,

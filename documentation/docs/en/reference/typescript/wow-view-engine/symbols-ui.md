@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/ui exports, generated from i
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/ui` exports — 142 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 21 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/ui.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/ui` exports — 143 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 21 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/ui.api.md). This index is English only.
 
 ::: v-pre
 
@@ -119,6 +119,7 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 142 — with its kind and
 | `ViewBindingOptions` | interface | — | [Host Wiring](./host#api-bind) |
 | `ViewDensity` | type | How dense a surface sits (themes.md 2.4): the record and analysis tables' rows and cell padding, the view list's rows and the dashboard panels' padding — never a control's height, a type size or the dashboard's row. | — |
 | `ViewDestination` | type | What the host's `navigate` is handed: a route, where the target's definition has one; otherwise the target as it came — a URL, or a definition the host bound no route for. | — |
+| `ViewEphemeralState` | interface | Ephemeral query state kept in the address (`?views=`) or history entry (`ViewRouteState.views`) for one data view: its active filter and sort where they differ from the saved view. | — |
 | `ViewExpansion` | interface | Whether a surface fills the screen, and the one way to change it. | — |
 | `ViewHeader` | function | The one line that says which view this is, and the one place it is saved from. | — |
 | `ViewHeaderProps` | interface | The bar passes the write callbacks through rather than declaring its own: they are `ViewWriteCallbacks`, and the components underneath here — the button group and the outcome line — are what call them. | — |
