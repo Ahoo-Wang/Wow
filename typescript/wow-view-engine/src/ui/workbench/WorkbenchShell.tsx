@@ -37,6 +37,7 @@ import { Unopenable } from './Unopenable.js';
 import { filled } from './useEditorFold.js';
 import { useNarrowSurface } from './useSidebarFold.js';
 import { useWorkbenchFolds } from './useWorkbenchFolds.js';
+import { useHostHeight } from './ViewEngineProvider.js';
 import type { ViewDensity, ViewPreset } from '../kit/presets.js';
 
 /**
@@ -364,6 +365,7 @@ export function WorkbenchShell({
 }: WorkbenchShellProps) {
   const titleId = useId();
   const say = useSay(wording);
+  const hostHeight = useHostHeight();
   const Column = landmark === 'region' ? 'section' : 'main';
   const { leave, list, manager, opened, runtime, state, unopenable } =
     workbench;
@@ -486,7 +488,13 @@ export function WorkbenchShell({
         // (`styles.css`, "A workbench fills its container"). A container of
         // no definite height makes `h-full` nothing, and the floor is then
         // the whole of it — 36rem, or the host's `--fve-workbench-min-height`.
-        className="fve:h-full fve:min-h-[var(--fve-workbench-min-height,36rem)] fve:gap-0 fve:md:flex-row"
+        data-height={hostHeight}
+        className={cn(
+          'fve:gap-0 fve:md:flex-row',
+          hostHeight === 'auto'
+            ? 'fve:h-auto'
+            : 'fve:h-full fve:min-h-[var(--fve-workbench-min-height,36rem)]',
+        )}
       >
         <SidebarColumn
           panel={panel}

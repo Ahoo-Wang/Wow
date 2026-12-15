@@ -45,7 +45,7 @@ export class ExactNumberFields {
     descriptor: QueryModelDescriptor | undefined,
   ): DataViewDefinition {
     const reads = source?.readsNumberExactly?.bind(source);
-    if (!reads) return definition;
+    if (!reads && !descriptor) return definition;
     const flags = new Map<string, FieldDefinition['exactNumbers']>();
     collect(definition.fields, undefined, reads, descriptor, flags);
     const signature = [...flags].map(entry => entry.join('=')).join(',');
@@ -63,19 +63,28 @@ export class ExactNumberFields {
 function collect(
   fields: readonly FieldDefinition[],
   scope: string | undefined,
-  reads: (path: string) => boolean,
+  reads: ((path: string) => boolean) | undefined,
   descriptor: QueryModelDescriptor | undefined,
   flags: Map<string, FieldDefinition['exactNumbers']>,
 ): void {
   for (const field of fields) {
     const path = scope === undefined ? field.name : `${scope}.${field.name}`;
-    if (field.kind === 'number')
-      flags.set(
-        path,
-        reads(path)
+    if (field.kind === 'number') {
+      const entry = descriptor && describedField(descriptor, path, scope);
+      const exactFlag =
+        entry?.exactNumber === true
           ? (described(descriptor, path, scope) ?? declared(field) ?? 'decimal')
-          : undefined,
-      );
+          : entry?.exactNumber === false
+            ? undefined
+            : reads
+              ? reads(path)
+                ? (described(descriptor, path, scope) ??
+                  declared(field) ??
+                  'decimal')
+                : undefined
+              : declared(field);
+      flags.set(path, exactFlag);
+    }
     if (field.elements) collect(field.elements, path, reads, descriptor, flags);
   }
 }

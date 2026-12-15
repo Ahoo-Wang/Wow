@@ -14,27 +14,40 @@
 import { useLayoutEffect, useMemo, type ReactNode } from 'react';
 import type { ViewEngine } from '../runtime/index.js';
 import type { ViewDestination, ViewRouter } from '../runtime/routes.js';
+import type { ViewRolePreset } from '../runtime/viewStoreCapabilities.js';
 import {
   routerNavigate,
   useAddressedDetail,
   useLatestRouter,
 } from './workbench/address.js';
 import type { ViewBinding } from './workbench/bindings.js';
+import type { EntityBinding } from './workbench/entityBindings.js';
+import type { WowViewApp } from './workbench/viewApp.js';
 import { ColorModeHost, type HostColorMode } from './colorMode.js';
 import type { ViewMessages } from './kit/messages.js';
 import type { ViewPreset } from './kit/presets.js';
 import {
   useHosted,
   ViewEngineProvider,
+  type HostCellRenderers,
+  type ViewHostHeight,
 } from './workbench/ViewEngineProvider.js';
+
+/** Where `ViewHost` reads its theme tokens from (`'host' | 'preset' | 'auto'`). */
+export type ViewTokenSource = 'host' | 'preset' | 'auto';
 
 export interface ViewHostProps {
   /**
+   * One-stop L2 view application produced by `createWowViewApp`: supplies
+   * `engine`, `bindings`, and `entities` automatically; explicit props override.
+   *
+   * @experimental
+   */
+  app?: WowViewApp;
+  /**
    * The application's engine, built once (host-integration.md 4) — the
    * data port: its `resources` and its `store`. An inner host without one
-   * uses the outer one's. The definitions are said where they are shown, in
-   * the words in force there; the words of the outermost host naming the
-   * engine are the ones checked for keys they lack (`ViewEngine.setText`).
+   * uses `app.engine` or the outer host's.
    */
   engine?: ViewEngine;
   /**
@@ -51,48 +64,16 @@ export interface ViewHostProps {
   messages?: ViewMessages;
   /**
    * The router port (4.2): the host's router — `useReactRouter()` from
-   * `/react-router`, or two members over another. With it the engine keeps
-   * the address: every way off a board or a view goes through the route of
-   * the resource it leads to; a workbench opens the address's `?view=` and
-   * writes it back; a bound resource's record detail follows `?id=`; a view
-   * handed over, and a board's filters and tab, travel as the history
-   * entry's state; another site opens apart. A surface's own props still
-   * win. The outer host's when left out.
+   * `/react-router`, or two members over another.
    */
   router?: ViewRouter;
-  /**
-   * Whether a board's filters and tab are kept in the address's search too
-   * (`?boards=`), not in the history entry alone (R2-98): a link then opens
-   * the board on the same day and the same filters — the daily report sent
-   * as a link. Off by default: the search is the host's to keep tidy, and a
-   * board's filters spelled into it are long. The outer host's when left
-   * out; nothing without a `router`.
-   */
+  /** Whether a board's filters and tab are kept in the address's search (`?boards=`). */
   boardsInAddress?: boolean;
-  /**
-   * Whether a data view's ephemeral query state (active filters and sorting
-   * where they differ from the saved view) is synced into the address's
-   * search (`?views=`) so links can be shared, bookmarked or reloaded without
-   * losing the reader's current filter and sort. Off by default: the search is
-   * the host's to keep tidy. The outer host's when left out; nothing without a
-   * `router`. A single `DataWorkbench` can override this with `stateInAddress`.
-   */
+  /** Whether a data view's ephemeral query state is synced into the address's search (`?views=`). */
   viewsInAddress?: boolean;
-  /**
-   * Whether the surface's three single-character keys act: 「/」 puts the
-   * keyboard in a view's search box, and J and K step through the records
-   * of a record's detail, each while the keyboard is inside the view or
-   * the detail and never in a field (WCAG 2.1.4). On by default; a host
-   * whose users speak their commands, or whose page has keys of its own,
-   * turns them off, and the surface then neither answers nor announces
-   * them. The outer host's when left out.
-   */
+  /** Whether the surface's single-character shortcuts (`/` / `J` / `K`) act. */
   characterKeys?: boolean;
-  /**
-   * Every way off a board or a view, in the host's own hands instead of the
-   * router's: handed resolved through the route of the resource it leads
-   * to (`ViewRoute`); a URL, and a resource with no route, as it came.
-   */
+  /** Every way off a board or a view, in the host's own hands instead of the router's. */
   navigate?(to: ViewDestination): void;
   /**
    * Each resource's behaviour in this host (`bind`) — its route, its
@@ -100,50 +81,56 @@ export interface ViewHostProps {
    */
   bindings?: readonly ViewBinding[];
   /**
-   * Where the engine's colours come from, the first of two paths (4.1):
-   * `host` — the host's own variables, its shadcn theme (Tailwind v4) read
-   * through `shadcn-bridge.css`, which the host imports, rather than a
-   * preset; no preset is named. The other path is `preset`.
+   * Entity-level bindings (`bindEntity('context.aggregate', ...)`) shared
+   * across every dataset and dashboard under this host.
    */
-  tokenSource?: 'host';
+  entities?: readonly EntityBinding[];
   /**
-   * The other path: the host follows the engine — a preset (its stylesheet
-   * imported: `themes/<name>.css` or `themes.css`), named on `<html>`, and
-   * worn by the host's own chrome through `fve-tokens`.
+   * Custom table/card cell renderers keyed by field name, composed cleanly
+   * with entity chips and per-workbench `record.renderCell`.
+   */
+  cellRenderers?: HostCellRenderers;
+  /**
+   * Role-based capability preset (`'viewer' | 'analyst' | 'admin'`), distinct
+   * from theme `preset`: `'viewer'` hides write/manage
+   * affordances while keeping full interactive reading, filtering and export.
+   */
+  rolePreset?: ViewRolePreset;
+  /**
+   * Layout height strategy for workbenches under this host: `'fill'` (default)
+   * fills the container height; `'auto'` sizes naturally to content.
+   */
+  height?: ViewHostHeight;
+  /**
+   * Where the engine's colours come from (4.1):
+   * - `'host'`: read host variables through `shadcn-bridge.css` (no preset painted).
+   * - `'preset'`: apply `preset` on `<html>`.
+   * - `'auto'`: automatically detect host shadcn CSS variables on `:root` and
+   *   use `'host'` when present, otherwise fall back to `preset`.
+   */
+  tokenSource?: ViewTokenSource;
+  /**
+   * A theme preset from `themes/<name>.css` or `themes.css`, painted on `<html>`.
    */
   preset?: ViewPreset;
   /** The host's brand colour over the preset (`--fve-brand`, on `<html>`). */
   brand?: string;
-  /**
-   * Light or dark (4.1): `system` by default — the engine paints `<html>`'s
-   * `.dark` and `color-scheme` and follows the system live — or `light` /
-   * `dark` to start pinned; `host` where the host paints its own mode (as
-   * next-themes does), and the engine only follows `.dark`. The reader
-   * picks another through `useColorMode`. Only the outermost host paints.
-   */
+  /** Light or dark mode painted on `<html>` (`'system' | 'light' | 'dark' | 'host'`). */
   colorMode?: HostColorMode;
-  /**
-   * Where the reader's pick of a mode is kept on this machine (a
-   * `localStorage` key); not kept when left out.
-   */
+  /** `localStorage` key remembering the reader's chosen color mode. */
   rememberColorMode?: string;
   children: ReactNode;
 }
 
 /**
- * The host's one entry (host-integration.md 4.2): a few ports the host
- * fills — data (`engine`), router, theme, language, commands (`bindings`)
- * — around every surface under it, each taking only what differs where it
- * stands: `<DataWorkbench definitionId={ORDERS} />`. The router, the i18n
- * and the theme stay the host's; the ports are bridges to them.
- *
- * Hosts nest, the inner one over the outer one — a page's own bindings, a
- * second engine — and a surface's own `engine`, `messages`, `locale`,
- * `onNavigate` or `record` still wins. Only the outermost host paints
- * `<html>`: the mode, the preset, the brand.
+ * The host's one entry (host-integration.md 4.2): accepts
+ * either a one-stop `app` from `createWowViewApp()` or individual ports
+ * (`engine`, `router`, `theme`, `locale`, `bindings`, `entities`, `rolePreset`,
+ * `cellRenderers`, `height`).
  */
 export function ViewHost({
-  engine,
+  app,
+  engine: ownEngine,
   locale,
   messages,
   router: own,
@@ -151,7 +138,11 @@ export function ViewHost({
   viewsInAddress,
   characterKeys,
   navigate,
-  bindings,
+  bindings: ownBindings,
+  entities: ownEntities,
+  cellRenderers,
+  rolePreset,
+  height,
   tokenSource,
   preset,
   brand,
@@ -161,8 +152,19 @@ export function ViewHost({
 }: ViewHostProps) {
   const outer = useHosted();
   const detail = useAddressedDetail(own);
-  // The router read as a way off is taken, so the route stays put as the
-  // address moves.
+  const engine = ownEngine ?? app?.engine;
+  const bindings = useMemo(() => {
+    const appBindings = app?.bindings ?? [];
+    if (appBindings.length === 0) return ownBindings;
+    if (!ownBindings?.length) return appBindings;
+    return [...appBindings, ...ownBindings];
+  }, [app, ownBindings]);
+  const entities = useMemo(() => {
+    const appEntities = app?.entities ?? [];
+    if (appEntities.length === 0) return ownEntities;
+    if (!ownEntities?.length) return appEntities;
+    return [...appEntities, ...ownEntities];
+  }, [app, ownEntities]);
   const latest = useLatestRouter(own);
   const hasRouter = own !== undefined;
   const routed = useMemo(
@@ -179,6 +181,10 @@ export function ViewHost({
       messages={messages}
       navigate={routed}
       bindings={bindings}
+      entities={entities}
+      cellRenderers={cellRenderers}
+      {...(rolePreset === undefined ? {} : { rolePreset })}
+      {...(height === undefined ? {} : { height })}
       router={own}
       {...(boardsInAddress === undefined ? {} : { boardsInAddress })}
       {...(viewsInAddress === undefined ? {} : { viewsInAddress })}
@@ -197,21 +203,33 @@ export function ViewHost({
   );
 }
 
+/** Detects whether the host page defines shadcn theme variables on `:root`. */
+function hostDefinesTokens(): boolean {
+  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function')
+    return false;
+  const style = getComputedStyle(document.documentElement);
+  return (
+    style.getPropertyValue('--background').trim() !== '' &&
+    style.getPropertyValue('--primary').trim() !== ''
+  );
+}
+
 /**
  * Names the preset and the brand on `<html>` (4.1), where this host paints:
- * `html[data-fve-preset]` and `--fve-brand`, which every surface, its
- * popups and the host's `fve-tokens` read. Under `tokenSource="host"` nothing is
- * named — the bridge applies while `<html>` names no preset. What was there
- * before is put back when the host goes.
+ * `html[data-fve-preset]` and `--fve-brand`. Under `tokenSource="host"`, or
+ * `tokenSource="auto"` when host shadcn variables are detected on `:root`,
+ * nothing is named so `shadcn-bridge.css` applies seamlessly.
  */
 function useHostTheme(
   paints: boolean,
-  tokenSource: 'host' | undefined,
+  tokenSource: ViewTokenSource | undefined,
   preset: ViewPreset | undefined,
   brand: string | undefined,
 ): void {
-  const named = paints && tokenSource !== 'host' ? preset : undefined;
-  const branded = paints && tokenSource !== 'host' ? brand : undefined;
+  const skipPreset =
+    tokenSource === 'host' || (tokenSource === 'auto' && hostDefinesTokens());
+  const named = paints && !skipPreset ? preset : undefined;
+  const branded = paints && !skipPreset ? brand : undefined;
   useLayoutEffect(() => {
     if (named === undefined) return;
     const root = document.documentElement;

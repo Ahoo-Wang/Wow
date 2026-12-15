@@ -13,6 +13,7 @@
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
+import postcss from 'postcss';
 import { defineConfig, type Plugin } from 'vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import babel from '@rolldown/plugin-babel';
@@ -68,9 +69,29 @@ function themeTokens(): string {
   return `${JSON.stringify(registryData(), null, 2)}\n`;
 }
 
+/**
+ * Strips dashboard-grid-only rules (`react-grid-layout`, `react-resizable`,
+ * `react-draggable`, `[data-slot="dashboard-grid"]`) from the already-scoped
+ * compiled `styles.css` to produce the standalone `embed.css` paired with
+ * `@ahoo-wang/wow-view-engine/ui/embed`.
+ */
+const GRID_ONLY_SELECTOR =
+  /react-grid-layout|react-grid-item|react-resizable|react-draggable|\[data-slot=["']?dashboard-grid["']?\]/;
+
+function buildEmbedStylesheet(compiledStylesCss: string): string {
+  const root = postcss.parse(compiledStylesCss);
+  root.walkRules(rule => {
+    if (GRID_ONLY_SELECTOR.test(rule.selector)) {
+      rule.remove();
+    }
+  });
+  return root.toString();
+}
+
 function optionalStylesheets(): Plugin {
   return {
     name: 'fve-optional-stylesheets',
+    enforce: 'post',
     buildStart() {
       this.addWatchFile(BRIDGE);
       this.addWatchFile(`${SOURCE}/themes.css`);
@@ -78,7 +99,19 @@ function optionalStylesheets(): Plugin {
       for (const { path } of stylesParts(SOURCE)) this.addWatchFile(path);
       for (const { path } of presetSources(SOURCE)) this.addWatchFile(path);
     },
-    generateBundle() {
+    generateBundle(_options, bundle) {
+      const stylesAsset = bundle['styles.css'];
+      if (
+        stylesAsset &&
+        stylesAsset.type === 'asset' &&
+        typeof stylesAsset.source === 'string'
+      ) {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'embed.css',
+          source: buildEmbedStylesheet(stylesAsset.source),
+        });
+      }
       this.emitFile({
         type: 'asset',
         fileName: 'shadcn-bridge.css',
@@ -149,6 +182,9 @@ export default defineConfig({
         index: 'src/index.ts',
         react: 'src/react/index.ts',
         ui: 'src/ui/index.ts',
+        'ui/embed': 'src/ui/embed.ts',
+        'ui/workbench': 'src/ui/workbench.ts',
+        'ui/dashboard': 'src/ui/dashboard.ts',
         testing: 'src/testing/index.ts',
         'react-router': 'src/react-router/index.ts',
         styles: 'src/styles.ts',

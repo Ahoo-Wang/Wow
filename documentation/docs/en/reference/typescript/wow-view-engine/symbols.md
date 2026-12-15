@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine exports, generated from its 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine` exports — 485 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -62,12 +62,14 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `BoxplotData` | interface | What a box plot draws: one box per category, from the shaped result. | — |
 | `BoxplotSpec` | interface | A boxplot: how a number is spread within each group — its lowest and highest value, its lower and upper quartile and its median, one box per value of one dimension. | — |
 | `BuiltinFieldKindId` | type | The id of a field kind the engine ships. | — |
+| `CachedDatasetEntry` | interface | Dataset directory entry returned by `GET /wow/dataset` (structurally identical to `DatasetEntry`). | — |
 | `CalendarData` | interface | What a calendar heatmap draws: one value per day, a block per year. | — |
 | `CalendarDay` | interface | One day of a calendar: its bucket, its date in the zone, its number. | — |
 | `CalendarSpec` | interface | A calendar heatmap: a number a day, laid out as the calendar lays the days out — weeks across, weekdays down, a year a block — so a season, a weekday rhythm and a single odd day are seen at once. | — |
 | `Candle` | interface | One candle: a period and its four numbers. | — |
 | `CandlestickData` | interface | What a candlestick chart draws: one candle per period, from the shaped result. | — |
 | `CandlestickSpec` | interface | A candlestick (K 线): how one number moved within each period — where it opened and closed, and how high and low it went — one candle per bucket of one time dimension. | — |
+| `CapabilityAwareViewStore` | interface | A remote `ViewStore` (such as `WowViewStore`) capable of reporting server capabilities. | — |
 | `CartesianData` | interface | What a bar, line, area or combo chart draws: the categories, each series' values and the derived lines. | — |
 | `CartesianGap` | type | Something the spec asked the chart to draw that the kernel left out, and why: a derived line (`DerivedGap`), or a statistic reference line over a split, over a chart of shares, over no measured value, or — an average — over rows in different currencies (`not-additive`, `placeLines`). | — |
 | `CartesianMissing` | type | How a missing point reads: as 0, or as a gap in the line. | — |
@@ -88,6 +90,8 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `ConflictChoice` | type | What the reader chose when a save met a newer version: reload it, or overwrite it. | — |
 | `ConflictingState` | interface | What the server holds, said by which of the two it is. | — |
 | `CreateInput` | interface | What `ViewEngine.create` makes a view from: nothing is saved until `save`. | [Engine and Resources](./engine#api-OpenOptions) |
+| `CrossDatasetDrillMatch` | interface | One source-to-target field mapping used in `crossDatasetDrillConditions`. | — |
+| `CrossDatasetDrillResult` | interface | Result of mapping drilled analysis group conditions onto another dataset. | — |
 | `CrossFilterOutcome` | type | What a press that sets a filter did. | — |
 | `CsvOptions` | interface | How a CSV is written. | — |
 | `CurrencyReading` | type | What currency an amount — one record's, or an aggregate over several — is in, for money whose currency each record holds (`RowMoneyNumeric`): | — |
@@ -118,10 +122,19 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `DataViewConfig` | type | The two kinds that ask a question of their own (`DataViewConfigBase`) and that a `ViewRuntime` executes; a dashboard owns child runtimes. | — |
 | `DataViewConfigBase` | interface | What a view that asks one question of its own — a record view, an analysis — stores besides: its conditions, and the editor mode they are shown in. | — |
 | `DataViewDefinition` | interface | A data view's definition: its source, fields, capabilities and the views it ships. | — |
+| `DatasetActionsSender` | interface | Minimal `DatasetActionsClient` sender contract (DOM-lib-free, structurally matches `DatasetActionsClient`). | — |
+| `DatasetActionsSourceLike` | type | Authoritative `actionsPath` string or `DatasetEntry` carrying `actionsPath`. | — |
 | `DatasetCatalog` | interface | What `DatasetResources` reads: the dataset directory, and each dataset's source. | — |
+| `DatasetCommandInput` | interface | One discovered command input parameter on a dataset reference action. | — |
 | `DatasetDirectoryEntry` | interface | One dataset of a service's directory, named as wow-client's `DatasetEntry` names it: the bounded context it lives in, its name there, and its title. | — |
 | `DatasetDuplicate` | interface | A dataset a catalog listed under an id an earlier catalog serves: left out, the earlier one's kept. | — |
+| `DatasetEntityActionGroup` | interface | One entity group of generated/merged row actions for a dataset. | — |
 | `DatasetOverrides` | type | What a host may say over a dataset's derived definition; see `DatasetCatalog.overrides`. | — |
+| `DatasetReferenceActions` | interface | Wire payload returned by `GET {actionsPath}` (structurally identical to `ReferenceActions`). | — |
+| `DatasetReferenceActionsOptions` | interface | Options for `datasetReferenceActions`: turns `GET {actionsPath}` discovery into declared `RecordActions` grouped by referenced entity and merged with typed overrides by command name. | — |
+| `DatasetReferenceActionsResult` | interface | Result of `datasetReferenceActions`: flat `RecordActions` ready for `bind(..., { actions })` alongside entity-grouped metadata. | — |
+| `DatasetReferenceCommand` | interface | One discovered command on a dataset reference field. | — |
+| `DatasetReferenceField` | interface | One reference field returned by `GET {actionsPath}`. | — |
 | `DatasetRefresh` | interface | What one `DatasetResources.refresh` found. | — |
 | `DatasetRegistrar` | interface | The part of an engine `DatasetResources` drives (`ViewEngine` is one). | — |
 | `DatasetResource` | interface | A dataset served, as registered: its directory entry and its definition id. | — |
@@ -146,6 +159,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `DerivedLine` | interface | One computed line, as the drawing takes it: a value per point or none. | — |
 | `DerivedSeries` | interface | A line derived from a cartesian chart's series, such as a trend, a moving average or a cumulative share. | — |
 | `DestinationDashboard` | type | Another board as a click reads it: the instance, its config a board's. | — |
+| `DrillContext` | interface | — | — |
 | `Dropped` | interface | What a step of the chain took out of the question. | — |
 | `EDITOR_INPUTS` | const | Every input shape the engine can draw, as values and not as a type alone. | [Definitions and Field Kinds](./definitions#api-EditorDescriptor) |
 | `EditCommand` | type | The edits building a board is made of, by the command that makes each — `DashboardEditing` and `DashboardFilterEditing` less the undoing itself. | — |
@@ -154,6 +168,8 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `EditorDescriptor` | interface | Shape of the input an editor should render; never a component name. | [Definitions and Field Kinds](./definitions#api-EditorDescriptor) |
 | `EditorInput` | type | An input control a field kind's filter editor may ask for (`EDITOR_INPUTS`). | — |
 | `ElementTitleView` | interface | The element field an array of objects is read by, one element at a time (`FieldDefinition.elementTitle`), resolved to what reading it takes: where it sits within an element, and how it reads. | — |
+| `EntityActionsOverride` | interface | Minimal entity override contract accepted by `datasetReferenceActions`. | — |
+| `EphemeralViewStoreOptions` | interface | Options for `ephemeralViewStore` (Tier 0 in-memory store). | — |
 | `EpochTemporal` | interface | A field that holds a time as a number since the epoch, in its unit. | — |
 | `EpochTimeUnit` | type | The units of `TimeUnit` an epoch time is kept in, as Wow spells them. | — |
 | `ExportCancelledError` | class | What a cancelled export rejects with. | — |
@@ -165,6 +181,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `FieldAnalysisSpec` | interface | How one field analyses, as a host narrows it (`defineView`): each member given is a subset of what the path offers, each left out is whatever the source grants. | — |
 | `FieldCellId` | type | How a cell reads. | — |
 | `FieldDefinition` | interface | One queryable field of a definition. | — |
+| `FieldDuration` | interface | Duration metadata carried from a descriptor's `DurationSemantic`. | — |
 | `FieldGroupDefinition` | interface | One group of a field picker: a stable id, a label, and its fields in order. | — |
 | `FieldKind` | interface | Everything the engine needs to know about one field type. | [Definitions and Field Kinds](./definitions#api-FieldKind) |
 | `FieldKindBlankContext` | interface | What a field kind reads to say whether a filter value is blank. | — |
@@ -176,6 +193,8 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `FieldKindValidateContext` | interface | What a field kind reads to validate a filter value. | — |
 | `FieldNumeric` | type | What a number field's value is, beyond a number — Wow's numeric `QuerySemanticType` (#3552), named as the engine names things: how many digits it is kept to, and for an amount of money, whose money it is. | — |
 | `FieldOption` | interface | A selectable value: static for `enum`, resolved for `reference`. | — |
+| `FieldReference` | interface | Aggregate reference metadata carried from a descriptor's `ReferenceSemantic`, enabling cross-dataset entity linking, row actions, live state preview, and cross-entity dashboard wiring. | — |
+| `FieldSensitivity` | interface | Sensitivity metadata carried from a descriptor's `SensitivityDescriptor`, preserving masking and aggregation boundaries. | — |
 | `FieldSpec` | interface | One field: what the host says of it, over what its path is. | [Definitions and Field Kinds](./definitions#api-FieldSpec) |
 | `FieldTemporal` | type | How a time field keeps its time, which is how a condition on it has to write one — Wow's own `QuerySemanticType` for time, named as Wow names it. | — |
 | `FieldTone` | type | What a badge says about the value it wraps, beyond naming it. | — |
@@ -210,6 +229,8 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `HierarchyData` | interface | What a sunburst or tree chart draws: the nested groups and their values. | — |
 | `HierarchyNode` | interface | One part of a hierarchy: a value of its level's dimension, its number — a leaf's own row's, a parent's the sum of its parts — and the group values from the outermost level down to it. | — |
 | `HierarchySpec` | interface | A sunburst or a tree: a whole broken down level by level, one dimension a level, outermost first — 品类 → 子类. | — |
+| `HttpFetcherLike` | interface | Minimal HTTP fetcher contract matching `@ahoo-wang/fetcher`'s `Fetcher` without DOM types. | — |
+| `HttpResponseLike` | interface | Minimal HTTP response contract read by headless capability/catalog helpers (DOM-lib-free). | — |
 | `InstancePermissions` | interface | — | [Persistence Port](./store#api-ViewPermissions) |
 | `Issue` | interface | A validation finding. | [Issue Codes](./issues#api-Issue) |
 | `IssuePath` | type | — | [Issue Codes](./issues#api-Issue) |
@@ -219,6 +240,8 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `LocalSourceOptions` | interface | Options for `localSource`. | — |
 | `LocalStorageSnapshotOptions` | interface | Where a `localStorageSnapshot` reads and writes. | — |
 | `LocalViewSource` | interface | A production in-memory / hybrid `ViewSource` with cache invalidation. | — |
+| `LocalViewStore` | interface | Tier 1 browser-persisted `ViewStore` with optional JSON bundle import/export (`exportBundle` / `importBundle`) for zero-backend sharing. | — |
+| `LocalViewStoreOptions` | interface | Options for `localViewStore` (Tier 1 `localStorage` view store). | — |
 | `MAX_VIEW_CONFIG_BYTES` | const | The largest config a saved view may store, in UTF-8 bytes of its JSON: the server's `ViewConfigs.MAX_CONFIG_BYTES`, mirrored as the title's limit is — below the 256 KB request body a WebFlux server buffers by default, so the server's refusal is the one a larger config meets. | — |
 | `MAX_VIEW_TITLE_LENGTH` | const | The longest title a saved view may have, counted in UTF-16 code units after trimming. | — |
 | `MapData` | interface | What a map chart draws: a value per region. | — |
@@ -344,6 +367,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `SummaryCell` | interface | One summary's value under a column. | — |
 | `SummaryFunction` | type | Row-level aggregations a record view may show under a column: four of Wow's `AggregationFunction`s and its `COUNT` metric. | — |
 | `SummaryRow` | interface | A row of summaries under a record view: over the page, or over the whole result. | — |
+| `SynthesizeDatasetViewsOptions` | interface | Options for `synthesizeDefaultDatasetViews`. | — |
 | `SystemView` | interface | A baseline view shipped with the definition. | [Definitions and Field Kinds](./definitions#api-SystemView) |
 | `TEMPORAL_FIELD_KIND_IDS` | const | The kinds whose conditions write a time, and so may declare `temporal`. | — |
 | `Text` | type | A key standing where a label goes; a string, so it goes anywhere one does. | [Definitions and Field Kinds](./definitions#api-text) |
@@ -366,6 +390,8 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `ValueCandidates` | interface | What one candidate query answered. | — |
 | `ValueFormat` | type | How a chart writes its values: automatically, as a percentage, or compact. | — |
 | `ViewAudience` | type | Who a view is for. | — |
+| `ViewBundleImportOptions` | interface | Options for `LocalViewStore.importBundle`. | — |
+| `ViewBundleImportResult` | interface | Result of `LocalViewStore.importBundle`. | — |
 | `ViewChange` | interface | What a confirmed write changed about one definition's list of views. | — |
 | `ViewChangeKind` | type | The write that changed a list — **not** the kind of the view it changed. | — |
 | `ViewChangeListener` | type | Told of each change to the engine's saved views (`ViewEngine.subscribe`). | — |
@@ -395,6 +421,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `ViewQueryState` | interface | Where a view's query stands, and its error when it failed. | — |
 | `ViewResource` | interface | One thing a host registers (host-integration.md 4): a definition, and where its data comes from. | [Engine and Resources](./engine#api-ViewResource) |
 | `ViewResult` | interface | A view's result: the data, and the config that produced it. | — |
+| `ViewRolePreset` | type | Role-based permission preset accepted by `ViewHostProps.rolePreset`. | — |
 | `ViewRoute` | interface | A way off a board or a view, resolved through its definition's `route`: the host's path, and what the page there is handed. | — |
 | `ViewRouteOf` | type | Where a view or a board of a definition lives in the host's address. | — |
 | `ViewRouteState` | interface | What the page a route opens is handed with it, as history state. | — |
@@ -404,6 +431,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `ViewScope` | type | Who configured a view, who sees it and who may change it. | — |
 | `ViewSource` | interface | Where a definition's data comes from: the reads of one Wow query route, in wow-client's own shapes, so any `QueryModelClient` — a generated `…SnapshotQueryClient`, a dataset's `DatasetClient.dataset(…)` — is a source as it is, with no adapter (`test/architecture.test.ts` holds both to it). | [Engine and Resources](./engine#api-ViewSource) |
 | `ViewStore` | interface | The only port a backend must satisfy. | [Persistence Port](./store#api-ViewStore) |
+| `ViewStoreCapabilitiesSnapshot` | interface | Wire contract for per-audience write capabilities (`GET /view-store/capabilities`). | — |
 | `ViewStoreError` | class | The single failure type of the persistence port. | [Persistence Port](./store#api-ViewStoreError) |
 | `ViewStoreErrorCode` | type | — | [Persistence Port](./store#api-ViewStoreError) |
 | `ViewWriteError` | class | How every write command rejects. | — |
@@ -424,6 +452,8 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `compileFilter` | function | Compiles an admitted tree into a Wow filter expression. | — |
 | `compileRecord` | function | Compiles the applied config into the query its source understands. | — |
 | `createFieldKindRegistry` | function | — | [Definitions and Field Kinds](./definitions#api-FieldKindRegistry) |
+| `crossDatasetDrillConditions` | function | Maps drilled group conditions from a source analysis row onto a target dataset's fields: | — |
+| `datasetReferenceActions` | function | Builds entity-grouped `RecordActions` from a dataset's discovered `ReferenceActions` (`GET {actionsPath}`), seamlessly merging typed `CommandClient` overrides from `entities` / `overrides` by command name. | — |
 | `defaultAnalysisConfig` | function | A complete starting config. | — |
 | `defaultRecordConfig` | function | A complete starting config, because `create` takes a config rather than inventing one: a definition that `validateDefinition` accepted always has a layout and a row key to build from. | — |
 | `defaultRuntimeEnvironment` | function | The default host: the ambient clock and timers, the ambient zone, and a page that is always visible. | — |
@@ -431,9 +461,11 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `defineView` | function | A data definition built from its source's descriptor (host-integration.md 3): the descriptor gives the facts — which paths there are, what each is, what it sorts and feeds — as an upper bound, and `spec` picks, names and narrows within it. | [Definitions and Field Kinds](./definitions#api-defineView) |
 | `emptyDashboardConfig` | function | A complete starting config, the dashboard counterpart of the two `default*Config` functions. | — |
 | `emptyPreferences` | function | An empty preference record, which is what an untouched definition has. | — |
+| `ephemeralViewStore` | function | Tier 0 client `ViewStore`: purely in-memory with zero browser storage or backend requirement, ideal for embedded L1 widgets (`<QuickAnalysis />`, `<QuickTable />`), SSR, and tests. | — |
 | `hasAsked` | function | Whether this view has put a question to its source: a result came back, one is on its way, or the last one failed. | — |
 | `hasResult` | function | Whether this view ever got a result, even one that is now out of date. | — |
 | `inRows` | function | Panels laid out row by row, so a board written in code says only how big each panel is: each row starts under the tallest panel of the row above, and its panels go left to right from the first column, each `w` wide. | — |
+| `invalidateDatasetDirectoryCache` | function | Evicts cached `/wow/dataset` entries for `fetcher` (all or one `basePath`/`tag`). | — |
 | `isActionInputError` | function | By name and shape, as every guard of the engine's errors (`isViewStoreError`): an `ActionInputError` a host's action throws from another copy of this package, or one it builds itself, is the same refusal of the form. | — |
 | `isExportCancelledError` | function | By name, as every guard of the engine's errors (`isViewStoreError`). | — |
 | `isRecordRuntime` | function | Whether a data view's runtime is a Record view's, with its rows' commands: a dashboard panel's runtime (`DashboardPanelState.runtime`) is either kind. | — |
@@ -443,13 +475,20 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `isViewStoreError` | function | Structural, so an error raised by a second copy of this package, or by a store that builds the shape itself, is still recognised: an `Error` named `ViewStoreError` with one of the port's codes. | [Persistence Port](./store#api-ViewStoreError) |
 | `isViewWriteError` | function | By name, as every guard of the engine's errors (`isViewStoreError`). | — |
 | `issue` | function | Makes an `Issue` with this code, path and params. | — |
+| `listDatasetsCached` | function | Lists dataset directory entries through a fetcher-scoped cache so sibling `<QuickAnalysis />` / `<QuickTable />` instances share one `/wow/dataset` lookup. | — |
 | `localSource` | function | Creates a zero-dependency production `ViewSource` backed by an in-memory array or an async loader (deduplicating concurrent in-flight reads and supporting optional caching with `LocalViewSource.invalidate`). | — |
 | `localStorageSnapshot` | function | A `MemoryViewStore` snapshot kept in `localStorage` under `key`: the whole store as one JSON document, `{ instances, preferences }`. | [Persistence Port](./store#api-localStorageSnapshot) |
+| `localViewStore` | function | Creates a Tier 1 `localStorage`-backed `LocalViewStore` scoped to `namespace`, seeding initial views only when storage is empty and offering portable JSON `exportBundle()` / `importBundle()`. | — |
+| `permissionsForRolePreset` | function | Maps a high-level `ViewRolePreset` (`'viewer' \| 'analyst' \| 'admin'`) onto `ViewPermissions` when no remote capabilities override them. | — |
+| `probeRemoteViewStoreCapabilities` | function | Probes `GET ${basePath ?? ''}/view-store/capabilities` with `fetcher`, returning `{ available: false, ... }` cleanly on `404` or `501` so hosts can fall back to local or ephemeral storage. | — |
 | `projectAnalysis` | function | Turns aggregation rows into table columns plus whatever the chart family needs. | — |
 | `projectRecord` | function | Turns a page of rows into what a table or a card list renders. | — |
+| `resolveDatasetEntry` | function | Resolves a dataset identifier (`'context.dataset'` or `{ context, dataset }` or an explicit `DatasetEntry`) through the fetcher-scoped directory cache, returning the authoritative `DatasetEntry` (preserving federated BFF `path` and `actionsPath`) or `null` when absent from the directory. | — |
+| `sameEntityReference` | function | Whether two aggregate references name the exact same `contextName.aggregateName` entity. | — |
 | `scopedSource` | function | Wraps a `ViewSource` so every `paged`, `cursor`, and `aggregate` call is constrained by an immutable mandatory filter that never enters the view's editable filter bar or saved config. | — |
 | `serializeCsv` | function | The rows as a CSV, RFC 4180 with a BOM in front. | — |
 | `snapshotSource` | function | Wraps a snapshot `ViewSource` with optional projection control (`fullRecords`, `extraFields`) and a per-record `normalizeRecord` hook. | — |
+| `synthesizeDefaultDatasetViews` | function | Deterministically synthesizes default system views for a dataset when no saved views exist yet: | — |
 | `systemInstanceId` | function | Instance id of a code-declared system view. | — |
 | `text` | function | The key `key`, to stand where a label goes. | [Definitions and Field Kinds](./definitions#api-text) |
 | `textKeyOf` | function | The key a label stands for, or `null` for a label that is words already. | — |
@@ -458,6 +497,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and th
 | `validateDefinition` | function | Admits a definition. | — |
 | `validateFilter` | function | Admits a tree that arrived from a store. | — |
 | `validateRecord` | function | Admits a record config against its definition. | — |
+| `viewPermissionsFromCapabilities` | function | Maps a `ViewStoreCapabilitiesSnapshot` 1:1 onto `ViewPermissions`, matching `@ahoo-wang/wow-view-store`'s `toViewPermissions` contract. | — |
 | `withFieldKinds` | function | Adds or replaces kinds, so an application extends the built-in set without mutating it. | [Definitions and Field Kinds](./definitions#api-FieldKindRegistry) |
 | `withText` | function | `value` with every key in it said by `resolve`, and the same object where it holds none. | — |
 

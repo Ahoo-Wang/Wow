@@ -126,6 +126,13 @@ export type {
   DashboardFilterMode,
 } from './dashboard/filterModes.js';
 export { EmbeddedView, type EmbeddedViewProps } from './EmbeddedView.js';
+export {
+  QuickAnalysis,
+  type QuickAnalysisProps,
+  type QuickDatasetProps,
+} from './QuickAnalysis.js';
+export { QuickTable, type QuickTableProps } from './QuickTable.js';
+export type { QuickDatasetTarget } from './embed/useQuickDataset.js';
 export type {
   EmbedBaseProps,
   EmbedInteraction,
@@ -212,7 +219,31 @@ export {
   type HeadingLevel,
 } from './workbench/ViewHeader.js';
 export { ViewManager, type ViewManagerProps } from './manage/ViewManager.js';
-export { ViewHost, type ViewHostProps } from './ViewHost.js';
+export {
+  ViewHost,
+  type ViewHostProps,
+  type ViewTokenSource,
+} from './ViewHost.js';
+export type {
+  HostCellRenderers,
+  ViewHostHeight,
+} from './workbench/ViewEngineProvider.js';
+export {
+  createWowViewApp,
+  type WowViewApp,
+  type WowViewAppDatasetsOptions,
+  type WowViewAppOptions,
+  type WowViewAppReady,
+  type WowViewAppStoreOption,
+  type WowViewStoreTier,
+} from './workbench/viewApp.js';
+export {
+  bindEntity,
+  type EntityBinding,
+  type EntityBindingOptions,
+  type EntityChipContext,
+  type EntityRouteContext,
+} from './workbench/entityBindings.js';
 export {
   type ColorModeControl,
   type HostColorMode,

@@ -112,6 +112,10 @@ export const viewMessages = {
   // can at least say that someone does (Storybook review P2).
   'runtime.query.forbidden':
     'You do not have permission to view this data. Ask an administrator for access.',
+  // The dataset is initializing or undergoing maintenance (HTTP 409): neutral
+  // temporary state that offers a Retry button.
+  'runtime.dataset.unavailable':
+    'This dataset is currently updating or initializing. Please try again in a moment.',
   // A query a Wow service rejected names the rule it broke
   // (`runtime.query.failed.<code>`, D40): each worded for the reader, the
   // service's own words where they say what the rule alone cannot. A rule

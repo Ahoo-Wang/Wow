@@ -69,6 +69,7 @@ export const viewZhCN = {
   'runtime.query.failed': '没能加载数据：{reason}',
   'runtime.query.unreachable': '没能加载数据：无法连接服务端。',
   'runtime.query.forbidden': '无权限查看这些数据，请联系管理员开通。',
+  'runtime.dataset.unavailable': '数据正在同步或初始化中，请稍后重试。',
   [wireKey('runtime.query.failed', QueryErrorCodes.INVALID_JSON)]:
     '服务端读不懂这个视图发出的查询：{reason}',
   [wireKey('runtime.query.failed', QueryErrorCodes.BODY_NOT_OBJECT)]:

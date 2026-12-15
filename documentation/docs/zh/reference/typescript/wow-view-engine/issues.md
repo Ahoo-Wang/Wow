@@ -513,6 +513,7 @@ export type IssuePath = (string | number)[];
 
 | 代码 | 默认措辞 |
 |---|---|
+| `runtime.dataset.unavailable` | 数据正在同步或初始化中，请稍后重试。 |
 | `runtime.kanban.counts-unavailable` | 各栏的条数没取到，栏头只写已载入的张数。 |
 | `runtime.kind.not-declared` | {definition} 不提供 {kind} 视图。 |
 | `runtime.options.unresolved` | {source} 没有配置候选来源。 |

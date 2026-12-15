@@ -26,6 +26,9 @@ export const ENTRIES = {
   '@ahoo-wang/wow-view-engine': 'src/index.ts',
   '@ahoo-wang/wow-view-engine/react': 'src/react/index.ts',
   '@ahoo-wang/wow-view-engine/ui': 'src/ui/index.ts',
+  '@ahoo-wang/wow-view-engine/ui/embed': 'src/ui/embed.ts',
+  '@ahoo-wang/wow-view-engine/ui/workbench': 'src/ui/workbench.ts',
+  '@ahoo-wang/wow-view-engine/ui/dashboard': 'src/ui/dashboard.ts',
   '@ahoo-wang/wow-view-engine/testing': 'src/testing/index.ts',
   '@ahoo-wang/wow-view-engine/react-router': 'src/react-router/index.ts',
 } as const;

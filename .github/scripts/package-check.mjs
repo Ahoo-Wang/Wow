@@ -110,6 +110,9 @@ export const ENTRIES = [
   ['@ahoo-wang/wow-view-engine', 'ViewEngine'],
   ['@ahoo-wang/wow-view-engine/react', 'browserRuntimeEnvironment'],
   ['@ahoo-wang/wow-view-engine/ui', 'AnalysisChart'],
+  ['@ahoo-wang/wow-view-engine/ui/embed', 'QuickAnalysis'],
+  ['@ahoo-wang/wow-view-engine/ui/workbench', 'createWowViewApp'],
+  ['@ahoo-wang/wow-view-engine/ui/dashboard', 'DashboardWorkbench'],
   ['@ahoo-wang/wow-view-engine/testing', 'ActionRefusedError'],
   ['@ahoo-wang/wow-view-engine/react-router', 'useReactRouter'],
   ['@ahoo-wang/wow-view-store', 'WowViewStore'],
@@ -119,6 +122,7 @@ export const ENTRIES = [
 /** The view engine's style sheets a host imports (README「Styles」). */
 export const STYLESHEETS = [
   '@ahoo-wang/wow-view-engine/styles.css',
+  '@ahoo-wang/wow-view-engine/embed.css',
   '@ahoo-wang/wow-view-engine/themes.css',
   '@ahoo-wang/wow-view-engine/themes/contrast.css',
   '@ahoo-wang/wow-view-engine/shadcn-bridge.css',

@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/ui — 143 names, from src/ui/index.ts.
+# @ahoo-wang/wow-view-engine/ui — 164 names, from src/ui/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  AlertTone
@@ -44,6 +44,10 @@ type  EmbeddedDashboardProps
 value EmbeddedView
 type  EmbeddedViewProps
 type  EmptyWayOut
+type  EntityBinding
+type  EntityBindingOptions
+type  EntityChipContext
+type  EntityRouteContext
 type  ExportOffer
 type  ExportWindowOptions
 type  ExportedFile
@@ -54,6 +58,7 @@ type  HeaderSorting
 type  HeadingLevel
 value HeadingPanel
 type  HeadingPanelProps
+type  HostCellRenderers
 type  HostColorMode
 value ImagePanel
 type  ImagePanelProps
@@ -73,6 +78,12 @@ type  NewPanelSpot
 type  OnPick
 type  PanelHeadingLevel
 type  PickAnchor
+value QuickAnalysis
+type  QuickAnalysisProps
+type  QuickDatasetProps
+type  QuickDatasetTarget
+value QuickTable
+type  QuickTableProps
 value RecordCards
 type  RecordCardsProps
 type  RecordCell
@@ -111,6 +122,7 @@ value ViewHeader
 type  ViewHeaderProps
 type  ViewHeaderState
 value ViewHost
+type  ViewHostHeight
 type  ViewHostProps
 type  ViewLocation
 value ViewManager
@@ -124,12 +136,21 @@ type  ViewRouteState
 type  ViewRouter
 value ViewSurface
 type  ViewSurfaceProps
+type  ViewTokenSource
 type  ViewWriteCallbacks
 type  WorkbenchFeatures
 type  WorkbenchLandmark
+type  WowViewApp
+type  WowViewAppDatasetsOptions
+type  WowViewAppOptions
+type  WowViewAppReady
+type  WowViewAppStoreOption
+type  WowViewStoreTier
 value bind
+value bindEntity
 value cellText
 value cellValue
+value createWowViewApp
 value datasetBindings
 value displayValue
 value en

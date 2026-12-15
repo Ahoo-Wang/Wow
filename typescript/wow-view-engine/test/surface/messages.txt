@@ -1,4 +1,4 @@
-# Message keys — 2273.
+# Message keys — 2284.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -1251,11 +1251,21 @@ label.dashboard.write-forbidden
 label.dashboard.write-in-flight
 label.dashboard.write-unsupported
 label.dashboard.wrong-kind
+label.dataset.access.join-mask
+label.dataset.access.masked
+label.dataset.access.masked-column
+label.dataset.access.scoped
+label.dataset.access.scoped-and-masked
 label.dataset.loading
 label.dataset.none
 label.dataset.none-hint
 label.dataset.picker
 label.dataset.refresh
+label.dataset.state-loading
+label.dataset.state-preview
+label.dataset.state-unavailable
+label.dataset.view.detail
+label.dataset.view.overview
 label.date-diff-unit.day
 label.date-diff-unit.hour
 label.date-diff-unit.minute
@@ -2147,6 +2157,7 @@ record.summaries.invalid
 record.summary.duplicate
 record.summary.unsupported
 record.table.invalid
+runtime.dataset.unavailable
 runtime.kanban.counts-unavailable
 runtime.kind.not-declared
 runtime.options.unresolved

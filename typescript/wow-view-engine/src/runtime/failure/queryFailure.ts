@@ -22,6 +22,7 @@ import { dequal } from 'dequal';
 import { isFilterGroup, issue } from '../../filter/index.js';
 import { RequestQueueFullError } from '../requestRunner.js';
 import {
+  isDatasetUnavailableFailure,
   isForbiddenFailure,
   sourceFailure,
   type SourceFailure,
@@ -110,6 +111,11 @@ export function queryFailureIssue(
       reason,
       ...(failure.code ? { code: failure.code } : {}),
     });
+  if (isDatasetUnavailableFailure(failure))
+    return issue('runtime.dataset.unavailable', [], {
+      reason,
+      ...(failure.code ? { code: failure.code } : {}),
+    });
   if (failure.unreachable)
     return issue('runtime.query.unreachable', [], { reason });
   if (!violation) return issue('runtime.query.failed', [], { reason });
@@ -186,4 +192,11 @@ function conditionOf(
 /** Whether a query's Issue is the permission state; see `queryFailureIssue`. */
 export function isForbiddenQuery(found: Issue | null | undefined): boolean {
   return found?.code === 'runtime.query.forbidden';
+}
+
+/** Whether a query's Issue is a temporarily unavailable / provisional dataset (409). */
+export function isDatasetUnavailableQuery(
+  found: Issue | null | undefined,
+): boolean {
+  return found?.code === 'runtime.dataset.unavailable';
 }

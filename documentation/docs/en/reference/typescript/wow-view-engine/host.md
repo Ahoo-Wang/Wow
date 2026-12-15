@@ -86,7 +86,7 @@ export interface ViewHostProps {
   preset?: ViewPreset;
   rememberColorMode?: string;
   router?: ViewRouter;
-  tokenSource?: 'host';
+  tokenSource?: ViewTokenSource;
 }
 export declare function ViewHost(input: ViewHostProps): import('react').JSX.Element;
 ```

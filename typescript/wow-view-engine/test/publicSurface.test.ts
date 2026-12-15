@@ -46,9 +46,31 @@ const LISTS: Record<Entry, string> = {
   '@ahoo-wang/wow-view-engine': 'surface/root.txt',
   '@ahoo-wang/wow-view-engine/react': 'surface/react.txt',
   '@ahoo-wang/wow-view-engine/ui': 'surface/ui.txt',
+  '@ahoo-wang/wow-view-engine/ui/embed': 'surface/ui-embed.txt',
+  '@ahoo-wang/wow-view-engine/ui/workbench': 'surface/ui-workbench.txt',
+  '@ahoo-wang/wow-view-engine/ui/dashboard': 'surface/ui-dashboard.txt',
   '@ahoo-wang/wow-view-engine/testing': 'surface/testing.txt',
   '@ahoo-wang/wow-view-engine/react-router': 'surface/react-router.txt',
 };
+
+/**
+ * Primary entries whose values never overlap; `/ui/embed`, `/ui/workbench` and
+ * `/ui/dashboard` are curated slices of `/ui` sharing the exact same runtime
+ * bindings (`scripts/verify-package.mjs` enforces `Object.is` identity).
+ */
+const PRIMARY_ENTRIES: readonly Entry[] = [
+  '@ahoo-wang/wow-view-engine',
+  '@ahoo-wang/wow-view-engine/react',
+  '@ahoo-wang/wow-view-engine/ui',
+  '@ahoo-wang/wow-view-engine/testing',
+  '@ahoo-wang/wow-view-engine/react-router',
+];
+
+const UI_SUB_ENTRIES: readonly Entry[] = [
+  '@ahoo-wang/wow-view-engine/ui/embed',
+  '@ahoo-wang/wow-view-engine/ui/workbench',
+  '@ahoo-wang/wow-view-engine/ui/dashboard',
+];
 
 /** One entry's list as the file holds it: a heading, then `kind name`. */
 function list(entry: Entry, names: ReadonlyMap<string, ExportKind>): string {
@@ -93,24 +115,37 @@ describe('the public surface of each entry', () => {
     // `fitChartSlots`, `isAnalysisRuntime`, `isDateTimeFilterValue`,
     // `resolveDateTimeRange`, `TEMPORAL_FIELD_KIND_IDS`, `localSource`,
     // `scopedSource`, `snapshotSource`.
-    expect(values).toHaveLength(58);
+    // 70 (D623/D624): +12 dataset & tiered store host values:
+    // `synthesizeDefaultDatasetViews`, `ephemeralViewStore`, `localViewStore`,
+    // `datasetReferenceActions`, `sameEntityReference`,
+    // `crossDatasetDrillConditions`, `listDatasetsCached`,
+    // `resolveDatasetEntry`, `invalidateDatasetDirectoryCache`,
+    // `viewPermissionsFromCapabilities`, `probeRemoteViewStoreCapabilities`,
+    // `permissionsForRolePreset`.
+    expect(values).toHaveLength(70);
   });
 
   /**
-   * A value lives in one entry only. Each entry is its own module graph in a
-   * bundle, so one value exported from two can arrive as two instances, and
-   * an `instanceof`, a `Map` key or a context then tells them apart. A type
-   * has no instance: a secondary entry may re-export one its own API names
-   * (`/react-router`'s `ViewRouter`), so a host importing that entry alone
-   * can write the signature.
+   * A value lives in one primary entry only, and every value in the `/ui/*`
+   * sub-entries (`/ui/embed`, `/ui/workbench`, `/ui/dashboard`) is a strict
+   * subset of `/ui` (so `/ui` stays 100% backward-compatible and `verify-package`
+   * holds every shared export to `Object.is` identity across built chunks).
    */
   it('exports each value from one entry only', () => {
     const homes = new Map<string, Entry[]>();
-    for (const entry of Object.keys(ENTRIES) as Entry[])
+    for (const entry of PRIMARY_ENTRIES)
       for (const [name, kind] of entryExports(entry))
         if (kind === 'value')
           homes.set(name, [...(homes.get(name) ?? []), entry]);
     expect([...homes].filter(([, entries]) => entries.length > 1)).toEqual([]);
+
+    const uiExports = entryExports('@ahoo-wang/wow-view-engine/ui');
+    for (const sub of UI_SUB_ENTRIES) {
+      const missing = [...entryExports(sub)]
+        .filter(([name, kind]) => uiExports.get(name) !== kind)
+        .map(([name, kind]) => `${sub}: ${kind} ${name}`);
+      expect(missing).toEqual([]);
+    }
   });
 
   /**

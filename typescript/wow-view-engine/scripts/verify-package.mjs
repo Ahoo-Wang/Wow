@@ -779,9 +779,25 @@ assert.deepEqual(
 // regression guard, raised from 1.2 KB when the presets took the bounds a
 // brand colour is held to (S4: porcelain 1,232 B); the numbers are printed
 // so each theme batch can write them into its pull request.
+const embedStylesTarget = manifest.exports['./embed.css'];
+assert.equal(
+  typeof embedStylesTarget,
+  'string',
+  './embed.css must be a single target',
+);
+const embedStylesheet = readFileSync(
+  new URL(embedStylesTarget, packageRoot),
+  'utf8',
+);
+assert.ok(
+  embedStylesheet.length > 0 && !/react-grid-layout/.test(embedStylesheet),
+  'embed.css must be non-empty and exclude react-grid-layout rules',
+);
+
 const gzipped = text => gzipSync(text, { level: 9 }).length;
 const cssSizes = {
   'styles.css': gzipped(stylesheet),
+  'embed.css': gzipped(embedStylesheet),
   'themes.css': gzipped(themesText),
   'shadcn-bridge.css': gzipped(bridgeText),
   ...Object.fromEntries(
@@ -1019,11 +1035,16 @@ const SURFACE_LISTS = {
   [name]: 'test/surface/root.txt',
   [`${name}/react`]: 'test/surface/react.txt',
   [`${name}/ui`]: 'test/surface/ui.txt',
+  [`${name}/ui/embed`]: 'test/surface/ui-embed.txt',
+  [`${name}/ui/workbench`]: 'test/surface/ui-workbench.txt',
+  [`${name}/ui/dashboard`]: 'test/surface/ui-dashboard.txt',
   [`${name}/testing`]: 'test/surface/testing.txt',
   [`${name}/react-router`]: 'test/surface/react-router.txt',
 };
+const loadedModules = new Map();
 for (const { specifier, resolved } of jsEntries) {
   const module = await import(resolved);
+  loadedModules.set(specifier, module);
   assert.ok(Object.keys(module).length > 0, `${specifier} exports nothing`);
   const list = SURFACE_LISTS[specifier];
   assert.ok(list, `${specifier} has no surface list`);
@@ -1037,6 +1058,24 @@ for (const { specifier, resolved } of jsEntries) {
     values,
     `${specifier} does not export at run time the values ${list} names`,
   );
+}
+
+// 7a. Sub-entries under `/ui/*` share exact runtime bindings with `/ui`
+// (single chunk instance — no duplicated React context or component identity).
+const uiModule = loadedModules.get(`${name}/ui`);
+for (const sub of [
+  `${name}/ui/embed`,
+  `${name}/ui/workbench`,
+  `${name}/ui/dashboard`,
+]) {
+  const subModule = loadedModules.get(sub);
+  assert.ok(subModule, `${sub} failed to load`);
+  for (const [key, value] of Object.entries(subModule)) {
+    assert.ok(
+      Object.is(uiModule[key], value),
+      `${sub} export "${key}" is not the same runtime instance as ${name}/ui`,
+    );
+  }
 }
 
 // 7b. The names `/ui` lists as built in are the presets the stylesheet ships,
@@ -1116,7 +1155,14 @@ assert.ok(
   entryFiles('./testing').some(importsMingo),
   '/testing no longer imports mingo: drop the optional peer, or say why it stays',
 );
-for (const entry of ['.', './react', './ui']) {
+for (const entry of [
+  '.',
+  './react',
+  './ui',
+  './ui/embed',
+  './ui/workbench',
+  './ui/dashboard',
+]) {
   const files = entryFiles(entry);
   const reached = [...files, ...lazyChunks(files)];
   const offending = reached.filter(importsMingo);
@@ -1124,6 +1170,22 @@ for (const entry of ['.', './react', './ui']) {
     offending,
     [],
     `${entry} loads mingo, an optional peer only /testing may import: ${offending.join(', ')}`,
+  );
+}
+
+// 13b. `/ui/embed` stays free of `react-grid-layout` so L1 direct-embed pages
+// do not pull in the dashboard grid runtime.
+{
+  const embedFiles = entryFiles('./ui/embed');
+  const embedReached = [...embedFiles, ...lazyChunks(embedFiles)];
+  const importsGrid = file =>
+    /\bfrom\s*["']react-grid-layout(?:\/[^"']*)?["']/.test(
+      readFileSync(file, 'utf8'),
+    );
+  assert.deepEqual(
+    embedReached.filter(importsGrid),
+    [],
+    './ui/embed must stay free of react-grid-layout',
   );
 }
 
@@ -1138,7 +1200,15 @@ assert.ok(
   entryFiles('./react-router').some(importsReactRouter),
   '/react-router no longer imports react-router: drop the optional peer, or say why it stays',
 );
-for (const entry of ['.', './react', './ui', './testing']) {
+for (const entry of [
+  '.',
+  './react',
+  './ui',
+  './ui/embed',
+  './ui/workbench',
+  './ui/dashboard',
+  './testing',
+]) {
   const files = entryFiles(entry);
   const reached = [...files, ...lazyChunks(files)];
   const offending = reached.filter(importsReactRouter);
@@ -1290,10 +1360,14 @@ const sizes = checkSizes({
     '.': gzippedSize(entryFiles('.')),
     './react': gzippedSize(entryFiles('./react')),
     './ui': gzippedSize(uiFiles),
+    './ui/embed': gzippedSize(entryFiles('./ui/embed')),
+    './ui/workbench': gzippedSize(entryFiles('./ui/workbench')),
+    './ui/dashboard': gzippedSize(entryFiles('./ui/dashboard')),
     './testing': gzippedSize(entryFiles('./testing')),
     './react-router': gzippedSize(entryFiles('./react-router')),
     'echarts chunk': gzippedSize(staticClosure(chartChunk, new Set(uiFiles))),
     './styles.css': cssSizes['styles.css'],
+    './embed.css': cssSizes['embed.css'],
     './themes.css': cssSizes['themes.css'],
   },
 });

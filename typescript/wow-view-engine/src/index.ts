@@ -138,8 +138,11 @@ export {
   type BuiltinFieldKindId,
   type FieldCellId,
   type FieldDefinition,
+  type FieldDuration,
   type FieldKindId,
   type FieldOption,
+  type FieldReference,
+  type FieldSensitivity,
   type FieldTone,
   type MetadataFieldKindId,
   type SearchModeName,
@@ -358,6 +361,12 @@ export {
   type ValidateAnalysisOptions,
   validateAnalysis,
 } from './analysis/validate.js';
+export {
+  crossDatasetDrillConditions,
+  type CrossDatasetDrillMatch,
+  type CrossDatasetDrillResult,
+  type DrillContext,
+} from './analysis/drill.js';
 // dashboard — the dashboard kernel.
 export { emptyDashboardConfig } from './dashboard/defaults.js';
 export {
@@ -375,7 +384,7 @@ export {
   type ValidateDashboardOptions,
   validateDashboard,
 } from './dashboard/validate.js';
-export { type FilterReach } from './dashboard/wiring.js';
+export { type FilterReach, sameEntityReference } from './dashboard/wiring.js';
 // runtime — the engine, the runtime contracts and the types their
 // signatures name; never a part the runtime is built from.
 export { ViewEngine } from './runtime/viewEngine.js';
@@ -397,6 +406,39 @@ export {
   type DefineDatasetSpec,
   defineDataset,
 } from './runtime/define/defineDataset.js';
+export {
+  type SynthesizeDatasetViewsOptions,
+  synthesizeDefaultDatasetViews,
+} from './runtime/define/defaultDatasetViews.js';
+export {
+  type DatasetActionsSender,
+  type DatasetActionsSourceLike,
+  type DatasetCommandInput,
+  type DatasetEntityActionGroup,
+  type DatasetReferenceActions,
+  type DatasetReferenceActionsOptions,
+  type DatasetReferenceActionsResult,
+  type DatasetReferenceCommand,
+  type DatasetReferenceField,
+  type EntityActionsOverride,
+  datasetReferenceActions,
+} from './runtime/datasetActions.js';
+export {
+  type CachedDatasetEntry,
+  invalidateDatasetDirectoryCache,
+  listDatasetsCached,
+  resolveDatasetEntry,
+} from './runtime/datasetCatalogCache.js';
+export {
+  type CapabilityAwareViewStore,
+  type HttpFetcherLike,
+  type HttpResponseLike,
+  type ViewRolePreset,
+  type ViewStoreCapabilitiesSnapshot,
+  permissionsForRolePreset,
+  probeRemoteViewStoreCapabilities,
+  viewPermissionsFromCapabilities,
+} from './runtime/viewStoreCapabilities.js';
 export {
   type DatasetCatalog,
   type DatasetDuplicate,
@@ -556,6 +598,17 @@ export {
   type ReferenceLabelReader,
 } from './runtime/referenceLabels.js';
 // store — the `ViewStore` port, the in-memory one and its local snapshot.
+export {
+  type EphemeralViewStoreOptions,
+  ephemeralViewStore,
+} from './store/ephemeralViewStore.js';
+export {
+  type LocalViewStore,
+  type LocalViewStoreOptions,
+  type ViewBundleImportOptions,
+  type ViewBundleImportResult,
+  localViewStore,
+} from './store/localViewStore.js';
 export {
   type LocalStorageSnapshotOptions,
   localStorageSnapshot,

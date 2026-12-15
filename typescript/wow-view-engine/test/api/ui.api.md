@@ -16,6 +16,9 @@ import { AggregationResult } from '@ahoo-wang/wow-client/dsl';
 import { Context } from 'react';
 import { CursorPage } from '@ahoo-wang/wow-client/dsl';
 import { CursorQuery } from '@ahoo-wang/wow-client/dsl';
+import { DatasetAccessDescriptor } from '@ahoo-wang/wow-client/dsl';
+import { DatasetActionsClient } from '@ahoo-wang/wow-client';
+import { DatasetClient } from '@ahoo-wang/wow-client';
 import { DateDiffUnit } from '@ahoo-wang/wow-client/dsl';
 import { DerivedExpressionType } from '@ahoo-wang/wow-client/dsl';
 import { DescriptorResult } from '@ahoo-wang/wow-client/dsl';
@@ -31,10 +34,12 @@ import { ReactNode } from 'react';
 import { Ref } from 'react';
 import { RefObject } from 'react';
 import { SearchMode } from '@ahoo-wang/wow-client/dsl';
+import { SemanticMetricDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { SortDirection } from '@ahoo-wang/wow-client/dsl';
 import { StringComparison } from '@ahoo-wang/wow-client/dsl';
 import { TimeUnit } from '@ahoo-wang/wow-client/dsl';
 import { WindowFunction } from '@ahoo-wang/wow-client/dsl';
+import { WowClientOptions } from '@ahoo-wang/wow-client';
 
 // @public
 interface ActionConfirm {
@@ -495,6 +500,9 @@ interface AxisSpec {
 export function bind(definitionId: string, options?: ViewBindingOptions): ViewBinding;
 
 // @public
+export function bindEntity(entityKey: string, options?: EntityBindingOptions): EntityBinding;
+
+// @public
 interface BoxplotBox {
     group: unknown;
     // (undocumented)
@@ -549,6 +557,28 @@ interface BulkRun {
     timeout?: number;
     title: string;
     values?: Readonly<Record<string, string>>;
+}
+
+// @public
+interface CachedDatasetEntry {
+    // (undocumented)
+    readonly actionsPath?: string | null;
+    // (undocumented)
+    readonly context: string;
+    // (undocumented)
+    readonly dataset: string;
+    // (undocumented)
+    readonly description?: string | null;
+    // (undocumented)
+    readonly name: string;
+    // (undocumented)
+    readonly path: string;
+    // (undocumented)
+    readonly tags?: readonly string[];
+    // (undocumented)
+    readonly title?: string | null;
+    // (undocumented)
+    readonly version?: string | null;
 }
 
 // @public
@@ -609,6 +639,12 @@ interface CandlestickSpec {
     low: string;
     open: string;
     x: string;
+}
+
+// @public
+interface CapabilityAwareViewStore extends ViewStore {
+    // (undocumented)
+    capabilities?(options?: ReadOptions): Promise<ViewStoreCapabilitiesSnapshot>;
 }
 
 // @public
@@ -817,6 +853,9 @@ interface CreateInput<C extends ViewConfig> {
     // (undocumented)
     title: string;
 }
+
+// @public
+export function createWowViewApp(options: WowViewAppOptions): WowViewApp;
 
 // @public
 type CrossFilterOutcome =
@@ -1317,6 +1356,14 @@ export interface DatasetBindingOptions {
 export function datasetBindings(served: readonly DatasetResource[], input: DatasetBindingOptions): ViewBinding[];
 
 // @public
+interface DatasetCatalog {
+    list(options?: ReadOptions): Promise<readonly DatasetDirectoryEntry[]>;
+    overrides?(entry: DatasetDirectoryEntry): DatasetOverrides | undefined;
+    source(entry: DatasetDirectoryEntry): ViewSource;
+    wordings?: DatasetWordingStore;
+}
+
+// @public
 interface DatasetDirectoryEntry {
     // (undocumented)
     context: string;
@@ -1341,12 +1388,44 @@ interface DatasetDuplicate {
 type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields'>>;
 
 // @public
+interface DatasetRefresh {
+    datasets: readonly DatasetResource[];
+    duplicates: readonly DatasetDuplicate[];
+}
+
+// @public
+interface DatasetRegistrar {
+    // (undocumented)
+    readonly definitions: ReadonlyMap<string, ViewDefinition>;
+    // (undocumented)
+    register(resource: ViewResource): void;
+    // (undocumented)
+    unregister(definitionId: string): boolean;
+}
+
+// @public
 interface DatasetResource {
     catalog: number;
     // (undocumented)
     entry: DatasetDirectoryEntry;
     // (undocumented)
     id: string;
+}
+
+// @public
+class DatasetResources {
+    constructor(engine: DatasetRegistrar, init: DatasetResourcesOptions);
+    refresh(options?: ReadOptions): Promise<DatasetRefresh>;
+    get resources(): readonly DatasetResource[];
+}
+
+// @public
+interface DatasetResourcesOptions {
+    catalogs: DatasetCatalog | readonly DatasetCatalog[];
+    onCatalogError?(catalog: number, error: unknown): void;
+    onDuplicate?(duplicate: DatasetDuplicate): void;
+    onError?(entry: DatasetDirectoryEntry, error: unknown): void;
+    onWordingError?(error: unknown): void;
 }
 
 // @public
@@ -1372,6 +1451,12 @@ interface DatasetWordingEditor {
 }
 
 // @public
+interface DatasetWordingStore {
+    list(options?: ReadOptions): Promise<ReadonlyMap<string, StoredDatasetWording>>;
+    set(dataset: string, wording: DatasetOverrides, revision: string, context: WriteOptions): Promise<string>;
+}
+
+// @public
 export function DatasetWorkbench(input: DatasetWorkbenchProps): JSX.Element;
 
 // @public
@@ -1394,6 +1479,7 @@ interface DataViewConfigBase extends ViewConfigBase {
 
 // @public
 interface DataViewDefinition {
+    access?: DatasetAccessDescriptor;
     // (undocumented)
     analysis?: AnalysisCapability;
     described?: DefinitionDescribed;
@@ -1403,6 +1489,7 @@ interface DataViewDefinition {
     id: string;
     // (undocumented)
     kind: 'data';
+    metrics?: readonly SemanticMetricDescriptor[];
     narrowing?: DefinitionNarrowing;
     // (undocumented)
     record?: RecordCapability;
@@ -1476,13 +1563,16 @@ interface DecimalNumeric {
 
 // @public
 interface DefineDatasetSpec {
+    fieldGroups?: FieldGroupDefinition[];
     fields?: Readonly<Record<string, FieldSpec | string | false>>;
     // (undocumented)
     id: string;
     // (undocumented)
     recordNoun?: string;
     source: string;
+    timeField?: string;
     title: string;
+    views?: SystemView[];
 }
 
 // @public
@@ -1925,6 +2015,16 @@ const enCatalogue: {
     'label.dataset.none-hint': string;
     'label.dataset.loading': string;
     'label.dataset.refresh': string;
+    'label.dataset.view.overview': string;
+    'label.dataset.view.detail': string;
+    'label.dataset.access.scoped': string;
+    'label.dataset.access.masked': string;
+    'label.dataset.access.scoped-and-masked': string;
+    'label.dataset.access.masked-column': string;
+    'label.dataset.access.join-mask': string;
+    'label.dataset.state-preview': string;
+    'label.dataset.state-loading': string;
+    'label.dataset.state-unavailable': string;
     'dataset.read.failed': string;
     'label.embed.locked': string;
     'label.embed.unavailable-removed': string;
@@ -3261,6 +3361,7 @@ const enCatalogue: {
     'runtime.query.failed': string;
     'runtime.query.unreachable': string;
     'runtime.query.forbidden': string;
+    'runtime.dataset.unavailable': string;
     "runtime.query.failed.invalid-json": string;
     "runtime.query.failed.body-not-object": string;
     "runtime.query.failed.empty-body": string;
@@ -4001,6 +4102,42 @@ const enCatalogue: {
 };
 
 // @public
+export interface EntityBinding extends EntityBindingOptions {
+    // (undocumented)
+    readonly aggregateName: string;
+    // (undocumented)
+    readonly contextName: string;
+    // (undocumented)
+    readonly entityKey: string;
+}
+
+// @public
+export interface EntityBindingOptions {
+    actions?: RecordActions;
+    detail?: 'auto-state' | RecordDetailOptions;
+    renderChip?(id: string, context: EntityChipContext): ReactNode;
+    route?(id: string, context?: EntityRouteContext): string;
+}
+
+// @public
+export interface EntityChipContext {
+    // (undocumented)
+    readonly field?: DisplayField;
+    // (undocumented)
+    readonly label?: string;
+    // (undocumented)
+    readonly row?: RecordRow;
+}
+
+// @public
+export interface EntityRouteContext {
+    // (undocumented)
+    readonly row?: RecordRow;
+    // (undocumented)
+    readonly tenantId?: string;
+}
+
+// @public
 interface EpochTemporal {
     timeUnit?: EpochTimeUnit;
     // (undocumented)
@@ -4096,6 +4233,7 @@ interface FieldDefinition {
     deprecated?: {
         message?: string;
     };
+    duration?: FieldDuration;
     elements?: FieldDefinition[];
     elementTitle?: string;
     emptyIsMissing?: boolean;
@@ -4110,14 +4248,22 @@ interface FieldDefinition {
     operators?: FilterOperatorName[];
     options?: FieldOption[];
     projectable?: boolean;
+    reference?: FieldReference;
     remote?: string;
     searchFields?: string[];
     searchMode?: SearchModeName;
+    sensitivity?: FieldSensitivity;
     sortable?: boolean;
     stringComparison?: StringComparisonName;
     summary?: SummaryFunction[];
     temporal?: FieldTemporal;
     timePrecision?: TimePrecision;
+}
+
+// @public
+interface FieldDuration {
+    // (undocumented)
+    readonly timeUnit: EpochTimeUnit;
 }
 
 // @public
@@ -4229,6 +4375,27 @@ interface FieldOption {
     tone?: FieldTone;
     // (undocumented)
     value: string | number;
+}
+
+// @public
+interface FieldReference {
+    // (undocumented)
+    readonly aggregateName: string;
+    // (undocumented)
+    readonly contextName: string;
+    readonly tenantField?: string;
+}
+
+// @public
+interface FieldSensitivity {
+    // (undocumented)
+    readonly aggregatable?: boolean;
+    // (undocumented)
+    readonly comparable: boolean;
+    // (undocumented)
+    readonly level: string;
+    // (undocumented)
+    readonly mask?: string;
 }
 
 // @public
@@ -4709,6 +4876,9 @@ interface HierarchySpec {
 }
 
 // @public
+export type HostCellRenderers = Readonly<Record<string, (cell: RecordCell) => ReactNode>>;
+
+// @public
 export type HostColorMode = ColorMode | 'host';
 
 // @public
@@ -4802,6 +4972,24 @@ export interface LinksPanelProps {
 type LiteralEnums<T> = T extends string ? `${T}` : T extends object ? {
     [K in keyof T]: LiteralEnums<T[K]>;
 } : T;
+
+// @public
+interface LocalStorageSnapshotOptions {
+    events?: {
+        addEventListener(type: 'storage', listener: (event: {
+            key: string | null;
+            storageArea?: unknown;
+        }) => void): void;
+        removeEventListener(type: 'storage', listener: (event: {
+            key: string | null;
+            storageArea?: unknown;
+        }) => void): void;
+    } | null;
+    storage?: () => {
+        getItem(key: string): string | null;
+        setItem(key: string, value: string): void;
+    };
+}
 
 // @public
 interface ManagedInstanceAbilities {
@@ -5280,6 +5468,38 @@ type QueryOperation = 'query' | 'summaries' | 'totals' | 'split' | 'record' | 'k
 
 // @public
 type QueryStatus = 'idle' | 'loading' | 'success' | 'error';
+
+// @public
+export function QuickAnalysis(input: QuickAnalysisProps): JSX.Element;
+
+// @public
+export interface QuickAnalysisProps extends QuickDatasetProps {
+    config?: AnalysisViewConfig;
+}
+
+// @public
+export interface QuickDatasetProps extends Omit<EmbeddedViewProps, 'engine' | 'instanceId' | 'withSearch' | 'withExport' | 'rowActions' | 'detail'> {
+    basePath?: string;
+    dataset: QuickDatasetTarget;
+    fetcher: NonNullable<WowClientOptions['fetcher']>;
+    scopeFilter?: FilterTree | null;
+    title?: string;
+}
+
+// @public
+export type QuickDatasetTarget = string | Pick<CachedDatasetEntry, 'context' | 'dataset' | 'path' | 'actionsPath' | 'title' | 'version'>;
+
+// @public
+export function QuickTable(input: QuickTableProps): JSX.Element;
+
+// @public
+export interface QuickTableProps extends QuickDatasetProps {
+    config?: RecordViewConfig;
+    detail?: boolean | RecordDetailOptions;
+    rowActions?(row: RecordRow): ReactNode;
+    withExport?: boolean;
+    withSearch?: boolean;
+}
 
 // @public
 interface RadarData {
@@ -6197,8 +6417,16 @@ export interface StatusStripProps {
     // (undocumented)
     className?: string;
     details?: readonly string[];
+    slot?: string;
     title: string;
     tone: AlertTone;
+}
+
+// @public
+interface StoredDatasetWording {
+    revision: string;
+    // (undocumented)
+    wording: DatasetOverrides;
 }
 
 // @public
@@ -7992,23 +8220,31 @@ export type ViewHeaderState = Pick<ViewRuntimeState<ViewConfig>, 'title' | 'scop
 // @public
 export function ViewHost(input: ViewHostProps): JSX.Element;
 
+// @public
+export type ViewHostHeight = 'fill' | 'auto';
+
 // @public (undocumented)
 export interface ViewHostProps {
+    app?: WowViewApp;
     bindings?: readonly ViewBinding[];
     boardsInAddress?: boolean;
     brand?: string;
+    cellRenderers?: HostCellRenderers;
     characterKeys?: boolean;
     // (undocumented)
     children: ReactNode;
     colorMode?: HostColorMode;
     engine?: ViewEngine;
+    entities?: readonly EntityBinding[];
+    height?: ViewHostHeight;
     locale?: string;
     messages?: ViewMessages;
     navigate?(to: ViewDestination): void;
     preset?: ViewPreset;
     rememberColorMode?: string;
+    rolePreset?: ViewRolePreset;
     router?: ViewRouter;
-    tokenSource?: 'host';
+    tokenSource?: ViewTokenSource;
     viewsInAddress?: boolean;
 }
 
@@ -8251,6 +8487,9 @@ interface ViewResult<C> {
 }
 
 // @public
+type ViewRolePreset = 'viewer' | 'analyst' | 'admin';
+
+// @public
 export interface ViewRoute {
     // (undocumented)
     kind: 'route';
@@ -8381,6 +8620,46 @@ interface ViewStore {
 }
 
 // @public
+interface ViewStoreCapabilitiesSnapshot {
+    // (undocumented)
+    readonly audiences: {
+        readonly personal: {
+            readonly create: boolean;
+            readonly save: boolean;
+            readonly rename: boolean;
+            readonly delete: boolean;
+        };
+        readonly shared: {
+            readonly create: boolean;
+            readonly save: boolean;
+            readonly rename: boolean;
+            readonly delete: boolean;
+        };
+        readonly system: {
+            readonly edit: boolean;
+        };
+    };
+    // (undocumented)
+    readonly available: boolean;
+    // (undocumented)
+    readonly changeAudience: boolean;
+    // (undocumented)
+    readonly datasetWording: {
+        readonly edit: boolean;
+    };
+    // (undocumented)
+    readonly limits: {
+        readonly maxPageSize: number | null;
+        readonly maxViewConfigBytes: number;
+    };
+    // (undocumented)
+    readonly preferences: {
+        readonly reorder: boolean;
+        readonly setDefault: boolean;
+    };
+}
+
+// @public
 export function ViewSurface(input: ViewSurfaceProps): React_2.JSX.Element;
 
 // @public
@@ -8401,6 +8680,9 @@ export interface ViewSurfaceProps extends React_2.ComponentProps<'div'> {
     timeZone?: string;
     tokens?: Partial<Record<FveToken, string>>;
 }
+
+// @public
+export type ViewTokenSource = 'host' | 'preset' | 'auto';
 
 // @public
 export interface ViewWriteCallbacks {
@@ -8463,6 +8745,92 @@ export interface WorkbenchFeatures {
 
 // @public
 export type WorkbenchLandmark = 'main' | 'region';
+
+// @public
+export interface WowViewApp {
+    // (undocumented)
+    readonly actionsClient: DatasetActionsClient;
+    // (undocumented)
+    readonly bindings: readonly ViewBinding[];
+    // (undocumented)
+    readonly callerKey?: string;
+    // (undocumented)
+    readonly datasetClient: DatasetClient;
+    // (undocumented)
+    readonly datasets: DatasetResources | null;
+    dispose(): void;
+    // (undocumented)
+    readonly engine: ViewEngine;
+    // (undocumented)
+    readonly entities: readonly EntityBinding[];
+    ready(options?: ReadOptions): Promise<WowViewAppReady>;
+    refreshDatasets(options?: ReadOptions): Promise<DatasetRefresh>;
+}
+
+// @public
+export interface WowViewAppDatasetsOptions {
+    readonly extraCatalogs?: readonly DatasetCatalog[];
+    overrides?(entry: DatasetDirectoryEntry): DatasetOverrides | undefined;
+    route?(dataset: DatasetResource, instanceId: string | null): string;
+    readonly tag?: string;
+    readonly wordings?: DatasetWordingStore;
+}
+
+// @public
+export interface WowViewAppOptions {
+    readonly basePath?: string;
+    readonly bindings?: readonly ViewBinding[];
+    readonly callerKey?: string;
+    readonly datasets?: boolean | WowViewAppDatasetsOptions;
+    readonly entities?: readonly EntityBinding[];
+    // (undocumented)
+    readonly environment?: RuntimeEnvironment;
+    readonly fetcher: NonNullable<WowClientOptions['fetcher']>;
+    // (undocumented)
+    readonly kinds?: FieldKindRegistry;
+    // (undocumented)
+    readonly limits?: Partial<RuntimeLimits>;
+    // (undocumented)
+    onIssue?(issue: Issue): void;
+    readonly resources?: readonly ViewResource[];
+    readonly store?: WowViewAppStoreOption;
+    // (undocumented)
+    text?(key: string): string | undefined;
+}
+
+// @public
+export interface WowViewAppReady {
+    // (undocumented)
+    readonly capabilities: ViewStoreCapabilitiesSnapshot | null;
+    // (undocumented)
+    readonly datasets: readonly DatasetResource[];
+    // (undocumented)
+    readonly storeTier: WowViewStoreTier;
+}
+
+// @public
+export type WowViewAppStoreOption = 'ephemeral' | 'local' | 'auto' | {
+    readonly kind: 'ephemeral';
+    readonly seed?: readonly ViewInstance[];
+} | {
+    readonly kind: 'local';
+    readonly namespace?: string;
+    readonly portable?: boolean;
+    readonly seed?: readonly ViewInstance[];
+    readonly storage?: LocalStorageSnapshotOptions['storage'];
+    readonly events?: LocalStorageSnapshotOptions['events'];
+} | {
+    readonly kind: 'auto';
+    readonly remote?: CapabilityAwareViewStore;
+    readonly namespace?: string;
+    readonly portable?: boolean;
+    readonly fallback?: 'local' | 'ephemeral';
+    readonly storage?: LocalStorageSnapshotOptions['storage'];
+    readonly events?: LocalStorageSnapshotOptions['events'];
+} | CapabilityAwareViewStore;
+
+// @public
+export type WowViewStoreTier = 'ephemeral' | 'local' | 'remote';
 
 // @public
 type WriteAction = WritePayload['action'];

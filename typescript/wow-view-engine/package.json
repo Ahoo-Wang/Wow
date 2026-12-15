@@ -46,6 +46,21 @@
       "import": "./dist/ui.js",
       "default": "./dist/ui.js"
     },
+    "./ui/embed": {
+      "types": "./dist/ui/embed.d.ts",
+      "import": "./dist/ui/embed.js",
+      "default": "./dist/ui/embed.js"
+    },
+    "./ui/workbench": {
+      "types": "./dist/ui/workbench.d.ts",
+      "import": "./dist/ui/workbench.js",
+      "default": "./dist/ui/workbench.js"
+    },
+    "./ui/dashboard": {
+      "types": "./dist/ui/dashboard.d.ts",
+      "import": "./dist/ui/dashboard.js",
+      "default": "./dist/ui/dashboard.js"
+    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing.js",
@@ -57,6 +72,7 @@
       "default": "./dist/react-router.js"
     },
     "./styles.css": "./dist/styles.css",
+    "./embed.css": "./dist/embed.css",
     "./themes.css": "./dist/themes.css",
     "./themes/*.css": "./dist/themes/*.css",
     "./shadcn-bridge.css": "./dist/shadcn-bridge.css",

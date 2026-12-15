@@ -15,6 +15,7 @@ import { AggregationQuery } from '@ahoo-wang/wow-client/dsl';
 import { AggregationResult } from '@ahoo-wang/wow-client/dsl';
 import { CursorPage } from '@ahoo-wang/wow-client/dsl';
 import { CursorQuery } from '@ahoo-wang/wow-client/dsl';
+import { DatasetAccessDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { DateDiffUnit } from '@ahoo-wang/wow-client/dsl';
 import { DerivedExpressionType } from '@ahoo-wang/wow-client/dsl';
 import { DescriptorResult } from '@ahoo-wang/wow-client/dsl';
@@ -27,6 +28,7 @@ import { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { QueryViolation } from '@ahoo-wang/wow-client/dsl';
 import { ReactNode } from 'react';
 import { SearchMode } from '@ahoo-wang/wow-client/dsl';
+import { SemanticMetricDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { SortDirection } from '@ahoo-wang/wow-client/dsl';
 import { StringComparison } from '@ahoo-wang/wow-client/dsl';
 import { TimeUnit } from '@ahoo-wang/wow-client/dsl';
@@ -1462,6 +1464,7 @@ interface DataViewConfigBase extends ViewConfigBase {
 
 // @public
 interface DataViewDefinition {
+    access?: DatasetAccessDescriptor;
     // (undocumented)
     analysis?: AnalysisCapability;
     described?: DefinitionDescribed;
@@ -1471,6 +1474,7 @@ interface DataViewDefinition {
     id: string;
     // (undocumented)
     kind: 'data';
+    metrics?: readonly SemanticMetricDescriptor[];
     narrowing?: DefinitionNarrowing;
     // (undocumented)
     record?: RecordCapability;
@@ -1503,13 +1507,16 @@ interface DecimalNumeric {
 
 // @public
 interface DefineDatasetSpec {
+    fieldGroups?: FieldGroupDefinition[];
     fields?: Readonly<Record<string, FieldSpec | string | false>>;
     // (undocumented)
     id: string;
     // (undocumented)
     recordNoun?: string;
     source: string;
+    timeField?: string;
     title: string;
+    views?: SystemView[];
 }
 
 // @public
@@ -1729,6 +1736,7 @@ interface FieldDefinition {
     deprecated?: {
         message?: string;
     };
+    duration?: FieldDuration;
     elements?: FieldDefinition[];
     elementTitle?: string;
     emptyIsMissing?: boolean;
@@ -1743,14 +1751,22 @@ interface FieldDefinition {
     operators?: FilterOperatorName[];
     options?: FieldOption[];
     projectable?: boolean;
+    reference?: FieldReference;
     remote?: string;
     searchFields?: string[];
     searchMode?: SearchModeName;
+    sensitivity?: FieldSensitivity;
     sortable?: boolean;
     stringComparison?: StringComparisonName;
     summary?: SummaryFunction[];
     temporal?: FieldTemporal;
     timePrecision?: TimePrecision;
+}
+
+// @public
+interface FieldDuration {
+    // (undocumented)
+    readonly timeUnit: EpochTimeUnit;
 }
 
 // @public
@@ -1862,6 +1878,27 @@ interface FieldOption {
     tone?: FieldTone;
     // (undocumented)
     value: string | number;
+}
+
+// @public
+interface FieldReference {
+    // (undocumented)
+    readonly aggregateName: string;
+    // (undocumented)
+    readonly contextName: string;
+    readonly tenantField?: string;
+}
+
+// @public
+interface FieldSensitivity {
+    // (undocumented)
+    readonly aggregatable?: boolean;
+    // (undocumented)
+    readonly comparable: boolean;
+    // (undocumented)
+    readonly level: string;
+    // (undocumented)
+    readonly mask?: string;
 }
 
 // @public

@@ -1,0 +1,356 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import {
+  defaultRecordConfig,
+  emptyPreferences,
+  ephemeralViewStore,
+  localViewStore,
+  permissionsForRolePreset,
+  probeRemoteViewStoreCapabilities,
+  systemInstanceId,
+  viewPermissionsFromCapabilities,
+  type ViewInstance,
+  type ViewStoreCapabilitiesSnapshot,
+} from '../src/index.js';
+import { ordersDefinition } from './fixtures.js';
+
+function fakeStorage() {
+  const map = new Map<string, string>();
+  return {
+    map,
+    storage: () => ({
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        map.set(key, value);
+      },
+    }),
+  };
+}
+
+function sampleInstance(id: string, title: string): ViewInstance {
+  const def = ordersDefinition();
+  return {
+    id,
+    definitionId: def.id,
+    title,
+    scope: 'personal',
+    revision: '1',
+    config: defaultRecordConfig(def),
+  };
+}
+
+describe('ephemeralViewStore (Tier 0)', () => {
+  it('stores views purely in memory with optional seed data', async () => {
+    const seed = [sampleInstance('v-seed', 'Seed View')];
+    const store = ephemeralViewStore({ seed });
+    const listed = await store.list(ordersDefinition().id);
+    expect(listed.items.map(item => item.id)).toEqual(['v-seed']);
+
+    const created = await store.create(
+      {
+        definitionId: ordersDefinition().id,
+        title: 'Ad hoc',
+        scope: 'personal',
+        config: defaultRecordConfig(ordersDefinition()),
+      },
+      { requestId: 'req-1' },
+    );
+    expect(created.title).toBe('Ad hoc');
+    expect((await store.get(created.id)).title).toBe('Ad hoc');
+  });
+});
+
+describe('localViewStore (Tier 1)', () => {
+  it('persists views under namespace, seeds only when empty, and supports portable exportBundle/importBundle', async () => {
+    const backing = fakeStorage();
+    const seed = [sampleInstance('v-1', 'Default Orders')];
+    const storeA = localViewStore('retail-app', {
+      portable: true,
+      seed,
+      storage: backing.storage,
+      events: null,
+    });
+
+    const initial = await storeA.list(ordersDefinition().id);
+    expect(initial.items.map(i => i.id)).toEqual(['v-1']);
+
+    const saved = await storeA.create(
+      {
+        definitionId: ordersDefinition().id,
+        title: 'High Value',
+        scope: 'shared',
+        config: defaultRecordConfig(ordersDefinition()),
+      },
+      { requestId: 'req-create' },
+    );
+    expect(backing.map.size).toBe(1);
+
+    // A second store on the same namespace reads persisted state instead of re-seeding
+    const storeB = localViewStore('retail-app', {
+      portable: true,
+      seed: [sampleInstance('v-other', 'Should Not Overwrite')],
+      storage: backing.storage,
+      events: null,
+    });
+    const reloaded = await storeB.list(ordersDefinition().id);
+    expect(reloaded.items.map(i => i.id)).toContain(saved.id);
+    expect(reloaded.items.map(i => i.id)).not.toContain('v-other');
+
+    // Portable exportBundle -> importBundle into another namespace
+    const json = storeB.exportBundle();
+    const parsed = JSON.parse(json) as {
+      format: string;
+      namespace: string;
+      instances: ViewInstance[];
+    };
+    expect(parsed.format).toBe('wow-view-bundle/1');
+    expect(parsed.namespace).toBe('retail-app');
+    expect(parsed.instances.length).toBeGreaterThanOrEqual(2);
+
+    const backing2 = fakeStorage();
+    const storeC = localViewStore('retail-app-copy', {
+      portable: true,
+      storage: backing2.storage,
+      events: null,
+    });
+    const mergeResult = storeC.importBundle(json, { mode: 'merge' });
+    expect(mergeResult.imported).toBe(parsed.instances.length);
+    const copied = await storeC.list(ordersDefinition().id);
+    expect(copied.items.map(i => i.title)).toContain('High Value');
+
+    // Re-importing same bundle in merge mode skips existing ids
+    const secondMerge = storeC.importBundle(json, { mode: 'merge' });
+    expect(secondMerge.skipped).toBe(parsed.instances.length);
+
+    // Replace mode replaces cleanly
+    const replaceResult = storeC.importBundle(json, { mode: 'replace' });
+    expect(replaceResult.replaced).toBe(true);
+    expect(replaceResult.imported).toBe(parsed.instances.length);
+  });
+
+  it('refuses exportBundle/importBundle when portable is false and rejects malformed bundles', () => {
+    const backing = fakeStorage();
+    const locked = localViewStore('locked-ns', {
+      portable: false,
+      storage: backing.storage,
+      events: null,
+    });
+    expect(() => locked.exportBundle()).toThrow(/portable/i);
+    expect(() => locked.importBundle('{}')).toThrow(/portable/i);
+
+    const portable = localViewStore('portable-ns', {
+      portable: true,
+      storage: backing.storage,
+      events: null,
+    });
+    expect(() => portable.importBundle('not-json')).toThrow();
+    expect(() =>
+      portable.importBundle(JSON.stringify({ format: 'wrong/99' })),
+    ).toThrow(/bundle/i);
+  });
+
+  it('delegates CRUD/preferences operations and rejects malformed namespaces or bundles', async () => {
+    expect(() => localViewStore('   ')).toThrow(/namespace/i);
+    const backing = fakeStorage();
+    const def = ordersDefinition();
+    const store = localViewStore('ops-crud', {
+      storage: backing.storage,
+      events: null,
+    });
+    const created = await store.create(
+      {
+        definitionId: def.id,
+        title: 'First',
+        scope: 'personal',
+        config: defaultRecordConfig(def),
+      },
+      { requestId: 'r1' },
+    );
+    expect((await store.get(created.id)).title).toBe('First');
+    const saved = await store.save(
+      created.id,
+      defaultRecordConfig(def),
+      created.revision,
+      { requestId: 'r2' },
+    );
+    const renamed = await store.rename(saved.id, 'Second', saved.revision, {
+      requestId: 'r3',
+    });
+    expect(renamed.title).toBe('Second');
+    const shared = await store.changeAudience!(
+      renamed.id,
+      'shared',
+      renamed.revision,
+      { requestId: 'r4' },
+    );
+    expect(shared.scope).toBe('shared');
+    const prefs = await store.getPreferences(def.id);
+    expect(prefs.order).toEqual([]);
+    const nextPrefs = await store.setPreferences(
+      def.id,
+      { ...emptyPreferences(), order: [shared.id], revision: prefs.revision },
+      { requestId: 'r5' },
+    );
+    expect(nextPrefs.order).toEqual([shared.id]);
+    await store.delete(shared.id, shared.revision, { requestId: 'r6' });
+    expect((await store.list(def.id)).items).toHaveLength(0);
+
+    expect(() => store.importBundle('[]')).toThrow(/expected a JSON object/);
+    expect(() =>
+      store.importBundle(
+        JSON.stringify({ format: 'wow-view-bundle/1', instances: 'bad' }),
+      ),
+    ).toThrow(/instances must be an array/);
+    expect(() =>
+      store.importBundle(
+        JSON.stringify({ format: 'wow-view-bundle/1', instances: [{}] }),
+      ),
+    ).toThrow(/malformed/);
+    store.dispose();
+  });
+
+  it('maps ViewStoreCapabilitiesSnapshot and ViewRolePreset to ViewPermissions and probes remote capabilities', async () => {
+    const full: ViewStoreCapabilitiesSnapshot = {
+      available: true,
+      audiences: {
+        personal: { create: true, save: true, rename: true, delete: false },
+        shared: { create: true, save: false, rename: false, delete: false },
+        system: { edit: true },
+      },
+      changeAudience: true,
+      preferences: { reorder: true, setDefault: false },
+      datasetWording: { edit: true },
+      limits: { maxPageSize: 100, maxViewConfigBytes: 65536 },
+    };
+
+    const unavailable = viewPermissionsFromCapabilities({
+      ...full,
+      available: false,
+    });
+    expect(unavailable.createPersonal).toBe(false);
+    expect(unavailable.instance('v1').save).toBe(false);
+
+    const scopes = new Map<string, 'personal' | 'shared' | 'system'>([
+      ['p1', 'personal'],
+      ['s1', 'shared'],
+      ['sys1', 'system'],
+    ]);
+    const perms = viewPermissionsFromCapabilities(full, id => scopes.get(id));
+    expect(perms.createPersonal).toBe(true);
+    expect(perms.setDefault).toBe(false);
+    expect(perms.editSystem).toBe(true);
+    expect(perms.editDatasetWording).toBe(true);
+    expect(perms.instance(systemInstanceId('orders', 'all')).save).toBe(false);
+    expect(perms.instance('p1')).toEqual({
+      save: true,
+      rename: true,
+      delete: false,
+      changeAudience: true,
+    });
+    expect(perms.instance('s1')).toEqual({
+      save: false,
+      rename: false,
+      delete: false,
+      changeAudience: true,
+    });
+    expect(perms.instance('sys1')).toEqual({
+      save: true,
+      rename: true,
+      delete: true,
+      changeAudience: false,
+    });
+    expect(perms.instance('unknown')).toEqual({
+      save: true,
+      rename: true,
+      delete: true,
+      changeAudience: true,
+    });
+
+    const viewer = permissionsForRolePreset('viewer');
+    expect(viewer.createPersonal).toBe(false);
+    const analyst = permissionsForRolePreset('analyst');
+    expect(analyst.createShared).toBe(true);
+    expect(analyst.editSystem).toBe(false);
+    expect(analyst.instance('v1').save).toBe(true);
+    expect(analyst.instance(systemInstanceId('orders', 'all')).save).toBe(
+      false,
+    );
+    const admin = permissionsForRolePreset('admin');
+    expect(admin.editSystem).toBe(true);
+    expect(admin.editDatasetWording).toBe(true);
+    expect(admin.instance('v1').save).toBe(true);
+    expect(admin.instance(systemInstanceId('orders', 'all')).save).toBe(false);
+
+    const okFetcher = {
+      fetch: vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => full,
+      })),
+    };
+    expect(await probeRemoteViewStoreCapabilities(okFetcher, '/api/')).toEqual(
+      full,
+    );
+    expect(okFetcher.fetch).toHaveBeenCalledWith(
+      '/api/view-store/capabilities',
+      expect.objectContaining({ method: 'GET' }),
+    );
+
+    const notImpl = {
+      fetch: vi.fn(async () => ({
+        ok: false,
+        status: 501,
+        json: async () => ({}),
+      })),
+    };
+    expect(
+      (await probeRemoteViewStoreCapabilities(notImpl, undefined)).available,
+    ).toBe(false);
+
+    const serverErr = {
+      fetch: vi.fn(async () => ({
+        ok: false,
+        status: 500,
+        json: async () => ({}),
+      })),
+    };
+    expect(
+      (await probeRemoteViewStoreCapabilities(serverErr, undefined)).available,
+    ).toBe(false);
+
+    const malformed = {
+      fetch: vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ unexpected: true }),
+      })),
+    };
+    expect(
+      (await probeRemoteViewStoreCapabilities(malformed, undefined)).available,
+    ).toBe(false);
+
+    const throwing404 = {
+      fetch: vi.fn(async () => {
+        throw Object.assign(new Error('Not Found'), {
+          exchange: { response: new Response('', { status: 404 }) },
+        });
+      }),
+    };
+    expect(
+      (await probeRemoteViewStoreCapabilities(throwing404, undefined))
+        .available,
+    ).toBe(false);
+  });
+});

@@ -11,7 +11,12 @@
  * limitations under the License.
  */
 
-import { FileQuestionMarkIcon, LockIcon, RotateCcwIcon } from 'lucide-react';
+import {
+  ClockIcon,
+  FileQuestionMarkIcon,
+  LockIcon,
+  RotateCcwIcon,
+} from 'lucide-react';
 import type { Issue } from '../../model/index.js';
 import { Button } from '../components/button.js';
 import {
@@ -25,8 +30,14 @@ import {
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useKindIssue, useKindWord } from '../kit/kinds.js';
 
-/** The store's answer that the reader may not open the view. */
-const FORBIDDEN = 'view.open.failed.forbidden';
+/** The store's or dataset's answer that the reader may not open the view (403). */
+const FORBIDDEN_CODES: ReadonlySet<string> = new Set([
+  'view.open.failed.forbidden',
+  'runtime.query.forbidden',
+]);
+
+/** Temporarily unavailable / provisional dataset (409). */
+const UNAVAILABLE_CODE = 'runtime.dataset.unavailable';
 
 /**
  * What a surface shows when the chosen view cannot be opened: the reason,
@@ -36,9 +47,10 @@ const FORBIDDEN = 'view.open.failed.forbidden';
  * is (second review R2-80).
  *
  * Neutral, not destructive: nothing broke, the view is simply not
- * available here. A view the reader has no right to wears a lock, and its
- * reason says who can change that; the reason is said by its code
- * (`data-issue`).
+ * available here. A view the reader has no right to wears a lock with no
+ * retry button; a temporarily unavailable/provisional dataset (409) wears a
+ * clock icon with a retry button; the reason is said by its code
+ * (`data-issue`) and semantic boundary (`data-boundary`).
  */
 export function Unopenable({
   issue,
@@ -52,24 +64,43 @@ export function Unopenable({
   const messages = useViewMessages();
   const word = useKindWord();
   const ownWord = useKindIssue();
+  const forbidden = FORBIDDEN_CODES.has(issue.code);
+  const unavailable = issue.code === UNAVAILABLE_CODE;
+  const boundary = forbidden
+    ? 'forbidden'
+    : unavailable
+      ? 'unavailable'
+      : undefined;
+  const retry = forbidden ? undefined : onRetry;
   return (
-    <Empty role="alert" data-slot="view-unopenable" data-issue={issue.code}>
+    <Empty
+      role="alert"
+      data-slot="view-unopenable"
+      data-issue={issue.code}
+      data-boundary={boundary}
+    >
       <EmptyHeader>
         <EmptyMedia variant="icon">
-          {issue.code === FORBIDDEN ? <LockIcon /> : <FileQuestionMarkIcon />}
+          {forbidden ? (
+            <LockIcon />
+          ) : unavailable ? (
+            <ClockIcon />
+          ) : (
+            <FileQuestionMarkIcon />
+          )}
         </EmptyMedia>
         <EmptyTitle>{messages.label(word('label.view.unopenable'))}</EmptyTitle>
         <EmptyDescription>{messages.issue(ownWord(issue))}</EmptyDescription>
       </EmptyHeader>
-      {(onRetry || onDefault) && (
+      {(retry || onDefault) && (
         <EmptyContent>
           <div className="fve:flex fve:flex-wrap fve:justify-center fve:gap-2">
-            {onRetry && (
+            {retry && (
               <Button
                 variant="outline"
                 size="sm"
                 data-slot="view-open-retry"
-                onClick={onRetry}
+                onClick={retry}
               >
                 <RotateCcwIcon data-icon="inline-start" />
                 {messages.label('label.view.open-retry')}

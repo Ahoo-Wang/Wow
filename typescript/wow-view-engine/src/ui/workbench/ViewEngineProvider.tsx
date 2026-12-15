@@ -31,6 +31,9 @@ import {
 } from '../kit/MessagesProvider.js';
 import type { ViewMessages } from '../kit/messages.js';
 import type { ViewBinding } from './bindings.js';
+import type { EntityBinding } from './entityBindings.js';
+import type { RecordCell } from '../record/RecordTable.js';
+import type { ViewRolePreset } from '../../runtime/viewStoreCapabilities.js';
 import {
   resolveNavigation,
   type ViewDestination,
@@ -41,6 +44,14 @@ import {
   useCharacterKeys,
 } from '../kit/characterKeys.js';
 
+/** Custom cell renderers keyed by field path (`ViewHostProps.cellRenderers`). */
+export type HostCellRenderers = Readonly<
+  Record<string, (cell: RecordCell) => ReactNode>
+>;
+
+/** Height mode of workbenches under `ViewHost`: `'fill'` fills container, `'auto'` sizes to content. */
+export type ViewHostHeight = 'fill' | 'auto';
+
 /**
  * What a surface finds above it besides the engine (`EngineContext`); see
  * `ViewEngineProvider`.
@@ -49,6 +60,14 @@ interface HostContext {
   /** The host's route, as it takes a resolved target. */
   navigate: ((to: ViewDestination) => void) | undefined;
   bindings: ReadonlyMap<string, ViewBinding>;
+  /** Entity-level bindings (`bindEntity`), keyed by `{context}.{aggregate}`. */
+  entities: ReadonlyMap<string, EntityBinding>;
+  /** Per-field custom cell renderers merged from `ViewHostProps.cellRenderers`. */
+  cellRenderers: HostCellRenderers;
+  /** Role-based capability preset (`'viewer' | 'analyst' | 'admin'`). */
+  rolePreset: ViewRolePreset | undefined;
+  /** Height sizing mode (`'fill' | 'auto'`). */
+  height: ViewHostHeight;
   /** The engines a provider above already checks the words of. */
   worded: ReadonlySet<ViewEngine>;
   /** The host's router (`ViewHost`'s `router`), where it gave one. */
@@ -67,10 +86,16 @@ interface HostContext {
 }
 
 const NO_BINDINGS: ReadonlyMap<string, ViewBinding> = new Map();
+const NO_ENTITIES: ReadonlyMap<string, EntityBinding> = new Map();
+const NO_CELL_RENDERERS: HostCellRenderers = {};
 
 const Context = createContext<HostContext>({
   navigate: undefined,
   bindings: NO_BINDINGS,
+  entities: NO_ENTITIES,
+  cellRenderers: NO_CELL_RENDERERS,
+  rolePreset: undefined,
+  height: 'fill',
   worded: new Set(),
   router: undefined,
   boardsInAddress: false,
@@ -116,6 +141,14 @@ interface ViewEngineProviderProps {
    * id.
    */
   bindings?: readonly ViewBinding[];
+  /** Entity-level bindings (`bindEntity`); an inner one wins by `entityKey`. */
+  entities?: readonly EntityBinding[];
+  /** Custom cell renderers keyed by field name; inner overrides outer. */
+  cellRenderers?: HostCellRenderers;
+  /** Role-based capability preset (`'viewer' | 'analyst' | 'admin'`). */
+  rolePreset?: ViewRolePreset;
+  /** Height sizing mode (`'fill' | 'auto'`). */
+  height?: ViewHostHeight;
   /** The host's router; the outer provider's when left out. */
   router?: ViewRouter;
   /** Boards kept in the search too; the outer provider's when left out. */
@@ -152,6 +185,10 @@ export function ViewEngineProvider({
   messages,
   navigate,
   bindings,
+  entities,
+  cellRenderers,
+  rolePreset,
+  height,
   router,
   boardsInAddress,
   viewsInAddress,
@@ -184,10 +221,26 @@ export function ViewEngineProvider({
     return next;
   }, [outer.bindings, bindings]);
 
+  const boundEntities = useMemo(() => {
+    if (!entities?.length) return outer.entities;
+    const next = new Map(outer.entities);
+    for (const entity of entities) next.set(entity.entityKey, entity);
+    return next;
+  }, [outer.entities, entities]);
+
+  const mergedRenderers = useMemo<HostCellRenderers>(() => {
+    if (!cellRenderers) return outer.cellRenderers;
+    return { ...outer.cellRenderers, ...cellRenderers };
+  }, [outer.cellRenderers, cellRenderers]);
+
   const value = useMemo<HostContext>(
     () => ({
       navigate: navigate ?? outer.navigate,
       bindings: bound,
+      entities: boundEntities,
+      cellRenderers: mergedRenderers,
+      rolePreset: rolePreset ?? outer.rolePreset,
+      height: height ?? outer.height,
       worded:
         own && !outer.worded.has(own)
           ? new Set([...outer.worded, own])
@@ -203,6 +256,12 @@ export function ViewEngineProvider({
       navigate,
       outer.navigate,
       bound,
+      boundEntities,
+      mergedRenderers,
+      rolePreset,
+      outer.rolePreset,
+      height,
+      outer.height,
       outer.worded,
       router,
       outer.router,
@@ -336,4 +395,24 @@ export function useViewsInAddress(): boolean {
 /** Whether a `ViewHost` is above. */
 export function useHosted(): boolean {
   return useContext(Context).hosted;
+}
+
+/** Bound entities (`bindEntity`) registered on enclosing `ViewHost`s. */
+export function useEntityBindings(): ReadonlyMap<string, EntityBinding> {
+  return useContext(Context).entities;
+}
+
+/** Custom cell renderers registered on enclosing `ViewHost`s. */
+export function useHostCellRenderers(): HostCellRenderers {
+  return useContext(Context).cellRenderers;
+}
+
+/** Role preset registered on enclosing `ViewHost` (`'viewer' | 'analyst' | 'admin'`). */
+export function useHostRolePreset(): ViewRolePreset | undefined {
+  return useContext(Context).rolePreset;
+}
+
+/** Height mode registered on enclosing `ViewHost` (`'fill' | 'auto'`). */
+export function useHostHeight(): ViewHostHeight {
+  return useContext(Context).height;
 }

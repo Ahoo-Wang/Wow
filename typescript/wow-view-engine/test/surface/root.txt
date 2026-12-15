@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine — 445 names, from src/index.ts.
+# @ahoo-wang/wow-view-engine — 485 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  ActionConfirm
@@ -48,12 +48,14 @@ type  BoxplotBox
 type  BoxplotData
 type  BoxplotSpec
 type  BuiltinFieldKindId
+type  CachedDatasetEntry
 type  CalendarData
 type  CalendarDay
 type  CalendarSpec
 type  Candle
 type  CandlestickData
 type  CandlestickSpec
+type  CapabilityAwareViewStore
 type  CartesianData
 type  CartesianGap
 type  CartesianMissing
@@ -74,6 +76,8 @@ type  CompileRecordOptions
 type  ConflictChoice
 type  ConflictingState
 type  CreateInput
+type  CrossDatasetDrillMatch
+type  CrossDatasetDrillResult
 type  CrossFilterOutcome
 type  CsvOptions
 type  CurrencyReading
@@ -104,10 +108,19 @@ type  DashboardWidth
 type  DataViewConfig
 type  DataViewConfigBase
 type  DataViewDefinition
+type  DatasetActionsSender
+type  DatasetActionsSourceLike
 type  DatasetCatalog
+type  DatasetCommandInput
 type  DatasetDirectoryEntry
 type  DatasetDuplicate
+type  DatasetEntityActionGroup
 type  DatasetOverrides
+type  DatasetReferenceActions
+type  DatasetReferenceActionsOptions
+type  DatasetReferenceActionsResult
+type  DatasetReferenceCommand
+type  DatasetReferenceField
 type  DatasetRefresh
 type  DatasetRegistrar
 type  DatasetResource
@@ -132,6 +145,7 @@ type  DerivedKind
 type  DerivedLine
 type  DerivedSeries
 type  DestinationDashboard
+type  DrillContext
 type  Dropped
 value EDITOR_INPUTS
 type  EditCommand
@@ -140,6 +154,8 @@ type  EditStep
 type  EditorDescriptor
 type  EditorInput
 type  ElementTitleView
+type  EntityActionsOverride
+type  EphemeralViewStoreOptions
 type  EpochTemporal
 type  EpochTimeUnit
 value ExportCancelledError
@@ -151,6 +167,7 @@ type  ExportedRows
 type  FieldAnalysisSpec
 type  FieldCellId
 type  FieldDefinition
+type  FieldDuration
 type  FieldGroupDefinition
 type  FieldKind
 type  FieldKindBlankContext
@@ -162,6 +179,8 @@ type  FieldKindRegistry
 type  FieldKindValidateContext
 type  FieldNumeric
 type  FieldOption
+type  FieldReference
+type  FieldSensitivity
 type  FieldSpec
 type  FieldTemporal
 type  FieldTone
@@ -196,6 +215,8 @@ type  HeldFilters
 type  HierarchyData
 type  HierarchyNode
 type  HierarchySpec
+type  HttpFetcherLike
+type  HttpResponseLike
 type  InstancePermissions
 type  Issue
 type  IssuePath
@@ -205,6 +226,8 @@ type  LiteralEnums
 type  LocalSourceOptions
 type  LocalStorageSnapshotOptions
 type  LocalViewSource
+type  LocalViewStore
+type  LocalViewStoreOptions
 value MAX_VIEW_CONFIG_BYTES
 value MAX_VIEW_TITLE_LENGTH
 type  MapData
@@ -330,6 +353,7 @@ type  StringComparisonName
 type  SummaryCell
 type  SummaryFunction
 type  SummaryRow
+type  SynthesizeDatasetViewsOptions
 type  SystemView
 value TEMPORAL_FIELD_KIND_IDS
 type  Text
@@ -352,6 +376,8 @@ type  ValueCandidateSource
 type  ValueCandidates
 type  ValueFormat
 type  ViewAudience
+type  ViewBundleImportOptions
+type  ViewBundleImportResult
 type  ViewChange
 type  ViewChangeKind
 type  ViewChangeListener
@@ -381,6 +407,7 @@ type  ViewPreferences
 type  ViewQueryState
 type  ViewResource
 type  ViewResult
+type  ViewRolePreset
 type  ViewRoute
 type  ViewRouteOf
 type  ViewRouteState
@@ -390,6 +417,7 @@ type  ViewRuntimeState
 type  ViewScope
 type  ViewSource
 type  ViewStore
+type  ViewStoreCapabilitiesSnapshot
 value ViewStoreError
 type  ViewStoreErrorCode
 value ViewWriteError
@@ -410,6 +438,8 @@ value compileAnalysis
 value compileFilter
 value compileRecord
 value createFieldKindRegistry
+value crossDatasetDrillConditions
+value datasetReferenceActions
 value defaultAnalysisConfig
 value defaultRecordConfig
 value defaultRuntimeEnvironment
@@ -417,9 +447,11 @@ value defineDataset
 value defineView
 value emptyDashboardConfig
 value emptyPreferences
+value ephemeralViewStore
 value hasAsked
 value hasResult
 value inRows
+value invalidateDatasetDirectoryCache
 value isActionInputError
 value isExportCancelledError
 value isRecordRuntime
@@ -429,13 +461,20 @@ value isViewCommandError
 value isViewStoreError
 value isViewWriteError
 value issue
+value listDatasetsCached
 value localSource
 value localStorageSnapshot
+value localViewStore
+value permissionsForRolePreset
+value probeRemoteViewStoreCapabilities
 value projectAnalysis
 value projectRecord
+value resolveDatasetEntry
+value sameEntityReference
 value scopedSource
 value serializeCsv
 value snapshotSource
+value synthesizeDefaultDatasetViews
 value systemInstanceId
 value text
 value textKeyOf
@@ -444,5 +483,6 @@ value validateDashboard
 value validateDefinition
 value validateFilter
 value validateRecord
+value viewPermissionsFromCapabilities
 value withFieldKinds
 value withText

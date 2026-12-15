@@ -1,0 +1,33 @@
+# @ahoo-wang/wow-view-engine/ui/dashboard — 30 names, from src/ui/dashboard.ts.
+# Written by test/publicSurface.test.ts; a change here is a change to
+# the public surface (README「Entries」, docs/design/decisions.md D29).
+type  ColorMode
+type  DashboardEditExtensions
+value DashboardEditExtensionsContext
+type  DashboardExtensionsOptions
+type  DashboardFilterMode
+type  DashboardFilterModes
+value DashboardGrid
+type  DashboardGridProps
+value DashboardWorkbench
+type  DashboardWorkbenchProps
+value EmbeddedDashboard
+type  EmbeddedDashboardProps
+value HeadingPanel
+type  HeadingPanelProps
+value ImagePanel
+type  ImagePanelProps
+value LinksPanel
+type  LinksPanelProps
+value MarkdownPanel
+type  MarkdownPanelProps
+value MessagesProvider
+type  MessagesProviderProps
+type  NewPanelSpot
+type  PanelHeadingLevel
+value ViewSurface
+type  ViewSurfaceProps
+value en
+value useDashboardExtensions
+value useSurfaceDisplay
+value zhCN
