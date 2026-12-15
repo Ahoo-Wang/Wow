@@ -10,6 +10,7 @@ public final class me/ahoo/wow/tck/containers/WowContainers {
 	public final fun getElasticsearch ()Lorg/testcontainers/elasticsearch/ElasticsearchContainer;
 	public final fun getKafka ()Lorg/testcontainers/kafka/ConfluentKafkaContainer;
 	public final fun getMongo ()Lorg/testcontainers/mongodb/MongoDBContainer;
+	public final fun getMongoReplicaSetUrl ()Ljava/lang/String;
 	public final fun getMongoUrl ()Ljava/lang/String;
 	public final fun getPostgres ()Lorg/testcontainers/postgresql/PostgreSQLContainer;
 	public final fun newClickHouse ()Lorg/testcontainers/clickhouse/ClickHouseContainer;
