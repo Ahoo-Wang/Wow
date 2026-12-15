@@ -472,155 +472,230 @@ internal class MongoTailReads(
         }
     }
 
-    tailrec fun headOf(partition: Int): Long? {
-        val known = collections.known()
-        val names = known.mapTo(HashSet()) { it.name }
-        var head: Long? = null
-        var unknown = false
-        var counted = false
-        val highest = highestOf(partition)
-        for ((batchIndex, batch) in collectionBatches(known, maxUnions).withIndex()) {
-            val docs = if (batchIndex == 0) {
-                committedCounters.aggregate(headPipeline(partition, batch, highest))
-            } else {
-                aggregateCollectionBatch(batch, baseIndex = 0) { _, _ -> highest }
+    /** The head of [partition], delegated to [headsOf] so single- and multi-partition reads share the same path. */
+    fun headOf(partition: Int): Long? = headsOf(listOf(partition))[partition]
+
+    /**
+     * The head of each of [partitions] (#9550):
+     * 1. Reads the partition counters first (`_id`, `sequence`) and refuses any partition without its counter.
+     *    Partitions with `sequence <= 0` have head `null` immediately without touching the registry or any log
+     *    collection.
+     * 2. Reads the context's committed registry once to discover collections registered by another node before
+     *    querying aggregate collections.
+     * 3. Uses a covered `DISTINCT_SCAN` on each collection's partial `version_key` index (`version >= 1`) to skip
+     *    collections and partitions with no committed streams (even when packed with seal placeholders).
+     * 4. Probes each active collection's recent tail window `(max(head, reserved - BLOCK), reserved]` using descending
+     *    `_id` index seeks (never a Cartesian `partitions × collections` aggregation on the counters, and never a
+     *    blocking sort on `version_key`), falling back below `reserved - BLOCK` only for partitions whose entire
+     *    trailing block holds no committed stream.
+     */
+    fun headsOf(partitions: Collection<Int>): Map<Int, Long?> {
+        val uniquePartitions = partitions.distinct()
+        if (uniquePartitions.isEmpty()) {
+            return emptyMap()
+        }
+        val counters = readCounters(uniquePartitions)
+        val missing = uniquePartitions.filter { it !in counters }
+        check(missing.isEmpty()) { "The log of $context has no counter of partition ${missing.min()}." }
+
+        val heads = partitions.associateWithTo(LinkedHashMap<Int, Long?>()) { null }
+        val nonEmpty = LinkedHashMap<Int, Long?>()
+        for (partition in uniquePartitions) {
+            val reserved = counters[partition]
+            if (reserved == null || reserved > 0L) {
+                nonEmpty[partition] = reserved
             }
-            for (document in docs) {
-                val sequence = document.getLong(SEQUENCE)
-                val id = document[ID]
-                when {
-                    sequence != null -> head = maxOf(head ?: sequence, sequence)
-                    id !is String -> counted = true
-                    id !in names -> unknown = true
-                }
-            }
         }
-        check(counted) { "The log of $context has no counter of partition $partition." }
-        if (!unknown) {
-            return head
+        if (nonEmpty.isEmpty()) {
+            return heads
         }
-        val found = collections.register().mapTo(HashSet()) { it.name } - names
-        if (found.isEmpty()) {
-            return head
+        val known = knownCollections()
+        if (known.isEmpty()) {
+            return heads
         }
-        logger.info { "The log of $context found the collections $found, registered by another node; it reads them now." }
-        return headOf(partition)
+        val activeByCollection = activePartitionsByCollection(known, nonEmpty.keys)
+        if (activeByCollection.isEmpty()) {
+            return heads
+        }
+
+        probeCollections(activeByCollection, nonEmpty, heads, tailWindowOnly = true)
+        probeFallbackBelowTailWindow(activeByCollection, nonEmpty, heads)
+        return heads
+    }
+
+    /** Reads `_id` and `sequence` for [uniquePartitions] from the committed counters collection. */
+    private fun readCounters(uniquePartitions: List<Int>): Map<Int, Long?> {
+        val filter = if (uniquePartitions.size == 1) {
+            Filters.eq(ID, uniquePartitions.single())
+        } else {
+            Filters.`in`(ID, uniquePartitions)
+        }
+        val counters = HashMap<Int, Long?>(uniquePartitions.size)
+        for (document in committedCounters.find(filter).projection(COUNTER_HEAD_PROJECTION)) {
+            counters[document.getInteger(ID)] = document.getLong(SEQUENCE)
+        }
+        return counters
     }
 
     /**
-     * The head of each of [partitions], as [headOf] reads one: their counters, the context's registry entries and each
-     * of the known collections' highest stream in each partition, in one aggregation per [maxUnions] of those reads. A
-     * collection another node registered since this log last read the registry makes it read the registry and look
-     * once more, and a partition without its counter is refused, as [headOf] refuses one.
+     * Returns this log's known aggregate collections after checking the committed registry for any collection another
+     * node registered since the last read, re-reading the registry once when an unknown collection appears.
      */
-    tailrec fun headsOf(partitions: Collection<Int>): Map<Int, Long?> {
+    private fun knownCollections(): List<AggregateCollection> {
         val known = collections.known()
         val names = known.mapTo(HashSet()) { it.name }
-        val heads = partitions.associateWithTo(LinkedHashMap<Int, Long?>()) { null }
-        val counted = HashSet<Int>()
         var unknown = false
-        val uniquePartitions = partitions.distinct()
-        for ((batchIndex, batch) in collectionBatches(known, maxUnions).withIndex()) {
-            val chunk = (maxUnions / batch.size.coerceAtLeast(1)).coerceAtLeast(1)
-            for (part in uniquePartitions.chunked(chunk)) {
-                val docs = if (batchIndex == 0) {
-                    committedCounters.aggregate(headsPipeline(part, batch))
-                } else {
-                    headsCollectionBatch(part, batch)
-                }
-                for (document in docs) {
-                    val sequence = document.getLong(SEQUENCE)
-                    val id = document[ID]
-                    when {
-                        sequence != null -> {
-                            val partition = document.getInteger(PARTITION)
-                            heads[partition] = maxOf(heads[partition] ?: sequence, sequence)
-                        }
-                        id is Int -> counted += id
-                        id is String && id !in names -> unknown = true
-                    }
-                }
+        for (document in committedRegistry.find(Filters.eq(CONTEXT, context)).projection(ID_ONLY)) {
+            val id = document.getString(ID)
+            if (id != null && id !in names) {
+                unknown = true
+                break
             }
         }
-        val missing = heads.keys - counted
-        check(missing.isEmpty()) { "The log of $context has no counter of partition ${missing.min()}." }
         if (!unknown) {
-            return heads
+            return known
         }
         val found = collections.register().mapTo(HashSet()) { it.name } - names
         if (found.isEmpty()) {
-            return heads
+            return known
         }
         logger.info { "The log of $context found the collections $found, registered by another node; it reads them now." }
-        return headsOf(partitions)
+        return collections.known()
     }
 
-    /** Reads the highest stream of each partition in [partitions] across a non-empty subsequent collection [batch]. */
-    private fun headsCollectionBatch(
-        partitions: List<Int>,
-        batch: List<AggregateCollection>,
-    ): Iterable<Document> {
-        val projection = Projections.include(SEQUENCE, PARTITION)
-        val firstPartition = partitions.first()
-        val firstCollection = batch.first()
-        val unions = buildList {
-            for (partition in partitions) {
-                val highest = highestOf(partition, projection)
-                for (collection in batch) {
-                    if (partition == firstPartition && collection === firstCollection) continue
-                    add(Aggregates.unionWith(collection.name, highest))
+    /**
+     * For each collection in [known], returns the subset of [candidates] holding at least one committed stream
+     * (`version >= 1`, answered as a covered `DISTINCT_SCAN` on `version_key` with zero documents examined).
+     */
+    private fun activePartitionsByCollection(
+        known: List<AggregateCollection>,
+        candidates: Set<Int>,
+    ): List<Pair<AggregateCollection, List<Int>>> {
+        val partitionFilter = if (candidates.size == 1) {
+            Filters.eq(PARTITION, candidates.single())
+        } else {
+            Filters.`in`(PARTITION, candidates)
+        }
+        val filter = Filters.and(partitionFilter, Filters.gte(VERSION, 1))
+        return buildList {
+            for (collection in known) {
+                val active = collection.committed.distinct(PARTITION, filter, Int::class.javaObjectType)
+                    .filterTo(ArrayList()) { it in candidates }
+                if (active.isNotEmpty()) {
+                    add(collection to active)
                 }
             }
         }
-        return firstCollection.committed.aggregate(highestOf(firstPartition, projection) + unions)
     }
 
-    /** The counters of [partitions], the context's registry, then each of [known]'s highest stream in each partition. */
-    private fun headsPipeline(partitions: List<Int>, known: List<AggregateCollection>): List<Bson> {
-        val registry =
-            listOf(Aggregates.match(Filters.eq(CONTEXT, context)), Aggregates.project(Projections.include(ID)))
-        return listOf(
-            Aggregates.match(Filters.`in`(ID, partitions)),
-            Aggregates.project(Projections.include(ID)),
-            Aggregates.unionWith(committedRegistry.namespace.collectionName, registry),
-        ) + partitions.flatMap { partition ->
-            known.map { Aggregates.unionWith(it.name, highestOf(partition, Projections.include(SEQUENCE, PARTITION))) }
+    /**
+     * Probes each collection in [activeByCollection] for the highest committed stream per active partition up to
+     * [upperByPartition], advancing each partition's lower bound as higher sequences are discovered.
+     */
+    private fun probeCollections(
+        activeByCollection: List<Pair<AggregateCollection, List<Int>>>,
+        upperByPartition: Map<Int, Long?>,
+        heads: MutableMap<Int, Long?>,
+        tailWindowOnly: Boolean,
+    ) {
+        for ((collection, activePartitions) in activeByCollection) {
+            val targets = buildTargets(activePartitions, upperByPartition, heads, tailWindowOnly)
+            maxInCollection(collection, targets, heads)
         }
     }
 
-    /** The highest stream of [partition] in a collection, its fields as [projection] keeps them. */
-    private fun highestOf(partition: Int, projection: Bson = Projections.include(SEQUENCE)): List<Bson> = listOf(
-        Aggregates.match(
-            Filters.and(
-                Filters.eq(PARTITION, partition),
-                Filters.gte(ID, positionId(partition, 0)),
-                Filters.lte(ID, lastPositionId(partition)),
-                Filters.exists(VERSION),
-            ),
-        ),
+    /** Fallback scan below `reserved - BLOCK` for partitions whose entire trailing block held no committed stream. */
+    private fun probeFallbackBelowTailWindow(
+        activeByCollection: List<Pair<AggregateCollection, List<Int>>>,
+        nonEmpty: Map<Int, Long?>,
+        heads: MutableMap<Int, Long?>,
+    ) {
+        val fallback = LinkedHashMap<Int, Long?>()
+        for ((partition, reserved) in nonEmpty) {
+            if (heads[partition] == null && reserved != null && reserved > MongoEventLog.BLOCK) {
+                fallback[partition] = reserved - MongoEventLog.BLOCK
+            }
+        }
+        if (fallback.isEmpty()) {
+            return
+        }
+        val fallbackActive = activeByCollection.mapNotNull { (collection, activePartitions) ->
+            val needed = activePartitions.filter { it in fallback }
+            if (needed.isEmpty()) null else collection to needed
+        }
+        probeCollections(fallbackActive, fallback, heads, tailWindowOnly = false)
+    }
+
+    private fun buildTargets(
+        activePartitions: List<Int>,
+        upperByPartition: Map<Int, Long?>,
+        heads: Map<Int, Long?>,
+        tailWindowOnly: Boolean,
+    ): List<PartitionWindow> = buildList(activePartitions.size) {
+        for (partition in activePartitions) {
+            val upper = upperByPartition[partition]
+            val current = heads[partition]
+            if (upper != null && current != null && current >= upper) {
+                continue
+            }
+            val windowFloor = if (tailWindowOnly && upper != null) {
+                (upper - MongoEventLog.BLOCK).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            val lowerExclusive = maxOf(current ?: 0L, windowFloor).takeIf { it > 0L }
+            add(PartitionWindow(partition, lowerExclusive, upper))
+        }
+    }
+
+    /**
+     * Reads the highest committed stream of each window in [targets] from [collection]: a single hinted `_id` find for
+     * one partition, or a per-collection `$unionWith` chunked to [maxUnions] using `_id`-only range filters so MongoDB
+     * always scans `_id` descending without a blocking sort on `version_key`.
+     */
+    private fun maxInCollection(
+        collection: AggregateCollection,
+        targets: List<PartitionWindow>,
+        heads: MutableMap<Int, Long?>,
+    ) {
+        if (targets.isEmpty()) return
+        for (chunk in targets.chunked(maxUnions)) {
+            if (chunk.size == 1) {
+                val target = chunk.single()
+                val found = collection.committed.find(target.filter(includePartition = mongos))
+                    .sort(Sorts.descending(ID))
+                    .limit(1)
+                    .projection(SEQUENCE_ONLY)
+                    .hint(ID_HINT)
+                    .first()
+                found?.getLong(SEQUENCE)?.let { sequence ->
+                    heads[target.partition] = maxOf(heads[target.partition] ?: sequence, sequence)
+                }
+            } else {
+                val first = chunk.first()
+                val pipeline = highestBranch(first) + chunk.drop(1).map { target ->
+                    Aggregates.unionWith(collection.name, highestBranch(target))
+                }
+                for (document in collection.committed.aggregate(pipeline)) {
+                    val sequence = document.getLong(SEQUENCE) ?: continue
+                    val partition = document.getInteger(PARTITION)
+                    heads[partition] = maxOf(heads[partition] ?: sequence, sequence)
+                }
+            }
+        }
+    }
+
+    /**
+     * One branch of a per-collection head aggregation: filters by `_id` range and `version` presence (omitting
+     * `partition` so the planner cannot choose `version_key` + blocking `SORT`), scans `_id` descending, and keeps at
+     * most one document.
+     */
+    private fun highestBranch(target: PartitionWindow): List<Bson> = listOf(
+        Aggregates.match(target.filter(includePartition = false)),
         Aggregates.sort(Sorts.descending(ID)),
         Aggregates.limit(1),
-        Aggregates.project(projection),
+        Aggregates.project(PARTITION_AND_SEQUENCE),
     )
-
-    /**
-     * The counter of [partition], the context's registry entries, then each of [known]'s highest stream in [partition],
-     * in one aggregation over the counters: an entry this log does not know is a collection registered since it last
-     * read the registry, and no counter is a damaged store.
-     */
-    private fun headPipeline(
-        partition: Int,
-        known: List<AggregateCollection>,
-        highest: List<Bson>,
-    ): List<Bson> {
-        val registry =
-            listOf(Aggregates.match(Filters.eq(CONTEXT, context)), Aggregates.project(Projections.include(ID)))
-        return listOf(
-            Aggregates.match(Filters.eq(ID, partition)),
-            Aggregates.project(Projections.include(ID)),
-            Aggregates.unionWith(committedRegistry.namespace.collectionName, registry),
-        ) + known.map { Aggregates.unionWith(it.name, highest) }
-    }
 
     internal companion object {
         /**
@@ -680,13 +755,36 @@ internal class TailBatch(
     val sealing: Boolean,
 )
 
+/** A partition's `_id` sequence window for [MongoTailReads.headsOf]: `(lowerExclusive, upperInclusive]`. */
+private data class PartitionWindow(
+    val partition: Int,
+    val lowerExclusive: Long?,
+    val upperInclusive: Long?,
+) {
+    fun filter(includePartition: Boolean): Bson {
+        val lower = if (lowerExclusive == null) {
+            Filters.gte(ID, positionId(partition, 0))
+        } else {
+            Filters.gt(ID, positionId(partition, lowerExclusive))
+        }
+        val upper = Filters.lte(
+            ID,
+            if (upperInclusive == null) lastPositionId(partition) else positionId(partition, upperInclusive),
+        )
+        return if (includePartition) {
+            Filters.and(Filters.eq(PARTITION, partition), lower, upper, Filters.exists(VERSION))
+        } else {
+            Filters.and(lower, upper, Filters.exists(VERSION))
+        }
+    }
+}
+
 // The log's category, which the head's line on a collection another node registered keeps.
 private val logger = KotlinLogging.logger(MongoEventLog::class.java.name)
 
 /**
- * The most `$unionWith` reads of streams one aggregation of [MongoTailReads.headsOf] holds: a partition's per known
- * collection. MongoDB refuses a pipeline of more than 1,000 stages by default (`internalPipelineLengthLimit`), so the
- * partitions are read in chunks that keep each well below it.
+ * The most `$unionWith` branches one aggregation holds: MongoDB refuses a pipeline of more than 1,000 stages by
+ * default (`internalPipelineLengthLimit`), so multi-branch reads are chunked to stay well below it (#8872).
  */
 internal const val UNIONS = 500
 
@@ -695,3 +793,19 @@ private val UNLISTED_REPEAT = 1.minutes
 
 /** Causally consistent session options used on a mongos to order a confirming read after its main read (#7619). */
 private val CAUSAL_SESSION: ClientSessionOptions = ClientSessionOptions.builder().causallyConsistent(true).build()
+
+/** Counter fields needed by [MongoTailReads.headsOf]: partition `_id` and reserved `sequence`. */
+private val COUNTER_HEAD_PROJECTION: Bson = Projections.include(ID, SEQUENCE)
+
+/** Registry `_id` alone, used to detect collections registered by another node. */
+private val ID_ONLY: Bson = Projections.include(ID)
+
+/** Single-partition head probe projection: `sequence` alone without `_id` or payload fields. */
+private val SEQUENCE_ONLY: Bson = Projections.fields(Projections.include(SEQUENCE), Projections.excludeId())
+
+/** Per-collection multi-partition head probe projection: `partition` and `sequence` without `_id`. */
+private val PARTITION_AND_SEQUENCE: Bson =
+    Projections.fields(Projections.include(PARTITION, SEQUENCE), Projections.excludeId())
+
+/** Explicit `_id` index hint preventing MongoDB from choosing `version_key` + blocking `SORT` on single-partition finds. */
+private val ID_HINT: Bson = Document(ID, 1)

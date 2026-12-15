@@ -19,6 +19,7 @@ import com.mongodb.ReadConcern
 import com.mongodb.WriteConcern
 import com.mongodb.client.AggregateIterable
 import com.mongodb.client.ClientSession
+import com.mongodb.client.DistinctIterable
 import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
@@ -83,11 +84,15 @@ class MongoTailReadsBatchUnionTest {
         batch.through.assert().isEqualTo(0)
         batch.missing.assert().isNull()
 
-        harness.counterResponses += listOf(Document(ID, 0))
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 0L))
         harness.reads.headOf(0).assert().isNull()
 
-        harness.counterResponses += listOf(Document(ID, 0), Document(ID, 1))
+        harness.counterFindResponses += listOf(
+            Document(ID, 0).append(SEQUENCE, 0L),
+            Document(ID, 1).append(SEQUENCE, 0L),
+        )
         harness.reads.headsOf(listOf(0, 1)).assert().isEqualTo(mapOf(0 to null, 1 to null))
+        harness.counterPipelines.assert().hasSize(1) // only the tail window read used counters.aggregate
     }
 
     @Test
@@ -176,36 +181,53 @@ class MongoTailReadsBatchUnionTest {
     }
 
     @Test
-    fun `headOf and headsOf merge maximum sequences across multiple collection batches`() {
+    fun `headOf and headsOf merge maximum sequences across multiple collections and partition chunks`() {
         val harness = Harness(count = 5, maxUnions = 2)
-        // headOf(0): batch 0 on counters returns counter + seq 3; batch 1 returns seq 9; batch 2 returns seq 14.
-        harness.counterResponses += listOf(Document(ID, 0), Document(SEQUENCE, 3L))
-        harness.collectionResponses[harness.names[2]] = mutableListOf(listOf(Document(SEQUENCE, 9L)))
-        harness.collectionResponses[harness.names[4]] = mutableListOf(listOf(Document(SEQUENCE, 14L)))
+        // headOf(0): counter reserved = 20, active in collections 0, 2, 4 -> single-partition hinted finds merge max 14.
+        harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 20L))
+        harness.registryResponses.add(emptyList())
+        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
+        harness.distinctResponses[harness.names[2]] = mutableListOf(listOf(0))
+        harness.distinctResponses[harness.names[4]] = mutableListOf(listOf(0))
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(Document(SEQUENCE, 3L))
+        harness.collectionFindResponses[harness.names[2]] = mutableListOf(Document(SEQUENCE, 9L))
+        harness.collectionFindResponses[harness.names[4]] = mutableListOf(Document(SEQUENCE, 14L))
 
         harness.reads.headOf(0).assert().isEqualTo(14L)
-        harness.counterPipelines.single().size.assert().isEqualTo(5) // match + project + registry + 2 unions
+        harness.counterPipelines.assert().isEmpty()
 
-        // headsOf(listOf(0, 1)) with 5 collections and maxUnions = 2:
-        // Batch 0 ([0,1]): chunk = 2/2 = 1 -> 2 partition queries on counters (p0, p1).
-        // Batch 1 ([2,3]): chunk = 2/2 = 1 -> 2 partition queries on names[2].
-        // Batch 2 ([4]): chunk = 2/1 = 2 -> 1 query covering both p0 and p1 on names[4].
-        harness.counterPipelines.clear()
-        harness.counterResponses += listOf(Document(ID, 0), Document(PARTITION, 0).append(SEQUENCE, 4L))
-        harness.counterResponses += listOf(Document(ID, 1), Document(PARTITION, 1).append(SEQUENCE, 10L))
-        harness.collectionResponses[harness.names[2]] = mutableListOf(
-            listOf(Document(PARTITION, 0).append(SEQUENCE, 7L)),
-            listOf(Document(PARTITION, 1).append(SEQUENCE, 6L)),
+        // headsOf(listOf(0, 1, 2)) with maxUnions = 2:
+        // Collection 0 has active partitions [0, 1, 2] -> chunk [0, 1] (aggregate with 1 $unionWith) + chunk [2] (find).
+        // Collection 2 has active partitions [0, 1] -> chunk [0, 1] (aggregate with 1 $unionWith).
+        // Collection 4 has active partition [0] -> single-partition find.
+        harness.counterFindResponses += listOf(
+            Document(ID, 0).append(SEQUENCE, 20L),
+            Document(ID, 1).append(SEQUENCE, 20L),
+            Document(ID, 2).append(SEQUENCE, 20L),
         )
-        harness.collectionResponses[harness.names[4]] = mutableListOf(
+        harness.registryResponses.add(emptyList())
+        harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0, 1, 2))
+        harness.distinctResponses[harness.names[2]] = mutableListOf(listOf(0, 1))
+        harness.distinctResponses[harness.names[4]] = mutableListOf(listOf(0))
+        harness.collectionResponses[harness.names[0]] = mutableListOf(
             listOf(
-                Document(PARTITION, 0).append(SEQUENCE, 12L),
-                Document(PARTITION, 1).append(SEQUENCE, 8L),
+                Document(PARTITION, 0).append(SEQUENCE, 4L),
+                Document(PARTITION, 1).append(SEQUENCE, 10L),
             ),
         )
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(Document(SEQUENCE, 5L))
+        harness.collectionResponses[harness.names[2]] = mutableListOf(
+            listOf(
+                Document(PARTITION, 0).append(SEQUENCE, 7L),
+                Document(PARTITION, 1).append(SEQUENCE, 6L),
+            ),
+        )
+        harness.collectionFindResponses[harness.names[4]] = mutableListOf(Document(SEQUENCE, 12L))
 
-        harness.reads.headsOf(listOf(0, 1)).assert().isEqualTo(mapOf(0 to 12L, 1 to 10L))
-        harness.counterPipelines.forEach { it.size.assert().isLessThanOrEqualTo(5) }
+        harness.reads.headsOf(listOf(0, 1, 2)).assert().isEqualTo(mapOf(0 to 12L, 1 to 10L, 2 to 5L))
+        harness.counterPipelines.assert().isEmpty()
+        // Per-collection aggregation stays within 4 base stages + (maxUnions - 1) $unionWith stages = 5.
+        harness.collectionPipelines.values.flatten().forEach { it.size.assert().isLessThanOrEqualTo(5) }
     }
 
     @Test
@@ -288,8 +310,12 @@ class MongoTailReadsBatchUnionTest {
         val types = (0 until count).map { AggregateType(context, "agg$it") }
         val names = types.map { MongoNames.of(MongoEventLog.PREFIX, context, it.name) }
         val counterResponses = ArrayDeque<List<Document>>()
+        val counterFindResponses = ArrayDeque<List<Document>>()
+        val registryResponses = ArrayDeque<List<Document>>()
         val counterPipelines = ArrayList<List<Bson>>()
         val collectionResponses = HashMap<String, MutableList<List<Document>>>()
+        val collectionFindResponses = HashMap<String, MutableList<Document?>>()
+        val distinctResponses = HashMap<String, MutableList<List<Int>>>()
         val collectionPipelines = HashMap<String, MutableList<List<Bson>>>()
 
         private val session: ClientSession = mockk(relaxed = true)
@@ -297,6 +323,9 @@ class MongoTailReadsBatchUnionTest {
             every { startSession(any<ClientSessionOptions>()) } returns session
         }
         val committedCounters: MongoCollection<Document> = mockk {
+            every { find(any<Bson>()) } answers {
+                findIterableOf(counterFindResponses.removeFirst())
+            }
             every { aggregate(any<List<Bson>>()) } answers {
                 counterPipelines += firstArg<List<Bson>>()
                 iterableOf(counterResponses.removeFirst())
@@ -308,11 +337,21 @@ class MongoTailReadsBatchUnionTest {
         }
         private val committedRegistry: MongoCollection<Document> = mockk {
             every { namespace } returns MongoNamespace("wow", MongoEventLog.REGISTRY)
+            every { find(any<Bson>()) } answers {
+                findIterableOf(registryResponses.removeFirstOrNull().orEmpty())
+            }
         }
         private val database: MongoDatabase = mockk {
             every { getCollection(any()) } answers {
                 val colName = firstArg<String>()
                 val committed = mockk<MongoCollection<Document>>(relaxed = true) {
+                    every { distinct(any<String>(), any<Bson>(), Int::class.javaObjectType) } answers {
+                        distinctIterableOf(distinctResponses[colName]?.removeFirstOrNull().orEmpty())
+                    }
+                    every { find(any<Bson>()) } answers {
+                        val doc = collectionFindResponses[colName]?.removeFirstOrNull()
+                        findIterableOf(listOfNotNull(doc))
+                    }
                     every { aggregate(any<List<Bson>>()) } answers {
                         collectionPipelines.getOrPut(colName) { ArrayList() } += firstArg<List<Bson>>()
                         iterableOf(collectionResponses[colName]?.removeFirstOrNull().orEmpty())
@@ -350,6 +389,39 @@ class MongoTailReadsBatchUnionTest {
             mongos = mongos,
             maxUnions = maxUnions,
         )
+    }
+
+    private fun findIterableOf(docs: List<Document>): FindIterable<Document> {
+        fun cursor(): MongoCursor<Document> {
+            val inner = docs.iterator()
+            return mockk(relaxed = true) {
+                every { hasNext() } answers { inner.hasNext() }
+                every { next() } answers { inner.next() }
+            }
+        }
+        return mockk(relaxed = true) {
+            every { projection(any()) } returns this
+            every { sort(any()) } returns this
+            every { limit(any()) } returns this
+            every { hint(any<Bson>()) } returns this
+            every { first() } answers { docs.firstOrNull() }
+            every { iterator() } answers { cursor() }
+            every { (this@mockk as Iterable<Document>).iterator() } answers { cursor() }
+        }
+    }
+
+    private fun distinctIterableOf(values: List<Int>): DistinctIterable<Int> {
+        fun cursor(): MongoCursor<Int> {
+            val inner = values.iterator()
+            return mockk(relaxed = true) {
+                every { hasNext() } answers { inner.hasNext() }
+                every { next() } answers { inner.next() }
+            }
+        }
+        return mockk(relaxed = true) {
+            every { iterator() } answers { cursor() }
+            every { (this@mockk as Iterable<Int>).iterator() } answers { cursor() }
+        }
     }
 
     private fun iterableOf(docs: List<Document>): AggregateIterable<Document> {
