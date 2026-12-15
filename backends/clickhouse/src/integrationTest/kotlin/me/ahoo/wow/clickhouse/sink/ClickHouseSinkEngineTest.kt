@@ -119,7 +119,7 @@ class ClickHouseSinkEngineTest {
                     "'default'",
                 ),
             )
-            val expected = engine!!.copy(ttl = "toDateTime(commit_time) + toIntervalSecond(60)")
+            val expected = checkNotNull(engine).copy(ttl = "toDateTime(commit_time) + toIntervalSecond(60)")
             sinks().schemaOf(ORDER).ttlStatement("history", expected, engine).assert().isEqualTo(
                 "ALTER TABLE `$database`.`history_local` ON CLUSTER 'default' MODIFY TTL " +
                     "toDateTime(commit_time) + toIntervalSecond(60)",

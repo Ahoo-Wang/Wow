@@ -176,7 +176,7 @@ class PostgresPinnedTenantKeysetTest {
 
     /** The shared buffers the whole of [plan] touched: its top node's. */
     private fun buffers(plan: String): Long =
-        Regex("Buffers: shared hit=(\\d+)(?: read=(\\d+))?").find(plan)!!.groupValues.drop(1)
+        checkNotNull(Regex("Buffers: shared hit=(\\d+)(?: read=(\\d+))?").find(plan)).groupValues.drop(1)
             .sumOf { it.toLongOrNull() ?: 0L }
 
     private fun analyze(statement: SqlStatement): String = PostgresFixture.dataSource.connection.use { connection ->

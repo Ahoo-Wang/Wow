@@ -87,7 +87,7 @@ class OrderingCoSecTest {
 
     /** The credential the gateway forwards: the caller as the principal it verified, with the roles it has. */
     private val gateway = UserCredential { caller ->
-        signedIn(caller.subject!!, *caller.attributes[Caller.ROLES].orEmpty().toTypedArray())
+        signedIn(checkNotNull(caller.subject), *caller.attributes[Caller.ROLES].orEmpty().toTypedArray())
     }
 
     @Test
@@ -95,7 +95,7 @@ class OrderingCoSecTest {
         val alice = Caller.of(subject = "alice")
         val items = listOf(OrderItem("mug", BigDecimal("8.50"), 2))
         runBlocking { server.commands(alice, gateway).wait(SubmitOrder(items), "cosec-alice-1") }
-        read("cosec-alice-1", alice)!!.scope.ownerId.assert().isEqualTo("alice")
+        checkNotNull(read("cosec-alice-1", alice)).scope.ownerId.assert().isEqualTo("alice")
         read("cosec-alice-1", Caller.of(subject = "bob")).assert().isNull()
         read("cosec-alice-1", Caller.of(subject = "erin", attributes = mapOf(Caller.ROLES to listOf("employee"))))
             .assert().isNotNull()

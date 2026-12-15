@@ -86,12 +86,14 @@ class CatalogPostgresTest {
             {"op":"eq","field":"state.categoryId","value":"$category"},
             {"op":"eq","field":"state.status","value":"PUBLISHED"}]}"""
         val pages = (1..3).map { index ->
-            post(
-                PRODUCTS,
-                """{"kind":"paged","filter":$published,"sort":[{"field":"state.price","direction":"asc"}],
+            checkNotNull(
+                post(
+                    PRODUCTS,
+                    """{"kind":"paged","filter":$published,"sort":[{"field":"state.price","direction":"asc"}],
                     "pagination":{"index":$index,"size":2}}""",
-                BUYER,
-            ).assertOk().body!!
+                    BUYER,
+                ).assertOk().body
+            )
         }
         pages.map { it["total"].asLong() }.assert().containsOnly(5L)
         pages.flatMap { page -> page["list"].values().map { it["aggregateId"].asString() } }
@@ -166,7 +168,7 @@ class CatalogPostgresTest {
     }
 
     private fun create(path: String, body: String): String =
-        post(path, body, EMPLOYEE).assertOk().body!!["ref"]["id"].asString()
+        checkNotNull(post(path, body, EMPLOYEE).assertOk().body)["ref"]["id"].asString()
 
     private fun post(path: String, body: String, headers: Map<String, String>): Answer =
         server.http.post(path, body, headers)

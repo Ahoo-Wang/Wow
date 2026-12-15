@@ -431,7 +431,7 @@ class PostgresStoreDdlTest {
         type.cast(
             Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
                 val result = try {
-                    method.invoke(target, *(args ?: emptyArray()))
+                    method.invoke(target, *(args.orEmpty()))
                 } catch (failure: InvocationTargetException) {
                     throw failure.targetException
                 }

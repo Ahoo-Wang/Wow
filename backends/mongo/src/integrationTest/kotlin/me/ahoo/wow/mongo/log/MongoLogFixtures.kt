@@ -33,7 +33,7 @@ import java.util.UUID
  * stream and its context made as the TCK makes them (its `EventLogFixtures` is the TCK's own), and the statements and
  * values several of them use.
  */
-abstract class MongoLogFixtures {
+open class MongoLogFixtures {
     /** The context the streams of [stream] are named after, as the TCK names its own. */
     protected val context = "tck_" + UUID.randomUUID().toString().replace("-", "").take(CONTEXT_SUFFIX)
 

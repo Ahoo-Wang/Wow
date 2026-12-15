@@ -217,7 +217,7 @@ class EshopSyncCallTest {
             val view = get("/eshop-ordering/order/$id/state", EshopStack.EMPLOYEE)
             if (view.status == NOT_FOUND) return null
             check(view.status == OK) { "The state of $id answered $view" }
-            return view.body!!["ownerId"]?.takeUnless { it.isNull }?.asString()
+            return checkNotNull(view.body)["ownerId"]?.takeUnless { it.isNull }?.asString()
         }
 
         /** The ids of the orders [owner] owns, as an employee's snapshot query of the ordering finds them. */
@@ -228,14 +228,14 @@ class EshopSyncCallTest {
                 EshopStack.EMPLOYEE,
             )
             check(found.status == OK) { "The orders of $owner answered $found" }
-            return found.body!!["list"].values().map { it["aggregateId"].asString() }
+            return checkNotNull(found.body)["list"].values().map { it["aggregateId"].asString() }
         }
 
         /** The commits of the order [id] that submitted it. */
         fun submitCommits(id: String): List<JsonNode> {
             val trace = get("/eshop-ordering/order/$id/state/trace", EshopStack.EMPLOYEE)
             check(trace.status == OK) { "The trace of $id answered $trace" }
-            return trace.body!!["commits"].values().filter { commit ->
+            return checkNotNull(trace.body)["commits"].values().filter { commit ->
                 commit["events"].values().any { it["name"].asString().endsWith("OrderSubmitted") }
             }
         }

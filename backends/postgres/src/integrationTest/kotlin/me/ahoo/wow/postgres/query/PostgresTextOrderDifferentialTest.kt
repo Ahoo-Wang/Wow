@@ -66,7 +66,9 @@ internal class PostgresTextOrderDifferentialTest {
             val orders = records.map { (id, state) -> QueryFixtures.snapshot(type, id, state) }
             val store = PostgresFixture.snapshotStore(type.context)
             orders.forEach { store.save(it) }
-            val postgres = PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type)!!
+            val postgres = checkNotNull(
+                PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type)
+            )
             val memory = InMemoryQueryStorage().also { storage -> orders.forEach(storage::save) }.binding(type)
             Side(postgres.backend, QueryFixtures.schema(type, postgres.storage)) to
                 Side(memory.backend, QueryFixtures.schema(type, memory.storage))

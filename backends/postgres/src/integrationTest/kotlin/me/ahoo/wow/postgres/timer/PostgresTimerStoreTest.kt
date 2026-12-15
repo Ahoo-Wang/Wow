@@ -78,7 +78,7 @@ class PostgresTimerStoreTest : TimerStoreSpec() {
                 query.setArray(2, connection.createArrayOf("text", known.map { it.base }.toTypedArray()))
                 var index = 3
                 known.forEach { _ ->
-                    query.setArray(index, connection.createArrayOf("integer", arrayOf(0, 1, 2, 3)))
+                    query.setArray(index, connection.createArrayOf("integer", arrayOf<Any>(0, 1, 2, 3)))
                     query.setLong(index + 1, Long.MAX_VALUE)
                     query.setInt(index + 2, 100)
                     index += 3

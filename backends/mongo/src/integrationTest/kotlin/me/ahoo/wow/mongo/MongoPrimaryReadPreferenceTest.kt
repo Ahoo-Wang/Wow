@@ -244,7 +244,7 @@ class MongoPrimaryReadPreferenceTest {
             log.append(sampleStream(context, ref, total = 5))
             log.read(ref).toList().size.assert().isEqualTo(1)
             snapshots.save(sampleSnapshot(ref, total = 5))
-            snapshots.load(ref)!!.version.assert().isEqualTo(1)
+            checkNotNull(snapshots.load(ref)).version.assert().isEqualTo(1)
             val group = CheckpointGroup.of(LeaseGroup.of("svc", context))
             checkpoints.save(group, "sub", 0, 1L)
             checkpoints.load(group, "sub", 0).assert().isEqualTo(1L)

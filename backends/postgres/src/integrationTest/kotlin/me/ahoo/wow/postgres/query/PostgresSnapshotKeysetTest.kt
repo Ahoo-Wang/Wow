@@ -235,7 +235,7 @@ class PostgresSnapshotKeysetTest {
         val interfaces = arrayOf(DataSource::class.java)
         return Proxy.newProxyInstance(DataSource::class.java.classLoader, interfaces) { _, method, args ->
             try {
-                val result = method.invoke(source, *(args ?: emptyArray()))
+                val result = method.invoke(source, *(args.orEmpty()))
                 if (result is Connection) connection(result) else result
             } catch (failure: InvocationTargetException) {
                 throw failure.targetException

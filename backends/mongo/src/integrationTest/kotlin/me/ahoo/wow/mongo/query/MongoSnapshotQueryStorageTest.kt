@@ -94,7 +94,7 @@ class MongoSnapshotQueryStorageTest {
         MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
 
     private suspend fun schema(type: AggregateType): QueryModelSchema =
-        QueryFixtures.schema(type, storage(type).binding(type)!!.storage)
+        QueryFixtures.schema(type, checkNotNull(storage(type).binding(type)).storage)
 
     @Test
     fun `admission rejects what MongoDB declines`(): Unit = runBlocking {
@@ -134,10 +134,10 @@ class MongoSnapshotQueryStorageTest {
     @Test
     fun `a collection not created yet is provisional and empty`(): Unit = runBlocking {
         val type = newType()
-        val binding = storage(type).binding(type)
-        val provisional = QueryFixtures.schema(type, binding!!.storage)
+        val binding = checkNotNull(storage(type).binding(type))
+        val provisional = QueryFixtures.schema(type, binding.storage)
         provisional.provisional.assert().isTrue()
-        val backend = binding!!.backend
+        val backend = binding.backend
         val status = QueryField("state.status")
         backend.list(QueryAdmission.Trusted.list(ListQuery(EqualFilter(status, "NEW")), provisional)).toList()
             .assert().isEmpty()
@@ -165,19 +165,21 @@ class MongoSnapshotQueryStorageTest {
 
         // Once the aggregate's first snapshot creates the collection, its structures prove the facts.
         store(type).save(QueryFixtures.snapshot(type, "a", """{"status":"NEW"}"""))
-        QueryFixtures.schema(type, binding!!.storage).provisional.assert().isFalse()
+        QueryFixtures.schema(type, binding.storage).provisional.assert().isFalse()
     }
 
     @Test
     fun `the snapshot queries may read from a secondary (review R3-4-2)`(): Unit = runBlocking {
         val type = newType()
         store(type).save(QueryFixtures.snapshot(type, "a", """{"status":"NEW"}""")).assert().isTrue()
-        val secondary = MongoSnapshotQueryStorage(
-            MongoLogFixture.client,
-            MongoLogFixture.DATABASE,
-            type.context,
-            readPreference = ReadPreference.secondaryPreferred(),
-        ).binding(type)!!.backend
+        val secondary = checkNotNull(
+            MongoSnapshotQueryStorage(
+                MongoLogFixture.client,
+                MongoLogFixture.DATABASE,
+                type.context,
+                readPreference = ReadPreference.secondaryPreferred(),
+            ).binding(type)
+        ).backend
         // The test replica set has one member: the read falls back to the primary.
         secondary.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema(type))).toList()
             .assert().hasSize(1)
@@ -204,7 +206,7 @@ class MongoSnapshotQueryStorageTest {
         val name = "Ab".repeat(4_096).dropLast(1)
         store.save(QueryFixtures.snapshot(type, "long", """{"name":"$name"}"""))
         store.save(QueryFixtures.snapshot(type, "short", """{"name":"ab"}"""))
-        val binding = storage(type).binding(type)!!
+        val binding = checkNotNull(storage(type).binding(type))
         val schema = QueryFixtures.schema(type, binding.storage)
         // 8,191 letters, each the four bytes of its class, unanchored: 32,764, the most MongoDB takes.
         val filter = ContainsFilter(QueryField("state.name"), name.uppercase(), StringComparison.CASE_INSENSITIVE)
@@ -219,17 +221,17 @@ class MongoSnapshotQueryStorageTest {
         store.createCollection(type.name)
         database.getCollection(storage(type).collection(type.name)).createIndex(Indexes.text("state.name"))
         QueryFixtures.orders(type).forEach { store.save(it) }
-        val binding = storage(type).binding(type)
-        val schema = QueryFixtures.schema(type, binding!!.storage)
+        val binding = checkNotNull(storage(type).binding(type))
+        val schema = QueryFixtures.schema(type, binding.storage)
         schema.capabilities.assert().contains(QueryCapability.FULL_TEXT_TERMS)
-        binding!!.backend.list(QueryAdmission.Trusted.list(ListQuery(SearchFilter("delta")), schema)).toList()
+        binding.backend.list(QueryAdmission.Trusted.list(ListQuery(SearchFilter("delta")), schema)).toList()
             .map { it.path("aggregateId").stringValue() }.assert().containsExactly("d")
     }
 
     @Test
     fun `a command MongoDB stops at maxTimeMS is the query timeout`(): Unit = runBlocking {
         val type = seeded
-        val backend = storage(type).binding(type)!!.backend
+        val backend = checkNotNull(storage(type).binding(type)).backend
         val schema = schema(type)
         val timeout = Duration.ofMillis(1)
         // A filter and a sort no index serves, so every command reads the whole collection.
@@ -287,7 +289,7 @@ class MongoSnapshotQueryStorageTest {
             storage(type).manageIndexes(type.name, indexes).assert().isEqualTo(QueryIndexReport.NONE)
             database.listCollectionNames().toList().assert()
                 .doesNotContain(MongoSnapshotStore.collectionName(type.context, type.name))
-            store(type).table(type)!!.removed.assert().isTrue()
+            checkNotNull(store(type).table(type)).removed.assert().isTrue()
         }
 
     @Test
@@ -497,7 +499,7 @@ class MongoSnapshotQueryStorageTest {
             }
             val schema = runBlocking {
                 val storage = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
-                QueryFixtures.schema(type, storage.binding(type)!!.storage)
+                QueryFixtures.schema(type, checkNotNull(storage.binding(type)).storage)
             }
             MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
                 .manageIndexes(

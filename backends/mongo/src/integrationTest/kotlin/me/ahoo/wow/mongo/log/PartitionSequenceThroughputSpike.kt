@@ -202,7 +202,11 @@ class PartitionSequenceThroughputSpike {
                     while (true) {
                         val batch = mutableListOf(queue.receive())
                         while (batch.size < maxBatch) {
-                            batch += queue.tryReceive().getOrNull() ?: break
+                            val next = queue.tryReceive().getOrNull()
+                            if (next == null) {
+                                break
+                            }
+                            batch += next
                         }
                         val outcomes = log.appendAll(batch.map { Append.of(it.first) })
                         batch.zip(outcomes).forEach { (pending, outcome) -> pending.second.complete(outcome) }

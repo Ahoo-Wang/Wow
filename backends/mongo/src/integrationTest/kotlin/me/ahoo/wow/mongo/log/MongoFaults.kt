@@ -45,7 +45,7 @@ import java.util.concurrent.TimeUnit
  * client faulted: the fixture's, or one that counts its commands.
  */
 internal fun faulty(
-    many: (List<Document>, (List<Document>) -> Unit) -> Unit = { documents, insert -> insert(documents) },
+    many: (List<Document>, (List<Document>) -> Unit) -> Unit = { documents, write -> write(documents) },
     find: (Bson) -> Unit = {},
     slowed: (Bson) -> Bson = { it },
     reserve: () -> Unit = {},

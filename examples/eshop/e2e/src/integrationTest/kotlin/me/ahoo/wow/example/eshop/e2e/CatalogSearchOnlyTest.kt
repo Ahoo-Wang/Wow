@@ -58,15 +58,22 @@ class CatalogSearchOnlyTest {
 
     @Test
     fun `a price changed with the default wait should be in the state and the product list read next, every time`() {
-        val id = post("/eshop-catalog/product/create-product", """{"name":"Search-only mug $run","price":1.00}""")
-            .assertOk().body!!["ref"]["id"].asString()
+        val id = checkNotNull(
+            post(
+                "/eshop-catalog/product/create-product",
+                """{"name":"Search-only mug $run","price":1.00}"""
+            )
+                .assertOk().body
+        )["ref"]["id"].asString()
         state(id).assert().isEqualByComparingTo("1.00")
         listed(id).assert().isEqualByComparingTo("1.00")
 
         repeat(REPETITIONS) { round ->
             val price = BigDecimal(round + 2).setScale(2)
-            val changed = post("/eshop-catalog/product/$id/change-product-price", """{"price":$price}""").assertOk()
-                .body!!
+            val changed = checkNotNull(
+                post("/eshop-catalog/product/$id/change-product-price", """{"price":$price}""").assertOk()
+                    .body
+            )
             changed["hop"]["subscription"].asString().assert().isEqualTo("wow.snapshot")
             // Read at once, with no retry: the index the commands load from and the queries read holds the change.
             state(id).assert().describedAs("round $round, by id").isEqualByComparingTo(price)
@@ -82,7 +89,9 @@ class CatalogSearchOnlyTest {
 
     /** The price the product list, served by the same index, holds for the product [id]. */
     private fun listed(id: String): BigDecimal {
-        val list = post(PRODUCTS, """{"kind":"list","filter":{"op":"id","value":"$id"}}""").assertOk().body!!["list"]
+        val list = checkNotNull(
+            post(PRODUCTS, """{"kind":"list","filter":{"op":"id","value":"$id"}}""").assertOk().body
+        )["list"]
         return list.values().single()["state"]["price"].decimalValue()
     }
 

@@ -221,7 +221,7 @@ class MongoNineXEventSourceTest {
         source.committedSince(order, Long.MAX_VALUE, null, 10).assert().isEmpty()
 
         // A tail pass ends at the latest stream committed when it starts, that stream included.
-        val latest = source.lastCommitted(order)!!
+        val latest = checkNotNull(source.lastCommitted(order))
         latest.assert().isEqualTo(next.last().let { NineXPosition(it.createTime, it.id) })
         source.committedSince(order, first.createTime, null, 10, until = latest).size.assert().isEqualTo(5)
         val third = next[1].let { NineXPosition(it.createTime, it.id) }
@@ -280,7 +280,7 @@ class MongoNineXEventSourceTest {
         WowJson.mapper.writeValueAsString(walked.streams.single().events.single().body).assert().isEqualTo(payloadJson)
 
         NineXMongoStore.prepare(database, "order_ref", "k-1", bsonBody, NineXPreparedKey.TTL_FOREVER)
-        val reservation = MongoNineXReservationSource(database).key("order_ref", "k-1")!!
+        val reservation = checkNotNull(MongoNineXReservationSource(database).key("order_ref", "k-1"))
         WowJson.mapper.writeValueAsString(reservation.value).assert().isEqualTo(payloadJson)
     }
 }

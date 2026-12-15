@@ -141,7 +141,10 @@ class RedisStateViewCachesTest {
         val expected = keys.associateWith { RedisOrderView(it.id) }
         first.of<RedisOrderView>().getAll(keys).assert().isEqualTo(expected)
         second.of<RedisOrderView>().getAll(keys).assert().isEqualTo(expected)
-        verify(exactly = 1) { snapshots.list(any()) }
+        verify(exactly = 1) {
+            @Suppress("IgnoredReturnValue")
+            snapshots.list(any())
+        }
     }
 
     @Test

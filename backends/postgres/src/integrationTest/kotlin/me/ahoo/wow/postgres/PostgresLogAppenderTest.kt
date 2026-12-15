@@ -566,9 +566,9 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
             if (name == "getConnection") throw failure else null
         }
 
-    private fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<Any?>) -> Any?): T = type.cast(
+    private fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<out Any?>) -> Any?): T = type.cast(
         Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
-            val arguments = args ?: emptyArray()
+            val arguments = args.orEmpty()
             intercept(method.name, arguments) ?: try {
                 method.invoke(delegate, *arguments)
             } catch (thrown: InvocationTargetException) {
@@ -595,9 +595,9 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
 
     /** [target], whose group commit statements fail with [failure] instead of running: their outcome is unknown. */
     private fun failingGroups(target: DataSource, failure: SQLException): DataSource {
-        fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<Any?>) -> Any?): T = type.cast(
+        fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<out Any?>) -> Any?): T = type.cast(
             Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
-                val arguments = args ?: emptyArray()
+                val arguments = args.orEmpty()
                 intercept(method.name, arguments) ?: try {
                     method.invoke(delegate, *arguments)
                 } catch (thrown: InvocationTargetException) {

@@ -269,14 +269,14 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
                 arrayOf(type),
                 InvocationHandler { _, method, args ->
                     when (method.name) {
-                        "prepareStatement", "prepareCall" -> (args?.firstOrNull() as? String ?: "").let { sql ->
+                        "prepareStatement", "prepareCall" -> (args?.firstOrNull() as? String).orEmpty().let { sql ->
                             sent += sql
                             before(sql)
                         }
                         "createStatement" -> sent += "createStatement"
                     }
                     val result = try {
-                        method.invoke(delegate, *(args ?: emptyArray()))
+                        method.invoke(delegate, *(args.orEmpty()))
                     } catch (failure: InvocationTargetException) {
                         throw failure.targetException
                     }

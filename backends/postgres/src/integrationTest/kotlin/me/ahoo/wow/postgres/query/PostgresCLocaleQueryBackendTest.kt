@@ -59,7 +59,7 @@ class PostgresCLocaleQueryBackendTest : QueryBackendSpec() {
     )
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
-        PostgresSnapshotQueryStorage(dataSource, type.context).binding(type)!!
+        checkNotNull(PostgresSnapshotQueryStorage(dataSource, type.context).binding(type))
 
     @Test
     fun `the database should be of the C locale`() {

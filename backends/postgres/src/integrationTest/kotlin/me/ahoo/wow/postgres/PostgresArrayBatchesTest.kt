@@ -120,7 +120,7 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
                     val sql = (args?.firstOrNull() as? String).takeIf { method.name == "prepareStatement" }
                     if (sql != null) prepared += sql
                     val result = try {
-                        method.invoke(delegate, *(args ?: emptyArray()))
+                        method.invoke(delegate, *(args.orEmpty()))
                     } catch (failure: InvocationTargetException) {
                         throw failure.targetException
                     }

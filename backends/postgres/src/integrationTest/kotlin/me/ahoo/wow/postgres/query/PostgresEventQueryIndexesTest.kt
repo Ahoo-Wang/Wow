@@ -110,7 +110,9 @@ class PostgresEventQueryIndexesTest {
                 log.appendAll(chunk.map { Append.of(stream(it)) })
             }
             val table = PostgresEventLogTables(type.context).aggregate(type.name).log
-            val binding = PostgresEventQueryStorage(PostgresFixture.dataSource, type.context).binding(type)!!
+            val binding = checkNotNull(
+                PostgresEventQueryStorage(PostgresFixture.dataSource, type.context).binding(type)
+            )
             val schema = QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
                 .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
                 .schema()

@@ -68,7 +68,7 @@ class PostgresSnapshotQueryBackendTest : QueryBackendSpec() {
     )
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
-        PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type)!!
+        checkNotNull(PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type))
 
     @Test
     fun `a list consumed slowly holds no connection while it waits`(): Unit = runBlocking {
@@ -83,7 +83,7 @@ class PostgresSnapshotQueryBackendTest : QueryBackendSpec() {
             connectionTimeout = POOL_TIMEOUT_MS
         }
         HikariDataSource(config).use { pool ->
-            val backend = PostgresSnapshotQueryStorage(pool, type.context).binding(type)!!.backend
+            val backend = checkNotNull(PostgresSnapshotQueryStorage(pool, type.context).binding(type)).backend
             val first = CompletableDeferred<Unit>()
             val gate = CompletableDeferred<Unit>()
             val reading = async(Dispatchers.Default) {

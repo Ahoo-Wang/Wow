@@ -74,7 +74,9 @@ class OrderingAnalyticsTest {
         server.bean<HostBackends>().type.assert().isEqualTo("postgres")
         // Each model the node serves answers its descriptor: the orders' snapshots, and the sales dataset it lists.
         get(ORDERS, EMPLOYEE).status.assert().isEqualTo(OK)
-        get("/wow/dataset", EMPLOYEE).body!!["datasets"].values().map { it["path"].asString() }.assert().contains(SALES)
+        checkNotNull(get("/wow/dataset", EMPLOYEE).body)["datasets"].values().map {
+            it["path"].asString()
+        }.assert().contains(SALES)
     }
 
     @Test
@@ -103,10 +105,12 @@ class OrderingAnalyticsTest {
         // An order's events, for its buyer only.
         val events = post(ORDER_EVENTS, """{"kind":"list","filter":{"op":"id","value":"$his"}}""", bob)
         events.status.assert().isEqualTo(OK)
-        events.body!!["list"].values().first()["events"][0]["name"].asString().assert().isEqualTo(
+        checkNotNull(events.body)["list"].values().first()["events"][0]["name"].asString().assert().isEqualTo(
             "eshop-ordering.order.OrderSubmitted"
         )
-        post(ORDER_EVENTS, """{"kind":"list","filter":{"op":"id","value":"$his"}}""", alice).body!!["list"].values()
+        checkNotNull(
+            post(ORDER_EVENTS, """{"kind":"list","filter":{"op":"id","value":"$his"}}""", alice).body
+        )["list"].values()
             .toList().assert().isEmpty()
     }
 
@@ -157,14 +161,16 @@ class OrderingAnalyticsTest {
             """{"kind":"count","filter":{"op":"in","field":"aggregate_id","values":${array(hers)}}}""",
             alice
         )
-        count.body!!["count"].asLong().assert().isEqualTo(2)
+        checkNotNull(count.body)["count"].asLong().assert().isEqualTo(2)
     }
 
     @Test
     fun `the sales dataset should be listed and described, with its version as ETag`() {
         val listed = get("/wow/dataset", EMPLOYEE)
         listed.status.assert().isEqualTo(OK)
-        val entry = listed.body!!["datasets"].values().single { it["name"].asString() == "eshop-ordering.sales" }
+        val entry = checkNotNull(
+            listed.body
+        )["datasets"].values().single { it["name"].asString() == "eshop-ordering.sales" }
         entry["title"].asString().assert().isEqualTo("Sales")
         entry["path"].asString().assert().isEqualTo(SALES)
 
@@ -177,12 +183,12 @@ class OrderingAnalyticsTest {
             described = get(SALES, EMPLOYEE)
         }
         described.status.assert().describedAs(described.text).isEqualTo(OK)
-        described.body!!["model"].asString().assert().isEqualTo("dataset")
-        described.body!!["fields"].values().map { it["path"].asString() }.assert()
+        checkNotNull(described.body)["model"].asString().assert().isEqualTo("dataset")
+        checkNotNull(described.body)["fields"].values().map { it["path"].asString() }.assert()
             .contains("aggregate_id", "owner_id", "status", "totalAmount", "commit_time")
         val tag = described.header("ETag")
-        tag.assert().isEqualTo("\"${described.body!!["version"].asString()}\"")
-        get(SALES, EMPLOYEE, mapOf("If-None-Match" to tag!!)).status.assert().isEqualTo(NOT_MODIFIED)
+        tag.assert().isEqualTo("\"${checkNotNull(described.body)["version"].asString()}\"")
+        get(SALES, EMPLOYEE, mapOf("If-None-Match" to checkNotNull(tag))).status.assert().isEqualTo(NOT_MODIFIED)
         get("/wow/dataset/eshop-ordering/none/query", EMPLOYEE).status.assert().isEqualTo(NOT_FOUND)
     }
 
@@ -204,14 +210,14 @@ class OrderingAnalyticsTest {
 
     private fun ids(answer: Answer): List<String> {
         answer.status.assert().describedAs(answer.text).isEqualTo(OK)
-        return answer.body!!["list"].values().map { it["aggregateId"].asString() }
+        return checkNotNull(answer.body)["list"].values().map { it["aggregateId"].asString() }
     }
 
     private fun sales(query: String, caller: Map<String, String>): List<JsonNode> {
         val answer = post(SALES, query, caller)
         answer.status.assert().describedAs(answer.text).isEqualTo(OK)
         val field = if ("\"kind\":\"aggregate\"" in query) "rows" else "list"
-        return answer.body!![field].values().toList()
+        return checkNotNull(answer.body)[field].values().toList()
     }
 
     /** Waits until [condition] holds of the rows [query] lists as [caller]: the Sink writes behind the commits. */
@@ -226,8 +232,8 @@ class OrderingAnalyticsTest {
             // Until the Sink has created the view, the dataset's storage is unavailable.
             val answer = post(SALES, query, caller)
             last = answer
-            if (answer.status == OK && condition(answer.body!!["list"].values().toList())) {
-                return answer.body!!["list"].values().toList()
+            if (answer.status == OK && condition(checkNotNull(answer.body)["list"].values().toList())) {
+                return checkNotNull(answer.body)["list"].values().toList()
             }
             Thread.sleep(POLL.toMillis())
         }

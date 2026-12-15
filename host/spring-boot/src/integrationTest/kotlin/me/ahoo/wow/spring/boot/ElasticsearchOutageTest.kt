@@ -116,7 +116,7 @@ class ElasticsearchOutageTest {
     private fun outage(stop: () -> Unit, start: () -> Unit) {
         val opened = host.post("/bank/account/open-account", """{"owner":"olga"}""")
         opened.status.assert().isEqualTo(OK)
-        val id = opened.body!!["ref"]["id"].asString()
+        val id = checkNotNull(opened.body)["ref"]["id"].asString()
         host.post("/bank/account/$id/deposit", """{"amount":1}""").status.assert().isEqualTo(OK)
         eventually { readiness() == HealthStatus.UP }
         val fallbacks = loadFallbacks()
@@ -126,9 +126,11 @@ class ElasticsearchOutageTest {
             // 1. A command still commits: its load replays the log. Its default wait, for the snapshot, times out.
             val deposited = host.post("/bank/account/$id/deposit", """{"amount":2}""")
             deposited.status.assert().describedAs(deposited.body.toString()).isEqualTo(TIMED_OUT)
-            deposited.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
-            deposited.body!!["result"]["version"].asInt().assert().describedAs(deposited.body.toString()).isEqualTo(3)
-            deposited.body!!["result"]["hop"]["stage"].asString().assert().isEqualTo("committed")
+            checkNotNull(deposited.body)["code"].asString().assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
+            checkNotNull(
+                deposited.body
+            )["result"]["version"].asInt().assert().describedAs(deposited.body.toString()).isEqualTo(3)
+            checkNotNull(deposited.body)["result"]["hop"]["stage"].asString().assert().isEqualTo("committed")
             // Its load's failure is counted, not logged at every miss.
             loadFallbacks().assert().isGreaterThan(fallbacks)
             // 2. The store is on the write path: once it has kept failing, the node is not ready.
@@ -139,7 +141,7 @@ class ElasticsearchOutageTest {
             // 3. A state read fails with the store, retryable.
             val state = host.get("/bank/account/$id/state")
             state.status.assert().isEqualTo(UNAVAILABLE)
-            state.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+            checkNotNull(state.body)["code"].asString().assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
         } finally {
             start()
         }
@@ -149,8 +151,8 @@ class ElasticsearchOutageTest {
         eventually { host.get("/bank/account/$id/state").body?.get("state")?.get("balance")?.asLong() == 3L }
         val after = host.post("/bank/account/$id/deposit", """{"amount":1}""")
         after.status.assert().isEqualTo(OK)
-        after.body!!["hop"]["subscription"].asString().assert().isEqualTo("wow.snapshot")
-        host.get("/bank/account/$id/state").body!!["state"]["balance"].asLong().assert().isEqualTo(4L)
+        checkNotNull(after.body)["hop"]["subscription"].asString().assert().isEqualTo("wow.snapshot")
+        checkNotNull(host.get("/bank/account/$id/state").body)["state"]["balance"].asLong().assert().isEqualTo(4L)
     }
 
     private fun loadFallbacks(): Double =

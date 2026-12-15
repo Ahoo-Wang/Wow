@@ -173,7 +173,7 @@ class PostgresAggregateReadsTest : PostgresLogFixtures() {
         val first = tails.readWithSnapshot(ref, 1)
         first.snapshot.assert().isNull()
         first.tail.streams.map { it.version }.assert().containsExactly(1, 2, 3)
-        store.table(type)!!.removed.assert().isTrue()
+        checkNotNull(store.table(type)).removed.assert().isTrue()
         // The next one sends no join.
         val mark = counted.begin()
         tails.readWithSnapshot(ref, 1).tail.streams.map { it.version }.assert().containsExactly(1, 2, 3)
@@ -282,15 +282,15 @@ class PostgresAggregateReadsTest : PostgresLogFixtures() {
             val connection = target.connection
             proxy(Connection::class.java, connection) { method, arguments ->
                 val sql = arguments.firstOrNull() as? String
-                if (method == "prepareStatement" && sql in reads && second(sql!!)) action()
+                if (method == "prepareStatement" && sql in reads && second(checkNotNull(sql))) action()
                 null
             }
         }
     }
 
-    private fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<Any?>) -> Any?): T = type.cast(
+    private fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<out Any?>) -> Any?): T = type.cast(
         Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
-            val arguments = args ?: emptyArray()
+            val arguments = args.orEmpty()
             intercept(method.name, arguments) ?: try {
                 method.invoke(delegate, *arguments)
             } catch (thrown: InvocationTargetException) {
@@ -313,9 +313,9 @@ class PostgresAggregateReadsTest : PostgresLogFixtures() {
 
     /** [target], recording the statement of each `prepareStatement` of its connections in [prepared]. */
     private fun preparing(target: DataSource, prepared: ConcurrentLinkedQueue<String>): DataSource {
-        fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<Any?>) -> Any?): T = type.cast(
+        fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<out Any?>) -> Any?): T = type.cast(
             Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
-                val arguments = args ?: emptyArray()
+                val arguments = args.orEmpty()
                 intercept(method.name, arguments) ?: try {
                     method.invoke(delegate, *arguments)
                 } catch (thrown: InvocationTargetException) {

@@ -487,7 +487,7 @@ class BoundConnectionTest {
                 InvocationHandler { _, method, args ->
                     if (delegate is Statement && method.name.startsWith("execute")) executions++
                     val result = try {
-                        method.invoke(delegate, *(args ?: emptyArray()))
+                        method.invoke(delegate, *(args.orEmpty()))
                     } catch (failure: InvocationTargetException) {
                         throw failure.targetException
                     }

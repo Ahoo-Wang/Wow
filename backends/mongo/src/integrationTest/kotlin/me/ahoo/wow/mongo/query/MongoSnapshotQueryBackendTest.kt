@@ -65,7 +65,9 @@ class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
     override val semanticDivergences: Set<String> = setOf(GAP_START, GAP_MID_UNIT, SEARCH_UNDER_OR_REFUSED)
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
-        MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context).binding(type)!!
+        checkNotNull(
+            MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context).binding(type)
+        )
 
     @Test
     fun `legacy Decimal128 NaN metric fails numeric HAVING and matches IS NULL natively and residually`(): Unit =

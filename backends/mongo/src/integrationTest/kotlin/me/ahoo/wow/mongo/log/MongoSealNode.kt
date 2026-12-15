@@ -16,6 +16,7 @@ package me.ahoo.wow.mongo.log
 import com.mongodb.ReadConcern
 import com.mongodb.WriteConcern
 import com.mongodb.client.MongoClient
+import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.Filters
 import kotlinx.coroutines.Dispatchers
 import me.ahoo.wow.mongo.MongoDatabases
@@ -40,7 +41,7 @@ internal class SealNode(
 ) {
     private val database = MongoDatabases.of(client, MongoLogFixture.DATABASE)
     private val countersName = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, context)
-    val counters = database.getCollection(countersName)
+    val counters: MongoCollection<Document> = database.getCollection(countersName)
     private val committedCounters = counters.withReadConcern(ReadConcern.MAJORITY)
     private val registry = database.getCollection(MongoEventLog.REGISTRY)
     val sequencer = MongoSequencer(counters.withWriteConcern(WriteConcern.MAJORITY), name, MongoEventLog.BLOCK, 1)

@@ -322,7 +322,7 @@ class PostgresKernelRoundTripsTest : KernelRoundTripsSpec() {
                 InvocationHandler { _, method, args ->
                     if (method.name == "prepareStatement") prepared.incrementAndGet()
                     val result = try {
-                        method.invoke(delegate, *(args ?: emptyArray()))
+                        method.invoke(delegate, *(args.orEmpty()))
                     } catch (failure: InvocationTargetException) {
                         throw failure.targetException
                     }

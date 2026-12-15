@@ -103,7 +103,7 @@ class MongoOutageTest {
         // The client's retry with the same request id, once the database answers again, commits it exactly once.
         val retried = retry { host.post("/bank/account/$id/deposit", """{"amount":7}""", deposit) }
         retried.status.assert().isEqualTo(200)
-        retried.body!!["version"].asInt().assert().isEqualTo(2)
+        checkNotNull(retried.body)["version"].asInt().assert().isEqualTo(2)
         val again = host.post("/bank/account/$id/deposit", """{"amount":7}""", deposit)
         again.body!!["duplicate"].asBoolean().assert().isTrue()
         again.body!!["version"].asInt().assert().isEqualTo(2)

@@ -72,7 +72,7 @@ class MongoLeaseExpiryTest {
     fun `a free lease acquired after the wait expires a ttl from the call's start`(): Unit = runBlocking {
         val store = waiting()
         val start = clock.millis()
-        val lease = store.acquire(GROUP, 0, ME, TTL)!!
+        val lease = checkNotNull(store.acquire(GROUP, 0, ME, TTL))
         clock.millis().assert().isEqualTo(start + WAIT.inWholeMilliseconds)
         lease.expiresAt.assert().isEqualTo(start + TTL.inWholeMilliseconds)
         lease.epoch.assert().isEqualTo(1L)
@@ -90,7 +90,7 @@ class MongoLeaseExpiryTest {
             val store = waiting()
             val start = clock.millis()
             lease(ME, 4, start + (WAIT + 30.seconds).inWholeMilliseconds)
-            val lease = store.acquire(GROUP, 0, ME, TTL)!!
+            val lease = checkNotNull(store.acquire(GROUP, 0, ME, TTL))
             lease.epoch.assert().isEqualTo(4L)
             lease.expiresAt.assert().isEqualTo(start + TTL.inWholeMilliseconds)
             stored(
@@ -106,7 +106,7 @@ class MongoLeaseExpiryTest {
         val start = clock.millis()
         // Live at the call's start, expired once the check passed.
         lease(OTHER, 7, start + 30.seconds.inWholeMilliseconds)
-        val lease = store.acquire(GROUP, 0, ME, TTL)!!
+        val lease = checkNotNull(store.acquire(GROUP, 0, ME, TTL))
         lease.owner.assert().isEqualTo(ME)
         lease.epoch.assert().isEqualTo(8L)
         lease.expiresAt.assert().isEqualTo(start + TTL.inWholeMilliseconds)
@@ -117,7 +117,7 @@ class MongoLeaseExpiryTest {
         val store = waiting()
         val start = clock.millis()
         lease(ME, 2, start + 30.seconds.inWholeMilliseconds)
-        val lease = store.acquire(GROUP, 0, ME, TTL)!!
+        val lease = checkNotNull(store.acquire(GROUP, 0, ME, TTL))
         lease.epoch.assert().isEqualTo(3L)
         lease.expiresAt.assert().isEqualTo(start + TTL.inWholeMilliseconds)
     }

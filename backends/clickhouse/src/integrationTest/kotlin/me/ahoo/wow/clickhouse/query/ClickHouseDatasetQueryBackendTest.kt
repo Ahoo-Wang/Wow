@@ -102,7 +102,7 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             val refused = runCatching {
                 orders.list(ListQuery(ExpressionFilter(amount, ComparisonOperator.GT, Double.MIN_VALUE)))
             }.exceptionOrNull()
-            (refused as QuerySchemaValidationException).violation!!.code.assert()
+            checkNotNull((refused as QuerySchemaValidationException).violation).code.assert()
                 .isEqualTo(QueryErrorCodes.STORAGE_UNSUPPORTED)
             refused.message.assert()
                 .contains("a subnormal double constant")

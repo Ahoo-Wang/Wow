@@ -183,7 +183,7 @@ class MixedStoresTest {
             }
             found != null && first.node.context(TREASURY).ownership.owned.isNotEmpty()
         }
-        return found!!
+        return checkNotNull(found)
     }
 
     private fun eventually(timeout: Long = TIMEOUT, condition: () -> Boolean) {

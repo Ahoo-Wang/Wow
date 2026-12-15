@@ -229,12 +229,16 @@ class ElasticsearchStateMappingsTest {
         mapping.fields.getValue("state.unmarked.text").kind.assert().isEqualTo(Property.Kind.Text)
         // What the schema grants: search on the marked strings the index maps a text field for, and nothing else.
         val bound = schema(queries, prose)
-        bound.field(QueryField("state.title"))!!.binding(QueryCapability.FULL_TEXT_TERMS)!!.physicalField.path
+        checkNotNull(
+            bound.field(QueryField("state.title"))
+        ).binding(QueryCapability.FULL_TEXT_TERMS)!!.physicalField.path
             .assert().isEqualTo("state.title.text")
-        bound.field(QueryField("state.later"))!!.binding(QueryCapability.FULL_TEXT_TERMS)!!.physicalField.path
+        checkNotNull(
+            bound.field(QueryField("state.later"))
+        ).binding(QueryCapability.FULL_TEXT_TERMS)!!.physicalField.path
             .assert().isEqualTo("state.later.text")
         listOf("state.code", "state.odd", "state.unmarked").forEach { path ->
-            bound.field(QueryField(path))!!.binding(QueryCapability.FULL_TEXT_TERMS).assert().isNull()
+            checkNotNull(bound.field(QueryField(path))).binding(QueryCapability.FULL_TEXT_TERMS).assert().isNull()
         }
     }
 

@@ -279,8 +279,6 @@ class KafkaCommandIntakeTest {
             admin.createVisible(options, NewTopic(prefix + "wow.stock.commands", PARTITIONS, 1.toShort()))
             stockNode(topics(prefix, intake = true)).also { it.start() }
             val sales = salesNode(topics(prefix)).also { it.start() }
-            fun reserve(item: String, quantity: Int, wait: WaitPlan) =
-                ServerCommandRequest.of(Reserve(quantity), ITEM.ref(TENANT, item), caller = CLERK, wait = wait)
             val accepted = sales.gateway.execute(reserve("m-1", 1, WaitPlan.ACCEPTED))
             accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             accepted.hop.assert().isEqualTo(Hop.accepted(STOCK))
@@ -291,11 +289,14 @@ class KafkaCommandIntakeTest {
             committed.version.assert().isEqualTo(1)
             val rejected = sales.gateway.execute(reserve("m-3", AVAILABLE + 1, WaitPlan.COMMITTED.within(30.seconds)))
             rejected.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-            rejected.error!!.code.assert().isEqualTo(INSUFFICIENT)
+            checkNotNull(rejected.error).code.assert().isEqualTo(INSUFFICIENT)
             val beyond = sales.gateway.execute(reserve("m-4", 1, WaitPlan.SNAPSHOT))
-            beyond.error!!.code.assert().isEqualTo(ResultCodes.WAIT_INVALID)
+            checkNotNull(beyond.error).code.assert().isEqualTo(ResultCodes.WAIT_INVALID)
             reservations.assert().containsExactly("m-1", "m-2")
         }
+
+    private fun reserve(item: String, quantity: Int, wait: WaitPlan): ServerCommandRequest =
+        ServerCommandRequest.of(Reserve(quantity), ITEM.ref(TENANT, item), caller = CLERK, wait = wait)
 
     @Test
     fun `the intake should not start when its command topic's partitions are not the log's`(): Unit = runBlocking {
@@ -376,35 +377,32 @@ class KafkaCommandIntakeTest {
     }
 
     private fun orderSaga(committed: Boolean): ProcessorBinding<OrderState> {
-        val onRejected = RejectionBinding.of(
+        val onRejected = RejectionBinding.of<Reserve>(
             "OrderSaga",
             "onReserveRejected",
             Reserve::class.java,
             derives = listOf(CancelOrder::class.java),
-        ) { rejected, context ->
+        ) { rejected, _ ->
             rejections += rejected
             listOf(CommandRequest.to(rejected.source, CancelOrder()))
         }
-        val onReserved = CommittedBinding.of(
+        val onReserved = CommittedBinding.of<Reserve>(
             "OrderSaga",
             "onReserved",
             Reserve::class.java,
             derives = listOf(ConfirmOrder::class.java),
-        ) { receipt, context ->
+        ) { receipt, _ ->
             commits += receipt
             listOf(CommandRequest.to(receipt.executionId.ref, ConfirmOrder()))
         }
-        return ProcessorBinding.saga(
+        return ProcessorBinding.saga<OrderState>(
             "OrderSaga",
             "onOrderPlaced",
             OrderState::class.java,
             rejections = listOf(onRejected),
             commits = if (committed) listOf(onReserved) else emptyList(),
             derives = listOf(Reserve::class.java),
-        ) {
-                event,
-                context,
-            ->
+        ) { event, _ ->
             event.events.filterIsInstance<OrderPlaced>().map {
                 CommandRequest.to(ITEM.ref(event.ref.tenantId, event.ref.id), Reserve(it.quantity))
             }

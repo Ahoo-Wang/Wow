@@ -79,7 +79,7 @@ class EshopClientTest {
                 // region read
                 // The ordering api's generated view of the order's state: the read finds the aggregate from it.
                 val orders = basket.bean<QueryApi>().of(alice).snapshots<OrderStateView>()
-                val state = orders.state("client-alice-1")!!
+                val state = checkNotNull(orders.state("client-alice-1"))
                 state.scope.ownerId.assert().isEqualTo("alice")
                 state.state.items.single().productId.assert().isEqualTo("mug")
                 state.state.totalAmount.assert().isEqualByComparingTo("17.00")
@@ -123,8 +123,10 @@ class EshopClientTest {
                     withContext(ForwardedHeaders(mapOf("Wow-User" to "bob", "Wow-Owner" to "bob"))) {
                         val results = basket.bean<CommandClient>().stream(SubmitOrder(items), "client-bob-1").toList()
                         results.last().status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-                        val state = basket.bean<QueryApi>().of(Caller.ANONYMOUS)
-                            .snapshots<OrderStateView>().state("client-bob-1")!!
+                        val state = checkNotNull(
+                            basket.bean<QueryApi>().of(Caller.ANONYMOUS)
+                                .snapshots<OrderStateView>().state("client-bob-1")
+                        )
                         state.scope.ownerId.assert().isEqualTo("bob")
                     }
                     // With another buyer's credential, the ordering does not show the buyer's order.

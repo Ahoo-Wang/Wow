@@ -67,8 +67,10 @@ internal class MongoTextOrderDifferentialTest {
             val orders = records.map { (id, state) -> QueryFixtures.snapshot(type, id, state) }
             val store = MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
             orders.forEach { store.save(it) }
-            val mongo = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
-                .binding(type)!!
+            val mongo = checkNotNull(
+                MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
+                    .binding(type)
+            )
             val memory = InMemoryQueryStorage().also { storage -> orders.forEach(storage::save) }.binding(type)
             Side(mongo.backend, QueryFixtures.schema(type, mongo.storage)) to
                 Side(memory.backend, QueryFixtures.schema(type, memory.storage))

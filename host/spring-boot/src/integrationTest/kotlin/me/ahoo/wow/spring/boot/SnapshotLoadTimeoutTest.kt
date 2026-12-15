@@ -92,7 +92,7 @@ class SnapshotLoadTimeoutTest {
     private fun open(): String {
         val opened = host.post("/bank/account/open-account", """{"owner":"olga"}""")
         opened.status.assert().isEqualTo(OK)
-        return opened.body!!["ref"]["id"].asString()
+        return checkNotNull(opened.body)["ref"]["id"].asString()
     }
 
     @Test
@@ -114,11 +114,11 @@ class SnapshotLoadTimeoutTest {
             eventually { host.node.contexts.getValue(BANK).executor.commandsInFlight == 1 }
             val refused = host.post("/bank/account/$second/deposit", """{"amount":1}""")
             refused.status.assert().describedAs(refused.body.toString()).isEqualTo(BUSY)
-            refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_BUSY)
+            checkNotNull(refused.body)["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_BUSY)
             sending.join()
             // 3. Its load failed at the timeout, two seconds, and it committed from the log right after.
-            held!!.status.assert().describedAs(held.body.toString()).isEqualTo(OK)
-            held.body!!["version"].asInt().assert().isEqualTo(2)
+            checkNotNull(held).status.assert().describedAs(held.body.toString()).isEqualTo(OK)
+            checkNotNull(held.body)["version"].asInt().assert().isEqualTo(2)
             heldFor.assert().isLessThan(Duration.ofSeconds(BOUND_SECONDS))
             // 4. Its slot is free: the next command is taken, not refused, and commits the same way.
             val next = deposit(third)

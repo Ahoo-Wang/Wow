@@ -76,7 +76,7 @@ class MongoHistogramDoubleEdgesTest {
         MongoClients.create(WowContainers.mongoUrl).use { client ->
             val store = MongoSnapshotStore(client, database, context, sharding = MongoSharding.NONE)
             val storage = MongoSnapshotQueryStorage(client, database, context)
-            val binding = storage.binding(type)!!
+            val binding = checkNotNull(storage.binding(type))
             val schemaContext = QuerySchemaContext(type, QueryModel.SNAPSHOT)
             val schema = DefaultQueryModelSchemaProvider(
                 schemaContext,

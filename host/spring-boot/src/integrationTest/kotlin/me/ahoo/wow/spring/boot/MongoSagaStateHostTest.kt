@@ -96,9 +96,12 @@ class TransferSagaConfiguration {
                 ) { event, context ->
                     transfers.handled += "${event.ref.id}@${event.version}:${event.state.balance}"
                     val target = event.state.owner.removePrefix(TARGET).takeIf { event.state.owner.startsWith(TARGET) }
-                        ?: return@saga emptyList()
-                    event.events.filterIsInstance<Deposited>().filter { it.amount == TRANSFER }.map {
-                        CommandRequest.to(event.ref.type.ref(event.ref.tenantId, target), Deposit(it.amount))
+                    if (target == null) {
+                        emptyList()
+                    } else {
+                        event.events.filterIsInstance<Deposited>().filter { it.amount == TRANSFER }.map {
+                            CommandRequest.to(event.ref.type.ref(event.ref.tenantId, target), Deposit(it.amount))
+                        }
                     }
                 },
             ),

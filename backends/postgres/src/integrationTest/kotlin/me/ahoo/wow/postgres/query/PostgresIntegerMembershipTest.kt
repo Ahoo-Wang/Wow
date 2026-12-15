@@ -77,10 +77,10 @@ class PostgresIntegerMembershipTest {
 
             // Tenant t1 holds the rows i % 3 == 1, version and last event time i: 4 and 7 are its, 8 is t2's.
             listOf("version", "lastEventTime").forEach { field ->
-                val plan = explain(compiler.list(admitted(field, listOf(4, 7, 8))))
+                val explained = explain(compiler.list(admitted(field, listOf(4, 7, 8))))
                 val column = PostgresSnapshotQueryExpressions.column(field)
-                plan.lines().filter { "Index Cond" in it }.assert().anyMatch { "$column = ANY" in it }
-                plan.assert().doesNotContain("::numeric")
+                explained.lines().filter { "Index Cond" in it }.assert().anyMatch { "$column = ANY" in it }
+                explained.assert().doesNotContain("::numeric")
                 ids(field, listOf(4, 7, 8)).assert().containsExactly("id-000004", "id-000007")
                 // An integer past a long keeps the array numeric, the column cast to it: the same rows.
                 val past = Long.MAX_VALUE.toBigInteger() + BigInteger.ONE

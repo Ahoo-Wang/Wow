@@ -315,7 +315,7 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
                         (args?.firstOrNull() as? String)?.let(before)
                     }
                     val result = try {
-                        method.invoke(delegate, *(args ?: emptyArray()))
+                        method.invoke(delegate, *(args.orEmpty()))
                     } catch (failure: InvocationTargetException) {
                         throw failure.targetException
                     }

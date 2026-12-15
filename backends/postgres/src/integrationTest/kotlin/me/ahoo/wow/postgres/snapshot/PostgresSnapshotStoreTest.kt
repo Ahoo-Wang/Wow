@@ -98,7 +98,7 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
                     beforeRecordWrite()
                 }
                 val result = try {
-                    method.invoke(delegate, *(args ?: emptyArray()))
+                    method.invoke(delegate, *(args.orEmpty()))
                 } catch (failure: InvocationTargetException) {
                     throw failure.targetException
                 }
@@ -131,8 +131,8 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
                 "stale" -> store.markStale(type.ref("tenant", "a")).assert().isFalse()
                 else -> store.pending(type, 2, limit = 10).assert().isEmpty()
             }
-            store.table(type)!!.removed.assert().isTrue()
-            store.table(other)!!.removed.assert().isFalse()
+            checkNotNull(store.table(type)).removed.assert().isTrue()
+            checkNotNull(store.table(other)).removed.assert().isFalse()
             store.save(of(type, "a", 3)).assert().isFalse()
             // The next case starts from a table recorded and there: the record and what is left of it go.
             PostgresFixture.dataSource.connection.use { connection ->
@@ -194,7 +194,7 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
             }
         }
         stored.assert().isEqualTo("backfill")
-        store.table(type)!!.fill.assert().isEqualTo(SnapshotFill.BACKFILL)
+        checkNotNull(store.table(type)).fill.assert().isEqualTo(SnapshotFill.BACKFILL)
         // One this version does not know, its old spelling among them, is refused, naming it.
         val base = PostgresSnapshotTables(context, type.name).base
         execute("UPDATE ${PostgresSnapshotTables.TABLES} SET fill = 'BACKFILL' WHERE structure = '$base'")

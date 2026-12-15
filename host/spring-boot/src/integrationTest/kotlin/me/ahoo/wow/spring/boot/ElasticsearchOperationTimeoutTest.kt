@@ -85,7 +85,7 @@ class ElasticsearchOperationTimeoutTest {
     fun `a paused server should fail the store's requests within its operation timeout`() {
         val opened = host.post("/bank/account/open-account", """{"owner":"olga"}""")
         opened.status.assert().isEqualTo(OK)
-        val id = opened.body!!["ref"]["id"].asString()
+        val id = checkNotNull(opened.body)["ref"]["id"].asString()
         host.post("/bank/account/$id/deposit", """{"amount":1}""").status.assert().isEqualTo(OK)
 
         elasticsearch.dockerClient.pauseContainerCmd(elasticsearch.containerId).exec()

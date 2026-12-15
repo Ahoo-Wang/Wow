@@ -49,7 +49,7 @@ import java.util.UUID
  * What the differential tests share: a fresh aggregate type per test, its records saved to MongoDB and to the
  * in-memory reference, each [Side]'s reads, and [same], which runs one on both sides and compares the answers.
  */
-internal abstract class MongoDifferentialFixtures {
+internal open class MongoDifferentialFixtures {
     private val type = AggregateType("diff_" + UUID.randomUUID().toString().replace("-", "").take(12), "order")
 
     protected class Side(val backend: QueryBackend, val schema: QueryModelSchema) {
@@ -85,10 +85,12 @@ internal abstract class MongoDifferentialFixtures {
             val orders = QueryFixtures.orders(type)
             val store = MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
             orders.forEach { store.save(it) }
-            val mongo = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
-                .binding(type)
+            val mongo = checkNotNull(
+                MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
+                    .binding(type),
+            )
             val memory = InMemoryQueryStorage().also { storage -> orders.forEach(storage::save) }.binding(type)
-            Side(mongo!!.backend, QueryFixtures.schema(type, mongo!!.storage)) to
+            Side(mongo.backend, QueryFixtures.schema(type, mongo.storage)) to
                 Side(memory.backend, QueryFixtures.schema(type, memory.storage))
         }
     }

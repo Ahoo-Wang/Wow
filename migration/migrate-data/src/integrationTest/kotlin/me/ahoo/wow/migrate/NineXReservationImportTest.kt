@@ -119,14 +119,16 @@ class NineXReservationImportTest {
             )
             .contains("PrepareKey order_code reservations done: 1 keys, 1 imported")
         val store = MongoReservationStore(NineXMongoStore.client, TARGET)
-        store.find(scope(first.aggregateId.tenantId), "NO-1")!!.also {
+        checkNotNull(store.find(scope(first.aggregateId.tenantId), "NO-1")).also {
             it.owner.assert().isEqualTo(owner)
             it.confirmed.assert().isTrue()
         }
-        store.find(scope(TENANT_B), "NO-2")!!.owner.assert().isEqualTo(ownerB)
+        checkNotNull(store.find(scope(TENANT_B), "NO-2")).owner.assert().isEqualTo(ownerB)
         store.find(scope(TENANT_B), "NO-3").assert().isNull()
         store.find(scope(TENANT_B), "NO-4").assert().isNull()
-        store.find(scope(ReservationScope.SYSTEM_TENANT, "order.code"), "C-1")!!.owner.assert().isEqualTo(owner)
+        checkNotNull(
+            store.find(scope(ReservationScope.SYSTEM_TENANT, "order.code"), "C-1")
+        ).owner.assert().isEqualTo(owner)
 
         // A run again, from the first key, finds every key reserved and writes nothing.
         run("import", "--config", config.toString(), "--restart").assert().isEqualTo(MigrateData.OK)
@@ -159,8 +161,10 @@ class NineXReservationImportTest {
             .contains("RELEASED PrepareKey order_no/NO-1 of $owner")
             .contains("RELEASED PrepareKey order_code/C-1 of $owner")
         store.find(scope(first.aggregateId.tenantId), "NO-1").assert().isNull()
-        store.find(scope(TENANT_B), "NO-2")!!.owner.assert().isEqualTo(ownerB)
-        store.find(scope(ReservationScope.SYSTEM_TENANT, "order.code"), "C-1")!!.owner.assert().isEqualTo(ownerB)
+        checkNotNull(store.find(scope(TENANT_B), "NO-2")).owner.assert().isEqualTo(ownerB)
+        checkNotNull(
+            store.find(scope(ReservationScope.SYSTEM_TENANT, "order.code"), "C-1")
+        ).owner.assert().isEqualTo(ownerB)
         run("compare", "--config", config.toString(), "--restart").assert().describedAs(output.toString())
             .isEqualTo(MigrateData.OK)
     }

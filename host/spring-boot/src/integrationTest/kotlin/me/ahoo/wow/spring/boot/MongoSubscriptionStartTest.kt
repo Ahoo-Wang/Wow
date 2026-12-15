@@ -64,7 +64,7 @@ class MongoSubscriptionStartTest {
             val (a, b) = openBelowTheHead()
             val checkpoint = SubscriptionStart.End.checkpointIn(b, 0)
             val later = a.committed(stream("a", 2))
-            (later < b.head(0)!!).assert().describedAs("$later lies below the head").isTrue()
+            (later < checkNotNull(b.head(0))).assert().describedAs("$later lies below the head").isTrue()
             b.handled(checkpoint, "a", 2)
         }
 

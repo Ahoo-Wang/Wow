@@ -94,7 +94,7 @@ class NineXExampleImportTest {
         val kernel = Kernel(log)
         val order = NineXExample.stream("order-stream-v1.json").aggregateId
         val orderRef = NineXExample.orderModel.type.ref(order.tenantId, order.id)
-        val orderState = kernel.stateAt(NineXExample.orderModel, orderRef, 4)!!
+        val orderState = checkNotNull(kernel.stateAt(NineXExample.orderModel, orderRef, 4))
         NineXExample.sameJson(
             WowJson.mapper.valueToTree(orderState.state),
             WowJson.mapper.readTree(NineXExample.resource("order-state.json")),
@@ -102,7 +102,7 @@ class NineXExampleImportTest {
         val cart = NineXExample.stream("cart-stream-v1.json").aggregateId
         val cartRef = NineXExample.cartModel.type.ref(cart.tenantId, cart.id)
         NineXExample.sameJson(
-            WowJson.mapper.valueToTree(kernel.stateAt(NineXExample.cartModel, cartRef, 4)!!.state),
+            WowJson.mapper.valueToTree(checkNotNull(kernel.stateAt(NineXExample.cartModel, cartRef, 4)).state),
             WowJson.mapper.readTree(NineXExample.resource("cart-state.json")),
         ).assert().isTrue()
 
@@ -127,19 +127,19 @@ class NineXExampleImportTest {
         output.toString().assert().contains(
             "example-service.order snapshots done: 1 instances, 1 V10 snapshots written"
         )
-        val snapshot = store.load(orderRef)!!
+        val snapshot = checkNotNull(store.load(orderRef))
         snapshot.version.assert().isEqualTo(4)
         NineXExample.sameJson(
             WowJson.mapper.readTree(snapshot.state),
             WowJson.mapper.readTree(NineXExample.resource("order-state.json")),
         ).assert().isTrue()
-        kernel.stateAt(NineXExample.orderModel, orderRef, 4, snapshot)!!.version.assert().isEqualTo(4)
+        checkNotNull(kernel.stateAt(NineXExample.orderModel, orderRef, 4, snapshot)).version.assert().isEqualTo(4)
         // The imported history carries the state's attributes as of its last version, and the walk is recorded, so
         // the V10 nodes do not walk it again.
         log.read(orderRef).toList().map { it.accessVersion }.assert().containsOnly(4)
         log.read(orderRef).toList().map { it.access }.distinct().assert()
             .containsExactly(AccessValues.ofStream(emptyMap(), snapshot.scope))
-        (log as AccessWalks).walk(NineXExample.orderModel.type)!!.completed.assert().isTrue()
+        checkNotNull((log as AccessWalks).walk(NineXExample.orderModel.type)).completed.assert().isTrue()
         run("import", "--config", config.toString(), "--restart", "--snapshots").assert().isEqualTo(MigrateData.OK)
         output.toString().assert().contains(
             "example-service.order snapshots done: 1 instances, 0 V10 snapshots written, 1 already there"
@@ -174,7 +174,7 @@ class NineXExampleImportTest {
         run("tail", "--config", config(target, createIndex = true).toString(), "--once").assert()
             .describedAs(output.toString()).isEqualTo(MigrateData.OK)
         MongoNineXEventSource(nineX).missingCommitTimeIndexes(NineXExample.plan.aggregates.keys).assert().isEmpty()
-        val receivedState = kernel.stateAt(NineXExample.orderModel, orderRef, 5)!!.state as OrderState
+        val receivedState = checkNotNull(kernel.stateAt(NineXExample.orderModel, orderRef, 5)).state as OrderState
         receivedState.status.assert().isEqualTo(OrderStatus.RECEIVED)
         // With the index in place, the tail runs without the flag.
         run("tail", "--config", config(target).toString(), "--once").assert().isEqualTo(MigrateData.OK)
@@ -186,7 +186,7 @@ class NineXExampleImportTest {
         output.toString().assert()
             .contains("example-service.order done: 1 instances, 0 streams imported, 1 skipped")
             .contains("Final pass done")
-        kernel.stateAt(NineXExample.orderModel, orderRef, 5)!!.version.assert().isEqualTo(5)
+        checkNotNull(kernel.stateAt(NineXExample.orderModel, orderRef, 5)).version.assert().isEqualTo(5)
 
         // The snapshots written before catch up on what the tail brought in since: the received order alone.
         run("snapshot", "--config", config(target).toString()).assert().describedAs(output.toString())
@@ -197,7 +197,7 @@ class NineXExampleImportTest {
                     "written, 0 already there",
             )
             .contains("example-service.cart snapshots caught up: 0 instances the V10 log changed since")
-        store.load(orderRef)!!.version.assert().isEqualTo(5)
+        checkNotNull(store.load(orderRef)).version.assert().isEqualTo(5)
         // The catch-up stamped the stream the tail received, as of the new last version; the ones before it hold the
         // same attributes already.
         log.read(orderRef).toList().map { it.accessVersion }.assert().containsExactly(4, 4, 4, 4, 5)
@@ -312,7 +312,7 @@ class NineXExampleImportTest {
             it.commandType.assert().isEqualTo("example.order.ArchiveOrder")
             it.events.single().name.assert().isEqualTo(NineXExample.ORDER_ARCHIVED)
         }
-        val archived = Kernel(log).stateAt(NineXExample.orderModel, orderRef, 5)!!
+        val archived = checkNotNull(Kernel(log).stateAt(NineXExample.orderModel, orderRef, 5))
         archived.version.assert().isEqualTo(5)
         NineXExample.sameJson(
             WowJson.mapper.valueToTree(archived.state),

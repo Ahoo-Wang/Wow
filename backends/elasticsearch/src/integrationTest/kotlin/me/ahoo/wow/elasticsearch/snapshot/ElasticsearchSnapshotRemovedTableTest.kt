@@ -72,11 +72,11 @@ class ElasticsearchSnapshotRemovedTableTest {
         none.claim(type, 1, SnapshotFill.SUBSCRIPTION)
         runCatching { none.save(snapshot("a", 1)) }.exceptionOrNull().assert().isNotNull()
         runCatching { none.pending(type, 2, limit = 10) }.exceptionOrNull().assert().isNotNull()
-        none.table(type)!!.removed.assert().isFalse()
+        checkNotNull(none.table(type)).removed.assert().isFalse()
         makeIndex()
         none.save(snapshot("a", 1)).assert().isTrue()
-        none.load(type.ref("tenant", "a"))!!.version.assert().isEqualTo(1)
-        store().table(type)!!.removed.assert().isFalse()
+        checkNotNull(none.load(type.ref("tenant", "a"))).version.assert().isEqualTo(1)
+        checkNotNull(store().table(type)).removed.assert().isFalse()
     }
 
     @Test
@@ -96,7 +96,7 @@ class ElasticsearchSnapshotRemovedTableTest {
             ElasticsearchSnapshotTables.removedUnder(client, names, context, type.name)
         }
         served.assert().isTrue()
-        claimer.table(type)!!.removed.assert().isFalse()
+        checkNotNull(claimer.table(type)).removed.assert().isFalse()
         store().save(snapshot("a", 1)).assert().isTrue()
     }
 
@@ -108,7 +108,7 @@ class ElasticsearchSnapshotRemovedTableTest {
             store.save(snapshot("a", 1)).assert().isTrue()
             client.indices().delete { it.index(ElasticsearchIndices.concreteOf(alias)) }.await()
             store.pending(type, 2, limit = 10).assert().isEmpty()
-            store.table(type)!!.removed.assert().isTrue()
+            checkNotNull(store.table(type)).removed.assert().isTrue()
             store.save(snapshot("a", 2)).assert().isFalse()
         }
 
@@ -141,12 +141,12 @@ class ElasticsearchSnapshotRemovedTableTest {
             node.save(snapshot("a", 1)).assert().isTrue()
             drop()
             node.save(snapshot("a", 2)).assert().isFalse()
-            store().renew(type, 2)!!.removed.assert().isFalse()
+            checkNotNull(store().renew(type, 2)).removed.assert().isFalse()
             // Until its round it holds the table removed: the window a renewal's backfill covers.
             node.save(snapshot("a", 3)).assert().isFalse()
-            node.table(type)!!.removed.assert().isFalse()
+            checkNotNull(node.table(type)).removed.assert().isFalse()
             node.save(snapshot("a", 4)).assert().isTrue()
-            node.load(type.ref("tenant", "a"))!!.version.assert().isEqualTo(4)
+            checkNotNull(node.load(type.ref("tenant", "a"))).version.assert().isEqualTo(4)
         }
 
     @Test
@@ -156,11 +156,11 @@ class ElasticsearchSnapshotRemovedTableTest {
         node.claim(type, 1, SnapshotFill.SUBSCRIPTION)
         node.save(snapshot("a", 1)).assert().isTrue()
         drop()
-        store().table(type)!!.removed.assert().isTrue()
-        store().renew(type, 2)!!.removed.assert().isFalse()
+        checkNotNull(store().table(type)).removed.assert().isTrue()
+        checkNotNull(store().renew(type, 2)).removed.assert().isFalse()
         // The alias it made sure of is the renewed index's.
         node.save(snapshot("a", 2)).assert().isTrue()
-        node.table(type)!!.removed.assert().isFalse()
+        checkNotNull(node.table(type)).removed.assert().isFalse()
     }
 
     @Test
@@ -172,10 +172,10 @@ class ElasticsearchSnapshotRemovedTableTest {
             drop()
             // A load reads nothing, and the log is read; the round asks the alias only on a miss, as the store does.
             node.load(type.ref("tenant", "a")).assert().isNull()
-            node.table(type)!!.removed.assert().isFalse()
+            checkNotNull(node.table(type)).removed.assert().isFalse()
             node.save(snapshot("a", 2)).assert().isFalse()
-            node.table(type)!!.removed.assert().isTrue()
-            store().table(type)!!.removed.assert().isTrue()
+            checkNotNull(node.table(type)).removed.assert().isTrue()
+            checkNotNull(store().table(type)).removed.assert().isTrue()
         }
 
     @Test
@@ -185,14 +185,14 @@ class ElasticsearchSnapshotRemovedTableTest {
         node.save(snapshot("a", 1)).assert().isTrue()
         drop()
         store().renew(type, 2)
-        node.table(type)!!.removed.assert().isFalse()
+        checkNotNull(node.table(type)).removed.assert().isFalse()
         node.save(snapshot("a", 2)).assert().isTrue()
         drop()
-        store().table(type)!!.removed.assert().isTrue()
-        node.table(type)!!.removed.assert().isTrue()
+        checkNotNull(store().table(type)).removed.assert().isTrue()
+        checkNotNull(node.table(type)).removed.assert().isTrue()
         node.save(snapshot("a", 3)).assert().isFalse()
         store().renew(type, 3)
-        node.table(type)!!.removed.assert().isFalse()
+        checkNotNull(node.table(type)).removed.assert().isFalse()
         node.save(snapshot("a", 4)).assert().isTrue()
     }
 }

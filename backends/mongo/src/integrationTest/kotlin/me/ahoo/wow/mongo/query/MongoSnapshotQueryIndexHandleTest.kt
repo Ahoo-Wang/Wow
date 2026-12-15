@@ -54,7 +54,7 @@ class MongoSnapshotQueryIndexHandleTest {
                 operationTimeout = TIMEOUT,
             )
             val queries = MongoQueries(store).snapshots(StoreQueryOptions.DEFAULT)
-            val schema = QueryFixtures.schema(type, queries.binding(type)!!.storage)
+            val schema = QueryFixtures.schema(type, checkNotNull(queries.binding(type)).storage)
             val plan = QueryIndexPlan.of(schema, listOf(STATUS_INDEX))
             sent.clear()
             val name = queries.manageIndexes(type, plan).created.single()

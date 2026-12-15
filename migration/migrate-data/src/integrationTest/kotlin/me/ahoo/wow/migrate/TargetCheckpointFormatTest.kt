@@ -88,8 +88,10 @@ class TargetCheckpointFormatTest {
 
         val unrecorded = postgres()
         unrecorded.execute("CREATE TABLE wow_migrate_checkpoint (name text PRIMARY KEY)")
-        assertThrows<IllegalStateException> { PostgresCheckpointTable(unrecorded).createSchema() }
-            .message!!.assert().startsWith("wow_migrate_checkpoint exists without a format record")
+        checkNotNull(
+            assertThrows<IllegalStateException> { PostgresCheckpointTable(unrecorded).createSchema() }
+                .message
+        ).assert().startsWith("wow_migrate_checkpoint exists without a format record")
             .contains("Drop it")
     }
 
@@ -127,7 +129,7 @@ class TargetCheckpointFormatTest {
             "ALTER TABLE wow_migrate_imported_key ALTER COLUMN checkpoint TYPE text COLLATE \"default\", " +
                 "ALTER COLUMN prepare_key TYPE text COLLATE \"default\"",
         )
-        assertThrows<IllegalStateException> { PostgresCheckpointTable(dataSource).createSchema() }.message!!.assert()
+        failureMessage { PostgresCheckpointTable(dataSource).createSchema() }.assert()
             .contains(
                 "wow_migrate_checkpoint.name is text COLLATE \"default\" NOT NULL, where Wow's schema makes text " +
                     "COLLATE \"C\" NOT NULL",
@@ -151,7 +153,7 @@ class TargetCheckpointFormatTest {
         dataSource.execute(
             "UPDATE wow_migrate_checkpoint SET checkpoints = checkpoints || '{\"replays\": {}}'::jsonb",
         )
-        assertThrows<MigrationException> { table.load("order-service") }.message!!.assert()
+        checkNotNull(assertThrows<MigrationException> { table.load("order-service") }.message).assert()
             .contains("The checkpoints of migration order-service in wow_migrate_checkpoint holds \"replays\"")
     }
 
@@ -161,7 +163,7 @@ class TargetCheckpointFormatTest {
         val table = PostgresCheckpointTable(dataSource).also { it.createSchema() }
         table.write("order-service", 0, ImportCheckpoints.EMPTY, emptyMap()).assert().isTrue()
         dataSource.execute("UPDATE wow_migrate_checkpoint SET checkpoints = checkpoints - 'format'")
-        assertThrows<MigrationException> { table.load("order-service") }.message!!.assert()
+        checkNotNull(assertThrows<MigrationException> { table.load("order-service") }.message).assert()
             .startsWith("The checkpoints of migration order-service in wow_migrate_checkpoint does not read")
     }
 
@@ -177,8 +179,8 @@ class TargetCheckpointFormatTest {
         val unrecorded = "wow_migrate_format_${databases.incrementAndGet()}"
         NineXMongoStore.client.getDatabase(unrecorded).getCollection("wow_migrate_checkpoint")
             .insertOne(Document("_id", "order-service"))
-        assertThrows<IllegalStateException> { MongoCheckpointTable(NineXMongoStore.client, unrecorded).createSchema() }
-            .message!!.assert().startsWith("wow_migrate_checkpoint exists without a format record")
+        failureMessage { MongoCheckpointTable(NineXMongoStore.client, unrecorded).createSchema() }
+            .assert().startsWith("wow_migrate_checkpoint exists without a format record")
             .contains("Drop it")
     }
 
@@ -188,7 +190,7 @@ class TargetCheckpointFormatTest {
         PostgresCheckpointTable(dataSource).createSchema()
         dataSource.execute("ALTER TABLE ${PostgresCheckpointTable.KEYS_TABLE} ALTER COLUMN sequence DROP DEFAULT")
 
-        assertThrows<IllegalStateException> { PostgresCheckpointTable(dataSource).createSchema() }.message!!.assert()
+        failureMessage { PostgresCheckpointTable(dataSource).createSchema() }.assert()
             .contains(
                 "${PostgresCheckpointTable.KEYS_TABLE}.sequence is bigint NOT NULL",
                 "nextval('${PostgresCheckpointTable.KEYS_TABLE}_sequence_seq'::regclass)",
@@ -204,9 +206,8 @@ class TargetCheckpointFormatTest {
         val keys = NineXMongoStore.client.getDatabase(databaseName).getCollection(MongoCheckpointTable.KEYS)
         keys.dropIndex("wow_migrate_imported_key_by_name")
 
-        assertThrows<IllegalStateException> {
-            MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = Ddl.VALIDATE).createSchema()
-        }.message!!.assert().contains("wow_migrate_imported_key_by_name", "does not exist")
+        failureMessage { MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = Ddl.VALIDATE).createSchema() }
+            .assert().contains("wow_migrate_imported_key_by_name", "does not exist")
 
         // Wrong key specification under the expected name.
         keys.createIndex(
@@ -214,9 +215,8 @@ class TargetCheckpointFormatTest {
             IndexOptions().name("wow_migrate_imported_key_by_name"),
         )
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
-            assertThrows<IllegalStateException> {
-                MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = ddl).createSchema()
-            }.message!!.assert().contains("wow_migrate_imported_key_by_name", "its key is")
+            failureMessage { MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = ddl).createSchema() }
+                .assert().contains("wow_migrate_imported_key_by_name", "its key is")
         }
 
         // Right keys but wrong uniqueness option.
@@ -226,9 +226,8 @@ class TargetCheckpointFormatTest {
             IndexOptions().name("wow_migrate_imported_key_by_name").unique(true),
         )
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
-            assertThrows<IllegalStateException> {
-                MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = ddl).createSchema()
-            }.message!!.assert().contains("wow_migrate_imported_key_by_name", "it is unique, and Wow's is not")
+            failureMessage { MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = ddl).createSchema() }
+                .assert().contains("wow_migrate_imported_key_by_name", "it is unique, and Wow's is not")
         }
 
         // Right keys under another name.
@@ -238,9 +237,8 @@ class TargetCheckpointFormatTest {
             IndexOptions().name("other_name"),
         )
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
-            assertThrows<IllegalStateException> {
-                MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = ddl).createSchema()
-            }.message!!.assert().contains("wow_migrate_imported_key_by_name", "other_name")
+            failureMessage { MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = ddl).createSchema() }
+                .assert().contains("wow_migrate_imported_key_by_name", "other_name")
         }
 
         // Exact definition passes validate.
@@ -251,6 +249,9 @@ class TargetCheckpointFormatTest {
         )
         MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = Ddl.VALIDATE).createSchema()
     }
+
+    private fun failureMessage(block: () -> Unit): String =
+        checkNotNull(assertThrows<IllegalStateException> { block() }.message)
 
     private companion object {
         val databases = AtomicInteger()

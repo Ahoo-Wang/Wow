@@ -106,7 +106,9 @@ class MongoAccessFilterTest : AccessFilterSpec() {
     override val keepsUnstamped: Boolean = false
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
-        MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context).binding(type)!!
+        checkNotNull(
+            MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context).binding(type)
+        )
 
     /**
      * The reads of the gained attribute `org` a row compares: a policy's `IS_NULL`, its negation and an equality, as

@@ -178,9 +178,11 @@ class MongoForeignBlockRetireTest : MongoLogFixtures() {
         fun release() = released.countDown()
 
         override fun commandStarted(event: CommandStartedEvent) {
-            if (event.commandName != "insert") return
-            val document = event.command.getArray("documents", null)?.firstOrNull()?.asDocument() ?: return
-            if (document.getString(MongoEventLog.AGGREGATE_ID, null)?.value == aggregateId) {
+            if (event.commandName != "insert") {
+                return
+            }
+            val document = event.command.getArray("documents", null)?.firstOrNull()?.asDocument()
+            if (document?.getString(MongoEventLog.AGGREGATE_ID, null)?.value == aggregateId) {
                 held.complete(Unit)
                 released.await(HOLD_SECONDS, TimeUnit.SECONDS)
             }

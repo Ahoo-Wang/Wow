@@ -69,7 +69,7 @@ class PostgresReservationHoldsTest : ReservationHoldsSpec() {
         // Same-owner renewal of an existing hold succeeds and preserves unknown fields on every hold.
         val renewed = store.takeOver(scope, "alice", user1, h1, TTL, expired)
         renewed.assert().isNotNull()
-        renewed!!.holds.map { it.attempt }.assert().containsExactly(h1, h2)
+        checkNotNull(renewed).holds.map { it.attempt }.assert().containsExactly(h1, h2)
         fun storedHolds(): List<Map<String, Any?>> = PostgresFixture.dataSource.connection.use { connection ->
             connection.prepareStatement(
                 "SELECT holds::text FROM ${tables.table} WHERE tenant_id = ? AND namespace = ? AND key = ?",
@@ -108,7 +108,7 @@ class PostgresReservationHoldsTest : ReservationHoldsSpec() {
         val expiredThird = (store.reserve(scope, "alice", user2, h3, TTL) as ReserveOutcome.Expired).by
         val taken = store.takeOver(scope, "alice", user2, h3, TTL, expiredThird)
         taken.assert().isNotNull()
-        taken!!.owner.assert().isEqualTo(user2)
+        checkNotNull(taken).owner.assert().isEqualTo(user2)
         taken.holds.map { it.attempt }.assert().containsExactly(h3)
     }
 }
