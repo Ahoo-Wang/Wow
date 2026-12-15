@@ -87,8 +87,17 @@ const WORDS = {
     head: '| Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |',
     scalingHead:
       '| Store | Nodes | Scenario | Keys | Peak | Sustainable | Speedup | CPU, JDK, build |',
+    scalingHeadRouting:
+      '| Store | Nodes | Scenario | Routing | Peak | Sustainable | Speedup | CPU, JDK, build |',
     scalingNote:
       'Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against one store VM), measuring throughput gain over a single node.',
+    scalingNoteRouting:
+      'Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against a 22-vCPU PostgreSQL 17 store VM, uniform keys, `pool=32`), comparing blind round-robin forwarding against partition-aware zero-hop routing.',
+    routing: {
+      local: '1-node (0-hop)',
+      'round-robin': 'round-robin',
+      'partition-aware': 'partition-aware',
+    },
     haHead:
       '| Store | Scenario | Configuration | Durability | Rate / Peak | Sustainable | p50 | p99 |',
     haNote:
@@ -153,8 +162,17 @@ const WORDS = {
     head: '| 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |',
     scalingHead:
       '| 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | 加速比 | CPU、JDK、构建 |',
+    scalingHeadRouting:
+      '| 存储 | 节点 | 场景 | 路由 | 峰值 | 可持续 | 加速比 | CPU、JDK、构建 |',
     scalingNote:
       'GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对同一台存储 VM），衡量相对单节点的吞吐加速比。',
+    scalingNoteRouting:
+      'GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对接 22 vCPU PostgreSQL 17 存储 VM，均匀键，`pool=32`），对比盲目轮询转发与分区感知零转发直连路由。',
+    routing: {
+      local: '单节点（零转发）',
+      'round-robin': '轮询转发',
+      'partition-aware': '分区感知直连',
+    },
     haHead:
       '| 存储 | 场景 | 配置 | 持久性 | 速率 / 峰值 | 可持续 | p50 | p99 |',
     haNote:
@@ -400,6 +418,8 @@ export function performanceBlock(locale, headlines) {
   ].join('\n');
 }
 
+const ROUTING_ORDER = { local: 0, 'round-robin': 1, 'partition-aware': 2 };
+
 /** Multi-VM 1→2→3-node horizontal scaling table (`kind: 'scaling'`). */
 export function scalingBlock(locale, headlines) {
   const words = WORDS[locale];
@@ -413,9 +433,11 @@ export function scalingBlock(locale, headlines) {
       (a, b) =>
         a.store.localeCompare(b.store) * -1 ||
         String(a.scenario).localeCompare(String(b.scenario)) ||
-        a.nodes - b.nodes,
+        a.nodes - b.nodes ||
+        (ROUTING_ORDER[a.routing] ?? 0) - (ROUTING_ORDER[b.routing] ?? 0),
     );
   if (figures.length === 0) return words.generated;
+  const hasRouting = figures.some(f => f.routing);
   const builds = [...new Set(figures.map(f => f.commit))].sort();
   const baseByKey = new Map();
   for (const f of figures) {
@@ -435,11 +457,14 @@ export function scalingBlock(locale, headlines) {
       : base && Number.isFinite(f.value)
         ? `${(f.value / base).toFixed(2)}×`
         : '–';
+    const fourthCol = hasRouting
+      ? (words.routing[f.routing] ?? f.routing ?? words.routing.local)
+      : (words.keys[f.keys] ?? f.keys ?? 'uniform');
     const cells = [
       STORES[f.store] ?? f.store,
       words.nodes(f.nodes),
       f.scenario,
-      words.keys[f.keys] ?? f.keys ?? 'uniform',
+      fourthCol,
       cell(words, peak),
       cell(words, f.sustainable ?? undefined),
       speedup,
@@ -460,9 +485,9 @@ export function scalingBlock(locale, headlines) {
     ),
     ...(meta ? ['', meta] : []),
     '',
-    words.scalingNote,
+    hasRouting ? words.scalingNoteRouting : words.scalingNote,
     '',
-    words.scalingHead,
+    hasRouting ? words.scalingHeadRouting : words.scalingHead,
     '| --- | ---: | --- | --- | --- | --- | ---: | --- |',
     ...rows,
   ].join('\n');

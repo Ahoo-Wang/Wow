@@ -1,6 +1,6 @@
 # GCP Multi-VM Saturation Snapshot
 
-Measured on 2026-12-14 and 2026-12-15 on dedicated GCP C3 virtual machines (`Intel(R) Xeon(R) Platinum 8481C`, single-zone VPC), in the **clean** measurement mode, on commit `fdbd9dd709` (`main`). Every process runs on its own VM: the load generator, each Wow node, the store (PostgreSQL 17 or MongoDB 8.0.38 with `GLIBC_TUNABLES=glibc.pthread.rseq=1`), and Kafka (KRaft). The structured data and headline figures are in [`gcp-snapshot/`](gcp-snapshot/).
+Measured on 2026-12-14 and 2026-12-15 on dedicated GCP C3 virtual machines (`Intel(R) Xeon(R) Platinum 8481C`, single-zone VPC), in the **clean** measurement mode, on commit `fdbd9dd709` (`main`) for the 1-node and 3-node standard sweeps and Phase 1 A/A calibration, and commit `f086f37694` (PR #9586) for the refreshed `T2-Scale` horizontal scaling sweeps and sustained open-loop runs. Every process runs on its own VM: the load generator, each Wow node, the store (PostgreSQL 17 or MongoDB 8.0.38 with `GLIBC_TUNABLES=glibc.pthread.rseq=1`), and Kafka (KRaft). The structured data and headline figures are in [`gcp-snapshot/`](gcp-snapshot/).
 
 ## Environment
 
@@ -52,20 +52,36 @@ Unlike single-host workstation tests where 3 nodes dropped throughput by 35–41
 
 At 3 nodes with `pool=10`, PostgreSQL E1 rises **+31%** (`22.2k` vs `17.0k/s` mean) and E3 rises **+19%**; MongoDB E1 rises **+20%** (`21.5k` vs `18.0k/s` mean).
 
-## Horizontal scaling (`T2-Scale`: 1 → 2 → 3 nodes against `c3-standard-22-lssd` PG 17)
+## Horizontal scaling (`T2-Scale`: 1 → 2 → 3 nodes against `c3-standard-22-lssd` PG 17, commit `f086f37694`)
 
-To remove the 8-vCPU store ceiling, we paired 1, 2, and 3 `c3-standard-8` Wow nodes (`pool=32`) against a 22-vCPU `c3-standard-22-lssd` PostgreSQL 17 store with 4×375 GiB Local NVMe SSDs in RAID-0 (`/dev/md0`):
+To remove the 8-vCPU store ceiling, we paired 1, 2, and 3 `c3-standard-8` Wow nodes (`pool=32`, `-Xms4g -Xmx4g -XX:+UseG1GC`) against a 22-vCPU `c3-standard-22-lssd` PostgreSQL 17 store with 4×375 GiB Local NVMe SSDs in RAID-0 (`/dev/md0`, `shared_buffers=24GB`, `effective_cache_size=64GB`, `max_connections=500`).
 
-| Nodes | Scenario | Peak | Sustainable (`p99≤200ms`, 0 err) | Speedup vs 1N | Peak App CPU (of `N×8` vCPU) | Peak PG CPU (of 22 vCPU) |
-| ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 1 | E1 | **23,725.3/s** (c=1,024) | 23,725.3/s (p99 103.4 ms) | 1.00× | ~7.8 / 8 vCPU | ~5.8 / 22 vCPU |
-| 2 | E1 | **29,155.8/s** (c=4,096) | 18,768.7/s (c=256, p99 55.6 ms) | **1.23×** | ~15.6 / 16 vCPU | ~6.5 / 22 vCPU |
-| 3 | E1 | **26,729.1/s** (c=4,096) | 26,544.7/s (c=512, p99 74.2 ms) | **1.13×** | **23.6 / 24 vCPU** (98%) | **7.1 / 22 vCPU** (32%) |
-| 1 | E3 | **7,736.3/s** (c=512) | 7,736.3/s (p99 130.6 ms) | 1.00× | ~7.7 / 8 vCPU | ~6.2 / 22 vCPU |
-| 2 | E3 | **7,203.2/s** (c=256) | 7,203.2/s (p99 90.6 ms) | 0.93× | ~15.4 / 16 vCPU | ~6.4 / 22 vCPU |
-| 3 | E3 | **9,522.7/s** (c=512) | 9,522.7/s (p99 146.4 ms) | **1.23×** | **23.4 / 24 vCPU** (98%) | **8.1 / 22 vCPU** (37%) |
+On commit `f086f37694` (PR #9586: pooled Reactor Netty cluster transport uncapping the old 84-stream/1-connection ceiling, zero-tree streaming forward codec + direct Netty internal forward handler, raised `HandoffLog`/`SharedStates` buffer defaults, and `--routing=partition-aware` in `:benchmark-load`), we measured both **Blind Round-Robin** (`--routing=round-robin`) and **Partition-Aware Zero-Hop** (`--routing=partition-aware`) scaling against the pre-fix `fdbd9dd709` zero-error baseline:
 
-**Bottleneck finding:** PostgreSQL used only **32–37%** of its 22 vCPUs at 3 nodes while all three 8-vCPU app VMs saturated (**23.4–23.6 / 24 vCPU**). Under blind round-robin load balancing, `(N-1)/N` of commands (`50%` at 2N, `66.7%` at 3N) land on a non-owner node and incur an extra cluster-router HTTP hop (double HTTP serialization/deserialization + VPC round trip). Partition-aware routing (consistent-hash ingress by aggregate ID) eliminates forwarding CPU overhead when scaling horizontally.
+| Nodes | Scenario | Routing | Pre-fix `fdbd9dd709` (0-err peak) | Commit `f086f37694` (0-err peak) | vs Pre-fix | Sustainable (`p99≤200ms`, 0 err) | Speedup vs 1N |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | E1 | 1-node (0-hop) | 23,725.3/s (`c=1,024`) | **23,038.2/s** (`c=1,024`) | -2.9% | 23,038.2/s (`c=1,024`, p99 109.6 ms) | 1.00× |
+| 2 | E1 | Blind round-robin | 18,768.7/s (`c=256`) | **25,397.9/s** (`c=2,048`) | **+35.3%** | 24,769.0/s (`c=1,024`, p99 103.9 ms) | 1.10× |
+| 2 | E1 | Partition-aware | 18,768.7/s (`c=256`) | **37,528.3/s** (`c=2,048`, 0 err thru `c=4,096`) | **+100.0%** | **37,528.3/s** (`c=2,048`, p99 135.2 ms) | **1.63×** |
+| 3 | E1 | Blind round-robin | 26,544.7/s (`c=512`) | **34,490.9/s** (`c=2,048`; 35,796.3/s @ `c=4,096` w/ 0.96% 429) | **+29.9%** | **34,490.9/s** (`c=2,048`, p99 141.3 ms) | **1.50×** |
+| 3 | E1 | Partition-aware | 26,544.7/s (`c=512`) | **≥ 45,931.1/s** (`c=4,096`, 0 err across all 13 steps) | **+73.0%** | **42,286.4/s** (`c=2,048`, p99 132.1 ms) | **1.99×** |
+| 1 | E3 | 1-node (0-hop) | 7,736.3/s (`c=512`) | **7,645.5/s** (`c=512`) | -1.2% | 7,645.5/s (`c=512`, p99 129.5 ms) | 1.00× |
+| 2 | E3 | Blind round-robin | 7,203.2/s (`c=256`) | **9,820.1/s** (`c=1,024`) | **+36.3%** | 8,914.7/s (`c=512`, p99 118.8 ms) | 1.28× |
+| 2 | E3 | Partition-aware | 7,203.2/s (`c=256`) | **11,517.3/s** (`c=1,024`, 0 err thru `c=4,096`) | **+59.9%** | **10,074.9/s** (`c=512`, p99 109.6 ms) | **1.51×** |
+| 3 | E3 | Blind round-robin | 9,522.7/s (`c=512`) | **13,310.5/s** (`c=1,024`) | **+39.8%** | **13,310.5/s** (`c=1,024`, p99 141.3 ms) | **1.74×** |
+| 3 | E3 | Partition-aware | 9,522.7/s (`c=512`) | **14,290.4/s** (`c=2,048`, 0 err thru `c=4,096`) | **+50.1%** | **13,710.1/s** (`c=1,024`, p99 159.7 ms) | **1.87×** |
+
+### Sustained 3-node open-loop scaling (`clean` mode, 15 s warm-up + 45 s measured, `anomalies=[]`)
+
+| Run | Target / Achieved | OK / Failed | p50 / p95 / p99 / p999 | App CPU (per node) | `nodeCpuPerOp` | `allocPerOp` | PG / Kafka CPU |
+| --- | ---: | ---: | --- | --- | ---: | ---: | --- |
+| Pre-fix `t2-pg` (3N RR) | 10,000.0/s | 450,000 / 0 | 3.16 / 9.44 / 48.13 ms | ~11.64 cores | `1.164 ms/op` | `163.9 KB/op` | 430% / 11% |
+| `#9586` `rr-3n-e1-10k` (3N RR) | **10,000.0/s** | **450,000 / 0** | **2.30** / 8.26 / 73.22 / 132.1 ms | 11.37 cores (`3.81 / 3.60 / 3.96`) | **1.137 ms/op** (-2.3%) | **121.9 KiB/op** (**-25.6%**) | 371.3% / 14.6% |
+| `#9586` `pa-3n-e1-25000` (3N PA) | **25,000.0/s** | **1,125,000 / 0** | **5.31** / 24.83 / **72.19** / 192.5 ms | 13.97 cores (`4.22 / 3.93 / 5.82`) | **0.559 ms/op** (**-52.0%**) | **97.6 KiB/op** (**-40.5%**) | **646.9%** (29.4% of 22 vCPU) / 15.3% |
+
+**Scaling findings:**
+- **Engine forwarding improvements (`#9586`, Blind Round-Robin):** replacing the single-connection/84-stream JDK HTTP/2 channel with a pooled Reactor Netty HTTP/1.1 cluster channel, eliminating intermediate `JsonNode` trees on forward encode/decode, and raising `HandoffLog`/`SharedStates` buffer defaults lifted zero-error multi-node peaks by **+29.9% to +39.8%** across 2N and 3N (3N E1 `34,490.9/s`, 3N E3 `13,310.5/s`), balanced all 3 app VMs (`793.1% / 786.3% / 779.0%` peak CPU, ±0.9% spread), and cut allocation per command at 10,000/s by **-25.6%** (`121.9 KiB/op` vs `163.9 KB/op`).
+- **Partition-aware zero-hop routing (`--routing=partition-aware`):** routing commands directly to their HRW partition owner achieved **zero errors across all 52 sweep steps (`c=1..4,096`)**, scaled 3N E1 to **≥ 45,931.1/s (`1.99×` 1N)** and 3N E3 to **14,290.4/s (`1.87×` 1N)**, and sustained **25,000/s** open-loop (`1,125,000 OK / 0 failed`, `p50 5.31 ms`, `p99 72.19 ms`) at **0.559 ms/op** (-52.0% CPU/op) and **97.6 KiB/op** (-40.5% alloc/op) with PostgreSQL at only **29.4%** of 22 vCPU (42.7% peak during `pa-3n-e1`).
 
 ## Phase 1 Multi-VM A/A Noise Calibration
 

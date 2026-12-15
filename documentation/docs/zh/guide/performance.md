@@ -140,23 +140,27 @@ Xeon 8481C，JDK 25.0.5.1+2，构建 `fdbd9dd709`；GCP 独立虚拟机：每个
 <!-- performance:begin gcp-scaling -->
 <!-- 由 .github/scripts/docs-performance.mjs 依据各报告的 headline.json 生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
 
-**GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC**：[gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)，构建 `fdbd9dd709`。
+**GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC**：[gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)，构建 `f086f37694`。
 
 拓扑: multi-vm，可用区: us-central1-a / us-central1-c (single-zone VPC)，虚拟机: load=c3-highcpu-22, app=c3-standard-8, store=c3-standard-8-lssd, bus=c3-standard-8-lssd，VPC RTT: 0.22 ms，存储: Local NVMe SSD (RAID-0, 2x375 GiB)，持久性: postgres=synchronous_commit=on, mongo=w:majority, j:true, kafka=acks=all，连接池: 10，副本拓扑: 1-node store + 1-broker KRaft Kafka
 
-GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对同一台存储 VM），衡量相对单节点的吞吐加速比。
+GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对接 22 vCPU PostgreSQL 17 存储 VM，均匀键，`pool=32`），对比盲目轮询转发与分区感知零转发直连路由。
 
-| 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | 加速比 | CPU、JDK、构建 |
+| 存储 | 节点 | 场景 | 路由 | 峰值 | 可持续 | 加速比 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | ---: | --- |
-| PostgreSQL | 一个 | E1 | 均匀 | 23,725.3/s，1,024 个客户端 | 23,725.3/s，1,024 个客户端，p99 103.4 ms | 1.00× | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 2 | E1 | 均匀 | 29,155.8/s，4,096 个客户端 | 18,768.7/s，256 个客户端，p99 55.6 ms | 1.23× | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 3 | E1 | 均匀 | 26,729.1/s，4,096 个客户端 | 26,544.7/s，512 个客户端，p99 74.2 ms | 1.13× | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 一个 | E3 | 均匀 | 7,736.3/s，512 个客户端 | 7,736.3/s，512 个客户端，p99 130.6 ms | 1.00× | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 2 | E3 | 均匀 | 7,203.2/s，256 个客户端 | 7,203.2/s，256 个客户端，p99 90.6 ms | 0.93× | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 3 | E3 | 均匀 | 9,522.7/s，512 个客户端 | 9,522.7/s，512 个客户端，p99 146.4 ms | 1.23× | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
+| PostgreSQL | 一个 | E1 | 单节点（零转发） | 23,038.2/s，1,024 个客户端 | 23,038.2/s，1,024 个客户端，p99 109.6 ms | 1.00× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 2 | E1 | 轮询转发 | 25,397.9/s，2,048 个客户端 | 24,769/s，1,024 个客户端，p99 103.9 ms | 1.10× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 2 | E1 | 分区感知直连 | 37,528.3/s，2,048 个客户端 | 37,528.3/s，2,048 个客户端，p99 135.2 ms | 1.63× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 3 | E1 | 轮询转发 | 34,490.9/s，2,048 个客户端 | 34,490.9/s，2,048 个客户端，p99 141.3 ms | 1.50× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 3 | E1 | 分区感知直连 | ≥ 45,931.1/s，4,096 个客户端 | 42,286.4/s，2,048 个客户端，p99 132.1 ms | 1.99× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 一个 | E3 | 单节点（零转发） | 7,645.5/s，512 个客户端 | 7,645.5/s，512 个客户端，p99 129.5 ms | 1.00× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 2 | E3 | 轮询转发 | 9,820.1/s，1,024 个客户端 | 8,914.7/s，512 个客户端，p99 118.8 ms | 1.28× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 2 | E3 | 分区感知直连 | 11,517.3/s，1,024 个客户端 | 10,074.9/s，512 个客户端，p99 109.6 ms | 1.51× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 3 | E3 | 轮询转发 | 13,310.5/s，1,024 个客户端 | 13,310.5/s，1,024 个客户端，p99 141.3 ms | 1.74× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 3 | E3 | 分区感知直连 | 14,290.4/s，2,048 个客户端 | 13,710.1/s，1,024 个客户端，p99 159.7 ms | 1.87× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
 <!-- performance:end -->
 
-3 节点时 PostgreSQL 仅使用了 22 vCPU 中的 32–37%，而三台 8 vCPU 应用 VM 全部饱和（23.4–23.6 / 24 vCPU）：在盲目轮询负载均衡下，66.7% 的请求落到非分区属主节点，产生额外的集群路由 HTTP 转发开销。在入口层按聚合 ID 一致性哈希路由可直接命中属主节点，消除转发 CPU 损耗。
+在 PR #9586（`f086f37694`：池化 Reactor Netty 集群传输、零树内部转发编解码与调高的交接/共享状态缓冲）之后，盲目轮询负载均衡下 3 节点扩展至 E1 **34,491/s**（较优化前 +29.9%，三节点 CPU 均衡在 793/786/779%）与 E3 **13,311/s**（+39.8%），10,000/s 开环内存分配降低 25.6%（`121.9 KiB/op`，`p50 2.30 ms`）。分区感知零转发路由（入口按聚合 ID 一致性哈希直连属主节点）彻底消除剩余转发开销，将 3 节点进一步推至 E1 **≥ 45,931/s**（1.99×，`c=1..4,096` 全部 13 档零错误）与 E3 **14,290/s**（1.87×），并在 **25,000/s** 开环下稳定完成 1,125,000 次请求零失败（`p50 5.31 ms`，`p99 72.19 ms`，应用 CPU `0.559 ms/op` [-52%]，内存分配 `97.6 KiB/op` [-40.5%]），此时 22 vCPU PostgreSQL 仅占用 29.4% CPU。
 
 ### 负载下的计划移交 {#handover}
 
