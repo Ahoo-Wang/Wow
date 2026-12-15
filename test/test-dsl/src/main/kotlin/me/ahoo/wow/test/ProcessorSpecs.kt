@@ -52,16 +52,20 @@ import java.util.stream.Stream
  *
  * The synchronous calls a saga makes ([me.ahoo.wow.api.subscribe.SagaContext.call]) are answered by
  * [answerCalls], committed at version 1 by default ([committedResult]); [ProcessorExpectations.calls] lists them.
- *
- * [fixedTenants] fixes the tenant of each aggregate type it names (`wow.aggregates.[<context>.<aggregate>].tenant`),
- * as the runtime admits a saga's derived commands and calls: a command to a fixed type that names no other tenant than
- * the execution's lands in its fixed tenant, while one naming another tenant fails the specification as
- * `wow.command.malformed`.
  */
-@JvmOverloads
+fun sagaSpec(handlers: List<ProcessorBinding<*>>, block: ProcessorSpec.() -> Unit) {
+    sagaSpec(handlers, emptyMap(), block)
+}
+
+/**
+ * Runs [sagaSpec] with [fixedTenants] fixing the tenant of each aggregate type it names
+ * (`wow.aggregates.[<context>.<aggregate>].tenant`), as the runtime admits a saga's derived commands and calls: a
+ * command to a fixed type that names no other tenant than the execution's lands in its fixed tenant, while one naming
+ * another tenant fails the specification as `wow.command.malformed`.
+ */
 fun sagaSpec(
     handlers: List<ProcessorBinding<*>>,
-    fixedTenants: Map<AggregateType, String> = emptyMap(),
+    fixedTenants: Map<AggregateType, String>,
     block: ProcessorSpec.() -> Unit,
 ) {
     ProcessorSpec(handlers, FunctionKind.SAGA, fixedTenants = fixedTenants).block()
@@ -86,10 +90,15 @@ fun sagaSpec(
  * }
  * ```
  */
-@JvmOverloads
+fun sagaSpecTests(handlers: List<ProcessorBinding<*>>, block: ProcessorSpec.() -> Unit): Stream<DynamicNode> =
+    sagaSpecTests(handlers, emptyMap(), block)
+
+/**
+ * The specification [sagaSpec] runs with [fixedTenants], as a tree of tests for a JUnit `@TestFactory`.
+ */
 fun sagaSpecTests(
     handlers: List<ProcessorBinding<*>>,
-    fixedTenants: Map<AggregateType, String> = emptyMap(),
+    fixedTenants: Map<AggregateType, String>,
     block: ProcessorSpec.() -> Unit,
 ): Stream<DynamicNode> =
     processorSpecTests(handlers, FunctionKind.SAGA, fixedTenants, block)
@@ -129,7 +138,7 @@ fun reactorSpecTests(handlers: List<ProcessorBinding<*>>, block: ProcessorSpec.(
 private fun processorSpecTests(
     handlers: List<ProcessorBinding<*>>,
     kind: FunctionKind,
-    fixedTenants: Map<AggregateType, String> = emptyMap(),
+    fixedTenants: Map<AggregateType, String>,
     block: ProcessorSpec.() -> Unit,
 ): Stream<DynamicNode> {
     val tree = TestTree()
