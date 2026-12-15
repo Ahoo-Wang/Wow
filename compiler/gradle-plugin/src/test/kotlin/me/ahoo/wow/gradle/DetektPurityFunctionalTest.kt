@@ -55,12 +55,18 @@ class DetektPurityFunctionalTest {
     }
 
     private fun writeBuild(extra: String = "") {
+        val daemonJdk = File(
+            requireNotNull(System.getProperty("wow-test.jdk.daemon")) {
+                "System property wow-test.jdk.daemon is not set."
+            },
+        )
         write("settings.gradle.kts", """rootProject.name = "shop"""")
         write(
             "gradle.properties",
             """
             kotlin.compiler.execution.strategy=in-process
             org.gradle.jvmargs=-Xmx1g
+            org.gradle.java.home=${daemonJdk.invariantSeparatorsPath}
             """,
         )
         write(
@@ -70,6 +76,21 @@ class DetektPurityFunctionalTest {
                 id("org.jetbrains.kotlin.jvm")
                 id("me.ahoo.wow")
                 id("io.gitlab.arturbosch.detekt")
+            }
+
+            java {
+                sourceCompatibility = JavaVersion.VERSION_21
+                targetCompatibility = JavaVersion.VERSION_21
+            }
+
+            kotlin {
+                compilerOptions {
+                    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+                }
+            }
+
+            tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
+                jvmTarget = "21"
             }
 
             repositories {
