@@ -73,6 +73,134 @@ class MongoFailureLedgerDuePlanTest {
         }
     }
 
+    @Test
+    fun `a NEVER read uses a single-branch ledger_due IXSCAN with no OR and no blocking sort`() {
+        assumeFalse(MongoLogFixture.sharded, "A mongos has no profiler.")
+        val database = MongoLogFixture.client.getDatabase(DATABASE)
+        try {
+            val ledger = MongoFailureLedger(MongoLogFixture.client, DATABASE).also { it.createSchema() }
+            val collection = database.getCollection(COLLECTION)
+            seedCollection(database, ledger, collection)
+
+            // 1. Single partition (startup pattern in #9543): single IXSCAN, no $or, no OR stage, no SORT.
+            val singleExpected = collection.countDocuments(Document("partition", 7)).toInt()
+            assertNeverRound(database, ledger, listOf(7), singleExpected, limit = 50)
+
+            // 2. Multi-partition startup batch at NEVER: first page is a single IXSCAN without OR or SORT.
+            val owned = (0 until PARTITIONS / 4).toList()
+            val multiExpected = collection.countDocuments(Document("partition", Document("\$in", owned))).toInt()
+            assertNeverRound(database, ledger, owned, multiExpected, limit = FailureLedger.DEFAULT_PAGE)
+
+            // 3. Empty subscription at NEVER: single IXSCAN, 0 docsExamined, 0 keysExamined, no OR, no SORT.
+            val emptyRound = profiled(database) {
+                runBlocking {
+                    ledger.due(SubscriptionId("shop", "empty-sub"), owned, ParkedAggregate.NEVER).assert().isEmpty()
+                }
+            }
+            emptyRound.size.assert().isEqualTo(1)
+            emptyRound.single().let { profile ->
+                profile.getString("planSummary").assert()
+                    .contains(DUE_INDEX)
+                    .doesNotContain("SORT ")
+                    .doesNotContain("COLLSCAN")
+                    .doesNotContain("OR")
+                profile.getBoolean("hasSortStage", false).assert().isFalse()
+                profile.getInteger("docsExamined").assert().isZero()
+                profile.getInteger("keysExamined").assert().isLessThanOrEqualTo(1)
+            }
+        } finally {
+            database.runCommand(Document("profile", 0))
+            database.drop()
+        }
+    }
+
+    private fun assertNeverRound(
+        database: MongoDatabase,
+        ledger: MongoFailureLedger,
+        partitions: List<Int>,
+        expectedCount: Int,
+        limit: Int,
+    ) {
+        val seen = mutableListOf<ParkedAggregate>()
+        val round = profiled(database) {
+            runBlocking {
+                var after: DueCursor? = null
+                do {
+                    val page = ledger.due(SUBSCRIPTION, partitions, ParkedAggregate.NEVER, after, limit)
+                    seen += page
+                    after = page.lastOrNull()?.let(DueCursor::of)
+                } while (page.size == limit)
+            }
+        }
+        seen.size.assert().isEqualTo(expectedCount)
+        seen.map { it.ref }.distinct().size.assert().isEqualTo(expectedCount)
+        val firstFilter = round.first()
+            .get("command", Document::class.java)
+            .get("filter", Document::class.java)
+            .toJson()
+        firstFilter.assert().doesNotContain("\$or").doesNotContain("next_attempt_at")
+        round.first().getString("planSummary").assert()
+            .contains(DUE_INDEX)
+            .doesNotContain("SORT ")
+            .doesNotContain("COLLSCAN")
+            .doesNotContain("OR")
+        round.forEach { profile ->
+            profile.getString("planSummary").assert()
+                .contains(DUE_INDEX)
+                .doesNotContain("SORT ")
+                .doesNotContain("COLLSCAN")
+            profile.getBoolean("hasSortStage", false).assert().isFalse()
+        }
+    }
+
+    @Test
+    fun `parkedSubscriptions uses DISTINCT_SCAN with zero docsExamined across empty and populated subscriptions`() {
+        assumeFalse(MongoLogFixture.sharded, "A mongos has no profiler.")
+        val database = MongoLogFixture.client.getDatabase(DATABASE)
+        try {
+            val ledger = MongoFailureLedger(MongoLogFixture.client, DATABASE).also { it.createSchema() }
+            val collection = database.getCollection(COLLECTION)
+            val subscriptions = (1..20).map { SubscriptionId("shop", "sub-$it") }
+
+            // Empty collection: returns emptySet() via DISTINCT_SCAN with 0 docsExamined and 0 keysExamined.
+            val emptyProbe = profiledDistinct(database) {
+                runBlocking {
+                    ledger.parkedSubscriptions(subscriptions).assert().isEmpty()
+                }
+            }
+            emptyProbe.size.assert().isEqualTo(1)
+            emptyProbe.single().let { profile ->
+                profile.getString("planSummary").assert().contains("DISTINCT_SCAN").doesNotContain("COLLSCAN")
+                profile.getInteger("docsExamined").assert().isZero()
+                profile.getInteger("keysExamined").assert().isZero()
+            }
+
+            // Seed 10,000 parked entries in SUBSCRIPTION + 1 entry in another context/service.
+            seedCollection(database, ledger, collection)
+            val otherService = MongoFailureLedger(MongoLogFixture.client, DATABASE, service = "other")
+            runBlocking {
+                otherService.park(ParkedAggregate(subscriptions.first(), TYPE.ref("t", "o"), 0, 1, "boom", 1))
+            }
+
+            // Populated collection: DISTINCT_SCAN jumps over all 10,000 entries of SUBSCRIPTION with 0 docsExamined!
+            val populatedProbe = profiledDistinct(database) {
+                runBlocking {
+                    ledger.parkedSubscriptions(subscriptions + SUBSCRIPTION)
+                        .assert().containsExactly(SUBSCRIPTION)
+                }
+            }
+            populatedProbe.size.assert().isEqualTo(1)
+            populatedProbe.single().let { profile ->
+                profile.getString("planSummary").assert().contains("DISTINCT_SCAN").doesNotContain("COLLSCAN")
+                profile.getInteger("docsExamined").assert().isZero()
+                profile.getInteger("keysExamined").assert().isLessThan(10)
+            }
+        } finally {
+            database.runCommand(Document("profile", 0))
+            database.drop()
+        }
+    }
+
     private fun seedCollection(
         database: MongoDatabase,
         ledger: MongoFailureLedger,
@@ -126,6 +254,18 @@ class MongoFailureLedgerDuePlanTest {
         database.runCommand(Document("profile", 0))
         return database.getCollection("system.profile")
             .find(Document("op", "query").append("ns", "$DATABASE.$COLLECTION"))
+            .toList()
+    }
+
+    /** The `distinct` commands on the ledger's collection that [block] runs, as the profiler records them. */
+    private fun profiledDistinct(database: MongoDatabase, block: () -> Unit): List<Document> {
+        database.runCommand(Document("profile", 0))
+        database.getCollection("system.profile").drop()
+        database.runCommand(Document("profile", 2))
+        block()
+        database.runCommand(Document("profile", 0))
+        return database.getCollection("system.profile")
+            .find(Document("op", "command").append("command.distinct", COLLECTION))
             .toList()
     }
 

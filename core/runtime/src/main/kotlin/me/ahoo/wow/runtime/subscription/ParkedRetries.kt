@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.FailureLedgerBatch
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -89,10 +90,11 @@ internal class ParkedRetries(
         partitions: Set<Int>,
         workersOf: suspend (entries: List<ParkedAggregate>) -> List<SubscriptionWorker?>,
     ) {
-        if (partitions.isEmpty()) {
+        if (partitions.isEmpty() || subscriptions.isEmpty()) {
             return
         }
-        for (subscription in subscriptions) {
+        val active = activeSubscriptions(subscriptions)
+        for (subscription in active) {
             val now = clock.millis()
             var after: DueCursor? = null
             do {
@@ -111,6 +113,16 @@ internal class ParkedRetries(
                 after = page.lastOrNull()?.let(DueCursor::of)
             } while (page.size == FailureLedger.DEFAULT_PAGE)
         }
+    }
+
+    /**
+     * Returns only the subscriptions in [subscriptions] that may hold parked entries, skipping empty subscriptions in
+     * one batch round trip when [ledger] implements [FailureLedgerBatch].
+     */
+    private suspend fun activeSubscriptions(subscriptions: Collection<SubscriptionId>): Collection<SubscriptionId> {
+        val batch = ledger as? FailureLedgerBatch ?: return subscriptions
+        val nonEmpty = batch.parkedSubscriptions(subscriptions)
+        return subscriptions.filter { it in nonEmpty }
     }
 
     /** Whether [entry] runs at [now]: an operator asked for it, or its retry is due; unknown requests are skipped. */

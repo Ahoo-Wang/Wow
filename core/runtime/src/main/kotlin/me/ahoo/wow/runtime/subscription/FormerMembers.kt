@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.FailureLedgerBatch
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -65,9 +66,14 @@ internal class FormerMemberEntries(
         if (subscription.memberNames.isEmpty() || partitions.isEmpty()) {
             return emptyMap()
         }
+        val memberIds = subscription.memberNames.map { SubscriptionId(subscription.context, it) }
+        val active = (ledger as? FailureLedgerBatch)?.parkedSubscriptions(memberIds)
         val adopted = LinkedHashMap<String, Int>()
-        subscription.memberNames.forEach { member ->
-            val memberId = SubscriptionId(subscription.context, member)
+        memberIds.forEach { memberId ->
+            if (active != null && memberId !in active) {
+                return@forEach
+            }
+            val member = memberId.name
             var count = 0
             var after: DueCursor? = null
             do {

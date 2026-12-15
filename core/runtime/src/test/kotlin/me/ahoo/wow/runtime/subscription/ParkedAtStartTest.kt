@@ -19,17 +19,21 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.command.MessageEntries
 import me.ahoo.wow.runtime.source.ORDER
 import me.ahoo.wow.runtime.source.order
+import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.FailureLedgerBatch
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -172,13 +176,178 @@ class ParkedAtStartTest {
 
     @Test
     fun `a source whose partitions do not grow lists nothing`(): Unit = runBlocking {
-        val log = me.ahoo.wow.kernel.memory.InMemoryEventLog(partitions = PARTITIONS)
+        val log = InMemoryEventLog(partitions = PARTITIONS)
         val ref = cart("x")
         ledger.park(ParkedAggregate(SubscriptionId(ORDER.context, NAME), ref, 1, 2, "failed", 0))
         ParkedAtStart(LogSource(log), counted, run).parkedIn(subscription, listOf(1))
             .ordinals().assert().isEqualTo(mapOf(1 to mapOf(ref to 2L)))
         listings.get().assert().isEqualTo(0)
     }
+
+    @Test
+    fun `concurrent partition starts coalesce batch probes and isolate single-waiter cancellation`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 16)
+            val subs = (1..4).map { Subscription("sub-$it", SubscriptionFilter(ORDER.context, setOf(ORDER.name))) {} }
+            val targetSub = subs.first()
+            (0 until 16).forEach { p ->
+                ledger.park(ParkedAggregate(targetSub.id, cart("c-$p"), p, p + 1, "failed", 0))
+            }
+            val firstStarted = CompletableDeferred<Unit>()
+            val releaseFirst = CompletableDeferred<Unit>()
+            val probeCalls = AtomicInteger()
+            val dueCalls = AtomicInteger()
+            val gatedLedger = object : FailureLedger by ledger, FailureLedgerBatch {
+                override suspend fun parkedSubscriptions(
+                    subscriptions: Collection<SubscriptionId>,
+                ): Set<SubscriptionId> {
+                    if (probeCalls.incrementAndGet() == 1) {
+                        firstStarted.complete(Unit)
+                        releaseFirst.await()
+                    }
+                    return subscriptions.filterTo(LinkedHashSet()) { id -> ledger.count(id, 1) > 0 }
+                }
+
+                override suspend fun due(
+                    subscription: SubscriptionId,
+                    partitions: Collection<Int>,
+                    now: Long,
+                    after: DueCursor?,
+                    limit: Int,
+                ): List<ParkedAggregate> {
+                    dueCalls.incrementAndGet()
+                    return ledger.due(subscription, partitions, now, after, limit)
+                }
+            }
+            val start = ParkedAtStart(LogSource(log), gatedLedger, run)
+
+            val first = async { start.parkedIn(subs, listOf(0)) }
+            firstStarted.await()
+            val cancelledWaiter = async(start = CoroutineStart.UNDISPATCHED) {
+                start.parkedIn(subs, listOf(1))
+            }
+            val followers = (2 until 16).map { p ->
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    p to start.parkedIn(subs, listOf(p))
+                }
+            }
+            // Cancelling one follower cancels only its own await; the coalesced probe still serves the others.
+            cancelledWaiter.cancel(CancellationException("one partition start aborted"))
+            releaseFirst.complete(Unit)
+
+            first.await().getValue(targetSub.id).ordinals().assert().isEqualTo(mapOf(0 to mapOf(cart("c-0") to 1L)))
+            followers.awaitAll().forEach { (p, result) ->
+                result.getValue(targetSub.id).ordinals()
+                    .assert().isEqualTo(mapOf(p to mapOf(cart("c-$p") to (p + 1).toLong())))
+            }
+            // 16 concurrent partition starts collapsed into 2 probes (not 16) and only queried due for the 1 active sub.
+            probeCalls.get().assert().isEqualTo(2)
+            dueCalls.get().assert().isEqualTo(15)
+        }
+
+    @Test
+    fun `batch probe skips empty subscriptions while single-subscription single-partition queries directly`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 8)
+            val subs = (1..20).map { Subscription("sub-$it", SubscriptionFilter(ORDER.context, setOf(ORDER.name))) {} }
+            val probeCalls = AtomicInteger()
+            val dueCalls = AtomicInteger()
+            val batchLedger = object : FailureLedger by ledger, FailureLedgerBatch {
+                override suspend fun parkedSubscriptions(
+                    subscriptions: Collection<SubscriptionId>,
+                ): Set<SubscriptionId> {
+                    probeCalls.incrementAndGet()
+                    return subscriptions.filterTo(LinkedHashSet()) { id ->
+                        ledger.count(id, 1) > 0
+                    }
+                }
+
+                override suspend fun due(
+                    subscription: SubscriptionId,
+                    partitions: Collection<Int>,
+                    now: Long,
+                    after: DueCursor?,
+                    limit: Int,
+                ): List<ParkedAggregate> {
+                    dueCalls.incrementAndGet()
+                    return ledger.due(subscription, partitions, now, after, limit)
+                }
+            }
+            val start = ParkedAtStart(LogSource(log), batchLedger, run)
+
+            // Empty collections short-circuit with zero ledger calls.
+            start.parkedIn(emptyList(), listOf(0)).assert().isEmpty()
+            start.parkedIn(subs, emptyList()).assert().isEmpty()
+            probeCalls.get().assert().isZero()
+            dueCalls.get().assert().isZero()
+
+            // Single subscription + single partition goes straight to due() without extra probe round trip.
+            start.parkedIn(subs.first(), listOf(0)).assert().isEmpty()
+            probeCalls.get().assert().isZero()
+            dueCalls.get().assert().isEqualTo(1)
+
+            // 20 subscriptions × 8 partitions when empty: 1 batch probe, 0 due calls.
+            start.parkedIn(subs, (0 until 8).toSet()).assert().isEmpty()
+            probeCalls.get().assert().isEqualTo(1)
+            dueCalls.get().assert().isEqualTo(1)
+
+            // 1 of 20 subscriptions has a parked entry: 1 batch probe + 1 due call (instead of 20).
+            val target = subs[5]
+            val ref = cart("parked-1")
+            ledger.park(ParkedAggregate(target.id, ref, 3, 4, "boom", 10))
+            val result = start.parkedIn(subs, (0 until 8).toSet())
+            result.keys.assert().containsExactly(target.id)
+            result.getValue(target.id).ordinals().assert().isEqualTo(mapOf(3 to mapOf(ref to 4L)))
+            probeCalls.get().assert().isEqualTo(2)
+            dueCalls.get().assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `a failed probe delivers the failure to waiters, allows recovery, and scope cancellation aborts cleanly`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 4)
+            val other = Subscription("other", SubscriptionFilter(ORDER.context, setOf(ORDER.name))) {}
+            val subs = listOf(subscription, other)
+            val failNext = AtomicBoolean(true)
+            val holdProbe = AtomicReference<CompletableDeferred<Unit>?>(null)
+            val entered = CompletableDeferred<Unit>()
+            val flaky = object : FailureLedger by ledger, FailureLedgerBatch {
+                override suspend fun parkedSubscriptions(
+                    subscriptions: Collection<SubscriptionId>,
+                ): Set<SubscriptionId> {
+                    holdProbe.getAndSet(null)?.let {
+                        entered.complete(Unit)
+                        it.await()
+                    }
+                    check(!failNext.getAndSet(false)) { "transient ledger failure" }
+                    return emptySet()
+                }
+            }
+            val start = ParkedAtStart(LogSource(log), flaky, run)
+            assertThrows<IllegalStateException> {
+                runBlocking { start.parkedIn(subs, listOf(0)) }
+            }
+            // Next call recovers cleanly.
+            start.parkedIn(subs, listOf(0)).assert().isEmpty()
+
+            // Cancelling the run scope completes in-flight and queued probe waiters with CancellationException.
+            val localScope = CoroutineScope(SupervisorJob())
+            val cancellableStart = ParkedAtStart(LogSource(log), flaky, localScope)
+            val gate = CompletableDeferred<Unit>()
+            holdProbe.set(gate)
+            val inflight = async { runCatching { cancellableStart.parkedIn(subs, listOf(0)) } }
+            entered.await()
+            val queued = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { cancellableStart.parkedIn(subs, listOf(1)) }
+            }
+            localScope.cancel(CancellationException("runtime stopped"))
+            inflight.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+            queued.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+            // Calling after scope is already cancelled fails immediately without hanging.
+            assertThrows<CancellationException> {
+                runBlocking { cancellableStart.parkedIn(subs, listOf(2)) }
+            }
+        }
 
     private companion object {
         const val TOPIC = "wow.sales.receipts"
