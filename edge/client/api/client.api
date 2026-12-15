@@ -231,6 +231,11 @@ public final class me/ahoo/wow/client/java/JavaCommandClient$Companion {
 	public final fun of (Lme/ahoo/wow/api/client/CommandClient;)Lme/ahoo/wow/client/java/JavaCommandClient;
 }
 
+public final class me/ahoo/wow/client/java/JavaDatasetQueries : me/ahoo/wow/client/java/JavaRowQueries {
+	public final fun dynamic (Ljava/lang/Class;)Lme/ahoo/wow/client/java/JavaDatasetQueries;
+	public final fun getName ()Lme/ahoo/wow/api/read/DatasetName;
+}
+
 public class me/ahoo/wow/client/java/JavaModelQueries : me/ahoo/wow/client/java/JavaRowQueries {
 	public final fun dynamic (Ljava/lang/Class;)Lme/ahoo/wow/client/java/JavaRowQueries;
 	public final fun getType ()Lme/ahoo/wow/api/aggregate/AggregateType;
@@ -259,7 +264,8 @@ public final class me/ahoo/wow/client/java/JavaQueryApi$Companion {
 }
 
 public class me/ahoo/wow/client/java/JavaQueryModels {
-	public final fun datasets (Lme/ahoo/wow/api/read/DatasetName;Ljava/lang/Class;)Lme/ahoo/wow/client/java/JavaRowQueries;
+	public final fun datasets (Lme/ahoo/wow/api/read/DatasetName;)Lme/ahoo/wow/client/java/JavaDatasetQueries;
+	public final fun datasets (Lme/ahoo/wow/api/read/DatasetName;Ljava/lang/Class;)Lme/ahoo/wow/client/java/JavaDatasetQueries;
 	public final fun events (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/client/java/JavaModelQueries;
 }
 

@@ -298,6 +298,7 @@ public final class me/ahoo/wow/query/dataset/QueryDataset {
 	public static final field STORAGE_BACKEND Ljava/lang/String;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBackend ()Ljava/lang/String;
+	public final fun getDatasetName ()Lme/ahoo/wow/api/read/DatasetName;
 	public final fun getDeclaration ()Lme/ahoo/wow/query/schema/QuerySchemaDeclaration;
 	public final fun getEventTime ()Lme/ahoo/wow/api/query/QueryField;
 	public final fun getIdentity ()Lme/ahoo/wow/api/query/QueryField;
@@ -310,7 +311,9 @@ public final class me/ahoo/wow/query/dataset/QueryDataset {
 	public fun hashCode ()I
 	public static final fun nameOf (Ljava/lang/String;)Lme/ahoo/wow/api/aggregate/AggregateType;
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/query/dataset/QueryDataset;
+	public static final fun of (Lme/ahoo/wow/api/read/DatasetName;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/query/dataset/QueryDataset;
 	public static final fun parse (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDataset;
+	public static final fun parse (Lme/ahoo/wow/api/read/DatasetName;Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDataset;
 	public fun toString ()Ljava/lang/String;
 	public final fun withUnavailable (Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDataset;
 }
@@ -318,7 +321,9 @@ public final class me/ahoo/wow/query/dataset/QueryDataset {
 public final class me/ahoo/wow/query/dataset/QueryDataset$Companion {
 	public final fun nameOf (Ljava/lang/String;)Lme/ahoo/wow/api/aggregate/AggregateType;
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/query/dataset/QueryDataset;
+	public final fun of (Lme/ahoo/wow/api/read/DatasetName;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/query/dataset/QueryDataset;
 	public final fun parse (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDataset;
+	public final fun parse (Lme/ahoo/wow/api/read/DatasetName;Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDataset;
 }
 
 public final class me/ahoo/wow/query/dataset/QueryDatasetAccess {
@@ -337,6 +342,7 @@ public final class me/ahoo/wow/query/dataset/QueryDatasetAccess$Companion {
 
 public final class me/ahoo/wow/query/dataset/QueryDatasetBuilder {
 	public fun <init> (Lme/ahoo/wow/api/aggregate/AggregateType;)V
+	public fun <init> (Lme/ahoo/wow/api/read/DatasetName;)V
 	public final fun access (Ljava/lang/String;Ljava/lang/String;)V
 	public final fun build ()Lme/ahoo/wow/query/dataset/QueryDataset;
 	public final fun eventTime (Ljava/lang/String;)V

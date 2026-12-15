@@ -32,8 +32,10 @@ import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.query.dsl.pagedQuery
 import me.ahoo.wow.api.query.dsl.singleQuery
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.aggregate
 import me.ahoo.wow.api.read.datasets
+import me.ahoo.wow.api.read.dynamic
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.ProcessorBinding
@@ -123,6 +125,19 @@ class MemoryQueriesDatasetTest {
         SaleRow("s-3", "acme", "west", 400L, 3_000L, "bob", "sp-b", "13700137000", "top-secret-3"),
         SaleRow("s-4", "other", "east", 999L, 4_000L, "carol", "sp-c", "13600136000", "top-secret-4"),
     )
+
+    @Test
+    fun `datasets should expose DatasetQueries with name and dynamic re-decoding`(): Unit = runBlocking {
+        val queries = memoryQueries { seedSales() }
+        val acme = queries.of(Caller.of(tenantId = "acme"))
+        val typed: DatasetQueries<SaleRow> = acme.datasets(SALES)
+        typed.name.assert().isEqualTo(SALES)
+        val dynamic: DatasetQueries<ObjectNode> = typed.dynamic()
+        dynamic.name.assert().isEqualTo(SALES)
+        dynamic.single(singleQuery { filter { "id" eq "s-2" } })!!["amount"].asLong().assert().isEqualTo(250L)
+        val byContextAndName: DatasetQueries<ObjectNode> = acme.datasets("shop", "sales")
+        byContextAndName.name.assert().isEqualTo(SALES)
+    }
 
     @Test
     fun `datasets should support single, list, stream, paged, cursor, count, aggregate, and describe in memory`(): Unit =

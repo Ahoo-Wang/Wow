@@ -24,10 +24,10 @@ import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Queries
-import me.ahoo.wow.api.read.RowQueries
 import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.read.TrustedQueries
@@ -59,7 +59,7 @@ class ContextQueriesTest {
     private val snapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
     private val typed = mockk<TenantSnapshotQueries<String>>()
     private val events = mockk<EventQueries>()
-    private val rows = mockk<RowQueries<Map<*, *>>>()
+    private val rows = mockk<DatasetQueries<Map<*, *>>>()
     private val sales = DatasetName.of("shop", "sales")
     private val trusted = mockk<TrustedQueries>()
     private val caller = slot<Caller>()

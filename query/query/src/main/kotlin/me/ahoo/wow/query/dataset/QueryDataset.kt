@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.MaskRule
 import me.ahoo.wow.query.schema.MaskStrategyResolver
@@ -211,6 +212,9 @@ class QueryDataset @InternalWowApi constructor(
     @InternalWowApi
     val profile: DatasetQueryModelProfile by lazy { DatasetQueryModelProfile(this) }
 
+    /** This dataset's [DatasetName] (`context.dataset`). */
+    val datasetName: DatasetName get() = DatasetName.of(name.context, name.name)
+
     companion object {
         /** Optional reserved key in [storage] selecting a [QueryDatasetProvider] by its `type`. */
         const val STORAGE_BACKEND: String = "backend"
@@ -220,12 +224,25 @@ class QueryDataset @InternalWowApi constructor(
         fun of(name: AggregateType, block: QueryDatasetBuilder.() -> Unit): QueryDataset =
             QueryDatasetBuilder(name).apply(block).build()
 
+        /** The dataset [block] declares under [name]. */
+        @JvmStatic
+        fun of(name: DatasetName, block: QueryDatasetBuilder.() -> Unit): QueryDataset =
+            QueryDatasetBuilder(name).apply(block).build()
+
         /**
          * The dataset [document] declares under [name], in the format of a dataset file ([QueryDatasetProperties]);
          * an [IllegalArgumentException] says what is wrong with it.
          */
         @JvmStatic
         fun parse(name: AggregateType, document: String): QueryDataset = parseDatasetDocument(name, document)
+
+        /**
+         * The dataset [document] declares under [name], in the format of a dataset file ([QueryDatasetProperties]);
+         * an [IllegalArgumentException] says what is wrong with it.
+         */
+        @JvmStatic
+        fun parse(name: DatasetName, document: String): QueryDataset =
+            parseDatasetDocument(name.toAggregateType(), document)
 
         /** The dataset name `{context}.{dataset}`: the context is everything before the last dot. */
         @JvmStatic
@@ -263,6 +280,7 @@ class QueryDataset @InternalWowApi constructor(
 /** Declares a [QueryDataset] in code: its profile columns, its fields and their sensitivity. */
 @ExperimentalWowApi
 class QueryDatasetBuilder(private val name: AggregateType) {
+    constructor(name: DatasetName) : this(name.toAggregateType())
     private var tenant: QueryField<*>? = null
     private var tenantless: Boolean = false
     private var owner: QueryField<*>? = null
@@ -366,3 +384,19 @@ class QueryDatasetBuilder(private val name: AggregateType) {
 /** Whether this field is [other], above it or inside it: one protects the other. */
 private fun QueryField<*>.overlaps(other: QueryField<*>): Boolean =
     this == other || path.startsWith("${other.path}.") || other.path.startsWith("$path.")
+
+/** Bridges a [DatasetName] to the internal [AggregateType] key used by `QueryEngine` and `QueryGateway`. */
+@InternalWowApi
+@OptIn(ExperimentalWowApi::class)
+fun DatasetName.toAggregateType(): AggregateType = AggregateType(context, name)
+
+/** The [DatasetName] of the dataset served by this gateway. */
+@InternalWowApi
+@OptIn(ExperimentalWowApi::class)
+val DatasetQueryGateway.datasetName: DatasetName
+    get() = dataset.datasetName
+
+/** The gateway of dataset [name], or `null` when this node serves no such dataset. */
+@InternalWowApi
+@OptIn(ExperimentalWowApi::class)
+operator fun DatasetQueryGateways.get(name: DatasetName): DatasetQueryGateway? = get(name.toAggregateType())

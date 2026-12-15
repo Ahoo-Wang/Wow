@@ -68,4 +68,14 @@ class DatasetNameTest {
                 .message().describedAs("name=$bad").contains("is not a name")
         }
     }
+
+    @Test
+    fun `parse should split context dot name and reject malformed dataset names`() {
+        DatasetName.parse("shop.sales").assert().isEqualTo(DatasetName.of("shop", "sales"))
+        DatasetName.parse("eshop-catalog.order_summary").assert()
+            .isEqualTo(DatasetName.of("eshop-catalog", "order_summary"))
+        listOf("", "shop", ".sales", "shop.", "a.b.c", "shop/a.sales", "shop.1bad").forEach { bad ->
+            assertThrownBy<IllegalArgumentException> { DatasetName.parse(bad) }
+        }
+    }
 }

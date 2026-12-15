@@ -23,6 +23,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.Queryable
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CursorPositionCodec
@@ -52,17 +53,17 @@ internal class MemoryDatasetBindings(
     val storage: InMemoryDatasetStorage = InMemoryDatasetStorage(),
 ) : QueryBindings<QueryDataset>,
     QueryDatasetSources by storage {
-    private val provisional: MutableSet<AggregateType> = ConcurrentHashMap.newKeySet()
+    private val provisional: MutableSet<DatasetName> = ConcurrentHashMap.newKeySet()
 
-    fun setProvisional(name: AggregateType, value: Boolean) {
+    fun setProvisional(name: DatasetName, value: Boolean) {
         if (value) provisional.add(name) else provisional.remove(name)
     }
 
-    fun isProvisional(name: AggregateType): Boolean = name in provisional
+    fun isProvisional(name: DatasetName): Boolean = name in provisional
 
     override fun binding(key: QueryDataset): QueryBackendBinding<QueryBackend>? {
         val base = storage.binding(key) ?: return null
-        val name = key.name
+        val name = key.datasetName
         val adapter = object : QueryStorageAdapter {
             override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
                 val facts = base.storage.facts(logicalSchema)
@@ -90,7 +91,7 @@ internal class MemoryDatasetBindings(
         /** The table name [dataset] binds to: its declared `storage.table`, or `{context}.{name}` by default. */
         fun tableOf(dataset: QueryDataset): String =
             dataset.storage.get(InMemoryDatasetStorage.TABLE)?.takeIf { it.isString }?.stringValue()
-                ?: "${dataset.name.context}.${dataset.name.name}"
+                ?: dataset.datasetName.toString()
 
         /** Ensures [dataset] carries an in-memory `storage.table` binding so [InMemoryDatasetStorage] serves it. */
         fun bind(dataset: QueryDataset): QueryDataset {

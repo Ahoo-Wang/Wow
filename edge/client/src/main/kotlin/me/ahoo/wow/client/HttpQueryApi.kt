@@ -40,6 +40,7 @@ import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.ProjectionCapable
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.EventStream
 import me.ahoo.wow.api.read.MinVersionNotReachedException
@@ -150,10 +151,8 @@ internal class HttpQueryApi(
         override fun events(type: AggregateType): EventQueries = Events(type, this)
 
         @ExperimentalWowApi
-        override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> =
-            Rows(name.context, datasetPath(name.context, name.name), this) {
-                decode(it, rowType)
-            }
+        override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> =
+            Datasets(name, this) { decode(it, rowType) }
 
         /** The root a service-mode read asserts ([rootOf]): [caller]'s request in [target]; none in user mode. */
         fun root(): CallWire? =
@@ -521,6 +520,17 @@ internal class HttpQueryApi(
             Rows(context, path, scoped) { decode(it, rowType) }
     }
 
+    @OptIn(ExperimentalWowApi::class)
+    private inner class Datasets<R : Any>(
+        override val name: DatasetName,
+        scoped: Scoped,
+        row: (ObjectNode) -> R,
+    ) : Rows<R>(name.context, datasetPath(name), scoped, row = row),
+        DatasetQueries<R> {
+        override fun <T : Any> dynamic(rowType: Class<T>): DatasetQueries<T> =
+            Datasets(name, scoped) { decode(it, rowType) }
+    }
+
     /** Why a request of a stream stopped short of complete: its [cause], and the wait the peer asked for. */
     private class Stop(val cause: Exception, val retryAfter: Duration? = null)
 
@@ -562,6 +572,9 @@ internal class HttpQueryApi(
 
         private fun statePath(type: AggregateType, id: String, query: String) =
             "/${encode(type.context)}/${encode(type.name)}/${encode(id)}/state$query"
+
+        @OptIn(ExperimentalWowApi::class)
+        internal fun datasetPath(name: DatasetName): String = datasetPath(name.context, name.name)
 
         internal fun datasetPath(context: String, dataset: String): String =
             "/wow/dataset/${encode(context)}/${encode(dataset)}/${QueryRoutes.SEGMENT}"

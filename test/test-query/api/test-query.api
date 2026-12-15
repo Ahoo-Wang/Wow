@@ -55,7 +55,7 @@ public final class me/ahoo/wow/test/query/MemoryQueries$Companion {
 }
 
 public final class me/ahoo/wow/test/query/MemoryQueriesKt {
-	public static final fun dynamicDatasets (Lme/ahoo/wow/api/read/QueryModels;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/read/RowQueries;
+	public static final fun dynamicDatasets (Lme/ahoo/wow/api/read/QueryModels;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/read/DatasetQueries;
 	public static final fun givenDataset (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/api/read/DatasetName;Ljava/util/Collection;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/test/query/MemoryQueries;
 	public static final fun givenDataset (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/query/dataset/QueryDataset;Ljava/util/Collection;)Lme/ahoo/wow/test/query/MemoryQueries;
 	public static synthetic fun givenDataset$default (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/api/read/DatasetName;Ljava/util/Collection;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
