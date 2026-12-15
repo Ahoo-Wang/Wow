@@ -85,7 +85,7 @@ class ClickHouseCatalogIntegrationTest {
 
     /** Appends the Sink's row of `shop__order__state`, with the table's own uuid and column hash. */
     private fun appendRow(fingerprint: String) {
-        val table = runBlocking { catalog.table(DATABASE, STATE) }!!
+        val table = checkNotNull(runBlocking { catalog.table(DATABASE, STATE) })
         val hash = CatalogTrust.columnsHash(table.columns)
         execute(
             "INSERT INTO $DATABASE.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, aggregate, " +
@@ -102,7 +102,7 @@ class ClickHouseCatalogIntegrationTest {
     fun `the catalog should list the tables and views, read their columns and the Sink's rows`(): Unit = runBlocking {
         catalog.tables(DATABASE).map { it.name }.assert().containsExactly("orders", "orders_view", STATE)
         catalog.tables(DATABASE).first().uuid.assert().hasSize(UUID_LENGTH)
-        val orders = catalog.table(DATABASE, "orders")!!
+        val orders = checkNotNull(catalog.table(DATABASE, "orders"))
         orders.tableEngine.assert().isEqualTo("MergeTree")
         orders.columns.assert().containsExactly(
             SourceColumn("tenant", "String"),
@@ -133,7 +133,7 @@ class ClickHouseCatalogIntegrationTest {
         )
         catalog.catalogRows(DATABASE, STATE).single { it.fingerprint == "f-1" }.access.assert().isEqualTo("policy")
         catalog.catalogChanges(DATABASE).keys.assert().containsExactly(STATE)
-        val table = catalog.table(DATABASE, STATE)!!
+        val table = checkNotNull(catalog.table(DATABASE, STATE))
         CatalogTrust.evaluate(table, listOf(row), TrustedWriters.of(mapOf(container.username to listOf("shop"))))
             .assert().isEqualTo(CatalogTrust.Verdict.Trusted(row))
         catalog.catalogRows("default", STATE).assert().isEmpty()
@@ -172,7 +172,8 @@ class ClickHouseCatalogIntegrationTest {
                 )
                 val refused = runCatching { catalog.catalogRows(database, STATE) }.exceptionOrNull()
                 refused.assert().describedAs(writer).isInstanceOf(IllegalStateException::class.java)
-                refused!!.message.assert().contains("`$database`.wow_catalog", "`MATERIALIZED currentUser()`", found)
+                checkNotNull(refused).message.assert()
+                    .contains("`$database`.wow_catalog", "`MATERIALIZED currentUser()`", found)
                 execute("DROP DATABASE $database")
             }
         }
@@ -228,7 +229,7 @@ class ClickHouseCatalogIntegrationTest {
                 "ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
         )
         val legacyCatalog = ClickHouseWarehouseCatalog(client, "warehouse", listOf(legacyDb))
-        val table = legacyCatalog.table(legacyDb, STATE)!!
+        val table = checkNotNull(legacyCatalog.table(legacyDb, STATE))
         val hash = CatalogTrust.columnsHash(table.columns)
         execute(
             "INSERT INTO $legacyDb.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, " +
