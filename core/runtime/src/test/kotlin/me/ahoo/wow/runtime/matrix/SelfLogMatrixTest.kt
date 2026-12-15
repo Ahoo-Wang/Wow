@@ -1,0 +1,107 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.matrix
+
+import kotlinx.coroutines.runBlocking
+import me.ahoo.wow.test.matrix.Cell
+import me.ahoo.wow.test.matrix.KnownDifference
+import me.ahoo.wow.test.matrix.Matrix
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
+
+/**
+ * A node running against its own context's log and snapshot store across adjacent versions loses no commit (#7611,
+ * third family): each row a change between version N and N+1, each column a command execution (cold cache or stale
+ * cache from a partition moving N -> N+1 -> N), own-context subscription, or cross-version snapshot load, each cell
+ * run end to end ([SelfLogCell]).
+ *
+ * - Every command loads and decides with every committed value, or fails visibly (answering `CommandResult.Status.FAILED`
+ *   to the caller, naming the unreadable event, and committing nothing).
+ * - A node of N holding a cached state from before a partition moved (N -> N+1 -> N) reloads the log before deciding,
+ *   for both mutating commands (version conflict) and unchanged commands (next-slot check).
+ * - Every own-context subscription delivers every committed event (upgraded / aliased on N+1) or parks visibly on N,
+ *   including a handler of another event.
+ * - Cross-version snapshots whose state schema or state revision differs are rejected by `EventCodec.fitting` and
+ *   replayed from the log; fitting snapshots preserve every committed value.
+ * - A retired event committed by a node of N while a node of N+1 already retired it is skipped by N+1's replay and
+ *   own-context subscription: held out of contract by #7616 (retire a release after the last producer), and each such
+ *   cell asserts that the runtime still answers what that rule accounts for.
+ */
+class SelfLogMatrixTest {
+    private val matrix = Matrix(
+        rows = SelfLogRow.entries,
+        columns = SelfLogColumn.entries,
+        known = KNOWN,
+        rule = { row, column, answer ->
+            val expected = expected(row, column)
+                ?: throw AssertionError("${row.key} × ${column.key} is out of contract: it answers nothing")
+            if (answer != expected) {
+                throw AssertionError("${row.key} × ${column.key}: expected $expected, was $answer")
+            }
+        },
+        answer = { row, column -> outOfContract(row, column) ?: Cell.Answered(run(row, column)) },
+    )
+
+    @TestFactory
+    fun `every self-log command, subscription and snapshot preserves commits or fails visibly`(): List<DynamicTest> =
+        matrix.cells().map { DynamicTest.dynamicTest(it.name) { it.run() } }
+
+    @Test
+    fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()
+
+    companion object {
+        /** The cells that answer otherwise on `main`, each with the issue that holds it: none. */
+        val KNOWN: List<KnownDifference<SelfLogAnswer>> = emptyList()
+
+        private fun run(row: SelfLogRow, column: SelfLogColumn): SelfLogAnswer =
+            runBlocking { SelfLogCell(row, column).answer() }
+
+        private fun expected(row: SelfLogRow, column: SelfLogColumn): SelfLogAnswer? = when {
+            outOfContract(row, column) != null -> null
+            column == SelfLogColumn.N_DECIDES_ON_N1 ||
+                column == SelfLogColumn.N_CACHED_ON_N1 ||
+                column == SelfLogColumn.N_HANDLES_N1 ->
+                if (row.unreadByN) SelfLogAnswer.FailedVisibly else SelfLogAnswer.Delivered
+
+            else -> SelfLogAnswer.Delivered
+        }
+
+        private fun outOfContract(row: SelfLogRow, column: SelfLogColumn): Cell.OutOfContract? = when {
+            row == SelfLogRow.RETIRED && column == SelfLogColumn.N1_DECIDES_ON_N ->
+                Cell.OutOfContract("an event is retired a release after its last producer: #7616") {
+                    val answer = run(row, column)
+                    val expected = SelfLogAnswer.Lost("n1 skipped retired ${SelfLogVersions.ITEM_ADDED}@1")
+                    if (answer != expected) {
+                        throw AssertionError(
+                            "${row.key} × ${column.key} answers $answer, not $expected, which #7616 accounts for",
+                        )
+                    }
+                }
+
+            row == SelfLogRow.RETIRED && column == SelfLogColumn.N1_HANDLES_N ->
+                Cell.OutOfContract("an event is retired a release after its last producer: #7616") {
+                    val answer = run(row, column)
+                    val expected = SelfLogAnswer.Lost("n1 subscription skipped retired ${SelfLogVersions.ITEM_ADDED}@1")
+                    if (answer != expected) {
+                        throw AssertionError(
+                            "${row.key} × ${column.key} answers $answer, not $expected, which #7616 accounts for",
+                        )
+                    }
+                }
+
+            else -> null
+        }
+    }
+}
