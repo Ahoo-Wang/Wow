@@ -23,6 +23,7 @@ Wow 10 是 Wow 的一次整体重新设计：从第一性原理推出理想的�
 | [配置面定稿](2026-10-26-config-surface-design.md) | 配置键的命名规则 K1～K9、未知键的检查、自动推导、规则的放行清单（由测试守住）、CQ1～CQ5 的理由（D303） | 已实施 |
 | [数据权限](2026-11-02-data-permission-design.md) | D390 的设计：要求 R1～R8，访问属性（`@Access`）与访问策略取代标签与 ABAC，读写的生效位置，历史跟随当前属性（盖章与窗口），9.x 迁移，考虑过但不采用的方案 | 已实施 |
 | [契约类型的形状](2026-12-04-contract-shapes-design.md) | D504 的设计：受支持的形状表、裁判 `WrittenModel`、KSP 保守近似、`manifest.schema.json` 封闭方言与 PR 顺序 | 已实施 |
+| [数据集、统一权限与数据洞察](2026-12-15-dataset-insights-design.md) | D623 的设计：分析目录宽表定义与多应用分发、跨聚合服务统一数据权限（方案 D 与视图内联隐藏列）、数据洞察（`Wow Insights`）三层版图与视图引擎 L0～L3 全功能低成本集成、Storybook 终端场景验收基线、API 定级止血与分轨毕业标准 | 已采纳 |
 
 阅读顺序：00 → 决策台账；接手推进先看 GitHub 的里程碑与仓库根的 `AGENTS.md`（Working Method）；实现某一部分时再读对应的 01～08。
 
