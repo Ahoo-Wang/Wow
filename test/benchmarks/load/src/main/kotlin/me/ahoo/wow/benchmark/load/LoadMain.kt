@@ -20,6 +20,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicInteger
@@ -47,12 +48,7 @@ fun main(args: Array<String>) {
     val executor = Executors.newFixedThreadPool(
         options.int("client-threads", Runtime.getRuntime().availableProcessors())
     )
-    val http = HttpClient.newBuilder()
-        .version(HttpClient.Version.HTTP_1_1)
-        .connectTimeout(Duration.ofSeconds(CONNECT_TIMEOUT_SECONDS))
-        .executor(executor)
-        .build()
-    val client = Client(http)
+    val client = buildClient(options, executor)
     // A failure, an OutOfMemoryError among them, ends the process too: the client's threads would keep it alive, and
     // the harness waiting on it, until the job's timeout.
     val status = try {
@@ -75,6 +71,8 @@ fun main(args: Array<String>) {
 }
 
 private const val CONNECT_TIMEOUT_SECONDS = 5L
+private const val DEFAULT_HTTP_CLIENTS = 1
+private const val MIN_SETTLE_ELAPSED_SECONDS = 0.001
 private const val DEFAULT_ACCOUNTS = 1_000
 private const val DEFAULT_BALANCE = 1_000_000_000_000L
 private const val DEFAULT_SEED_CONCURRENCY = 32
@@ -97,16 +95,21 @@ private fun usage(): Nothing {
     System.err.println(
         """
         usage: benchmark-load <seed|check|prime|settle|run|saturate> --targets=http://host:port[,…] [options]
+          common:   --client-threads=<N> --http-clients=1 (pooled HttpClient instances, round-robin)
           seed:     --accounts=1000 --concurrency=32 --balance=1000000000000 --unnamed=true (open without ids)
           prime:    --accounts=1000 --concurrency=256 --out=<dir>
-          settle:   --pids=name:pid,… --quiet-cores=0.25 --quiet-seconds=3 --max-seconds=180 --out=<dir>
-                    --containers=name,… (the store's waited for with the nodes, the others recorded) --postgres|--mongo
+          settle:   --pids=name:pid,… --remote-pids=name:user@host:pid,… --quiet-cores=0.25 --quiet-seconds=3 --max-seconds=180 --out=<dir>
+                    --containers=name,… --remote-containers=name:user@host:container,… --postgres|--mongo|--remote-postgres|--remote-mongo
+                    --remote-ssh-opts="<flags>"
           check:    --accounts=1000 [--scenario=… | --mix=…: only those]
           run:      --scenario=E1|E1-large|E2|E3|E4-state|E4-list (or --mix=E1:50,E4-state:40,E4-list:10) --rate=<ops/s>
                     --warm-up=30 --measure=60
                     --distribution=uniform|zipf|hot|single --zipf-exponent=1.1 --hot-fraction=0.5 --hot-keys=1
-                    --accounts=1000 --seed=20261015 --max-in-flight=20000 --out=<dir> --label=<text>
+                    --accounts=1000 --seed=20261015 --in-flight-per-target=2048 [--max-in-flight=<N>] --out=<dir> --label=<text>
                     --pids=name:pid,… --containers=name,… --mongo=<container> --postgres=<container>
+                    --jmx-targets=name:host:port,… --remote-pids=name:user@host:pid,… --remote-containers=name:user@host:container,…
+                    --remote-postgres=user@host:container --remote-mongo=user@host:container --remote-kafka=user@host:container
+                    --remote-ssh-opts="<flags>"
                     --postgres-database=transfer --kafka=<container> --repository=<dir> --meta=key=value;…
                     --published=<context>.<aggregate> (its transport sink's lag, from the store's session)
                     --sampler-cpus=<list> (the CPUs of the stores' sessions, each in a container beside its store's)
@@ -268,6 +271,7 @@ private fun settle(options: Options): Int {
     val started = System.nanoTime()
     val series = mutableListOf<Map<String, Double>>()
     var before = resources.cpuSeconds()
+    var beforeAt = System.nanoTime()
     var quietFor = 0
     // The store's container too (#8666), from a reader beside the containers: the work a prime leaves a store (its
     // checkpoints, its autovacuum) is not the nodes'. The bus's cores are recorded, not waited for: an idle Kafka bursts
@@ -277,9 +281,13 @@ private fun settle(options: Options): Int {
         while (quietFor < quietSeconds && series.size < maxSeconds) {
             Thread.sleep(MILLIS_PER_SECOND)
             val now = resources.cpuSeconds()
+            val nowAt = System.nanoTime()
+            val elapsed = ((nowAt - beforeAt) / OpenLoop.NANOS_PER_SECOND.toDouble())
+                .coerceAtLeast(MIN_SETTLE_ELAPSED_SECONDS)
             val containers = watch.read()
-            val cores = now.mapValues { (name, seconds) -> seconds - (before[name] ?: seconds) } + containers
+            val cores = now.mapValues { (name, seconds) -> (seconds - (before[name] ?: seconds)) / elapsed } + containers
             before = now
+            beforeAt = nowAt
             series += cores
             val gating = cores.filterKeys { it in now || it == resources.storeName }
             quietFor = if (watch.storeRead(containers) && gating.values.all { it < quietCores }) quietFor + 1 else 0
@@ -379,12 +387,47 @@ private fun keyChooser(options: Options, seed: Long): KeyChooser = KeyChooser(
     hotKeys = options.int("hot-keys", 1),
 )
 
+/** Builds a [Client] backed by `--http-clients` independent [HttpClient] instances sharing [executor]. */
+internal fun buildClient(options: Options, executor: Executor): Client {
+    val count = options.int("http-clients", DEFAULT_HTTP_CLIENTS)
+    require(count >= 1) { "--http-clients must be at least 1, got $count." }
+    val clients = List(count) {
+        HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(CONNECT_TIMEOUT_SECONDS))
+            .executor(executor)
+            .build()
+    }
+    return Client(clients)
+}
+
+/** Resolves the open-loop [InFlightCap] from `--in-flight-per-target` (default 2048) and optional `--max-in-flight`. */
+internal fun inFlightCap(rate: Double, targets: Int, options: Options): InFlightCap = InFlightCap.of(
+    rate = rate,
+    timeout = TransferApi.REQUEST_TIMEOUT,
+    targets = targets,
+    perTarget = options.int("in-flight-per-target", InFlightCap.PER_TARGET),
+    maxInFlight = options.optional("max-in-flight")?.toInt(),
+)
+
+/** Parses `--jmx-targets`, `--remote-pids`, `--remote-containers`, `--remote-{postgres,mongo,kafka}` and `--remote-ssh-opts`. */
+internal fun remoteTargets(options: Options): RemoteTargets = RemoteTargets(
+    jmxTargets = options.list("jmx-targets").map(Allocations.JmxTarget::parse),
+    processes = options.list("remote-pids").map(RemoteProcess::parse),
+    containers = options.list("remote-containers").map(RemoteContainer::parse),
+    postgres = options.optional("remote-postgres")?.let(RemoteStore::parse),
+    mongo = options.optional("remote-mongo")?.let(RemoteStore::parse),
+    kafka = options.optional("remote-kafka")?.let(RemoteStore::parse),
+    ssh = SshConfig.parse(options.optional("remote-ssh-opts")),
+)
+
 /**
- * What `--pids`, `--containers`, `--mongo`, `--postgres`, `--kafka` and `--published` name to capture beside a run;
- * `--sampler-cpus`, the CPUs the containers of the stores' sessions run on; `--catch-up-limit`, how long the
- * published stream is waited for after the drain; `--mode`, clean (the default) or diagnostic ([Resources.Mode]).
+ * What `--pids`, `--containers`, `--mongo`, `--postgres`, `--kafka`, `--published` and `--remote-*` / `--jmx-targets`
+ * name to capture beside a run; `--sampler-cpus`, the CPUs the containers of the stores' sessions run on;
+ * `--catch-up-limit`, how long the published stream is waited for after the drain; `--mode`, clean (the default) or
+ * diagnostic ([Resources.Mode]).
  */
-private fun resources(options: Options): Resources = Resources(
+internal fun resources(options: Options): Resources = Resources(
     processes = options.list("pids").associate { it.substringBefore(':') to it.substringAfter(':').toLong() },
     containers = options.list("containers"),
     mongoContainer = options.optional("mongo"),
@@ -396,6 +439,7 @@ private fun resources(options: Options): Resources = Resources(
     samplerCpus = options.optional("sampler-cpus"),
     mode = Resources.Mode.of(options.optional("mode")),
     catchUpLimitSeconds = options.int("catch-up-limit", Resources.DEFAULT_CATCH_UP_LIMIT_SECONDS),
+    remote = remoteTargets(options),
 )
 
 /**
@@ -449,7 +493,7 @@ private fun run(client: Client, targets: List<URI>, options: Options): Int {
     val resources = resources(options)
     val startedAt = Instant.now()
     val sampling = Sampling(resources)
-    val inFlight = InFlightCap.of(rate, TransferApi.REQUEST_TIMEOUT, targets.size)
+    val inFlight = inFlightCap(rate, targets.size, options)
     val measured = OpenLoop(
         client = client,
         mix = mix,

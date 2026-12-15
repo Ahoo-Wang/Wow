@@ -18,6 +18,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicLong
 
 /** The id of the seeded account [index]. */
 fun accountId(index: Int): String = "acc-%07d".format(index)
@@ -117,10 +118,32 @@ enum class Scenario(val description: String, val transfers: Boolean = false) {
     }
 }
 
-/** The HTTP client of a run, speaking [TransferApi]. */
-class Client(val http: HttpClient) {
+/**
+ * The HTTP client of a run, speaking [TransferApi]. Holds one or more independent [HttpClient] instances
+ * (`--http-clients`, each with its own `SelectorManager` thread) and dispatches requests round-robin across them.
+ */
+class Client(val clients: List<HttpClient>) {
+    init {
+        require(clients.isNotEmpty()) { "At least one HttpClient is required." }
+    }
+
+    constructor(http: HttpClient) : this(listOf(http))
+
+    /** The first client in the pool (for callers expecting a single [HttpClient]). */
+    val http: HttpClient get() = clients.first()
+
+    private val next = AtomicLong()
+
+    /** Picks the next [HttpClient] in round-robin order. */
+    internal fun pick(): HttpClient =
+        if (clients.size == 1) {
+            clients[0]
+        } else {
+            clients[Math.floorMod(next.getAndIncrement(), clients.size.toLong()).toInt()]
+        }
+
     fun send(request: HttpRequest): CompletableFuture<HttpResponse<String>> =
-        http.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+        pick().sendAsync(request, HttpResponse.BodyHandlers.ofString())
 
     /** A command: null once it reached its wait point. */
     fun command(request: HttpRequest): CompletableFuture<String?> =

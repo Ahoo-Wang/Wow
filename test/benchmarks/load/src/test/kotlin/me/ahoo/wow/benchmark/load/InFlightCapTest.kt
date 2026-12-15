@@ -48,10 +48,56 @@ class InFlightCapTest {
         assertThrows<IllegalArgumentException> { InFlightCap.of(0.0, Duration.ofSeconds(1), 1) }
         assertThrows<IllegalArgumentException> { InFlightCap.of(1.0, Duration.ofSeconds(1), 0) }
         assertThrows<IllegalArgumentException> { InFlightCap.of(1.0, Duration.ofSeconds(1), 1, perTarget = 0) }
+        assertThrows<IllegalArgumentException> { InFlightCap.of(1.0, Duration.ofSeconds(1), 1, maxInFlight = 0) }
         InFlightCap.of(
             1.0,
             Duration.ofSeconds(1),
             1
         ).toString().assert().isEqualTo("InFlightCap(cap=1, boundBy=rate x request timeout)")
+    }
+
+    @Test
+    fun `maxInFlight overrides both rate and per-target ceiling cleanly`() {
+        val lowOverride = InFlightCap.of(
+            rate = 5_000.0,
+            timeout = Duration.ofSeconds(30),
+            targets = 3,
+            perTarget = 8_192,
+            maxInFlight = 500,
+        )
+        lowOverride.cap.assert().isEqualTo(500)
+        lowOverride.boundBy.assert().isEqualTo(InFlightCap.BY_OVERRIDE)
+
+        val highOverride = InFlightCap.of(
+            rate = 10.0,
+            timeout = Duration.ofSeconds(30),
+            targets = 1,
+            maxInFlight = 20_000,
+        )
+        highOverride.cap.assert().isEqualTo(20_000)
+        highOverride.boundBy.assert().isEqualTo(InFlightCap.BY_OVERRIDE)
+    }
+
+    @Test
+    fun `CLI options wire in-flight-per-target default 2048, custom per-target, and max-in-flight override`() {
+        val defaultCap = inFlightCap(rate = 10_000.0, targets = 3, options = Options.parse(emptyList()))
+        defaultCap.cap.assert().isEqualTo(3 * InFlightCap.PER_TARGET)
+        defaultCap.boundBy.assert().isEqualTo(InFlightCap.BY_CEILING)
+
+        val perTarget = inFlightCap(
+            rate = 10_000.0,
+            targets = 3,
+            options = Options.parse(listOf("--in-flight-per-target=8192")),
+        )
+        perTarget.cap.assert().isEqualTo(3 * 8_192)
+        perTarget.boundBy.assert().isEqualTo(InFlightCap.BY_CEILING)
+
+        val overridden = inFlightCap(
+            rate = 10_000.0,
+            targets = 3,
+            options = Options.parse(listOf("--in-flight-per-target=8192", "--max-in-flight=12000")),
+        )
+        overridden.cap.assert().isEqualTo(12_000)
+        overridden.boundBy.assert().isEqualTo(InFlightCap.BY_OVERRIDE)
     }
 }
