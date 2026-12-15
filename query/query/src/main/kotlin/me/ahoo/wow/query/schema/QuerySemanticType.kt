@@ -199,6 +199,7 @@ internal data class Reference(
     val aggregateName: String? = null,
     val contextNameField: String? = null,
     val aggregateNameField: String? = null,
+    val tenantField: String? = null,
 ) : QuerySemanticType {
     init {
         val named = contextName != null || aggregateName != null
@@ -220,6 +221,9 @@ internal data class Reference(
             listOf(contextNameField, aggregateNameField).forEach {
                 require(it.matches(PROPERTY_NAME)) { "REFERENCE field [$it] must name a sibling property." }
             }
+        }
+        tenantField?.let {
+            require(it.matches(PROPERTY_NAME)) { "REFERENCE tenantField [$it] must name a sibling property." }
         }
     }
 

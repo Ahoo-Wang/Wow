@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:cca3b5f91bb79590b6508c00bd955b2e460fcb52cb9dcbd76ca88499032b0507",
+  "version" : "sha256:e0ef35296e370369c56a5d418af0be3d85163d8312e1bd642df2a58943135aac",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -468,7 +468,9 @@ Files from the user's project, shown inline:
     "nullable" : true,
     "sensitivity" : {
       "level" : "confidential",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {
@@ -486,7 +488,9 @@ Files from the user's project, shown inline:
     "nullable" : true,
     "sensitivity" : {
       "level" : "confidential",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {
@@ -561,7 +565,9 @@ Files from the user's project, shown inline:
     "nullable" : true,
     "sensitivity" : {
       "level" : "display",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {
@@ -984,7 +990,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:e05d13f2369bb4482ea8c25f811a6d41d26173863e6a737c921f5b3090fa6fcb",
+  "version" : "sha256:87f234767ca6ca531ea7fdeffe72d9ef5e0e48f3af7ab78366fbca2dba05d47b",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -1437,7 +1443,9 @@ Files from the user's project, shown inline:
     "nullable" : true,
     "sensitivity" : {
       "level" : "confidential",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {
@@ -1455,7 +1463,9 @@ Files from the user's project, shown inline:
     "nullable" : true,
     "sensitivity" : {
       "level" : "confidential",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {
@@ -1533,7 +1543,9 @@ Files from the user's project, shown inline:
     "nullable" : true,
     "sensitivity" : {
       "level" : "display",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {
@@ -1881,7 +1893,9 @@ Files from the user's project, shown inline:
     "nullable" : true,
     "sensitivity" : {
       "level" : "display",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {

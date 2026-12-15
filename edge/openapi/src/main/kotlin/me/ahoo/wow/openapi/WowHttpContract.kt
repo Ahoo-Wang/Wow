@@ -84,6 +84,9 @@ object WowHttpContract {
     const val TO_PARAMETER: String = "to"
     const val LIMIT_PARAMETER: String = "limit"
 
+    /** Optional tag filter query parameter of `GET /wow/dataset`. */
+    const val TAG_PARAMETER: String = "tag"
+
     /** The most commits a trace holds, and how many it holds when the request names no `limit`. */
     const val MAX_TRACE_LIMIT: Int = 1000
     const val DEFAULT_TRACE_LIMIT: Int = 100

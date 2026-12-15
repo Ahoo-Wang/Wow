@@ -122,6 +122,172 @@ public final class me/ahoo/wow/http/problem/Problem$Companion {
 	public static synthetic fun ofStatus$default (Lme/ahoo/wow/http/problem/Problem$Companion;Lorg/springframework/http/HttpStatus;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/http/problem/Problem;
 }
 
+public final class me/ahoo/wow/http/query/DatasetActionCall {
+	public final fun getBody ()Ltools/jackson/databind/node/ObjectNode;
+	public final fun getCaller ()Lme/ahoo/wow/api/caller/Caller;
+	public final fun getCommand ()Ljava/lang/String;
+	public final fun getDataset ()Lme/ahoo/wow/query/dataset/QueryDataset;
+	public final fun getField ()Ljava/lang/String;
+	public final fun getIfMatch ()Ljava/lang/String;
+	public final fun getRequestId ()Ljava/lang/String;
+	public final fun getTarget ()Lme/ahoo/wow/http/query/DatasetActionTarget;
+	public final fun getWait ()Ljava/lang/String;
+	public final fun getWaitTimeout ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/http/query/DatasetActionTarget {
+	public static final field Companion Lme/ahoo/wow/http/query/DatasetActionTarget$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getTenantId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetActionTarget;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetActionTarget;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/http/query/DatasetActionTarget$Companion {
+	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetActionTarget;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetActionTarget;
+	public static synthetic fun of$default (Lme/ahoo/wow/http/query/DatasetActionTarget$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/http/query/DatasetActionTarget;
+}
+
+public abstract interface class me/ahoo/wow/http/query/DatasetActionsProvider {
+	public static final field Companion Lme/ahoo/wow/http/query/DatasetActionsProvider$Companion;
+	public abstract fun actionsOf (Lme/ahoo/wow/query/dataset/QueryDataset;Lme/ahoo/wow/api/caller/Caller;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun hasActions (Lme/ahoo/wow/query/dataset/QueryDataset;)Z
+	public static fun ofManifests (Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/http/query/DatasetActionsProvider;
+	public static fun ofManifests (Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/http/query/DatasetActionsProvider;
+	public static fun ofManifests (Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/http/query/DatasetActionsProvider;
+	public fun readState (Lme/ahoo/wow/http/query/DatasetStatePreviewCall;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun send (Lme/ahoo/wow/http/query/DatasetActionCall;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class me/ahoo/wow/http/query/DatasetActionsProvider$Companion {
+	public final fun ofManifests (Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/http/query/DatasetActionsProvider;
+	public final fun ofManifests (Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/http/query/DatasetActionsProvider;
+	public final fun ofManifests (Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/http/query/DatasetActionsProvider;
+	public static synthetic fun ofManifests$default (Lme/ahoo/wow/http/query/DatasetActionsProvider$Companion;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lme/ahoo/wow/http/query/DatasetActionsProvider;
+}
+
+public final class me/ahoo/wow/http/query/DatasetCommandInput {
+	public static final field Companion Lme/ahoo/wow/http/query/DatasetCommandInput$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getFormat ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getNullable ()Z
+	public final fun getOptions ()Ljava/util/List;
+	public final fun getRequired ()Z
+	public final fun getType ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;Z)Lme/ahoo/wow/http/query/DatasetCommandInput;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;ZZ)Lme/ahoo/wow/http/query/DatasetCommandInput;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;ZZLjava/util/List;)Lme/ahoo/wow/http/query/DatasetCommandInput;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;ZZLjava/util/List;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetCommandInput;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;ZZLjava/util/List;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetCommandInput;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/http/query/DatasetCommandInput$Companion {
+	public final fun of (Ljava/lang/String;Ljava/lang/String;Z)Lme/ahoo/wow/http/query/DatasetCommandInput;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;ZZ)Lme/ahoo/wow/http/query/DatasetCommandInput;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;ZZLjava/util/List;)Lme/ahoo/wow/http/query/DatasetCommandInput;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;ZZLjava/util/List;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetCommandInput;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;ZZLjava/util/List;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetCommandInput;
+	public static synthetic fun of$default (Lme/ahoo/wow/http/query/DatasetCommandInput$Companion;Ljava/lang/String;Ljava/lang/String;ZZLjava/util/List;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/http/query/DatasetCommandInput;
+}
+
+public final class me/ahoo/wow/http/query/DatasetReferenceActions {
+	public static final field Companion Lme/ahoo/wow/http/query/DatasetReferenceActions$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDataset ()Ljava/lang/String;
+	public final fun getFields ()Ljava/util/List;
+	public final fun getVersion ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/http/query/DatasetReferenceActions;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/http/query/DatasetReferenceActions$Companion {
+	public final fun of (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/http/query/DatasetReferenceActions;
+}
+
+public final class me/ahoo/wow/http/query/DatasetReferenceCommand {
+	public static final field Companion Lme/ahoo/wow/http/query/DatasetReferenceCommand$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDangerous ()Ljava/lang/Boolean;
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getInputs ()Ljava/util/List;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getSummary ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/http/query/DatasetReferenceCommand;
+	public static final fun of (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetReferenceCommand;
+	public static final fun of (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetReferenceCommand;
+	public static final fun of (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Boolean;)Lme/ahoo/wow/http/query/DatasetReferenceCommand;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/http/query/DatasetReferenceCommand$Companion {
+	public final fun of (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/http/query/DatasetReferenceCommand;
+	public final fun of (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetReferenceCommand;
+	public final fun of (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetReferenceCommand;
+	public final fun of (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Boolean;)Lme/ahoo/wow/http/query/DatasetReferenceCommand;
+	public static synthetic fun of$default (Lme/ahoo/wow/http/query/DatasetReferenceCommand$Companion;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Boolean;ILjava/lang/Object;)Lme/ahoo/wow/http/query/DatasetReferenceCommand;
+}
+
+public final class me/ahoo/wow/http/query/DatasetReferenceField {
+	public static final field Companion Lme/ahoo/wow/http/query/DatasetReferenceField$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAggregate ()Ljava/lang/String;
+	public final fun getCommands ()Ljava/util/List;
+	public final fun getContext ()Ljava/lang/String;
+	public final fun getField ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getStatePreview ()Z
+	public final fun getTenantField ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/http/query/DatasetReferenceField;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetReferenceField;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetReferenceField;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Z)Lme/ahoo/wow/http/query/DatasetReferenceField;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/http/query/DatasetReferenceField$Companion {
+	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/http/query/DatasetReferenceField;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetReferenceField;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetReferenceField;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Z)Lme/ahoo/wow/http/query/DatasetReferenceField;
+	public static synthetic fun of$default (Lme/ahoo/wow/http/query/DatasetReferenceField$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lme/ahoo/wow/http/query/DatasetReferenceField;
+}
+
+public final class me/ahoo/wow/http/query/DatasetStatePreview {
+	public static final field Companion Lme/ahoo/wow/http/query/DatasetStatePreview$Companion;
+	public final fun getBody ()[B
+	public final fun getETag ()Ljava/lang/String;
+	public final fun getNotModified ()Z
+	public static final fun notModified (Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetStatePreview;
+	public static final fun ok ([B)Lme/ahoo/wow/http/query/DatasetStatePreview;
+	public static final fun ok ([BLjava/lang/String;)Lme/ahoo/wow/http/query/DatasetStatePreview;
+}
+
+public final class me/ahoo/wow/http/query/DatasetStatePreview$Companion {
+	public final fun notModified (Ljava/lang/String;)Lme/ahoo/wow/http/query/DatasetStatePreview;
+	public final fun ok ([B)Lme/ahoo/wow/http/query/DatasetStatePreview;
+	public final fun ok ([BLjava/lang/String;)Lme/ahoo/wow/http/query/DatasetStatePreview;
+	public static synthetic fun ok$default (Lme/ahoo/wow/http/query/DatasetStatePreview$Companion;[BLjava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/http/query/DatasetStatePreview;
+}
+
+public final class me/ahoo/wow/http/query/DatasetStatePreviewCall {
+	public final fun getCaller ()Lme/ahoo/wow/api/caller/Caller;
+	public final fun getDataset ()Lme/ahoo/wow/query/dataset/QueryDataset;
+	public final fun getField ()Ljava/lang/String;
+	public final fun getIfNoneMatch ()Ljava/lang/String;
+	public final fun getTarget ()Lme/ahoo/wow/http/query/DatasetActionTarget;
+}
+
 public final class me/ahoo/wow/http/query/QueryStreams {
 	public static final field COMPLETE Ljava/lang/String;
 	public static final field Companion Lme/ahoo/wow/http/query/QueryStreams$Companion;

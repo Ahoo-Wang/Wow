@@ -84,6 +84,7 @@ private fun requireSemanticType(
             value.requireScalarOf(ID_TYPES) { "REFERENCE of [$path] requires a string or integer field." }
             semantic.contextNameField?.let { siblings.requireSingleString(it, "REFERENCE contextNameField", path) }
             semantic.aggregateNameField?.let { siblings.requireSingleString(it, "REFERENCE aggregateNameField", path) }
+            semantic.tenantField?.let { siblings.requireSingleString(it, "REFERENCE tenantField", path) }
         }
         QuerySemanticType.Unknown -> throw QuerySchemaConflictException("Semantic type of [$path] is unknown.")
         else -> Unit

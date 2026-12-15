@@ -51,6 +51,7 @@ import me.ahoo.wow.query.cache.QueryCountCache
 import me.ahoo.wow.query.descriptor.ConstraintDescriptor
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
+import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.mask.Drops
@@ -67,9 +68,11 @@ import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
+import me.ahoo.wow.query.schema.QuerySchemaException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.describe
 import me.ahoo.wow.query.schema.withConstraints
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.observe
@@ -167,6 +170,12 @@ interface QueryGateway {
      * subject and asks the [ReadAuthorizer], without loading the schema.
      */
     suspend fun allowsDescribe(caller: QueryCaller): Boolean = true
+
+    /**
+     * The descriptor's [version][QueryModelDescriptor.version] on [entry] once [allowsDescribe] has already authorized
+     * the caller, or `null` when the model's schema is unavailable now.
+     */
+    suspend fun describeVersionUnchecked(entry: QueryEntry, defaultListSize: Int? = null): String? = null
 
     /**
      * The single-aggregate visibility check of the policy chain: [record], the snapshot-shaped record of
@@ -327,6 +336,19 @@ class DefaultQueryGateway(
     }
 
     override suspend fun allowsDescribe(caller: QueryCaller): Boolean = admission.allowsDescribe(caller)
+
+    override suspend fun describeVersionUnchecked(entry: QueryEntry, defaultListSize: Int?): String? = try {
+        schemaProvider.schema().describe(entryPolicy.budget(entry), defaultListSize)
+            .withConstraints(constraints).version
+    } catch (_: QueryDatasetUnavailableException) {
+        null
+    } catch (_: QuerySchemaException) {
+        null
+    } catch (_: QueryStorageUnavailableException) {
+        null
+    } catch (_: StorageUnavailableException) {
+        null
+    }
 
     /**
      * Reads each backend record by [records], else masks it by the schema's response masks: every caller sees masked

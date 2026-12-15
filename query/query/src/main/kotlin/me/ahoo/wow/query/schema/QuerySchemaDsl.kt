@@ -99,8 +99,9 @@ class QueryFieldDeclarationBuilder {
     }
 
     /** The value is the id of an aggregate: [aggregateName] of the bounded context [contextName] (`REFERENCE`). */
-    fun reference(contextName: String, aggregateName: String) {
-        semantic(Reference(contextName = contextName, aggregateName = aggregateName))
+    @JvmOverloads
+    fun reference(contextName: String, aggregateName: String, tenantField: String? = null) {
+        semantic(Reference(contextName = contextName, aggregateName = aggregateName, tenantField = tenantField))
     }
 
     fun description(value: String) {

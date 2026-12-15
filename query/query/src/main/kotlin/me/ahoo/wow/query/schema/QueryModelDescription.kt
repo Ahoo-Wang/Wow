@@ -32,10 +32,12 @@ import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.paged
+import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
 import me.ahoo.wow.query.descriptor.AggregationLimitsDescriptor
 import me.ahoo.wow.query.descriptor.AnalysisDescriptor
 import me.ahoo.wow.query.descriptor.AnalysisSortDescriptor
 import me.ahoo.wow.query.descriptor.ConstraintDescriptor
+import me.ahoo.wow.query.descriptor.DatasetAccessDescriptor
 import me.ahoo.wow.query.descriptor.DynamicFieldDescriptor
 import me.ahoo.wow.query.descriptor.ElementDescriptor
 import me.ahoo.wow.query.descriptor.EnumValueDescriptor
@@ -92,6 +94,8 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
     private val allowExpensive = budget?.allowExpensiveOperators ?: true
     private val identity = schema.profile?.identityField?.path
 
+    private val dataset = (schema.profile as? DatasetQueryModelProfile)?.dataset
+
     /** Whether the storage pages by keyset at all: admission rejects every cursor query where it does not. */
     private val keyset = schema.storage.paging.keyset != SupportMode.NONE
 
@@ -101,6 +105,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
         val fields = paths.keys.filter { it.keyCount == 0 && it.segments.last() != QueryPathSegment.Item }
             .map { it.logicalPath() }.distinct()
             .mapNotNull { path -> schema.field(QueryField(path))?.let(::field) }
+        val sortedFields = fields.sortedBy { it.path }
         // A cursor orders by the model's unique key last, so every field of it must order a cursor.
         val cursorFields = fields.filter { it.sort.cursor }.mapTo(hashSetOf()) { it.path }
         val cursor = identity != null && schema.cursorUniqueKey().all { it.path in cursorFields }
@@ -111,7 +116,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
             record = record(fields, cursor),
             limits = limits(defaultListSize),
             analysis = analysis(),
-            fields = fields.sortedBy { it.path },
+            fields = sortedFields,
             elements = fields.filter { it.path in elementFields }.map {
                 val aggregatable = allowExpensive && !elementFields.getValue(it.path).purelyProtected
                 ElementDescriptor(it.path, filter = true, aggregate = aggregatable, search = elementSearch(it.path))
@@ -122,8 +127,18 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
                 .mapNotNull(::dynamic)
                 .sortedBy { it.pattern },
             constraints = constraints(cursor, parallelArraySortFields(fields), absentAsMissingFields(fields)),
+            metrics = dataset?.metrics?.takeIf { it.isNotEmpty() },
+            access = datasetAccess(sortedFields),
         )
         return described.copy(version = versionOf(described))
+    }
+
+    private fun datasetAccess(fields: List<FieldDescriptor>): DatasetAccessDescriptor? {
+        val ds = dataset ?: return null
+        val scoped = ds.scope.access != null || ds.scope.owner != null || ds.scope.space != null
+        val maskedColumns = fields.filter { it.sensitivity != null }.map { it.path }.takeIf { it.isNotEmpty() }
+        if (!scoped && maskedColumns == null) return null
+        return DatasetAccessDescriptor(scoped = scoped, maskedColumns = maskedColumns)
     }
 
     private val elementFields = mutableMapOf<String, QueryFieldSchema>()
@@ -137,19 +152,27 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
         if (QueryCapability.ELEMENT_SCOPE in capabilities) elementFields[path] = field
         val value = field.value
         val effective = field.effective
+        val semantic = value.sharedSemantic()
         return FieldDescriptor(
             path = path,
             role = role(path),
             types = value.typesInOrder(),
             kind = value.kind,
             nullable = value.nullable,
-            semantic = value.sharedSemantic(),
+            semantic = semantic,
             enum = value.enumValues?.takeUnless { field.protected }
                 ?.map { EnumValueDescriptor(it, value.enumDescriptions[it]) },
             title = value.title,
             description = value.description,
             sensitivity = (value.maskRule?.level ?: field.protection?.takeUnless { value.kind == QueryValueKind.OBJECT })
-                ?.let { SensitivityDescriptor(it, field.comparable) },
+                ?.let { level ->
+                    SensitivityDescriptor(
+                        level = level,
+                        comparable = field.comparable,
+                        aggregatable = false,
+                        mask = value.maskRule?.mask?.let(::maskName),
+                    )
+                },
             project = projectable,
             filter = FieldFilterDescriptor(effective.operators(allowExpensive)),
             sort = sortOf(field, keyset),
@@ -157,7 +180,19 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
             scope = field.elementAncestors?.lastOrNull()?.path,
             deprecated = schema.definition.deprecations[field.logicalField],
             aliases = aliasesByField[field.logicalField].orEmpty(),
+            exactNumber = exactNumberOf(field, semantic),
+            group = dataset?.fieldGroups?.get(field.logicalField),
         )
+    }
+
+    private fun exactNumberOf(field: QueryFieldSchema, semantic: QuerySemanticType?): Boolean? =
+        dataset?.exactNumbers?.get(field.logicalField) ?: if (semantic is NumericFormat) true else null
+
+    private fun maskName(mask: QueryMask): String = when (mask) {
+        QueryMask.FULL -> "full"
+        is QueryMask.Keep -> "keep"
+        QueryMask.Redact -> "redact"
+        is QueryMask.Strategy -> if ('.' in mask.name || '$' in mask.name) "custom" else mask.name
     }
 
     private val aliasesByField: Map<QueryField<*>, List<String>> by lazy {

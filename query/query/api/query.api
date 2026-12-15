@@ -318,12 +318,17 @@ public final class me/ahoo/wow/query/dataset/QueryDataset {
 	public final fun getBackend ()Ljava/lang/String;
 	public final fun getDatasetName ()Lme/ahoo/wow/api/read/DatasetName;
 	public final fun getDeclaration ()Lme/ahoo/wow/query/schema/QuerySchemaDeclaration;
+	public final fun getDescription ()Ljava/lang/String;
 	public final fun getEventTime ()Lme/ahoo/wow/api/query/QueryField;
+	public final fun getExactNumbers ()Ljava/util/Map;
+	public final fun getFieldGroups ()Ljava/util/Map;
 	public final fun getIdentity ()Lme/ahoo/wow/api/query/QueryField;
 	public final fun getLineage ()Lme/ahoo/wow/query/dataset/QueryDatasetLineage;
+	public final fun getMetrics ()Ljava/util/List;
 	public final fun getName ()Lme/ahoo/wow/api/aggregate/AggregateType;
 	public final fun getScope ()Lme/ahoo/wow/query/dataset/QueryDatasetScope;
 	public final fun getStorage ()Ltools/jackson/databind/node/ObjectNode;
+	public final fun getTags ()Ljava/util/List;
 	public final fun getTitle ()Ljava/lang/String;
 	public final fun getUnavailable ()Ljava/lang/String;
 	public fun hashCode ()I
@@ -403,15 +408,23 @@ public final class me/ahoo/wow/query/dataset/QueryDatasetBuilder {
 	public final fun access (Ljava/lang/String;Ljava/lang/String;)V
 	public final fun accessSource (Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;)V
 	public final fun build ()Lme/ahoo/wow/query/dataset/QueryDataset;
+	public final fun description (Ljava/lang/String;)V
 	public final fun eventTime (Ljava/lang/String;)V
+	public final fun exactNumber (Ljava/lang/String;)V
+	public final fun exactNumber (Ljava/lang/String;Z)V
+	public static synthetic fun exactNumber$default (Lme/ahoo/wow/query/dataset/QueryDatasetBuilder;Ljava/lang/String;ZILjava/lang/Object;)V
 	public final fun field (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public final fun fieldGroup (Ljava/lang/String;Ljava/lang/String;)V
 	public final fun identity (Ljava/lang/String;)V
 	public final fun lineage (Lme/ahoo/wow/query/dataset/QueryDatasetLineage;)V
+	public final fun metric (Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;)V
 	public final fun owner (Ljava/lang/String;)V
 	public final fun sensitive (Ljava/lang/String;Lme/ahoo/wow/api/query/annotation/SensitivityLevel;Lme/ahoo/wow/query/schema/QueryMask;Lme/ahoo/wow/query/schema/MaskStrategyResolver;)V
 	public static synthetic fun sensitive$default (Lme/ahoo/wow/query/dataset/QueryDatasetBuilder;Ljava/lang/String;Lme/ahoo/wow/api/query/annotation/SensitivityLevel;Lme/ahoo/wow/query/schema/QueryMask;Lme/ahoo/wow/query/schema/MaskStrategyResolver;ILjava/lang/Object;)V
 	public final fun space (Ljava/lang/String;)V
 	public final fun storage (Ltools/jackson/databind/node/ObjectNode;)V
+	public final fun tags (Ljava/util/Collection;)V
+	public final fun tags ([Ljava/lang/String;)V
 	public final fun tenant (Ljava/lang/String;)V
 	public final fun tenantless ()V
 	public final fun title (Ljava/lang/String;)V
@@ -642,6 +655,33 @@ public final class me/ahoo/wow/query/dataset/QueryDatasets {
 }
 
 public final class me/ahoo/wow/query/dataset/QueryDatasets$Companion {
+}
+
+public final class me/ahoo/wow/query/descriptor/SemanticMetricDescriptor {
+	public static final field Companion Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getGroup ()Ljava/lang/String;
+	public final fun getMetric ()Lme/ahoo/wow/api/query/AggregationMetric;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getSemantic ()Lme/ahoo/wow/query/schema/QuerySemanticType;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationMetric;)Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationMetric;Ljava/lang/String;)Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationMetric;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationMetric;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/query/schema/QuerySemanticType;)Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationMetric;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/query/schema/QuerySemanticType;Ljava/lang/String;)Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/query/descriptor/SemanticMetricDescriptor$Companion {
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationMetric;)Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationMetric;Ljava/lang/String;)Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationMetric;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationMetric;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/query/schema/QuerySemanticType;)Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationMetric;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/query/schema/QuerySemanticType;Ljava/lang/String;)Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;
+	public static synthetic fun of$default (Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor$Companion;Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationMetric;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/query/schema/QuerySemanticType;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;
 }
 
 public abstract interface class me/ahoo/wow/query/error/QueryError {
@@ -1254,6 +1294,8 @@ public final class me/ahoo/wow/query/schema/QueryFieldDeclarationBuilder {
 	public final fun nullable (Z)V
 	public final fun property (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public final fun reference (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun reference (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public static synthetic fun reference$default (Lme/ahoo/wow/query/schema/QueryFieldDeclarationBuilder;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V
 	public final fun required (Z)V
 	public final fun semantic (Lme/ahoo/wow/query/schema/QuerySemanticType;)V
 	public final fun temporalEpoch (Ljava/util/concurrent/TimeUnit;)V
