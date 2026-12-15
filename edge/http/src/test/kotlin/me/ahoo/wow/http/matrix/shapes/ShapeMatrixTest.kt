@@ -48,4 +48,23 @@ class ShapeMatrixTest {
 
     @Test
     fun `the known differences name existing cells, each once, each a difference`() = matrix.checkKnown()
+
+    @Test
+    fun `the TypeScript shape-matrix fixture holds every started row and no extra entries`() {
+        val file = ShapeTypeScriptFixture.PATH.toFile()
+        if (ShapeTypeScriptFixture.UPDATE) {
+            file.parentFile.mkdirs()
+            file.writeText(ShapeTypeScriptFixture.expectedText(ShapeRows.ALL))
+        } else {
+            val expected = ShapeTypeScriptFixture.expectedTree(ShapeRows.ALL)
+            val existing = ShapeTypeScriptFixture.existingTree()
+            if (existing != expected) {
+                throw AssertionError(
+                    "run ./gradlew :http:test --tests ${javaClass.name} -Dwow-test.snapshot.update=true " +
+                        "and pnpm exec prettier --write typescript/wow-generator/test/fixtures/shape-matrix.json " +
+                        "to rewrite ${ShapeTypeScriptFixture.PATH}",
+                )
+            }
+        }
+    }
 }

@@ -29,6 +29,13 @@ enum class ShapeColumn(override val key: String) : MatrixKey {
      */
     BUILD("build"),
 
+    /**
+     * The Manifest compatibility gate (`ManifestCompatibility.compare`): compares against the row's baseline when one
+     * is declared (e.g. #7706 Java reference vs primitive additions), or verifies self-compatibility of every accepted
+     * shape with zero changes.
+     */
+    COMPATIBILITY_GATE("compatibility-gate"),
+
     /** `ManifestLoader.load` over the fragment the node's class path holds. */
     START("start"),
 
@@ -46,6 +53,13 @@ enum class ShapeColumn(override val key: String) : MatrixKey {
      * takes them: the state's when the node assembles its sinks, an event's at its first record.
      */
     PUBLISHED_STREAM("published-stream"),
+
+    /**
+     * The TypeScript generator's contract (`typescript/wow-generator/test/fixtures/shape-matrix.json`): holds the
+     * live started Manifest byte-for-byte to the fixture that `wow-generator`'s `shapeMatrix.test.ts` generates and
+     * type-checks.
+     */
+    TYPESCRIPT_GENERATOR("typescript-generator"),
     ;
 
     override fun toString(): String = key
@@ -99,6 +113,7 @@ object ShapePhrases {
     const val ANY_GETTER_VALUES = "any-getter-values"
     const val SCHEMA_PARITY = "schema-parity"
     const val UNHELD_MEMBER = "unheld-member"
+    const val COMPATIBILITY_BREAKING = "compatibility-breaking"
 
     /** Any refusal: what a row expects of a column where the rule refuses and names no wording yet. */
     const val ANY = "any"
@@ -116,6 +131,7 @@ object ShapePhrases {
         ANY_GETTER_VALUES to listOf("Sensitive values among the entries of an any-getter"),
         SCHEMA_PARITY to listOf("Generated schemas disagree with what Wow's JSON writes"),
         UNHELD_MEMBER to listOf("that Wow's JSON does not write and read back"),
+        COMPATIBILITY_BREAKING to listOf("BREAKING ", "UNREADABLE "),
     )
 
     /** The slug of the phrase [message] holds, else the whole message. */
@@ -141,22 +157,42 @@ class ShapeCase(
     val declaration: Declaration?,
     val fragment: Manifest?,
     val stored: Stored,
-    val expected: Map<ShapeColumn, ShapeAnswer>,
+    expected: Map<ShapeColumn, ShapeAnswer>,
     val paths: Map<String, Any?> = emptyMap(),
+    val baseline: Declaration? = null,
 ) : MatrixKey {
+    val expected: Map<ShapeColumn, ShapeAnswer> = withDownstreamDefaults(expected)
+
     init {
         require(declaration != null || fragment != null) { "$key holds no shape: give a declaration or a fragment." }
-        require(expected.keys == ShapeColumn.entries.toSet()) { "$key answers every column: ${expected.keys}." }
+        require(this.expected.keys == ShapeColumn.entries.toSet()) {
+            "$key answers every column: ${this.expected.keys}."
+        }
     }
 
     override fun toString(): String = key
+
+    private companion object {
+        fun withDownstreamDefaults(given: Map<ShapeColumn, ShapeAnswer>): Map<ShapeColumn, ShapeAnswer> {
+            val defaultDownstream = if (given[ShapeColumn.START] == ShapeAnswer.Accepted) {
+                ShapeAnswer.Accepted
+            } else {
+                ShapeAnswer.NotStarted
+            }
+            return buildMap {
+                putAll(given)
+                putIfAbsent(ShapeColumn.COMPATIBILITY_GATE, defaultDownstream)
+                putIfAbsent(ShapeColumn.TYPESCRIPT_GENERATOR, defaultDownstream)
+            }
+        }
+    }
 }
 
 /**
  * The classes of one aggregate's fragment, as the compiler names them for the build to complete: its [state], the one
- * event [event] its stream holds, the one [command] it decides, if any, with the property its `@OccurredAt` marks
- * ([occurredAt], which the compiler writes into the fragment), and the schemas the module declares ([overrides],
- * `wow { schemaOverrides }`).
+ * event [event] its stream holds, the one [command] it decides, if any, with its optional wire [commandName] and the
+ * property its `@OccurredAt` marks ([occurredAt], which the compiler writes into the fragment), and the schemas the
+ * module declares ([overrides], `wow { schemaOverrides }`).
  */
 class Declaration(
     val state: Class<*>,
@@ -164,6 +200,7 @@ class Declaration(
     val overrides: Map<String, String> = emptyMap(),
     val command: Class<*>? = null,
     val occurredAt: String? = null,
+    val commandName: String? = null,
 )
 
 /**

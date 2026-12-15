@@ -32,11 +32,14 @@ import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
+import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.ManifestCompatibility
 import me.ahoo.wow.manifest.tools.ManifestJson
 import me.ahoo.wow.manifest.tools.ManifestTools
 import me.ahoo.wow.query.engine.CommittedStates
@@ -57,19 +60,58 @@ import tools.jackson.databind.node.ObjectNode
 import java.io.File
 import java.net.URLClassLoader
 import java.nio.file.Files
+import java.nio.file.Path
 
 /** What [column] answers for [case]: the column's own entry, on what the columns before it gave. */
 fun answerOf(case: ShapeCase, column: ShapeColumn): ShapeAnswer = when (column) {
     ShapeColumn.BUILD -> refusing { built(case) }
+    ShapeColumn.COMPATIBILITY_GATE -> refusing { compatibilityOf(case) }
     ShapeColumn.START -> refusing { if (started(case) == null) ShapeAnswer.NotStarted else ShapeAnswer.Accepted }
+    ShapeColumn.TYPESCRIPT_GENERATOR -> refusing { typeScriptFixtureOf(case) }
     else -> {
-        val manifest = try {
-            started(case)
-        } catch (_: Exception) {
-            null
-        }
+        val manifest = tryStarted(case)
         if (manifest == null) ShapeAnswer.NotStarted else refusing { ShapeNode(manifest, case).read(column) }
     }
+}
+
+private fun tryStarted(case: ShapeCase): Manifest? = try {
+    started(case)
+} catch (_: Exception) {
+    null
+}
+
+/**
+ * The Manifest compatibility gate (`ManifestCompatibility.compare`): compares [case]'s baseline against its current
+ * Manifest when [ShapeCase.baseline] is set, otherwise asserts self-compatibility with zero reported changes.
+ */
+private fun compatibilityOf(case: ShapeCase): ShapeAnswer {
+    val current = tryStarted(case) ?: return ShapeAnswer.NotStarted
+    val baseline = case.baseline?.let { startedOn(completed(it)) } ?: current
+    val report = ManifestCompatibility.compare(baseline, current)
+    return when {
+        report.failed -> ShapeAnswer.Refused(ShapePhrases.of(report.render()))
+        case.baseline == null && report.changes.isNotEmpty() -> ShapeAnswer.Refused(report.render())
+        else -> ShapeAnswer.Accepted
+    }
+}
+
+/**
+ * Verifies [case]'s started Manifest matches the committed entry in `typescript/wow-generator/test/fixtures/shape-matrix.json`
+ * that `wow-generator`'s `shapeMatrix.test.ts` generates and type-checks.
+ */
+private fun typeScriptFixtureOf(case: ShapeCase): ShapeAnswer {
+    val current = tryStarted(case) ?: return ShapeAnswer.NotStarted
+    val actual = WowJson.mapper.valueToTree<JsonNode>(ManifestTree.write(current))
+    val expected = ShapeTypeScriptFixture.entryOf(case.key)
+        ?: return ShapeAnswer.Refused(
+            "missing ${case.key} in ${ShapeTypeScriptFixture.PATH}: run with -Dwow-test.snapshot.update=true",
+        )
+    if (expected != actual) {
+        return ShapeAnswer.Refused(
+            "${case.key} drifted from ${ShapeTypeScriptFixture.PATH}: run with -Dwow-test.snapshot.update=true",
+        )
+    }
+    return ShapeAnswer.Accepted
 }
 
 /** [read]'s answer, or the refusal its exception says ([ShapePhrases]), its causes' messages included. */
@@ -108,6 +150,12 @@ internal fun completed(declaration: Declaration): Manifest {
 private fun compilerFragment(declaration: Declaration): Manifest {
     val fragment = fragmentOf(state = declaration.state.name, event = declaration.event.name, defs = emptyMap())
     val command = declaration.command ?: return fragment
+    val name = declaration.commandName ?: command.simpleName
+    val routes = if (declaration.commandName != null) {
+        listOf(RouteManifest("POST", "/${Shapes.CONTEXT}/${Shapes.AGGREGATE}/{id}/${name.lowercase()}"))
+    } else {
+        emptyList()
+    }
     return fragment.copyWith(
         contexts = fragment.contexts.map { context ->
             context.copyWith(
@@ -115,8 +163,9 @@ private fun compilerFragment(declaration: Declaration): Manifest {
                     it.copyWith(
                         commands = listOf(
                             CommandManifest(
-                                command.simpleName,
+                                name,
                                 schema = Manifest.schemaRef(command.name),
+                                routes = routes,
                                 occurredAtProperty = declaration.occurredAt,
                             ),
                         ),
@@ -314,5 +363,44 @@ private class ShapeNode(manifest: Manifest, private val case: ShapeCase) {
             val name = pointer.substringAfterLast('/')
             (parent as? ObjectNode)?.remove(name)
         }
+    }
+}
+
+/**
+ * Committed cross-stack fixture (`typescript/wow-generator/test/fixtures/shape-matrix.json`) linking the JVM shape
+ * matrix's started Manifests to `wow-generator`'s TypeScript compilation tests without reading `.kt` paths from TS.
+ */
+internal object ShapeTypeScriptFixture {
+    val PATH: Path = Path.of("..", "..", "typescript", "wow-generator", "test", "fixtures", "shape-matrix.json")
+    val UPDATE: Boolean = System.getProperty("wow-test.snapshot.update").equals("true", ignoreCase = true)
+
+    private val loaded: Map<String, JsonNode> by lazy { readEntries() }
+
+    fun entryOf(key: String): JsonNode? = loaded[key]
+
+    fun expectedTree(rows: List<ShapeCase>): JsonNode {
+        val entries = linkedMapOf<String, Any?>()
+        rows.forEach { row ->
+            val manifest = tryStarted(row) ?: return@forEach
+            entries[row.key] = ManifestTree.write(manifest)
+        }
+        return WowJson.mapper.valueToTree(entries)
+    }
+
+    fun expectedText(rows: List<ShapeCase>): String =
+        ManifestJson.pretty(WowJson.mapper.treeToValue(expectedTree(rows), Map::class.java)) + "\n"
+
+    fun existingTree(): JsonNode? {
+        val file = PATH.toFile()
+        if (!file.isFile) return null
+        return WowJson.mapper.readTree(file)
+    }
+
+    private fun readEntries(): Map<String, JsonNode> {
+        val tree = existingTree() ?: return emptyMap()
+        if (!tree.isObject) return emptyMap()
+        val entries = linkedMapOf<String, JsonNode>()
+        tree.properties().forEach { (key, value) -> entries[key] = value }
+        return entries
     }
 }
