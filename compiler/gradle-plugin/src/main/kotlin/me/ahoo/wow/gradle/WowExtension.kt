@@ -167,9 +167,13 @@ abstract class WowExtension {
      * `ForbiddenImport` for non-deterministic clock and random reads) to `detektMain` when the Detekt Gradle plugin
      * (`io.gitlab.arturbosch.detekt`) is applied to this module (`true` by default).
      *
-     * Does nothing when Detekt is not applied (the plugin never adds a Detekt dependency). Wow's purity config is
-     * layered before the project's own `detekt { config }` files so any custom rules in the project's configuration
-     * take precedence. Set to `false` to opt out completely.
+     * Does nothing when Detekt is not applied (the plugin never adds a Detekt dependency). When Detekt is applied,
+     * `detektMain` also excludes `<buildDir>/generated` (such as KSP-generated `*Model.kt` and `*StateProperties.kt`)
+     * from its source inputs without replacing user exclusions. Wow's purity config is layered before the project's
+     * own `detekt { config }` files so any custom rules or `excludes` in the project's configuration take precedence;
+     * non-aggregate adapters in a domain module (such as `@ServiceRoute` handlers) that legitimately read a clock or
+     * random source can annotate locally with `@Suppress("ForbiddenMethodCall")` / `@file:Suppress("ForbiddenImport")`.
+     * Set to `false` to opt out of the purity rules completely.
      */
     abstract val detektPurity: Property<Boolean>
 }

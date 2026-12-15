@@ -17,13 +17,17 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.Directory
 import org.gradle.api.file.FileCollection
+import org.gradle.api.file.FileTreeElement
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
+import org.gradle.api.specs.Spec
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.SourceTask
 import org.gradle.api.tasks.TaskAction
 
 /**
@@ -35,7 +39,11 @@ import org.gradle.api.tasks.TaskAction
  * applied and accesses `DetektExtension.getConfig()` and `Detekt.getConfig()` through their public Gradle
  * [ConfigurableFileCollection] signatures. Wow's purity YAML is layered before the project's own `detekt { config }`
  * files so Detekt's `CompositeConfig` lets user overrides take precedence. Setting [WowExtension.detektPurity] to
- * `false` opts out completely.
+ * `false` opts out of the purity rules completely.
+ *
+ * When wiring `detektMain`, the plugin also excludes `<buildDir>/generated` (such as KSP-generated `*Model.kt` and
+ * `*StateProperties.kt` under `build/generated/ksp/main/kotlin`) from the task's [SourceTask] inputs so project rules
+ * like `detekt-formatting` never scan generated sources (#9545).
  */
 internal object DetektPurity {
     const val DETEKT_PLUGIN_ID = "io.gitlab.arturbosch.detekt"
@@ -44,6 +52,8 @@ internal object DetektPurity {
     const val WRITE_CONFIG_TASK = "writeWowDetektPurityConfig"
     const val RESOURCE_PATH = "/META-INF/wow/detekt-purity.yml"
     const val OUTPUT_FILE = "wow/detekt-purity.yml"
+    const val GENERATED_DIRECTORY = "generated"
+    const val GENERATED_SOURCES_PATTERN = "**/build/generated/**"
 
     private val bundledYaml: String by lazy {
         DetektPurity::class.java.getResourceAsStream(RESOURCE_PATH)!!.bufferedReader(Charsets.UTF_8).use {
@@ -74,9 +84,10 @@ internal object DetektPurity {
             if (enabled) enabledFiles else emptyFiles
         }
         val extensionConfig = project.extensions.findByName(DETEKT_EXTENSION)?.let(::configOf)
+        val generatedDir = project.layout.buildDirectory.dir(GENERATED_DIRECTORY)
         project.tasks.configureEach { task ->
             if (task.name == DETEKT_MAIN_TASK) {
-                attach(task, purityFiles, extensionConfig)
+                attach(task, purityFiles, extensionConfig, generatedDir)
             }
         }
     }
@@ -84,12 +95,13 @@ internal object DetektPurity {
     /**
      * Attaches [purityFiles] before [extensionConfig] on [task]'s `config` [ConfigurableFileCollection], preserving
      * the extension's own config files while letting user rules override Wow's purity defaults in Detekt's
-     * `CompositeConfig`.
+     * `CompositeConfig`. Also excludes generated sources under [generatedDir] when [task] is a [SourceTask].
      */
     internal fun attach(
         task: Task,
         purityFiles: Provider<FileCollection>,
         extensionConfig: ConfigurableFileCollection?,
+        generatedDir: Provider<Directory>,
     ) {
         val taskConfig = configOf(task) ?: return
         if (extensionConfig != null) {
@@ -97,6 +109,20 @@ internal object DetektPurity {
         } else {
             taskConfig.from(purityFiles)
         }
+        if (task is SourceTask) {
+            excludeGeneratedSources(task, generatedDir)
+        }
+    }
+
+    /**
+     * Additively excludes generated sources under [generatedDir] from [task] without overwriting user-defined
+     * exclusions. Adds both the relative pattern [GENERATED_SOURCES_PATTERN] and [GeneratedDirectorySpec] because
+     * KSP registers `build/generated/ksp/main/kotlin` directly as a source root, where a `FileTreeElement`'s relative
+     * path starts at the Kotlin package rather than `build/generated/`.
+     */
+    internal fun excludeGeneratedSources(task: SourceTask, generatedDir: Provider<Directory>) {
+        task.exclude(GENERATED_SOURCES_PATTERN)
+        task.exclude(GeneratedDirectorySpec(generatedDir))
     }
 
     /** Returns `getConfig()` of a Detekt extension or task as a [ConfigurableFileCollection], or `null` if absent. */
@@ -104,6 +130,19 @@ internal object DetektPurity {
         val getter = target.javaClass.methods.firstOrNull { it.name == "getConfig" && it.parameterCount == 0 }
             ?: return null
         return getter.invoke(target) as? ConfigurableFileCollection
+    }
+
+    /**
+     * Configuration-cache safe [Spec] matching any [FileTreeElement] located under [generatedDir]. Captures only the
+     * lazy [Provider] of `<buildDir>/generated`, never a [Project] or [Task].
+     */
+    internal class GeneratedDirectorySpec(
+        private val generatedDir: Provider<Directory>,
+    ) : Spec<FileTreeElement> {
+        override fun isSatisfiedBy(element: FileTreeElement): Boolean {
+            val generatedPath = generatedDir.get().asFile.canonicalFile.toPath()
+            return element.file.canonicalFile.toPath().startsWith(generatedPath)
+        }
     }
 
     /** Writes the bundled `detekt-purity.yml` to [outputFile] on demand; configuration-cache compatible. */

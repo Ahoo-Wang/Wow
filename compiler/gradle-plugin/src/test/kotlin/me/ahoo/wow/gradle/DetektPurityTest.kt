@@ -16,13 +16,16 @@ package me.ahoo.wow.gradle
 import io.gitlab.arturbosch.detekt.Detekt
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
 import me.ahoo.test.asserts.assert
+import org.gradle.api.DefaultTask
 import org.gradle.api.Project
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.tasks.InputFiles
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-/** In-process wiring tests for [DetektPurity] (#9279). */
+/** In-process wiring tests for [DetektPurity] (#9279, #9545). */
 class DetektPurityTest {
     @TempDir
     lateinit var directory: File
@@ -61,11 +64,15 @@ class DetektPurityTest {
             "java.util.UUID.randomUUID",
             "ForbiddenImport:",
             "kotlin.random.Random",
+            "@ServiceRoute",
+            "@Suppress(\"ForbiddenMethodCall\")",
+            "@file:Suppress(\"ForbiddenImport\")",
         )
 
         val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
         val files = detektMain.config.files.toList()
         files.map { it.canonicalFile }.assert().containsExactly(purityFile.canonicalFile, userConfig.canonicalFile)
+        detektMain.excludes.assert().contains(DetektPurity.GENERATED_SOURCES_PATTERN)
     }
 
     @Test
@@ -81,10 +88,11 @@ class DetektPurityTest {
         val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
         detektMain.config.files.map { it.canonicalFile }.assert()
             .containsExactly(writeTask.outputFile.get().asFile.canonicalFile)
+        detektMain.excludes.assert().contains(DetektPurity.GENERATED_SOURCES_PATTERN)
     }
 
     @Test
-    fun `disabling detektPurity should omit purity config while keeping user detekt config`() {
+    fun `disabling detektPurity should omit purity config while keeping user detekt config and generated exclusion`() {
         val project = domainProject("disabled")
         project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
         val userConfig = File(project.projectDir, "config/detekt.yml").apply {
@@ -96,20 +104,89 @@ class DetektPurityTest {
 
         val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
         detektMain.config.files.map { it.canonicalFile }.assert().containsExactly(userConfig.canonicalFile)
+        detektMain.excludes.assert().contains(DetektPurity.GENERATED_SOURCES_PATTERN)
     }
 
     @Test
-    fun `attach and configOf should handle missing extension config and non-detekt targets cleanly`() {
+    fun `detektMain should exclude generated sources registered as a source root while keeping hand-written and user excludes`() {
+        val project = domainProject("generated-excludes")
+        project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
+
+        val mainRoot = File(project.projectDir, "src/main/kotlin")
+        val kspRoot = File(project.projectDir, "build/generated/ksp/main/kotlin")
+        val cart = File(mainRoot, "sample/Cart.kt").apply {
+            parentFile.mkdirs()
+            writeText("package sample\nclass Cart\n")
+        }
+        val handWrittenGeneratedPackage = File(mainRoot, "sample/generated/NamedModel.kt").apply {
+            parentFile.mkdirs()
+            writeText("package sample.generated\nclass NamedModel\n")
+        }
+        val legacy = File(mainRoot, "sample/Legacy.kt").apply {
+            parentFile.mkdirs()
+            writeText("package sample\nclass Legacy\n")
+        }
+        val kspGenerated = File(kspRoot, "sample/CartModel.kt").apply {
+            parentFile.mkdirs()
+            writeText("package sample\nobject CartModel\n")
+        }
+
+        val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
+        detektMain.setSource(project.files(mainRoot, kspRoot))
+        detektMain.exclude("**/Legacy.kt")
+
+        detektMain.excludes.assert().contains(DetektPurity.GENERATED_SOURCES_PATTERN, "**/Legacy.kt")
+        val resolved = detektMain.source.files.map { it.canonicalFile }
+        resolved.assert().contains(cart.canonicalFile, handWrittenGeneratedPackage.canonicalFile)
+        resolved.assert().doesNotContain(kspGenerated.canonicalFile, legacy.canonicalFile)
+    }
+
+    @Test
+    fun `detektMain should follow a custom build directory when excluding generated sources`() {
+        val project = domainProject("custom-build-dir")
+        project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
+        project.layout.buildDirectory.set(project.file("custom-out"))
+
+        val mainRoot = File(project.projectDir, "src/main/kotlin")
+        val kspRoot = File(project.projectDir, "custom-out/generated/ksp/main/kotlin")
+        val cart = File(mainRoot, "sample/Cart.kt").apply {
+            parentFile.mkdirs()
+            writeText("package sample\nclass Cart\n")
+        }
+        val kspGenerated = File(kspRoot, "sample/CartModel.kt").apply {
+            parentFile.mkdirs()
+            writeText("package sample\nobject CartModel\n")
+        }
+
+        val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
+        detektMain.setSource(project.files(mainRoot, kspRoot))
+
+        val resolved = detektMain.source.files.map { it.canonicalFile }
+        resolved.assert().contains(cart.canonicalFile)
+        resolved.assert().doesNotContain(kspGenerated.canonicalFile)
+    }
+
+    @Test
+    fun `attach and configOf should handle missing extension config and non-source targets cleanly`() {
         val project = domainProject("helpers")
         project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
         val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
         val plainTask = project.tasks.register("plain").get()
+        val nonSourceTask = project.tasks.register("nonSourceConfig", ConfigOnlyTask::class.java).get()
         val extraFile = project.layout.buildDirectory.file("wow/extra.yml")
         val extraFiles = project.files(extraFile)
+        val generatedDir = project.layout.buildDirectory.dir(DetektPurity.GENERATED_DIRECTORY)
 
         DetektPurity.configOf(plainTask).assert().isNull()
-        DetektPurity.attach(plainTask, project.provider { extraFiles }, null)
-        DetektPurity.attach(detektMain, project.provider { extraFiles }, null)
+        DetektPurity.attach(plainTask, project.provider { extraFiles }, null, generatedDir)
+        DetektPurity.attach(nonSourceTask, project.provider { extraFiles }, null, generatedDir)
+        nonSourceTask.config.files.map { it.canonicalFile }.assert().contains(extraFile.get().asFile.canonicalFile)
+        DetektPurity.attach(detektMain, project.provider { extraFiles }, null, generatedDir)
         detektMain.config.files.map { it.canonicalFile }.assert().contains(extraFile.get().asFile.canonicalFile)
+    }
+
+    abstract class ConfigOnlyTask : DefaultTask() {
+        @get:InputFiles
+        abstract val config: ConfigurableFileCollection
     }
 }

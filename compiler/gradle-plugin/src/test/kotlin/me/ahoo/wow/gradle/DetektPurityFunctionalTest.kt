@@ -21,9 +21,12 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * End-to-end Gradle TestKit verification for automatic aggregate `decide`-purity detekt rules (#9279):
+ * End-to-end Gradle TestKit verification for automatic aggregate `decide`-purity detekt rules (#9279, #9545):
  * - detects clock (`Instant.now()`) and random (`kotlin.random.Random`) reads in domain sources via `detektMain`;
- * - passes on pure domain code and reuses the configuration cache;
+ * - excludes `<buildDir>/generated` (KSP-generated and extra generated Kotlin sources) from `detektMain` so strict
+ *   formatting/style rules and purity checks never fire on generated files while preserving user exclusions;
+ * - passes on pure domain code and suppressed non-aggregate adapters (`@ServiceRoute`) and reuses the configuration
+ *   cache;
  * - respects `wow { detektPurity = false }` opt-out;
  * - lets the project's own `detekt { config }` override individual rules without conflict.
  */
@@ -158,7 +161,9 @@ class DetektPurityFunctionalTest {
         clockFailure.task(":${DetektPurity.WRITE_CONFIG_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
         clockFailure.output.assert().contains(
             "ForbiddenMethodCall",
-            "A state reads no clock: the time comes from the event or the commit.",
+            "Aggregate decide and state logic must not read a clock directly",
+            "@ServiceRoute",
+            "@Suppress(\"ForbiddenMethodCall\")",
         )
 
         // 2. Random import in domain state also fails detektMain via ForbiddenImport.
@@ -171,7 +176,9 @@ class DetektPurityFunctionalTest {
         val randomFailure = runner("detektMain").buildAndFail()
         randomFailure.output.assert().contains(
             "ForbiddenImport",
-            "A state reads no random source: the event carries the value.",
+            "Aggregate decide and state logic must not import a random source directly",
+            "@ServiceRoute",
+            "@file:Suppress(\"ForbiddenImport\")",
         )
 
         // 3. Pure domain state passes detektMain and reuses the configuration cache.
@@ -238,5 +245,127 @@ class DetektPurityFunctionalTest {
             """.trimIndent(),
         )
         runner("detektMain").buildAndFail().output.assert().contains("ForbiddenImport")
+    }
+
+    @Test
+    @Suppress("LongMethod") // End-to-end TestKit verification for #9545.
+    fun `detektMain should exclude generated sources while keeping user excludes and real violations`() {
+        write(
+            "config/strict-detekt.yml",
+            """
+            empty-blocks:
+              EmptyFunctionBlock:
+                active: true
+            style:
+              MaxLineLength:
+                active: true
+                maxLineLength: 80
+              WildcardImport:
+                active: true
+                excludeImports: []
+              NewLineAtEndOfFile:
+                active: true
+            """,
+        )
+        writeBuild(
+            extra = """
+            abstract class WriteNoisyGenerated : org.gradle.api.DefaultTask() {
+                @get:org.gradle.api.tasks.OutputDirectory
+                abstract val outputDir: org.gradle.api.file.DirectoryProperty
+
+                @org.gradle.api.tasks.TaskAction
+                fun generate() {
+                    val file = outputDir.file("sample/NoisyGeneratedModel.kt").get().asFile
+                    file.parentFile.mkdirs()
+                    file.writeText(
+                        listOf(
+                            "package sample",
+                            "import java.time.*",
+                            "import kotlin.random.Random",
+                            "internal object NoisyGeneratedModel {",
+                            "    fun bad(): String {",
+                            "        val veryLongGeneratedValueName = Instant.now().toString() + " +
+                                "LocalDate.now().toString() + Random.nextInt()",
+                            "        return veryLongGeneratedValueName",
+                            "    }",
+                            "    fun emptyGeneratedBlock() {}",
+                            "}",
+                        ).joinToString("\n"),
+                    )
+                }
+            }
+
+            val writeNoisyGenerated = tasks.register<WriteNoisyGenerated>("writeNoisyGenerated") {
+                outputDir.set(layout.buildDirectory.dir("generated/noisy/main/kotlin"))
+            }
+            kotlin.sourceSets["main"].kotlin.srcDir(writeNoisyGenerated.flatMap { it.outputDir })
+
+            extensions.configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension>("detekt") {
+                config.setFrom(files("config/strict-detekt.yml"))
+            }
+            tasks.named<io.gitlab.arturbosch.detekt.Detekt>("detektMain") {
+                exclude("**/LegacyAdapter.kt")
+            }
+            """.trimIndent(),
+        )
+        writeDomain(body = "productId = event.productId")
+        write(
+            "src/main/kotlin/sample/InventoryImports.kt",
+            """
+            @file:Suppress("ForbiddenImport")
+
+            package sample
+
+            import java.time.LocalDate
+            import kotlin.random.Random
+
+            class InventoryImports {
+                @Suppress("ForbiddenMethodCall")
+                fun importTag(): String =
+                    LocalDate.now().toString() + "-" + Random.nextInt()
+            }
+            """,
+        )
+        write(
+            "src/main/kotlin/sample/LegacyAdapter.kt",
+            """
+            package sample
+
+            import java.time.LocalDate
+
+            class LegacyAdapter {
+                fun today(): String = LocalDate.now().toString()
+            }
+            """,
+        )
+
+        // 1. Both KSP-generated *Model.kt files and extra build/generated/ files with strict style and purity
+        //    violations produce zero findings, user excludes remain active, and configuration cache is reused.
+        val cleanFirst = runner("detektMain", "--configuration-cache").build()
+        cleanFirst.task(":detektMain")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        val kspGeneratedFiles = File(projectDir, "build/generated/ksp/main/kotlin")
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .toList()
+        kspGeneratedFiles.isNotEmpty().assert().isTrue()
+        File(projectDir, "build/generated/noisy/main/kotlin/sample/NoisyGeneratedModel.kt").isFile.assert().isTrue()
+
+        val cleanSecond = runner("detektMain", "--configuration-cache").build()
+        cleanSecond.output.assert().contains("Configuration cache entry reused")
+
+        // 2. A real aggregate violation in src/main/kotlin is still caught with the refined guidance message.
+        writeDomain(
+            imports = "import java.time.LocalDate",
+            body = """
+                productId = event.productId + LocalDate.now()
+            """.trimIndent(),
+        )
+        val violation = runner("detektMain").buildAndFail()
+        violation.output.assert().contains(
+            "ForbiddenMethodCall",
+            "Aggregate decide and state logic must not read a clock directly",
+            "@ServiceRoute",
+            "@Suppress(\"ForbiddenMethodCall\")",
+        )
     }
 }
