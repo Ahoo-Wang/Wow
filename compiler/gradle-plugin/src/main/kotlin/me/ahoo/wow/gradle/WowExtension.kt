@@ -203,6 +203,17 @@ abstract class WowServiceExtension : WowExtension() {
      */
     abstract val manifestBaseline: RegularFileProperty
 
+    /**
+     * Whether `checkWowManifest` automatically writes the initial [manifestBaseline] on the first build when no
+     * baseline file exists yet (`true` by default).
+     *
+     * Auto-initialization applies only in non-CI environments (when the `CI` environment variable is unset, blank, or
+     * `"false"`). In CI environments a missing baseline always fails the gate so the Manifest compatibility check is
+     * never silently bypassed. An existing baseline file is never overwritten by `checkWowManifest`. Set to `false` to
+     * fail on a missing baseline in local builds as well.
+     */
+    abstract val autoInitializeBaseline: Property<Boolean>
+
     /** The service's Kubernetes manifests, rendered from the `wow-service` chart ([WowKubernetesExtension]). */
     @get:Nested
     abstract val kubernetes: WowKubernetesExtension

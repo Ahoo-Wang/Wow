@@ -69,6 +69,13 @@ internal abstract class CheckManifestCompatibility @Inject constructor(
     @get:Input
     abstract val owner: Property<String>
 
+    /**
+     * Whether to write the initial [baseline] automatically when the file does not exist yet (enabled only in non-CI
+     * builds when [WowServiceExtension.autoInitializeBaseline] is `true`).
+     */
+    @get:Input
+    abstract val autoInitializeBaseline: Property<Boolean>
+
     /** The classified changes, the breaking ones first. */
     @get:OutputFile
     abstract val report: RegularFileProperty
@@ -85,6 +92,7 @@ internal abstract class CheckManifestCompatibility @Inject constructor(
             parameters.report.set(report)
             parameters.owner.set(owner)
             parameters.classpath.from(classpath)
+            parameters.autoInitializeBaseline.set(autoInitializeBaseline)
         }
     }
 }

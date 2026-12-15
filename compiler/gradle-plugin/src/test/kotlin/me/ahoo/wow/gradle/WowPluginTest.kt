@@ -120,21 +120,34 @@ class WowPluginTest {
         (project.tasks.getByName(WowPlugin.MERGE_TASK) as MergeManifest).classpath.setFrom()
         val queue = inProcessQueue(project)
 
+        // With auto-initialization disabled (or in CI), a missing baseline fails the gate.
+        check.autoInitializeBaseline.set(false)
         assertThrows<IllegalStateException> { check.submit(queue) }.message.assert()
             .contains("project ':' has no Manifest baseline", "run updateWowManifestBaseline of project ':'")
 
-        update.submit(queue)
-        ManifestJson.read(File(directory, WowPlugin.BASELINE_FILE)).service.assert().isEqualTo(ServiceInfo("shop"))
+        // With auto-initialization enabled locally, a missing baseline is initialized and checked cleanly.
+        val baseline = File(directory, WowPlugin.BASELINE_FILE)
+        baseline.exists().assert().isFalse()
+        check.autoInitializeBaseline.set(true)
         check.submit(queue)
+        baseline.isFile.assert().isTrue()
+        ManifestJson.read(baseline).service.assert().isEqualTo(ServiceInfo("shop"))
         check.report.get().asFile.readText().assert()
             .startsWith("Manifest against its baseline: 0 unreadable, 0 breaking")
 
+        // Explicit update also re-records cleanly and passes.
+        update.submit(queue)
+        check.submit(queue)
+
+        // Once a baseline exists, a breaking change fails and never overwrites the existing baseline.
+        val beforeBreak = baseline.readText()
         ManifestJson.write(
             Manifest(service = ServiceInfo("shop", "1.1.0"), contexts = listOf(cart.copyWith(errors = emptyList()))),
             manifest
         )
         val failure = assertThrows<IllegalStateException> { check.submit(queue) }
         failure.message.assert().contains("  - contexts[shop].errors[shop.cart.full]: error code removed")
+        baseline.readText().assert().isEqualTo(beforeBreak)
     }
 
     @Test

@@ -155,6 +155,23 @@ class ServiceRoleTest {
             .set(File(directory, "contract.json"))
         check.baseline.get().asFile.name.assert().isEqualTo("contract.json")
         update.baseline.get().asFile.name.assert().isEqualTo("contract.json")
+
+        val extension = project.extensions.getByType(WowServiceExtension::class.java)
+        extension.autoInitializeBaseline.get().assert().isTrue()
+        extension.autoInitializeBaseline.set(false)
+        check.autoInitializeBaseline.get().assert().isFalse()
+    }
+
+    @Test
+    fun `isCiEnvironment should treat any non-blank value other than false as CI`() {
+        ServiceRole.isCiEnvironment(null).assert().isFalse()
+        ServiceRole.isCiEnvironment("").assert().isFalse()
+        ServiceRole.isCiEnvironment("   ").assert().isFalse()
+        ServiceRole.isCiEnvironment("false").assert().isFalse()
+        ServiceRole.isCiEnvironment("FALSE").assert().isFalse()
+        ServiceRole.isCiEnvironment("true").assert().isTrue()
+        ServiceRole.isCiEnvironment("1").assert().isTrue()
+        ServiceRole.isCiEnvironment("GITHUB_ACTIONS").assert().isTrue()
     }
 
     @Test
