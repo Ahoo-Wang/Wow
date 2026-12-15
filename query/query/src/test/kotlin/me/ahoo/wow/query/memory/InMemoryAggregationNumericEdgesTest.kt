@@ -357,4 +357,93 @@ class InMemoryAggregationNumericEdgesTest {
             java.lang.Double.doubleToRawLongBits(band).assert().isEqualTo(java.lang.Double.doubleToRawLongBits(0.0))
             signedZeroBucket.single().path("n").longValue().assert().isEqualTo(2L)
         }
+
+    @Test
+    fun `field Histogram maps non-finite DoubleNode and FloatNode values to the null group and preserves large decimals (#8001)`() =
+        runTest {
+            val nanArray = WowJson.mapper.createObjectNode().apply {
+                put("id", "r-arr")
+                put("tenant_id", "t1")
+                putArray("amount").add(Double.NaN)
+            }
+            val floatInf = WowJson.mapper.createObjectNode().apply {
+                put("id", "r-flt")
+                put("tenant_id", "t1")
+                put("amount", Float.POSITIVE_INFINITY)
+            }
+            val hugeDecimal = WowJson.mapper.createObjectNode().apply {
+                put("id", "r-big")
+                put("tenant_id", "t1")
+                put("amount", java.math.BigDecimal("1e400"))
+            }
+            val rows = listOf(
+                row("r-nan", Double.NaN),
+                row("r-pinf", Double.POSITIVE_INFINITY),
+                row("r-ninf", Double.NEGATIVE_INFINITY),
+                nanArray,
+                floatInf,
+                row("r-fin", 0.3),
+                hugeDecimal,
+            )
+            val result = gateway(rows).aggregate(
+                AggregationQuery(
+                    groupBy = listOf(
+                        AggregationGroup.Histogram(
+                            field = QueryField("amount"),
+                            alias = "band",
+                            interval = 0.1,
+                        ),
+                    ),
+                    metrics = listOf(AggregationMetric.Count("n")),
+                ),
+                QueryCaller.IN_PROCESS,
+            ).toList()
+
+            result.size.assert().isEqualTo(3)
+            result[0].path("band").isNull.assert().isTrue()
+            result[0].path("n").longValue().assert().isEqualTo(5L)
+            result[1].path("band").decimalValue().assert().isEqualByComparingTo(java.math.BigDecimal("0.3"))
+            result[1].path("n").longValue().assert().isEqualTo(1L)
+            result[2].path("band").decimalValue().assert().isEqualByComparingTo(java.math.BigDecimal("1e400"))
+            result[2].path("n").longValue().assert().isEqualTo(1L)
+        }
+
+    @Test
+    fun `field Histogram maps non-numeric and multi-element array values to the null group (#8001)`() =
+        runTest {
+            val textValue = WowJson.mapper.createObjectNode().apply {
+                put("id", "r-txt")
+                put("tenant_id", "t1")
+                put("amount", "not-a-number")
+            }
+            val multiArray = WowJson.mapper.createObjectNode().apply {
+                put("id", "r-multi")
+                put("tenant_id", "t1")
+                putArray("amount").add(1.0).add(2.0)
+            }
+            val textSingleton = WowJson.mapper.createObjectNode().apply {
+                put("id", "r-txt-arr")
+                put("tenant_id", "t1")
+                putArray("amount").add("x")
+            }
+            val result = gateway(listOf(textValue, multiArray, textSingleton, row("r-ok", 0.2))).aggregate(
+                AggregationQuery(
+                    groupBy = listOf(
+                        AggregationGroup.Histogram(
+                            field = QueryField("amount"),
+                            alias = "band",
+                            interval = 0.1,
+                        ),
+                    ),
+                    metrics = listOf(AggregationMetric.Count("n")),
+                ),
+                QueryCaller.IN_PROCESS,
+            ).toList()
+
+            result.size.assert().isEqualTo(2)
+            result[0].path("band").isNull.assert().isTrue()
+            result[0].path("n").longValue().assert().isEqualTo(3L)
+            result[1].path("band").decimalValue().assert().isEqualByComparingTo(java.math.BigDecimal("0.2"))
+            result[1].path("n").longValue().assert().isEqualTo(1L)
+        }
 }

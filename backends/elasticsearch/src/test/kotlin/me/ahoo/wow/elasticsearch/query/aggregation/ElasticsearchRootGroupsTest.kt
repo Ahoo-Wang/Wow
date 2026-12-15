@@ -188,4 +188,30 @@ class ElasticsearchRootGroupsTest {
             rows(Aggregate.of { it.sum { sum -> sum.value(1.0) } })
         }
     }
+
+    @Test
+    fun `inner expression groups emit a missingAggregation over their runtime field and order null by direction (#8001)`() {
+        val exprTerms = CompositeAggregationSource.of {
+            it.terms { terms -> terms.field("__wow_group_expression_0").order(SortOrder.Asc).missingBucket(true) }
+        }
+        val exprHistogram = CompositeAggregationSource.of {
+            it.histogram { histogram ->
+                histogram.field("__wow_group_expression_1").interval(10.0).order(SortOrder.Desc).missingBucket(true)
+            }
+        }
+        val inner = plan("t" to exprTerms, "h" to exprHistogram).innerGroupAggregations(7, emptyMap())
+        val missingTerms = inner.getValue(innerMissingAggregationName(0))
+        missingTerms.filters().filters()!!.keyed().getValue("_wow_null").bool().mustNot().single().exists().field()
+            .assert().isEqualTo("__wow_group_expression_0")
+
+        val nestedUnderTerms = inner.getValue(innerGroupAggregationName(0)).aggregations()
+        val missingHistogram = nestedUnderTerms.getValue(innerMissingAggregationName(1))
+        missingHistogram.filters().filters()!!.keyed().getValue("_wow_null").bool().mustNot().single().exists().field()
+            .assert().isEqualTo("__wow_group_expression_1")
+
+        val present = listOf(KeyedBucket(10.0, 1L, emptyMap()))
+        val missing = KeyedBucket(null, 2L, emptyMap())
+        exprTerms.withNullGroup(present, missing).map { it.key }.assert().containsExactly(null, 10.0)
+        exprHistogram.withNullGroup(present, missing).map { it.key }.assert().containsExactly(10.0, null)
+    }
 }

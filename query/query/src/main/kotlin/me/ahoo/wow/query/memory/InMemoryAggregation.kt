@@ -131,7 +131,7 @@ internal class InMemoryAggregation(
                         ?.let { (floor(it / group.interval) * group.interval).takeIf(Double::isFinite) }
                         ?.let { nodes.numberNode(it.canonicalZero()) } ?: nodes.nullNode()
                 } else {
-                    at.values(admitted.field(checkNotNull(group.field))).singleOrNull()?.decimalOrNull()
+                    at.values(admitted.field(checkNotNull(group.field))).singleOrNull()?.finiteDecimalOrNull()
                         ?.let { nodes.numberNode(decimalBucket(it, group.interval)) } ?: nodes.nullNode()
                 }
             }
