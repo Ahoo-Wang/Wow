@@ -17,10 +17,15 @@ import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.read.QueryModels
+import me.ahoo.wow.api.read.RowQueries
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TrustedQueries
@@ -30,17 +35,28 @@ import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.MissingDependencyException
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.ManifestMerger
 import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.schemaClassName
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.admission.QueryTargets
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetBuilder
+import me.ahoo.wow.query.dataset.QueryDatasetSource
+import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.engine.CommittedStates
 import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.filter.QueryFilter
+import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
+import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.read.TenantQueryApi
@@ -48,6 +64,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.test.GivenAggregate
 import me.ahoo.wow.test.ProcessorSpec
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -68,8 +85,8 @@ import java.util.concurrent.ConcurrentHashMap
  * }
  * ```
  *
- * Only the snapshot queries are served, with the state reads by id of the snapshots given; the events and the
- * datasets are not. A spec builds one with [memoryQueries] or [of].
+ * Snapshot queries (with state reads by id) and in-memory datasets ([dataset]) are served through the real
+ * [QueryEngine]; the events model is not. A spec builds one with [memoryQueries] or [of].
  */
 class MemoryQueries @InternalWowApi constructor(
     private val manifest: Manifest,
@@ -80,6 +97,9 @@ class MemoryQueries @InternalWowApi constructor(
     private val storage = InMemoryQueryStorage()
     private val committed = ConcurrentHashMap<AggregateRef, Snapshot<JsonNode>>()
     private val stateTypes = ConcurrentHashMap(stateTypes)
+    private val datasets = QueryDatasets()
+    private val datasetBindings = MemoryDatasetBindings()
+    private val datasetTables = ConcurrentHashMap<AggregateType, String>()
 
     /** Held while a snapshot is checked and written to [storage] and [committed], so the two always agree. */
     private val holding = Any()
@@ -90,6 +110,7 @@ class MemoryQueries @InternalWowApi constructor(
     private val engine: QueryEngine by lazy {
         QueryEngine.Builder(manifest)
             .snapshots(storage) { aggregateOf(it) != null }
+            .datasets(datasets, datasetBindings)
             .accessPolicies(access, { state -> this.stateTypes.filterValues { it == state }.keys.toList() })
             // A spec reads few of the aggregates of the modules on its class path: one of them without a policy is
             // refused where the spec reads it, as a node refuses it at its start.
@@ -156,6 +177,7 @@ class MemoryQueries @InternalWowApi constructor(
             refuseEarlier(ref, version)
             check(storage.rewrite(record)) { "$ref: the snapshot queries hold a later snapshot than the state reads." }
             committed[ref] = Snapshot.of(ref, version, owner, stored, deleted, null, 0, 0, tree)
+            datasetBindings.storage.putAccess(type, tenantId, id, version, AccessValues.ofStream(stored, owner))
         }
     }
 
@@ -209,6 +231,160 @@ class MemoryQueries @InternalWowApi constructor(
             states.forEach { (id, state) -> snapshot(type, id, state, tenantId) }
         }
     }
+
+    /**
+     * Registers [dataset] with its in-memory [rows] (maps, POJOs, or [ObjectNode]s) and optional source-level
+     * [sourceProtections] (for lineage masking) and [provisional] cold-start state. Every read runs through the real
+     * `QueryEngine` and `InMemoryQueryBackend` pipeline (scope, visibility, access policies, masking, budgets, and
+     * aggregations).
+     */
+    @ExperimentalWowApi
+    @JvmOverloads
+    fun dataset(
+        dataset: QueryDataset,
+        rows: Collection<Any> = emptyList(),
+        sourceProtections: Map<String, QueryDatasetSource.Column> = emptyMap(),
+        provisional: Boolean = false,
+    ): MemoryQueries = apply {
+        val bound = MemoryDatasetBindings.bind(dataset)
+        val table = MemoryDatasetBindings.tableOf(bound)
+        val rowNodes = rows.map(MemoryDatasetBindings::toRow)
+        datasetBindings.setProvisional(bound.name, provisional)
+        datasetBindings.storage.protect(table, sourceProtections)
+        datasetBindings.storage.put(table, rowNodes)
+        datasetTables[bound.name] = table
+        datasets.put(bound)
+    }
+
+    /**
+     * Declares a dataset under [name] with [block] and seeds its in-memory [rows]; see [dataset].
+     */
+    @ExperimentalWowApi
+    fun dataset(
+        name: DatasetName,
+        rows: Collection<Any> = emptyList(),
+        sourceProtections: Map<String, QueryDatasetSource.Column> = emptyMap(),
+        provisional: Boolean = false,
+        unavailable: String? = null,
+        block: QueryDatasetBuilder.() -> Unit,
+    ): MemoryQueries {
+        val declared = QueryDataset.of(name.toAggregateType(), block)
+        val configured = unavailable?.let(declared::withUnavailable) ?: declared
+        return dataset(configured, rows, sourceProtections, provisional)
+    }
+
+    /**
+     * Declares a dataset under `{context}.{name}` with [block] and seeds its in-memory [rows]; see [dataset].
+     */
+    @ExperimentalWowApi
+    fun dataset(
+        context: String,
+        name: String,
+        rows: Collection<Any> = emptyList(),
+        sourceProtections: Map<String, QueryDatasetSource.Column> = emptyMap(),
+        provisional: Boolean = false,
+        unavailable: String? = null,
+        block: QueryDatasetBuilder.() -> Unit,
+    ): MemoryQueries = dataset(DatasetName.of(context, name), rows, sourceProtections, provisional, unavailable, block)
+
+    /** Replaces the in-memory rows of the already-registered dataset [name]. */
+    @ExperimentalWowApi
+    fun datasetRows(name: DatasetName, rows: Collection<Any>): MemoryQueries = apply {
+        val type = name.toAggregateType()
+        val table = requireNotNull(datasetTables[type]) { "Dataset [$name] is not registered." }
+        datasetBindings.storage.put(table, rows.map(MemoryDatasetBindings::toRow))
+    }
+
+    /** Replaces the in-memory rows of the already-registered dataset [name]. */
+    @ExperimentalWowApi
+    fun datasetRows(name: DatasetName, vararg rows: Any): MemoryQueries = datasetRows(name, rows.toList())
+
+    /** Replaces the in-memory rows of the already-registered dataset `{context}.{name}`. */
+    @ExperimentalWowApi
+    fun datasetRows(context: String, name: String, vararg rows: Any): MemoryQueries =
+        datasetRows(DatasetName.of(context, name), rows.toList())
+
+    /** Marks the registered dataset [name] unavailable with [reason], or available again when [reason] is `null`. */
+    @ExperimentalWowApi
+    fun datasetUnavailable(name: DatasetName, reason: String?): MemoryQueries = apply {
+        val type = name.toAggregateType()
+        val current = requireNotNull(datasets[type]) { "Dataset [$name] is not registered." }
+        datasets.replace(current.withUnavailable(reason))
+    }
+
+    /**
+     * Marks the registered dataset [name] as [provisional] (cold-start: [isDatasetProvisional] reports `true`
+     * and queries return empty results) or materialized (`provisional=false`, serving seeded rows).
+     */
+    @ExperimentalWowApi
+    @JvmOverloads
+    fun datasetProvisional(name: DatasetName, provisional: Boolean = true): MemoryQueries = apply {
+        val type = name.toAggregateType()
+        val current = requireNotNull(datasets[type]) { "Dataset [$name] is not registered." }
+        datasetBindings.setProvisional(type, provisional)
+        datasets.replace(current)
+    }
+
+    /**
+     * Records the current access attributes of [aggregate]'s [id] in [tenantId] at [version] for datasets bound to
+     * that aggregate via [me.ahoo.wow.query.dataset.QueryDatasetScope.access]. Snapshots seeded via [snapshot] also
+     * record their access attributes automatically.
+     */
+    @ExperimentalWowApi
+    @JvmOverloads
+    fun datasetAccess(
+        aggregate: AggregateType,
+        id: String,
+        access: Map<String, Any?>?,
+        tenantId: String = Caller.DEFAULT_TENANT,
+        owner: Scope = Scope.NONE,
+        version: Int = 1,
+    ): MemoryQueries = apply {
+        val normalized = access?.let {
+            AccessValues.ofStream(AccessValues.of(WowJson.mapper.valueToTree(it)).orEmpty(), owner)
+        }
+        datasetBindings.storage.putAccess(aggregate, tenantId, id, version, normalized)
+    }
+
+    /**
+     * Describes the dataset [name] through the real `QueryEngine` (enforcing subject checks, dataset visibility, and
+     * unavailable refusals), returning its `QueryModelDescriptor` JSON tree. When [caller] is `null`, describes as
+     * trusted in-process code.
+     */
+    @ExperimentalWowApi
+    @Suppress("TooGenericExceptionCaught") // Maps QueryError runtime exceptions to WowProblemException once here.
+    suspend fun describeDataset(name: DatasetName, caller: Caller? = null): ObjectNode {
+        val queryCaller = caller?.let { QueryCaller(it, QueryEntry.IN_PROCESS) } ?: QueryCaller.IN_PROCESS
+        val descriptor = try {
+            QueryTargets.checkSubject(queryCaller)
+            val gateway = engine.datasets[name.toAggregateType()]?.takeIf {
+                caller == null || engine.datasetVisibility.visible(it.dataset, queryCaller)
+            } ?: throw Misuse.Argument("No dataset $name is served.")
+            gateway.describe(QueryEntry.IN_PROCESS, queryCaller)
+        } catch (failure: RuntimeException) {
+            throw (failure as? QueryError)
+                ?.let { FrameworkErrors.problemOf(it.errorCode, it.message, cause = failure) }
+                ?: failure
+        }
+        return QueryJson.mapper.valueToTree(descriptor) as ObjectNode
+    }
+
+    /** Describes `{context}.{name}` through the real `QueryEngine`; see [describeDataset]. */
+    @ExperimentalWowApi
+    suspend fun describeDataset(context: String, name: String, caller: Caller? = null): ObjectNode =
+        describeDataset(DatasetName.of(context, name), caller)
+
+    /**
+     * Whether the compiled schema of dataset [name] is currently provisional (cold-start: storage not yet materialized).
+     */
+    @ExperimentalWowApi
+    suspend fun isDatasetProvisional(name: DatasetName): Boolean {
+        val type = name.toAggregateType()
+        require(datasets[type] != null) { "Dataset [$name] is not registered." }
+        return engine.catalog.schema(type, QueryModel.DATASET).provisional
+    }
+
+    private fun DatasetName.toAggregateType(): AggregateType = AggregateType(context, name)
 
     override fun of(caller: Caller): Queries = api().of(caller)
 
@@ -327,3 +503,35 @@ fun <S : Any> ProcessorSpec.givenSnapshots(
     vararg events: Any,
     tenantId: String = Caller.DEFAULT_TENANT,
 ): MemoryQueries = memoryQueries { snapshot(model, id, *events, tenantId = tenantId) }.also(::givenQueries)
+
+/**
+ * Serves the handlers' reads from a [memoryQueries] holding [dataset] and its [rows]. Replaces any queries given
+ * before; a spec that reads several models gives one [memoryQueries].
+ */
+@ExperimentalWowApi
+fun ProcessorSpec.givenDataset(
+    dataset: QueryDataset,
+    rows: Collection<Any> = emptyList(),
+): MemoryQueries = memoryQueries { dataset(dataset, rows) }.also(::givenQueries)
+
+/**
+ * Serves the handlers' reads from a [memoryQueries] holding the dataset declared under [name] by [block] and its
+ * [rows]. Replaces any queries given before; a spec that reads several models gives one [memoryQueries].
+ */
+@ExperimentalWowApi
+fun ProcessorSpec.givenDataset(
+    name: DatasetName,
+    rows: Collection<Any> = emptyList(),
+    block: QueryDatasetBuilder.() -> Unit,
+): MemoryQueries = memoryQueries { dataset(name, rows, block = block) }.also(::givenQueries)
+
+/** The rows of the dataset `{context}.{name}` decoded as [R]; see [QueryModels.datasets]. */
+@ExperimentalWowApi
+inline fun <reified R : Any> QueryModels.datasets(context: String, name: String): RowQueries<R> =
+    datasets(DatasetName.of(context, name), R::class.java)
+
+/** The rows of the dataset `{context}.{name}` as [ObjectNode]s; see [QueryModels.datasets]. */
+@ExperimentalWowApi
+@JvmName("dynamicDatasets")
+fun QueryModels.datasets(context: String, name: String): RowQueries<ObjectNode> =
+    datasets(DatasetName.of(context, name), ObjectNode::class.java)

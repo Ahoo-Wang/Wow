@@ -128,6 +128,22 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spring.cloud.WowSpringCloudAutoConfiguration` | class | `wow-spring-cloud` |
 | `me.ahoo.wow.test.AggregateSpec.reserve` | fun | `wow-test` |
 | `me.ahoo.wow.test.routeCall` | fun | `wow-test` |
+| `me.ahoo.wow.test.query.MemoryQueries.dataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.dataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.dataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.datasetRows` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.datasetRows` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.datasetRows` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.datasetUnavailable` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.datasetProvisional` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.datasetAccess` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.describeDataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.describeDataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.isDatasetProvisional` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.givenDataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.givenDataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.datasets` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.datasets` | fun | `wow-test-query` |
 
 ## SPI declarations
 

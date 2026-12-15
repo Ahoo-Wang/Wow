@@ -128,6 +128,22 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spring.cloud.WowSpringCloudAutoConfiguration` | class | `wow-spring-cloud` |
 | `me.ahoo.wow.test.AggregateSpec.reserve` | fun | `wow-test` |
 | `me.ahoo.wow.test.routeCall` | fun | `wow-test` |
+| `me.ahoo.wow.test.query.MemoryQueries.dataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.dataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.dataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.datasetRows` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.datasetRows` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.datasetRows` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.datasetUnavailable` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.datasetProvisional` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.datasetAccess` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.describeDataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.describeDataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.MemoryQueries.isDatasetProvisional` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.givenDataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.givenDataset` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.datasets` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.datasets` | fun | `wow-test-query` |
 
 ## SPI 声明 {#spi-declarations}
 
