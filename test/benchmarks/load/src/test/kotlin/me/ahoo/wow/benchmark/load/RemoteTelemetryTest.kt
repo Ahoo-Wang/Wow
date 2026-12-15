@@ -107,13 +107,33 @@ class RemoteTelemetryTest {
         val usage = SshConfig.usageScript(listOf(RemoteContainer("store-1", "u@h", "wow-bench-store")))
         usage.assert().contains("usage_usec").contains("cpuacct.usage").contains("wow-bench-store")
 
+        val pgStreamScript = SshConfig.postgresStreamScript(pgStore, "transfer", role = "published")
+        pgStreamScript.assert()
+            .contains("rm -f 'wow-bench-store-published'")
+            .contains("inspect --format='{{.Config.Image}}' 'wow-bench-store'")
+            .contains("POSTGRES_PASSWORD=")
+            .contains("--name 'wow-bench-store-published'")
+            .contains("--network 'container:wow-bench-store'")
+            .contains("--entrypoint psql")
+            .contains("-d 'transfer' -XqtA")
+
         val mongoScript = SshConfig.mongoStreamScript(
             RemoteStore("u@h", "wow-bench-store"),
             "27017",
             "transfer",
             "print(1)",
+            role = "published",
         )
-        mongoScript.assert().contains("mongosh --quiet --port '27017' 'transfer' --eval 'print(1)'")
+        mongoScript.assert()
+            .contains("rm -f 'wow-bench-store-published'")
+            .contains("inspect --format='{{.Config.Image}}' 'wow-bench-store'")
+            .contains("--name 'wow-bench-store-published'")
+            .contains("--network 'container:wow-bench-store'")
+            .contains("--entrypoint mongosh")
+            .contains("--quiet --port '27017' 'transfer' --eval 'print(1)'")
+
+        val rmScript = SshConfig.removeContainerScript("wow-bench-store-published")
+        rmScript.assert().contains("rm -f 'wow-bench-store-published' >/dev/null 2>&1 || true")
 
         val kafkaScript = SshConfig.kafkaOffsetsScript(RemoteStore("u@h", "wow-bench-bus"), "sha256:kafka")
         kafkaScript.assert()
@@ -390,5 +410,84 @@ class RemoteTelemetryTest {
         fallbackEnv["cpu"].assert().isEqualTo("aarch64")
         fallbackEnv["memoryGb"].assert().isEqualTo(16L)
         fallbackEnv["osVersion"].assert().isNull()
+    }
+
+    @Test
+    fun `Resources removes remote Postgres published sidecar container via SSH on stopPublished`() {
+        val pgStore = RemoteStore("wowbench@10.128.0.24", "wow-bench-store")
+        val cleanCommands = mutableListOf<List<String>>()
+        val launchedStreams = mutableListOf<List<String>>()
+        val cleanResources = Resources(
+            processes = emptyMap(),
+            containers = emptyList(),
+            mongoContainer = null,
+            postgresContainer = null,
+            postgresDatabase = Resources.DEFAULT_DATABASE,
+            kafkaContainer = null,
+            published = PublishedStream.of("transfer.account"),
+            catchUpLimitSeconds = 0,
+            mode = Resources.Mode.CLEAN,
+            remote = RemoteTargets(
+                postgres = pgStore,
+                ssh = SshConfig.parse("-i /tmp/key -o BatchMode=yes"),
+            ),
+            runCommand = { cmd, _ ->
+                cleanCommands += cmd
+                CommandOutcome.Ok("time|1760000010000\n")
+            },
+            startStream = { cmd, _, _, _ -> launchedStreams += cmd },
+        )
+
+        cleanResources.prepare()
+        cleanResources.edge()
+        cleanResources.start()
+        cleanResources.stopped.set(cleanResources.stop())
+        cleanResources.complete()
+
+        launchedStreams.single().last().assert()
+            .contains("--name 'wow-bench-store-published'")
+            .contains("--network 'container:wow-bench-store'")
+            .contains("--entrypoint psql")
+        val cleanRemovals = cleanCommands.filter { it.last().contains("rm -f 'wow-bench-store-published'") }
+        cleanRemovals.size.assert().isEqualTo(1)
+        cleanRemovals.single()[5].assert().isEqualTo("wowbench@10.128.0.24")
+    }
+
+    @Test
+    fun `Resources removes remote Mongo counters and published sidecars via SSH on complete`() {
+        val mongoStore = RemoteStore("wowbench@10.128.0.30", "wow-bench-mongo")
+        val diagCommands = mutableListOf<List<String>>()
+        val diagStreams = mutableListOf<List<String>>()
+        val diagResources = Resources(
+            processes = emptyMap(),
+            containers = emptyList(),
+            mongoContainer = null,
+            postgresContainer = null,
+            postgresDatabase = Resources.DEFAULT_DATABASE,
+            kafkaContainer = null,
+            published = PublishedStream.of("transfer.account"),
+            catchUpLimitSeconds = 0,
+            mode = Resources.Mode.DIAGNOSTIC,
+            remote = RemoteTargets(
+                mongo = mongoStore,
+                ssh = SshConfig.parse("-i /tmp/key -o BatchMode=yes"),
+            ),
+            runCommand = { cmd, _ ->
+                diagCommands += cmd
+                CommandOutcome.Ok("time|1760000010000\n")
+            },
+            startStream = { cmd, _, _, _ -> diagStreams += cmd },
+        )
+
+        diagResources.prepare()
+        diagResources.edge()
+        diagResources.start()
+        diagResources.stopped.set(diagResources.stop())
+        diagResources.complete()
+
+        diagStreams.map { it.last() }.any { it.contains("--name 'wow-bench-mongo-counters'") }.assert().isTrue()
+        diagStreams.map { it.last() }.any { it.contains("--name 'wow-bench-mongo-published'") }.assert().isTrue()
+        diagCommands.count { it.last().contains("rm -f 'wow-bench-mongo-published'") }.assert().isEqualTo(1)
+        diagCommands.count { it.last().contains("rm -f 'wow-bench-mongo-counters'") }.assert().isEqualTo(1)
     }
 }
