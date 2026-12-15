@@ -193,7 +193,7 @@ fun runStep(
     val threads = ArrayList<Thread>(connections)
     try {
         repeat(connections) { index -> workers += worker(index) }
-        workers.forEachIndexed { index, w -> threads += Thread.ofPlatform().name("raw-$index").start { tally.loop(index, w) } }
+        threads += tally.start(workers)
         Thread.sleep(warmUpSeconds * MILLIS)
         // The window opens as the pause ends and closes as the next one begins: its reads are outside it, and the
         // edge reads outside the CPU's and the counters' reads too.
@@ -239,8 +239,7 @@ fun runStep(
             ratios = ratios(growth) + diagnostics + edgeBefore + edgeAfter,
         )
     } finally {
-        tally.stopping.set(true)
-        threads.forEach { it.join() }
+        tally.stop(threads)
         workers.forEach { it.close() }
         guard.cancel()
     }
@@ -306,72 +305,135 @@ private class Tally(connections: Int, private val interval: Long?) {
     val late = LongArray(connections)
     val failure = AtomicReference<Throwable?>(null)
     private val times = List(connections) { LongList() }
-    private val next = AtomicLong(System.nanoTime())
-    private val pausedNanos = AtomicLong()
+    private val schedule = interval?.let(::PacedSchedule)
     private val gate = ReentrantReadWriteLock()
+
+    /** Starts the paced schedule and one platform thread per worker, once all workers are open. */
+    fun start(workers: List<RawWorker>): List<Thread> {
+        schedule?.start()
+        return workers.mapIndexed { index, worker ->
+            Thread.ofPlatform().name("raw-$index").start { loop(index, worker) }
+        }
+    }
+
+    /** Signals every worker to stop, wakes any parked on its turn, and joins them. */
+    fun stop(threads: List<Thread>) {
+        stopping.set(true)
+        threads.forEach(LockSupport::unpark)
+        threads.forEach(Thread::join)
+    }
 
     /**
      * Runs [block] with every worker between flushes: no flush is in flight, and none starts until it returns. A paced
-     * schedule moves on by the pause, the due times not yet claimed and those a worker already holds alike (it adds
-     * the pauses since it claimed one), so the pause makes no flush late and is in no flush's latency.
+     * schedule stays in unpaused time (`next` is not shifted); every turn adds the total pause duration to its claimed
+     * time, so pauses move both already-claimed and future turns atomically without making any flush late or early.
      */
     fun <T> paused(block: () -> T): T = gate.write {
         val started = System.nanoTime()
         try {
             block()
         } finally {
-            val pause = System.nanoTime() - started
-            pausedNanos.addAndGet(pause)
-            if (interval != null) next.addAndGet(pause)
+            schedule?.recordPause(System.nanoTime() - started)
         }
     }
 
     /** Worker [index]'s loop: flush until the step stops, counting what lands inside the window. */
     fun loop(index: Int, worker: RawWorker) {
         while (!stopping.get()) {
-            val turn = interval?.let { Turn(next.getAndAdd(it), pausedNanos.get()) }
-            turn?.await()
-            gate.read {
-                val due = turn?.due()
-                val started = System.nanoTime()
-                val done = try {
-                    worker.flush()
-                } catch (error: Exception) {
-                    if (measuring.get()) failed[index]++
-                    failure.compareAndSet(null, error)
-                    null
-                }
-                if (measuring.get() && done != null) count(index, done, due, started)
+            val turn = schedule?.claim()
+            while (turn == null || turn.await(stopping::get)) {
+                if (runTurn(index, worker, turn)) break
             }
         }
+    }
+
+    /** Runs one flush under the read gate once [turn] is due; returns false if a pause moved `due` ahead of now. */
+    private fun runTurn(index: Int, worker: RawWorker, turn: PacedSchedule.Turn?): Boolean = gate.read {
+        if (stopping.get()) return@read true
+        val due = turn?.due()
+        val started = System.nanoTime()
+        // A pause may have moved `due` forward while this worker was waiting for `gate.read`;
+        // release the lock and wait out the rest of the pause instead of running early.
+        if (due != null && started < due) return@read false
+        val done = try {
+            worker.flush()
+        } catch (error: Exception) {
+            if (measuring.get()) failed[index]++
+            failure.compareAndSet(null, error)
+            null
+        }
+        if (measuring.get() && done != null) count(index, done, due, started)
+        true
     }
 
     private fun count(index: Int, done: Flushed, due: Long?, started: Long) {
         counted[index] += done.written.toLong()
         refused[index] += done.refused.toLong()
         flushed[index]++
-        if (due != null && started - due > LATE_NANOS) late[index]++
+        if (due != null && PacedSchedule.isLate(due, started)) late[index]++
         times[index].add(System.nanoTime() - (due ?: started))
-    }
-
-    /** A paced flush's turn: its [claimed] due time, moved on by every pause since ([pausedAt] the pauses then). */
-    private inner class Turn(private val claimed: Long, private val pausedAt: Long) {
-        fun due(): Long = claimed + pausedNanos.get() - pausedAt
-
-        /** Waits until the turn is due, however far the pauses meanwhile move it. */
-        fun await() {
-            while (true) {
-                val wait = due() - System.nanoTime()
-                if (wait <= 0) return
-                LockSupport.parkNanos(wait)
-            }
-        }
     }
 
     /** Every worker's flush latencies, in nanoseconds. */
     fun latencies(): LongArray = LongArray(times.sumOf { it.size }).also { array ->
         var at = 0
         times.forEach { list -> for (i in 0 until list.size) array[at++] = list[i] }
+    }
+}
+
+/**
+ * A paced step's schedule: claims turns spaced by [interval] nanoseconds in unpaused time and shifts every turn's
+ * [Turn.due] atomically by recorded pauses. Injectable [clock] and [park] let unit tests verify pause shifting,
+ * halving wake-ups and lateness deterministically without OS timer jitter.
+ */
+internal class PacedSchedule(
+    private val interval: Long,
+    private val clock: () -> Long = System::nanoTime,
+    private val park: (Long) -> Unit = LockSupport::parkNanos,
+    private val onSpin: () -> Unit = Thread::onSpinWait,
+) {
+    private val next = AtomicLong(clock())
+    private val pausedNanos = AtomicLong()
+
+    /** Resets the schedule origin once workers are open so setup time is never charged as lateness. */
+    fun start() {
+        next.set(clock())
+    }
+
+    /** Records a pause of [durationNanos], shifting both claimed and future turns atomically. */
+    fun recordPause(durationNanos: Long) {
+        pausedNanos.addAndGet(durationNanos)
+    }
+
+    /** Claims the next turn in unpaused time. */
+    fun claim(): Turn = Turn(next.addAndGet(interval))
+
+    /** A paced flush's turn: its [claimed] unpaused time, moved on by every pause ([pausedNanos]). */
+    inner class Turn(private val claimed: Long) {
+        fun due(): Long = claimed + pausedNanos.get()
+
+        /**
+         * Waits until the turn is due, however far pauses meanwhile move it; returns false once [stopping] is true.
+         *
+         * Continuously halves `LockSupport.parkNanos(wait / 2)` all the way down to [SPIN_NANOS] so OS timer
+         * coalescing shrinks geometrically as the deadline approaches rather than overshooting [LATE_NANOS] on
+         * a single park near the due time.
+         */
+        fun await(stopping: () -> Boolean = { false }): Boolean {
+            while (!stopping()) {
+                val wait = due() - clock()
+                if (wait <= 0) return true
+                if (wait > SPIN_NANOS) park(wait / 2) else onSpin()
+            }
+            return false
+        }
+    }
+
+    companion object {
+        internal const val SPIN_NANOS: Long = 250_000L
+
+        /** Whether a flush that started at [started] was more than [LATE_NANOS] past its [due] time. */
+        fun isLate(due: Long, started: Long): Boolean = started - due > LATE_NANOS
     }
 }
 

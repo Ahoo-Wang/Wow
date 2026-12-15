@@ -135,7 +135,7 @@ test('a published package must be public and on the project version', () => {
   );
 });
 
-test('only the latest line gets the latest dist-tag', () => {
+test('only the latest line gets the latest dist-tag, and a superseded patch moves no line tag', () => {
   const tags = ['v9.0.18', 'v9.1.5', 'v9.1.6', 'vv5.22.3', 'v9.2.0-rc.1'];
   // The release tag itself exists on a release event.
   assert.equal(distTag('9.1.6', tags), 'latest');
@@ -143,8 +143,16 @@ test('only the latest line gets the latest dist-tag', () => {
   assert.equal(distTag('9.1.7', tags), 'latest');
   assert.equal(distTag('9.2.0', tags), 'latest');
   assert.equal(distTag('9.0.19', tags), 'release-9.0');
+  assert.equal(distTag('9.0.18', tags), 'release-9.0');
   assert.equal(distTag('8.11.6', tags), 'release-8.11');
   assert.equal(distTag('9.1.6', []), 'latest');
+  // Publishing an older patch late after a newer stable patch of its own line
+  // moves neither `latest` nor `release-X.Y`.
+  assert.equal(distTag('9.1.5', tags), 'release-9.1.5');
+  assert.equal(distTag('9.0.17', tags), 'release-9.0.17');
+  // A pre-release of a newer patch on the same line does not supersede the
+  // highest stable patch of that line.
+  assert.equal(distTag('9.0.18', [...tags, 'v9.0.19-rc.1']), 'release-9.0');
   assert.throws(() => distTag('latest', tags));
 });
 

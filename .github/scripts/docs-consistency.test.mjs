@@ -7,8 +7,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   configProblems,
+  glossaryProblems,
+  glossaryRows,
   knownKeys,
   localeProblems,
+  pageAnchors,
   propertiesKeys,
   sidebarLinks,
   sidebarSymbolProblems,
@@ -182,5 +185,96 @@ test('every TypeScript package symbol index page must appear in both sidebars (#
       `sidebar.en.ts: missing symbol index link /reference/typescript/wow-client/symbols-errors for ${en}reference/typescript/wow-client/symbols-errors.md`,
       `sidebar.zh.ts: missing symbol index link /reference/typescript/wow-client/symbols-dsl for ${en}reference/typescript/wow-client/symbols-dsl.md`,
     ],
+  );
+});
+
+test('glossary verification holds ordering, uniqueness, en/zh parity and target anchors (#8443)', () => {
+  const enTarget =
+    '# Concepts\n## Waiting for outcomes\n## Custom {#custom-id}\n';
+  const zhTarget =
+    '# 概念\n## 等待结果 {#waiting-for-outcomes}\n## 自定义 {#custom-id}\n';
+  assert.deepEqual([...pageAnchors(enTarget)].sort(), [
+    'concepts',
+    'custom-id',
+    'waiting-for-outcomes',
+  ]);
+
+  const validEn = [
+    '| Term | 中文 | Definition |',
+    '| --- | --- | --- |',
+    '| `ACCEPTED` | 已接收 | Wait stage. See [Waiting](../concepts/waits#waiting-for-outcomes). |',
+    '| Aggregate | 聚合 | Domain cluster. See [Custom](../concepts/waits#custom-id). |',
+    '| `HANDLED` | 已处理 | Wait stage. |',
+    '| Hand-over | 交接 | Partition move. |',
+    '| Snapshot | 快照 | State cache. |',
+    '| `SNAPSHOT` | `SNAPSHOT` | Snapshot wait stage. |',
+  ].join('\n');
+  const validZh = [
+    '| English | 中文 | 定义 |',
+    '| --- | --- | --- |',
+    '| `ACCEPTED` | 已接收 | 等待阶段。见[等待](../concepts/waits#waiting-for-outcomes)。 |',
+    '| Aggregate | 聚合 | 领域聚类。见[自定义](../concepts/waits#custom-id)。 |',
+    '| `HANDLED` | 已处理 | 等待阶段。 |',
+    '| Hand-over | 交接 | 分区迁移。 |',
+    '| Snapshot | 快照 | 状态缓存。 |',
+    '| `SNAPSHOT` | `SNAPSHOT` | 快照等待阶段。 |',
+  ].join('\n');
+  assert.equal(glossaryRows(validEn).length, 6);
+  assert.deepEqual(
+    glossaryProblems([
+      [`${en}reference/glossary.md`, validEn],
+      [`${zh}reference/glossary.md`, validZh],
+      [`${en}concepts/waits.md`, enTarget],
+      [`${zh}concepts/waits.md`, zhTarget],
+    ]),
+    [],
+  );
+
+  const brokenEn = [
+    '| Term | 中文 | Definition |',
+    '| --- | --- | --- |',
+    '| Snapshot | 快照 | State cache. See [Missing](../concepts/missing). |',
+    '| Aggregate | 聚合 | Out of order. See [Bad](../concepts/waits#no-such-anchor). |',
+    '| Aggregate | 聚合 | Duplicate row. |',
+  ].join('\n');
+  const brokenZh = [
+    '| English | 中文 | 定义 |',
+    '| --- | --- | --- |',
+    '| Snapshot | 快照缓存 | 译名不一致。见[其他](../concepts/waits#custom-id)。 |',
+    '| Aggregate | 聚合 | 乱序。见[坏锚点](../concepts/waits#no-such-anchor)。 |',
+  ].join('\n');
+  const problems = glossaryProblems([
+    [`${en}reference/glossary.md`, brokenEn],
+    [`${zh}reference/glossary.md`, brokenZh],
+    [`${en}concepts/waits.md`, enTarget],
+    [`${zh}concepts/waits.md`, zhTarget],
+  ]);
+  assert.ok(
+    problems.some(p =>
+      p.includes("links to missing page '../concepts/missing'"),
+    ),
+    problems.join('\n'),
+  );
+  assert.ok(
+    problems.some(p =>
+      p.includes("out of alphabetical order after 'Snapshot'"),
+    ),
+    problems.join('\n'),
+  );
+  assert.ok(
+    problems.some(p => p.includes("duplicate glossary term 'Aggregate'")),
+    problems.join('\n'),
+  );
+  assert.ok(
+    problems.some(p => p.includes("missing anchor '#no-such-anchor'")),
+    problems.join('\n'),
+  );
+  assert.ok(
+    problems.some(p => p.includes("Chinese term '快照缓存' differs")),
+    problems.join('\n'),
+  );
+  assert.ok(
+    problems.some(p => p.includes('has 2 rows, while')),
+    problems.join('\n'),
   );
 });

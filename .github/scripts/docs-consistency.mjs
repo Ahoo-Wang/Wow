@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { trackedFiles } from './docs-layout.mjs';
 import { blocks, isSampled } from './docs-samples.mjs';
 
-// Three checks of the documentation that read only tracked files:
+// Four checks of the documentation that read only tracked files:
 //
 // - The English and Chinese sites are one structure: the same pages, and in
 //   each page the same headings by level and the same code blocks by
@@ -22,6 +22,10 @@ import { blocks, isSampled } from './docs-samples.mjs';
 // - Every TypeScript package symbol index page (`symbols*.md` under
 //   `documentation/docs/en/reference/typescript/<package>/`) is linked in both
 //   the English and Chinese VitePress sidebars.
+// - The English and Chinese glossaries (`reference/glossary.md`) list the same
+//   sorted unique terms and Chinese translations, and every relative link and
+//   heading anchor in a glossary definition resolves to a real page and heading
+//   in both locales.
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const SITE = 'documentation/docs/';
@@ -285,6 +289,190 @@ export function sidebarSymbolProblems(files, sidebars) {
   return problems;
 }
 
+/** Heading anchor slug matching VitePress explicit `{#id}` or default slugification. */
+function headingAnchor(headingText) {
+  const explicit = /\s*\{#([^}\s]+)\}\s*$/.exec(headingText);
+  if (explicit) return explicit[1];
+  return headingText
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]+/gu, '')
+    .replace(/[\s_]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+/** The set of heading anchors defined in a Markdown page (outside fenced code blocks). */
+export function pageAnchors(text) {
+  const body = text.replace(/^---\n[\s\S]*?\n---\n/, '');
+  const anchors = new Set();
+  const seen = new Map();
+  let fence;
+  for (const line of body.split('\n')) {
+    if (fence) {
+      if (line.startsWith(fence) && line.trim() === fence) fence = undefined;
+      continue;
+    }
+    const open = /^(`{3,})/.exec(line);
+    if (open) {
+      fence = open[1];
+      continue;
+    }
+    const heading = /^#{1,6}\s+(.+)$/.exec(line);
+    if (!heading) continue;
+    const base = headingAnchor(heading[1]);
+    if (!base) continue;
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    anchors.add(count === 0 ? base : `${base}-${count}`);
+  }
+  return anchors;
+}
+
+/** Parses the glossary Markdown table rows: `[{ term, zh, definition, links }]`. */
+export function glossaryRows(text) {
+  const rows = [];
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('| ')) continue;
+    const cells = line
+      .slice(2, line.endsWith(' |') ? -2 : undefined)
+      .split(' | ')
+      .map(cell => cell.trim());
+    if (cells.length < 3) continue;
+    if (/^---+$/.test(cells[0])) continue;
+    if (
+      (cells[0] === 'Term' || cells[0] === 'English') &&
+      cells[1] === '中文'
+    ) {
+      continue;
+    }
+    const [term, zh, definition] = cells;
+    const links = [...definition.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map(
+      match => match[1],
+    );
+    rows.push({ term, zh, definition, links });
+  }
+  return rows;
+}
+
+/** Dictionary sort key: ignores backticks and hyphens (so `Hand-over` follows `` `HANDLED` ``). */
+const glossarySortKey = term => term.replace(/[`-]/g, '').toLowerCase();
+
+/** Identity key: keeps backticks so a wait stage (`` `SNAPSHOT` ``) is distinct from prose (`Snapshot`). */
+const glossaryIdentityKey = term => term.toLowerCase();
+
+/** Resolves a relative link from `documentation/docs/<locale>/reference/glossary.md`. */
+function resolveGlossaryTarget(locale, href) {
+  const [rawPath, anchor] = href.split('#');
+  const baseParts = [locale, 'reference'];
+  for (const part of rawPath.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') baseParts.pop();
+    else baseParts.push(part);
+  }
+  const normalized = baseParts.join('/');
+  const candidates = normalized.endsWith('.md')
+    ? [`${SITE}${normalized}`]
+    : [`${SITE}${normalized}.md`, `${SITE}${normalized}/index.md`];
+  return { candidates, anchor };
+}
+
+/**
+ * Checks `documentation/docs/{en,zh}/reference/glossary.md` for term ordering,
+ * uniqueness, English/Chinese row parity, and valid target pages and anchors.
+ */
+export function glossaryProblems(pages) {
+  const byPath = new Map(pages);
+  const enPath = `${SITE}en/reference/glossary.md`;
+  const zhPath = `${SITE}zh/reference/glossary.md`;
+  if (!byPath.has(enPath) || !byPath.has(zhPath)) return [];
+
+  const enRows = glossaryRows(byPath.get(enPath));
+  const zhRows = glossaryRows(byPath.get(zhPath));
+  const problems = [];
+  const anchorCache = new Map();
+  const anchorsOf = path => {
+    if (!anchorCache.has(path))
+      anchorCache.set(path, pageAnchors(byPath.get(path)));
+    return anchorCache.get(path);
+  };
+
+  for (const [locale, filePath, rows] of [
+    ['en', enPath, enRows],
+    ['zh', zhPath, zhRows],
+  ]) {
+    if (rows.length === 0) {
+      problems.push(`${filePath}: glossary table has no rows`);
+      continue;
+    }
+    const seenTerms = new Set();
+    let previous;
+    for (const row of rows) {
+      if (!row.term || !row.zh || !row.definition) {
+        problems.push(`${filePath}: empty cell in row '${row.term}'`);
+      }
+      const identity = glossaryIdentityKey(row.term);
+      if (seenTerms.has(identity)) {
+        problems.push(`${filePath}: duplicate glossary term '${row.term}'`);
+      }
+      seenTerms.add(identity);
+      const key = glossarySortKey(row.term);
+      if (previous !== undefined && key < previous.key) {
+        problems.push(
+          `${filePath}: glossary term '${row.term}' is out of alphabetical order after '${previous.term}'`,
+        );
+      }
+      previous = { key, term: row.term };
+
+      for (const href of row.links) {
+        if (/^https?:\/\//.test(href)) continue;
+        const { candidates, anchor } = resolveGlossaryTarget(locale, href);
+        const target = candidates.find(candidate => byPath.has(candidate));
+        if (!target) {
+          problems.push(
+            `${filePath}: term '${row.term}' links to missing page '${href}'`,
+          );
+          continue;
+        }
+        if (anchor && !anchorsOf(target).has(anchor)) {
+          problems.push(
+            `${filePath}: term '${row.term}' links to missing anchor '#${anchor}' in ${target}`,
+          );
+        }
+      }
+    }
+  }
+
+  if (enRows.length !== zhRows.length) {
+    problems.push(
+      `${zhPath}: has ${zhRows.length} rows, while ${enPath} has ${enRows.length}`,
+    );
+  }
+  const shared = Math.min(enRows.length, zhRows.length);
+  for (let i = 0; i < shared; i++) {
+    const enRow = enRows[i];
+    const zhRow = zhRows[i];
+    if (enRow.term !== zhRow.term) {
+      problems.push(
+        `${zhPath}: row ${i + 1} term '${zhRow.term}' differs from ${enPath} '${enRow.term}'`,
+      );
+    }
+    if (enRow.zh !== zhRow.zh) {
+      problems.push(
+        `${zhPath}: row ${i + 1} (${enRow.term}) Chinese term '${zhRow.zh}' differs from ${enPath} '${enRow.zh}'`,
+      );
+    }
+    if (enRow.links.join() !== zhRow.links.join()) {
+      problems.push(
+        `${zhPath}: row ${i + 1} (${enRow.term}) links [${zhRow.links}] differ from ${enPath} [${enRow.links}]`,
+      );
+    }
+  }
+  return problems;
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
@@ -305,12 +493,14 @@ if (
   const sidebars = SIDEBARS.filter(({ file }) => files.includes(file)).map(
     entry => ({ ...entry, text: read(entry.file) }),
   );
+  const sitePages = site.map(path => [path, read(path)]);
   const problems = [
-    ...localeProblems(site.map(path => [path, read(path)])),
+    ...localeProblems(sitePages),
     ...files
       .filter(isSampled)
       .flatMap(path => configProblems(path, read(path), known)),
     ...sidebarSymbolProblems(files, sidebars),
+    ...glossaryProblems(sitePages),
   ];
   for (const problem of problems) console.error(problem);
   if (problems.length > 0) process.exit(1);
