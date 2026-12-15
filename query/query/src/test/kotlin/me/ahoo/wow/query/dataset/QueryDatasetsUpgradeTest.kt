@@ -16,14 +16,21 @@
 package me.ahoo.wow.query.dataset
 
 import io.mockk.mockk
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.dsl.listQuery
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBindings
+import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -302,4 +309,40 @@ class QueryDatasetsUpgradeTest {
         converted.lineage.assert().isEqualTo(QueryDatasetLineage.DECLARED)
         CatalogDatasetPublications.LkgSnapshot().datasets.assert().isEmpty()
     }
+
+    @Test
+    fun `dynamically added and replaced datasets should resolve live schema provider after QueryDatasets swap`(): Unit =
+        runBlocking {
+            val storage = InMemoryDatasetStorage()
+            storage.put("orders_v1", listOf(WowJson.mapper.createObjectNode().put("tenant_id", "t1").put("total", 10)))
+            storage.put("orders_v2", listOf(WowJson.mapper.createObjectNode().put("tenant_id", "t1").put("amount", 25)))
+            val datasets = QueryDatasets()
+            val engine = QueryEngine.Builder(Manifest())
+                .datasets(datasets, RoutingDatasetBindings.of(mapOf("memory" to storage)))
+                .build()
+
+            val v1 = QueryDataset.of(AggregateType("shop", "orders")) {
+                tenant("tenant_id")
+                field("tenant_id") {}
+                field("total") {}
+                storage(WowJson.mapper.createObjectNode().put("table", "orders_v1"))
+                lineage(QueryDatasetLineage.DECLARED)
+            }
+            datasets.put(v1)
+            val v1Rows = checkNotNull(engine.datasets[v1.name])
+                .list(listQuery {}, QueryCaller.IN_PROCESS).toList()
+            v1Rows.map { it["total"].asInt() }.assert().containsExactly(10)
+
+            val v2 = QueryDataset.of(AggregateType("shop", "orders")) {
+                tenant("tenant_id")
+                field("tenant_id") {}
+                field("amount") {}
+                storage(WowJson.mapper.createObjectNode().put("table", "orders_v2"))
+                lineage(QueryDatasetLineage.DECLARED)
+            }
+            datasets.put(v2)
+            val v2Rows = checkNotNull(engine.datasets[v2.name])
+                .list(listQuery {}, QueryCaller.IN_PROCESS).toList()
+            v2Rows.map { it["amount"].asInt() }.assert().containsExactly(25)
+        }
 }

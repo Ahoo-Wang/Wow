@@ -159,8 +159,7 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
                             is QueryDatasetChange.Removed -> ({ gateways.byName.remove(name) })
                             else -> {
                                 requireServable(change.dataset)
-                                val gateway = served(change.dataset)
-                                ({ gateways.byName[name] = gateway })
+                                ({ gateways.byName[name] = served(change.dataset) })
                             }
                         }
                     }
@@ -196,7 +195,16 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT,
             bulkhead: (AggregateType) -> QueryBulkhead? = { null },
             authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
-        ): DatasetQueryGateways = build(datasets, requireServable = { bindings.served(it) }, authorizer) { dataset ->
+        ): DatasetQueryGateways = build(
+            datasets,
+            requireServable = { dataset ->
+                val backend = bindings.served(dataset).backend
+                require(backend.aggregateType == dataset.name) {
+                    "The backend of [${backend.aggregateType}] does not serve dataset [${dataset.name}]."
+                }
+            },
+            authorizer,
+        ) { dataset ->
             DefaultDatasetQueryGateway(
                 dataset = dataset,
                 backend = bindings.served(dataset).backend.under(bulkhead(dataset.name)),
