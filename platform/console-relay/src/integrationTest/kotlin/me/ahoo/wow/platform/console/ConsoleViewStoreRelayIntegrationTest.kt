@@ -127,6 +127,23 @@ class ConsoleViewStoreRelayIntegrationTest {
     }
 
     @Test
+    fun `GET capabilities should relay caller permissions and private no-cache header unchanged`() {
+        val directMember = service.http.get(CAPABILITIES, ALICE).assertOk()
+        val relayedMember = console.get(CAPABILITIES, ALICE).assertOk()
+        relayedMember.text.assert().isEqualTo(directMember.text)
+        relayedMember.header(CACHE_CONTROL).assert().contains("private").contains("no-cache")
+        relayedMember.json["available"].asBoolean().assert().isTrue()
+        relayedMember.json["audiences"]["personal"]["create"].asBoolean().assert().isTrue()
+        relayedMember.json["audiences"]["shared"]["create"].asBoolean().assert().isFalse()
+
+        val directShared = service.http.get(CAPABILITIES, ALICE_SHARING).assertOk()
+        val relayedShared = console.get(CAPABILITIES, ALICE_SHARING).assertOk()
+        relayedShared.text.assert().isEqualTo(directShared.text)
+        relayedShared.json["audiences"]["shared"]["create"].asBoolean().assert().isTrue()
+        relayedShared.json["changeAudience"].asBoolean().assert().isTrue()
+    }
+
+    @Test
     fun `an unreachable service should be answered 502 without its URL, and an unsafe path 400 without calling it`() {
         val closed = ServerSocket(0).use { it.localPort }
         startConsole("http://127.0.0.1:$closed").use {
@@ -145,11 +162,13 @@ class ConsoleViewStoreRelayIntegrationTest {
 
     private companion object {
         const val CONFIG = "/console-config.json"
+        const val CAPABILITIES = "/view-store/capabilities"
         const val VIEWS = "/view-store/view/create-view"
         const val VIEW_QUERY = "/view-store/view/snapshot/query"
         const val RECORD =
             """{"kind":"record","filter":{"op":"and","children":[]},"sort":[],"table":{"columns":[{"field":"id"}]},"card":{"title":"id","fields":[]}}"""
         const val CONTENT_TYPE = "Content-Type"
+        const val CACHE_CONTROL = "Cache-Control"
         const val PROBLEM_JSON = "application/problem+json"
         const val BAD_REQUEST = 400
         const val FORBIDDEN = 403

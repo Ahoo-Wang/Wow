@@ -1414,6 +1414,46 @@ export function fakeViewStore(
     const datasetAnswer = await dataset(path, method, (body ?? {}) as State);
     if (datasetAnswer) return datasetAnswer;
     const caller = callerOf(headers);
+    if (method === 'GET' && path === '/view-store/capabilities') {
+      const hasApp = caller.app !== null;
+      const hasPersonalOwner =
+        hasApp &&
+        caller.ownerId !== null &&
+        !(caller.ownerId.startsWith('(') && caller.ownerId.endsWith(')'));
+      const sharedWriter = hasApp && caller.roles.includes(SHARED_WRITER);
+      const systemWriter =
+        hasApp &&
+        caller.tenantId === PLATFORM &&
+        caller.roles.includes(SYSTEM_WRITER);
+      const audienceOf = (allowed: boolean) => ({
+        create: allowed,
+        save: allowed,
+        rename: allowed,
+        delete: allowed,
+      });
+      return json(
+        {
+          available: true,
+          audiences: {
+            personal: audienceOf(hasPersonalOwner),
+            shared: audienceOf(sharedWriter),
+            system: { edit: systemWriter },
+          },
+          changeAudience: hasPersonalOwner && sharedWriter,
+          preferences: {
+            reorder: hasPersonalOwner,
+            setDefault: hasPersonalOwner,
+          },
+          datasetWording: { edit: sharedWriter },
+          limits: {
+            maxPageSize: 100,
+            maxViewConfigBytes: MAX_CONFIG_BYTES,
+          },
+        },
+        200,
+        { 'Cache-Control': 'private, no-cache' },
+      );
+    }
     if (method === 'GET' && path === '/view-store/system-views') {
       return json({
         views: systemViews(caller, {

@@ -28,3 +28,14 @@ export {
   VIEW_STORE_ROLES,
   type ViewStoreRole,
 } from './permissions.js';
+export {
+  toViewPermissions,
+  UNAVAILABLE_VIEW_STORE_CAPABILITIES,
+  type AudienceCapabilities,
+  type SystemAudienceCapabilities,
+  type ViewStoreAudienceCapabilities,
+  type ViewStoreCapabilities,
+  type ViewStoreCapabilityLimits,
+  type ViewStoreDatasetWordingCapabilities,
+  type ViewStorePreferenceCapabilities,
+} from './capabilities.js';
