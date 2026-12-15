@@ -1,15 +1,15 @@
 ---
 title: Capacity Planning
-description: Turn a load into a deployment, from one node's sustainable rate, the storage per aggregate and the ceilings that do not move with nodes, measured on one workstation; every figure generated from a committed benchmark report, with its build, CPU and JDK.
+description: Turn a load into a deployment, from dedicated-VM sustainable rates, unit costs, storage footprints, disk sync calibration, ecosystem overhead, and multi-VM horizontal scaling; every figure generated from a committed benchmark report.
 outline: deep
 ---
 
 # Capacity Planning
 
-This page turns your load into a deployment: how many nodes, how much database, and where adding nodes stops helping. Every number on it is written from a committed benchmark report when the documentation is built, and names the build, the CPU and the JDK it was measured on. For what Wow does with a command and how it compares, see [Performance](../guide/performance); for what a node does under load, [Scaling and Capacity](./scaling).
+This page turns your load into a deployment: how many nodes, how much database, what storage and ecosystem sinks cost, and where adding nodes stops helping. Every number on it is written from a committed benchmark report when the documentation is built, and names the build, the CPU and the JDK it was measured on. For what Wow does with a command and how it compares, see [Performance](../guide/performance); for what a node does under load, [Scaling and Capacity](./scaling).
 
-- **Four inputs, one node's sustainable rate, the storage per aggregate and the ceilings, then the formulas.**
-- **Every figure is one workstation's** (an Apple M5 Max), with the database, Kafka and the load generator on the same host as the nodes. [When the numbers transfer](#transfer) says when they hold for yours, and how to measure your own.
+- **Four inputs, storage per aggregate and unit costs, sustainable rates, storage and ecosystem calibration, ceilings, then the formulas.**
+- **Every figure comes from dedicated GCP C3 VMs** (`Intel(R) Xeon(R) Platinum 8481C`), with each Wow node, the database, Kafka, optional sinks, and the load generator on separate VMs over a single-zone VPC (~0.22 ms RTT). [When the numbers transfer](#transfer) says when they hold for yours, and how to measure your own.
 
 ## What was measured {#what-was-measured}
 
@@ -24,7 +24,7 @@ The domain is the benchmark's own: accounts, and a transfer between two of them 
 | E4 point read | One account's state, read by id from the snapshots | The state is returned |
 | Mixed | E1 writes (50%), E4 point reads (40%) and lists of ten accounts (10%) | Each as its own scenario |
 
-On the Apple M5 Max (18 cores, 64 GB) the stores run in containers on the same host.
+Standard runs use `c3-standard-8` (8 vCPU, 31 GiB, `-Xms4g -Xmx4g`) for each Wow node, `c3-standard-8-lssd` (2×375 GiB Local NVMe RAID-0) for the store and Kafka, and `c3-highcpu-22` (22 vCPU) for the load generator.
 
 ## 1. Your four inputs {#inputs}
 
@@ -35,98 +35,126 @@ On the Apple M5 Max (18 cores, 64 GB) the stores run in containers on the same h
 | History | Commits a day, and how long the log is kept (forever by default) |
 | Size | The size of a state, and of a command's events |
 
-## 2. Storage per aggregate {#storage}
+## 2. Storage per aggregate and unit costs {#storage}
 
-**Per aggregate, on PostgreSQL** (Wow in the first of the two Wow sessions of the `m5max-axon-peak-e1` suite, the session the guide quotes too, in the [m5max-axon](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-axon.md) report, servers' build <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:commit -->`1e79800e1f`<!-- /perf -->, harness <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:harness -->`dff7918e2e`<!-- /perf -->, <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:cpu -->Apple M5 Max<!-- /perf -->):
+**Per aggregate, small events (indexes included):**
 
-- an event in the log takes <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerEvent.0 -->571<!-- /perf --> bytes, indexes included;
-- a snapshot, one an aggregate, rewritten in place, <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerSnapshot.0 -->421<!-- /perf --> bytes.
+- **PostgreSQL 17** (`gcp-axon` same-rate session, build <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:commit -->`fdbd9dd709`<!-- /perf -->, <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:cpu -->Xeon 8481C<!-- /perf -->): an event in the log takes <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:bytesPerEvent.0 -->583<!-- /perf --> bytes (`645.8 B` after full `cost-1` mix with 160.7 B indexes in [gcp-capacity](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-capacity.md)); a snapshot, rewritten in place, takes <!-- perf:gcp-axon/footprint.gcp-axon-peak-e1.wow:bytesPerSnapshot.0 -->334<!-- /perf -->–371 bytes.
+- **MongoDB 8.0.38** (WiredTiger Snappy compression, [gcp-capacity](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-capacity.md)): **632.4 B** logical / **332.3 B** on disk per event (indexes included); **373.9 B** logical / **220.2 B** on disk per snapshot.
 
 ### Unit costs per command {#unit-costs}
 
-What one command costs at a stated rate: the CPU of the node, the database and Kafka, and the database's commits and WAL bytes, each row at its own rate.
+What one command costs at a stated rate: the CPU of the node, the database and Kafka, and the database's commits and WAL bytes, each row at its own rate across two clean repeats (0 failed, 0 dropped rows):
 
 <!-- performance:begin capacity-costs -->
 <!-- Generated by .github/scripts/docs-capacity.mjs from the sizing report's headline.json; regenerate with `pnpm docs:reference`. Do not edit. -->
 
-Apple M5 Max, 18 cores, 64 GB, JDK 25.0.5+8, build `ae85af0c93`; one workstation: the node, the stores and the load generator share its cores, with no CPU pinning.
+Xeon 8481C, JDK 25.0.5.1+2, build `fdbd9dd709`; dedicated GCP VMs: each Wow node, the store, Kafka and the load generator run on separate VMs over VPC (load c3-highcpu-22, app c3-standard-8, store c3-standard-8-lssd, bus c3-standard-8-lssd, Local NVMe SSD (RAID-0, 2x375 GiB), VPC RTT 0.22 ms, pool 10).
 CPU in milliseconds per command over the measured window; commits and WAL bytes per command from the store's own counters (PostgreSQL `xact_commit` and `wal_bytes`, MongoDB `transactions_committed`; MongoDB counts no journal bytes). A row with two readings gives their range. No latency is quoted from these runs: p99 at a stated rate moved between two readings of one build.
 
 | Store | Scenario | Rate | Readings | Node | Database | Kafka | All three | Commits | WAL bytes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| PostgreSQL | E1 write | 4,020/s | 2 | 0.483–0.503 | 0.182–0.185 | 0.084–0.085 | 0.749–0.773 | 1.17–1.22 | 1,266–1,281 |
-| PostgreSQL | E1 write | 12,070/s | 2 | 0.245–0.265 | 0.066–0.074 | 0.031–0.032 | 0.342–0.371 | 0.17–0.2 | 1,185–1,190 |
-| PostgreSQL | E3 saga step | 890/s | 2 | 1.443–1.519 | 0.52–0.614 | 0.312–0.343 | 2.275–2.476 | 3.56–4.49 | 4,363–4,468 |
-| PostgreSQL | E3 saga step | 2,680/s | 2 | 0.797–0.966 | 0.26–0.334 | 0.127–0.133 | 1.184–1.433 | 1.02–1.55 | 4,207–4,259 |
-| PostgreSQL | E1, large payload | 2,010/s | 1 | 0.582 | 0.309 | 0.159 | 1.05 | 1.45 | 13,654 |
-| PostgreSQL | Mixed | 4,020/s | 1 | 0.346 | 0.147 | 0.081 | 0.574 | 1.4 | 614 |
-| MongoDB | E1 write | 2,770/s | 2 | 0.421–0.428 | 0.25–0.26 | 0.105–0.107 | 0.783–0.787 | 2.03–2.09 | - |
-| MongoDB | E1 write | 8,320/s | 2 | 0.25–0.256 | 0.153–0.162 | 0.04–0.041 | 0.443–0.459 | 1.36–1.38 | - |
-| MongoDB | E2 write, then read | 1,390/s | 2 | 0.735–0.867 | 0.439–0.507 | 0.192–0.204 | 1.446–1.499 | 2.97–3.2 | - |
-| MongoDB | E2 write, then read | 4,160/s | 2 | 0.559–0.569 | 0.354–0.355 | 0.083 | 0.996–1.006 | 1.68–1.69 | - |
-| MongoDB | E3 saga step | 650/s | 2 | 1.477–1.67 | 0.824–0.842 | 0.395–0.399 | 2.695–2.911 | 6.92–7.6 | - |
-| MongoDB | E3 saga step | 1,950/s | 2 | 0.761–0.798 | 0.436–0.47 | 0.144–0.146 | 1.377–1.378 | 4.47–4.51 | - |
-| MongoDB | E1, large payload | 1,390/s | 2 | 0.719–0.834 | 0.41–0.414 | 0.199–0.203 | 1.337–1.443 | 2.76–2.77 | - |
-| MongoDB | E1, large payload | 4,160/s | 2 | 0.387–0.403 | 0.253–0.26 | 0.089 | 0.729–0.752 | 1.58–1.62 | - |
-| MongoDB | Mixed | 2,770/s | 2 | 0.334–0.349 | 0.239–0.25 | 0.101–0.102 | 0.675–0.702 | 1.47–1.54 | - |
-| MongoDB | Mixed | 8,320/s | 2 | 0.25–0.265 | 0.16–0.172 | 0.043 | 0.452–0.481 | 0.8–0.83 | - |
-
-Commands the load generator did not send (its in-flight cap full), in a quoted reading: PostgreSQL E1 write 12,070/s (183 of 482,800); MongoDB E1 write 8,320/s (155 of 332,800).
-
-Readings left out (a row without a quoted reading is not in the table): PostgreSQL E1, large payload 2,010/s, first: its window was void; PostgreSQL E1, large payload 6,040/s, first: the load generator did not send 2,393 of 241,600, more than 0.1%, second: the load generator did not send 1,357 of 241,600, more than 0.1%; PostgreSQL Mixed 4,020/s, second: the node refused 6 commands (its admission); PostgreSQL Mixed 12,070/s, first: its window was void, second: the node refused 68 commands (its admission).
+| PostgreSQL | E1 write | 4,500/s | 2 | 0.803–0.83 | 0.335–0.343 | 0.014 | 1.16–1.18 | 2.36–2.44 | 1,250–1,257 |
+| PostgreSQL | E2 write, then read | 4,200/s | 2 | 1.153–1.195 | 0.475–0.481 | 0.013 | 1.648–1.683 | 4.41–4.46 | 1,477–1,480 |
+| PostgreSQL | E3 saga step | 1,350/s | 2 | 2.172–2.385 | 1.079–1.118 | 0.037–0.039 | 3.329–3.501 | 7.55–7.89 | 4,483–4,507 |
+| PostgreSQL | E1, large payload | 1,000/s | 2 | 1.28–1.397 | 0.635–0.688 | 0.045–0.046 | 1.961–2.13 | 4.29–4.3 | 13,820–13,873 |
+| PostgreSQL | Mixed | 2,000/s | 2 | 0.759–0.794 | 0.242–0.245 | 0.014–0.016 | 1.02–1.051 | 3.16–3.2 | 657–662 |
+| MongoDB | E1 write | 4,500/s | 2 | 0.53–0.533 | 0.346–0.348 | 0.012 | 0.889–0.891 | 1.74–1.75 | - |
+| MongoDB | E2 write, then read | 4,200/s | 2 | 0.891–0.897 | 0.523–0.526 | 0.013 | 1.426–1.436 | 1.78–1.79 | - |
+| MongoDB | E3 saga step | 1,250/s | 2 | 1.432–1.453 | 1.226–1.268 | 0.038–0.04 | 2.698–2.759 | 5.6–5.61 | - |
+| MongoDB | E1, large payload | 1,000/s | 2 | 1.129–1.138 | 0.998–1.026 | 0.04–0.043 | 2.167–2.207 | 3.89–3.93 | - |
+| MongoDB | Mixed | 2,000/s | 2 | 0.673–0.686 | 0.51–0.524 | 0.014 | 1.197–1.224 | 1.97–1.98 | - |
 <!-- performance:end -->
 
-**Not measured:** the bytes per event and per snapshot on MongoDB; the heap a cached state takes; and what a subscription costs. This page gives no worked example and no formula for CPU, commits or WAL: the table above gives each scenario's cost at the rates it was measured at, not a model of it.
+### Storage calibration: Hyperdisk Balanced vs Local NVMe SSD {#storage-calibration}
 
-## 3. One node's sustainable rate {#sustainable}
+Comparing attached GCP **Hyperdisk Balanced** (`200 GiB, 10,000 IOPS, 500 MB/s`) against **Local NVMe SSD** (`2×375 GiB RAID-0`) on identical `c3-standard-8` VMs with PostgreSQL 17 `synchronous_commit=on`:
 
-The highest rate with p99 within 200 ms and no error: the best step of a closed-loop sweep on the workstation.
+<!-- performance:begin capacity-hyperdisk -->
+<!-- Generated by .github/scripts/docs-capacity.mjs from the sizing report's headline.json; regenerate with `pnpm docs:reference`. Do not edit. -->
+
+Xeon 8481C, JDK 25.0.5.1+2, build `fdbd9dd709`; dedicated GCP VMs: each Wow node, the store, Kafka and the load generator run on separate VMs over VPC (load c3-highcpu-22, app c3-standard-8, store c3-standard-8-lssd, bus c3-standard-8-lssd, Local NVMe SSD (RAID-0, 2x375 GiB), VPC RTT 0.22 ms, pool 10).
+Local NVMe SSD vs Hyperdisk Balanced on identical C3 VMs and durability settings, isolating storage latency and fsync cost.
+
+| Store | Storage | Scenario | Rate | Throughput | p50 | p99 | CPU per command | WAL bytes |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PostgreSQL | Hyperdisk Balanced | E1 write | 4,000/s | 4,000/s | 2.7 ms | 8.1 ms | 1.08 ms | 1,251 |
+| PostgreSQL | Local NVMe SSD | E1 write | 4,000/s | 4,000/s | 1.69 ms | 8.64 ms | 1.269 ms | 1,255 |
+| PostgreSQL | Hyperdisk Balanced | E3 saga step | 1,500/s | 1,500/s | 5.73 ms | 19.07 ms | 2.723 ms | 4,471 |
+| PostgreSQL | Local NVMe SSD | E3 saga step | 1,500/s | 1,500/s | 3.84 ms | 21.76 ms | 3.039 ms | 4,353 |
+<!-- performance:end -->
+
+Mean `wal_sync` time moves from **0.156 ms** (Local NVMe) to **0.645 ms** (Hyperdisk Balanced), adding `+0.95 ms` to E1 p50 and `+1.88 ms` to E3 p50 while preserving burst ceilings (`17,894/s` E1, `6,307/s` E3) through group commit.
+
+### Subscriptions, sinks, and idle store overhead {#ecosystem}
+
+Measured on dedicated GCP C3 VMs (build `fdbd9dd709`, [gcp-capacity](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-capacity.md) and [gcp-idle](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-idle.md)):
+
+| Component | Workload | Measured cost / ceiling | Notes |
+| --- | --- | --- | --- |
+| Subscriptions (`0 → 8` projections) | E1 @ 4,000/s | **+10.6 µs/op** node CPU, **+3.06 KB/op** alloc per projection; **~0.000 ms/op** PG CPU delta | Shared tail read verified across palindromic `0,1,2,4,8,8,4,2,1,0` repeats |
+| Elasticsearch 9.2.6 Sink | E1 1k–8k/s + burst | **0 lag** through 8,000/s; ES CPU flat **30.8–35.9%**; burst **13,802/s**; **212.2 B/commit** on disk | Adaptive `_bulk` batching (`573.8 MB` for `2.70M` commits) |
+| ClickHouse 25.3 Sink & Dataset | E1 1k–8k/s + burst + ABBA | **0 lag** through 8,000/s; CH CPU **10.5% → 60.5%**; burst **15,867/s**; **41.2 B/row** (`9.41×` ZSTD+Delta) | `access-dataset-ch` ABBA (2,400 queries, 0 errors): dataset vs claims `2.22×` list, `4.04×` count, `3.72×` aggregate |
+| Idle store polling (1N / 3N) | 100 accounts, 60 s idle | PG **+0.11% / +0.43%** core (`15.48 / 46.17 stmt/s`); Mongo **+0.18% / +1.18%** core (`8.66 / 25.84 query/s`) | Exact `2.98×` linear scaling (`2.3 → 6.9` log counter reads/s) |
+
+**Still not measured:** the JVM heap bytes retained per cached domain state (depends on your aggregate state graph).
+
+## 3. Sustainable rates {#sustainable}
+
+The highest rate with p99 within 200 ms and no error: the best step of closed-loop sweeps on dedicated GCP C3 VMs.
 
 <!-- performance:begin snapshots -->
 <!-- Generated by .github/scripts/docs-performance.mjs from the reports' headline.json; regenerate with `pnpm docs:reference`. Do not edit. -->
 
 Each figure is from the build, the JDK and the machine its row names. The scenarios are those of [What was measured](#what-was-measured).
 
-**Apple M5 Max, 18 cores, 64 GB, one host**: [m5max-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-snapshot.md), build `1e79800e1f`.
+**GCP C3 (Intel Xeon Platinum 8481C), dedicated VMs, Local NVMe SSD, single-zone VPC**: [gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md), build `fdbd9dd709`.
+
+topology: multi-vm, zone: us-central1-a / us-central1-c (single-zone VPC), VMs: load=c3-highcpu-22, app=c3-standard-8, store=c3-standard-8-lssd, bus=c3-standard-8-lssd, VPC RTT: 0.22 ms, storage: Local NVMe SSD (RAID-0, 2x375 GiB), durability: postgres=synchronous_commit=on, mongo=w:majority, j:true, kafka=acks=all, pool: 10, replicas: 1-node store + 1-broker KRaft Kafka
 
 | Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | one | E1 | one hot account | 10,332.7/s, at 256 clients | 10,332.7/s, at 256 clients, p99 59.1 ms | Apple M5 Max, JDK 25.0.5+8, `1e79800e1f` |
-| MongoDB | one | E1 | uniform | ≥ 28,764.4/s, at 4,096 clients | 27,726.5/s, at 1,024 clients, p99 91.1 ms | Apple M5 Max, JDK 25.0.5+8, `1e79800e1f` |
-| MongoDB | one | E1 | Zipf | 15,722.9/s, at 1,024 clients | 14,539/s, at 256 clients, p99 40.4 ms | Apple M5 Max, JDK 25.0.5+8, `1e79800e1f` |
-| MongoDB | one | E3 | uniform | 9,143.4/s, at 1,024 clients | 6,496.1/s, at 256 clients, p99 78.3 ms | Apple M5 Max, JDK 25.0.5+8, `1e79800e1f` |
-| PostgreSQL | one | E1 | one hot account | 11,124.2/s, at 256 clients | 11,124.2/s, at 256 clients, p99 69.1 ms | Apple M5 Max, JDK 25.0.5+8, `1e79800e1f` |
-| PostgreSQL | one | E1 | uniform | 40,240.4/s, at 1,024 clients | 40,240.4/s, at 1,024 clients, p99 44 ms | Apple M5 Max, JDK 25.0.5+8, `1e79800e1f` |
-| PostgreSQL | one | E1 | Zipf | 18,145/s, at 1,024 clients | 18,069/s, at 256 clients, p99 31.7 ms | Apple M5 Max, JDK 25.0.5+8, `1e79800e1f` |
-| PostgreSQL | one | E3 | uniform | 9,023.6/s, at 1,024 clients | 8,946.7/s, at 256 clients, p99 53.2 ms | Apple M5 Max, JDK 25.0.5+8, `1e79800e1f` |
+| PostgreSQL | one | E1 | uniform | 17,374.8/s, at 2,048 clients | 16,242.2/s, at 1,024 clients, p99 139.3 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| PostgreSQL | one | E1 | Zipf | 18,264.7/s, at 512 clients | 18,264.7/s, at 512 clients, p99 129 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| PostgreSQL | one | E1 | one hot account | 13,095.9/s, at 256 clients | 13,095.9/s, at 256 clients, p99 56.3 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| PostgreSQL | one | E3 | uniform | 6,460.5/s, at 512 clients | 6,460.5/s, at 512 clients, p99 142.3 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| MongoDB | one | E1 | uniform | 18,203.6/s, at 4,096 clients | 15,083.1/s, at 512 clients, p99 99.3 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| MongoDB | one | E1 | Zipf | 20,843.5/s, at 1,024 clients | 20,464.4/s, at 512 clients, p99 115.2 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| MongoDB | one | E1 | one hot account | 13,251.7/s, at 128 clients | 13,251.7/s, at 128 clients, p99 25.1 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| MongoDB | one | E3 | uniform | 6,738/s, at 1,024 clients | 6,678.1/s, at 512 clients, p99 152.6 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
 
-Three nodes on this one host: the nodes, the stores and the load generator divide the same cores, so these rows show what a cluster costs (forwarding between the nodes), not what it gains. Scaling across separate machines has not been measured.
+Three nodes on dedicated VMs: each Wow node, the store, Kafka and the load generator run on separate VMs over VPC networking, measuring multi-VM cluster throughput and forwarding overhead.
 
 | Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 3 | E1 | uniform | 18,831.4/s, at 1,024 clients | 18,831.4/s, at 1,024 clients, p99 127 ms | Apple M5 Max, JDK 25.0.5+8, `1e79800e1f` |
-| MongoDB | 3 | E3 | uniform | 6,186.8/s, at 1,024 clients | 5,518.5/s, at 256 clients, p99 89.1 ms | Apple M5 Max, JDK 25.0.5+8, `1e79800e1f` |
-| PostgreSQL | 3 | E1 | uniform | 23,721.9/s, at 1,024 clients | 23,721.9/s, at 1,024 clients, p99 95.7 ms | Apple M5 Max, JDK 25.0.5+8, `1e79800e1f` |
-| PostgreSQL | 3 | E3 | uniform | 8,003.1/s, at 1,024 clients | 6,971.3/s, at 256 clients, p99 60.4 ms | Apple M5 Max, JDK 25.0.5+8, `1e79800e1f` |
+| PostgreSQL | 3 | E1 | uniform | 21,975.3/s, at 256 clients | 21,975.3/s, at 256 clients, p99 45.6 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| PostgreSQL | 3 | E3 | uniform | 7,855.4/s, at 512 clients | 7,855.4/s, at 512 clients, p99 193.5 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| MongoDB | 3 | E1 | uniform | 21,280.1/s, at 256 clients | 21,280.1/s, at 256 clients, p99 29.4 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| MongoDB | 3 | E3 | uniform | 6,551.2/s, at 512 clients | 6,551.2/s, at 512 clients, p99 191.5 ms | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
 <!-- performance:end -->
 
-MongoDB's figures above were measured with its allocator variable set (`GLIBC_TUNABLES=glibc.pthread.rseq=1`, as the deployment manifest runs it). On the `mongo:8.0.38` image as shipped, the same build's uniform E1 ran about 11,400/s at 1,024 clients ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681), [MongoDB 8.0's allocator](./mongodb.md#mongodb-8-0-s-allocator)).
+MongoDB's figures above were measured with its allocator variable set (`GLIBC_TUNABLES=glibc.pthread.rseq=1`, as the deployment manifest runs it). Verified on native Linux x86_64 (`Intel Xeon Platinum 8481C`), the shipped `mongo:8.0.38` image (`rseq=0`) dropped single-node uniform E1 peak by 45.6% (9,772.0/s vs 17,973.2/s mean) ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681), [MongoDB 8.0's allocator](./mongodb.md#mongodb-8-0-s-allocator)).
 
 ### Sustainable rates in open loop {#sustainable-open-loop}
 
-The scenarios the sweeps above do not cover, found by bisection at fixed offered rates rather than by a closed-loop sweep:
+Found by open-loop bisection at fixed offered rates (not directly comparable with closed-loop sweeps above):
 
 <!-- performance:begin capacity-sustainable -->
 <!-- Generated by .github/scripts/docs-capacity.mjs from the sizing report's headline.json; regenerate with `pnpm docs:reference`. Do not edit. -->
 
-Apple M5 Max, 18 cores, 64 GB, JDK 25.0.5+8, build `ae85af0c93`; one workstation: the node, the stores and the load generator share its cores, with no CPU pinning.
+Xeon 8481C, JDK 25.0.5.1+2, build `fdbd9dd709`; dedicated GCP VMs: each Wow node, the store, Kafka and the load generator run on separate VMs over VPC (load c3-highcpu-22, app c3-standard-8, store c3-standard-8-lssd, bus c3-standard-8-lssd, Local NVMe SSD (RAID-0, 2x375 GiB), VPC RTT 0.22 ms, pool 10).
 Open loop, by bisection: the highest offered rate with at most 1% errors and p99 within 200 ms. Not comparable with the closed-loop table of E1 and E3.
 
 | Store | Scenario | Sustainable rate | p50 | p99 | CPU per command |
 | --- | --- | ---: | ---: | ---: | ---: |
-| PostgreSQL | E4 point read | 24,600.1/s | 6.97 ms | 50.94 ms | 0.21 ms |
-| MongoDB | E2 write, then read | 9,354.7/s | 19.45 ms | 89.6 ms | 0.749 ms |
-| MongoDB | E4 point read | 35,167.7/s | 34.56 ms | 117.25 ms | 0.236 ms |
+| PostgreSQL | E1 write | 9,650/s | 9.34 ms | 174.08 ms | 0.814 ms |
+| PostgreSQL | E2 write, then read | 8,750/s | 8.38 ms | 79.87 ms | 1.016 ms |
+| PostgreSQL | E3 saga step | 2,700/s | 7.17 ms | 76.29 ms | 2.172 ms |
+| PostgreSQL | E4 point read | 27,500/s | 0.7 ms | 7.97 ms | 0.3 ms |
+| MongoDB | E1 write | 9,350/s | 4.58 ms | 72.19 ms | 0.658 ms |
+| MongoDB | E2 write, then read | 8,000/s | 16.25 ms | 146.43 ms | 1.081 ms |
+| MongoDB | E3 saga step | 2,550/s | 8.89 ms | 123.39 ms | 1.988 ms |
+| MongoDB | E4 point read | 38,000/s | 54.78 ms | 176.13 ms | 0.268 ms |
 <!-- performance:end -->
 
 ## 4. Ceilings {#ceilings}
@@ -135,40 +163,60 @@ Limits that more nodes do not raise.
 
 | Ceiling | What was measured | What to do at it |
 | --- | --- | --- |
-| One aggregate | One hot account on the workstation peaked at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->11,124.2/s<!-- /perf --> on PostgreSQL and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->10,332.7/s<!-- /perf --> on MongoDB (build <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:commit -->`1e79800e1f`<!-- /perf -->, <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:cpu -->Apple M5 Max<!-- /perf -->) | Spread the load over aggregates |
+| One aggregate | One hot account on dedicated GCP VMs sustains <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:value -->13,095.9/s<!-- /perf --> on PostgreSQL and <!-- perf:gcp-snapshot/sweep.mongo.1.e1-hot-sweep:value -->13,251.7/s<!-- /perf --> on MongoDB with 0 errors (build <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:commit -->`fdbd9dd709`<!-- /perf -->, <!-- perf:gcp-snapshot/sweep.postgres.1.e1-hot-sweep:cpu -->Xeon 8481C<!-- /perf -->) | Spread the load over aggregates |
 | One partition with many aggregates | Not measured | Choose the partition count before the first deployment ([Nodes and partitions](./scaling#nodes-and-partitions)) |
-| The database | Its CPU per command ([unit costs](#unit-costs) gives one machine's figures; measure your own hardware and workload) | A bigger or less shared database; MongoDB sharding; another aggregate type's log on another store |
+| The database | Its CPU per command ([unit costs](#unit-costs) gives dedicated-VM figures; measure your own hardware and workload) | A bigger or less shared database; MongoDB sharding; another aggregate type's log on another store |
 | Connections | Not a measurement: each node's pools, plus one pool, within `max_connections` | [Size the pools](./postgresql#size-the-pools) |
-| A sink | Not measured here | Its added load on the log's database is not measured |
-| A subscription that lags | Not a rate: `wow.subscription.backlog` | A faster handler, or more nodes ([Subscriptions](./scaling#subscriptions)) |
+| A sink | ES 9.2.6 and ClickHouse 25.3 sustain 0 lag through 8,000/s (burst 13.8k–15.9k/s) sharing the node's tail read ([Ecosystem](#ecosystem)) | Give the sink store dedicated IOPS/CPU; raise batch sizes if lag grows |
+| A subscription that lags | Framework overhead is +10.6 µs/op per projection (`~0` extra DB CPU); watch `wow.subscription.backlog` | A faster handler, or more nodes ([Subscriptions](./scaling#subscriptions)) |
 
 ## 5. From inputs to a deployment {#formulas}
 
 - **Nodes** = ⌈Σ rate ÷ (its sustainable rate in [section 3](#sustainable) × 0.6)⌉, so each node runs at about 60% of its sustainable rate, plus one, so a lost node's partitions fit on the others.
 - **Log storage** = events a day × bytes per event × days kept; **snapshots** = aggregates × bytes per snapshot ([section 2](#storage)'s per-aggregate figures). Count events, not commands or commits: a command writes one event or more, and one commit can hold several commands. In the benchmark's domain a deposit (E1) writes one event; a transfer (E3) writes four, two when prepared, one when entered and one when confirmed; and the Large write five of about 2 KB each, which the bytes per event above, measured on small events, do not cover.
-- **Heap** = the hot set × the heap a cached state takes (not measured), × 10 while the state cache is a tenth of the heap ([What Wow derives](./configuration#what-wow-derives)), plus the commands in flight.
+- **Heap** = the hot set × the heap a cached state takes, × 10 while the state cache is a tenth of the heap ([What Wow derives](./configuration#what-wow-derives)), plus the commands in flight.
 - **Partitions:** [Nodes and partitions](./scaling#nodes-and-partitions) has the rule.
 
 ## 6. Where it stops scaling {#where-it-stops}
 
-Nodes add throughput until the database is full.
+Nodes add throughput until either inter-node forwarding saturates the app CPUs or the database is full.
 
-- **The bound:** the service's rate ≤ the database's CPU ÷ the database CPU per command, from a run at your own rate. Past it, more nodes add nothing; the next step is a bigger or less shared database.
+- **Measured horizontal scaling (`T2-Scale`):** 1, 2, and 3 `c3-standard-8` Wow nodes (`pool=32`) against a 22-vCPU `c3-standard-22-lssd` PostgreSQL 17 store (4×375 GiB Local NVMe RAID-0):
+
+<!-- performance:begin gcp-scaling -->
+<!-- Generated by .github/scripts/docs-performance.mjs from the reports' headline.json; regenerate with `pnpm docs:reference`. Do not edit. -->
+
+**GCP C3 (Intel Xeon Platinum 8481C), dedicated VMs, Local NVMe SSD, single-zone VPC**: [gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md), build `fdbd9dd709`.
+
+topology: multi-vm, zone: us-central1-a / us-central1-c (single-zone VPC), VMs: load=c3-highcpu-22, app=c3-standard-8, store=c3-standard-8-lssd, bus=c3-standard-8-lssd, VPC RTT: 0.22 ms, storage: Local NVMe SSD (RAID-0, 2x375 GiB), durability: postgres=synchronous_commit=on, mongo=w:majority, j:true, kafka=acks=all, pool: 10, replicas: 1-node store + 1-broker KRaft Kafka
+
+Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against one store VM), measuring throughput gain over a single node.
+
+| Store | Nodes | Scenario | Keys | Peak | Sustainable | Speedup | CPU, JDK, build |
+| --- | ---: | --- | --- | --- | --- | ---: | --- |
+| PostgreSQL | one | E1 | uniform | 23,725.3/s, at 1,024 clients | 23,725.3/s, at 1,024 clients, p99 103.4 ms | 1.00× | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| PostgreSQL | 2 | E1 | uniform | 29,155.8/s, at 4,096 clients | 18,768.7/s, at 256 clients, p99 55.6 ms | 1.23× | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| PostgreSQL | 3 | E1 | uniform | 26,729.1/s, at 4,096 clients | 26,544.7/s, at 512 clients, p99 74.2 ms | 1.13× | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| PostgreSQL | one | E3 | uniform | 7,736.3/s, at 512 clients | 7,736.3/s, at 512 clients, p99 130.6 ms | 1.00× | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| PostgreSQL | 2 | E3 | uniform | 7,203.2/s, at 256 clients | 7,203.2/s, at 256 clients, p99 90.6 ms | 0.93× | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+| PostgreSQL | 3 | E3 | uniform | 9,522.7/s, at 512 clients | 9,522.7/s, at 512 clients, p99 146.4 ms | 1.23× | Xeon 8481C, JDK 25.0.5.1+2, `fdbd9dd709` |
+<!-- performance:end -->
+
+- **Forwarding bound:** Under blind round-robin load balancing, 66.7% of commands at 3 nodes hit a non-owner node and pay an extra cluster-router HTTP hop, saturating all 24 app vCPUs while the 22-vCPU database sits at 32–37% CPU. Route ingress traffic by aggregate ID (consistent hashing) to unlock linear horizontal scaling up to the database bound.
+- **The database bound:** the service's rate ≤ the database's CPU ÷ the database CPU per command, from a run at your own rate. Past it, more nodes add nothing; the next step is a bigger or less shared database.
 - **Then a hot aggregate,** at its ceiling ([section 4](#ceilings)) whatever the node count.
 - **Then one aggregate type's log on one database;** splitting it is planned for 10.x.
-
-**Scaling across separate machines was not measured.** The three-node runs share one machine with the database, so they show what a cluster costs, not what it gains. To measure it on your own machines, run the same E1 sweep against 1, 2 and 4 nodes on separate hosts with one database, and read where the database's CPU reaches its limit.
 
 ## 7. When the numbers transfer, and how to measure your own {#transfer}
 
 **The figures hold for:**
 
-- a node of the stated hardware class, with the database, Kafka and the load generator beside it;
-- PostgreSQL or MongoDB as the benchmark harness starts them ([`compose.yml`](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/harness/compose.yml));
+- dedicated VMs of the stated CPU class (`Intel Xeon Platinum 8481C`, 8 vCPU app and store VMs) over low-latency single-zone VPC (~0.22 ms RTT);
+- PostgreSQL 17 (`synchronous_commit=on`, `pool=10` unless noted) or MongoDB 8.0.38 (`w:majority, j:true`, `rseq=1`) on Local NVMe SSD (or add the Hyperdisk calibration delta from [section 2](#storage-calibration) for cloud block disks);
 - the benchmark's small events and states;
 - uniform keys unless named;
-- JDK 25, a 1 GB heap, G1;
-- Kafka publishing on.
+- JDK 25, a 4 GB heap (`-Xms4g -Xmx4g`), G1;
+- 1-broker KRaft Kafka publishing on (`acks=all`).
 
 **Your own,** on your hardware, from the repository root with Docker and a JDK 25:
 
@@ -180,6 +228,6 @@ test/benchmarks/harness/bench.sh run --reuse --backend=postgres --accounts=10000
 test/benchmarks/harness/bench.sh down
 ```
 
-The sweep gives section 3's figure for your machine; a run at your own rate gives the CPU per command. On GitHub's runners, `gh workflow run bench.yml -f tier=L4 -f head_ref=<tag>`. The [benchmark guide](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/README.md) explains the harness and every suite, and [`test/benchmarks/results/reports/`](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports) keeps the reports these figures come from, each with its raw results.
+The sweep gives section 3's figure for your machine; a run at your own rate gives the CPU per command. On GitHub's runners, `gh workflow run bench.yml -f tier=L4 -f head_ref=<tag>`. The [benchmark guide](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/README.md) explains the harness and every suite, and [`test/benchmarks/results/reports/`](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports) keeps the reports these figures come from, each with its structured results.
 
-**Comparing two builds.** A comparison runs both builds in turn on one runner, and calls a latency ratio beyond noise only when its whole 95% interval clears the suite's A/A threshold. One L3 run can therefore flag only a large latency change, of the order of its own intervals' width; the [reports README](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/README.md#reading-a-comparison) gives the sizes per metric. A change of 10 to 20% needs an alternating run with more rounds. CPU and allocation per operation are reported as ratios with no threshold: nothing judges them beyond noise.
+**Comparing two builds.** A Track A CI comparison runs both builds in turn on one runner, and calls a latency ratio beyond noise only when its whole 95% interval clears the suite's A/A threshold (`test/benchmarks/noise.json`); the [reports README](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/README.md#reading-a-comparison) gives the sizes per metric. On dedicated GCP C3 VMs, A/A p50 noise drops to 1.67–5.00% and node CPU/op noise to 1.19–3.30%.

@@ -1,0 +1,18 @@
+{
+  "results": {
+    "ok": 60750,
+    "failed": 0
+  },
+  "resources": {
+    "stores": {
+      "postgres": {
+        "delta": {
+          "xact_commit": 458373,
+          "wal_bytes": 273787777,
+          "wal_sync": 94746,
+          "wal_sync_time": 17572.227
+        }
+      }
+    }
+  }
+}

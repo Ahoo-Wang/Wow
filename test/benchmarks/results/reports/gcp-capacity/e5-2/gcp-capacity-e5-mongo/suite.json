@@ -1,0 +1,238 @@
+{
+  "name": "gcp-capacity-e5-mongo",
+  "kind": "cluster",
+  "measurement": "clean",
+  "nodes": 3,
+  "arms": [
+    {
+      "id": "head",
+      "backend": "mongo"
+    }
+  ],
+  "runs": [
+    {
+      "name": "e1-150-steady",
+      "dir": "e1-150-steady",
+      "status": "ok",
+      "scenario": "E1",
+      "rate": 150,
+      "measurement": "clean",
+      "handover": false,
+      "metrics": {
+        "rate": 150,
+        "throughput": 150,
+        "ok": 6750,
+        "failed": 0,
+        "errors": {},
+        "p50": 2.511,
+        "p95": 4.575,
+        "p99": 4.895,
+        "worstSecondP99": 33.791,
+        "weakSeconds": 0,
+        "serverCores": 0.665000694155213,
+        "containers": {
+          "kafka": 2.318066957670898,
+          "mongo": 24.46069562083258
+        },
+        "containerCores": 0.2677876257850348,
+        "cpuMsPerOp": 6.218588799601652
+      }
+    },
+    {
+      "name": "e1-150-handover",
+      "dir": "e1-150-handover",
+      "status": "ok",
+      "scenario": "E1",
+      "rate": 150,
+      "measurement": "clean",
+      "handover": true,
+      "metrics": {
+        "rate": 150,
+        "throughput": 150,
+        "ok": 6750,
+        "failed": 0,
+        "errors": {},
+        "p50": 2.255,
+        "p95": 5.567,
+        "p99": 10.751,
+        "worstSecondP99": 260.095,
+        "weakSeconds": 0,
+        "serverCores": 0.30479098913302083,
+        "containers": {
+          "kafka": 2.326987845657876,
+          "mongo": 24.70042850563665
+        },
+        "containerCores": 0.27027416351294525,
+        "cpuMsPerOp": 3.83376768430644
+      }
+    },
+    {
+      "name": "e3-50-steady",
+      "dir": "e3-50-steady",
+      "status": "ok",
+      "scenario": "E3",
+      "rate": 50,
+      "measurement": "clean",
+      "handover": false,
+      "metrics": {
+        "rate": 50,
+        "throughput": 50,
+        "ok": 2250,
+        "failed": 0,
+        "errors": {},
+        "p50": 5.503,
+        "p95": 8.095,
+        "p99": 9.407,
+        "worstSecondP99": 47.844,
+        "weakSeconds": 0,
+        "serverCores": 0.6674336037447682,
+        "containers": {
+          "kafka": 1.9475866212697777,
+          "mongo": 22.527508511916682
+        },
+        "containerCores": 0.2447509513318646,
+        "cpuMsPerOp": 18.243691101532658
+      }
+    },
+    {
+      "name": "e3-50-handover",
+      "dir": "e3-50-handover",
+      "status": "ok",
+      "scenario": "E3",
+      "rate": 50,
+      "measurement": "clean",
+      "handover": true,
+      "metrics": {
+        "rate": 50,
+        "throughput": 50,
+        "ok": 2250,
+        "failed": 0,
+        "errors": {},
+        "p50": 4.639,
+        "p95": 10.943,
+        "p99": 84.991,
+        "worstSecondP99": 616.503,
+        "weakSeconds": 0,
+        "serverCores": 0.28699498205041696,
+        "containers": {
+          "kafka": 2.173343213634816,
+          "mongo": 23.727437864252668
+        },
+        "containerCores": 0.25900781077887486,
+        "cpuMsPerOp": 10.920055856585837
+      }
+    },
+    {
+      "name": "e1-2000-steady",
+      "dir": "e1-2000-steady",
+      "status": "ok",
+      "scenario": "E1",
+      "rate": 2000,
+      "measurement": "clean",
+      "handover": false,
+      "metrics": {
+        "rate": 2000,
+        "throughput": 2000,
+        "ok": 90000,
+        "failed": 0,
+        "errors": {},
+        "p50": 2.223,
+        "p95": 3.759,
+        "p99": 5.599,
+        "worstSecondP99": 50.431,
+        "weakSeconds": 0,
+        "serverCores": 3.0852519483609973,
+        "containers": {
+          "kafka": 6.169980577080955,
+          "mongo": 199.8816496125273
+        },
+        "containerCores": 2.0605163018960826,
+        "cpuMsPerOp": 2.5728841251285397
+      }
+    },
+    {
+      "name": "e1-2000-handover",
+      "dir": "e1-2000-handover",
+      "status": "ok",
+      "scenario": "E1",
+      "rate": 2000,
+      "measurement": "clean",
+      "handover": true,
+      "metrics": {
+        "rate": 2000,
+        "throughput": 2000,
+        "ok": 90000,
+        "failed": 0,
+        "errors": {},
+        "p50": 2.303,
+        "p95": 11.327,
+        "p99": 577.535,
+        "worstSecondP99": 1122.303,
+        "weakSeconds": 0,
+        "serverCores": 2.4559663598857506,
+        "containers": {
+          "kafka": 5.7095272421457315,
+          "mongo": 204.24813776531838
+        },
+        "containerCores": 2.099576650074641,
+        "cpuMsPerOp": 2.277771504980196
+      }
+    },
+    {
+      "name": "e3-750-steady",
+      "dir": "e3-750-steady",
+      "status": "ok",
+      "scenario": "E3",
+      "rate": 750,
+      "measurement": "clean",
+      "handover": false,
+      "metrics": {
+        "rate": 750,
+        "throughput": 750,
+        "ok": 33750,
+        "failed": 0,
+        "errors": {},
+        "p50": 4.863,
+        "p95": 7.263,
+        "p99": 10.943,
+        "worstSecondP99": 80.895,
+        "weakSeconds": 0,
+        "serverCores": 3.605965649914719,
+        "containers": {
+          "kafka": 6.6265242376309,
+          "mongo": 222.30298145849184
+        },
+        "containerCores": 2.2892950569612274,
+        "cpuMsPerOp": 7.8603476091679285
+      }
+    },
+    {
+      "name": "e3-750-handover",
+      "dir": "e3-750-handover",
+      "status": "ok",
+      "scenario": "E3",
+      "rate": 750,
+      "measurement": "clean",
+      "handover": true,
+      "metrics": {
+        "rate": 750,
+        "throughput": 750,
+        "ok": 33750,
+        "failed": 0,
+        "errors": {},
+        "p50": 5.087,
+        "p95": 97.279,
+        "p99": 577.535,
+        "worstSecondP99": 1212.415,
+        "weakSeconds": 0,
+        "serverCores": 2.660386712940012,
+        "containers": {
+          "kafka": 5.670970067073781,
+          "mongo": 223.03058825884986
+        },
+        "containerCores": 2.2870155832592367,
+        "cpuMsPerOp": 6.596536394932332
+      }
+    }
+  ]
+}

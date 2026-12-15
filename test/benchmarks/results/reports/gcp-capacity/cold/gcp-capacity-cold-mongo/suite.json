@@ -1,0 +1,69 @@
+{
+  "name": "gcp-capacity-cold-mongo",
+  "kind": "fixed",
+  "cold": true,
+  "accounts": 1000000,
+  "measurement": "clean",
+  "arms": [
+    {
+      "id": "head",
+      "backend": "mongo"
+    }
+  ],
+  "runs": [
+    {
+      "name": "e1-200",
+      "dir": "e1-200",
+      "status": "ok",
+      "scenario": "E1",
+      "rate": 200,
+      "measurement": "clean",
+      "metrics": {
+        "rate": 200,
+        "throughput": 200,
+        "ok": 9000,
+        "failed": 0,
+        "errors": {},
+        "p50": 2.479,
+        "p95": 2.767,
+        "p99": 3.711,
+        "worstSecondP99": 91.135,
+        "weakSeconds": 0,
+        "serverCores": 0.39518559644670176,
+        "containers": {
+          "kafka": 2.004089762581575,
+          "mongo": 42.21223725827762
+        },
+        "containerCores": 0.4421632702085919,
+        "cpuMsPerOp": 4.186744333276469
+      }
+    },
+    {
+      "name": "e4-state-500",
+      "dir": "e4-state-500",
+      "status": "ok",
+      "scenario": "E4-state",
+      "rate": 500,
+      "measurement": "clean",
+      "metrics": {
+        "rate": 500,
+        "throughput": 500,
+        "ok": 22500,
+        "failed": 0,
+        "errors": {},
+        "p50": 0.437,
+        "p95": 0.535,
+        "p99": 0.591,
+        "worstSecondP99": 0.655,
+        "weakSeconds": 0,
+        "serverCores": 0.11676545804174983,
+        "containers": {
+          "kafka": 0.45840839037668624,
+          "mongo": 7.2663691131437265
+        },
+        "containerCores": 0.07724777503520414,
+        "cpuMsPerOp": 0.3880264661539079
+      }
+    }
+  ]
+}

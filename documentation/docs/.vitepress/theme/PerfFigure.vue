@@ -4,7 +4,7 @@
   - you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
   -->
 
-<!-- A performance figure, `<PerfFigure name="m5max-sweep" />`: perf-figures.mjs draws it from the reports' headline
+<!-- A performance figure, `<PerfFigure name="gcp-sweep" />`: perf-figures.mjs draws it from the reports' headline
      files when the site is built, in the page's language. -->
 <script setup lang="ts">
 import {computed} from 'vue'

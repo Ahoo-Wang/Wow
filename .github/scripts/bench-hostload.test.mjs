@@ -3,7 +3,7 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
-// The M5 Max snapshot's hostload.py (test/benchmarks/results/reports/m5max-snapshot/scripts): a container's cores over
+// The snapshot report's hostload.py (test/benchmarks/results/reports/gcp-snapshot/scripts): a container's cores over
 // a window come from its cumulative CPU at the times the usage reader read it, the stamp each row carries, not the
 // host sampler's row epochs, whose loop is not in step with the reader's (#8669). A row without a stamp, from a
 // session before them, keeps its epoch.
@@ -16,7 +16,7 @@ import { test } from 'node:test';
 
 const SCRIPTS = join(
   import.meta.dirname,
-  '../../test/benchmarks/results/reports/m5max-snapshot/scripts',
+  '../../test/benchmarks/results/reports/gcp-snapshot/scripts',
 );
 
 const HEADER =

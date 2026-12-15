@@ -1,0 +1,2358 @@
+{
+  "schema": "wow-headline/1",
+  "report": "gcp-snapshot",
+  "environment": "gcp",
+  "metadata": {
+    "topology": "multi-vm",
+    "zone": "us-central1-a / us-central1-c (single-zone VPC)",
+    "vpcRttMs": 0.22,
+    "storage": "Local NVMe SSD (RAID-0, 2x375 GiB)",
+    "pool": 10,
+    "machines": {
+      "load": "c3-highcpu-22",
+      "app": "c3-standard-8",
+      "store": "c3-standard-8-lssd",
+      "bus": "c3-standard-8-lssd"
+    },
+    "durability": {
+      "postgres": "synchronous_commit=on",
+      "mongo": "w:majority, j:true",
+      "kafka": "acks=all"
+    },
+    "replicaTopology": "1-node store + 1-broker KRaft Kafka"
+  },
+  "mode": "clean",
+  "figures": [
+    {
+      "id": "sweep.postgres.1.e1-sweep",
+      "kind": "sweep",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "uniform",
+      "value": 17374.8,
+      "clients": 2048,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 16242.2,
+        "clients": 1024,
+        "p50Ms": 58.6,
+        "p99Ms": 139.3
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 1011.9,
+          "p50Ms": 0.98,
+          "p99Ms": 1.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 1947.2,
+          "p50Ms": 1.01,
+          "p99Ms": 1.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 2871.3,
+          "p50Ms": 1.31,
+          "p99Ms": 2.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 4296.9,
+          "p50Ms": 1.87,
+          "p99Ms": 3.5,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 6174.8,
+          "p50Ms": 2.4,
+          "p99Ms": 5.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 9095.9,
+          "p50Ms": 3.2,
+          "p99Ms": 7.5,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 10500.3,
+          "p50Ms": 5.41,
+          "p99Ms": 14.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 11590.9,
+          "p50Ms": 9.86,
+          "p99Ms": 33.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 11928.3,
+          "p50Ms": 19.58,
+          "p99Ms": 73.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 14417.6,
+          "p50Ms": 32.26,
+          "p99Ms": 100.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 16242.2,
+          "p50Ms": 58.62,
+          "p99Ms": 139.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 17374.8,
+          "p50Ms": 113.15,
+          "p99Ms": 221.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4096,
+          "value": 16176.6,
+          "p50Ms": 248.83,
+          "p99Ms": 436.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8192,
+          "value": 8745,
+          "p50Ms": 548.86,
+          "p99Ms": 815.1,
+          "failedShare": 0.8125,
+          "refused": 378844
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "pool": 10,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/1-S-postgres/e1-sweep"
+    },
+    {
+      "id": "sweep.postgres.1.e1-zipf-sweep",
+      "kind": "sweep",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "zipf",
+      "value": 18264.7,
+      "clients": 512,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 18264.7,
+        "clients": 512,
+        "p50Ms": 15,
+        "p99Ms": 129
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 885.7,
+          "p50Ms": 1.12,
+          "p99Ms": 1.5,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 1752,
+          "p50Ms": 1.12,
+          "p99Ms": 1.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 2805.3,
+          "p50Ms": 1.33,
+          "p99Ms": 2.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 3969,
+          "p50Ms": 1.94,
+          "p99Ms": 4.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 5692.6,
+          "p50Ms": 2.5,
+          "p99Ms": 6.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 8127.7,
+          "p50Ms": 3.39,
+          "p99Ms": 9.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 11344.6,
+          "p50Ms": 4.96,
+          "p99Ms": 13.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 14941,
+          "p50Ms": 7.68,
+          "p99Ms": 27.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 17354.4,
+          "p50Ms": 13.18,
+          "p99Ms": 40.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 18264.7,
+          "p50Ms": 14.97,
+          "p99Ms": 129,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 17340,
+          "p50Ms": 16,
+          "p99Ms": 380.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 20820.9,
+          "p50Ms": 24.06,
+          "p99Ms": 761.9,
+          "failedShare": 0.0677,
+          "refused": 15126
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "pool": 10,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/1-S-postgres/e1-zipf-sweep"
+    },
+    {
+      "id": "sweep.postgres.1.e1-hot-sweep",
+      "kind": "sweep",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "hot",
+      "value": 13095.9,
+      "clients": 256,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 13095.9,
+        "clients": 256,
+        "p50Ms": 25.1,
+        "p99Ms": 56.3
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 912.9,
+          "p50Ms": 1.09,
+          "p99Ms": 1.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 1795.5,
+          "p50Ms": 1.07,
+          "p99Ms": 1.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 2653.8,
+          "p50Ms": 1.44,
+          "p99Ms": 2.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 3933.5,
+          "p50Ms": 2,
+          "p99Ms": 3.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 5809.4,
+          "p50Ms": 2.54,
+          "p99Ms": 5.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 8118.9,
+          "p50Ms": 3.6,
+          "p99Ms": 8.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 10767.6,
+          "p50Ms": 5.5,
+          "p99Ms": 14,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 12921.9,
+          "p50Ms": 9.66,
+          "p99Ms": 32,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 13095.9,
+          "p50Ms": 25.09,
+          "p99Ms": 56.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 12748.2,
+          "p50Ms": 58.62,
+          "p99Ms": 100.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 12175.2,
+          "p50Ms": 134.14,
+          "p99Ms": 196.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 17459.6,
+          "p50Ms": 51.71,
+          "p99Ms": 1966.1,
+          "failedShare": 0.4846,
+          "refused": 164138
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "pool": 10,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/1-S-postgres/e1-hot-sweep"
+    },
+    {
+      "id": "sweep.postgres.1.e3-sweep",
+      "kind": "sweep",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E3",
+      "keys": "uniform",
+      "value": 6460.5,
+      "clients": 512,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 6460.5,
+        "clients": 512,
+        "p50Ms": 76.8,
+        "p99Ms": 142.3
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 522.6,
+          "p50Ms": 1.9,
+          "p99Ms": 2.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 909,
+          "p50Ms": 2.1,
+          "p99Ms": 3.5,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 1206.4,
+          "p50Ms": 3.21,
+          "p99Ms": 5.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 1717.3,
+          "p50Ms": 4.35,
+          "p99Ms": 9.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 2547,
+          "p50Ms": 5.86,
+          "p99Ms": 12.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 3117.3,
+          "p50Ms": 9.54,
+          "p99Ms": 29.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 3983.5,
+          "p50Ms": 15.04,
+          "p99Ms": 42,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 4941.1,
+          "p50Ms": 24.83,
+          "p99Ms": 68.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 5270.3,
+          "p50Ms": 45.05,
+          "p99Ms": 101.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 6460.5,
+          "p50Ms": 76.8,
+          "p99Ms": 142.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 6232.4,
+          "p50Ms": 153.6,
+          "p99Ms": 630.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 5779.8,
+          "p50Ms": 352.25,
+          "p99Ms": 514,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4096,
+          "value": 5064.8,
+          "p50Ms": 481.28,
+          "p99Ms": 5308.4,
+          "failedShare": 0.2056,
+          "refused": 13064
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "pool": 10,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/1-S-postgres/e3-sweep"
+    },
+    {
+      "id": "sweep.postgres.1.e1-pool32",
+      "kind": "sweep",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "uniform",
+      "value": 20134.7,
+      "clients": 1024,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 20134.7,
+        "clients": 1024,
+        "p50Ms": 47.1,
+        "p99Ms": 123.4
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 972.9,
+          "p50Ms": 1.01,
+          "p99Ms": 1.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 1912.2,
+          "p50Ms": 1.03,
+          "p99Ms": 1.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 2947.9,
+          "p50Ms": 1.27,
+          "p99Ms": 2.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 4233.9,
+          "p50Ms": 1.9,
+          "p99Ms": 3.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 6201.4,
+          "p50Ms": 2.38,
+          "p99Ms": 5.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 9205.4,
+          "p50Ms": 3.15,
+          "p99Ms": 7.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 10920.4,
+          "p50Ms": 5.15,
+          "p99Ms": 13.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 12113.9,
+          "p50Ms": 9.66,
+          "p99Ms": 31.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 13588.5,
+          "p50Ms": 17.15,
+          "p99Ms": 72.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 17880.7,
+          "p50Ms": 26.24,
+          "p99Ms": 89.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 20134.7,
+          "p50Ms": 47.1,
+          "p99Ms": 123.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 19396.5,
+          "p50Ms": 100.86,
+          "p99Ms": 198.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4096,
+          "value": 17659.4,
+          "p50Ms": 229.38,
+          "p99Ms": 383,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8192,
+          "value": 8981.1,
+          "p50Ms": 540.67,
+          "p99Ms": 802.8,
+          "failedShare": 0.8141,
+          "refused": 393346
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "pool": 32,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/1-S-postgres/e1-pool32"
+    },
+    {
+      "id": "sweep.postgres.1.e3-pool32",
+      "kind": "sweep",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E3",
+      "keys": "uniform",
+      "value": 6788.9,
+      "clients": 512,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 6788.9,
+        "clients": 512,
+        "p50Ms": 72.2,
+        "p99Ms": 153.6
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 525.7,
+          "p50Ms": 1.89,
+          "p99Ms": 2.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 908.3,
+          "p50Ms": 2.1,
+          "p99Ms": 3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 1203.5,
+          "p50Ms": 3.21,
+          "p99Ms": 6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 1755.8,
+          "p50Ms": 4.25,
+          "p99Ms": 8.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 2619.7,
+          "p50Ms": 5.76,
+          "p99Ms": 11.5,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 3282.1,
+          "p50Ms": 9.02,
+          "p99Ms": 28.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 4119.2,
+          "p50Ms": 14.59,
+          "p99Ms": 39.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 4976,
+          "p50Ms": 24.32,
+          "p99Ms": 78.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 5865.3,
+          "p50Ms": 41.98,
+          "p99Ms": 91.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 6788.9,
+          "p50Ms": 72.19,
+          "p99Ms": 153.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 6605.3,
+          "p50Ms": 152.57,
+          "p99Ms": 239.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 5813.4,
+          "p50Ms": 348.16,
+          "p99Ms": 528.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4096,
+          "value": 4863.8,
+          "p50Ms": 479.23,
+          "p99Ms": 5832.7,
+          "failedShare": 0.4052,
+          "refused": 33123
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "pool": 32,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/1-S-postgres/e3-pool32"
+    },
+    {
+      "id": "sweep.mongo.1.e1-sweep",
+      "kind": "sweep",
+      "store": "mongo",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "uniform",
+      "value": 18203.6,
+      "clients": 4096,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 15083.1,
+        "clients": 512,
+        "p50Ms": 29.8,
+        "p99Ms": 99.3
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 550.1,
+          "p50Ms": 1.93,
+          "p99Ms": 2.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 1053.5,
+          "p50Ms": 1.92,
+          "p99Ms": 2.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 1914.7,
+          "p50Ms": 2,
+          "p99Ms": 4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 3069.2,
+          "p50Ms": 2.25,
+          "p99Ms": 5,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 4668.5,
+          "p50Ms": 3.18,
+          "p99Ms": 6.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 7212.5,
+          "p50Ms": 4.01,
+          "p99Ms": 9.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 10328.8,
+          "p50Ms": 5.44,
+          "p99Ms": 13,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 11521.5,
+          "p50Ms": 9.98,
+          "p99Ms": 31.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 12959.8,
+          "p50Ms": 17.02,
+          "p99Ms": 72.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 15083.1,
+          "p50Ms": 29.82,
+          "p99Ms": 99.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 14460.4,
+          "p50Ms": 60.16,
+          "p99Ms": 290.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 15644,
+          "p50Ms": 125.44,
+          "p99Ms": 245.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4096,
+          "value": 18203.6,
+          "p50Ms": 209.92,
+          "p99Ms": 569.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8192,
+          "value": 10288.2,
+          "p50Ms": 475.13,
+          "p99Ms": 704.5,
+          "failedShare": 0.7984,
+          "refused": 407425
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/1-S-mongo/e1-sweep"
+    },
+    {
+      "id": "sweep.mongo.1.e1-zipf-sweep",
+      "kind": "sweep",
+      "store": "mongo",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "zipf",
+      "value": 20843.5,
+      "clients": 1024,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 20464.4,
+        "clients": 512,
+        "p50Ms": 14,
+        "p99Ms": 115.2
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 557.4,
+          "p50Ms": 1.87,
+          "p99Ms": 2.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 1067.2,
+          "p50Ms": 1.9,
+          "p99Ms": 3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 1918.7,
+          "p50Ms": 2.01,
+          "p99Ms": 4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 3044.8,
+          "p50Ms": 2.24,
+          "p99Ms": 5.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 4253.5,
+          "p50Ms": 3.49,
+          "p99Ms": 8.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 6687.8,
+          "p50Ms": 4.06,
+          "p99Ms": 10.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 10511.6,
+          "p50Ms": 5.6,
+          "p99Ms": 14.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 15160.4,
+          "p50Ms": 7.71,
+          "p99Ms": 19.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 19082.7,
+          "p50Ms": 12.16,
+          "p99Ms": 33.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 20464.4,
+          "p50Ms": 14.02,
+          "p99Ms": 115.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 20843.5,
+          "p50Ms": 13.76,
+          "p99Ms": 307.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 24603.9,
+          "p50Ms": 20.99,
+          "p99Ms": 626.7,
+          "failedShare": 0.0682,
+          "refused": 18018
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/1-S-mongo/e1-zipf-sweep"
+    },
+    {
+      "id": "sweep.mongo.1.e1-hot-sweep",
+      "kind": "sweep",
+      "store": "mongo",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "hot",
+      "value": 13251.7,
+      "clients": 128,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 13251.7,
+        "clients": 128,
+        "p50Ms": 9.1,
+        "p99Ms": 25.1
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 566,
+          "p50Ms": 1.86,
+          "p99Ms": 2.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 1038.3,
+          "p50Ms": 1.92,
+          "p99Ms": 3.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 1800.5,
+          "p50Ms": 2.02,
+          "p99Ms": 4.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 2877.7,
+          "p50Ms": 2.65,
+          "p99Ms": 5.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 4228.3,
+          "p50Ms": 3.84,
+          "p99Ms": 8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 6881.1,
+          "p50Ms": 4.08,
+          "p99Ms": 9.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 10564.2,
+          "p50Ms": 5.73,
+          "p99Ms": 13.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 13251.7,
+          "p50Ms": 9.09,
+          "p99Ms": 25.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 12829.1,
+          "p50Ms": 23.93,
+          "p99Ms": 56.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 13234.3,
+          "p50Ms": 57.34,
+          "p99Ms": 97.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 12954.4,
+          "p50Ms": 131.07,
+          "p99Ms": 200.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 18930.4,
+          "p50Ms": 47.36,
+          "p99Ms": 1744.9,
+          "failedShare": 0.484,
+          "refused": 177545
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/1-S-mongo/e1-hot-sweep"
+    },
+    {
+      "id": "sweep.mongo.1.e3-sweep",
+      "kind": "sweep",
+      "store": "mongo",
+      "nodes": 1,
+      "scenario": "E3",
+      "keys": "uniform",
+      "value": 6738,
+      "clients": 1024,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 6678.1,
+        "clients": 512,
+        "p50Ms": 72.2,
+        "p99Ms": 152.6
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 321.3,
+          "p50Ms": 3.01,
+          "p99Ms": 4.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 606.9,
+          "p50Ms": 3.04,
+          "p99Ms": 5.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 865.3,
+          "p50Ms": 4.25,
+          "p99Ms": 8.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 1212.9,
+          "p50Ms": 6.43,
+          "p99Ms": 11.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 1872.6,
+          "p50Ms": 8,
+          "p99Ms": 15.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 2825.8,
+          "p50Ms": 10.88,
+          "p99Ms": 21.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 3781.4,
+          "p50Ms": 15.94,
+          "p99Ms": 33.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 4655.7,
+          "p50Ms": 25.6,
+          "p99Ms": 83.5,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 5654.2,
+          "p50Ms": 41.73,
+          "p99Ms": 103.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 6678.1,
+          "p50Ms": 72.19,
+          "p99Ms": 152.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 6738,
+          "p50Ms": 142.34,
+          "p99Ms": 327.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 6296.2,
+          "p50Ms": 305.15,
+          "p99Ms": 671.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4096,
+          "value": 5969.8,
+          "p50Ms": 450.56,
+          "p99Ms": 4423.7,
+          "failedShare": 0.3471,
+          "refused": 31723
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/1-S-mongo/e3-sweep"
+    },
+    {
+      "id": "sweep.postgres.3.e1-sweep",
+      "kind": "sweep",
+      "store": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "value": 21975.3,
+      "clients": 256,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 21975.3,
+        "clients": 256,
+        "p50Ms": 9.2,
+        "p99Ms": 45.6
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 701.4,
+          "p50Ms": 1.49,
+          "p99Ms": 1.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 1387.1,
+          "p50Ms": 1.52,
+          "p99Ms": 1.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 2676.4,
+          "p50Ms": 1.57,
+          "p99Ms": 2.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 4493.8,
+          "p50Ms": 1.71,
+          "p99Ms": 3.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 6285.9,
+          "p50Ms": 2.24,
+          "p99Ms": 6.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 9194.9,
+          "p50Ms": 3.04,
+          "p99Ms": 9.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 13085.6,
+          "p50Ms": 4.29,
+          "p99Ms": 14,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 19621.6,
+          "p50Ms": 6.05,
+          "p99Ms": 18.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 21975.3,
+          "p50Ms": 9.21,
+          "p99Ms": 45.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 18304,
+          "p50Ms": 9.73,
+          "p99Ms": 122.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 17574.6,
+          "p50Ms": 13.82,
+          "p99Ms": 464.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 21225.5,
+          "p50Ms": 25.86,
+          "p99Ms": 892.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4096,
+          "value": 18520.7,
+          "p50Ms": 46.34,
+          "p99Ms": 2056.2,
+          "failedShare": 0.2689,
+          "refused": 68122
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "pool": 10,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/3-N-postgres/e1-sweep"
+    },
+    {
+      "id": "sweep.postgres.3.e3-sweep",
+      "kind": "sweep",
+      "store": "postgres",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "value": 7855.4,
+      "clients": 512,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 7855.4,
+        "clients": 512,
+        "p50Ms": 52.7,
+        "p99Ms": 193.5
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 298.7,
+          "p50Ms": 3.33,
+          "p99Ms": 4.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 655.3,
+          "p50Ms": 3.04,
+          "p99Ms": 4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 1223,
+          "p50Ms": 3.23,
+          "p99Ms": 5.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 1773.7,
+          "p50Ms": 4.09,
+          "p99Ms": 10.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 2518.9,
+          "p50Ms": 5.7,
+          "p99Ms": 15,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 3728.7,
+          "p50Ms": 7.9,
+          "p99Ms": 28.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 5138.1,
+          "p50Ms": 11.46,
+          "p99Ms": 32.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 6641.1,
+          "p50Ms": 18.05,
+          "p99Ms": 45.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 7017.9,
+          "p50Ms": 34.3,
+          "p99Ms": 94.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 7855.4,
+          "p50Ms": 52.73,
+          "p99Ms": 193.5,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 7205.1,
+          "p50Ms": 66.56,
+          "p99Ms": 622.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 7444.6,
+          "p50Ms": 215.04,
+          "p99Ms": 1744.9,
+          "failedShare": 0.0275,
+          "refused": 2102
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "pool": 10,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/3-N-postgres/e3-sweep"
+    },
+    {
+      "id": "sweep.postgres.3.e1-pool32",
+      "kind": "sweep",
+      "store": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "value": 24339.5,
+      "clients": 2048,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 23349.9,
+        "clients": 256,
+        "p50Ms": 9.5,
+        "p99Ms": 35.3
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 687.5,
+          "p50Ms": 1.5,
+          "p99Ms": 1.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 1369,
+          "p50Ms": 1.53,
+          "p99Ms": 1.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 2610.9,
+          "p50Ms": 1.6,
+          "p99Ms": 2.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 4463,
+          "p50Ms": 1.73,
+          "p99Ms": 3.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 6258.5,
+          "p50Ms": 2.27,
+          "p99Ms": 6.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 9447.3,
+          "p50Ms": 3.04,
+          "p99Ms": 8.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 13199,
+          "p50Ms": 4.29,
+          "p99Ms": 12.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 19609.2,
+          "p50Ms": 6.05,
+          "p99Ms": 18.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 23349.9,
+          "p50Ms": 9.54,
+          "p99Ms": 35.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 22451.2,
+          "p50Ms": 13.12,
+          "p99Ms": 80.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 21766.4,
+          "p50Ms": 17.92,
+          "p99Ms": 218.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 24339.5,
+          "p50Ms": 31.87,
+          "p99Ms": 557.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4096,
+          "value": 22000,
+          "p50Ms": 54.53,
+          "p99Ms": 847.9,
+          "failedShare": 0.182,
+          "refused": 48939
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "pool": 32,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/3-N-postgres/e1-pool32"
+    },
+    {
+      "id": "sweep.postgres.3.e3-pool32",
+      "kind": "sweep",
+      "store": "postgres",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "value": 7841.5,
+      "clients": 512,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 7841.5,
+        "clients": 512,
+        "p50Ms": 53.2,
+        "p99Ms": 174.1
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 325.7,
+          "p50Ms": 3.01,
+          "p99Ms": 4.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 674.4,
+          "p50Ms": 2.93,
+          "p99Ms": 3.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 1221.7,
+          "p50Ms": 3.18,
+          "p99Ms": 6.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 1781.4,
+          "p50Ms": 4.06,
+          "p99Ms": 10.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 2558.1,
+          "p50Ms": 5.63,
+          "p99Ms": 15.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 3739.7,
+          "p50Ms": 7.84,
+          "p99Ms": 28.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 5202.3,
+          "p50Ms": 11.46,
+          "p99Ms": 32.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 6861.9,
+          "p50Ms": 17.54,
+          "p99Ms": 47.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 7718.2,
+          "p50Ms": 31.23,
+          "p99Ms": 77.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 7841.5,
+          "p50Ms": 53.25,
+          "p99Ms": 174.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 7118.7,
+          "p50Ms": 73.22,
+          "p99Ms": 462.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 7826.2,
+          "p50Ms": 201.73,
+          "p99Ms": 1237,
+          "failedShare": 0.0345,
+          "refused": 2798
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "pool": 32,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/3-N-postgres/e3-pool32"
+    },
+    {
+      "id": "sweep.postgres.3.e1-c1024",
+      "kind": "sweep",
+      "store": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "value": 19513,
+      "clients": 1024,
+      "lowerBound": false,
+      "single": true,
+      "sustainable": null,
+      "steps": [
+        {
+          "clients": 1024,
+          "value": 19513,
+          "p50Ms": 12.61,
+          "p99Ms": 344.1,
+          "failedShare": 0,
+          "refused": 0
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "pool": 10,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/3-N-postgres/e1-c1024"
+    },
+    {
+      "id": "sweep.postgres.3.e3-c1024",
+      "kind": "sweep",
+      "store": "postgres",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "value": 7616.1,
+      "clients": 1024,
+      "lowerBound": false,
+      "single": true,
+      "sustainable": null,
+      "steps": [
+        {
+          "clients": 1024,
+          "value": 7616.1,
+          "p50Ms": 72.19,
+          "p99Ms": 497.7,
+          "failedShare": 0.0009,
+          "refused": 393
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "pool": 10,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/3-N-postgres/e3-c1024"
+    },
+    {
+      "id": "sweep.mongo.3.e1-sweep",
+      "kind": "sweep",
+      "store": "mongo",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "value": 21280.1,
+      "clients": 256,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 21280.1,
+        "clients": 256,
+        "p50Ms": 10.8,
+        "p99Ms": 29.4
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 515.4,
+          "p50Ms": 1.96,
+          "p99Ms": 2.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 1010.9,
+          "p50Ms": 1.97,
+          "p99Ms": 3.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 1904.2,
+          "p50Ms": 2.02,
+          "p99Ms": 4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 3272.6,
+          "p50Ms": 2.19,
+          "p99Ms": 5.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 5309.2,
+          "p50Ms": 2.81,
+          "p99Ms": 6.5,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 8412.9,
+          "p50Ms": 3.41,
+          "p99Ms": 8.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 12168.6,
+          "p50Ms": 4.77,
+          "p99Ms": 11.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 16945,
+          "p50Ms": 7.04,
+          "p99Ms": 17.8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 21280.1,
+          "p50Ms": 10.81,
+          "p99Ms": 29.4,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 20422.2,
+          "p50Ms": 22.14,
+          "p99Ms": 68.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 16616.5,
+          "p50Ms": 46.08,
+          "p99Ms": 198.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 16549.1,
+          "p50Ms": 48.38,
+          "p99Ms": 477.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4096,
+          "value": 16698.8,
+          "p50Ms": 115.2,
+          "p99Ms": 1007.6,
+          "failedShare": 0.1037,
+          "refused": 19320
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/3-N-mongo/e1-sweep"
+    },
+    {
+      "id": "sweep.mongo.3.e3-sweep",
+      "kind": "sweep",
+      "store": "mongo",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "value": 6551.2,
+      "clients": 512,
+      "lowerBound": false,
+      "single": false,
+      "sustainable": {
+        "value": 6551.2,
+        "clients": 512,
+        "p50Ms": 69.6,
+        "p99Ms": 191.5
+      },
+      "steps": [
+        {
+          "clients": 1,
+          "value": 235.8,
+          "p50Ms": 4.22,
+          "p99Ms": 5.9,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2,
+          "value": 465.6,
+          "p50Ms": 4.22,
+          "p99Ms": 6.2,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 4,
+          "value": 832.1,
+          "p50Ms": 4.61,
+          "p99Ms": 8,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 8,
+          "value": 1458.9,
+          "p50Ms": 5.25,
+          "p99Ms": 9.6,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 16,
+          "value": 2280.4,
+          "p50Ms": 6.66,
+          "p99Ms": 13,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 32,
+          "value": 3365.1,
+          "p50Ms": 9.02,
+          "p99Ms": 19.3,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 64,
+          "value": 4806.1,
+          "p50Ms": 12.73,
+          "p99Ms": 26,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 128,
+          "value": 6504.5,
+          "p50Ms": 18.69,
+          "p99Ms": 38.7,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 256,
+          "value": 6122.1,
+          "p50Ms": 36.61,
+          "p99Ms": 112.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 512,
+          "value": 6551.2,
+          "p50Ms": 69.63,
+          "p99Ms": 191.5,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 1024,
+          "value": 5985.8,
+          "p50Ms": 115.71,
+          "p99Ms": 473.1,
+          "failedShare": 0,
+          "refused": 0
+        },
+        {
+          "clients": 2048,
+          "value": 5531.6,
+          "p50Ms": 315.39,
+          "p99Ms": 1613.8,
+          "failedShare": 0.0324,
+          "refused": 1855
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/3-N-mongo/e3-sweep"
+    },
+    {
+      "id": "sweep.mongo.3.e1-c1024",
+      "kind": "sweep",
+      "store": "mongo",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "value": 17905.2,
+      "clients": 1024,
+      "lowerBound": false,
+      "single": true,
+      "sustainable": {
+        "value": 17905.2,
+        "clients": 1024,
+        "p50Ms": 41.5,
+        "p99Ms": 198.7
+      },
+      "steps": [
+        {
+          "clients": 1024,
+          "value": 17905.2,
+          "p50Ms": 41.47,
+          "p99Ms": 198.7,
+          "failedShare": 0,
+          "refused": 0
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/3-N-mongo/e1-c1024"
+    },
+    {
+      "id": "sweep.mongo.3.e3-c1024",
+      "kind": "sweep",
+      "store": "mongo",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "value": 5174.2,
+      "clients": 1024,
+      "lowerBound": false,
+      "single": true,
+      "sustainable": null,
+      "steps": [
+        {
+          "clients": 1024,
+          "value": 5174.2,
+          "p50Ms": 141.31,
+          "p99Ms": 643.1,
+          "failedShare": 0,
+          "refused": 0
+        }
+      ],
+      "disturbed": [],
+      "void": [],
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/3-N-mongo/e3-c1024"
+    },
+    {
+      "id": "scaling.postgres.1.1-node-e1",
+      "kind": "scaling",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "uniform",
+      "value": 23725.3,
+      "clients": 1024,
+      "lowerBound": false,
+      "sustainable": {
+        "value": 23725.3,
+        "clients": 1024,
+        "p50Ms": 40.96,
+        "p99Ms": 103.4
+      },
+      "speedup": 1,
+      "pool": 32,
+      "storage": "Local NVMe SSD (RAID-0, 4x375 GiB)",
+      "storeMachine": "c3-standard-22-lssd",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/t2-scale-postgres/1-node-e1"
+    },
+    {
+      "id": "scaling.postgres.2.2-node-e1",
+      "kind": "scaling",
+      "store": "postgres",
+      "nodes": 2,
+      "scenario": "E1",
+      "keys": "uniform",
+      "value": 29155.8,
+      "clients": 4096,
+      "lowerBound": false,
+      "sustainable": {
+        "value": 18768.7,
+        "clients": 256,
+        "p50Ms": 11.97,
+        "p99Ms": 55.6
+      },
+      "speedup": 1.23,
+      "pool": 32,
+      "storage": "Local NVMe SSD (RAID-0, 4x375 GiB)",
+      "storeMachine": "c3-standard-22-lssd",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/t2-scale-postgres/2-node-e1"
+    },
+    {
+      "id": "scaling.postgres.3.3-node-e1",
+      "kind": "scaling",
+      "store": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "value": 26729.1,
+      "clients": 4096,
+      "lowerBound": false,
+      "sustainable": {
+        "value": 26544.7,
+        "clients": 512,
+        "p50Ms": 11.39,
+        "p99Ms": 74.2
+      },
+      "speedup": 1.13,
+      "pool": 32,
+      "storage": "Local NVMe SSD (RAID-0, 4x375 GiB)",
+      "storeMachine": "c3-standard-22-lssd",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/t2-scale-postgres/3-node-e1"
+    },
+    {
+      "id": "scaling.postgres.1.1-node-e3",
+      "kind": "scaling",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E3",
+      "keys": "uniform",
+      "value": 7736.3,
+      "clients": 512,
+      "lowerBound": false,
+      "sustainable": {
+        "value": 7736.3,
+        "clients": 512,
+        "p50Ms": 63.74,
+        "p99Ms": 130.6
+      },
+      "speedup": 1,
+      "pool": 32,
+      "storage": "Local NVMe SSD (RAID-0, 4x375 GiB)",
+      "storeMachine": "c3-standard-22-lssd",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/t2-scale-postgres/1-node-e3"
+    },
+    {
+      "id": "scaling.postgres.2.2-node-e3",
+      "kind": "scaling",
+      "store": "postgres",
+      "nodes": 2,
+      "scenario": "E3",
+      "keys": "uniform",
+      "value": 7203.2,
+      "clients": 256,
+      "lowerBound": false,
+      "sustainable": {
+        "value": 7203.2,
+        "clients": 256,
+        "p50Ms": 33.28,
+        "p99Ms": 90.6
+      },
+      "speedup": 0.93,
+      "pool": 32,
+      "storage": "Local NVMe SSD (RAID-0, 4x375 GiB)",
+      "storeMachine": "c3-standard-22-lssd",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/t2-scale-postgres/2-node-e3"
+    },
+    {
+      "id": "scaling.postgres.3.3-node-e3",
+      "kind": "scaling",
+      "store": "postgres",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "value": 9522.7,
+      "clients": 512,
+      "lowerBound": false,
+      "sustainable": {
+        "value": 9522.7,
+        "clients": 512,
+        "p50Ms": 43.52,
+        "p99Ms": 146.4
+      },
+      "speedup": 1.23,
+      "pool": 32,
+      "storage": "Local NVMe SSD (RAID-0, 4x375 GiB)",
+      "storeMachine": "c3-standard-22-lssd",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-snapshot/t2-scale-postgres/3-node-e3"
+    }
+  ]
+}

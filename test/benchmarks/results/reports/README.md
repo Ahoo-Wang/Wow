@@ -2,45 +2,41 @@
 
 Every report names the commit, command, environment and raw results that reproduce it. How the benchmark is run and read is in [the benchmark README](../../README.md).
 
-Before GA the tree keeps the latest report of each kind on each environment, and no older one: one environment, the local Apple M5 Max, and two kinds, a snapshot and the comparison with Axon Framework 4. GitHub Actions is the guard run (a head's paired ratios against a baseline): no page cites it, and the Axon comparison is measured on the workstation. A report has a fixed name without a version, `m5max-snapshot` or `m5max-axon`: a `.md` and a directory of the same name. A new report replaces the one before it in the same pull request, by updating the same file; the reports under their earlier names go out then. A node's raw logs are not committed, unless they are the evidence for a conclusion.
+Before GA the tree keeps the latest report of each kind on the active environment (**GCP C3 multi-VM**, Intel Xeon Platinum 8481C, dedicated VMs over single-zone VPC), and no older one (D391). GitHub Actions (`test/benchmarks/noise.json` and `noise-history.json`) is the Track A CI regression guard (a head's paired ratios against a baseline); no documentation page cites it for absolute product numbers. Each committed report has a fixed name without a version — `gcp-snapshot`, `gcp-capacity`, `gcp-axon`, `gcp-recovery`, `gcp-idle` (with `gcp-ha` following for distributed HA & multi-AZ) — a `.md` and a directory of the same name. A new report replaces the one before it in the same pull request, by updating the same files; raw node logs are not committed.
 
-Beside them, `m5max-recovery` holds the before/after pairs of the recovery fixes, which the documentation quotes too. Its node logs are committed: they are the evidence for its times.
+## Current (GCP C3 Multi-VM, commit `fdbd9dd709`, clean mode, JDK `25.0.5.1+2`)
 
-`m5max-idle` holds what idle nodes cost their store (#6702): one directory a session, as `bench.sh idle --report=<session>` writes it, named `<backend>-<nodes>-node[s]-<before|after>` for the before and after of a change, now the node-wide log probe (#6720). `pnpm bench:idle --table m5max-idle` prints its table. Its nodes' logs are not committed.
-
-## Current
-
-| | Snapshot | Axon comparison |
+| Kind | Report | Summary |
 | --- | --- | --- |
-| Local, Apple M5 Max | [m5max-snapshot](m5max-snapshot.md): the saturation snapshot at `1e79800e1f` (server, load generator and harness), in the clean measurement mode, JDK 25, PostgreSQL 17.12 and MongoDB 8.0.38 with `GLIBC_TUNABLES=glibc.pthread.rseq=1`. Single-node ceilings on disk (PostgreSQL E1 40,240.4/s, E3 9,023.6/s; MongoDB E1 ≥ 28,764.4/s, E3 9,143.4/s), E1 measured past 4,096 clients to its limit, E3 past its knee, and three nodes on this host. No measurement disturbed or void, none rerun | [m5max-axon](m5max-axon.md): Wow with no bus against Axon Framework 4, the servers at `1e79800e1f` and the harness at `dff7918e2e`, in the clean measurement mode, JDK 25, W A A W. Peaks with Spring Boot's 10 connections: Wow 6.35–6.53× Axon's on E1 and 5.43–6.08× on E3; the 32-connection and contention suites in the report |
-| Recovery | [m5max-recovery](m5max-recovery.md): a node losing all 64 leases at once (#6379), a planned hand-over (#6407, with #6412 and with #6424), the migration rehearsal's catch-up under live orders with two permits and with no catch-up bound (`wow.subscription.max-catch-ups`), and a node's first activation on a migrated history (#6412, then #6424, each against its parent). Each pair is a build against the one before it, JDK 25, the first two on the M5 Max and the rehearsal on Actions. With the fixes, all 64 partitions were back within 3.5 s, against none before 47 s; the hand-over's timed-out waits went from 15, 2 and 2 to 1, 1 and 2; with two permits no live order failed, against 7 and 2,587 with no bound | |
-| Idle | [m5max-idle](m5max-idle/): before and after the node-wide log probe (#6720), at `6e33125923` and at its merge `ddb60440a8`, JDK 25, MongoDB and PostgreSQL at one node and at three, idle with nothing sent to them. Before, about 64 log head reads a second for the context's 64 partitions, three nodes as many as one. After, 2.3 log counter reads a second a node, two probes of the counters and about 0.3 head reads (the backstop, the sampler and the health check), and 6.8–6.9 for a service of three, as GitHub Actions counts them on the same code. The store's CPU added by the idle nodes, in percent of one core, before and after: MongoDB 3.1 and 1.0 (one node), 5.6 and 2.6 (three); PostgreSQL 0.5 and 0.1, 1.5 and 0.8 | |
+| Saturation & Scaling | [gcp-snapshot](gcp-snapshot.md) | 1-node & 3-node multi-VM sweeps on PostgreSQL 17 (`pool=10` and `pool=32`) & MongoDB 8.0.38 (`rseq=1`), `T2-Scale` 1→2→3 horizontal scaling on `c3-standard-22-lssd` 4×NVMe RAID-0 (`23.7k → 29.2k → 26.7k/s` E1, `7.7k → 9.5k/s` E3), native Linux `rseq=0` vs `rseq=1` verification (`-45.6%`), and Phase 1 A/A calibration (`1.67%–5.00%` p50 noise). |
+| Capacity, Storage & Ecosystem | [gcp-capacity](gcp-capacity.md) | Open-loop unit costs (`cost` ×2, all 5 scenarios PG & Mongo, 0 failed / 0 dropped rows), open-loop bisection sustainable rates (E1/E2/E3/E4-state), light E3 (50–500/s), cold 1M accounts (`--wow.state-cache.capacity=100000`), PG & Mongo storage footprints, Hyperdisk Balanced (10k IOPS) vs Local NVMe calibration (`wal_sync` `0.645 vs 0.156 ms`), 3-node E5 steady vs SIGTERM handover (light & production rates), and Phase 3C ecosystem suites (Subscriptions `+10.6 µs/op/proj`, Elasticsearch 9.2.6 Sink 0 lag to `8k/s`, ClickHouse 25.3 Sink `41.2 B/row` `9.41×` ZSTD+Delta & `access-dataset-ch` ABBA). |
+| Axon Comparison | [gcp-axon](gcp-axon.md) | Strict W A A W Wow 10.x (`--no-bus`) vs Axon Framework 4.13.2 on dedicated `T4` VMs (PG 17, `pool=10` & `pool=32`, uniform / Zipf / hot, `same-rate` & `own-share`, `inspect.sql` 8/8 conserved, startup & storage footprint) + Wow-with-Kafka reference row. `pool=10` peaks: Wow `2.02–2.09×` E1, `2.15–2.22×` E3, `≥ 4.90–5.02×` E1 hot. |
+| Recovery & Handover | [gcp-recovery](gcp-recovery.md) | 3-node MongoDB `lost-leases` (20.1 s store pause × 3: all 64/64 leases re-acquired in `1.20–1.44 s`, live serving resumed in `1.81–2.07 s`) and 3-node PostgreSQL & MongoDB planned `SIGTERM` handover (`0, 0` timed-out saga waits at light rates; `99.997–100%` ok at production rates). |
+| Idle Overhead | [gcp-idle](gcp-idle.md) | 1-node & 3-node idle store overhead on PostgreSQL (`+0.11%` / `+0.43%` CPU, `15.48` / `46.17 stmt/s`) and MongoDB (`+0.18%` / `+1.18%` CPU, `8.66` / `25.84 query/s`), exact `2.98×` linear scaling. |
 
 ## Headline figures
 
-The documentation's [Performance](../../../../documentation/docs/en/operate/performance.md) page quotes the reports' figures from `<report>/headline.json` (schema `wow-headline/1`), which [`bench-headline.mjs`](../../../../.github/scripts/bench-headline.mjs) writes from the report's own data, so that no figure reaches a page by hand:
+The documentation's [Performance](../../../../documentation/docs/en/guide/performance.md) and [Capacity Planning](../../../../documentation/docs/en/operate/performance.md) pages quote the reports' figures from `<report>/headline.json` (schema `wow-headline/1`), which [`bench-headline.mjs`](../../../../.github/scripts/bench-headline.mjs) writes from each report's own data, so that no figure reaches a page by hand:
 
-- **The Axon comparison:** each suite's `suite.json`, through `bench.mjs`'s own views: the Wow-over-Axon ranges with their A/A spread and verdict, and each session's storage and startup.
-- **The M5 Max snapshot:** its `summary.json`, which `scripts/summarize.py --json` writes from the same values as its `SUMMARY.md`.
-- **The recovery report:** its `summary.json`, which its own `scripts/summarize.py --json` writes from the raw inputs beside it; each figure is one arm, with its own build, machine and JDK.
+- **The snapshot & scaling report (`gcp-snapshot`):** its `summary.json` (1-node and 3-node sweeps plus `T2-Scale` horizontal scaling).
+- **The Axon comparison (`gcp-axon`):** each suite's `suite.json`, through `bench.mjs`'s own views: the Wow-over-Axon ranges with their A/A spread and verdict, and each session's storage and startup.
+- **The capacity report (`gcp-capacity`):** each item's `suite.json`, `window.md` verdicts, and compact store counter deltas (`light`, `cold`, `sustainable`, `cost`/`cost-2`, `e5`/`e5-2`, `hyperdisk`).
+- **The recovery report (`gcp-recovery`):** its `summary.json` (3-node `lost-leases` and planned `handover` rounds).
+- **The idle report (`gcp-idle`):** each session's `idle.json` (`wow-idle/1`), generated by `bench-idle.mjs`.
 
-Each figure carries its build (`commit`), the runner's CPU model (`cpu`), its run when the report names one (`run`), and the file it comes from (`source`). None is computed across two reports, so none across two builds.
+Each figure carries its build (`commit`), CPU model (`cpu`), JDK (`jdk`), and the file it comes from (`source`), along with multi-VM topology metadata. None is computed across two reports, so none across two builds.
 
 A page quotes them two ways, and any page of the documentation may:
 
-- **A named block**, a table between `<!-- performance:begin <name> -->` and `<!-- performance:end -->`. The Performance page holds `snapshots`, each quoted report's rates; `BLOCKS` in `docs-performance.mjs` names the others.
-- **An inline span**, one figure's number in the prose: `<!-- perf:<report>/<figure id>:<field> --><!-- /perf -->`, the field a dotted path for a nested one (`sustainable.value`). A rate prints as `2,609.8/s`, a time (`…Ms`) as `160.8 ms`, and a peak that is a lower bound with `≥`. A span whose report, figure or number the headlines do not hold fails the check.
+- **A named block**, a table between `<!-- performance:begin <name> -->` and `<!-- performance:end -->`. `BLOCKS` in `docs-performance.mjs` names every block (`snapshots`, `gcp`, `gcp-scaling`, `gcp-ha`, `capacity-*`, `recovery-*`).
+- **An inline span**, one figure's number in the prose: `<!-- perf:<report>/<figure id>:<field> --><!-- /perf -->`, the field a dotted path for a nested one (`sustainable.value`). A rate prints as `16,242.2/s`, a time (`…Ms`) as `139.3 ms`, and a peak that is a lower bound with `≥`. A span whose report, figure or number the headlines do not hold fails the check.
 
 `pnpm docs:reference` writes the headlines, the pages' blocks and their spans together. The documentation checks fail while either is not what the data gives ([`docs-performance.mjs`](../../../../.github/scripts/docs-performance.mjs)). A report that replaces another changes its data, and its headline and the pages with it, in the same pull request.
 
 ## Reading a comparison
 
-A paired run calls a latency ratio beyond noise when its 95% interval clears the suite's A/A threshold (`test/benchmarks/noise.json`, written from `noise-history.json`; the [benchmark guide](../../README.md) gives the rule). One L3 run can flag only a large latency change. With these thresholds and the width of one run's own intervals, the smallest change it can call beyond noise is a median of about 83% at p50 (48% to 135% by suite) and about 51% at p99 (34% to 95%), from the history as first built. A change of 10 to 20% needs an alternating run with more rounds (`repeats`), whose intervals are narrower. CPU and allocation per operation are reported as ratios with no threshold: nothing judges them beyond noise.
+A paired Track A CI run calls a latency ratio beyond noise when its 95% interval clears the suite's A/A threshold (`test/benchmarks/noise.json`, written from `noise-history.json`; the [benchmark guide](../../README.md) gives the rule). One L3 run on shared 4-vCPU runners can flag only a large latency change (median ~83% at p50, ~51% at p99). Dedicated GCP C3 multi-VM A/A calibration (`gcp-snapshot.md`) reduces p50 noise to `1.67%–5.00%` on 4 of 5 suites and node CPU/op noise to `1.19%–3.30%`.
 
 ## History
 
-The reports that left the tree, with their directories and raw results, are in git history; at commit `1357642891` they are in [`test/benchmarks/results/reports`](https://github.com/Ahoo-Wang/Wow/tree/1357642891a5a458bdb8fc7adc364af7bcb8ee21/test/benchmarks/results/reports).
-
-## 9.x
-
-The reports of the 9.x JMH benchmarks (`:wow-benchmarks`) are on the `v9` branch, in `wow-benchmarks/results/reports`.
+Earlier single-host Apple M5 Max reports (`m5max-*`, including historical Nov 2026 before/after recovery fix pairs) and earlier Actions reports left the tree per D391 and remain in git history at commit [`fdbd9dd709`](https://github.com/Ahoo-Wang/Wow/tree/fdbd9dd7095b1ccfa039299a4694c80e8960a296/test/benchmarks/results/reports) and [`1357642891`](https://github.com/Ahoo-Wang/Wow/tree/1357642891a5a458bdb8fc7adc364af7bcb8ee21/test/benchmarks/results/reports).

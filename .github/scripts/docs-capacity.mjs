@@ -69,7 +69,7 @@ const WORDS = {
     clusterNote:
       'Three nodes on this one host, requests round-robin, 90 s measured a run; in the hand-over run node 2 is stopped (SIGTERM) 25 s into the measured phase, its partitions taken over by the other two, and restarted 20 s later. A row with two readings gives their range. The three nodes, the stores and the load generator share the cores: the figures say what a hand-over costs here, not what a cluster on separate machines gains.',
     clusterNoteGcp:
-      'Three nodes on dedicated VMs, requests round-robin, 90 s measured a run; in the hand-over run node 2 is stopped (SIGTERM) 25 s into the measured phase, its partitions taken over by the other two, and restarted 20 s later. A row with two readings gives their range. Each Wow node, the store, Kafka and the load generator run on separate VMs over VPC.',
+      'Three nodes on dedicated VMs, requests round-robin, 45 s measured a run (after 15 s warm-up); in the hand-over run node 2 is stopped (SIGTERM) 15 s into the measured phase, its partitions taken over by the other two, and restarted 15 s later. A row with two readings gives their range. Each Wow node, the store, Kafka and the load generator run on separate VMs over VPC.',
     clusterHead:
       "| Store | Scenario | Rate | Run | Readings | p50 | p99 | Worst second's p99 | Seconds below half the rate | Failed |",
     runs: { steady: 'steady', handover: 'node 2 stopped and restarted' },
@@ -132,7 +132,7 @@ const WORDS = {
     clusterNote:
       '同一台主机上的三个节点，请求轮询分发，每次运行测量 90 s；在移交运行中，节点 2 在测量阶段开始 25 s 后被停止（SIGTERM），它的分区由另外两个节点接管，20 s 后重新启动。一行有两次读数时给出其范围。三个节点、存储与压测客户端共用这些核心：这些数字说明的是移交在这里的代价，而不是跨多台机器的集群带来的收益。',
     clusterNoteGcp:
-      '独立虚拟机上的三个节点，请求轮询分发，每次运行测量 90 s；在移交运行中，节点 2 在测量阶段开始 25 s 后被停止（SIGTERM），它的分区由另外两个节点接管，20 s 后重新启动。一行有两次读数时给出其范围。每个 Wow 节点、存储、Kafka 与压测客户端各占独立 VM，通过 VPC 网络通信。',
+      '独立虚拟机上的三个节点，请求轮询分发，每次运行测量 45 s（15 s 预热后）；在移交运行中，节点 2 在测量阶段开始 15 s 后被停止（SIGTERM），它的分区由另外两个节点接管，15 s 后重新启动。一行有两次读数时给出其范围。每个 Wow 节点、存储、Kafka 与压测客户端各占独立 VM，通过 VPC 网络通信。',
     clusterHead:
       '| 存储 | 场景 | 速率 | 运行 | 读数 | p50 | p99 | 最差一秒的 p99 | 低于半速的秒数 | 失败 |',
     runs: { steady: '稳定', handover: '停止并重启节点 2' },
@@ -352,7 +352,7 @@ export function clusterBlock(locale, headlines) {
   );
   if (figures.length === 0) return words.generated;
   const rows = figures.flatMap(figure => {
-    const readings = figure.readings.filter(quotable);
+    const readings = figure.readings.filter(r => r.verdict === 'ok');
     if (readings.length === 0) return [];
     const cell = (key, digits, unit = '') => {
       const values = readings.map(r => r[key]);

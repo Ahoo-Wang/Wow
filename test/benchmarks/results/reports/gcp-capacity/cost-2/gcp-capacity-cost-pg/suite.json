@@ -1,0 +1,148 @@
+{
+  "name": "gcp-capacity-cost-pg",
+  "kind": "fixed",
+  "measurement": "clean",
+  "arms": [
+    {
+      "id": "head",
+      "backend": "postgres"
+    }
+  ],
+  "runs": [
+    {
+      "name": "e1",
+      "dir": "e1",
+      "status": "ok",
+      "scenario": "E1",
+      "rate": 4500,
+      "measurement": "clean",
+      "metrics": {
+        "rate": 4500,
+        "throughput": 4500,
+        "ok": 202500,
+        "failed": 0,
+        "errors": {},
+        "p50": 1.887,
+        "p95": 3.839,
+        "p99": 12.799,
+        "worstSecondP99": 66.559,
+        "weakSeconds": 0,
+        "serverCores": 3.7364635364635364,
+        "containers": {
+          "kafka": 6.408537733015638,
+          "postgres": 150.91370817564723
+        },
+        "containerCores": 1.5732224590866286,
+        "cpuMsPerOp": 1.17993022123337
+      }
+    },
+    {
+      "name": "e2",
+      "dir": "e2",
+      "status": "ok",
+      "scenario": "E2",
+      "rate": 4200,
+      "measurement": "clean",
+      "metrics": {
+        "rate": 4200,
+        "throughput": 4200,
+        "ok": 189000,
+        "failed": 0,
+        "errors": {},
+        "p50": 3.647,
+        "p95": 6.623,
+        "p99": 21.375,
+        "worstSecondP99": 104.447,
+        "weakSeconds": 0,
+        "serverCores": 5.017283753271924,
+        "containers": {
+          "kafka": 5.547045750325358,
+          "postgres": 199.65454108601634
+        },
+        "containerCores": 2.052015868363417,
+        "cpuMsPerOp": 1.6831665765798431
+      }
+    },
+    {
+      "name": "e3",
+      "dir": "e3",
+      "status": "ok",
+      "scenario": "E3",
+      "rate": 1350,
+      "measurement": "clean",
+      "metrics": {
+        "rate": 1350,
+        "throughput": 1350,
+        "ok": 60750,
+        "failed": 0,
+        "errors": {},
+        "p50": 3.727,
+        "p95": 7.455,
+        "p99": 18.687,
+        "worstSecondP99": 112.639,
+        "weakSeconds": 0,
+        "serverCores": 3.219807438775917,
+        "containers": {
+          "kafka": 5.020300270243219,
+          "postgres": 145.6810529476529
+        },
+        "containerCores": 1.507013532178961,
+        "cpuMsPerOp": 3.5013488673739834
+      }
+    },
+    {
+      "name": "e1-large",
+      "dir": "e1-large",
+      "status": "ok",
+      "scenario": "E1-large",
+      "rate": 1000,
+      "measurement": "clean",
+      "metrics": {
+        "rate": 1000,
+        "throughput": 1000,
+        "ok": 45000,
+        "failed": 0,
+        "errors": {},
+        "p50": 1.583,
+        "p95": 3.055,
+        "p99": 152.575,
+        "worstSecondP99": 548.863,
+        "weakSeconds": 0,
+        "serverCores": 1.3965007589678031,
+        "containers": {
+          "kafka": 4.510572881220225,
+          "postgres": 68.80094279194525
+        },
+        "containerCores": 0.7331151567316546,
+        "cpuMsPerOp": 2.129615915699458
+      }
+    },
+    {
+      "name": "mixed",
+      "dir": "mixed",
+      "status": "ok",
+      "scenario": "Mixed",
+      "rate": 2000,
+      "measurement": "clean",
+      "metrics": {
+        "rate": 2000,
+        "throughput": 2000,
+        "ok": 90000,
+        "failed": 0,
+        "errors": {},
+        "p50": 0.975,
+        "p95": 1.143,
+        "p99": 1.223,
+        "worstSecondP99": 12.415,
+        "weakSeconds": 0,
+        "serverCores": 1.5889661233620955,
+        "containers": {
+          "kafka": 2.761279602826657,
+          "postgres": 48.477482833863824
+        },
+        "containerCores": 0.5123876243669048,
+        "cpuMsPerOp": 1.0506768738645
+      }
+    }
+  ]
+}

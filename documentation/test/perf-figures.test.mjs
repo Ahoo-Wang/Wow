@@ -40,8 +40,8 @@ test('every figure whose report is committed is drawn from the committed headlin
             assert.match(html, /<table>/)
         }
     }
-    assert.ok(drawn.includes('m5max-sweep'))
-    assert.ok(drawn.includes('m5max-axon'))
+    assert.ok(drawn.includes('gcp-sweep'))
+    assert.ok(drawn.includes('gcp-axon'))
 })
 
 test("a figure's caption names its build, CPU and JDK, in the page's language", () => {
@@ -157,7 +157,7 @@ test('a figure the report does not hold, or one that mixes builds, CPUs or JDKs,
 })
 
 test("no grid line crosses a committed ratio figure's case name or value, in either layout", () => {
-    for (const name of ['m5max-axon'])
+    for (const name of ['gcp-axon'])
         for (const layout of figureHtml(name, 'en', committed).match(/<svg class="perf-chart perf-(?:wide|narrow)"[\s\S]*?<\/svg>/g)) {
             const narrow = layout.includes('perf-narrow')
             const texts = [

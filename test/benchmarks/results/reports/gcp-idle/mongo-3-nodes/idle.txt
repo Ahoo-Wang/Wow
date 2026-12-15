@@ -1,0 +1,20 @@
+mongo, 3 node(s), 100 accounts, --heap=4g (commit fdbd9dd7095b1ccfa039299a4694c80e8960a296)
+machine: Intel(R) Xeon(R) Platinum 8481C, 8 cores, 31 GB; Docker 8 CPUs, 31 GB
+log head reads: 0.88/s
+log counter reads (the head reads, the probe and the batched heads): 6.9/s
+store CPU (% of one core): 1.88 with the nodes idle, 0.69 with no node, 1.18 added by the nodes (20 and 20 samples)
+opcounters a second: insert 0, query 25.84, update 2.9, delete 0.55, getmore 0, command 2.35
+operations a second:
+  6.02  query find transfer.wow_log_partition__transfer
+  3.97  query find transfer.wow_lease
+  3.92  query find transfer.wow_lease_member
+  3.82  command aggregate transfer.wow_failure_ledger
+  2.94  query find transfer.wow_failure_ledger
+  2.94  command aggregate transfer.wow_timer_aggregate
+  1.91  update q transfer.wow_lease_member
+  1.18  query find transfer.wow_snapshot_table
+  1.03  update q transfer.wow_lease
+  0.88  command aggregate transfer.wow_log_partition__transfer
+  0.59  command listIndexes transfer.wow_snapshot__transfer__account
+  0.59  command listIndexes transfer.wow_snapshot__transfer__schedule
+  0.54  remove q transfer.wow_lease_member

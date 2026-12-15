@@ -1,0 +1,240 @@
+{
+  "name": "gcp-capacity-e5-pg",
+  "kind": "cluster",
+  "measurement": "clean",
+  "nodes": 3,
+  "arms": [
+    {
+      "id": "head",
+      "backend": "postgres"
+    }
+  ],
+  "runs": [
+    {
+      "name": "e1-150-steady",
+      "dir": "e1-150-steady",
+      "status": "ok",
+      "scenario": "E1",
+      "rate": 150,
+      "measurement": "clean",
+      "handover": false,
+      "metrics": {
+        "rate": 150,
+        "throughput": 150,
+        "ok": 6750,
+        "failed": 0,
+        "errors": {},
+        "p50": 2.831,
+        "p95": 4.351,
+        "p99": 4.799,
+        "worstSecondP99": 5.247,
+        "weakSeconds": 0,
+        "serverCores": 0.7566584746947989,
+        "containers": {
+          "kafka": 2.310401858118255,
+          "postgres": 8.624992491440242
+        },
+        "containerCores": 0.10935394349558497,
+        "cpuMsPerOp": 5.773416121269226
+      }
+    },
+    {
+      "name": "e1-150-handover",
+      "dir": "e1-150-handover",
+      "status": "ok",
+      "scenario": "E1",
+      "rate": 150,
+      "measurement": "clean",
+      "handover": true,
+      "metrics": {
+        "rate": 150,
+        "throughput": 150,
+        "ok": 6750,
+        "failed": 0,
+        "errors": {},
+        "p50": 1.759,
+        "p95": 6.559,
+        "p99": 9.471,
+        "worstSecondP99": 491.519,
+        "weakSeconds": 0,
+        "serverCores": 0.27455838861801574,
+        "containers": {
+          "kafka": 2.3242040767290058,
+          "postgres": 9.703520153781461
+        },
+        "containerCores": 0.12027724230510467,
+        "cpuMsPerOp": 2.6322375394874693
+      }
+    },
+    {
+      "name": "e3-50-steady",
+      "dir": "e3-50-steady",
+      "status": "ok",
+      "scenario": "E3",
+      "rate": 50,
+      "measurement": "clean",
+      "handover": false,
+      "metrics": {
+        "rate": 50,
+        "throughput": 50,
+        "ok": 2250,
+        "failed": 0,
+        "errors": {},
+        "p50": 4.959,
+        "p95": 6.847,
+        "p99": 7.647,
+        "worstSecondP99": 9.651,
+        "weakSeconds": 0,
+        "serverCores": 0.6650142917108078,
+        "containers": {
+          "kafka": 2.506585351198702,
+          "postgres": 8.664310034047666
+        },
+        "containerCores": 0.11170895385246368,
+        "cpuMsPerOp": 15.534464911265431
+      }
+    },
+    {
+      "name": "e3-50-handover",
+      "dir": "e3-50-handover",
+      "status": "ok",
+      "scenario": "E3",
+      "rate": 50,
+      "measurement": "clean",
+      "handover": true,
+      "metrics": {
+        "rate": 50,
+        "throughput": 50,
+        "ok": 2250,
+        "failed": 0,
+        "errors": {},
+        "p50": 3.663,
+        "p95": 10.623,
+        "p99": 163.839,
+        "worstSecondP99": 937.523,
+        "weakSeconds": 0,
+        "serverCores": 0.26762871762072304,
+        "containers": {
+          "kafka": 2.111241513288338,
+          "postgres": 9.78462277943562
+        },
+        "containerCores": 0.11895864292723958,
+        "cpuMsPerOp": 7.731747210959252
+      }
+    },
+    {
+      "name": "e1-3000-steady",
+      "dir": "e1-3000-steady",
+      "status": "ok",
+      "scenario": "E1",
+      "rate": 3000,
+      "measurement": "clean",
+      "handover": false,
+      "metrics": {
+        "rate": 3000,
+        "throughput": 3000,
+        "ok": 135000,
+        "failed": 0,
+        "errors": {},
+        "p50": 1.647,
+        "p95": 2.319,
+        "p99": 4.255,
+        "worstSecondP99": 30.079,
+        "weakSeconds": 0,
+        "serverCores": 4.89457801227092,
+        "containers": {
+          "kafka": 7.120415765440999,
+          "postgres": 157.45183449491307
+        },
+        "containerCores": 1.6457225026035407,
+        "cpuMsPerOp": 2.1801001716248205
+      }
+    },
+    {
+      "name": "e1-3000-handover",
+      "dir": "e1-3000-handover",
+      "status": "ok",
+      "scenario": "E1",
+      "rate": 3000,
+      "measurement": "clean",
+      "handover": true,
+      "metrics": {
+        "rate": 3000,
+        "throughput": 2999.9777777777776,
+        "ok": 134999,
+        "failed": 1,
+        "errors": {
+          "exception-EOFException": 1
+        },
+        "p50": 1.655,
+        "p95": 171.007,
+        "p99": 1974.271,
+        "worstSecondP99": 2244.607,
+        "weakSeconds": 0,
+        "serverCores": 3.9119057131442263,
+        "containers": {
+          "kafka": 6.233027633159792,
+          "postgres": 162.89483970443942
+        },
+        "containerCores": 1.691278673375992,
+        "cpuMsPerOp": 1.8677419639657318
+      }
+    },
+    {
+      "name": "e3-1000-steady",
+      "dir": "e3-1000-steady",
+      "status": "ok",
+      "scenario": "E3",
+      "rate": 1000,
+      "measurement": "clean",
+      "handover": false,
+      "metrics": {
+        "rate": 1000,
+        "throughput": 1000,
+        "ok": 45000,
+        "failed": 0,
+        "errors": {},
+        "p50": 3.215,
+        "p95": 4.191,
+        "p99": 11.775,
+        "worstSecondP99": 100.863,
+        "weakSeconds": 0,
+        "serverCores": 5.036666999700268,
+        "containers": {
+          "kafka": 7.1521324736694565,
+          "postgres": 160.12141970364436
+        },
+        "containerCores": 1.6727355217731383,
+        "cpuMsPerOp": 6.709402521473406
+      }
+    },
+    {
+      "name": "e3-1000-handover",
+      "dir": "e3-1000-handover",
+      "status": "ok",
+      "scenario": "E3",
+      "rate": 1000,
+      "measurement": "clean",
+      "handover": true,
+      "metrics": {
+        "rate": 1000,
+        "throughput": 1000,
+        "ok": 45000,
+        "failed": 0,
+        "errors": {},
+        "p50": 3.231,
+        "p95": 452.607,
+        "p99": 1343.487,
+        "worstSecondP99": 2113.535,
+        "weakSeconds": 0,
+        "serverCores": 3.8251453459333096,
+        "containers": {
+          "kafka": 6.230655107516117,
+          "postgres": 166.87186705375913
+        },
+        "containerCores": 1.7310252216127526,
+        "cpuMsPerOp": 5.556170567546062
+      }
+    }
+  ]
+}

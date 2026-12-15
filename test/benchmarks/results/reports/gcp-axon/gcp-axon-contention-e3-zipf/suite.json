@@ -1,0 +1,126 @@
+{
+  "schema": "wow-e2e-bench/suite/1",
+  "name": "gcp-axon-contention-e3-zipf",
+  "kind": "sessions",
+  "measurement": "clean",
+  "scenarios": [
+    "E3"
+  ],
+  "distribution": "zipf",
+  "accounts": 100000,
+  "primed": true,
+  "pool": 10,
+  "heap": "4g",
+  "arms": [
+    {
+      "id": "wow",
+      "backend": "postgres"
+    },
+    {
+      "id": "axon",
+      "backend": "postgres"
+    }
+  ],
+  "refs": {
+    "headSha": "fdbd9dd7095b1ccfa039299a4694c80e8960a296"
+  },
+  "runner": {
+    "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+    "jdk": "OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)"
+  },
+  "sweeps": [
+    {
+      "name": "1-wow-zipf-e3",
+      "arm": "wow",
+      "round": 0,
+      "scenario": "E3",
+      "distribution": "zipf",
+      "label": "E3 zipf",
+      "status": "ok",
+      "peak": {
+        "throughput": 2508.7,
+        "concurrency": 4096,
+        "top": true,
+        "generatorCores": 0.33799089621521,
+        "generatorCpus": 22,
+        "lowerBound": true
+      },
+      "sustainable": {
+        "throughput": 2200.8,
+        "concurrency": 16,
+        "p99": 22.783,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "1-axon-zipf-e3",
+      "arm": "axon",
+      "round": 0,
+      "scenario": "E3",
+      "distribution": "zipf",
+      "label": "E3 zipf",
+      "status": "ok",
+      "peak": {
+        "throughput": 2657.2,
+        "concurrency": 16,
+        "top": false,
+        "generatorCores": 0.32099161993597675,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 2657.2,
+        "concurrency": 16,
+        "p99": 30.591,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "2-axon-zipf-e3",
+      "arm": "axon",
+      "round": 1,
+      "scenario": "E3",
+      "distribution": "zipf",
+      "label": "E3 zipf",
+      "status": "ok",
+      "peak": {
+        "throughput": 2806.4,
+        "concurrency": 4096,
+        "top": true,
+        "generatorCores": 0.3289915744270814,
+        "generatorCpus": 22,
+        "lowerBound": true
+      },
+      "sustainable": {
+        "throughput": 2685.6,
+        "concurrency": 32,
+        "p99": 82.943,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "2-wow-zipf-e3",
+      "arm": "wow",
+      "round": 1,
+      "scenario": "E3",
+      "distribution": "zipf",
+      "label": "E3 zipf",
+      "status": "ok",
+      "peak": {
+        "throughput": 2662,
+        "concurrency": 4096,
+        "top": true,
+        "generatorCores": 0.32799276464360844,
+        "generatorCpus": 22,
+        "lowerBound": true
+      },
+      "sustainable": {
+        "throughput": 2216.7,
+        "concurrency": 16,
+        "p99": 22.399,
+        "lowerBound": false
+      }
+    }
+  ],
+  "sessions": []
+}

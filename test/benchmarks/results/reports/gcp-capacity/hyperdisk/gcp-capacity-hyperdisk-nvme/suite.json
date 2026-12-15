@@ -1,0 +1,70 @@
+{
+  "name": "gcp-capacity-hyperdisk-nvme",
+  "kind": "hyperdisk",
+  "measurement": "clean",
+  "storage": "local-nvme",
+  "durability": "synchronous_commit=on",
+  "pool": 10,
+  "arms": [
+    {
+      "id": "head",
+      "backend": "postgres"
+    }
+  ],
+  "runs": [
+    {
+      "name": "e1-4000",
+      "dir": "e1-4000",
+      "status": "ok",
+      "scenario": "E1",
+      "rate": 4000,
+      "measurement": "clean",
+      "metrics": {
+        "rate": 4000,
+        "throughput": 4000,
+        "ok": 180000,
+        "failed": 0,
+        "errors": {},
+        "p50": 1.687,
+        "p95": 2.863,
+        "p99": 8.639,
+        "worstSecondP99": 59.391,
+        "weakSeconds": 0,
+        "serverCores": 3.491727279993606,
+        "containers": {
+          "postgres": 150.91191934967162,
+          "kafka": 7.346339900688771
+        },
+        "containerCores": 1.5825825925036041,
+        "cpuMsPerOp": 1.2685774681243025
+      }
+    },
+    {
+      "name": "e3-1500",
+      "dir": "e3-1500",
+      "status": "ok",
+      "scenario": "E3",
+      "rate": 1500,
+      "measurement": "clean",
+      "metrics": {
+        "rate": 1500,
+        "throughput": 1500,
+        "ok": 67500,
+        "failed": 0,
+        "errors": {},
+        "p50": 3.839,
+        "p95": 8.095,
+        "p99": 21.759,
+        "worstSecondP99": 145.407,
+        "weakSeconds": 0,
+        "serverCores": 2.9431504933882016,
+        "containers": {
+          "postgres": 156.48250365299543,
+          "kafka": 5.051466202285874
+        },
+        "containerCores": 1.615339698552813,
+        "cpuMsPerOp": 3.03899346129401
+      }
+    }
+  ]
+}

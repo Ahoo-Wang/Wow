@@ -51,8 +51,8 @@ const WORDS = {
     stores: { postgres: 'PostgreSQL', mongo: 'MongoDB' },
     leases: (where, lost, rounds) =>
       `${where}, MongoDB, one node that loses all ${lost} of its leases; ${rounds} rounds a side, alternating in one batch. Each time runs from a partition's loss to its acquisition.`,
-    leasesGcp: (where, store, lost, rounds) =>
-      `${where}, dedicated GCP VMs, ${store}, one node that loses all ${lost} of its leases; ${rounds} rounds. Each time runs from a partition's loss to its acquisition.`,
+    leasesGcp: (where, store, lost, rounds, nodes = 1) =>
+      `${where}, dedicated GCP VMs, ${store}, ${nodes === 1 ? 'one node that loses' : `${nodes} nodes that lose`} all ${lost} of their leases; ${rounds} rounds. Each time runs from store unpause to lease re-acquisition.`,
     leasesHead: "| Build | First back | Last back | Back at each round's end |",
     notAllBack: 'not all back',
     of: (counts, lost) => `${counts} of ${lost}`,
@@ -100,8 +100,8 @@ const WORDS = {
     stores: { postgres: 'PostgreSQL', mongo: 'MongoDB' },
     leases: (where, lost, rounds) =>
       `${where}，MongoDB，一个节点失去全部 ${lost} 个租约；每侧 ${rounds} 轮，在同一批测量中交替。每个时间从一个分区失去租约起，到它重新获得为止。`,
-    leasesGcp: (where, store, lost, rounds) =>
-      `${where}，GCP 独立虚拟机，${store}，一个节点失去全部 ${lost} 个租约；共 ${rounds} 轮。每个时间从一个分区失去租约起，到它重新获得为止。`,
+    leasesGcp: (where, store, lost, rounds, nodes = 1) =>
+      `${where}，GCP 独立虚拟机，${store}，${nodes === 1 ? '一个节点' : `${nodes} 个节点`}失去全部 ${lost} 个租约；共 ${rounds} 轮。每个时间从存储恢复起，到重新获得租约为止。`,
     leasesHead: '| 构建 | 第一个恢复 | 最后一个恢复 | 每轮结束时已恢复 |',
     notAllBack: '未全部恢复',
     of: (counts, lost) => `${counts}（共 ${lost}）`,
@@ -231,6 +231,7 @@ export function leasesBlock(locale, headlines) {
         words.stores[figures[0].store] ?? figures[0].store,
         lost,
         rounds,
+        figures[0].nodes ?? 1,
       )
     : words.leases(where, lost, rounds);
   return [
