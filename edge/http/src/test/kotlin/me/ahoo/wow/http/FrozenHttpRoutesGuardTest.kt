@@ -206,6 +206,7 @@ class FrozenHttpRoutesGuardTest {
         return linkedMapOf(
             "paths" to linkedMapOf(
                 "forward" to InternalHttp.FORWARD_PATH,
+                "parked" to InternalHttp.PARKED_PATH,
                 "signals" to InternalHttp.SIGNALS_PATH,
                 "members" to InternalHttp.MEMBERS_PATH,
                 "standby" to InternalHttp.STANDBY_PATH,

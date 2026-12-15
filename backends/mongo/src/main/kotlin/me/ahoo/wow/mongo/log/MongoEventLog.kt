@@ -186,6 +186,9 @@ class MongoEventLog(
     /** The documents of the streams and placeholders. */
     private val documents = MongoLogDocuments(context)
 
+    /** The placeholders of the sequences no stream took. */
+    private val placeholders = MongoLogPlaceholders(sequencer, collections)
+
     /** The reads of the partitions' tails. */
     private val tailReads = MongoTailReads(
         client,
@@ -198,11 +201,12 @@ class MongoEventLog(
         context,
         DoneBlocks(options.doneGrace),
         mongos,
+        placeholders,
     )
 
     /** The frontiers of the partitions: the head, or the point below it nothing commits under any more. */
     private val frontiers =
-        MongoFrontier(committedCounters, collections, sequencer, options.tailBatch, tailReads::headOf)
+        MongoFrontier(committedCounters, collections, sequencer, options.tailBatch, headOf = tailReads::headOf)
 
     /** Where an aggregate's streams are found. */
     private val lookups = MongoLogLookups(partitions, documents)
@@ -216,9 +220,6 @@ class MongoEventLog(
 
     /** The access attributes of the streams, and the walks of the aggregate types. */
     private val logAccess = MongoLogAccess(dispatcher, collections, lookups, walks, partitions)
-
-    /** The placeholders of the sequences no stream took. */
-    private val placeholders = MongoLogPlaceholders(sequencer, collections)
 
     /** Other nodes' blocks the counters list, against those the last probe saw, and this node's they overtake. */
     private val foreignBlocks = MongoForeignBlocks(committedCounters, sequencer, placeholders, context, partitions)

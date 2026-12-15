@@ -42,8 +42,10 @@ import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -77,6 +79,9 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
     }
     private val backends = BackendFactory { context -> salesBackends.backends(context).copyWith(ledger = ledger) }
 
+    /** Every `(order, version)` handled by the order saga across both sales nodes, in handling order. */
+    private val handled = CopyOnWriteArrayList<Pair<AggregateRef, Int>>()
+
     /** Version 2 of the order is held in the saga while armed ([hold]), and fails once let go while [failV2]. */
     private val holdV2 = AtomicBoolean(false)
     private val failV2 = AtomicBoolean(false)
@@ -90,6 +95,7 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
         OrderState::class.java,
         derives = listOf(Reserve::class.java),
     ) { event, _ ->
+        handled += event.ref to event.version
         if (event.version == 2 && holdV2.compareAndSet(true, false)) {
             v2Entered.complete(Unit)
             releaseV2.await()
@@ -103,8 +109,12 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
             CommandRequest.to(ITEM.ref(event.ref.tenantId, event.ref.id), Reserve(it.quantity))
         }
 
-    /** A sales node of the cluster: the order saga, parked entries scanned every 10 ms, retried as [spec] says. */
-    private fun salesNode(name: String, spec: ParkedRetrySpec): ServiceNode = ServiceNode(
+    /** A sales node of the cluster: the order saga, parked entries scanned every [scanInterval], retried as [spec] says. */
+    private fun salesNode(
+        name: String,
+        spec: ParkedRetrySpec,
+        scanInterval: Duration = 10.milliseconds,
+    ): ServiceNode = ServiceNode(
         SALES_SERVICE,
         name,
         "$name.internal:9090",
@@ -113,7 +123,7 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
         backends,
         channel,
         options = fastNodeOptions().copyWith(
-            subscription = testOptions().copyWith(parked = ParkedRetryOptions(spec, scanInterval = 10.milliseconds)),
+            subscription = testOptions().copyWith(parked = ParkedRetryOptions(spec, scanInterval = scanInterval)),
         ),
         subscriptions = SubscriptionBindings(mapOf(SALES to listOf(saga))),
         contracts = ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
@@ -263,6 +273,78 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
         resolved!!.await().assert().isNull()
         parked(order)!!.fromVersion.assert().isEqualTo(1)
     }
+
+    /**
+     * #8940: the receipts node notifies the log partition's holder over the cluster channel as soon as it parks, so
+     * later commits are held back without waiting for the holder's parked scan — reproducing `[1, 1, 2]` rather than
+     * `[1, 2, 1, 2]`.
+     */
+    @Test
+    fun `a park written by another node holds later commits back immediately without waiting for the parked scan`():
+        Unit = runBlocking {
+        topics.create(RECEIPTS, PARTITIONS)
+        stockNode().start()
+        // A one-hour scan interval guarantees ParkedRetries.scan never fires during this test.
+        names.forEach { salesNode(it, OPERATOR_ONLY, scanInterval = 1.hours).start() }
+        awaitStable()
+        val order = orderOf(receiptsElsewhere = true)
+        val holder = nodes.first { it.node == "sales-1" }
+        val receiver = nodes.first { it.node == "sales-2" }
+        val logPartition = Partitioner.partitionOf(order, PARTITIONS)
+        val receiptPartition = topics.partitionOf(RECEIPTS, order.toString())
+
+        holder.place(order.id, AVAILABLE + 1)
+        // Wait until the receipts subscription on sales-2 finishes handling the rejection (including notifying sales-1).
+        eventually {
+            parked(order) != null &&
+                receiver.topicSubscriptions[RECEIPTS]?.runtime?.positions()
+                    ?.any { it.partition == receiptPartition && it.watermark >= 1L } == true
+        }
+        // Scan has not run on sales-1: nextAttemptAt is still null.
+        parked(order)!!.nextAttemptAt.assert().isNull()
+
+        // Commit version 2 of the parked order, then a sentinel order on the SAME log partition to prove the tail ran past it.
+        holder.context(SALES).coordinator.execute(
+            holder.context(SALES).models.first(),
+            Command("confirm-${order.id}", "confirm-${order.id}", order, ConfirmOrder(), wait = WaitPlan.COMMITTED),
+        )
+        val sentinel = generateSequence(1000) { it + 1 }.map { ORDER.ref(TENANT, "s-$it") }
+            .first { Partitioner.partitionOf(it, PARTITIONS) == logPartition }
+        holder.place(sentinel.id, AVAILABLE)
+        eventually { handled.any { it.first == sentinel && it.second == 1 } }
+
+        // Version 2 was held back immediately by the cluster-channel push: only version 1 ran so far.
+        handled.filter { it.first == order }.map { it.second }.assert().containsExactly(1)
+
+        // Retrying on the holder runs version 1 and version 2 in order: [1, 1, 2].
+        holder.parked.retry(SAGA_SUBSCRIPTION, order).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+        handled.filter { it.first == order }.map { it.second }.assert().containsExactly(1, 1, 2)
+    }
+
+    /** #8940 graceful degradation: when the log holder is unreachable on the channel, the ledger write still succeeds. */
+    @Test
+    fun `an unreachable log holder degrades gracefully to the ledger write without failing the receipt`(): Unit =
+        runBlocking {
+            topics.create(RECEIPTS, PARTITIONS)
+            stockNode().start()
+            names.forEach { salesNode(it, OPERATOR_ONLY, scanInterval = 1.hours).start() }
+            awaitStable()
+            val order = orderOf(receiptsElsewhere = true)
+            val holder = nodes.first { it.node == "sales-1" }
+            val receiver = nodes.first { it.node == "sales-2" }
+            val receiptPartition = topics.partitionOf(RECEIPTS, order.toString())
+
+            // Make sales-1 unreachable over the cluster channel before the rejection arrives on sales-2.
+            channel.unbind(holder.address)
+            holder.place(order.id, AVAILABLE + 1)
+
+            eventually {
+                parked(order) != null &&
+                    receiver.topicSubscriptions[RECEIPTS]?.runtime?.positions()
+                        ?.any { it.partition == receiptPartition && it.watermark >= 1L } == true
+            }
+            parked(order)!!.fromVersion.assert().isEqualTo(1)
+        }
 
     private companion object {
         val SAGA_SUBSCRIPTION = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")

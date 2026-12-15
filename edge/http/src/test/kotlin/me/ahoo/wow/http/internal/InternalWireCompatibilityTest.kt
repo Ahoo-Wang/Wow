@@ -57,6 +57,7 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ClusterMembers
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.ForwardReply
+import me.ahoo.wow.runtime.cluster.ParkedNotification
 import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.SignalSender
@@ -67,6 +68,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
@@ -181,6 +183,34 @@ class InternalWireCompatibilityTest {
                 HttpResponse.BodyHandlers.discarding(),
             )
             signalResp.statusCode().assert().isEqualTo(204)
+        }
+    }
+
+    @Test
+    fun `parked internal route accepts pinned JSON shape and unknown Wow- headers`() {
+        InternalServer(testInternalRoutes()).use { server ->
+            val notification = ParkedNotification(
+                subscription = SubscriptionId("bank", "AccountSaga.onDeposited"),
+                ref = AggregateType("bank", "account").ref(TENANT, "acc-1"),
+                partition = 0,
+            )
+            val tree = HttpJson.mapper.readTree(ClusterCodec.encode(notification))
+            tree.propertyNames().toSet().assert().containsExactlyInAnyOrder(
+                "format",
+                "subscription",
+                "ref",
+                "partition",
+            )
+            val parkedResp = client.send(
+                HttpRequest.newBuilder(InternalHttp.uri(server.address, InternalHttp.PARKED_PATH))
+                    .header(WowHeaders.SERVICE, SERVICE)
+                    .header("Wow-Future-Header", "10.1")
+                    .header("Content-Type", InternalHttp.JSON)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(ClusterCodec.encode(notification)))
+                    .build(),
+                HttpResponse.BodyHandlers.discarding(),
+            )
+            parkedResp.statusCode().assert().isEqualTo(204)
         }
     }
 

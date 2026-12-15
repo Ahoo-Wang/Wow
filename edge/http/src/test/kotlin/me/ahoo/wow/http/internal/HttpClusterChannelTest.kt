@@ -27,7 +27,9 @@ import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ForwardCommand
 import me.ahoo.wow.runtime.cluster.ForwardReply
+import me.ahoo.wow.runtime.cluster.ParkedNotification
 import me.ahoo.wow.runtime.cluster.Refusal
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
@@ -46,13 +48,20 @@ import kotlin.time.Duration.Companion.seconds
 /** The forward route and [HttpClusterChannel] over real HTTP on bare Reactor Netty (decisions D89, D109). */
 class HttpClusterChannelTest {
     private val received = CopyOnWriteArrayList<ForwardCommand>()
+    private val parked = CopyOnWriteArrayList<ParkedNotification>()
     private val signals = CopyOnWriteArrayList<WaitSignal>()
 
     /** Executes every forward as committed, except the commands of context `slow`, which wait for [release]. */
     private val release = CompletableDeferred<Unit>()
-    private val bank = ClusterChannelHandler { request ->
-        received += request
-        ForwardReply(result = committed(request.command.id))
+    private val bank = object : ClusterChannelHandler {
+        override suspend fun forward(request: ForwardCommand): ForwardReply {
+            received += request
+            return ForwardReply(result = committed(request.command.id))
+        }
+
+        override suspend fun parked(notification: ParkedNotification) {
+            parked += notification
+        }
     }
     private val slow = ClusterChannelHandler { request ->
         release.await()
@@ -60,8 +69,11 @@ class HttpClusterChannelTest {
     }
     private val server = InternalServer(
         internalRoutes(
-            ClusterChannelHandler { request ->
-                if (request.command.ref.type.context == "slow") slow.forward(request) else bank.forward(request)
+            object : ClusterChannelHandler {
+                override suspend fun forward(request: ForwardCommand): ForwardReply =
+                    if (request.command.ref.type.context == "slow") slow.forward(request) else bank.forward(request)
+
+                override suspend fun parked(notification: ParkedNotification) = bank.parked(notification)
             },
             { signals += it },
         ),
@@ -322,6 +334,80 @@ class HttpClusterChannelTest {
             withTimeoutOrNull(5.seconds) { executed.await() }.assert().isEqualTo("c-1")
         }
     }
+
+    @Test
+    fun `a parked notification is delivered over HTTP2 and answered 204`(): Unit = runBlocking {
+        val notification = ParkedNotification(
+            subscription = SubscriptionId(TEST_CONTEXT, "OrderSaga.onOrderPlaced"),
+            ref = ref("o-1"),
+            partition = 3,
+        )
+        channel.notifyParked(server.address, notification)
+        parked.assert().containsExactly(notification)
+        server.versions.assert().containsOnly("HTTP/2.0")
+
+        // Unknown future fields are ignored leniently (#8637).
+        val extended = String(ClusterCodec.encode(notification)).replaceFirst("{", """{"futureFlag":true,""")
+        post(InternalHttp.PARKED_PATH, extended).statusCode().assert().isEqualTo(204)
+        parked.assert().containsExactly(notification, notification)
+    }
+
+    @Test
+    fun `parked route rejects malformed, unknown-format, and unauthorized requests and channel maps errors`(): Unit =
+        runBlocking {
+            val notification = ParkedNotification(
+                subscription = SubscriptionId(TEST_CONTEXT, "OrderSaga.onOrderPlaced"),
+                ref = ref("o-err"),
+                partition = 1,
+            )
+            // Malformed and negative partition -> 400 wow.request.malformed.
+            listOf("not json", """{"format":1}""", "null", "").forEach { body ->
+                post(InternalHttp.PARKED_PATH, body).assertMalformedSignals()
+            }
+            val negative = (HttpJson.mapper.readTree(ClusterCodec.encode(notification)) as ObjectNode)
+                .put("partition", -1)
+            post(InternalHttp.PARKED_PATH, negative.toString()).assertMalformedSignals()
+            // Unknown format -> 400 wow.request.malformed.
+            val later = (HttpJson.mapper.readTree(ClusterCodec.encode(notification)) as ObjectNode).put("format", 2)
+            post(InternalHttp.PARKED_PATH, later.toString()).assertMalformedSignals()
+            parked.assert().isEmpty()
+
+            // Service guard: wrong service -> 403 -> unsent ClusterChannelException.
+            InternalServer(internalRoutes(bank, {}, service = "sales-service")).use { guarded ->
+                val wrongService = HttpClusterChannel(client, service = "other-service")
+                val refused = failsWith<ClusterChannelException> {
+                    wrongService.notifyParked(guarded.address, notification)
+                }
+                refused.unsent.assert().isTrue()
+                refused.message.assert().contains("403")
+            }
+
+            // Older peer without /wow/internal/parked -> 404 -> unsent ClusterChannelException.
+            InternalServer(coRouter { GET("/other") { ServerResponse.ok().buildAndAwait() } }).use { older ->
+                val missing = failsWith<ClusterChannelException> {
+                    channel.notifyParked(older.address, notification)
+                }
+                missing.unsent.assert().isTrue()
+                missing.message.assert().contains("404")
+            }
+
+            // 503 -> ClusterChannelException(unsent = false).
+            InternalServer(coRouter { POST(InternalHttp.PARKED_PATH) { ServerResponse.status(503).buildAndAwait() } })
+                .use { failing ->
+                    val err = failsWith<ClusterChannelException> {
+                        channel.notifyParked(failing.address, notification)
+                    }
+                    err.unsent.assert().isFalse()
+                    err.message.assert().contains("503")
+                }
+
+            // Unreachable peer -> unsent ClusterChannelException.
+            withRefusingPort { port ->
+                failsWith<ClusterChannelException> {
+                    channel.notifyParked("127.0.0.1:$port", notification)
+                }.unsent.assert().isTrue()
+            }
+        }
 
     /** The refusal code of [response], a forward's 200 reply that refused it. */
     private fun refusalOf(response: HttpResponse<ByteArray>): String? {

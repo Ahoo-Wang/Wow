@@ -37,8 +37,10 @@ import me.ahoo.wow.runtime.admission.ShardedJobs
 import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.CommandRouter
+import me.ahoo.wow.runtime.cluster.ForwardCommand
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.NodeAddress
+import me.ahoo.wow.runtime.cluster.ParkedNotification
 import me.ahoo.wow.runtime.cluster.PartitionedRouter
 import me.ahoo.wow.runtime.cluster.Refusal
 import me.ahoo.wow.runtime.cluster.ServiceMembership
@@ -408,11 +410,19 @@ internal class NodeAssembly(
 
     /**
      * What the internal port serves to the cluster channel: a forwarded command goes to its context's endpoint; one
-     * of a context this node does not host is refused as of an unknown type, so its sender runs it.
+     * of a context this node does not host is refused as of an unknown type, so its sender runs it. A parked
+     * notification goes to the log group holding that aggregate's partition (#8940).
      */
-    val forwardHandler: ClusterChannelHandler = ClusterChannelHandler { request ->
-        contexts[request.command.ref.type.context]?.endpoint?.forward(request)
-            ?: ForwardReply.refused(Refusal.UNKNOWN_TYPE)
+    val forwardHandler: ClusterChannelHandler = object : ClusterChannelHandler {
+        override suspend fun forward(request: ForwardCommand): ForwardReply =
+            contexts[request.command.ref.type.context]?.endpoint?.forward(request)
+                ?: ForwardReply.refused(Refusal.UNKNOWN_TYPE)
+
+        override suspend fun parked(notification: ParkedNotification) {
+            val context = contexts[notification.subscription.context] ?: return
+            val group = context.logGroups.firstOrNull { notification.ref.type in it.types } ?: return
+            group.subscriptions.parkedExternally(notification.subscription, notification.partition, notification.ref)
+        }
     }
 
     val applicationSubscriptions = contexts.values.associateWith { subscriptions.subscriptions(it) }

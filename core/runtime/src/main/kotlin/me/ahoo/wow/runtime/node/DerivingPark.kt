@@ -14,12 +14,19 @@
 package me.ahoo.wow.runtime.node
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlingRejectedException
+import me.ahoo.wow.runtime.cluster.ClusterChannel
+import me.ahoo.wow.runtime.cluster.ClusterChannelException
+import me.ahoo.wow.runtime.cluster.Hrw
+import me.ahoo.wow.runtime.cluster.NodeAddress
+import me.ahoo.wow.runtime.cluster.ParkedNotification
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
@@ -30,8 +37,11 @@ import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Parks the source aggregate of an unhandled or unaccepted cross-context rejection under the saga subscription whose
@@ -61,6 +71,8 @@ internal class DerivingPark(
     private val classification: FailureClassification,
     private val clock: Clock,
     private val notifier: ParkedNotifier,
+    private val channel: ClusterChannel = NO_CHANNEL,
+    private val notifyTimeout: Duration = DEFAULT_NOTIFY_TIMEOUT,
 ) {
     private val attempts = object : LinkedHashMap<Key, Int>(REMEMBERED, LOAD_FACTOR, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Int>?): Boolean = size > REMEMBERED
@@ -125,7 +137,9 @@ internal class DerivingPark(
             return true
         }
         val stored = runtime.ledger.parked(subscription, source) ?: entry
-        runtime.parkedExternally(stored)
+        if (!runtime.parkedExternally(stored)) {
+            notifyOwner(stored)
+        }
         synchronized(attempts) { attempts[key] = retries + 1 }
         val spec = options.specOf(stored)
         when {
@@ -187,6 +201,54 @@ internal class DerivingPark(
         }
     }
 
+    /**
+     * Tells the node holding [entry]'s log partition that [entry] is parked (#8940), so its worker holds later commits
+     * back without waiting for its next parked scan. Best-effort: an unreachable or unknown owner degrades to that scan.
+     */
+    @Suppress("TooGenericExceptionCaught") // Best-effort push; never fails or rolls back the ledger write.
+    private suspend fun notifyOwner(entry: ParkedAggregate) {
+        val owner = ownerOf(entry.partition) ?: return
+        if (!NodeAddress.isAddress(owner.address)) {
+            return
+        }
+        val notification = ParkedNotification(
+            subscription = entry.subscription,
+            ref = entry.ref,
+            partition = entry.partition,
+        )
+        try {
+            val sent = withTimeoutOrNull(notifyTimeout) {
+                channel.notifyParked(owner.address, notification)
+                true
+            }
+            if (sent == null) {
+                logger.debug {
+                    "Timed out notifying ${owner.node} at ${owner.address} that ${entry.subscription} parked " +
+                        "${entry.ref}; its next parked scan will pick it up."
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if ((failure as? ClusterChannelException)?.unsent == true) {
+                context.ownership.refreshSoon()
+            }
+            logger.debug(failure) {
+                "Could not notify ${owner.node} at ${owner.address} that ${entry.subscription} parked ${entry.ref}; " +
+                    "its next parked scan will pick it up."
+            }
+        }
+    }
+
+    private fun ownerOf(partition: Int): Member? =
+        context.ownership.forwardTarget(partition) ?: hrwOwnerOf(partition)
+
+    private fun hrwOwnerOf(partition: Int): Member? {
+        val members = context.ownership.routes.members
+        val owner = Hrw.owner(partition, members.map { it.node }) ?: return null
+        return members.firstOrNull { it.node == owner && it.node != context.ownership.node }
+    }
+
     private suspend fun notify(
         kind: ParkedNotice.Kind,
         group: CheckpointGroup,
@@ -203,6 +265,8 @@ internal class DerivingPark(
     private companion object {
         const val REMEMBERED: Int = 4_096
         private const val LOAD_FACTOR = 0.75f
+        private val DEFAULT_NOTIFY_TIMEOUT = 2.seconds
+        private val NO_CHANNEL = ClusterChannel { _, _ -> error("No cluster channel.") }
         private val logger = KotlinLogging.logger {}
     }
 }

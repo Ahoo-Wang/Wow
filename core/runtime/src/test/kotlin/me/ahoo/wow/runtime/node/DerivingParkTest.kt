@@ -31,7 +31,14 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
+import me.ahoo.wow.runtime.cluster.ClusterChannel
+import me.ahoo.wow.runtime.cluster.ClusterChannelException
+import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.cluster.ForwardCommand
+import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.cluster.ParkedNotification
+import me.ahoo.wow.runtime.cluster.UnknownFormatException
 import me.ahoo.wow.runtime.command.AVAILABLE
 import me.ahoo.wow.runtime.command.INSUFFICIENT
 import me.ahoo.wow.runtime.command.ITEM
@@ -478,6 +485,114 @@ class DerivingParkTest {
         )
         eventually { handledVersions.contains(1) }
         handledVersions.assert().containsExactly(1)
+    }
+
+    @Test
+    fun `ParkedNotification validates partition and round-trips through ClusterCodec`(): Unit = runBlocking {
+        val subId = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
+        val ref = ORDER.ref(TENANT, "o-1")
+        assertThrows<IllegalArgumentException> { ParkedNotification(subscription = subId, ref = ref, partition = -1) }
+        val notification = ParkedNotification(subscription = subId, ref = ref, partition = 2)
+        ClusterCodec.decodeParked(ClusterCodec.encode(notification)).assert().isEqualTo(notification)
+        assertThrows<UnknownFormatException> {
+            ClusterCodec.decodeParked(ClusterCodec.encode(notification.copy(format = 2)))
+        }
+    }
+
+    @Test
+    fun `forwardHandler parked ignores unknown context, unknown type, unheld partition, and missing ledger entry`():
+        Unit = runBlocking {
+        val backends = InMemoryBackends(partitions = 2)
+        val node = startedSalesNode(backends)
+        val ref = ORDER.ref(TENANT, "o-unknown")
+        val subId = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
+        // Unknown context -> no-op.
+        node.forwardHandler.parked(
+            ParkedNotification(
+                subscription = SubscriptionId("other", "s"),
+                ref = ref,
+                partition = 0,
+            ),
+        )
+        // Unknown aggregate type -> no-op.
+        node.forwardHandler.parked(
+            ParkedNotification(
+                subscription = subId,
+                ref = AggregateType("billing", "invoice").ref(TENANT, "i-1"),
+                partition = 0,
+            ),
+        )
+        // Missing ledger entry on held partition -> no-op.
+        node.forwardHandler.parked(ParkedNotification(subscription = subId, ref = ref, partition = 0))
+        // Unheld partition -> no-op.
+        node.forwardHandler.parked(ParkedNotification(subscription = subId, ref = ref, partition = 99))
+    }
+
+    @Test
+    fun `DerivingPark notifyOwner degrades cleanly on peer timeout and channel failure`(): Unit = runBlocking {
+        val backends = InMemoryBackends(partitions = 2)
+        val node = startedSalesNode(backends)
+        val clock = TestClock()
+        val spec = ParkedRetrySpec(maxRetries = 1, initialBackoff = 1.seconds, claimTtl = 1.seconds)
+        // Simulate another peer holding the partition by registering it in leases and refreshing routes.
+        val ref = ORDER.ref(TENANT, "o-remote")
+        val partition = Partitioner.partitionOf(ref, 2)
+        // Stop local partition so runtime.parkedExternally returns false and DerivingPark pushes to owner.
+        node.context(SALES).subscriptions.stopPartition(partition)
+        val hanging = object : ClusterChannel {
+            override suspend fun forward(address: String, request: ForwardCommand): ForwardReply =
+                error("unused")
+
+            override suspend fun notifyParked(address: String, notification: ParkedNotification) {
+                kotlinx.coroutines.delay(5.seconds)
+            }
+        }
+        val failing = object : ClusterChannel {
+            override suspend fun forward(address: String, request: ForwardCommand): ForwardReply =
+                error("unused")
+
+            override suspend fun notifyParked(address: String, notification: ParkedNotification) {
+                throw ClusterChannelException("unreachable", unsent = true)
+            }
+        }
+        val leases = backends.backends(SALES).leases
+        leases.heartbeat(
+            SALES_SERVICE,
+            "sales-peer",
+            "127.0.0.1:19999",
+            60.seconds,
+            setOf(node.context(SALES).group.name),
+        )
+        leases.acquire(node.context(SALES).group, partition, "sales-peer", 60.seconds)
+        node.context(SALES).ownership.refreshRoutes()
+
+        val slowParker = DerivingPark(
+            node.context(SALES),
+            ParkedRetryOptions(spec),
+            RuntimeFailures.DEFAULT,
+            clock,
+            ParkedNotifier.NONE,
+            channel = hanging,
+            notifyTimeout = 50.milliseconds,
+        )
+        val r1 = rejected(source = ref, commandId = "c-timeout")
+        slowParker.park(r1, UnhandledReceiptRejectionException(SALES, r1)).assert().isTrue()
+
+        val failParker = DerivingPark(
+            node.context(SALES),
+            ParkedRetryOptions(spec),
+            RuntimeFailures.DEFAULT,
+            clock,
+            ParkedNotifier.NONE,
+            channel = failing,
+        )
+        val ref2 = ORDER.ref(TENANT, "o-remote-2")
+        val p2 = Partitioner.partitionOf(ref2, 2)
+        node.context(SALES).subscriptions.stopPartition(p2)
+        leases.acquire(node.context(SALES).group, p2, "sales-peer", 60.seconds)
+        node.context(SALES).ownership.refreshRoutes()
+        val r2 = rejected(source = ref2, commandId = "c-fail")
+        failParker.park(r2, UnhandledReceiptRejectionException(SALES, r2)).assert().isTrue()
     }
 }
 

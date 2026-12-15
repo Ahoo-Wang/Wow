@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.runtime.cluster
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import kotlin.time.Duration
 
 /**
@@ -60,6 +62,13 @@ fun interface ClusterChannel {
      * longer for the reply before it reports the outcome unknown. The default carries none past the deadline.
      */
     val answerGrace: Duration get() = Duration.ZERO
+
+    /**
+     * Tells the node at [address] that [notification]'s aggregate is now parked in the ledger (#8940), so its worker
+     * holds later live entries back at once instead of waiting for its next parked scan. Best-effort: throws
+     * [ClusterChannelException] when the peer cannot be reached or refuses the request. The default does nothing.
+     */
+    suspend fun notifyParked(address: String, notification: ParkedNotification) {}
 }
 
 /**
@@ -75,10 +84,39 @@ fun interface ClusterStream {
     fun release() {}
 }
 
-/** What a node serves on the cluster channel: the forwarded commands it executes. */
+/** What a node serves on the cluster channel: the forwarded commands it executes and its parked notifications. */
 @InternalWowApi
 fun interface ClusterChannelHandler {
     suspend fun forward(request: ForwardCommand): ForwardReply
+
+    /**
+     * Tells this node that [notification]'s aggregate is now parked in the ledger (#8940), so its worker for that
+     * subscription and partition holds later live entries back at once. Does nothing when this node does not hold
+     * that partition.
+     */
+    suspend fun parked(notification: ParkedNotification) {}
+}
+
+/**
+ * Tells the owner of [partition] that [ref] is now parked in the ledger under [subscription] (#8940), so its worker
+ * holds later live entries of [ref] back at once instead of waiting for the next parked scan.
+ */
+@InternalWowApi
+data class ParkedNotification(
+    val format: Int = FORMAT,
+    val subscription: SubscriptionId,
+    val ref: AggregateRef,
+    val partition: Int,
+) {
+    init {
+        require(partition >= 0) { "A partition is never negative." }
+    }
+
+    @InternalWowApi
+    companion object {
+        /** The format of this structure. */
+        const val FORMAT: Int = 1
+    }
 }
 
 /**
