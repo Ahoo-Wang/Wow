@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.postgres.query
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.dataset.QueryDataset
 import java.time.Duration
@@ -63,7 +62,6 @@ internal data class PostgresDatasetStorage(
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
  */
-@ExperimentalWowApi
 class PostgresDatasetOptions @InternalWowApi constructor(
     /** The default PostgreSQL schema of a dataset whose `table` names none: `public` by default. */
     val schema: String = DEFAULT_SCHEMA,

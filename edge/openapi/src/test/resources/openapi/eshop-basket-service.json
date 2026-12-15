@@ -6519,8 +6519,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "name", "metric" ],
-        "x-wow-experimental" : true
+        "required" : [ "name", "metric" ]
       },
       "wow.DatasetJoinMaskDescriptor" : {
         "type" : "object",
@@ -6539,8 +6538,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "source", "columns" ],
-        "x-wow-experimental" : true
+        "required" : [ "source", "columns" ]
       },
       "wow.DatasetAccessDescriptor" : {
         "type" : "object",
@@ -6562,8 +6560,7 @@
             }
           }
         },
-        "required" : [ "scoped" ],
-        "x-wow-experimental" : true
+        "required" : [ "scoped" ]
       },
       "wow.QuerySemanticType" : {
         "description" : "What a field's value means beyond its type, discriminated by `type`. A later minor may add a `type`, which clients treat as having no semantic type.",
@@ -6714,8 +6711,7 @@
             }
           },
           "required" : [ "type" ]
-        } ],
-        "x-wow-experimental" : true
+        } ]
       },
       "wow.QueryDeprecation" : {
         "type" : "object",

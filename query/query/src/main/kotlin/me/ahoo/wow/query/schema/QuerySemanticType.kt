@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.schema
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import java.time.format.DateTimeFormatter
@@ -26,7 +25,6 @@ import java.util.concurrent.TimeUnit
  * descriptor's `type`) are `TEMPORAL_DATE`, `TEMPORAL_EPOCH`, `TEMPORAL_FORMATTED`, `DECIMAL`, `MONEY`, `DURATION` and
  * `REFERENCE`, as [QueryJson][me.ahoo.wow.query.json.QueryJson] writes them.
  */
-@ExperimentalWowApi
 interface QuerySemanticType {
     /**
      * A semantic type whose `type` this version does not know, read from a newer server: treat the field as having
@@ -41,7 +39,6 @@ interface QuerySemanticType {
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 sealed interface Temporal : QuerySemanticType {
     data object Date : Temporal
     class Epoch @InternalWowApi constructor(

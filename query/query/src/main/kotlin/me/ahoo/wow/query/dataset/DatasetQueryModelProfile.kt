@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.dataset
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.read.DatasetName
@@ -30,7 +29,6 @@ import me.ahoo.wow.query.spec.SystemField
 @InternalWowApi
 class DatasetQueryModelProfile internal constructor(val dataset: QueryDataset) : QueryModelProfile(QueryModel.DATASET) {
     /** The [DatasetName] of this dataset. */
-    @OptIn(ExperimentalWowApi::class)
     val datasetName: DatasetName
         get() = dataset.datasetName
 

@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregationMetric
@@ -59,7 +58,6 @@ import tools.jackson.databind.node.ObjectNode
  */
 class InProcessReservedSubjectReadsTest {
     /** One read of each kind a caller's queries serve. */
-    @OptIn(ExperimentalWowApi::class)
     enum class Read(val run: suspend (Queries) -> Unit) {
         SINGLE({ it.snapshots(CART).single(SingleQuery(MatchAllFilter)) }),
         LIST({ it.snapshots(CART).list(ListQuery(MatchAllFilter)).toList() }),

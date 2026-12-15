@@ -17,7 +17,6 @@ import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -240,7 +239,6 @@ class MemoryQueries @InternalWowApi constructor(
      * `QueryEngine` and `InMemoryQueryBackend` pipeline (scope, visibility, access policies, masking, budgets, and
      * aggregations).
      */
-    @ExperimentalWowApi
     @JvmOverloads
     fun dataset(
         dataset: QueryDataset,
@@ -262,7 +260,6 @@ class MemoryQueries @InternalWowApi constructor(
     /**
      * Declares a dataset under [name] with [block] and seeds its in-memory [rows]; see [dataset].
      */
-    @ExperimentalWowApi
     fun dataset(
         name: DatasetName,
         rows: Collection<Any> = emptyList(),
@@ -279,7 +276,6 @@ class MemoryQueries @InternalWowApi constructor(
     /**
      * Declares a dataset under `{context}.{name}` with [block] and seeds its in-memory [rows]; see [dataset].
      */
-    @ExperimentalWowApi
     fun dataset(
         context: String,
         name: String,
@@ -291,23 +287,19 @@ class MemoryQueries @InternalWowApi constructor(
     ): MemoryQueries = dataset(DatasetName.of(context, name), rows, sourceProtections, provisional, unavailable, block)
 
     /** Replaces the in-memory rows of the already-registered dataset [name]. */
-    @ExperimentalWowApi
     fun datasetRows(name: DatasetName, rows: Collection<Any>): MemoryQueries = apply {
         val table = requireNotNull(datasetTables[name]) { "Dataset [$name] is not registered." }
         datasetBindings.storage.put(table, rows.map(MemoryDatasetBindings::toRow))
     }
 
     /** Replaces the in-memory rows of the already-registered dataset [name]. */
-    @ExperimentalWowApi
     fun datasetRows(name: DatasetName, vararg rows: Any): MemoryQueries = datasetRows(name, rows.toList())
 
     /** Replaces the in-memory rows of the already-registered dataset `{context}.{name}`. */
-    @ExperimentalWowApi
     fun datasetRows(context: String, name: String, vararg rows: Any): MemoryQueries =
         datasetRows(DatasetName.of(context, name), rows.toList())
 
     /** Marks the registered dataset [name] unavailable with [reason], or available again when [reason] is `null`. */
-    @ExperimentalWowApi
     fun datasetUnavailable(name: DatasetName, reason: String?): MemoryQueries = apply {
         val current = requireNotNull(datasets[name.toAggregateType()]) { "Dataset [$name] is not registered." }
         datasets.replace(current.withUnavailable(reason))
@@ -317,7 +309,6 @@ class MemoryQueries @InternalWowApi constructor(
      * Marks the registered dataset [name] as [provisional] (cold-start: [isDatasetProvisional] reports `true`
      * and queries return empty results) or materialized (`provisional=false`, serving seeded rows).
      */
-    @ExperimentalWowApi
     @JvmOverloads
     fun datasetProvisional(name: DatasetName, provisional: Boolean = true): MemoryQueries = apply {
         val current = requireNotNull(datasets[name.toAggregateType()]) { "Dataset [$name] is not registered." }
@@ -330,7 +321,6 @@ class MemoryQueries @InternalWowApi constructor(
      * that aggregate via [me.ahoo.wow.query.dataset.QueryDatasetScope.access]. Snapshots seeded via [snapshot] also
      * record their access attributes automatically.
      */
-    @ExperimentalWowApi
     @JvmOverloads
     fun datasetAccess(
         aggregate: AggregateType,
@@ -351,7 +341,6 @@ class MemoryQueries @InternalWowApi constructor(
      * unavailable refusals), returning its `QueryModelDescriptor` JSON tree. When [caller] is `null`, describes as
      * trusted in-process code.
      */
-    @ExperimentalWowApi
     @Suppress("TooGenericExceptionCaught") // Maps QueryError runtime exceptions to WowProblemException once here.
     suspend fun describeDataset(name: DatasetName, caller: Caller? = null): ObjectNode {
         val queryCaller = caller?.let { QueryCaller(it, QueryEntry.IN_PROCESS) } ?: QueryCaller.IN_PROCESS
@@ -370,14 +359,12 @@ class MemoryQueries @InternalWowApi constructor(
     }
 
     /** Describes `{context}.{name}` through the real `QueryEngine`; see [describeDataset]. */
-    @ExperimentalWowApi
     suspend fun describeDataset(context: String, name: String, caller: Caller? = null): ObjectNode =
         describeDataset(DatasetName.of(context, name), caller)
 
     /**
      * Whether the compiled schema of dataset [name] is currently provisional (cold-start: storage not yet materialized).
      */
-    @ExperimentalWowApi
     suspend fun isDatasetProvisional(name: DatasetName): Boolean {
         val type = name.toAggregateType()
         require(datasets[type] != null) { "Dataset [$name] is not registered." }
@@ -506,7 +493,6 @@ fun <S : Any> ProcessorSpec.givenSnapshots(
  * Serves the handlers' reads from a [memoryQueries] holding [dataset] and its [rows]. Replaces any queries given
  * before; a spec that reads several models gives one [memoryQueries].
  */
-@ExperimentalWowApi
 fun ProcessorSpec.givenDataset(
     dataset: QueryDataset,
     rows: Collection<Any> = emptyList(),
@@ -516,7 +502,6 @@ fun ProcessorSpec.givenDataset(
  * Serves the handlers' reads from a [memoryQueries] holding the dataset declared under [name] by [block] and its
  * [rows]. Replaces any queries given before; a spec that reads several models gives one [memoryQueries].
  */
-@ExperimentalWowApi
 fun ProcessorSpec.givenDataset(
     name: DatasetName,
     rows: Collection<Any> = emptyList(),
@@ -524,12 +509,10 @@ fun ProcessorSpec.givenDataset(
 ): MemoryQueries = memoryQueries { dataset(name, rows, block = block) }.also(::givenQueries)
 
 /** The rows of the dataset `{context}.{name}` decoded as [R]; see [QueryModels.datasets]. */
-@ExperimentalWowApi
 inline fun <reified R : Any> QueryModels.datasets(context: String, name: String): DatasetQueries<R> =
     datasets(DatasetName.of(context, name), R::class.java)
 
 /** The rows of the dataset `{context}.{name}` as [ObjectNode]s; see [QueryModels.datasets]. */
-@ExperimentalWowApi
 @JvmName("dynamicDatasets")
 fun QueryModels.datasets(context: String, name: String): DatasetQueries<ObjectNode> =
     datasets(DatasetName.of(context, name), ObjectNode::class.java)

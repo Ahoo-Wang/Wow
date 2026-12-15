@@ -14,7 +14,6 @@
 package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.QueryField
@@ -39,7 +38,6 @@ import tools.jackson.databind.node.ObjectNode
  * the one whose id its [id] column holds. The rows are read as the aggregate's current access attributes let the
  * caller read it, whatever the row recorded when it was written.
  */
-@ExperimentalWowApi
 class QueryDatasetAccess @InternalWowApi constructor(val aggregate: AggregateType, val id: QueryField<*>) {
     override fun equals(other: Any?): Boolean =
         this === other || other is QueryDatasetAccess && aggregate == other.aggregate && id == other.id
@@ -60,7 +58,6 @@ class QueryDatasetAccess @InternalWowApi constructor(val aggregate: AggregateTyp
  * [owner] and the [space]; and, when its rows are an aggregate's, the [access] of that aggregate. A dataset either
  * names its tenant column or declares that it is tenantless, never both.
  */
-@ExperimentalWowApi
 class QueryDatasetScope @InternalWowApi constructor(
     val tenant: QueryField<*>? = null,
     val owner: QueryField<*>? = null,
@@ -135,7 +132,6 @@ class QueryDatasetScope @InternalWowApi constructor(
  * Its [lineage] says where its protection comes from: by default its source's, so that the engine masks a column its
  * table's source protects whether the declaration marks it `sensitive` or not ([QueryDatasetLineage]).
  */
-@ExperimentalWowApi
 class QueryDataset @InternalWowApi constructor(
     val name: AggregateType,
     val scope: QueryDatasetScope,
@@ -416,7 +412,6 @@ class QueryDataset @InternalWowApi constructor(
 }
 
 /** Declares a [QueryDataset] in code: its profile columns, its fields and their sensitivity. */
-@ExperimentalWowApi
 class QueryDatasetBuilder(private val name: AggregateType) {
     constructor(name: DatasetName) : this(name.toAggregateType())
     private var tenant: QueryField<*>? = null
@@ -597,16 +592,13 @@ private fun QueryField<*>.overlaps(other: QueryField<*>): Boolean =
 
 /** Bridges a [DatasetName] to the internal [AggregateType] key used by `QueryEngine` and `QueryGateway`. */
 @InternalWowApi
-@OptIn(ExperimentalWowApi::class)
 fun DatasetName.toAggregateType(): AggregateType = AggregateType(context, name)
 
 /** The [DatasetName] of the dataset served by this gateway. */
 @InternalWowApi
-@OptIn(ExperimentalWowApi::class)
 val DatasetQueryGateway.datasetName: DatasetName
     get() = dataset.datasetName
 
 /** The gateway of dataset [name], or `null` when this node serves no such dataset. */
 @InternalWowApi
-@OptIn(ExperimentalWowApi::class)
 operator fun DatasetQueryGateways.get(name: DatasetName): DatasetQueryGateway? = get(name.toAggregateType())

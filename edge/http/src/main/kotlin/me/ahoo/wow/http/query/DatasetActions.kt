@@ -18,7 +18,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.problem.RetryAdvice
@@ -40,7 +39,6 @@ import java.util.HexFormat
  * whether it is [required] and [nullable], optional [description], and fixed [options] for enumerations.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@ExperimentalWowApi
 class DatasetCommandInput @InternalWowApi constructor(
     val name: String,
     val type: String,
@@ -85,7 +83,6 @@ class DatasetCommandInput @InternalWowApi constructor(
 
 /** One command offered on the aggregate a dataset reference field points to. */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@ExperimentalWowApi
 class DatasetReferenceCommand @InternalWowApi constructor(
     val name: String,
     inputs: List<DatasetCommandInput>,
@@ -129,7 +126,6 @@ class DatasetReferenceCommand @InternalWowApi constructor(
  * offered on it. Never carries an absolute `statePath`.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@ExperimentalWowApi
 class DatasetReferenceField @InternalWowApi constructor(
     val field: String,
     val context: String,
@@ -177,7 +173,6 @@ class DatasetReferenceField @InternalWowApi constructor(
 
 /** What `GET {actionsPath}` answers: the reference fields of a dataset, their commands, and content [version]. */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@ExperimentalWowApi
 class DatasetReferenceActions @InternalWowApi constructor(
     val dataset: String,
     val version: String,
@@ -212,7 +207,6 @@ class DatasetReferenceActions @InternalWowApi constructor(
 }
 
 /** Identifies the target aggregate instance of a row action or live state preview. */
-@ExperimentalWowApi
 class DatasetActionTarget @InternalWowApi constructor(
     val id: String,
     val tenantId: String? = null,
@@ -237,7 +231,6 @@ class DatasetActionTarget @InternalWowApi constructor(
 }
 
 /** One row-command invocation forwarded from `POST {actionsPath}/{field}/{command}`. */
-@ExperimentalWowApi
 class DatasetActionCall @InternalWowApi constructor(
     val caller: Caller?,
     val dataset: QueryDataset,
@@ -252,7 +245,6 @@ class DatasetActionCall @InternalWowApi constructor(
 )
 
 /** One live state preview read forwarded from `GET {actionsPath}/{field}/state?id=&tenantId=`. */
-@ExperimentalWowApi
 class DatasetStatePreviewCall @InternalWowApi constructor(
     val caller: Caller?,
     val dataset: QueryDataset,
@@ -262,7 +254,6 @@ class DatasetStatePreviewCall @InternalWowApi constructor(
 )
 
 /** Standard `Snapshot` payload and `ETag` answered by `GET {actionsPath}/{field}/state`. */
-@ExperimentalWowApi
 class DatasetStatePreview @InternalWowApi constructor(
     body: ByteArray,
     val eTag: String? = null,
@@ -286,7 +277,6 @@ class DatasetStatePreview @InternalWowApi constructor(
  * Optional provider of generic multi-aggregate row actions and relative live state preview for datasets served on
  * `GET {actionsPath}`, `POST {actionsPath}/{field}/{command}`, and `GET {actionsPath}/{field}/state`.
  */
-@ExperimentalWowApi
 interface DatasetActionsProvider {
     /** Whether [dataset] exposes row actions or live state preview (`DatasetEntry.actionsPath` is emitted when true). */
     fun hasActions(dataset: QueryDataset): Boolean

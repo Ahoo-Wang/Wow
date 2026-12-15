@@ -66,8 +66,8 @@ public abstract interface class me/ahoo/wow/client/DatasetDirectory {
 	public abstract fun describe (Lme/ahoo/wow/client/DatasetEntry;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun list (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun list$default (Lme/ahoo/wow/client/DatasetDirectory;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public abstract fun queries (Lme/ahoo/wow/api/read/DatasetName;Ljava/lang/Class;)Lme/ahoo/wow/api/read/RowQueries;
-	public abstract fun queries (Lme/ahoo/wow/client/DatasetEntry;Ljava/lang/Class;)Lme/ahoo/wow/api/read/RowQueries;
+	public abstract fun queries (Lme/ahoo/wow/api/read/DatasetName;Ljava/lang/Class;)Lme/ahoo/wow/api/read/DatasetQueries;
+	public abstract fun queries (Lme/ahoo/wow/client/DatasetEntry;Ljava/lang/Class;)Lme/ahoo/wow/api/read/DatasetQueries;
 }
 
 public final class me/ahoo/wow/client/DatasetEntry {

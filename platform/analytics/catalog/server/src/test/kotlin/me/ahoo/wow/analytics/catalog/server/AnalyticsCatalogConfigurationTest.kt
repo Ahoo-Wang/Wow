@@ -93,7 +93,6 @@ class AnalyticsCatalogConfigurationTest {
     }
 
     @Test
-    @OptIn(ExperimentalWowApi::class)
     fun `the datasets should be published into the configured database and served with their metrics`() {
         configuration.datasetWarehouse(provider<Client>(null)).assert().isSameAs(DatasetWarehouse.NONE)
         configuration.datasetWarehouse(provider(mockk<Client>())).assert()

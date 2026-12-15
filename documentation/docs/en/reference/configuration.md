@@ -79,7 +79,7 @@ What each service that calls this one may call and read on the internal port, by
 
 ## `wow.clickhouse`
 
-The settings of ClickHouse: the connection the Sink and the dataset backend share, the Sink's and the datasets'. Experimental in 10.0 with wow-clickhouse, which is incubating: they may change without a deprecation cycle until the dataset and analytics modules are released stable.
+The settings of ClickHouse: the connection the Sink and the dataset backend share, the Sink's and the datasets'.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |

@@ -15,7 +15,6 @@ package me.ahoo.wow.client
 
 import kotlinx.coroutines.flow.Flow
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -290,7 +289,6 @@ class RoutedQueryApi(
 
         override fun events(type: AggregateType): EventQueries = peerOf(type.context)?.events(type) ?: local.events(type)
 
-        @ExperimentalWowApi
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> =
             peerOf(name.context)?.datasets(name, rowType) ?: local.datasets(name, rowType)
 

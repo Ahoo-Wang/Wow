@@ -15,7 +15,6 @@ package me.ahoo.wow.query.dataset
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelProfile
@@ -32,7 +31,6 @@ import java.util.concurrent.atomic.AtomicBoolean
  * A dataset joins, is replaced or leaves: a change to a set of named entries is one of the three. No case is added
  * within 10.x, so a `when` over it may name every case.
  */
-@ExperimentalWowApi
 sealed interface QueryDatasetChange {
     /** The dataset the change leaves in place, or the one it removed. */
     val dataset: QueryDataset
@@ -96,7 +94,6 @@ sealed interface QueryDatasetChange {
  * Follows the changes of [QueryDatasets]: every listener prepares a change before any commits it, so a listener that
  * cannot follow a change (a gateway that cannot be built, a name an aggregate takes) refuses it for all of them.
  */
-@ExperimentalWowApi
 interface QueryDatasetListener {
     /** Refuses [change] by throwing; nothing has changed yet. */
     fun validate(change: QueryDatasetChange) = Unit
@@ -123,7 +120,6 @@ interface QueryDatasetListener {
  * The engine serving them gives each dataset its source's protection ([QueryDatasetLineage], one-shot
  * [resolveLineage]): lineage resolution runs outside the lock, and mutations commit via two-phase Prepare-Commit.
  */
-@ExperimentalWowApi
 class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     /** Each dataset as it is declared. */
     @Volatile

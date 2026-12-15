@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.dataset
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.query.QueryCaller
 
@@ -22,7 +21,6 @@ import me.ahoo.wow.query.QueryCaller
  * routes of a dataset the caller does not see are a 404, as if it did not exist. It hides only what the caller could
  * not read anyway, and every query is still restricted by the gateway's policies.
  */
-@ExperimentalWowApi
 fun interface DatasetVisibility {
     /** Whether [caller] sees [dataset]. */
     fun visible(dataset: QueryDataset, caller: QueryCaller): Boolean
