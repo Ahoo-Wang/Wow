@@ -16,6 +16,9 @@ package me.ahoo.wow.example.eshop.e2e.cluster
 import me.ahoo.wow.example.eshop.e2e.ORDER_NUMBER
 import me.ahoo.wow.example.eshop.e2e.soak.Invariant
 import me.ahoo.wow.example.eshop.e2e.soak.Invariants
+import me.ahoo.wow.example.eshop.ordering.api.order.OrderStateView
+import me.ahoo.wow.example.eshop.ordering.api.order.OrderStatus
+import me.ahoo.wow.example.eshop.payment.api.payment.PaymentStatus
 import java.time.Duration
 import kotlin.concurrent.thread
 
@@ -126,7 +129,7 @@ class ClusterVerdict(private val flows: ShopFlows, private val reads: StoreReads
             log("after $ordered, checkouts without an order: ${unordered.take(LISTED)}")
         }
         var unlisted: Set<String>
-        var open: Map<String, String?>
+        var open: Map<String, OrderStatus?>
         do {
             // The log first: every order it holds now must be listed.
             val logged = reads.aggregateIds("ordering", "order")
@@ -195,9 +198,9 @@ class ClusterVerdict(private val flows: ShopFlows, private val reads: StoreReads
         )
         checkNumbers(orders.keys)
         orders.forEach { (id, order) ->
-            val status = order["status"].asString()
+            val status = order.status
             flowsSettled.check()
-            if (status !in SETTLED) flowsSettled.violate(mapOf("order" to id, "status" to status))
+            if (status !in SETTLED) flowsSettled.violate(mapOf("order" to id, "status" to status.name))
             checkTrace("order", "/eshop-ordering/order/$id")
             checkPayment(id, status, order)
         }
@@ -221,33 +224,35 @@ class ClusterVerdict(private val flows: ShopFlows, private val reads: StoreReads
         }
     }
 
-    private fun checkPayment(id: String, status: String, order: tools.jackson.databind.JsonNode) {
+    private fun checkPayment(id: String, status: OrderStatus, order: OrderStateView) {
         paymentOnce.check()
         val payment = flows.payment(id)
         val events = if (payment == null) {
             emptyList()
         } else {
             flows.trace(
-                "/eshop-payment/payment/$id"
+                "/eshop-payment/payment/$id",
             ).flatMap { it.events }
         }
         val requested = events.count { it == "PaymentRequested" }
         val succeeded = events.count { it == "PaymentSucceeded" }
         val failed = events.count { it == "PaymentFailed" }
-        val evidence = mapOf("order" to id, "status" to status, "events" to events)
+        val evidence = mapOf("order" to id, "status" to status.name, "events" to events)
         when {
             requested > 1 || succeeded + failed > 1 -> paymentOnce.violate(
-                evidence + ("reason" to "requested or settled twice")
+                evidence + ("reason" to "requested or settled twice"),
             )
-            status in PAID && (succeeded != 1 || payment?.get("status")?.asString() != "SUCCEEDED") ->
+            status in PAID && (succeeded != 1 || payment?.status != PaymentStatus.SUCCEEDED) ->
                 paymentOnce.violate(evidence + ("reason" to "paid without one succeeded payment"))
             // A paid order's payment is there: the branch above takes one without a succeeded payment.
-            status in PAID && payment?.get("amount")?.decimalValue()?.compareTo(ShopFlows.total(order)) != 0 ->
+            status in PAID && payment?.amount?.compareTo(ShopFlows.total(order)) != 0 ->
                 paymentOnce.violate(
                     evidence +
-                        ("reason" to "amount ${payment?.get("amount")} is not the total ${ShopFlows.total(order)}")
+                        ("reason" to "amount ${payment?.amount} is not the total ${ShopFlows.total(order)}"),
                 )
-            status == "CANCELLED" && succeeded > 0 -> paymentOnce.violate(evidence + ("reason" to "cancelled but paid"))
+            status == OrderStatus.CANCELLED && succeeded > 0 -> paymentOnce.violate(
+                evidence + ("reason" to "cancelled but paid")
+            )
         }
         if (payment != null) checkTrace("payment", "/eshop-payment/payment/$id")
         val paid = flows.trace("/eshop-ordering/order/$id").flatMap { it.events }.count { it == "OrderPaid" }
@@ -260,26 +265,27 @@ class ClusterVerdict(private val flows: ShopFlows, private val reads: StoreReads
      * paid orders not shipped yet hold (a reservation is committed when its order ships), each by its order id; and
      * available is on hand less reserved. A cancelled order holds nothing.
      */
-    private fun checkStock(orders: Map<String, tools.jackson.databind.JsonNode>) {
+    private fun checkStock(orders: Map<String, OrderStateView>) {
         val taken = mutableMapOf<String, Int>()
         val held = mutableMapOf<String, MutableMap<String, Int>>()
         orders.forEach { (id, order) ->
-            val status = order["status"].asString()
-            order["items"].values().forEach { item ->
-                val product = item["productId"].asString()
-                val quantity = item["quantity"].asInt()
-                when {
-                    status == "SHIPPED" -> taken.merge(product, quantity, Int::plus)
-                    status == "PAID" -> held.getOrPut(product) { mutableMapOf() }.merge(id, quantity, Int::plus)
+            val status = order.status
+            order.items.forEach { item ->
+                val product = item.productId
+                val quantity = item.quantity
+                when (status) {
+                    OrderStatus.SHIPPED -> taken.merge(product, quantity, Int::plus)
+                    OrderStatus.PAID -> held.getOrPut(product) { mutableMapOf() }.merge(id, quantity, Int::plus)
+                    else -> Unit
                 }
             }
         }
         flows.received.forEach { (product, received) ->
             stockConserved.check()
             val stock = flows.stock(product)
-            val onHand = stock["onHand"].asInt()
-            val available = stock["available"].asInt()
-            val reserved = stock["reservations"]?.properties()?.associate { (id, quantity) -> id to quantity.asInt() }.orEmpty()
+            val onHand = stock.onHand
+            val available = stock.available
+            val reserved = stock.reservations
             val expectedHeld = held[product].orEmpty()
             val expectedOnHand = received - (taken[product] ?: 0)
             if (onHand != expectedOnHand || reserved != expectedHeld || available != onHand - reserved.values.sum()) {
@@ -314,8 +320,8 @@ class ClusterVerdict(private val flows: ShopFlows, private val reads: StoreReads
         const val LISTED = 20
         const val CHECKOUT = "eshop-basket.basket.CheckoutBasket"
         val CONTEXTS = listOf("catalog", "basket", "ordering", "inventory", "payment")
-        val SETTLED = setOf("PAID", "SHIPPED", "CANCELLED")
-        val PAID = setOf("PAID", "SHIPPED")
+        val SETTLED = setOf(OrderStatus.PAID, OrderStatus.SHIPPED, OrderStatus.CANCELLED)
+        val PAID = setOf(OrderStatus.PAID, OrderStatus.SHIPPED)
         val SETTLE: Duration = Duration.ofMinutes(5)
         val SAMPLE: Duration = Duration.ofSeconds(10)
         val POLL: Duration = Duration.ofSeconds(2)

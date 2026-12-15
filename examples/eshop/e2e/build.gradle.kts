@@ -264,6 +264,24 @@ tasks.register<Test>("clusterTest") {
     }
 }
 
+// Local unit tests of the cluster suite (no kind cluster or containers): run on every :check so contract drift in
+// clusterTest's typed HTTP readers fails on pull requests instead of in the nightly GA end-to-end run (#8655).
+val clusterUnitTest = tasks.register<Test>("clusterUnitTest") {
+    description = "Runs the container-free unit tests of the cluster suite (excluding GaE2eTest and RcDrillTest)."
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    testClassesDirs = clusterTestSourceSet.output.classesDirs
+    classpath = clusterTestSourceSet.runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        excludeTestsMatching("*.GaE2eTest")
+        excludeTestsMatching("*.RcDrillTest")
+    }
+}
+
+tasks.named("check") {
+    dependsOn(clusterUnitTest)
+}
+
 // The CoSec gateway's documents of the GA end-to-end cluster (.github/ga-e2e/gateway/documents), published into its
 // Redis before it starts: `cosec-migrate publish`, CoSec's command line, run on its own class path by
 // .github/ga-e2e/cluster.sh (`./gradlew :eshop-e2e:cosecMigrate --args="publish --to-redis <uri> --in <dir>"`).

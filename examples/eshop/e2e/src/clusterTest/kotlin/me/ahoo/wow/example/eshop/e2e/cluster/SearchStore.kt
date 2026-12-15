@@ -13,8 +13,16 @@
 
 package me.ahoo.wow.example.eshop.e2e.cluster
 
-import me.ahoo.wow.example.eshop.e2e.Answer
-import me.ahoo.wow.example.eshop.e2e.json
+import kotlinx.coroutines.flow.toList
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.dsl.listQuery
+import me.ahoo.wow.api.read.EventStream
+import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.api.read.snapshots
+import me.ahoo.wow.example.eshop.catalog.api.EshopCatalogContract
+import me.ahoo.wow.example.eshop.catalog.api.product.ProductStateView
+import me.ahoo.wow.example.eshop.catalog.api.product.ProductStatus
 import java.time.Duration
 
 /**
@@ -38,18 +46,12 @@ class SearchStore(
     private var prices = 0
 
     fun served(): String {
-        val products = snapshots(MATCH_ALL)
-        check(
-            products.status == ShopFlows.OK
-        ) { "the product search answered ${products.status}: ${products.body.take(BODY)}" }
-        val listed = json.readTree(products.body)["list"].values().map { it["aggregateId"].asString() }.toSet()
-        check(
-            listed.containsAll(Deployment.PRODUCTS.keys)
-        ) { "the product search lists $listed, not ${Deployment.PRODUCTS.keys}" }
-        val events = events("mug")
-        check(events.status == ShopFlows.OK && json.readTree(events.body)["list"].size() > 0) {
-            "the product events search answered ${events.status}: ${events.body.take(BODY)}"
+        val listed = snapshots(listQuery { limit(LIST_LIMIT) }).map { it.ref.id }.toSet()
+        check(listed.containsAll(Deployment.PRODUCTS.keys)) {
+            "the product search lists $listed, not ${Deployment.PRODUCTS.keys}"
         }
+        val mugEvents = events("mug")
+        check(mugEvents.isNotEmpty()) { "the product events search returned no events for mug" }
         var counts = emptyMap<String, Int?>()
         flows.eventually("the products' documents counted on Elasticsearch", COUNTED, { "it counts $counts" }) {
             counts = INDICES.associateWith(::count)
@@ -92,24 +94,26 @@ class SearchStore(
             OUTAGE_BOUND,
             "a product's price change and its state",
             ::probe,
-            settled = { found(snapshots(byId(DURING)), DURING) && found(events(DURING), DURING) },
+            settled = { found(DURING) },
             settleTimeout = CATCH_UP,
         ) {
             kube.require("scale", "statefulset/elasticsearch", "--replicas=0")
             flows.eventually("Elasticsearch gone", DOWN) { kube.pods("elasticsearch").isEmpty() }
             // Commands and states go on: a product created and published while the search is down.
             flows.product(DURING, "Made during the search outage", "4.00")
-            check(flows.state("/eshop-catalog/product/$DURING/state")?.get("status")?.asString() == "PUBLISHED") {
+            check(flows.productState(DURING)?.status == ProductStatus.PUBLISHED) {
                 "$DURING's state is not served from MongoDB while Elasticsearch is down"
             }
-            downSnapshots = snapshots(MATCH_ALL).status
-            downEvents = events(PROBE).status
+            downSnapshots = failureStatus { snapshots(listQuery { limit(LIST_LIMIT) }) }
+            downEvents = failureStatus { events(PROBE) }
             kube.require("scale", "statefulset/elasticsearch", "--replicas=1")
             check(kube.awaitRollout("statefulset/elasticsearch", DOWN)) { "Elasticsearch did not come back" }
         }
         check(downSnapshots != ShopFlows.OK) { "the product search answered $downSnapshots with Elasticsearch down" }
         check(downEvents != ShopFlows.OK) { "the product events search answered $downEvents with Elasticsearch down" }
-        check(found(snapshots(byId(DURING)), DURING)) { "$DURING is not found by the product search after the outage" }
+        check(snapshotsById(DURING).any { it.ref.id == DURING }) {
+            "$DURING is not found by the product search after the outage"
+        }
         return "commands and states served throughout (${window.failures} of ${window.probes} probes failed); " +
             "with Elasticsearch down the product search answered $downSnapshots, its events search $downEvents; " +
             "$DURING, made during the outage, found by both once it was back"
@@ -121,27 +125,44 @@ class SearchStore(
         val changed = shop.post(
             "/eshop-catalog/product/$PROBE/change-product-price",
             """{"price":$price}""",
-            Who.EMPLOYEE
+            Who.EMPLOYEE,
         )
         if (changed.status != ShopFlows.OK) return false
-        val state = flows.state("/eshop-catalog/product/$PROBE/state") ?: return false
-        return state["price"].decimalValue().compareTo(price.toBigDecimal()) == 0
+        val state = flows.productState(PROBE) ?: return false
+        return state.price.compareTo(price.toBigDecimal()) == 0
     }
 
-    private fun snapshots(filter: String): Answer = shop.post(
-        "/eshop-catalog/product/snapshot/query",
-        """{"kind":"list","filter":$filter,"limit":100}""",
-        Who.EMPLOYEE,
+    internal fun snapshots(query: ListQuery): List<Snapshot<ProductStateView>> =
+        shop.query(Who.EMPLOYEE) { snapshots<ProductStateView>().list(query).toList() }
+
+    private fun snapshotsById(id: String): List<Snapshot<ProductStateView>> = snapshots(
+        listQuery {
+            filter { aggregateId(id) }
+            limit(LIST_LIMIT)
+        },
     )
 
-    private fun events(id: String): Answer = shop.post(
-        "/eshop-catalog/product/events/query",
-        """{"kind":"list","filter":${byId(id)},"limit":100}""",
-        Who.EMPLOYEE,
-    )
+    internal fun events(id: String): List<EventStream> = shop.query(Who.EMPLOYEE) {
+        events(EshopCatalogContract.Product.TYPE)
+            .list(
+                listQuery {
+                    filter { aggregateId(id) }
+                    limit(LIST_LIMIT)
+                },
+            )
+            .toList()
+    }
 
-    private fun found(answer: Answer, id: String): Boolean = answer.status == ShopFlows.OK &&
-        json.readTree(answer.body)["list"].values().any { it["aggregateId"]?.asString() == id }
+    internal fun found(id: String): Boolean =
+        runCatching { snapshotsById(id).any { it.ref.id == id } }.getOrDefault(false) &&
+            runCatching { events(id).any { it.ref.id == id } }.getOrDefault(false)
+
+    private fun failureStatus(call: () -> Any): Int = try {
+        call()
+        ShopFlows.OK
+    } catch (problem: WowProblemException) {
+        problem.status
+    }
 
     /**
      * The documents of [index] as a search counts them (`_count`), from the shop's probe pod; null when it does not
@@ -153,13 +174,11 @@ class SearchStore(
         COUNT.find(network.elasticsearch("insider", "elasticsearch", ELASTICSEARCH, "/$index/_count"))
             ?.groupValues?.get(1)?.toInt()
 
-    private fun byId(id: String): String = """{"op":"aggregate-id","value":"$id"}"""
-
     private companion object {
         const val ELASTICSEARCH = 9200
         const val PROBE = "search-probe"
         const val DURING = "search-outage-1"
-        const val MATCH_ALL = """{"op":"match-all"}"""
+        const val LIST_LIMIT = 100
         const val SNAPSHOT_INDEX = "eshop_wow_snapshot__eshop_catalog__product"
         const val EVENTS_INDEX = "eshop_wow_events__eshop_catalog__product"
         const val PROBE_BASE = 3

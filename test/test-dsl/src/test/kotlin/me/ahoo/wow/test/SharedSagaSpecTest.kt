@@ -14,6 +14,7 @@
 package me.ahoo.wow.test
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.subscribe.ExecutionId
@@ -130,16 +131,55 @@ class SharedSagaSpecTest {
                 }
             }
 
-            // Selecting by member name or shared subscription name works.
-            whenEvent(stateEvent(order, OrderState("o-1"), Cancelled("sku-1")), handler = "onCancelled") {
-                expectCommands(Release("sku-1"))
-            }
-
             // Synchronous call rejection routes through the calling member's ExecutionId.
             answerCalls { cmd -> rejectedResult(cmd, "inventory.stock.limit", "over") }
             whenEvent(stateEvent(order, OrderState("o-1"), AwaitingValidation("check"))) {
                 expectCommand(CancelOrder("call:OrderSaga.onAwaiting"), to = order)
             }
+        }
+    }
+
+    @Test
+    fun `handler option should invoke a single member of a shared subscription alone`() {
+        sagaSpec(handlers()) {
+            val commit = stateEvent(order, OrderState("o-1"), AwaitingValidation("sku-1"), Cancelled("sku-1"))
+
+            // Selecting by member name runs only that member even when the commit matches other members too.
+            whenEvent(commit, handler = "onCancelled") {
+                expectHandledBy("onCancelled")
+                expectCommands(Release("sku-1"))
+                expectDeterministic()
+                commands.single().id.assert().isEqualTo(
+                    ExecutionSagaContext.derivedId(
+                        ExecutionId("shop", "OrderSaga.onCancelled", order, 1),
+                        stock,
+                        Release::class.java,
+                        eventIndex = 1,
+                    ),
+                )
+            }
+
+            // Qualified member name runs only that member and still routes rejections and commits.
+            whenEvent(commit, handler = "OrderSaga.onAwaiting") {
+                expectHandledBy("OrderSaga.onAwaiting")
+                expectCommands(Reserve("sku-1"))
+                whenRejected(commands.single(), code = "inventory.stock.short") {
+                    expectCommand(CancelOrder("OrderSaga.onAwaiting"), to = order)
+                }
+                whenCommitted(commands.single(), version = 2) {
+                    expectCommand(Confirm("OrderSaga.onAwaiting"), to = order)
+                }
+            }
+
+            // Selecting by shared subscription name runs all matching members together.
+            whenEvent(commit, handler = "stock") {
+                expectHandledBy("stock")
+                expectCommands(Reserve("sku-1"), Release("sku-1"))
+            }
+
+            assertThrownBy<IllegalArgumentException> {
+                whenEvent(commit, handler = "missing") {}
+            }.hasMessageContaining("stock").hasMessageContaining("onAwaiting").hasMessageContaining("onCancelled")
         }
     }
 }

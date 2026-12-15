@@ -16,7 +16,11 @@ package me.ahoo.wow.example.eshop.e2e.cluster
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.ledger.Ledger
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.example.eshop.ordering.api.order.OrderStatus
 import me.ahoo.wow.example.eshop.payment.api.payment.EshopPaymentContract
+import me.ahoo.wow.example.eshop.payment.api.payment.PaymentStatus
 import java.time.Duration
 
 /**
@@ -44,15 +48,15 @@ class Scenarios(
         flows.addItem(buyer, "mug", flows.price("mug"), 2)
         flows.addItem(buyer, "cap", flows.price("cap"), 1)
         val result = flows.checkoutWaiting(buyer, ShopFlows.FULL_CHAIN)
-        result["status"].asString().assert().describedAs(result.toString()).isEqualTo("succeeded")
-        result["hop"]["stage"].asString().assert().isEqualTo("committed")
-        result["hop"]["context"].asString().assert().isEqualTo("eshop-ordering")
-        result["function"]["name"].asString().assert().isEqualTo("PayOrder")
+        result.status.assert().describedAs(result.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+        result.hop.stage.assert().isEqualTo(Stage.COMMITTED)
+        result.hop.context.assert().isEqualTo("eshop-ordering")
+        result.function.name.assert().isEqualTo("PayOrder")
         val number = flows.numberOf(result)
-        flows.eventually("$number paid") { flows.orderStatus(number) == "PAID" }
+        flows.eventually("$number paid") { flows.orderStatus(number) == OrderStatus.PAID }
         flows.ship(number)
         flows.eventually("the reservations of $number committed") {
-            flows.stock("mug")["reservations"][number] == null && flows.stock("cap")["reservations"][number] == null
+            number !in flows.stock("mug").reservations && number !in flows.stock("cap").reservations
         }
         val events = flows.trace("/eshop-ordering/order/$number").flatMap { it.events }
         events.assert().containsExactly(
@@ -72,13 +76,13 @@ class Scenarios(
     fun declinedPayment(buyer: String): String {
         flows.addItem(buyer, "tv", flows.price("tv"), 1)
         val ended = flows.checkoutWaiting(buyer, ShopFlows.FULL_CHAIN)
-        ended["status"].asString().assert().describedAs(ended.toString()).isEqualTo("succeeded")
-        ended["hop"]["subscription"].asString().assert().isEqualTo("OrderPaymentSaga.onPaymentSucceeded")
-        ended["chainEnded"].asBoolean().assert().isTrue()
+        ended.status.assert().describedAs(ended.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+        ended.hop.subscription.assert().isEqualTo("OrderPaymentSaga.onPaymentSucceeded")
+        ended.chainEnded.assert().isTrue()
         // The payment saga's hop names the payment, whose id is its order's number.
         val number = flows.numberOf(ended)
-        flows.eventually("$number cancelled") { flows.orderStatus(number) == "CANCELLED" }
-        checkNotNull(flows.payment(number))["status"].asString().assert().isEqualTo("FAILED")
+        flows.eventually("$number cancelled") { flows.orderStatus(number) == OrderStatus.CANCELLED }
+        checkNotNull(flows.payment(number)).status.assert().isEqualTo(PaymentStatus.FAILED)
         return "$number declined over the gateway's limit: the wait ended at the payment saga, the order cancelled"
     }
 
@@ -86,13 +90,14 @@ class Scenarios(
         flows.addItem(buyer, "pad", flows.price("pad"), 1)
         flows.addItem(buyer, "pen", flows.price("pen"), 3)
         val number = flows.numberOf(flows.checkoutWaiting(buyer, ShopFlows.TO_ORDERING))
-        flows.eventually("$number cancelled") { flows.orderStatus(number) == "CANCELLED" }
-        checkNotNull(flows.order(number))["cancelReason"].asString().assert().contains("pen")
+        flows.eventually("$number cancelled") { flows.orderStatus(number) == OrderStatus.CANCELLED }
+        checkNotNull(flows.order(number)).cancelReason.assert().contains("pen")
         // The compensation: the pad reserved for $number is released.
         flows.eventually("the pad released") {
-            flows.stock("pad")["available"].asInt() == Deployment.STOCK.getValue("pad") && flows.stock("pad")["reservations"][number] == null
+            val pad = flows.stock("pad")
+            pad.available == Deployment.STOCK.getValue("pad") && number !in pad.reservations
         }
-        flows.stock("pen")["available"].asInt().assert().isEqualTo(Deployment.STOCK.getValue("pen"))
+        flows.stock("pen").available.assert().isEqualTo(Deployment.STOCK.getValue("pen"))
         flows.payment(number).assert().isNull()
         return "$number cancelled for the pen, the pad's reservation released, no payment requested"
     }
@@ -154,7 +159,7 @@ class Scenarios(
             load.stop()
         }
         flows.eventually("$order paid after the deletion", TAKEOVER_BOUND.multipliedBy(2)) {
-            flows.orderStatus(order) == "PAID"
+            flows.orderStatus(order) == OrderStatus.PAID
         }
         flows.ship(order)
         flows.trace("/eshop-payment/payment/$order").flatMap { it.events }
@@ -171,21 +176,21 @@ class Scenarios(
         val id = parkedPayment(number)
         flows.eventually("the parked payment listed by ops", OPS_BOUND) { ops.exhausted(started).contains(id) }
         val received = System.currentTimeMillis() - started
-        flows.orderStatus(number).assert().isEqualTo("STOCK_CONFIRMED")
+        flows.orderStatus(number).assert().isEqualTo(OrderStatus.STOCK_CONFIRMED)
         flows.shop.post("/ops/parked/$id/retry", "{}", Who.VIEWER).status.assert().isEqualTo(FORBIDDEN)
         ops.outage(false)
         with(flows) {
             command(
                 "/ops/parked/$id/retry",
                 """{"reason":"The gateway is back."}""",
-                Who.OPERATOR
+                Who.OPERATOR,
             ).committed("retry $id")
         }
         flows.eventually(
             "the entry resolved in ops",
-            OPS_BOUND
-        ) { ops.entry(id)?.get("status")?.asString() == "resolved" }
-        flows.eventually("$number paid") { flows.orderStatus(number) == "PAID" }
+            OPS_BOUND,
+        ) { ops.entry(id)?.status == "resolved" }
+        flows.eventually("$number paid") { flows.orderStatus(number) == OrderStatus.PAID }
         ops.exhausted(started).assert().doesNotContain(id)
         reads.parked("payment").filter { it["aggregateId"] == number }.assert().isEmpty()
         return "parked, seen in ops after $received ms, retried by an operator, resolved and paid; the ledger entry is gone"

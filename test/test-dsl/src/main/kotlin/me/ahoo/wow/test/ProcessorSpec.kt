@@ -39,6 +39,7 @@ import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionCodes
+import me.ahoo.wow.kernel.SagaMemberBinding
 import me.ahoo.wow.kernel.schedule.JobState
 import me.ahoo.wow.spi.state.StateEventPayload
 import kotlin.reflect.KClass
@@ -331,8 +332,9 @@ class ProcessorSpec internal constructor(
      * `aggregates`, or that name none and take its state type (or `StateEvent<*>`), but a handler of one event type
      * skips a commit without an event of it ([ProcessorBinding.skips]), as the runtime's does. A commit each of them
      * skips is handled by none ([ProcessorExpectations.expectHandledBy] of no handler); one no handler reads fails, as a
-     * mistake of the test. [handler] names the only one to call instead, by its function name (`onOrderCreated`) or
-     * its subscription name (`OrderSaga.onOrderCreated`). [expect] checks what they did. An exception a handler throws
+     * mistake of the test. [handler] names the only one to call instead, by its function name (`onOrderCreated`),
+     * its subscription name (`OrderSaga.onOrderCreated`), or a member's name of a shared subscription to call that
+     * member alone. [expect] checks what they did. An exception a handler throws
      * fails the specification, unless [expect] checks it ([ProcessorExpectations.expectError],
      * [ProcessorExpectations.expectRetried], [ProcessorExpectations.expectParked]).
      */
@@ -342,6 +344,69 @@ class ProcessorSpec internal constructor(
         expect: ProcessorExpectations.() -> Unit = {},
     ) = deliver("whenEvent(${event.describe()})", event, handler, expect)
 
+    /**
+     * Hands each separate subscription of the saga [commits] in version order, interleaves the subscriptions in every
+     * order the runtime allows, and checks the command sequences each target aggregate can receive in [expect].
+     *
+     * Each [ProcessorBinding] of [handlers] is one independent subscription: a shared ordered subscription
+     * (`@OnEvent(subscription = "…")`) keeps its members in commit order within one subscription, whereas separate
+     * subscriptions have no order between them. Only the saga's own derived commands and synchronous calls are judged;
+     * no target aggregate is run.
+     */
+    fun whenCommitsInterleaved(
+        vararg commits: StateEvent<*>,
+        expect: InterleavingExpectations.() -> Unit = {},
+    ) = whenCommitsInterleaved(commits.toList(), expect)
+
+    /** Hands each separate subscription [commits] in version order and checks their allowed interleavings in [expect]. */
+    fun whenCommitsInterleaved(
+        commits: List<StateEvent<*>>,
+        expect: InterleavingExpectations.() -> Unit = {},
+    ) = step(tree, "whenCommitsInterleaved(${commits.joinToString { it.describe() }})") {
+        require(kind == FunctionKind.SAGA) {
+            "Only a saga derives commands whose order across subscriptions can interleave."
+        }
+        require(commits.isNotEmpty()) { "Interleaving requires at least one commit." }
+        val lastVersion = HashMap<AggregateRef, Int>()
+        commits.forEach { commit ->
+            val previous = lastVersion.put(commit.ref, commit.version)
+            if (previous != null) {
+                require(commit.version > previous) {
+                    "Commits of ${commit.ref} must be in strictly increasing version order: " +
+                        "saw version ${commit.version} after $previous."
+                }
+            }
+        }
+        val isolated = ProcessorHandling(kind, commandTypes, handling) { aggregates.map { it.model } }
+        val inOrder = LinkedHashMap<AggregateRef, MutableList<Command<*>>>()
+        val streams = LinkedHashMap<Pair<Int, AggregateRef>, MutableMap<AggregateRef, MutableList<Command<*>>>>()
+        commits.forEach { commit ->
+            val subscribers = handlers.withIndex().filter { subscribes(it.value, commit) }.ifEmpty {
+                throw AssertionError(
+                    "No handler of $processor reads ${commit.ref.type} with the state ${commit.state?.javaClass?.name}: " +
+                        "the handlers are ${handlers.map { it.function }}.",
+                )
+            }
+            subscribers.filterNot { it.value.skips(commit.events) }.forEach { (index, handler) ->
+                val handled = isolated.handle(listOf(handler), commit).getOrThrow()
+                val emitted = handled.calls + handled.commands
+                val perTarget = streams.getOrPut(index to commit.ref) { LinkedHashMap() }
+                emitted.forEach { command ->
+                    inOrder.getOrPut(command.ref) { ArrayList() } += command
+                    perTarget.getOrPut(command.ref) { ArrayList() } += command
+                }
+            }
+        }
+        val streamsByTarget = LinkedHashMap<AggregateRef, MutableList<List<Command<*>>>>()
+        streams.values.forEach { perTarget ->
+            perTarget.forEach { (target, commands) ->
+                streamsByTarget.getOrPut(target) { ArrayList() } += commands
+            }
+        }
+        val perTarget = Interleaver.compute(inOrder, streamsByTarget)
+        InterleavingExpectations(inOrder, perTarget).expect()
+    }
+
     /** Hands [event] to its handlers, or to [handler], as [whenEvent] does: the step [name]. */
     private fun deliver(
         name: String,
@@ -349,20 +414,22 @@ class ProcessorSpec internal constructor(
         handler: String?,
         expect: ProcessorExpectations.() -> Unit,
     ) = step(tree, name) {
-        val called = if (handler == null) {
+        val selected = if (handler == null) {
             // A stream no handler subscribes to is a mistake of the test; one each subscriber skips, a handling of none.
             handlers.filter { subscribes(it, event) }.ifEmpty {
                 throw AssertionError(
                     "No handler of $processor reads ${event.ref.type} with the state ${event.state?.javaClass?.name}: " +
                         "the handlers are ${handlers.map { it.function }}.",
                 )
-            }.filterNot { it.skips(event.events) }
+            }.filterNot { it.skips(event.events) }.map { it to it.name }
         } else {
-            listOf(find(handler))
+            listOf(select(handler))
         }
+        val called = selected.map { it.first }
+        val names = selected.map { it.second }
         val call = { handling.handle(called, event) }
         val result = call()
-        verify(ProcessorExpectations(called.map { it.name }, result, call, this, handling.failingRetry), expect)
+        verify(ProcessorExpectations(names, result, call, this, handling.failingRetry), expect)
     }
 
     /**
@@ -540,13 +607,54 @@ class ProcessorSpec internal constructor(
         expectations.verify()
     }
 
-    private fun find(handler: String): ProcessorBinding<*> =
-        handlers.firstOrNull {
-            it.function == handler || it.name == handler ||
-                it.members.any { member -> member.function == handler || member.name == handler }
-        } ?: throw IllegalArgumentException(
-            "$processor has no handler $handler: its handlers are ${handlers.map { it.function }}.",
+    private fun select(handler: String): Pair<ProcessorBinding<*>, String> {
+        handlers.firstOrNull { it.function == handler || it.name == handler }?.let { return it to it.name }
+        handlers.forEach { shared ->
+            findMember(shared, handler)?.let { return it }
+        }
+        val available = handlers.flatMap { binding ->
+            if (binding.isShared) {
+                listOf(binding.function) + binding.members.map { it.function }
+            } else {
+                listOf(binding.function)
+            }
+        }
+        throw IllegalArgumentException(
+            "$processor has no handler $handler: its handlers are $available.",
         )
+    }
+
+    private fun <S> findMember(shared: ProcessorBinding<S>, handler: String): Pair<ProcessorBinding<*>, String>? {
+        val member = shared.members.firstOrNull { it.function == handler || it.name == handler } ?: return null
+        return soloMemberBinding(shared, member) to member.name
+    }
+
+    /** Wraps [member] of [shared] so only [member] runs, keeping its exact execution id, event indices and receipts. */
+    private fun <S> soloMemberBinding(
+        shared: ProcessorBinding<S>,
+        member: SagaMemberBinding<S, *>,
+    ): ProcessorBinding<S> {
+        val unused = SagaMemberBinding.of<S, UnusedMemberEvent>(
+            processor = shared.processor,
+            function = UNUSED_MEMBER_NAME,
+            eventType = UnusedMemberEvent::class.java,
+        ) { _, _ -> emptyList() }
+        return ProcessorBinding.sharedSaga(
+            processor = shared.processor,
+            subscription = shared.function,
+            stateType = shared.stateType,
+            members = listOf(member, unused),
+            startFrom = shared.startFrom,
+            rejections = shared.rejections,
+            aggregates = shared.aggregates,
+            nullableState = shared.nullableState,
+            retry = shared.retry,
+            commits = shared.commits,
+            context = shared.context,
+        )
+    }
+
+    private object UnusedMemberEvent
 
     private fun ProcessorBinding<*>.matchesSubscription(subscription: String): Boolean =
         name == subscription || members.any { it.name == subscription }
@@ -555,6 +663,7 @@ class ProcessorSpec internal constructor(
     internal data class Handled(val commands: List<Command<*>>, val calls: List<Command<*>> = emptyList())
 
     private companion object {
+        const val UNUSED_MEMBER_NAME = "\$unused-member\$"
         val logger = KotlinLogging.logger {}
 
         /** The events of [this], by name, for a step's test. */

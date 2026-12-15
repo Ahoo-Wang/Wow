@@ -13,11 +13,21 @@
 
 package me.ahoo.wow.example.eshop.e2e.cluster
 
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.dsl.cursorQuery
+import me.ahoo.wow.api.read.snapshots
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.example.eshop.catalog.api.product.ProductStateView
+import me.ahoo.wow.example.eshop.catalog.api.product.ProductStatus
 import me.ahoo.wow.example.eshop.e2e.Answer
 import me.ahoo.wow.example.eshop.e2e.EshopStack
 import me.ahoo.wow.example.eshop.e2e.ORDER_NUMBER
-import me.ahoo.wow.example.eshop.e2e.json
-import tools.jackson.databind.JsonNode
+import me.ahoo.wow.example.eshop.inventory.api.stock.StockStateView
+import me.ahoo.wow.example.eshop.ordering.api.order.EshopOrderingContract
+import me.ahoo.wow.example.eshop.ordering.api.order.OrderStateView
+import me.ahoo.wow.example.eshop.ordering.api.order.OrderStatus
+import me.ahoo.wow.example.eshop.payment.api.payment.EshopPaymentContract
+import me.ahoo.wow.example.eshop.payment.api.payment.PaymentStateView
 import java.math.BigDecimal
 import java.time.Duration
 import java.util.UUID
@@ -70,13 +80,15 @@ class ShopFlows(val shop: Shop, private val ledger: RunLedger? = null) {
         shop.post("/eshop-catalog/product/$id/publish-product", "{}", Who.EMPLOYEE).require("publish $id")
     }
 
+    /** The product state of [id], read by [who] (an employee by default), or null while there is none. */
+    fun productState(id: String, who: Who = Who.EMPLOYEE): ProductStateView? =
+        shop.query(who) { snapshots<ProductStateView>().state(id)?.state }
+
     /** The price of [product], as a buyer reads it from the catalog. */
     fun price(product: String): String {
-        val state = checkNotNull(
-            state("/eshop-catalog/product/$product/state", Who.buyer("dave"))
-        ) { "No product $product." }
-        check(state["status"].asString() == "PUBLISHED") { "$product is ${state["status"]}." }
-        return state["price"].decimalValue().toPlainString()
+        val state = checkNotNull(productState(product, Who.buyer("dave"))) { "No product $product." }
+        check(state.status == ProductStatus.PUBLISHED) { "$product is ${state.status}." }
+        return state.price.toPlainString()
     }
 
     fun receive(product: String, quantity: Int) {
@@ -114,27 +126,26 @@ class ShopFlows(val shop: Shop, private val ledger: RunLedger? = null) {
      * order's payment, whose id is its order's; null for an answer that names neither (the basket's commit alone, a
      * wait that timed out, a failure).
      */
-    private fun numberOf(answer: Answer): String? {
+    internal fun numberOf(answer: Answer): String? {
         if (answer.status != OK) return null
-        val ref = runCatching { json.readTree(answer.body)["ref"] }.getOrNull() ?: return null
-        val type = ref["type"]?.let { it["context"].asString() to it["name"].asString() }
-        return ref["id"].asString().takeIf { type in NUMBERED }
+        val ref = ClusterResponses.commandResultOrNull(answer.body)?.ref ?: return null
+        return ref.id.takeIf { ref.type in NUMBERED }
     }
 
     /** The number of the order a checkout's final [result] names, which must be an order's number. */
-    fun numberOf(result: JsonNode): String {
-        val number = result["ref"]["id"].asString()
+    fun numberOf(result: CommandResult): String {
+        val number = result.ref.id
         check(ORDER_NUMBER.matches(number)) { "No order number in $result" }
         return number
     }
 
     /** Checks out with the wait [chain] and its [waitTimeout]: the final result, failing unless it was answered 200. */
-    fun checkoutWaiting(buyer: String, chain: String, waitTimeout: String = "30s"): JsonNode {
+    fun checkoutWaiting(buyer: String, chain: String, waitTimeout: String = "30s"): CommandResult {
         val answer = checkout(
             buyer,
-            mapOf(WAIT to chain, WAIT_TIMEOUT to waitTimeout)
+            mapOf(WAIT to chain, WAIT_TIMEOUT to waitTimeout),
         ).require("check $buyer's basket out")
-        return json.readTree(answer.body)
+        return ClusterResponses.commandResult(answer.body)
     }
 
     fun ship(order: String) {
@@ -179,25 +190,17 @@ class ShopFlows(val shop: Shop, private val ledger: RunLedger? = null) {
     /** Where a command that committed but whose wait timed out is recorded (the report's notes). */
     var onLate: (String) -> Unit = {}
 
-    /** The state at [path], read by [who] (an employee by default), or null while there is none. */
-    fun state(path: String, who: Who = Who.EMPLOYEE): JsonNode? = view(path, who)?.get("state")
+    fun order(id: String): OrderStateView? =
+        shop.query(Who.EMPLOYEE) { snapshots<OrderStateView>().state(id)?.state }
 
-    /** The full snapshot view at [path] (state, scope, version), or null while there is none. */
-    fun view(path: String, who: Who = Who.EMPLOYEE): JsonNode? {
-        val answer = shop.get(path, who)
-        if (answer.status == NOT_FOUND) return null
-        check(answer.status == OK) { "GET $path answered ${answer.status}: ${answer.body.take(BODY)}" }
-        return json.readTree(answer.body)
-    }
+    fun orderStatus(id: String): OrderStatus? = order(id)?.status
 
-    fun order(id: String): JsonNode? = state("/eshop-ordering/order/$id/state")
+    fun payment(id: String): PaymentStateView? =
+        shop.query(Who.EMPLOYEE) { snapshots<PaymentStateView>().state(id)?.state }
 
-    fun orderStatus(id: String): String? = order(id)?.get("status")?.asString()
-
-    fun payment(id: String): JsonNode? = state("/eshop-payment/payment/$id/state")
-
-    fun stock(product: String): JsonNode =
-        checkNotNull(state("/eshop-inventory/stock/$product/state")) { "No stock of $product." }
+    fun stock(product: String): StockStateView = checkNotNull(
+        shop.query(Who.EMPLOYEE) { snapshots<StockStateView>().state(product)?.state },
+    ) { "No stock of $product." }
 
     /** The commits of the aggregate at [path] (`…/state/trace`): each with its version, request id and event names. */
     fun trace(path: String): List<TracedCommit> {
@@ -207,16 +210,11 @@ class ShopFlows(val shop: Shop, private val ledger: RunLedger? = null) {
             val answer = shop.get("$path/state/trace?from=$from&limit=$TRACE_PAGE", Who.EMPLOYEE)
             if (from == 1 && answer.status == NOT_FOUND) return commits
             check(answer.status == OK) { "GET $path/state/trace answered ${answer.status}: ${answer.body.take(BODY)}" }
-            val body = json.readTree(answer.body)
-            val page = body["commits"].values().map { commit ->
-                TracedCommit(
-                    commit["version"].asInt(),
-                    commit["requestId"].asString(),
-                    commit["events"].values().map { it["name"].asString().substringAfterLast('.') },
-                )
+            val page = ClusterResponses.tracePage(answer.body)
+            commits += page.commits.map { commit ->
+                TracedCommit(commit.version, commit.requestId, commit.events.map { it.simpleName })
             }
-            commits += page
-            from = body["next"]?.takeIf { !it.isNull }?.asInt()
+            from = page.next
         }
         return commits
     }
@@ -231,16 +229,17 @@ class ShopFlows(val shop: Shop, private val ledger: RunLedger? = null) {
         val orders = mutableListOf<String>()
         var cursor: String? = null
         do {
-            val after = cursor?.let { ""","cursor":${json.writeValueAsString(it)}""" }.orEmpty()
-            val answer = shop.post(
-                "/eshop-ordering/order/snapshot/query",
-                """{"kind":"cursor","filter":{"op":"match-all"},"sort":[{"field":"aggregateId","direction":"asc"}],""" +
-                    """"size":$ORDER_PAGE$after}""",
-                Who.EMPLOYEE,
-            ).require("list the orders")
-            val page = json.readTree(answer.body)
-            orders += page["list"].values().map { it["aggregateId"].asString() }
-            cursor = page["nextCursor"]?.takeUnless { it.isNull }?.asString()
+            val page = shop.query(Who.EMPLOYEE) {
+                snapshots<OrderStateView>().cursor(
+                    cursorQuery {
+                        sort { EshopOrderingContract.Order.AGGREGATE_ID.asc() }
+                        size(ORDER_PAGE)
+                        cursor(cursor)
+                    },
+                )
+            }
+            orders += page.list.map { it.ref.id }
+            cursor = page.nextCursor
         } while (cursor != null)
         return orders
     }
@@ -250,7 +249,7 @@ class ShopFlows(val shop: Shop, private val ledger: RunLedger? = null) {
         what: String,
         deadline: Duration = DEADLINE,
         detail: () -> String = { "" },
-        condition: () -> Boolean
+        condition: () -> Boolean,
     ) {
         val until = System.nanoTime() + deadline.toNanos()
         while (!runCatching(condition).getOrDefault(false)) {
@@ -277,7 +276,10 @@ class ShopFlows(val shop: Shop, private val ledger: RunLedger? = null) {
         const val ORDER_PAGE = 100
 
         /** The aggregates a checkout's answer names its order by: the order, or its payment, whose id is the order's. */
-        val NUMBERED = setOf("eshop-ordering" to "order", "eshop-payment" to "payment")
+        val NUMBERED: Set<AggregateType> = setOf(
+            EshopOrderingContract.Order.TYPE,
+            EshopPaymentContract.Payment.TYPE,
+        )
         const val WAIT = "Wow-Wait"
         const val WAIT_TIMEOUT = "Wow-Wait-Timeout"
         const val TO_ORDERING = EshopStack.CHECKOUT_TO_ORDER
@@ -286,8 +288,8 @@ class ShopFlows(val shop: Shop, private val ledger: RunLedger? = null) {
         val POLL: Duration = Duration.ofMillis(500)
 
         /** The sum of an order's items, unit price times quantity. */
-        fun total(order: JsonNode): BigDecimal = order["items"].values().fold(BigDecimal.ZERO) { sum, item ->
-            sum + item["unitPrice"].decimalValue() * item["quantity"].decimalValue()
+        fun total(order: OrderStateView): BigDecimal = order.items.fold(BigDecimal.ZERO) { sum, item ->
+            sum + item.unitPrice * item.quantity.toBigDecimal()
         }
 
         fun Answer.require(what: String): Answer {
