@@ -14,9 +14,11 @@
 package me.ahoo.wow.query.descriptor
 
 import com.fasterxml.jackson.annotation.JsonInclude
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
+import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.DateDiffUnit
 import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.FilterOperator
@@ -57,6 +59,78 @@ data class QueryModelDescriptor(
     /** Fields under dynamic map keys, written with `{key}` in place of the key. */
     val dynamic: List<DynamicFieldDescriptor>,
     val constraints: List<ConstraintDescriptor>,
+    /**
+     * Predefined business metrics (KPIs) declared on a dataset, kept at the top level so they never collide with
+     * `analysis.metrics` (`AggregationMetricType` wire names). Absent when none are declared.
+     */
+    @ExperimentalWowApi
+    val metrics: List<SemanticMetricDescriptor>? = null,
+    /** Caller-scoped row/column access summary for a dataset when access scoping or column masking is active. */
+    @ExperimentalWowApi
+    val access: DatasetAccessDescriptor? = null,
+)
+
+/**
+ * A predefined semantic business metric (KPI) declared on a dataset, published at the top level of
+ * [QueryModelDescriptor.metrics] so it stays distinct from `analysis.metrics`.
+ */
+@JsonInclude(JsonInclude.Include.NON_NULL)
+@ExperimentalWowApi
+class SemanticMetricDescriptor @InternalWowApi constructor(
+    val name: String,
+    val metric: AggregationMetric,
+    val title: String? = null,
+    val description: String? = null,
+    val semantic: QuerySemanticType? = null,
+    val group: String? = null,
+) {
+    init {
+        require(name.isNotBlank()) { "Semantic metric name must not be blank." }
+        require(group == null || group.isNotBlank()) { "Semantic metric group must not be blank." }
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other || other is SemanticMetricDescriptor && valueFields() == other.valueFields()
+
+    override fun hashCode(): Int = valueFields().hashCode()
+
+    override fun toString(): String =
+        "SemanticMetricDescriptor(name=$name, metric=$metric, title=$title, description=$description, " +
+            "semantic=$semantic, group=$group)"
+
+    private fun valueFields(): List<Any?> = listOf(name, metric, title, description, semantic, group)
+
+    companion object {
+        /** A [SemanticMetricDescriptor] of the given values. */
+        @JvmStatic
+        @JvmOverloads
+        fun of(
+            name: String,
+            metric: AggregationMetric,
+            title: String? = null,
+            description: String? = null,
+            semantic: QuerySemanticType? = null,
+            group: String? = null,
+        ): SemanticMetricDescriptor = SemanticMetricDescriptor(name, metric, title, description, semantic, group)
+    }
+}
+
+/** Per-join conditional column masking summary reported inside [DatasetAccessDescriptor.joinMasks]. */
+@JsonInclude(JsonInclude.Include.NON_NULL)
+@InternalWowApi
+data class DatasetJoinMaskDescriptor(
+    val source: String,
+    val columns: List<String>,
+    val mode: String? = null,
+)
+
+/** Caller-scoped row and column access summary attached to [QueryModelDescriptor.access]. */
+@JsonInclude(JsonInclude.Include.NON_NULL)
+@InternalWowApi
+data class DatasetAccessDescriptor(
+    val scoped: Boolean,
+    val maskedColumns: List<String>? = null,
+    val joinMasks: List<DatasetJoinMaskDescriptor>? = null,
 )
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -199,6 +273,13 @@ data class FieldDescriptor(
     val deprecated: QueryDeprecation? = null,
     /** Other paths a query may use for this field; admission replaces them with [path]. */
     val aliases: List<String> = emptyList(),
+    /**
+     * Explicit exact-number text contract for numeric fields: `true` keeps every value as exact JSON text, `false`
+     * opts out, and `null` defers to client overflow-only fidelity.
+     */
+    val exactNumber: Boolean? = null,
+    /** Logical column group name (such as a source entity or domain section) for organizing wide-table columns. */
+    val group: String? = null,
 ) {
     @InternalWowApi
     companion object {
@@ -218,12 +299,18 @@ data class FieldDescriptor(
 data class EnumValueDescriptor(val value: JsonNode, val description: String? = null)
 
 /**
- * A sensitive field's protection: its [level] and whether filters and paged sorts may still compare its raw value.
- * [comparable] is `false` for [SensitivityLevel.CONFIDENTIAL], and for [SensitivityLevel.DISPLAY] when the server
- * turned comparison off.
+ * A sensitive field's protection: its [level], whether filters and paged sorts may still compare its raw value
+ * ([comparable]), whether aggregations may inspect its raw value ([aggregatable]), and how query results mask it
+ * ([mask]).
  */
+@JsonInclude(JsonInclude.Include.NON_NULL)
 @InternalWowApi
-data class SensitivityDescriptor(val level: SensitivityLevel, val comparable: Boolean)
+data class SensitivityDescriptor(
+    val level: SensitivityLevel,
+    val comparable: Boolean,
+    val aggregatable: Boolean? = null,
+    val mask: String? = null,
+)
 
 @InternalWowApi
 data class FieldFilterDescriptor(val operators: List<FilterOperator>)

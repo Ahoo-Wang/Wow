@@ -116,6 +116,7 @@ internal object OpenApiParameters {
         Http.FROM_PARAMETER,
         Http.TO_PARAMETER,
         Http.LIMIT_PARAMETER,
+        Http.TAG_PARAMETER,
     )
 
     private const val SPACE_DESCRIPTION: String = "The space, among the caller's own, to act in."
@@ -215,6 +216,11 @@ internal object OpenApiParameters {
             Http.LIMIT_PARAMETER,
             obj("type" to "integer", "minimum" to 1, "maximum" to Http.MAX_TRACE_LIMIT),
             "The most commits the trace holds; ${Http.DEFAULT_TRACE_LIMIT} by default.",
+        ),
+        Http.TAG_PARAMETER to query(
+            Http.TAG_PARAMETER,
+            obj("type" to "string", "minLength" to 1),
+            "Optional tag filter: lists only datasets carrying this tag.",
         ),
     )
 

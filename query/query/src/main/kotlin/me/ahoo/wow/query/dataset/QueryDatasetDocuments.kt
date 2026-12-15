@@ -15,6 +15,7 @@ package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -23,14 +24,22 @@ import me.ahoo.wow.query.dataset.QueryDatasetProperties.DESCRIPTION
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.ENUM
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.ENUM_DESCRIPTION
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.ENUM_VALUE
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.EXACT_NUMBER
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.FIELDS
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.GROUP
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.ITEMS
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.KIND
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.METRIC
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.METRICS
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.NAME
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.NULLABLE
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.PROPERTIES
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.SEMANTIC
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.TAGS
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.TITLE
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.TYPES
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.VALUES
+import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.MaskRule
@@ -107,8 +116,15 @@ internal object QueryDatasetProperties {
     const val PROPERTIES = "properties"
     const val ITEMS = "items"
     const val VALUES = "values"
+    const val TAGS = "tags"
+    const val METRICS = "metrics"
+    const val NAME = "name"
+    const val METRIC = "metric"
+    const val GROUP = "group"
+    const val EXACT_NUMBER = "exactNumber"
 
-    internal val ROOT = setOf(TITLE, IDENTITY, EVENT_TIME, SCOPE, STORAGE, LINEAGE, FIELDS)
+    internal val ROOT = setOf(TITLE, DESCRIPTION, TAGS, METRICS, IDENTITY, EVENT_TIME, SCOPE, STORAGE, LINEAGE, FIELDS)
+    internal val METRIC_PROPERTIES = setOf(NAME, TITLE, DESCRIPTION, METRIC, SEMANTIC, GROUP)
 
     /** The lineages a file may state: [QueryDatasetLineage.DECLARED] is the analytics catalog's alone. */
     internal val FILE_LINEAGES = listOf(QueryDatasetLineage.SOURCE, QueryDatasetLineage.NONE)
@@ -153,6 +169,7 @@ internal fun parseDatasetDocument(name: AggregateType, json: String): QueryDatas
         "Dataset [${QueryDatasetProperties.SCOPE}] declares exactly one of " +
             "[${QueryDatasetProperties.TENANT}] (its tenant column) and [${QueryDatasetProperties.TENANTLESS}]."
     }
+    val parsedFields = parseDatasetFields(fields)
     return QueryDataset(
         name = name,
         scope = QueryDatasetScope(
@@ -162,21 +179,107 @@ internal fun parseDatasetDocument(name: AggregateType, json: String): QueryDatas
             space = scope.fieldOf(QueryDatasetProperties.SPACE),
             access = scope.get(QueryDatasetProperties.ACCESS)?.let(::accessOf),
         ),
-        declaration = QuerySchemaDeclaration(
-            fields.properties().associate { (field, declaration) ->
-                require(declaration is ObjectNode) { "Dataset field [$field] must be an object." }
-                QueryField(field) to declaration.toDatasetFieldDeclaration(field)
-            },
-        ),
+        declaration = QuerySchemaDeclaration(parsedFields.declarations),
         identity = root.fieldOf(QueryDatasetProperties.IDENTITY),
         eventTime = root.fieldOf(QueryDatasetProperties.EVENT_TIME),
-        title = root.get(QueryDatasetProperties.TITLE)?.let {
-            require(it.isString) { "Dataset [${QueryDatasetProperties.TITLE}] must be a string." }
-            it.stringValue()
-        },
+        title = root.optionalString(TITLE),
         storage = storage,
         lineage = root.get(QueryDatasetProperties.LINEAGE)?.let(::lineageOf) ?: QueryDatasetLineage.SOURCE,
+        description = root.optionalString(DESCRIPTION),
+        tags = root.get(TAGS)?.let(::tagsOf).orEmpty(),
+        metrics = root.get(METRICS)?.let(::metricsOf).orEmpty(),
+        fieldGroups = parsedFields.groups,
+        exactNumbers = parsedFields.exactNumbers,
     )
+}
+
+private data class ParsedDatasetFields(
+    val declarations: Map<QueryField<*>, QueryFieldDeclaration>,
+    val groups: Map<QueryField<*>, String>,
+    val exactNumbers: Map<QueryField<*>, Boolean>,
+)
+
+private fun parseDatasetFields(fields: ObjectNode): ParsedDatasetFields {
+    val groups = linkedMapOf<QueryField<*>, String>()
+    val exactNumbers = linkedMapOf<QueryField<*>, Boolean>()
+    val declarations = fields.properties().associate { (field, declaration) ->
+        require(declaration is ObjectNode) { "Dataset field [$field] must be an object." }
+        val key: QueryField<*> = QueryField(field)
+        val stripped = declaration.deepCopy()
+        stripped.remove(GROUP)?.let { group ->
+            require(group.isString && group.stringValue().isNotBlank()) {
+                "Dataset field [$field.$GROUP] must be a non-blank string."
+            }
+            groups[key] = group.stringValue()
+        }
+        stripped.remove(EXACT_NUMBER)?.let { exact ->
+            require(exact.isBoolean) { "Dataset field [$field.$EXACT_NUMBER] must be a boolean." }
+            exactNumbers[key] = exact.booleanValue()
+        }
+        key to stripped.toDatasetFieldDeclaration(field)
+    }
+    return ParsedDatasetFields(declarations, groups, exactNumbers)
+}
+
+private fun ObjectNode.optionalString(property: String): String? = get(property)?.let {
+    require(it.isString) { "Dataset [$property] must be a string." }
+    it.stringValue()
+}
+
+private fun tagsOf(node: JsonNode): List<String> {
+    require(node.isArray) { "Dataset [$TAGS] must be an array of non-blank strings." }
+    return node.mapTo(linkedSetOf()) { entry ->
+        require(entry.isString && entry.stringValue().isNotBlank()) {
+            "Dataset [$TAGS] entries must be non-blank strings."
+        }
+        entry.stringValue().trim()
+    }.toList()
+}
+
+private fun metricsOf(node: JsonNode): List<SemanticMetricDescriptor> {
+    require(node.isArray) { "Dataset [$METRICS] must be an array of metric objects." }
+    return node.mapIndexed { index, entry ->
+        val path = "$METRICS[$index]"
+        require(entry is ObjectNode) { "Dataset [$path] must be an object." }
+        entry.requireOnly(QueryDatasetProperties.METRIC_PROPERTIES, "dataset metric")
+        val metricName = entry.get(NAME)?.takeIf(JsonNode::isString)?.stringValue()
+        require(!metricName.isNullOrBlank()) { "Dataset [$path.$NAME] must be a non-blank string." }
+        val metricNode = entry.get(METRIC)
+        require(metricNode is ObjectNode) { "Dataset [$path.$METRIC] must be an aggregation metric object." }
+        val aggregationMetric = try {
+            QueryJson.mapper.treeToValue(metricNode, AggregationMetric::class.java)
+        } catch (error: JacksonException) {
+            throw IllegalArgumentException("Dataset [$path.$METRIC] is not a valid aggregation metric.", error)
+        }
+        val title = entry.get(TITLE)?.let {
+            require(it.isString) { "Dataset [$path.$TITLE] must be a string." }
+            it.stringValue()
+        }
+        val description = entry.get(DESCRIPTION)?.let {
+            require(it.isString) { "Dataset [$path.$DESCRIPTION] must be a string." }
+            it.stringValue()
+        }
+        val group = entry.get(GROUP)?.let {
+            require(
+                it.isString && it.stringValue().isNotBlank()
+            ) { "Dataset [$path.$GROUP] must be a non-blank string." }
+            it.stringValue()
+        }
+        val semantic = entry.get(SEMANTIC)?.let {
+            require(it is ObjectNode) { "Dataset [$path.$SEMANTIC] must be an object." }
+            val parsed = QueryJson.mapper.treeToValue(it, QuerySemanticType::class.java)
+            require(parsed != QuerySemanticType.Unknown) { "Dataset [$path.$SEMANTIC] has an unknown type." }
+            parsed
+        }
+        SemanticMetricDescriptor(
+            name = metricName,
+            metric = aggregationMetric,
+            title = title,
+            description = description,
+            semantic = semantic,
+            group = group,
+        )
+    }
 }
 
 /** The `lineage` of a dataset file, by its wire name: one of [QueryDatasetProperties.FILE_LINEAGES]. */

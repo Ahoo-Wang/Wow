@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:2bf71e81a84d814b1b715877d9cedd2148812700e1b20fe78a5c1676d7f7f94f",
+  "version" : "sha256:08be79f56915d70121a39bf64366f079b7a70e255d5bfc3183f952ad36fa2270",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -479,7 +479,9 @@ Files from the user's project, shown inline:
     "nullable" : false,
     "sensitivity" : {
       "level" : "display",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {

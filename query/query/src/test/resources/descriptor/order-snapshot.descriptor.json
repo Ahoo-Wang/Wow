@@ -1,6 +1,6 @@
 {
   "model" : "snapshot",
-  "version" : "sha256:7351769e2b09b98a3ade3e68cc99957ce8b10e79d441501617b24ef36bee00db",
+  "version" : "sha256:02886f659d456d58227d9a62c580231affdebd8bca4bb9e9759d4ed990360e69",
   "timeZone" : "UTC",
   "record" : {
     "identity" : "aggregateId",
@@ -478,7 +478,9 @@
     "nullable" : false,
     "sensitivity" : {
       "level" : "confidential",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {
@@ -496,7 +498,9 @@
     "nullable" : false,
     "sensitivity" : {
       "level" : "confidential",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {
@@ -623,7 +627,9 @@
     "nullable" : true,
     "sensitivity" : {
       "level" : "display",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "custom"
     },
     "project" : true,
     "filter" : {
@@ -677,7 +683,8 @@
       "inMetricFilter" : true
     },
     "scope" : "state.lines",
-    "aliases" : [ ]
+    "aliases" : [ ],
+    "exactNumber" : true
   }, {
     "path" : "state.lines.sku",
     "types" : [ "string" ],
@@ -758,7 +765,8 @@
       "expressionInput" : true,
       "inMetricFilter" : true
     },
-    "aliases" : [ ]
+    "aliases" : [ ],
+    "exactNumber" : true
   }, {
     "path" : "state.password",
     "types" : [ "string" ],
@@ -766,7 +774,9 @@
     "nullable" : false,
     "sensitivity" : {
       "level" : "confidential",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {
@@ -784,7 +794,9 @@
     "nullable" : false,
     "sensitivity" : {
       "level" : "display",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "keep"
     },
     "project" : true,
     "filter" : {
@@ -881,7 +893,8 @@
       "expressionInput" : true,
       "inMetricFilter" : true
     },
-    "aliases" : [ ]
+    "aliases" : [ ],
+    "exactNumber" : true
   }, {
     "path" : "state.shippedAt",
     "types" : [ "string" ],
@@ -957,7 +970,9 @@
     "nullable" : false,
     "sensitivity" : {
       "level" : "confidential",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {
@@ -1026,7 +1041,8 @@
       "expressionInput" : true,
       "inMetricFilter" : true
     },
-    "aliases" : [ ]
+    "aliases" : [ ],
+    "exactNumber" : true
   }, {
     "path" : "state.token",
     "types" : [ "string" ],
@@ -1034,7 +1050,9 @@
     "nullable" : false,
     "sensitivity" : {
       "level" : "confidential",
-      "comparable" : false
+      "comparable" : false,
+      "aggregatable" : false,
+      "mask" : "full"
     },
     "project" : true,
     "filter" : {
@@ -1074,7 +1092,8 @@
       "expressionInput" : true,
       "inMetricFilter" : true
     },
-    "aliases" : [ ]
+    "aliases" : [ ],
+    "exactNumber" : true
   }, {
     "path" : "tenantId",
     "role" : "tenant-id",

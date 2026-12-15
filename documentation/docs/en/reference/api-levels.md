@@ -52,6 +52,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.dataset.QueryDatasetChange` | interface | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetListener` | interface | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasets` | class | `wow-query` |
+| `me.ahoo.wow.query.descriptor.SemanticMetricDescriptor` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.DeclarationValue` | interface | `wow-query` |
 | `me.ahoo.wow.query.schema.QuerySchemaDeclaration` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.QueryFieldDeclaration` | class | `wow-query` |
@@ -69,6 +70,15 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider` | class | `wow-clickhouse` |
 | `me.ahoo.wow.http.ops.OpsPaths` | object | `wow-http` |
 | `me.ahoo.wow.http.ops.WebhookNotifier` | class | `wow-http` |
+| `me.ahoo.wow.http.query.DatasetCommandInput` | class | `wow-http` |
+| `me.ahoo.wow.http.query.DatasetReferenceCommand` | class | `wow-http` |
+| `me.ahoo.wow.http.query.DatasetReferenceField` | class | `wow-http` |
+| `me.ahoo.wow.http.query.DatasetReferenceActions` | class | `wow-http` |
+| `me.ahoo.wow.http.query.DatasetActionTarget` | class | `wow-http` |
+| `me.ahoo.wow.http.query.DatasetActionCall` | class | `wow-http` |
+| `me.ahoo.wow.http.query.DatasetStatePreviewCall` | class | `wow-http` |
+| `me.ahoo.wow.http.query.DatasetStatePreview` | class | `wow-http` |
+| `me.ahoo.wow.http.query.DatasetActionsProvider` | interface | `wow-http` |
 | `me.ahoo.wow.client.java.JavaQueryModels.datasets` | fun | `wow-client` |
 | `me.ahoo.wow.client.java.JavaQueryModels.datasets` | fun | `wow-client` |
 | `me.ahoo.wow.client.java.JavaDatasetQueries` | class | `wow-client` |

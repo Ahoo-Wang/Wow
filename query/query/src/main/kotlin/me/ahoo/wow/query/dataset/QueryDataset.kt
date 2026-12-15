@@ -20,6 +20,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.MaskRule
 import me.ahoo.wow.query.schema.MaskStrategyResolver
@@ -27,6 +28,8 @@ import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
 import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QuerySchemaDeclarationBuilder
+import me.ahoo.wow.query.schema.Reference
+import me.ahoo.wow.query.schema.valueOr
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.ObjectNode
 
@@ -153,24 +156,89 @@ class QueryDataset @InternalWowApi constructor(
     val unavailable: String? = null,
     /** Where its protection comes from: its table's source by default. */
     val lineage: QueryDatasetLineage = QueryDatasetLineage.SOURCE,
+    /** Human-readable description of the dataset, when declared. */
+    val description: String? = null,
+    /** Discovery tags for grouping and filtering datasets (`GET /wow/dataset?tag=`). */
+    tags: List<String> = emptyList(),
+    /** Predefined business metrics (KPIs) published at the top level of `QueryModelDescriptor.metrics`. */
+    metrics: List<SemanticMetricDescriptor> = emptyList(),
+    /** Optional logical column groups (`FieldDescriptor.group`), by logical field path. */
+    fieldGroups: Map<QueryField<*>, String> = emptyMap(),
+    /** Optional explicit exact-number text marks (`FieldDescriptor.exactNumber`), by logical field path. */
+    exactNumbers: Map<QueryField<*>, Boolean> = emptyMap(),
 ) {
     /** The dataset backend provider type declared in `storage.backend`, or `null` when omitted. */
     val backend: String?
         get() = storage.get(STORAGE_BACKEND)?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
 
+    /** Discovery tags for grouping and filtering datasets (`GET /wow/dataset?tag=`). */
+    val tags: List<String> = java.util.List.copyOf(tags)
+
+    /** Predefined business metrics (KPIs) published at the top level of `QueryModelDescriptor.metrics`. */
+    val metrics: List<SemanticMetricDescriptor> = java.util.List.copyOf(metrics)
+
+    /** Optional logical column groups (`FieldDescriptor.group`), by logical field path. */
+    val fieldGroups: Map<QueryField<*>, String> = java.util.Collections.unmodifiableMap(LinkedHashMap(fieldGroups))
+
+    /** Optional explicit exact-number text marks (`FieldDescriptor.exactNumber`), by logical field path. */
+    val exactNumbers: Map<QueryField<*>, Boolean> = java.util.Collections.unmodifiableMap(LinkedHashMap(exactNumbers))
+
     /** This dataset, [unavailable] for [reason] now, or available again with null. */
-    fun withUnavailable(reason: String?): QueryDataset =
-        QueryDataset(name, scope, declaration, identity, eventTime, title, storage, reason, lineage)
+    fun withUnavailable(reason: String?): QueryDataset = QueryDataset(
+        name = name,
+        scope = scope,
+        declaration = declaration,
+        identity = identity,
+        eventTime = eventTime,
+        title = title,
+        storage = storage,
+        unavailable = reason,
+        lineage = lineage,
+        description = description,
+        tags = tags,
+        metrics = metrics,
+        fieldGroups = fieldGroups,
+        exactNumbers = exactNumbers,
+    )
 
     /** This dataset with the fields [declaration] declares: its source's protection given to its own. */
-    internal fun withDeclaration(declaration: QuerySchemaDeclaration): QueryDataset =
-        QueryDataset(name, scope, declaration, identity, eventTime, title, storage, unavailable, lineage)
+    internal fun withDeclaration(declaration: QuerySchemaDeclaration): QueryDataset = QueryDataset(
+        name = name,
+        scope = scope,
+        declaration = declaration,
+        identity = identity,
+        eventTime = eventTime,
+        title = title,
+        storage = storage,
+        unavailable = unavailable,
+        lineage = lineage,
+        description = description,
+        tags = tags,
+        metrics = metrics,
+        fieldGroups = fieldGroups,
+        exactNumbers = exactNumbers,
+    )
 
     /** This dataset with the reserved [STORAGE_BACKEND] key removed from [storage], for backend delegation. */
     internal fun withoutStorageBackend(): QueryDataset {
         if (!storage.has(STORAGE_BACKEND)) return this
         val stripped = storage.deepCopy().apply { remove(STORAGE_BACKEND) }
-        return QueryDataset(name, scope, declaration, identity, eventTime, title, stripped, unavailable, lineage)
+        return QueryDataset(
+            name = name,
+            scope = scope,
+            declaration = declaration,
+            identity = identity,
+            eventTime = eventTime,
+            title = title,
+            storage = stripped,
+            unavailable = unavailable,
+            lineage = lineage,
+            description = description,
+            tags = tags,
+            metrics = metrics,
+            fieldGroups = fieldGroups,
+            exactNumbers = exactNumbers,
+        )
     }
 
     init {
@@ -180,6 +248,10 @@ class QueryDataset @InternalWowApi constructor(
             require(backendNode.isString && backendNode.stringValue().isNotBlank()) {
                 "Dataset [$name] storage [$STORAGE_BACKEND] must be a non-blank string."
             }
+        }
+        this.tags.forEach { require(it.isNotBlank()) { "Dataset [$name] declares a blank tag." } }
+        require(this.metrics.map { it.name }.distinct().size == this.metrics.size) {
+            "Dataset [$name] repeats a semantic metric name."
         }
         val declared = declaration.fields.keys
         require(declared.isNotEmpty()) { "Dataset [$name] declares no field." }
@@ -196,8 +268,12 @@ class QueryDataset @InternalWowApi constructor(
                     "[${DatasetAccess.ALIAS_FIELD_PREFIX}] must never be exposed.",
             )
         }
-        (scope.fields + listOfNotNull(identity, eventTime)).forEach { field ->
-            require(field in declared) { "Dataset [$name] names undeclared field [$field]." }
+        (scope.fields + listOfNotNull(identity, eventTime) + this.fieldGroups.keys + this.exactNumbers.keys)
+            .forEach { field ->
+                require(field in declared) { "Dataset [$name] names undeclared field [$field]." }
+            }
+        this.fieldGroups.forEach { (field, group) ->
+            require(group.isNotBlank()) { "Dataset [$name] declares a blank group for field [$field]." }
         }
         // Checked again on the declaration its lineage gives it ([withDeclaration]): what its source protects counts.
         requireUnprotected(
@@ -232,6 +308,22 @@ class QueryDataset @InternalWowApi constructor(
 
     /** This dataset's [DatasetName] (`context.dataset`). */
     val datasetName: DatasetName get() = DatasetName.of(name.context, name.name)
+
+    /** The dataset's declared `Reference` fields in stable path order. */
+    @InternalWowApi
+    fun referenceFields(): List<DatasetReferenceDeclaration> =
+        declaration.fields.entries.sortedBy { it.key.path }.mapNotNull { (field, value) ->
+            val reference = value.semanticType.valueOr(null) as? Reference ?: return@mapNotNull null
+            val context = reference.contextName ?: return@mapNotNull null
+            val aggregate = reference.aggregateName ?: return@mapNotNull null
+            DatasetReferenceDeclaration(
+                field = field.path,
+                label = value.title.valueOr(null),
+                context = context,
+                aggregate = aggregate,
+                tenantField = reference.tenantField,
+            )
+        }
 
     companion object {
         /** Optional reserved key in [storage] selecting a [QueryDatasetProvider] by its `type`. */
@@ -280,7 +372,8 @@ class QueryDataset @InternalWowApi constructor(
 
     override fun toString(): String =
         "QueryDataset(name=$name, scope=$scope, declaration=$declaration, identity=$identity, eventTime=$eventTime, " +
-            "title=$title, storage=$storage, unavailable=$unavailable, lineage=$lineage)"
+            "title=$title, storage=$storage, unavailable=$unavailable, lineage=$lineage, description=$description, " +
+            "tags=$tags, metrics=$metrics, fieldGroups=$fieldGroups, exactNumbers=$exactNumbers)"
 
     private fun valueFields(): List<Any?> = listOf(
         name,
@@ -292,6 +385,11 @@ class QueryDataset @InternalWowApi constructor(
         storage,
         unavailable,
         lineage,
+        description,
+        tags,
+        metrics,
+        fieldGroups,
+        exactNumbers,
     )
 }
 
@@ -308,6 +406,11 @@ class QueryDatasetBuilder(private val name: AggregateType) {
     private var identity: QueryField<*>? = null
     private var eventTime: QueryField<*>? = null
     private var title: String? = null
+    private var description: String? = null
+    private val tags = linkedSetOf<String>()
+    private val metrics = mutableListOf<SemanticMetricDescriptor>()
+    private val fieldGroups = linkedMapOf<QueryField<*>, String>()
+    private val exactNumbers = linkedMapOf<QueryField<*>, Boolean>()
     private var storage: ObjectNode = WowJson.mapper.createObjectNode()
     private var lineage: QueryDatasetLineage = QueryDatasetLineage.SOURCE
     private val fields = QuerySchemaDeclarationBuilder()
@@ -350,6 +453,37 @@ class QueryDatasetBuilder(private val name: AggregateType) {
 
     fun title(value: String) {
         title = value
+    }
+
+    /** Human-readable description of the dataset. */
+    fun description(value: String) {
+        description = value
+    }
+
+    /** Discovery tags for grouping and filtering datasets (`GET /wow/dataset?tag=`). */
+    fun tags(vararg values: String) {
+        values.forEach { tags += it.trim() }
+    }
+
+    /** Discovery tags for grouping and filtering datasets (`GET /wow/dataset?tag=`). */
+    fun tags(values: Collection<String>) {
+        values.forEach { tags += it.trim() }
+    }
+
+    /** Adds a predefined business metric (KPI) published in `QueryModelDescriptor.metrics`. */
+    fun metric(value: SemanticMetricDescriptor) {
+        metrics += value
+    }
+
+    /** Assigns a logical column group name (`FieldDescriptor.group`) to [field]. */
+    fun fieldGroup(field: String, group: String) {
+        fieldGroups[QueryField(field)] = group
+    }
+
+    /** Sets the explicit exact-number text contract (`FieldDescriptor.exactNumber`) on [field]. */
+    @JvmOverloads
+    fun exactNumber(field: String, exact: Boolean = true) {
+        exactNumbers[QueryField(field)] = exact
     }
 
     /** The backend's binding of the dataset, such as `{"table": "db.shop__order__state_flat"}`. */
@@ -402,8 +536,25 @@ class QueryDatasetBuilder(private val name: AggregateType) {
             title = title,
             storage = storage,
             lineage = lineage,
+            description = description,
+            tags = tags.toList(),
+            metrics = metrics.toList(),
+            fieldGroups = fieldGroups,
+            exactNumbers = exactNumbers,
         )
     }
+}
+
+/** One declared `Reference` field on a [QueryDataset], used by the HTTP row-actions discovery layer. */
+@InternalWowApi
+data class DatasetReferenceDeclaration(
+    val field: String,
+    val label: String?,
+    val context: String,
+    val aggregate: String,
+    val tenantField: String?,
+) {
+    val type: AggregateType get() = AggregateType(context, aggregate)
 }
 
 /** Whether this field is [other], above it or inside it: one protects the other. */

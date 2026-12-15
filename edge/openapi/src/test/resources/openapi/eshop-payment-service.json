@@ -2649,7 +2649,22 @@
           "title" : {
             "type" : [ "string", "null" ]
           },
+          "description" : {
+            "type" : "string"
+          },
           "path" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "string"
+          },
+          "tags" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "actionsPath" : {
             "type" : "string"
           }
         },
@@ -4899,6 +4914,15 @@
             "items" : {
               "$ref" : "#/components/schemas/wow.ConstraintDescriptor"
             }
+          },
+          "metrics" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.SemanticMetricDescriptor"
+            }
+          },
+          "access" : {
+            "$ref" : "#/components/schemas/wow.DatasetAccessDescriptor"
           }
         },
         "required" : [ "model", "version", "timeZone", "record", "limits", "analysis", "fields", "elements", "dynamic", "constraints" ]
@@ -5198,6 +5222,12 @@
             "items" : {
               "type" : "string"
             }
+          },
+          "exactNumber" : {
+            "type" : "boolean"
+          },
+          "group" : {
+            "type" : "string"
           }
         },
         "required" : [ "path", "types", "kind", "nullable", "project", "filter", "sort", "aliases" ]
@@ -5224,6 +5254,12 @@
           },
           "comparable" : {
             "type" : "boolean"
+          },
+          "aggregatable" : {
+            "type" : "boolean"
+          },
+          "mask" : {
+            "type" : "string"
           }
         },
         "required" : [ "level", "comparable" ]
@@ -5388,6 +5424,75 @@
         },
         "required" : [ "type" ]
       },
+      "wow.SemanticMetricDescriptor" : {
+        "type" : "object",
+        "description" : "A predefined business metric (KPI) declared on a dataset.",
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "title" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "metric" : {
+            "type" : "object"
+          },
+          "semantic" : {
+            "$ref" : "#/components/schemas/wow.QuerySemanticType"
+          },
+          "group" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "name", "metric" ],
+        "x-wow-experimental" : true
+      },
+      "wow.DatasetJoinMaskDescriptor" : {
+        "type" : "object",
+        "description" : "Per-join conditional column masking summary.",
+        "properties" : {
+          "source" : {
+            "type" : "string"
+          },
+          "columns" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "mode" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "source", "columns" ],
+        "x-wow-experimental" : true
+      },
+      "wow.DatasetAccessDescriptor" : {
+        "type" : "object",
+        "description" : "Caller-scoped row and column access summary for a dataset.",
+        "properties" : {
+          "scoped" : {
+            "type" : "boolean"
+          },
+          "maskedColumns" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "joinMasks" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.DatasetJoinMaskDescriptor"
+            }
+          }
+        },
+        "required" : [ "scoped" ],
+        "x-wow-experimental" : true
+      },
       "wow.QuerySemanticType" : {
         "description" : "What a field's value means beyond its type, discriminated by `type`. A later minor may add a `type`, which clients treat as having no semantic type.",
         "oneOf" : [ {
@@ -5499,6 +5604,9 @@
               "type" : "string"
             },
             "aggregateNameField" : {
+              "type" : "string"
+            },
+            "tenantField" : {
               "type" : "string"
             }
           },
@@ -6882,6 +6990,15 @@
           "type" : "integer",
           "minimum" : 1,
           "maximum" : 1000
+        }
+      },
+      "tag" : {
+        "name" : "tag",
+        "in" : "query",
+        "description" : "Optional tag filter: lists only datasets carrying this tag.",
+        "schema" : {
+          "type" : "string",
+          "minLength" : 1
         }
       }
     },

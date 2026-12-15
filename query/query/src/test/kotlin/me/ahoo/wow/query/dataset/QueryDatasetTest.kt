@@ -269,7 +269,7 @@ class QueryDatasetTest {
         // A dataset unavailable for a while keeps its lineage, and it tells datasets apart.
         none.withUnavailable("needs revision").lineage.assert().isEqualTo(QueryDatasetLineage.NONE)
         none.assert().isNotEqualTo(QueryDataset.parse(ORDERS, document.format("")))
-        none.toString().assert().endsWith("lineage=NONE)")
+        none.toString().assert().contains("lineage=NONE")
         QueryDataset.of(ORDERS) {
             tenant("t")
             field("t") {}

@@ -120,9 +120,19 @@ internal class OpenApiPaths(
                     "tags" to listOf(ManifestOpenApi.FRAMEWORK_TAG),
                     "summary" to "The datasets the caller sees.",
                     "operationId" to "wow.dataset.list",
-                    "parameters" to listOf(OpenApiParameters.ref(Http.SCOPE_HEADER)),
-                    "responses" to ok(json(schemaRef(WowSchemas.DATASET_LIST))) +
-                        errors.of("datasets", ErrorResponses.DATASET_LIST),
+                    "parameters" to listOf(
+                        Http.SCOPE_HEADER,
+                        Http.TAG_PARAMETER,
+                        Http.IF_NONE_MATCH_HEADER,
+                    ).map(OpenApiParameters::ref),
+                    "responses" to obj(
+                        "200" to obj(
+                            "description" to "The datasets the caller sees; its ETag is a digest of the response.",
+                            "headers" to tagged(rebuilt = false),
+                            "content" to json(schemaRef(WowSchemas.DATASET_LIST)),
+                        ),
+                        "304" to notModified("Not Modified: the dataset list is still the one If-None-Match names."),
+                    ) + errors.of("datasets", ErrorResponses.DATASET_LIST),
                 ),
             ),
         )

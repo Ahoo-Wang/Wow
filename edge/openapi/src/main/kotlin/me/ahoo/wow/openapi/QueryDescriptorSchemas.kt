@@ -46,6 +46,9 @@ internal object QueryDescriptorSchemas {
     private const val ELEMENT_DESCRIPTOR = "wow.ElementDescriptor"
     private const val DYNAMIC_FIELD_DESCRIPTOR = "wow.DynamicFieldDescriptor"
     private const val CONSTRAINT_DESCRIPTOR = "wow.ConstraintDescriptor"
+    private const val SEMANTIC_METRIC_DESCRIPTOR = "wow.SemanticMetricDescriptor"
+    private const val DATASET_JOIN_MASK_DESCRIPTOR = "wow.DatasetJoinMaskDescriptor"
+    private const val DATASET_ACCESS_DESCRIPTOR = "wow.DatasetAccessDescriptor"
     private const val QUERY_SEMANTIC_TYPE = "wow.QuerySemanticType"
     private const val QUERY_DEPRECATION = "wow.QueryDeprecation"
 
@@ -191,6 +194,9 @@ internal object QueryDescriptorSchemas {
         ELEMENT_DESCRIPTOR to elementDescriptor(),
         DYNAMIC_FIELD_DESCRIPTOR to dynamicFieldDescriptor(),
         CONSTRAINT_DESCRIPTOR to constraintDescriptor(),
+        SEMANTIC_METRIC_DESCRIPTOR to semanticMetricDescriptor(),
+        DATASET_JOIN_MASK_DESCRIPTOR to datasetJoinMaskDescriptor(),
+        DATASET_ACCESS_DESCRIPTOR to datasetAccessDescriptor(),
         QUERY_SEMANTIC_TYPE to querySemanticType(),
         QUERY_DEPRECATION to queryDeprecation(),
     )
@@ -207,6 +213,8 @@ internal object QueryDescriptorSchemas {
             "elements" to array(schemaRef(ELEMENT_DESCRIPTOR)),
             "dynamic" to array(schemaRef(DYNAMIC_FIELD_DESCRIPTOR)),
             "constraints" to array(schemaRef(CONSTRAINT_DESCRIPTOR)),
+            "metrics" to array(schemaRef(SEMANTIC_METRIC_DESCRIPTOR)),
+            "access" to schemaRef(DATASET_ACCESS_DESCRIPTOR),
         ),
         listOf(
             "model",
@@ -357,6 +365,8 @@ internal object QueryDescriptorSchemas {
             "scope" to STRING,
             "deprecated" to schemaRef(QUERY_DEPRECATION),
             "aliases" to array(STRING),
+            "exactNumber" to BOOLEAN,
+            "group" to STRING,
         ),
         listOf("path", "types", "kind", "nullable", "project", "filter", "sort", "aliases"),
         "One queryable field by its canonical logical path.",
@@ -371,6 +381,8 @@ internal object QueryDescriptorSchemas {
         linkedMapOf(
             "level" to open(SENSITIVITY_LEVELS, "How much a sensitive field's raw value is protected."),
             "comparable" to BOOLEAN,
+            "aggregatable" to BOOLEAN,
+            "mask" to STRING,
         ),
         listOf("level", "comparable"),
     )
@@ -508,6 +520,7 @@ internal object QueryDescriptorSchemas {
             "aggregateName" to STRING,
             "contextNameField" to STRING,
             "aggregateNameField" to STRING,
+            "tenantField" to STRING,
         ),
         listOf("type"),
     ) + mapOf(
@@ -536,5 +549,44 @@ internal object QueryDescriptorSchemas {
     private fun queryDeprecation(): Map<String, Any?> = objectSchema(
         linkedMapOf("message" to STRING),
         description = "Marks a deprecated field; `message` says why or what to use instead when declared.",
+    )
+
+    private fun semanticMetricDescriptor(): Map<String, Any?> = experimental(
+        objectSchema(
+            linkedMapOf(
+                "name" to STRING,
+                "title" to STRING,
+                "description" to STRING,
+                "metric" to type("object"),
+                "semantic" to schemaRef(QUERY_SEMANTIC_TYPE),
+                "group" to STRING,
+            ),
+            listOf("name", "metric"),
+            "A predefined business metric (KPI) declared on a dataset.",
+        ),
+    )
+
+    private fun datasetJoinMaskDescriptor(): Map<String, Any?> = experimental(
+        objectSchema(
+            linkedMapOf(
+                "source" to STRING,
+                "columns" to array(STRING),
+                "mode" to STRING,
+            ),
+            listOf("source", "columns"),
+            "Per-join conditional column masking summary.",
+        ),
+    )
+
+    private fun datasetAccessDescriptor(): Map<String, Any?> = experimental(
+        objectSchema(
+            linkedMapOf(
+                "scoped" to BOOLEAN,
+                "maskedColumns" to array(STRING),
+                "joinMasks" to array(schemaRef(DATASET_JOIN_MASK_DESCRIPTOR)),
+            ),
+            listOf("scoped"),
+            "Caller-scoped row and column access summary for a dataset.",
+        ),
     )
 }

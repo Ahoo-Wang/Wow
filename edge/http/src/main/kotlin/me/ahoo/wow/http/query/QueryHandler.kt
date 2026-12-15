@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.http.query
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,6 +35,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.EntityTags
@@ -78,6 +80,8 @@ import org.springframework.web.reactive.function.server.bodyAndAwait
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.buildAndAwait
 import tools.jackson.databind.node.ObjectNode
+import java.security.MessageDigest
+import java.util.HexFormat
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.TimeMark
@@ -86,13 +90,21 @@ import kotlin.time.TimeSource
 /** A query model of an aggregate type: the `{model}` of its route. */
 internal data class QueryTarget(val type: AggregateType, val model: String)
 
-/** One dataset of `GET /wow/dataset`: its name, `{context}.{dataset}`, its title, and its query route's [path]. */
+/**
+ * One dataset of `GET /wow/dataset`: its name (`{context}.{dataset}`), title, optional description/version/tags,
+ * authoritative query route [path], and optional [actionsPath] (omitted when no row actions are configured).
+ */
+@JsonInclude(JsonInclude.Include.NON_NULL)
 internal data class DatasetEntry(
     val name: String,
     val context: String,
     val dataset: String,
     val title: String?,
     val path: String,
+    val description: String? = null,
+    val version: String? = null,
+    val tags: List<String>? = null,
+    val actionsPath: String? = null,
 )
 
 /** What `GET /wow/dataset` answers: the datasets the caller sees. */
@@ -186,29 +198,65 @@ internal class QueryHandler(
     /**
      * `GET /wow/dataset`: the datasets this node serves that the caller sees ([HttpQueries.datasetVisibility]) and is
      * authorized to describe ([me.ahoo.wow.query.policy.ReadAuthorizer] with [me.ahoo.wow.query.filter.QueryType.DESCRIBE]),
-     * by name, each with its title and the path of its query route.
+     * optionally filtered by `?tag=<tag>`, with content `ETag` / `If-None-Match` (304) and `Cache-Control: private, no-cache`.
      */
     suspend fun listDatasets(request: ServerRequest): ServerResponse = answering(null) {
+        val tagFilter = datasetTagParameter(request)
         val caller = authenticator.authenticate(request)
         val named = named(request)
         targets.admit(caller, named?.targetScope, named?.crossTenant)
         Negotiation.checkAcceptable(request, alsoEventStream = false)
-        val listed = queries.datasets.all.sortedBy { it.dataset.name.toString() }.filter { gateway ->
-            val queryCaller = queryCaller(gateway.dataset.name, caller, named)?.vouchedFor(request)
-            queryCaller != null &&
-                queries.datasetVisibility.visible(gateway.dataset, queryCaller) &&
-                gateway.allowsDescribe(queryCaller)
-        }.map { gateway ->
+        val actions = queries.datasetActions
+        val listed = queries.datasets.all.sortedBy { it.dataset.name.toString() }.mapNotNull { gateway ->
             val dataset = gateway.dataset
+            if (tagFilter != null && tagFilter !in dataset.tags) return@mapNotNull null
+            val queryCaller = queryCaller(dataset.name, caller, named)?.vouchedFor(request)
+                ?: return@mapNotNull null
+            if (!queries.datasetVisibility.visible(dataset, queryCaller) || !gateway.allowsDescribe(queryCaller)) {
+                return@mapNotNull null
+            }
+            val version = if (dataset.unavailable == null) {
+                gateway.describeVersionUnchecked(QueryEntry.HTTP, gateway.entryPolicy.http.listDefault())
+            } else {
+                null
+            }
             DatasetEntry(
                 name = dataset.name.toString(),
                 context = dataset.name.context,
                 dataset = dataset.name.name,
                 title = dataset.title,
                 path = datasetPath(dataset.name),
+                description = dataset.description,
+                version = version,
+                tags = dataset.tags.takeIf { it.isNotEmpty() },
+                actionsPath = if (actions?.hasActions(dataset) == true) datasetActionsPath(dataset.name) else null,
             )
         }
-        json(DatasetList(listed))
+        val bytes = QueryJson.mapper.writeValueAsBytes(DatasetList(listed))
+        val version = "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+        tagged(request, version, bytes)
+    }
+
+    /** Validates query parameters of `GET /wow/dataset`: only an optional single non-blank `tag` is permitted. */
+    private fun datasetTagParameter(request: ServerRequest): String? {
+        val params = request.queryParams()
+        val unknown = params.keys.firstOrNull { it != TAG_PARAMETER }
+        if (unknown != null) {
+            val detail = "'$unknown' is a query parameter, which this route does not take: only '$TAG_PARAMETER' is accepted."
+            throw ProblemException(
+                statuses.problemOf(QueryErrors.INVALID, detail)
+                    .copyWith(violations = listOf(Violation(unknown, QueryErrors.INVALID, detail))),
+            )
+        }
+        val values = params[TAG_PARAMETER] ?: return null
+        if (values.size != 1 || values.single().isBlank()) {
+            val detail = "Query parameter '$TAG_PARAMETER' must be a single non-blank value."
+            throw ProblemException(
+                statuses.problemOf(QueryErrors.INVALID, detail)
+                    .copyWith(violations = listOf(Violation(TAG_PARAMETER, QueryErrors.INVALID, detail))),
+            )
+        }
+        return values.single().trim()
     }
 
     /** The gateway of the dataset [name] when [caller] sees it; 404 `wow.query.dataset-not-found` otherwise. */
@@ -508,6 +556,8 @@ internal class QueryHandler(
         const val RESUMABLE: String = "resumable"
 
         private const val NOT_MODIFIED = 304
+        private const val TAG_PARAMETER = "tag"
+        private const val ACTIONS_SEGMENT = "actions"
         private const val MAX_REDACTED_CAUSES = 16
         private const val QUERY_STORAGE_UNAVAILABLE = "Query storage is unavailable; retry later."
         private const val NODE_STOPPING = "The node is stopping; stream from another node."
@@ -530,7 +580,11 @@ internal class QueryHandler(
         fun datasetPath(name: AggregateType): String =
             "${WowPaths.DATASETS}/${name.context}/${name.name}/${QueryRoutes.SEGMENT}"
 
-        private fun matches(ifNoneMatch: String, tag: String): Boolean =
+        /** The path of the row-actions route of the dataset [name]: `/wow/dataset/{context}/{dataset}/actions`. */
+        fun datasetActionsPath(name: AggregateType): String =
+            "${WowPaths.DATASETS}/${name.context}/${name.name}/$ACTIONS_SEGMENT"
+
+        internal fun matches(ifNoneMatch: String, tag: String): Boolean =
             ifNoneMatch.split(',').map { it.trim().removePrefix("W/") }.any { it == "*" || it == tag }
     }
 }

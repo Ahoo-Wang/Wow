@@ -445,7 +445,9 @@ class QueryModelDescriptionTest {
         val defaultDescriptor = protected.describe(QueryBudget.HTTP_DEFAULT, 100)
         val defaultSecret = defaultDescriptor.fields.single { it.path == "state.secret" }
         defaultSecret.sensitivity.assert()
-            .isEqualTo(SensitivityDescriptor(SensitivityLevel.DISPLAY, comparable = false))
+            .isEqualTo(
+                SensitivityDescriptor(SensitivityLevel.DISPLAY, comparable = false, aggregatable = false, mask = "full")
+            )
         defaultSecret.filter.operators.assert().isEmpty()
         defaultSecret.sort.paged.assert().isFalse()
         defaultSecret.enum.assert().isNull()
@@ -455,7 +457,10 @@ class QueryModelDescriptionTest {
         val descriptor = protected.withSensitivity(QuerySensitivityPolicy(displayComparable = true))
             .describe(QueryBudget.HTTP_DEFAULT, 100)
         val secret = descriptor.fields.single { it.path == "state.secret" }
-        secret.sensitivity.assert().isEqualTo(SensitivityDescriptor(SensitivityLevel.DISPLAY, comparable = true))
+        secret.sensitivity.assert()
+            .isEqualTo(
+                SensitivityDescriptor(SensitivityLevel.DISPLAY, comparable = true, aggregatable = false, mask = "full")
+            )
         secret.filter.operators.assert().contains(FilterOperator.EQ, FilterOperator.GT)
         secret.sort.paged.assert().isTrue()
         secret.enum.assert().isNull()
@@ -485,7 +490,8 @@ class QueryModelDescriptionTest {
             describe(SensitivityLevel.DISPLAY, QuerySensitivityPolicy.DEFAULT) to SensitivityLevel.DISPLAY,
         ).forEach { (descriptor, level) ->
             val secret = descriptor.fields.single { it.path == "state.secret" }
-            secret.sensitivity.assert().isEqualTo(SensitivityDescriptor(level, comparable = false))
+            secret.sensitivity.assert()
+                .isEqualTo(SensitivityDescriptor(level, comparable = false, aggregatable = false, mask = "full"))
             secret.filter.operators.assert().isEmpty()
             secret.sort.paged.assert().isFalse()
             secret.sort.cursor.assert().isFalse()

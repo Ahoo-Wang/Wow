@@ -94,6 +94,7 @@ internal class ManifestKeywords(private val schema: Map<*, *>, private val field
             Reference(
                 contextName = reference["context"] as? String ?: contextName,
                 aggregateName = reference["aggregate"] as String,
+                tenantField = reference["tenantField"] as? String,
             )
         }
     }
