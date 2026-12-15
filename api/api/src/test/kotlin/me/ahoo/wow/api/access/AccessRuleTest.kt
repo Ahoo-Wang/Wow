@@ -1,0 +1,369 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.api.access
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.access.AccessPredicate.AllOf
+import me.ahoo.wow.api.access.AccessPredicate.Allowed
+import me.ahoo.wow.api.access.AccessPredicate.AnyOf
+import me.ahoo.wow.api.access.AccessPredicate.Comparison
+import me.ahoo.wow.api.access.AccessPredicate.Denied
+import me.ahoo.wow.api.access.AccessPredicate.Not
+import me.ahoo.wow.api.access.AccessPredicate.Unknown
+import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
+import org.junit.jupiter.api.Test
+
+/** Declarative [AccessRule] IR, [AccessPolicyBuilder] non-closure DSL, mode detection and deterministic digest. */
+class AccessRuleTest {
+    enum class Level { LOW, HIGH }
+
+    class DocumentState
+
+    @Suppress("PropertyName", "VariableNaming")
+    private object DocumentStateAccess : AccessAttributes<DocumentState>() {
+        val DEPARTMENT: AccessAttribute.Single<DocumentState, String> =
+            AccessAttribute.single("department", String::class.java)
+        val ORG: AccessAttribute.Single<DocumentState, String> =
+            AccessAttribute.single("org", String::class.java)
+        val TENANT_TAG: AccessAttribute.Single<DocumentState, String> =
+            AccessAttribute.single("tenantTag", String::class.java)
+        val APP: AccessAttribute.Single<DocumentState, String> =
+            AccessAttribute.single("app", String::class.java)
+        val TIER: AccessAttribute.Single<DocumentState, Int> =
+            AccessAttribute.single("tier", Int::class.javaObjectType)
+        val SCORE: AccessAttribute.Single<DocumentState, Long> =
+            AccessAttribute.single("score", Long::class.javaObjectType)
+        val PUBLIC: AccessAttribute.Single<DocumentState, Boolean> =
+            AccessAttribute.single("isPublic", Boolean::class.javaObjectType)
+        val LEVEL: AccessAttribute.Single<DocumentState, Level> =
+            AccessAttribute.single("level", Level::class.java)
+        val SHARED_WITH: AccessAttribute.Multiple<DocumentState, String> =
+            AccessAttribute.multiple("sharedWith", String::class.java)
+        val TIERS: AccessAttribute.Multiple<DocumentState, Int> =
+            AccessAttribute.multiple("tiers", Int::class.javaObjectType)
+    }
+
+    private val bob = Caller.of(
+        tenantId = "t-1",
+        scope = Scope(ownerId = "bob", spaceId = "s-1"),
+        subject = "bob",
+        attributes = mapOf(
+            "departments" to listOf("sales", "hr", "sales"),
+            "org" to listOf("/acme/sales"),
+            "groups" to listOf("g1", "g2"),
+            Caller.APP to listOf("crm"),
+        ),
+        roles = listOf("auditor"),
+    )
+
+    @Test
+    fun `declarative policy exports pure-data IR, marks DECLARATIVE with digest, and evaluates identically to closure`() {
+        val declarative = accessPolicy<DocumentState> {
+            read(
+                anyOf(
+                    DocumentStateAccess.DEPARTMENT isIn callerClaims("departments"),
+                    DocumentStateAccess.SHARED_WITH contains callerSubject(),
+                    DocumentStateAccess.ORG startsWith callerClaim("org"),
+                    callerHasRole("auditor"),
+                ),
+            )
+            write(DocumentStateAccess.DEPARTMENT isIn callerClaims("departments"))
+        }
+        val closure = accessPolicy<DocumentState> {
+            read { caller ->
+                anyOf(
+                    DocumentStateAccess.DEPARTMENT isIn caller.claims("departments"),
+                    DocumentStateAccess.SHARED_WITH contains caller.subject,
+                    DocumentStateAccess.ORG startsWith caller.claim("org"),
+                    allowIf(caller.hasRole("auditor")),
+                )
+            }
+            write { caller -> DocumentStateAccess.DEPARTMENT isIn caller.claims("departments") }
+        }
+
+        declarative.policyMode.assert().isEqualTo(AccessPolicyMode.DECLARATIVE)
+        declarative.readRule.assert().isNotNull()
+        declarative.writeRule.assert().isNotNull()
+        declarative.policyDigest.assert().isNotNull()
+        declarative.policyDigest!!.length.assert().isEqualTo(64)
+
+        closure.policyMode.assert().isEqualTo(AccessPolicyMode.DELEGATED)
+        closure.readRule.assert().isNull()
+        closure.writeRule.assert().isNull()
+        closure.policyDigest.assert().isNull()
+
+        listOf(bob, Caller.ANONYMOUS, Caller.of(subject = "carol", attributes = mapOf("departments" to emptyList())))
+            .forEach { caller ->
+                Ownership.entries.forEach { ownership ->
+                    declarative.read(caller, ownership).assert().isEqualTo(closure.read(caller, ownership))
+                    declarative.write(caller, ownership).assert().isEqualTo(closure.write(caller, ownership))
+                }
+            }
+    }
+
+    @Test
+    fun `policy using a closure on either side is marked DELEGATED with null digest`() {
+        val mixedRead = accessPolicy<DocumentState> {
+            read(DocumentStateAccess.DEPARTMENT eq callerClaim("dept"))
+            write { denyAll() }
+        }
+        mixedRead.policyMode.assert().isEqualTo(AccessPolicyMode.DELEGATED)
+        mixedRead.readRule.assert().isNotNull()
+        mixedRead.writeRule.assert().isNull()
+        mixedRead.policyDigest.assert().isNull()
+
+        val mixedWrite = accessPolicy<DocumentState> {
+            read { allowAll() }
+            write(denyAll())
+        }
+        mixedWrite.policyMode.assert().isEqualTo(AccessPolicyMode.DELEGATED)
+        mixedWrite.readRule.assert().isNull()
+        mixedWrite.writeRule.assert().isNotNull()
+        mixedWrite.policyDigest.assert().isNull()
+    }
+
+    @Test
+    fun `declarative builder supports every caller value, literal type, operator and combinator`() {
+        val policy = accessPolicy<DocumentState> {
+            readWrite(
+                allOf(
+                    DocumentStateAccess.OWNER eq callerOwner(),
+                    DocumentStateAccess.SPACE eq callerSpace(),
+                    DocumentStateAccess.TENANT_TAG eq callerTenant(),
+                    DocumentStateAccess.APP eq callerApp(),
+                    DocumentStateAccess.DEPARTMENT eq "sales",
+                    DocumentStateAccess.DEPARTMENT isIn listOf("sales", "hr", "sales"),
+                    DocumentStateAccess.ORG startsWith "/acme",
+                    DocumentStateAccess.DEPARTMENT.isNull(),
+                    DocumentStateAccess.SHARED_WITH contains "bob",
+                    DocumentStateAccess.SHARED_WITH containsAny callerClaims("groups"),
+                    DocumentStateAccess.SHARED_WITH containsAny listOf("a", "b", "a"),
+                    DocumentStateAccess.SHARED_WITH.isEmpty(),
+                    DocumentStateAccess.TIER eq 3,
+                    DocumentStateAccess.SCORE eq 100L,
+                    DocumentStateAccess.PUBLIC eq true,
+                    DocumentStateAccess.LEVEL eq Level.HIGH,
+                    DocumentStateAccess.TIERS contains 2,
+                    not(DocumentStateAccess.DEPARTMENT eq callerClaim("blocked")),
+                    ownerAndSpace(),
+                    allowAll(),
+                    denyAll(),
+                ),
+            )
+        }
+
+        policy.policyMode.assert().isEqualTo(AccessPolicyMode.DECLARATIVE)
+        policy.readRule.assert().isEqualTo(policy.writeRule)
+        val predicate = policy.read(bob, Ownership.OWNER) as AllOf
+        predicate.predicates.assert().containsExactly(
+            Comparison(AccessAttribute.OWNER, AccessOperator.EQUAL, listOf("bob")),
+            Comparison(AccessAttribute.SPACE, AccessOperator.EQUAL, listOf("s-1")),
+            Comparison(DocumentStateAccess.TENANT_TAG, AccessOperator.EQUAL, listOf("t-1")),
+            Comparison(DocumentStateAccess.APP, AccessOperator.EQUAL, listOf("crm")),
+            Comparison(DocumentStateAccess.DEPARTMENT, AccessOperator.EQUAL, listOf("sales")),
+            Comparison(DocumentStateAccess.DEPARTMENT, AccessOperator.IN, listOf("sales", "hr")),
+            Comparison(DocumentStateAccess.ORG, AccessOperator.STARTS_WITH, listOf("/acme")),
+            Comparison(DocumentStateAccess.DEPARTMENT, AccessOperator.IS_NULL),
+            Comparison(DocumentStateAccess.SHARED_WITH, AccessOperator.CONTAINS, listOf("bob")),
+            Comparison(DocumentStateAccess.SHARED_WITH, AccessOperator.CONTAINS_ANY, listOf("g1", "g2")),
+            Comparison(DocumentStateAccess.SHARED_WITH, AccessOperator.CONTAINS_ANY, listOf("a", "b")),
+            Comparison(DocumentStateAccess.SHARED_WITH, AccessOperator.IS_EMPTY),
+            Comparison(DocumentStateAccess.TIER, AccessOperator.EQUAL, listOf(3)),
+            Comparison(DocumentStateAccess.SCORE, AccessOperator.EQUAL, listOf(100L)),
+            Comparison(DocumentStateAccess.PUBLIC, AccessOperator.EQUAL, listOf(true)),
+            Comparison(DocumentStateAccess.LEVEL, AccessOperator.EQUAL, listOf(Level.HIGH)),
+            Comparison(DocumentStateAccess.TIERS, AccessOperator.CONTAINS, listOf(2)),
+            Not(Unknown),
+            ScopeAccess.of(Scope("bob", "s-1")),
+            Allowed,
+            Denied,
+        )
+    }
+
+    @Test
+    fun `declarative enum rule preserves enum constant locally and ownerAndSpace honors Ownership`() {
+        val levelOnly = accessPolicy<DocumentState> {
+            readWrite(DocumentStateAccess.LEVEL eq Level.HIGH)
+        }
+        levelOnly.read(bob, Ownership.OWNER).allows { Level.HIGH }.assert().isTrue()
+        levelOnly.read(bob, Ownership.OWNER).allows { Level.LOW }.assert().isFalse()
+
+        val scoped = accessPolicy<DocumentState> { readWrite(ownerAndSpace()) }
+        scoped.read(bob, Ownership.TENANT).assert().isEqualTo(ScopeAccess.of(Scope(spaceId = "s-1")))
+        scoped.read(bob, Ownership.OWNER).assert().isEqualTo(ScopeAccess.of(Scope("bob", "s-1")))
+    }
+
+    @Test
+    fun `duplicate declarative and closure predicates are refused`() {
+        assertThrownBy<IllegalArgumentException> {
+            accessPolicy<DocumentState> {
+                read(allowAll())
+                read { allowAll() }
+                write(denyAll())
+            }
+        }.hasMessageContaining("two read predicates")
+        assertThrownBy<IllegalArgumentException> {
+            accessPolicy<DocumentState> {
+                read { allowAll() }
+                read(allowAll())
+                write(denyAll())
+            }
+        }.hasMessageContaining("two read predicates")
+        assertThrownBy<IllegalArgumentException> {
+            accessPolicy<DocumentState> {
+                read(allowAll())
+                write(denyAll())
+                write { denyAll() }
+            }
+        }.hasMessageContaining("two write predicates")
+    }
+
+    @Test
+    fun `policyDigest is deterministic and changes when rule changes`() {
+        val first = accessPolicy<DocumentState> {
+            read(DocumentStateAccess.DEPARTMENT eq callerClaim("dept"))
+            write(denyAll())
+        }
+        val second = accessPolicy<DocumentState> {
+            read(DocumentStateAccess.DEPARTMENT eq callerClaim("dept"))
+            write(denyAll())
+        }
+        val differentRead = accessPolicy<DocumentState> {
+            read(DocumentStateAccess.DEPARTMENT eq callerClaim("other"))
+            write(denyAll())
+        }
+        val differentWrite = accessPolicy<DocumentState> {
+            read(DocumentStateAccess.DEPARTMENT eq callerClaim("dept"))
+            write(allowAll())
+        }
+        first.policyDigest.assert().isEqualTo(second.policyDigest)
+        first.policyDigest.assert().isNotEqualTo(differentRead.policyDigest)
+        first.policyDigest.assert().isNotEqualTo(differentWrite.policyDigest)
+    }
+
+    @Test
+    fun `AccessRule and AccessValue enforce structural invariants`() {
+        assertThrownBy<IllegalArgumentException> { AccessRule.HasRole(" ") }
+        assertThrownBy<IllegalArgumentException> { AccessValue.CallerClaim("") }
+        assertThrownBy<IllegalArgumentException> { AccessValue.CallerClaims("  ") }
+        assertThrownBy<IllegalArgumentException> { AccessValue.Literal(3.14) }
+        assertThrownBy<IllegalArgumentException> { AccessValue.Literals(listOf("ok", 3.14)) }
+        assertThrownBy<IllegalArgumentException> {
+            AccessRule.Comparison("", AccessValueType.STRING, AccessOperator.IS_NULL)
+        }
+        assertThrownBy<IllegalArgumentException> {
+            AccessRule.Comparison("owner", AccessValueType.INT, AccessOperator.EQUAL, AccessValue.Literal(1))
+        }
+        assertThrownBy<IllegalArgumentException> {
+            AccessRule.Comparison("owner", AccessValueType.STRING, AccessOperator.IS_EMPTY)
+        }
+        assertThrownBy<IllegalArgumentException> {
+            AccessRule.Comparison("tier", AccessValueType.INT, AccessOperator.STARTS_WITH, AccessValue.Literal("a"))
+        }
+        assertThrownBy<IllegalArgumentException> {
+            AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.IS_NULL, AccessValue.Literal("x"))
+        }
+        assertThrownBy<IllegalArgumentException> {
+            AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.EQUAL, null)
+        }
+        assertThrownBy<IllegalArgumentException> {
+            AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.EQUAL, AccessValue.CallerClaims("d"))
+        }
+        assertThrownBy<IllegalArgumentException> {
+            AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.IN, AccessValue.CallerClaim("d"))
+        }
+        assertThrownBy<IllegalArgumentException> {
+            AccessRule.Comparison("tier", AccessValueType.INT, AccessOperator.EQUAL, AccessValue.Literal("not-int"))
+        }
+        assertThrownBy<IllegalArgumentException> {
+            AccessRule.Comparison(
+                "tier",
+                AccessValueType.INT,
+                AccessOperator.IN,
+                AccessValue.Literals(listOf(1, "bad")),
+            )
+        }
+    }
+
+    @Test
+    fun `AccessRule and AccessValue preserve value semantics and defensive copies`() {
+        val claim = AccessValue.CallerClaim("dept")
+        claim.assert().isEqualTo(AccessValue.CallerClaim("dept")).isNotEqualTo(AccessValue.CallerClaim("org"))
+        claim.hashCode().assert().isEqualTo(AccessValue.CallerClaim("dept").hashCode())
+        claim.toString().assert().isNotBlank()
+
+        val claims = AccessValue.CallerClaims("depts")
+        claims.assert().isEqualTo(AccessValue.CallerClaims("depts")).isNotEqualTo(AccessValue.CallerClaims("other"))
+        claims.hashCode().assert().isEqualTo(AccessValue.CallerClaims("depts").hashCode())
+        claims.toString().assert().isNotBlank()
+
+        val lit = AccessValue.Literal("sales")
+        lit.assert().isEqualTo(AccessValue.Literal("sales")).isNotEqualTo(AccessValue.Literal("hr"))
+        lit.hashCode().assert().isEqualTo(AccessValue.Literal("sales").hashCode())
+        lit.toString().assert().isNotBlank()
+
+        val mutableValues = mutableListOf<Any>("a", "b")
+        val lits = AccessValue.Literals(mutableValues)
+        mutableValues.add("c")
+        lits.values.assert().containsExactly("a", "b")
+        lits.assert().isEqualTo(AccessValue.Literals(listOf("a", "b")))
+        lits.hashCode().assert().isEqualTo(AccessValue.Literals(listOf("a", "b")).hashCode())
+        lits.toString().assert().isNotBlank()
+
+        val role = AccessRule.HasRole("auditor")
+        role.assert().isEqualTo(AccessRule.HasRole("auditor")).isNotEqualTo(AccessRule.HasRole("admin"))
+        role.hashCode().assert().isEqualTo(AccessRule.HasRole("auditor").hashCode())
+        role.toString().assert().isNotBlank()
+
+        val cmp = AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim)
+        cmp.assert().isEqualTo(AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim))
+        cmp.hashCode().assert().isEqualTo(
+            AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.EQUAL, claim).hashCode(),
+        )
+        cmp.toString().assert().isNotBlank()
+        AccessRule.Comparison("dept", AccessValueType.STRING, AccessOperator.IS_NULL).toString().assert().isNotBlank()
+
+        val notRule = AccessRule.Not(cmp)
+        notRule.assert().isEqualTo(AccessRule.Not(cmp)).isNotEqualTo(AccessRule.Not(AccessRule.Allow))
+        notRule.hashCode().assert().isEqualTo(AccessRule.Not(cmp).hashCode())
+        notRule.toString().assert().isNotBlank()
+
+        val mutableRules = mutableListOf<AccessRule>(cmp)
+        val all = AccessRule.AllOf(mutableRules)
+        val any = AccessRule.AnyOf(mutableRules)
+        mutableRules.add(AccessRule.Allow)
+        all.rules.assert().containsExactly(cmp)
+        any.rules.assert().containsExactly(cmp)
+        all.assert().isEqualTo(AccessRule.AllOf(listOf(cmp)))
+        any.assert().isEqualTo(AccessRule.AnyOf(listOf(cmp)))
+        all.hashCode().assert().isEqualTo(AccessRule.AllOf(listOf(cmp)).hashCode())
+        any.hashCode().assert().isEqualTo(AccessRule.AnyOf(listOf(cmp)).hashCode())
+        all.toString().assert().isNotBlank()
+        any.toString().assert().isNotBlank()
+
+        listOf(
+            AccessRule.Allow,
+            AccessRule.Deny,
+            AccessRule.OwnerAndSpace,
+            AccessValue.CallerSubject,
+            AccessValue.CallerTenant,
+            AccessValue.CallerOwner,
+            AccessValue.CallerSpace,
+            AccessValue.CallerApp,
+        ).forEach { it.toString().assert().isNotBlank() }
+    }
+}

@@ -770,6 +770,26 @@ public final class me/ahoo/wow/query/observe/QueryObserver$Companion {
 	public final fun of (Ljava/util/List;)Lme/ahoo/wow/query/observe/QueryObserver;
 }
 
+public final class me/ahoo/wow/query/policy/AccessRuleEvaluator {
+	public static final field INSTANCE Lme/ahoo/wow/query/policy/AccessRuleEvaluator;
+	public static final fun evaluate (Lme/ahoo/wow/api/access/AccessRule;Lme/ahoo/wow/api/caller/Caller;)Lme/ahoo/wow/api/access/AccessPredicate;
+	public static final fun evaluate (Lme/ahoo/wow/api/access/AccessRule;Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/aggregate/Ownership;)Lme/ahoo/wow/api/access/AccessPredicate;
+	public static synthetic fun evaluate$default (Lme/ahoo/wow/api/access/AccessRule;Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/aggregate/Ownership;ILjava/lang/Object;)Lme/ahoo/wow/api/access/AccessPredicate;
+}
+
+public final class me/ahoo/wow/query/policy/AccessRuleJson {
+	public static final field INSTANCE Lme/ahoo/wow/query/policy/AccessRuleJson;
+	public static final fun digest (Lme/ahoo/wow/api/access/AccessPolicy;)Ljava/lang/String;
+	public static final fun digest (Lme/ahoo/wow/api/access/AccessRule;)Ljava/lang/String;
+	public static final fun digest (Lme/ahoo/wow/api/access/AccessRule;Lme/ahoo/wow/api/access/AccessRule;)Ljava/lang/String;
+	public static final fun fromJson (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessRule;
+	public static final fun fromJsonNode (Ltools/jackson/databind/JsonNode;)Lme/ahoo/wow/api/access/AccessRule;
+	public static final fun toCanonicalJson (Lme/ahoo/wow/api/access/AccessRule;)Ljava/lang/String;
+	public static final fun toCanonicalPolicyJson (Lme/ahoo/wow/api/access/AccessPolicy;)Ljava/lang/String;
+	public static final fun toCanonicalPolicyJson (Lme/ahoo/wow/api/access/AccessRule;Lme/ahoo/wow/api/access/AccessRule;)Ljava/lang/String;
+	public static final fun toJsonNode (Lme/ahoo/wow/api/access/AccessRule;)Ltools/jackson/databind/node/ObjectNode;
+}
+
 public final class me/ahoo/wow/query/policy/ReadAction {
 	public static final field Companion Lme/ahoo/wow/query/policy/ReadAction$Companion;
 	public fun equals (Ljava/lang/Object;)Z

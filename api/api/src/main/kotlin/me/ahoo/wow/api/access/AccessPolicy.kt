@@ -33,8 +33,29 @@ class AccessPolicy<S : Any> @InternalWowApi constructor(
     val aggregate: AggregateType?,
     private val read: AccessScope<S>.(Caller) -> AccessPredicate,
     private val write: AccessScope<S>.(Caller) -> AccessPredicate,
+    /** The declarative read rule IR when `read(AccessRule)` was used, or null when a Kotlin closure was used. */
+    val readRule: AccessRule? = null,
+    /** The declarative write rule IR when `write(AccessRule)` was used, or null when a Kotlin closure was used. */
+    val writeRule: AccessRule? = null,
 ) {
     private val scopes = Ownership.entries.associateWith { AccessScope<S>(it) }
+
+    /**
+     * Whether both read and write predicates are declarative [AccessRule] IR ([AccessPolicyMode.DECLARATIVE]),
+     * or at least one uses a Kotlin closure ([AccessPolicyMode.DELEGATED]).
+     */
+    val policyMode: AccessPolicyMode =
+        if (readRule != null && writeRule != null) AccessPolicyMode.DECLARATIVE else AccessPolicyMode.DELEGATED
+
+    /**
+     * Deterministic lowercase SHA-256 hex digest of the canonical declarative policy IR when [policyMode] is
+     * [AccessPolicyMode.DECLARATIVE], or null when [policyMode] is [AccessPolicyMode.DELEGATED].
+     */
+    val policyDigest: String? = if (readRule != null && writeRule != null) {
+        sha256Hex(canonicalAccessPolicyJson(readRule, writeRule))
+    } else {
+        null
+    }
 
     /** What [caller] may read of the aggregates, whose [ownership] is the aggregate's ([AccessScope.ownerAndSpace]). */
     fun read(caller: Caller, ownership: Ownership): AccessPredicate = scopes.getValue(ownership).read(caller)
@@ -88,17 +109,40 @@ class AccessPolicyBuilder<S : Any> internal constructor(
 ) {
     private var read: (AccessScope<S>.(Caller) -> AccessPredicate)? = null
     private var write: (AccessScope<S>.(Caller) -> AccessPredicate)? = null
+    private var readRule: AccessRule? = null
+    private var writeRule: AccessRule? = null
+    private val registeredAttributes: MutableMap<String, AccessAttribute<S, *>> = LinkedHashMap()
 
     /** What a caller may read of the aggregates. */
     fun read(predicate: AccessScope<S>.(Caller) -> AccessPredicate) {
-        require(read == null) { "The access policy of ${stateType.name} gives two read predicates." }
+        require(read == null && readRule == null) {
+            "The access policy of ${stateType.name} gives two read predicates."
+        }
         read = predicate
     }
 
-    /** What a caller may change of the aggregates; `write { denyAll() }` for none. */
+    /** What a caller may read of the aggregates, as a declarative [AccessRule] IR. */
+    fun read(rule: AccessRule) {
+        require(read == null && readRule == null) {
+            "The access policy of ${stateType.name} gives two read predicates."
+        }
+        readRule = rule
+    }
+
+    /** What a caller may change of the aggregates; `write { denyAll() }` or `write(denyAll())` for none. */
     fun write(predicate: AccessScope<S>.(Caller) -> AccessPredicate) {
-        require(write == null) { "The access policy of ${stateType.name} gives two write predicates." }
+        require(write == null && writeRule == null) {
+            "The access policy of ${stateType.name} gives two write predicates."
+        }
         write = predicate
+    }
+
+    /** What a caller may change of the aggregates, as a declarative [AccessRule] IR; `write(denyAll())` for none. */
+    fun write(rule: AccessRule) {
+        require(write == null && writeRule == null) {
+            "The access policy of ${stateType.name} gives two write predicates."
+        }
+        writeRule = rule
     }
 
     /** What a caller may read and change of the aggregates alike. */
@@ -107,17 +151,133 @@ class AccessPolicyBuilder<S : Any> internal constructor(
         write(predicate)
     }
 
+    /** What a caller may read and change of the aggregates alike, as a declarative [AccessRule] IR. */
+    fun readWrite(rule: AccessRule) {
+        read(rule)
+        write(rule)
+    }
+
+    /** The first value of the caller's claim [name] (`caller.claim(name)`). */
+    fun callerClaim(name: String): AccessValue.Single = AccessValue.CallerClaim(name)
+
+    /** The values of the caller's claim [name] (`caller.claims(name)`). */
+    fun callerClaims(name: String): AccessValue.Multiple = AccessValue.CallerClaims(name)
+
+    /** The caller's subject (`caller.subject`). */
+    fun callerSubject(): AccessValue.Single = AccessValue.CallerSubject
+
+    /** The caller's tenant (`caller.tenantId`). */
+    fun callerTenant(): AccessValue.Single = AccessValue.CallerTenant
+
+    /** The owner of the caller's scope (`caller.scope.ownerId`). */
+    fun callerOwner(): AccessValue.Single = AccessValue.CallerOwner
+
+    /** The space of the caller's scope (`caller.scope.spaceId`). */
+    fun callerSpace(): AccessValue.Single = AccessValue.CallerSpace
+
+    /** The caller's application (`caller.app`). */
+    fun callerApp(): AccessValue.Single = AccessValue.CallerApp
+
+    /** Every aggregate when the caller holds [role] (`caller.hasRole(role)`), none otherwise. */
+    fun callerHasRole(role: String): AccessRule = AccessRule.HasRole(role)
+
+    /** The attribute's value equals [value] (a caller value). */
+    infix fun AccessAttribute.Single<S, String>.eq(value: AccessValue.Single): AccessRule =
+        compareRule(this, AccessOperator.EQUAL, value)
+
+    /** The attribute's value equals the literal [value]. */
+    infix fun <V : Any> AccessAttribute.Single<S, V>.eq(value: V): AccessRule =
+        compareRule(this, AccessOperator.EQUAL, AccessValue.Literal(toRuleScalar(value)))
+
+    /** The attribute's value is one of [values] (a caller multi-value). */
+    infix fun AccessAttribute.Single<S, String>.isIn(values: AccessValue.Multiple): AccessRule =
+        compareRule(this, AccessOperator.IN, values)
+
+    /** The attribute's value is one of the literal [values]. */
+    infix fun <V : Any> AccessAttribute.Single<S, V>.isIn(values: Collection<V>): AccessRule =
+        compareRule(this, AccessOperator.IN, AccessValue.Literals(values.map(::toRuleScalar).distinct()))
+
+    /** The attribute's string value starts with [prefix] (a caller value). */
+    infix fun AccessAttribute.Single<S, String>.startsWith(prefix: AccessValue.Single): AccessRule =
+        compareRule(this, AccessOperator.STARTS_WITH, prefix)
+
+    /** The attribute's string value starts with the literal [prefix]. */
+    infix fun AccessAttribute.Single<S, String>.startsWith(prefix: String): AccessRule =
+        compareRule(this, AccessOperator.STARTS_WITH, AccessValue.Literal(prefix))
+
+    /** The aggregate has no value of the attribute. */
+    fun AccessAttribute.Single<S, *>.isNull(): AccessRule =
+        compareRule(this, AccessOperator.IS_NULL, null)
+
+    /** The attribute's values contain [value] (a caller value). */
+    infix fun AccessAttribute.Multiple<S, String>.contains(value: AccessValue.Single): AccessRule =
+        compareRule(this, AccessOperator.CONTAINS, value)
+
+    /** The attribute's values contain the literal [value]. */
+    infix fun <V : Any> AccessAttribute.Multiple<S, V>.contains(value: V): AccessRule =
+        compareRule(this, AccessOperator.CONTAINS, AccessValue.Literal(toRuleScalar(value)))
+
+    /** The attribute's values contain any of [values] (a caller multi-value). */
+    infix fun AccessAttribute.Multiple<S, String>.containsAny(values: AccessValue.Multiple): AccessRule =
+        compareRule(this, AccessOperator.CONTAINS_ANY, values)
+
+    /** The attribute's values contain any of the literal [values]. */
+    infix fun <V : Any> AccessAttribute.Multiple<S, V>.containsAny(values: Collection<V>): AccessRule =
+        compareRule(this, AccessOperator.CONTAINS_ANY, AccessValue.Literals(values.map(::toRuleScalar).distinct()))
+
+    /** The attribute holds no value. */
+    fun AccessAttribute.Multiple<S, *>.isEmpty(): AccessRule =
+        compareRule(this, AccessOperator.IS_EMPTY, null)
+
+    /** Each of [rules] holds; always when none is given. */
+    fun allOf(vararg rules: AccessRule): AccessRule = AccessRule.AllOf(rules.toList())
+
+    /** One of [rules] holds; never when none is given. */
+    fun anyOf(vararg rules: AccessRule): AccessRule = AccessRule.AnyOf(rules.toList())
+
+    /** [rule] does not hold, of a present value: an absent value grants neither way. */
+    fun not(rule: AccessRule): AccessRule = AccessRule.Not(rule)
+
+    /** Every aggregate: public data, said explicitly. */
+    fun allowAll(): AccessRule = AccessRule.Allow
+
+    /** No aggregate: `write(denyAll())` for one no caller changes. */
+    fun denyAll(): AccessRule = AccessRule.Deny
+
+    /** The default rule ([ScopeAccess]): the caller's owner and space, narrowed by the aggregate's ownership. */
+    fun ownerAndSpace(): AccessRule = AccessRule.OwnerAndSpace
+
+    private fun compareRule(
+        attribute: AccessAttribute<S, *>,
+        operator: AccessOperator,
+        value: AccessValue?,
+    ): AccessRule {
+        registeredAttributes[attribute.name] = attribute
+        return AccessRule.Comparison(attribute.name, accessValueTypeOf(attribute.type), operator, value)
+    }
+
     internal fun build(): AccessPolicy<S> {
-        val read = requireNotNull(read) {
-            "The access policy of ${stateType.name} gives no read predicate: give read { … }, or readWrite { … } " +
-                "for one predicate of reading and changing."
+        val attributes = registeredAttributes.toMap()
+        val readRule = this.readRule
+        val writeRule = this.writeRule
+        val readPredicate: AccessScope<S>.(Caller) -> AccessPredicate = if (readRule != null) {
+            { caller -> evaluateAccessRule(readRule, caller, ownership, attributes) }
+        } else {
+            requireNotNull(read) {
+                "The access policy of ${stateType.name} gives no read predicate: give read { … }, read(…), or " +
+                    "readWrite { … } for one predicate of reading and changing."
+            }
         }
-        val write = requireNotNull(write) {
-            "The access policy of ${stateType.name} gives no write predicate: nothing is granted by omission. Give " +
-                "write { … }, readWrite { … } for one predicate of reading and changing, or write { denyAll() } " +
-                "for an aggregate no caller changes."
+        val writePredicate: AccessScope<S>.(Caller) -> AccessPredicate = if (writeRule != null) {
+            { caller -> evaluateAccessRule(writeRule, caller, ownership, attributes) }
+        } else {
+            requireNotNull(write) {
+                "The access policy of ${stateType.name} gives no write predicate: nothing is granted by omission. " +
+                    "Give write { … }, write(…), readWrite { … } for one predicate of reading and changing, or " +
+                    "write { denyAll() } for an aggregate no caller changes."
+            }
         }
-        return AccessPolicy(stateType, aggregate, read, write)
+        return AccessPolicy(stateType, aggregate, readPredicate, writePredicate, readRule, writeRule)
     }
 }
 
@@ -127,7 +287,7 @@ class AccessPolicyBuilder<S : Any> internal constructor(
  * caller does not hold, a null or no values, denies ([AccessPredicate.Unknown]), as does one of a value the aggregate
  * does not have. A node builds it for the aggregate the policy governs, of that aggregate's [ownership].
  */
-class AccessScope<S : Any> internal constructor(private val ownership: Ownership) {
+class AccessScope<S : Any> internal constructor(internal val ownership: Ownership) {
     /** The attribute's value is [value]. */
     infix fun <V : Any> AccessAttribute.Single<S, V>.eq(value: V?): AccessPredicate =
         compare(this, AccessOperator.EQUAL, listOfNotNull(value))
