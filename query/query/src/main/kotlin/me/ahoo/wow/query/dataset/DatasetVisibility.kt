@@ -31,10 +31,11 @@ fun interface DatasetVisibility {
         /**
          * What the scope policy lets the caller read: a tenantless dataset is seen by the callers of its tenant,
          * the default tenant ([Caller.DEFAULT_TENANT], not the platform tenant), only (and by a cross-tenant caller
-         * that reads it), since
-         * any other tenant's queries of it match nothing; and a caller whose principal sets an owner or a space sees only the datasets with that column,
-         * since its queries of any other fail closed (`UNKNOWN_FIELD`). Every query of a dataset the caller sees is
-         * restricted to its tenant, owner and space.
+         * that reads it), since any other tenant's queries of it match nothing; and a caller whose principal sets an
+         * owner or a space sees only the datasets with that column — or datasets bound to an aggregate via
+         * [QueryDatasetScope.access], whose rows are governed through that aggregate instead of literal owner/space
+         * columns — since its queries of any other fail closed (`UNKNOWN_FIELD`). Every query of a dataset the caller
+         * sees is restricted to its tenant, owner, space, or bound aggregate's access policy.
          */
         @JvmField
         val DEFAULT: DatasetVisibility = DatasetVisibility { dataset, caller ->
@@ -42,9 +43,11 @@ fun interface DatasetVisibility {
             val fixed = scope.fixedTenantId
             val tenant = fixed == null ||
                 caller.crossTenant?.covers(fixed) ?: (caller.tenantId == null || caller.tenantId == fixed)
-            tenant &&
-                (caller.principal.ownerId == null || scope.owner != null) &&
-                (caller.principal.spaceId == null || scope.space != null)
+            tenant && (
+                scope.access != null ||
+                    (caller.principal.ownerId == null || scope.owner != null) &&
+                    (caller.principal.spaceId == null || scope.space != null)
+                )
         }
     }
 }

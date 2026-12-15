@@ -30,6 +30,16 @@ class DatasetQueryModelProfile internal constructor(val dataset: QueryDataset) :
     override val identityField: QueryField<*>?
         get() = dataset.identity
 
+    /**
+     * A dataset's identity is unique within its tenant, so a cursor orders by the tenant column (when present) before
+     * the identity column: a cross-tenant cursor cannot skip a record that shares an identity with one in another
+     * tenant.
+     */
+    override val cursorUniqueKey: List<QueryField<*>>
+        get() = dataset.identity?.let { identity ->
+            listOfNotNull(dataset.scope.tenant, identity).distinct()
+        }.orEmpty()
+
     override val payloadField: QueryField<*>?
         get() = null
 

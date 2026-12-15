@@ -70,7 +70,7 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
         val admitted = QueryAdmission.Trusted.cursor(query, micros.schema)
         // A millisecond epoch, the form this backend wrote before its positions kept their precision.
         val failure = runCatching {
-            micros.backend.page(admitted, PageWindow.Keyset(CursorPosition(listOf(1_767_225_600_000L, "u1")), 1))
+            micros.backend.page(admitted, PageWindow.Keyset(CursorPosition(listOf(1_767_225_600_000L, "t1", "u1")), 1))
         }.exceptionOrNull()
         (failure as QueryRequestException).violation.assert().isEqualTo(QueryViolation.InvalidCursor)
     }

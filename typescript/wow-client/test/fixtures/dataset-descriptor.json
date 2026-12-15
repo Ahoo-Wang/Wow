@@ -1,6 +1,6 @@
 {
   "model" : "dataset",
-  "version" : "sha256:f8d41c7b0cbc96daadf1808b95870575852f2490276a4a6eb13d17269cb657b9",
+  "version" : "sha256:e974a7982b205dc1afa2710ffdd2f40e5730229e9489af73e6c7bee8fabcbf97",
   "timeZone" : "Z",
   "record" : {
     "identity" : "id",
@@ -236,6 +236,6 @@
   "constraints" : [ {
     "type" : "cursor-unique-sort",
     "appended" : "id",
-    "fields" : [ "id" ]
+    "fields" : [ "tenant", "id" ]
   } ]
 }

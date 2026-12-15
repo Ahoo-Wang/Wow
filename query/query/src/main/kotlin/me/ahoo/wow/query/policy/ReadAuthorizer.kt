@@ -141,3 +141,13 @@ internal suspend fun ReadAuthorizer.authorizeOrThrow(caller: QueryCaller, read: 
         throw ReadDeniedException(decision.code, decision.message)
     }
 }
+
+/**
+ * Asks this authorizer whether [caller] may make [read]; trusted in-process code, which reads with no caller, is
+ * allowed.
+ */
+internal suspend fun ReadAuthorizer.allows(caller: QueryCaller, read: () -> ReadAction): Boolean {
+    if (this === ReadAuthorizer.ALLOW_ALL) return true
+    val who = caller.caller ?: return true
+    return authorize(who, read()) is Authorization.Allowed
+}

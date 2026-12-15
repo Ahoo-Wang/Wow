@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "dataset",
-  "version" : "sha256:7098b693d8f9be8980fa4e49a7c9587e415cbbec9dec4a6d56b0308c68b1a9ec",
+  "version" : "sha256:bab11d15a0e2b24e8c74d3972b00d8ccbb5beac4ff643caa3e38925c9d22c139",
   "timeZone" : "Z",
   "record" : {
     "identity" : "order_id",
@@ -169,7 +169,7 @@ Files from the user's project, shown inline:
   "constraints" : [ {
     "type" : "cursor-unique-sort",
     "appended" : "order_id",
-    "fields" : [ "order_id" ]
+    "fields" : [ "tenant_id", "order_id" ]
   } ]
 }
 ```

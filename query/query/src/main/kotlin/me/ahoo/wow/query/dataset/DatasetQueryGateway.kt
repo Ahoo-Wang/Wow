@@ -48,6 +48,7 @@ import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.query.policy.allows
 import me.ahoo.wow.query.policy.authorizeOrThrow
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
@@ -264,6 +265,13 @@ internal class UnavailableDatasetQueryGateway(
 
     override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor =
         throw unavailable(QueryType.DESCRIBE, caller)
+
+    override suspend fun allowsDescribe(caller: QueryCaller): Boolean {
+        QueryTargets.checkSubject(caller)
+        return authorizer.allows(caller) {
+            ReadAction(aggregateType, QueryModel.DATASET, QueryType.DESCRIBE, caller.entry, caller.vouched)
+        }
+    }
 }
 
 /** The binding of [dataset]; a dataset these bindings do not serve fails with an [IllegalArgumentException]. */
