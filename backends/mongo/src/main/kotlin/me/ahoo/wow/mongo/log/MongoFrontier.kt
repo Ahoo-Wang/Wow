@@ -50,6 +50,8 @@ internal class MongoFrontier(
     private val collections: MongoLogCollections,
     private val sequencer: MongoSequencer,
     private val window: Int,
+    /** Maximum `$unionWith` branches per aggregation, keeping every pipeline below MongoDB's 1,000-stage limit (#8872). */
+    private val maxUnions: Int = UNIONS,
     /** The head of a partition ([MongoTailReads.headOf]): read first. */
     private val headOf: (Int) -> Long?,
 ) {
@@ -88,28 +90,21 @@ internal class MongoFrontier(
             Filters.lte(ID, positionId(partition, end)),
         )
         val position = Projections.include(SEQUENCE, GAP, GAP_TO)
-        val pipeline = listOf(
-            Aggregates.match(Filters.eq(ID, partition)),
-            Aggregates.project(
-                Projections.fields(Projections.excludeId(), Projections.include(MongoSequencer.BLOCKS, SEQUENCE)),
-            ),
-        ) + collections.known().map { collection ->
-            Aggregates.unionWith(
-                collection.name,
-                listOf(Aggregates.match(range), Aggregates.project(position), Aggregates.addFields(Field(BRANCH, 0))),
-            )
-        }
+        val branchStages =
+            listOf(Aggregates.match(range), Aggregates.project(position), Aggregates.addFields(Field(BRANCH, 0)))
         val streams = HashSet<Long>()
         val gaps = HashMap<Long, Long>()
         val sealed = HashSet<Long>()
         var counter: Document? = null
-        committedCounters.aggregate(pipeline).forEach { document ->
-            val sequence = document.getLong(SEQUENCE)
-            when {
-                document[BRANCH] == null -> counter = document
-                document.getString(GAP) == GAP_SEALED -> sealed += sequence
-                document.containsKey(GAP) -> gaps.merge(sequence, document.getLong(GAP_TO) ?: sequence, ::maxOf)
-                else -> streams += sequence
+        for ((batchIndex, batch) in collectionBatches(collections.known(), maxUnions).withIndex()) {
+            settledBatch(partition, batchIndex, batch, branchStages).forEach { document ->
+                val sequence = document.getLong(SEQUENCE)
+                when {
+                    document[BRANCH] == null -> counter = document
+                    document.getString(GAP) == GAP_SEALED -> sealed += sequence
+                    document.containsKey(GAP) -> gaps.merge(sequence, document.getLong(GAP_TO) ?: sequence, ::maxOf)
+                    else -> streams += sequence
+                }
             }
         }
         val blocks = sequencer.openBlocks(counter)
@@ -123,5 +118,22 @@ internal class MongoFrontier(
                 else -> return next
             }
         }
+    }
+
+    private fun settledBatch(
+        partition: Int,
+        batchIndex: Int,
+        batch: List<AggregateCollection>,
+        branchStages: List<org.bson.conversions.Bson>,
+    ): Iterable<Document> = if (batchIndex == 0) {
+        val pipeline = listOf(
+            Aggregates.match(Filters.eq(ID, partition)),
+            Aggregates.project(
+                Projections.fields(Projections.excludeId(), Projections.include(MongoSequencer.BLOCKS, SEQUENCE)),
+            ),
+        ) + batch.map { collection -> Aggregates.unionWith(collection.name, branchStages) }
+        committedCounters.aggregate(pipeline)
+    } else {
+        aggregateCollectionBatch(batch, baseIndex = 0) { _, _ -> branchStages }
     }
 }

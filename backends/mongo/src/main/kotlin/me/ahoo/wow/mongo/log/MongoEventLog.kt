@@ -206,7 +206,7 @@ class MongoEventLog(
 
     /** The frontiers of the partitions: the head, or the point below it nothing commits under any more. */
     private val frontiers =
-        MongoFrontier(committedCounters, collections, sequencer, options.tailBatch, tailReads::headOf)
+        MongoFrontier(committedCounters, collections, sequencer, options.tailBatch, headOf = tailReads::headOf)
 
     /** Where an aggregate's streams are found. */
     private val lookups = MongoLogLookups(partitions, documents)

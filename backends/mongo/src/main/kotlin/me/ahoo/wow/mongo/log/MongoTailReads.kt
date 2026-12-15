@@ -63,7 +63,13 @@ internal class MongoTailReads(
     private val mongos: Boolean = false,
     /** Finishes a half-sealed done block that every tail began past (#7650). */
     private val placeholders: MongoLogPlaceholders = MongoLogPlaceholders(sequencer, collections),
+    /** Maximum `$unionWith` branches per aggregation, keeping every pipeline below MongoDB's 1,000-stage limit (#8872). */
+    private val maxUnions: Int = UNIONS,
 ) {
+    init {
+        require(maxUnions >= 1) { "At least one union per batch is required." }
+    }
+
     /** When this log last warned of each collection an open block names that the registry does not list. */
     private val unlistedWarned = ConcurrentHashMap<String, TimeMark>()
 
@@ -180,20 +186,16 @@ internal class MongoTailReads(
     ): Map<Long, LogEntry> {
         if (known.isEmpty()) return emptyMap()
         val filter = confirmFilter(partition, sequences)
-        val first = known.first()
-        val pipeline = listOf(
-            Aggregates.match(filter),
-            Aggregates.addFields(Field(BRANCH, 0)),
-        ) + known.drop(1).withIndex().map { (offset, collection) ->
-            Aggregates.unionWith(
-                collection.name,
-                listOf(Aggregates.match(filter), Aggregates.addFields(Field(BRANCH, offset + 1))),
-            )
-        }
         val entries = HashMap<Long, LogEntry>()
-        first.committed.aggregate(session, pipeline).forEach { document ->
-            val branch = document.getInteger(BRANCH)
-            entries[document.getLong(SEQUENCE)] = documents.entryOf(known[branch].aggregate, document)
+        var baseIndex = 0
+        for (batch in known.chunked(maxUnions)) {
+            aggregateCollectionBatch(batch, baseIndex, session) { index, _ ->
+                listOf(Aggregates.match(filter), Aggregates.addFields(Field(BRANCH, index)))
+            }.forEach { document ->
+                val branch = document.getInteger(BRANCH)
+                entries[document.getLong(SEQUENCE)] = documents.entryOf(known[branch].aggregate, document)
+            }
+            baseIndex += batch.size
         }
         return entries
     }
@@ -239,32 +241,45 @@ internal class MongoTailReads(
             Filters.gt(ID, positionId(partition, last)),
             Filters.lte(ID, positionId(partition, end)),
         )
-        val pipeline = listOf(
-            Aggregates.match(Filters.eq(ID, partition)),
-            Aggregates.project(
-                Projections.fields(Projections.excludeId(), Projections.include(MongoSequencer.BLOCKS, SEQUENCE)),
-            ),
-        ) + known.withIndex().map { (index, collection) ->
-            Aggregates.unionWith(collection.name, listOf(Aggregates.match(range), Aggregates.addFields(Field(BRANCH, index))))
-        }
         val entries = HashMap<Long, LogEntry>()
         val gaps = HashMap<Long, Long>()
         val sealed = HashSet<Long>()
         var counter: Document? = null
-        val cursor = if (session != null) {
-            committedCounters.aggregate(session, pipeline)
-        } else {
-            committedCounters.aggregate(pipeline)
-        }
-        cursor.forEach { document ->
-            val branch = document.getInteger(BRANCH)
-            val sequence = document.getLong(SEQUENCE)
-            when {
-                branch == null -> counter = document
-                document.getString(GAP) == GAP_SEALED -> sealed += sequence
-                document.containsKey(GAP) -> gaps.merge(sequence, document.getLong(GAP_TO) ?: sequence, ::maxOf)
-                else -> entries[sequence] = documents.entryOf(known[branch].aggregate, document)
+        var baseIndex = 0
+        for ((batchIndex, batch) in collectionBatches(known, maxUnions).withIndex()) {
+            val cursor = if (batchIndex == 0) {
+                val pipeline = listOf(
+                    Aggregates.match(Filters.eq(ID, partition)),
+                    Aggregates.project(
+                        Projections.fields(Projections.excludeId(), Projections.include(MongoSequencer.BLOCKS, SEQUENCE)),
+                    ),
+                ) + batch.withIndex().map { (offset, collection) ->
+                    Aggregates.unionWith(
+                        collection.name,
+                        listOf(Aggregates.match(range), Aggregates.addFields(Field(BRANCH, offset))),
+                    )
+                }
+                if (session != null) {
+                    committedCounters.aggregate(session, pipeline)
+                } else {
+                    committedCounters.aggregate(pipeline)
+                }
+            } else {
+                aggregateCollectionBatch(batch, baseIndex, session) { index, _ ->
+                    listOf(Aggregates.match(range), Aggregates.addFields(Field(BRANCH, index)))
+                }
             }
+            cursor.forEach { document ->
+                val branch = document.getInteger(BRANCH)
+                val sequence = document.getLong(SEQUENCE)
+                when {
+                    branch == null -> counter = document
+                    document.getString(GAP) == GAP_SEALED -> sealed += sequence
+                    document.containsKey(GAP) -> gaps.merge(sequence, document.getLong(GAP_TO) ?: sequence, ::maxOf)
+                    else -> entries[sequence] = documents.entryOf(known[branch].aggregate, document)
+                }
+            }
+            baseIndex += batch.size
         }
         val partitionCounter = checkNotNull(counter) { "The log of $context has no counter of partition $partition." }
         val blocks = sequencer.openBlocks(partitionCounter)
@@ -437,6 +452,7 @@ internal class MongoTailReads(
      * needs (not where it lies).
      */
     private fun beyond(partition: Int, end: Long, known: List<AggregateCollection>): Boolean {
+        if (known.isEmpty()) return false
         val past = listOf(
             Aggregates.match(
                 Filters.and(
@@ -448,10 +464,12 @@ internal class MongoTailReads(
             Aggregates.limit(1),
             Aggregates.project(Projections.include(ID)),
         )
-        val pipeline = listOf(Aggregates.match(Filters.eq(ID, partition)), Aggregates.project(Projections.include(ID))) +
-            known.map { Aggregates.unionWith(it.name, past) }
-        // The counter, then whatever lies past the window.
-        return committedCounters.aggregate(pipeline).count() > 1
+        val prefix = listOf(Aggregates.match(Filters.eq(ID, partition)), Aggregates.project(Projections.include(ID)))
+        // The counter, then whatever lies past the window, batched to stay below the 1,000-stage limit (#8872).
+        return known.chunked(maxUnions).any { batch ->
+            val pipeline = prefix + batch.map { Aggregates.unionWith(it.name, past) }
+            committedCounters.aggregate(pipeline).count() > 1
+        }
     }
 
     tailrec fun headOf(partition: Int): Long? {
@@ -460,13 +478,21 @@ internal class MongoTailReads(
         var head: Long? = null
         var unknown = false
         var counted = false
-        for (document in committedCounters.aggregate(headPipeline(partition, known))) {
-            val sequence = document.getLong(SEQUENCE)
-            val id = document[ID]
-            when {
-                sequence != null -> head = maxOf(head ?: sequence, sequence)
-                id !is String -> counted = true
-                id !in names -> unknown = true
+        val highest = highestOf(partition)
+        for ((batchIndex, batch) in collectionBatches(known, maxUnions).withIndex()) {
+            val docs = if (batchIndex == 0) {
+                committedCounters.aggregate(headPipeline(partition, batch, highest))
+            } else {
+                aggregateCollectionBatch(batch, baseIndex = 0) { _, _ -> highest }
+            }
+            for (document in docs) {
+                val sequence = document.getLong(SEQUENCE)
+                val id = document[ID]
+                when {
+                    sequence != null -> head = maxOf(head ?: sequence, sequence)
+                    id !is String -> counted = true
+                    id !in names -> unknown = true
+                }
             }
         }
         check(counted) { "The log of $context has no counter of partition $partition." }
@@ -483,7 +509,7 @@ internal class MongoTailReads(
 
     /**
      * The head of each of [partitions], as [headOf] reads one: their counters, the context's registry entries and each
-     * of the known collections' highest stream in each partition, in one aggregation per [UNIONS] of those reads. A
+     * of the known collections' highest stream in each partition, in one aggregation per [maxUnions] of those reads. A
      * collection another node registered since this log last read the registry makes it read the registry and look
      * once more, and a partition without its counter is refused, as [headOf] refuses one.
      */
@@ -493,18 +519,26 @@ internal class MongoTailReads(
         val heads = partitions.associateWithTo(LinkedHashMap<Int, Long?>()) { null }
         val counted = HashSet<Int>()
         var unknown = false
-        val chunk = (UNIONS / known.size.coerceAtLeast(1)).coerceAtLeast(1)
-        for (part in partitions.distinct().chunked(chunk)) {
-            for (document in committedCounters.aggregate(headsPipeline(part, known))) {
-                val sequence = document.getLong(SEQUENCE)
-                val id = document[ID]
-                when {
-                    sequence != null -> {
-                        val partition = document.getInteger(PARTITION)
-                        heads[partition] = maxOf(heads[partition] ?: sequence, sequence)
+        val uniquePartitions = partitions.distinct()
+        for ((batchIndex, batch) in collectionBatches(known, maxUnions).withIndex()) {
+            val chunk = (maxUnions / batch.size.coerceAtLeast(1)).coerceAtLeast(1)
+            for (part in uniquePartitions.chunked(chunk)) {
+                val docs = if (batchIndex == 0) {
+                    committedCounters.aggregate(headsPipeline(part, batch))
+                } else {
+                    headsCollectionBatch(part, batch)
+                }
+                for (document in docs) {
+                    val sequence = document.getLong(SEQUENCE)
+                    val id = document[ID]
+                    when {
+                        sequence != null -> {
+                            val partition = document.getInteger(PARTITION)
+                            heads[partition] = maxOf(heads[partition] ?: sequence, sequence)
+                        }
+                        id is Int -> counted += id
+                        id is String && id !in names -> unknown = true
                     }
-                    id is Int -> counted += id
-                    id is String && id !in names -> unknown = true
                 }
             }
         }
@@ -519,6 +553,26 @@ internal class MongoTailReads(
         }
         logger.info { "The log of $context found the collections $found, registered by another node; it reads them now." }
         return headsOf(partitions)
+    }
+
+    /** Reads the highest stream of each partition in [partitions] across a non-empty subsequent collection [batch]. */
+    private fun headsCollectionBatch(
+        partitions: List<Int>,
+        batch: List<AggregateCollection>,
+    ): Iterable<Document> {
+        val projection = Projections.include(SEQUENCE, PARTITION)
+        val firstPartition = partitions.first()
+        val firstCollection = batch.first()
+        val unions = buildList {
+            for (partition in partitions) {
+                val highest = highestOf(partition, projection)
+                for (collection in batch) {
+                    if (partition == firstPartition && collection === firstCollection) continue
+                    add(Aggregates.unionWith(collection.name, highest))
+                }
+            }
+        }
+        return firstCollection.committed.aggregate(highestOf(firstPartition, projection) + unions)
     }
 
     /** The counters of [partitions], the context's registry, then each of [known]'s highest stream in each partition. */
@@ -554,8 +608,11 @@ internal class MongoTailReads(
      * in one aggregation over the counters: an entry this log does not know is a collection registered since it last
      * read the registry, and no counter is a damaged store.
      */
-    private fun headPipeline(partition: Int, known: List<AggregateCollection>): List<Bson> {
-        val highest = highestOf(partition)
+    private fun headPipeline(
+        partition: Int,
+        known: List<AggregateCollection>,
+        highest: List<Bson>,
+    ): List<Bson> {
         val registry =
             listOf(Aggregates.match(Filters.eq(CONTEXT, context)), Aggregates.project(Projections.include(ID)))
         return listOf(
@@ -631,7 +688,7 @@ private val logger = KotlinLogging.logger(MongoEventLog::class.java.name)
  * collection. MongoDB refuses a pipeline of more than 1,000 stages by default (`internalPipelineLengthLimit`), so the
  * partitions are read in chunks that keep each well below it.
  */
-private const val UNIONS = 500
+internal const val UNIONS = 500
 
 /** How often a log warns again of one collection an open block names that the registry does not list. */
 private val UNLISTED_REPEAT = 1.minutes
