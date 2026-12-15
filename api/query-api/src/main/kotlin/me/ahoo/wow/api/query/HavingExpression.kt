@@ -16,6 +16,7 @@ package me.ahoo.wow.api.query
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import java.math.BigDecimal
+import java.math.BigInteger
 
 /**
  * A condition on an aggregation's groups, read after their metrics are computed.
@@ -24,6 +25,98 @@ import java.math.BigDecimal
  */
 @ExperimentalWowApi
 sealed interface HavingExpression {
+    /** Both this expression and [other] hold. */
+    infix fun and(other: HavingExpression): HavingExpression = And(listOf(this, other))
+
+    /** Either this expression or [other] holds. */
+    infix fun or(other: HavingExpression): HavingExpression = Or(listOf(this, other))
+
+    companion object {
+        @JvmStatic
+        fun eq(metric: String, value: BigDecimal): Condition = Condition(metric, ComparisonOperator.EQ, value)
+
+        @JvmStatic
+        fun eq(metric: String, value: Double): Condition = Condition.of(metric, ComparisonOperator.EQ, value)
+
+        @JvmStatic
+        fun eq(metric: String, value: Long): Condition = Condition.of(metric, ComparisonOperator.EQ, value)
+
+        @JvmStatic
+        fun ne(metric: String, value: BigDecimal): Condition = Condition(metric, ComparisonOperator.NE, value)
+
+        @JvmStatic
+        fun ne(metric: String, value: Double): Condition = Condition.of(metric, ComparisonOperator.NE, value)
+
+        @JvmStatic
+        fun ne(metric: String, value: Long): Condition = Condition.of(metric, ComparisonOperator.NE, value)
+
+        @JvmStatic
+        fun gt(metric: String, value: BigDecimal): Condition = Condition(metric, ComparisonOperator.GT, value)
+
+        @JvmStatic
+        fun gt(metric: String, value: Double): Condition = Condition.of(metric, ComparisonOperator.GT, value)
+
+        @JvmStatic
+        fun gt(metric: String, value: Long): Condition = Condition.of(metric, ComparisonOperator.GT, value)
+
+        @JvmStatic
+        fun gte(metric: String, value: BigDecimal): Condition = Condition(metric, ComparisonOperator.GTE, value)
+
+        @JvmStatic
+        fun gte(metric: String, value: Double): Condition = Condition.of(metric, ComparisonOperator.GTE, value)
+
+        @JvmStatic
+        fun gte(metric: String, value: Long): Condition = Condition.of(metric, ComparisonOperator.GTE, value)
+
+        @JvmStatic
+        fun lt(metric: String, value: BigDecimal): Condition = Condition(metric, ComparisonOperator.LT, value)
+
+        @JvmStatic
+        fun lt(metric: String, value: Double): Condition = Condition.of(metric, ComparisonOperator.LT, value)
+
+        @JvmStatic
+        fun lt(metric: String, value: Long): Condition = Condition.of(metric, ComparisonOperator.LT, value)
+
+        @JvmStatic
+        fun lte(metric: String, value: BigDecimal): Condition = Condition(metric, ComparisonOperator.LTE, value)
+
+        @JvmStatic
+        fun lte(metric: String, value: Double): Condition = Condition.of(metric, ComparisonOperator.LTE, value)
+
+        @JvmStatic
+        fun lte(metric: String, value: Long): Condition = Condition.of(metric, ComparisonOperator.LTE, value)
+
+        @JvmStatic
+        fun between(metric: String, lower: BigDecimal, upper: BigDecimal): Between = Between(metric, lower, upper)
+
+        @JvmStatic
+        fun between(metric: String, lower: Double, upper: Double): Between = Between.of(metric, lower, upper)
+
+        @JvmStatic
+        fun between(metric: String, lower: Long, upper: Long): Between = Between.of(metric, lower, upper)
+
+        @JvmStatic
+        fun isIn(metric: String, vararg values: BigDecimal): In = In(metric, values.toList())
+
+        @JvmStatic
+        fun isIn(metric: String, vararg values: Double): In = In.of(metric, values.toList())
+
+        @JvmStatic
+        fun isIn(metric: String, vararg values: Long): In = In(metric, values.map(BigDecimal::valueOf))
+
+        @JvmStatic
+        fun isNull(metric: String): IsNull = IsNull(metric)
+
+        @JvmStatic
+        fun isNotNull(metric: String): IsNull = IsNull(metric, negated = true)
+
+        @JvmStatic
+        fun and(vararg operands: HavingExpression): And = And(operands.toList())
+
+        @JvmStatic
+        fun or(vararg operands: HavingExpression): Or = Or(operands.toList())
+    }
+
     /**
      * [metric] [operator] [value]. The operand is the number its text spells: a metric its store computes exactly meets
      * it exactly, so a sum of 2^53 + 1 equals `9007199254740993`; a metric computed in doubles meets its double.
@@ -58,6 +151,14 @@ sealed interface HavingExpression {
                 operator: ComparisonOperator,
                 value: Double,
             ): Condition = Condition(metric, operator, value.operand { conditionNotFinite(metric) })
+
+            /** A [Condition] whose operand is the exact integer [value]. */
+            @JvmStatic
+            fun of(
+                metric: String,
+                operator: ComparisonOperator,
+                value: Long,
+            ): Condition = Condition(metric, operator, BigDecimal.valueOf(value))
         }
     }
 
@@ -87,6 +188,14 @@ sealed interface HavingExpression {
                 metric,
                 lower.operand { betweenNotFinite(metric) },
                 upper.operand { betweenNotFinite(metric) },
+            )
+
+            /** A [Between] whose bounds are the exact integers [lower] and [upper]. */
+            @JvmStatic
+            fun of(metric: String, lower: Long, upper: Long): Between = Between(
+                metric,
+                BigDecimal.valueOf(lower),
+                BigDecimal.valueOf(upper),
             )
         }
     }
@@ -191,6 +300,21 @@ private fun BigDecimal.byValue(): BigDecimal = stripTrailingZeros()
 private inline fun Double.operand(message: () -> String): BigDecimal {
     require(isFinite(), message)
     return BigDecimal.valueOf(this)
+}
+
+/**
+ * Converts a numeric operand to [BigDecimal], preserving exact integer fidelity for [Byte], [Short], [Int], [Long],
+ * [BigInteger] and [BigDecimal], and using shortest decimal text for finite [Float] and [Double] values.
+ */
+internal inline fun Number.havingOperand(message: () -> String): BigDecimal = when (this) {
+    is BigDecimal -> this
+    is BigInteger -> BigDecimal(this)
+    is Byte, is Short, is Int, is Long -> BigDecimal.valueOf(toLong())
+    is Float -> {
+        require(isFinite(), message)
+        BigDecimal(toString())
+    }
+    else -> toDouble().operand(message)
 }
 
 internal fun conditionNotFinite(metric: String): String = "having condition [$metric] value must be finite."

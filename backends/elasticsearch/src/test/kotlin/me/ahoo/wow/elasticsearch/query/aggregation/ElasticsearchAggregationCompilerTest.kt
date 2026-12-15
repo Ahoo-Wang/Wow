@@ -20,7 +20,7 @@ import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
-import me.ahoo.wow.api.query.dsl.aggregation
+import me.ahoo.wow.api.query.dsl.aggregationQuery
 import me.ahoo.wow.elasticsearch.query.ElasticsearchIndexMapping
 import me.ahoo.wow.elasticsearch.query.compile
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapter
@@ -39,7 +39,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
     @Test
     fun `FIRST and LAST read the top hit of documents that have both fields`() {
         val plan = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 terms("name", "name")
                 first("name", "open", orderBy = "amount")
                 last("amount", "close", orderBy = "amount") { "customerId" eq "vip" }
@@ -58,17 +58,17 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
     @Test
     fun `the compiler refuses the operators Elasticsearch declares residual`() {
         listOf(
-            aggregation {
+            aggregationQuery {
                 dateHistogram("createdAt", AggregationDateUnit.DAY, "day", dense = true)
                 count("count")
             },
-            aggregation {
+            aggregationQuery {
                 terms("name", "name")
                 count("c")
                 having { "c" gte 2.0 }
             },
             // A count sort over one TERMS group is a native top-N (ElasticsearchTermsTopNTest); a sum is not.
-            aggregation {
+            aggregationQuery {
                 terms("name", "name")
                 sum("amount", "c")
                 sort { "c".desc() }
@@ -77,7 +77,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
             assertThrows<QueryExecutionException> { compiler.compile(query, schema) }
         }
         compiler.compile(
-            aggregation {
+            aggregationQuery {
                 dateHistogram("createdAt", AggregationDateUnit.DAY, "day")
                 count("count")
             },
@@ -87,7 +87,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
 
     @Test
     fun `windows are computed by the core and never compiled`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             terms("name", "name")
             count("c")
             derived("total") { total("c") }
@@ -98,7 +98,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
     @Test
     fun `plan should map distinct count and percentile metrics`() {
         val plan = ElasticsearchAggregationCompiler.compile(
-            aggregation {
+            aggregationQuery {
                 distinctCount("customerId", "customers")
                 percentile("amount", 95.0, "p95")
                 stddev("amount", "stddev")
@@ -119,7 +119,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
     fun `missing native field never falls back to physical input`() {
         assertThrows<QuerySchemaValidationException> {
             compiler.compile(
-                aggregation {
+                aggregationQuery {
                     terms("unknown", "value")
                     count("count")
                 },
@@ -128,7 +128,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
         }
         assertThrows<QuerySchemaValidationException> {
             compiler.compile(
-                aggregation {
+                aggregationQuery {
                     dateHistogram("amount", AggregationDateUnit.DAY, "day")
                     count("count")
                 },
@@ -140,12 +140,12 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
     @Test
     fun `array valued metric filter fields are rejected`() {
         val exception = assertThrows<QuerySchemaValidationException> {
-            compileValidated(aggregation { count("tagged") { "tags" eq "premium" } }, schema)
+            compileValidated(aggregationQuery { count("tagged") { "tags" eq "premium" } }, schema)
         }
         exception.message.assert().contains("must be scalar")
         assertThrows<QuerySchemaValidationException> {
             compileValidated(
-                aggregation {
+                aggregationQuery {
                     expand("orders")
                     count("recent") { "lines".elementMatch { "quantity" gt 0 } }
                 },
@@ -190,7 +190,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
 
         assertThrows<QuerySchemaValidationException> {
             compileValidated(
-                aggregation {
+                aggregationQuery {
                     expand("orders")
                     expand("lines")
                     count("tagged") { "tags" eq "promo" }
@@ -202,7 +202,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
                 "array fields are not supported in metric filters.",
         )
         assertThrows<QuerySchemaValidationException> {
-            compileValidated(aggregation { count("noted") { "notes" eq "premium" } }, bound)
+            compileValidated(aggregationQuery { count("noted") { "notes" eq "premium" } }, bound)
         }.message.assert().isEqualTo(
             "Aggregation metric filter field [notes] must be scalar; " +
                 "array fields are not supported in metric filters.",
@@ -212,11 +212,11 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
     @Test
     fun `search filters in metric filters are rejected`() {
         val exception = assertThrows<QuerySchemaValidationException> {
-            compileValidated(aggregation { count("hits") { "name" search "premium" } }, schema)
+            compileValidated(aggregationQuery { count("hits") { "name" search "premium" } }, schema)
         }
         exception.message.assert().contains("do not support search filters")
         assertThrows<QuerySchemaValidationException> {
-            compileValidated(aggregation { count("hits") { search("premium") } }, schema)
+            compileValidated(aggregationQuery { count("hits") { search("premium") } }, schema)
         }
     }
 
@@ -238,7 +238,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
     fun `every scalar filter leaf type compiles a non-null metric filter query`() {
         // Backends compile admitted input; admission normalizes it first.
         val query = QueryAdmission.Trusted.aggregate(
-            aggregation {
+            aggregationQuery {
                 count("equal") { "deleted" eq false }
                 count("notEqual") { "name" ne "Alpha" }
                 count("inList") { "name" isIn listOf("Alpha", "Beta") }
@@ -277,7 +277,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
     @Test
     fun `plan should compile metric filters into scoped queries`() {
         val plan = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 count("paid") { "deleted" eq false }
                 sum("amount", "paidAmount") { "deleted" eq false }
             },
@@ -292,7 +292,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
         numeric.filter!!.term().field().assert().isEqualTo("deleted")
 
         val scoped = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 expand("orders")
                 count("paidOrders") { "status" eq "PAID" }
             },
@@ -301,12 +301,12 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
         (scoped.metrics.single() as ElasticsearchAggregationMetric.Count).filter!!.term().field()
             .assert().isEqualTo("orders.status")
 
-        compiler.compile(aggregation { count("count") }, schema).metrics.single().filter.assert().isNull()
+        compiler.compile(aggregationQuery { count("count") }, schema).metrics.single().filter.assert().isNull()
     }
 
     @Test
     fun `two nested scopes keep predicates relative and native paths absolute`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             expand("orders") { "status" eq "PAID" }
             expand("lines") { "quantity" gt 0 }
             terms("productId", "product")
@@ -330,7 +330,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
     fun `root and every element relative time share one compilation instant`() {
         val now = java.time.Instant.parse("1970-01-02T12:00:00Z")
         val utc = java.time.ZoneId.of("UTC")
-        val query = aggregation {
+        val query = aggregationQuery {
             filter { "createdAt".today(utc) }
             expand("orders") { "createdAt".today(utc) }
             expand("lines") { "createdAt".today(utc) }
@@ -354,7 +354,7 @@ internal class ElasticsearchAggregationCompilerTest : ElasticsearchAggregationCo
     fun `absolute child input is rejected in element scope`() {
         assertThrows<QuerySchemaValidationException> {
             compiler.compile(
-                aggregation {
+                aggregationQuery {
                     expand("orders")
                     terms("orders.status", "status")
                     count("count")

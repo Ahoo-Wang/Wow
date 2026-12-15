@@ -38,7 +38,7 @@ class AggregationQueryDslTest {
 
     @Test
     fun `aggregation DSL should preserve relative scopes and explicit aliases`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             filter { "state.status" eq "COMPLETED" }
             expand("state.orders") { "status" eq "PAID" }
             expand("lines") { "quantity" gt 0 }
@@ -58,7 +58,7 @@ class AggregationQueryDslTest {
 
     @Test
     fun `aggregation DSL should map histogram positional arguments`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             histogram("amount", 50.0, "amountBucket")
             dateHistogram("createdAt", AggregationDateUnit.DAY, "day", ZoneId.of("Asia/Shanghai"))
             count("count")
@@ -77,13 +77,13 @@ class AggregationQueryDslTest {
 
     @Test
     fun `group builders should expose bucket options`() {
-        val terms = aggregation {
+        val terms = aggregationQuery {
             terms("productId", "product", missingKey = "UNKNOWN")
             count("count")
         }
         (terms.groupBy.single() as AggregationGroup.Terms).missingKey.assert().isEqualTo("UNKNOWN")
 
-        val days = aggregation {
+        val days = aggregationQuery {
             dateHistogram(
                 "createdAt",
                 AggregationDateUnit.DAY,
@@ -101,7 +101,7 @@ class AggregationQueryDslTest {
 
     @Test
     fun `aggregation DSL should add an any metric without another group`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             terms("productId", "productId")
             any("productName", "productName")
             count("count")
@@ -118,7 +118,7 @@ class AggregationQueryDslTest {
 
     @Test
     fun `aggregation DSL should build arithmetic metric expressions`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             sum(field("price") * field("quantity") - constant(10.0), "total")
             avg(field("amount") / constant(2.0) + field("fee"), "average")
         }
@@ -155,7 +155,7 @@ class AggregationQueryDslTest {
 
     @Test
     fun `aggregation DSL should map new metric functions`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             terms("status", "status")
             distinctCount("customerId", "customers")
             stddev("amount", "amtStddev")
@@ -194,7 +194,7 @@ class AggregationQueryDslTest {
 
     @Test
     fun `aggregation DSL should apply metric filters`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             terms("status", "status")
             count("paid") { "status" eq "PAID" }
             sum("amount", "paidAmount") { "status" eq "PAID" }
@@ -214,7 +214,7 @@ class AggregationQueryDslTest {
 
     @Test
     fun `aggregation DSL should apply metric filters to every metric overload`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             terms("status", "status")
             any("productName", "anyName") { "status" eq "PAID" }
             avg("amount", "avgAmount") { "status" eq "PAID" }
@@ -253,7 +253,7 @@ class AggregationQueryDslTest {
 
     @Test
     fun `aggregation DSL should build derived metrics from refs and operators`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             count("paid")
             sum("amount", "paidAmount") { "status" eq "PAID" }
             derived("aov") { ref("paidAmount") / ref("paid") }
@@ -280,7 +280,7 @@ class AggregationQueryDslTest {
             DerivedExpression.MetricRef("total"),
             DerivedExpression.Constant(1.0),
         )
-        val query = aggregation {
+        val query = aggregationQuery {
             count("total")
             derived("net", expression)
         }
@@ -293,7 +293,7 @@ class AggregationQueryDslTest {
 
     @Test
     fun `aggregation DSL should build having expressions`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             terms("state.status", "status")
             count("paid")
             sum("amount", "paidAmount") { "state.status" eq "PAID" }
@@ -319,7 +319,7 @@ class AggregationQueryDslTest {
 
     @Test
     fun `aggregation DSL having supports the full operator set`() {
-        val comparisons = aggregation {
+        val comparisons = aggregationQuery {
             terms("state.status", "status")
             count("c")
             having {
@@ -344,7 +344,7 @@ class AggregationQueryDslTest {
         )
         leaves.map { it.value.toDouble() }.assert().containsExactly(1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
 
-        val leavesQuery = aggregation {
+        val leavesQuery = aggregationQuery {
             terms("state.status", "status")
             count("c")
             having {
@@ -374,7 +374,7 @@ class AggregationQueryDslTest {
 
     @Test
     fun `derived expression operators build binary nodes for every operator`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             count("a")
             count("b")
             derived("plus") { ref("a") + ref("b") }
@@ -397,13 +397,13 @@ class AggregationQueryDslTest {
     @Test
     fun `derived expression windows build window nodes`() {
         val month = Sort(QueryField("month"), Sort.Direction.ASC)
-        val query = aggregation {
+        val query = aggregationQuery {
             terms("province", "province")
             dateHistogram("createdAt", AggregationDateUnit.MONTH, "month")
             sum("amount", "gmv")
             derived("share") { ref("gmv") / total("gmv", "province") }
             derived("cumulative") { running("gmv", month) }
-            derived("moving") { running("gmv", month, listOf("province"), 3, RunningFunction.AVG) }
+            derived("moving") { running("gmv", month, "province", frame = 3, function = RunningFunction.AVG) }
             derived("yoy") { previous("gmv", "month", period = AggregationDateUnit.YEAR) }
             derived("rank") { rank("gmv", "province", direction = Sort.Direction.ASC) }
         }
@@ -426,7 +426,7 @@ class AggregationQueryDslTest {
         val items = QueryField("state.items")
         val price = QueryField("price")
         val created = QueryField("createdAt")
-        val byField = aggregation {
+        val byField = aggregationQuery {
             filter(EqualFilter(QueryField("state.status"), "PAID"))
             expand(items)
             expand(QueryField("state.lines")) { QueryField("state.lines.quantity") gt 0 }
@@ -443,7 +443,7 @@ class AggregationQueryDslTest {
             sum(field(price), "sum")
             limit(10)
         }
-        val byString = aggregation {
+        val byString = aggregationQuery {
             filter { "state.status" eq "PAID" }
             expand("state.items")
             expand("state.lines") { "quantity" gt 0 }
@@ -472,7 +472,7 @@ class AggregationQueryDslTest {
             AggregationExpression.Field(QueryField("quantity")),
         )
         val lead = AggregationExpression.DateDiff(QueryField("paidAt"), QueryField("shippedAt"), DateDiffUnit.HOUR)
-        val query = aggregation {
+        val query = aggregationQuery {
             terms(field("price") * field("quantity"), "band")
             histogram(field("price") * field("quantity"), 100.0, "total")
             max(dateDiff("paidAt", "shippedAt", DateDiffUnit.HOUR), "lead")
@@ -493,7 +493,7 @@ class AggregationQueryDslTest {
     fun `each optional argument of a group or metric may be left out or given`() {
         val day = QueryField("day")
         val shanghai = ZoneId.of("Asia/Shanghai")
-        val query = aggregation {
+        val query = aggregationQuery {
             terms("a", "a")
             terms("b", "b", "none", AggregationGroupScope.ROOT)
             terms(QueryField("c"), "c")
@@ -548,5 +548,77 @@ class AggregationQueryDslTest {
         val histogram = query.groupBy[10] as AggregationGroup.DateHistogram
         histogram.timeZone.assert().isNull()
         histogram.effectiveTimeZone().assert().isEqualTo("UTC")
+    }
+
+    @Test
+    fun `all aggregation metrics accept QueryField with and without metric filter`() {
+        val amount = QueryField("amount")
+        val customerId = QueryField("customerId")
+        val byField = aggregationQuery {
+            terms(QueryField("status"), "status")
+            sum(amount, "sum")
+            sum(amount, "sumPaid") { "status" eq "PAID" }
+            avg(amount, "avg")
+            avg(amount, "avgPaid") { "status" eq "PAID" }
+            min(amount, "min")
+            min(amount, "minPaid") { "status" eq "PAID" }
+            max(amount, "max")
+            max(amount, "maxPaid") { "status" eq "PAID" }
+            distinctCount(customerId, "customers")
+            distinctCount(customerId, "paidCustomers") { "status" eq "PAID" }
+            stddev(amount, "stddev")
+            stddev(amount, "stddevPaid") { "status" eq "PAID" }
+            variance(amount, "variance")
+            variance(amount, "variancePaid") { "status" eq "PAID" }
+            percentile(amount, 95.0, "p95")
+            percentile(amount, 95.0, "p95Paid") { "status" eq "PAID" }
+            median(amount, "median")
+            median(amount, "medianPaid") { "status" eq "PAID" }
+        }
+        val byString = aggregationQuery {
+            terms("status", "status")
+            sum("amount", "sum")
+            sum("amount", "sumPaid") { "status" eq "PAID" }
+            avg("amount", "avg")
+            avg("amount", "avgPaid") { "status" eq "PAID" }
+            min("amount", "min")
+            min("amount", "minPaid") { "status" eq "PAID" }
+            max("amount", "max")
+            max("amount", "maxPaid") { "status" eq "PAID" }
+            distinctCount("customerId", "customers")
+            distinctCount("customerId", "paidCustomers") { "status" eq "PAID" }
+            stddev("amount", "stddev")
+            stddev("amount", "stddevPaid") { "status" eq "PAID" }
+            variance("amount", "variance")
+            variance("amount", "variancePaid") { "status" eq "PAID" }
+            percentile("amount", 95.0, "p95")
+            percentile("amount", 95.0, "p95Paid") { "status" eq "PAID" }
+            median("amount", "median")
+            median("amount", "medianPaid") { "status" eq "PAID" }
+        }
+        byField.assert().isEqualTo(byString)
+        byField.metrics.assert().hasSize(18)
+    }
+
+    @Test
+    fun `running window unifies vararg within and accepts alias or Sort`() {
+        val month = Sort(QueryField("month"), Sort.Direction.ASC)
+        val query = aggregationQuery {
+            terms("province", "province")
+            dateHistogram("createdAt", AggregationDateUnit.MONTH, "month")
+            sum("amount", "gmv")
+            derived("cumByAlias") { running("gmv", "month") }
+            derived("cumByAliasDesc") { running("gmv", "month", "province", direction = Sort.Direction.DESC) }
+            derived("maByAlias") { running("gmv", "month", "province", frame = 3, function = RunningFunction.AVG) }
+            derived("maBySort") { running("gmv", month, "province", frame = 3, function = RunningFunction.AVG) }
+            having(HavingExpression.gt("gmv", 0L))
+        }
+        query.metrics.filterIsInstance<AggregationMetric.Derived>().map { it.expression }.assert().containsExactly(
+            DerivedExpression.Running("gmv", month),
+            DerivedExpression.Running("gmv", Sort(QueryField("month"), Sort.Direction.DESC), listOf("province")),
+            DerivedExpression.Running("gmv", month, listOf("province"), 3, RunningFunction.AVG),
+            DerivedExpression.Running("gmv", month, listOf("province"), 3, RunningFunction.AVG),
+        )
+        query.having.assert().isEqualTo(HavingExpression.Condition.of("gmv", ComparisonOperator.GT, 0L))
     }
 }

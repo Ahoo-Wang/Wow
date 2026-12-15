@@ -59,7 +59,8 @@ fun countQuery(block: CountQueryDsl.() -> Unit): CountQuery = CountQueryDsl().ap
 
 /** An `aggregate` query: grouped metrics of the matches. Experimental, as the aggregation protocol is. */
 @ExperimentalWowApi
-fun aggregation(block: AggregationQueryDsl.() -> Unit): AggregationQuery = AggregationQueryDsl().apply(block).build()
+fun aggregationQuery(block: AggregationQueryDsl.() -> Unit): AggregationQuery =
+    AggregationQueryDsl().apply(block).build()
 
 fun projection(block: ProjectionDsl.() -> Unit): Projection = ProjectionDsl().apply(block).build()
 

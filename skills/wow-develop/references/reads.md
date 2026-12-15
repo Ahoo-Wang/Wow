@@ -23,7 +23,7 @@ The job: serve and read the read side of a V10 service, and keep its contract (t
 - `snapshots<S>()` (or `snapshots(type)`), `events(type)`, `datasets<R>(name)`; each has `single`, `list` (a `Flow`), `stream`, `paged`, `cursor`, `count`, `aggregate`. A typed snapshot row reads the whole record; a query with a projection goes through `dynamic<T>()`.
 - Failures: `wow.query.invalid` (refused), `wow.query.timeout`, `wow.query.busy` (back off), `MinVersionNotReachedException`.
 
-Queries are built with the DSL of `wow-query-api` (`me.ahoo.wow.api.query.dsl`: `singleQuery`, `listQuery`, `pagedQuery`, `cursorQuery`, `countQuery`, `aggregation`, `filter`), which builds the same objects the JSON reads as. With `wow-query-api` on the domain's compile class path (`wow-api` brings it), the compiler writes `<State>Properties` (`QueryField` constants of every queryable path) beside each state: use them instead of string paths, so a renamed field is a compile error.
+Queries are built with the DSL of `wow-query-api` (`me.ahoo.wow.api.query.dsl`: `singleQuery`, `listQuery`, `pagedQuery`, `cursorQuery`, `countQuery`, `aggregationQuery`, `filter`), which builds the same objects the JSON reads as. With `wow-query-api` on the domain's compile class path (`wow-api` brings it), the compiler writes `<State>Properties` (`QueryField` constants of every queryable path) beside each state: use them instead of string paths, so a renamed field is a compile error.
 
 ## Declaring the read side on the state
 

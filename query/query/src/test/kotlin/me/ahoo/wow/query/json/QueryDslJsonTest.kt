@@ -28,7 +28,7 @@ import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.SnapshotProperties
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TotalMode
-import me.ahoo.wow.api.query.dsl.aggregation
+import me.ahoo.wow.api.query.dsl.aggregationQuery
 import me.ahoo.wow.api.query.dsl.countQuery
 import me.ahoo.wow.api.query.dsl.cursorQuery
 import me.ahoo.wow.api.query.dsl.listQuery
@@ -189,7 +189,7 @@ class QueryDslJsonTest {
 
     @Test
     fun `an aggregate query`() {
-        val dsl = aggregation {
+        val dsl = aggregationQuery {
             filter { "state.status" ne "CANCELLED" }
             terms("state.status", "status")
             count("count")
