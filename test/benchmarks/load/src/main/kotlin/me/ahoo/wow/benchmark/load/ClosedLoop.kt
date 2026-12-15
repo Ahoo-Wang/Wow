@@ -54,8 +54,12 @@ class ClosedLoop(
     private val failAfterSeconds: Int? = null,
     /** This process's CPU time so far, in seconds: what a step's [Step.generatorCores] is measured with. */
     private val cpuSeconds: () -> Double = ::ownCpuSeconds,
+    /** Optional partition-aware router; when null, each worker sticks to its round-robin target. */
+    private val router: PartitionRouter? = null,
     private val log: (String) -> Unit = {},
 ) {
+    private val routedTargets: Targets? = router?.let { Targets(targets, router = it) }
+
     /**
      * One step: its concurrency, throughput and latencies, and the cores the load generator used in its measured
      * phase, so a step the generator could not drive is told from one the servers could not keep up with; and every
@@ -132,11 +136,14 @@ class ClosedLoop(
                     finished.complete(Unit)
                     return
                 }
-                val scenario = mix.pick(picks.getAndIncrement())
+                val pickIndex = picks.getAndIncrement()
+                val scenario = mix.pick(pickIndex)
                 val account = keys.next()
                 val other = if (scenario.transfers) keys.nextOtherThan(account) else account
                 val sent = System.nanoTime()
-                scenario.run(client, Target(targets[worker % targets.size], account, other)).handle { error, failure ->
+                val execution = routedTargets?.run(scenario, client, pickIndex, account, other)
+                    ?: scenario.run(client, Target(targets[worker % targets.size], account, other))
+                execution.handle { error, failure ->
                     if (error == null && failure == null) sentOk.incrementAndGet() else sentFailed.incrementAndGet()
                     if (measuring.get()) {
                         val kind = error ?: failure?.let { "exception-${OpenLoop.rootCause(it).javaClass.simpleName}" }
