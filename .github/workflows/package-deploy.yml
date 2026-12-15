@@ -269,10 +269,12 @@ jobs:
       ops-server-artifact-id: ${{ steps.upload-ops-server.outputs.artifact-id }}
       view-store-server-artifact-id: ${{ steps.upload-view-store-server.outputs.artifact-id }}
       analytics-catalog-server-artifact-id: ${{ steps.upload-analytics-catalog-server.outputs.artifact-id }}
+      analytics-insights-server-artifact-id: ${{ steps.upload-analytics-insights-server.outputs.artifact-id }}
       migrate-data-artifact-id: ${{ steps.upload-migrate-data.outputs.artifact-id }}
       ops-server-sha256: ${{ steps.pack-dists.outputs.ops-server-sha256 }}
       view-store-server-sha256: ${{ steps.pack-dists.outputs.view-store-server-sha256 }}
       analytics-catalog-server-sha256: ${{ steps.pack-dists.outputs.analytics-catalog-server-sha256 }}
+      analytics-insights-server-sha256: ${{ steps.pack-dists.outputs.analytics-insights-server-sha256 }}
       migrate-data-sha256: ${{ steps.pack-dists.outputs.migrate-data-sha256 }}
     steps:
       - name: Checkout
@@ -312,7 +314,7 @@ jobs:
       # (--no-build-cache), assembles the four server distributions so the
       # images ship the exact jars built here (#8444).
       - name: Verify release artifacts
-        run: ./gradlew --no-build-cache --stacktrace -Pwow.publication.signed=true publicationCheck :ops-server:installDist :view-store-server:installDist :analytics-catalog-server:installDist :migrate-data:installDist
+        run: ./gradlew --no-build-cache --stacktrace -Pwow.publication.signed=true publicationCheck :ops-server:installDist :view-store-server:installDist :analytics-catalog-server:installDist :analytics-insights-server:installDist :migrate-data:installDist
         env:
           SIGNING_KEYID: ${{ secrets.SIGNING_KEYID }}
           SIGNING_SECRETKEY: ${{ secrets.SIGNING_SECRETKEY }}
@@ -349,6 +351,7 @@ jobs:
           pack ops-server platform/ops/ops-server
           pack view-store-server platform/view-store/view-store-server
           pack analytics-catalog-server platform/analytics/catalog/server
+          pack analytics-insights-server platform/analytics/insights/server
           pack migrate-data migration/migrate-data
 
       - name: Upload ops-server dist
@@ -375,6 +378,15 @@ jobs:
         with:
           name: dist-analytics-catalog-server
           path: ${{ runner.temp }}/dists/analytics-catalog-server.tar
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload analytics-insights-server dist
+        id: upload-analytics-insights-server
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-analytics-insights-server
+          path: ${{ runner.temp }}/dists/analytics-insights-server.tar
           if-no-files-found: error
           overwrite: true
 
@@ -639,6 +651,8 @@ jobs:
       view-store-server-sha256: ${{ needs.preflight.outputs.view-store-server-sha256 }}
       analytics-catalog-server-artifact-id: ${{ needs.preflight.outputs.analytics-catalog-server-artifact-id }}
       analytics-catalog-server-sha256: ${{ needs.preflight.outputs.analytics-catalog-server-sha256 }}
+      analytics-insights-server-artifact-id: ${{ needs.preflight.outputs.analytics-insights-server-artifact-id }}
+      analytics-insights-server-sha256: ${{ needs.preflight.outputs.analytics-insights-server-sha256 }}
       migrate-data-artifact-id: ${{ needs.preflight.outputs.migrate-data-artifact-id }}
       migrate-data-sha256: ${{ needs.preflight.outputs.migrate-data-sha256 }}
     secrets: inherit

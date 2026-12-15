@@ -29,6 +29,7 @@ const KOTLIN_GATES = new Set([
   'viewStoreContract',
   'opsConsole',
   'catalogConsole',
+  'insightsConsole',
   'axonServer',
   'migrateDataImage',
   'imagePlatforms',
@@ -667,6 +668,36 @@ test('the catalog console, the catalog service and what the console builds with 
   );
 });
 
+test('the insights console, the insights server and what the console builds with run the insights-console job', () => {
+  for (const path of [
+    'platform/analytics/insights/console/src/main.tsx',
+    'platform/analytics/insights/console/package.json',
+    'platform/analytics/insights/server/src/main/resources/application.yaml',
+    'typescript/wow-client/src/index.ts',
+    'typescript/wow-view-engine/src/index.ts',
+    'pnpm-lock.yaml',
+    '.github/workflows/ci.yml',
+    'new-directory/index.ts',
+  ])
+    assert.ok(scopes([path]).insightsConsole, path);
+  for (const path of [
+    'platform/ops/console/src/main.tsx',
+    'platform/analytics/catalog/console/src/main.tsx',
+    'core/kernel/src/main/kotlin/A.kt',
+    'README.md',
+    '.github/workflows/package-deploy.yml',
+  ])
+    assert.ok(!scopes([path]).insightsConsole, path);
+  assert.deepEqual(
+    on(['platform/analytics/insights/console/src/main.tsx']),
+    [],
+  );
+  assert.ok(scopes(['platform/analytics/insights/console/src/main.tsx']).jvm);
+  assert.ok(
+    !scopes(['platform/analytics/insights/console/src/main.tsx']).opsConsole,
+  );
+});
+
 test("the Axon server's own paths and the catalog alone run its job, and nothing else", () => {
   for (const path of [
     'test/benchmarks/axon-server/build.gradle.kts',
@@ -848,6 +879,7 @@ test('the command reads the diff and runs everything without a base', () => {
       `viewStoreContract=${value}\n` +
       `opsConsole=${value}\n` +
       `catalogConsole=${value}\n` +
+      `insightsConsole=${value}\n` +
       `axonServer=${value}\n` +
       `migrateDataImage=${value}\n` +
       `imagePlatforms=${value}\n` +

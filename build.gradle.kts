@@ -96,7 +96,7 @@ val moduleProjects = listOf(
     "test-dsl", "test-query", "test-spring-boot", "tck", "tck-containers", "test-matrix", "simulation",
     "console-relay", "ops-api", "ops-domain", "ops-server",
     "view-store-api", "view-store-domain", "view-store-server",
-    "analytics-catalog-api", "analytics-catalog-domain", "analytics-catalog-server",
+    "analytics-catalog-api", "analytics-catalog-domain", "analytics-catalog-server", "analytics-insights-server",
     "compiler", "gradle-plugin", "manifest-tools",
     "routing-spike", "lease-spike", "benchmark-server", "benchmark-search-server", "benchmark-subscriptions-server",
     "migration-rehearsal", "spi-consumer",
@@ -129,7 +129,7 @@ val releaseProjects = publishedLibraries + bomProject
 // they reach past the public API.
 val userProjects = exampleProjects + includedProjects(
     ":console-relay", ":ops-domain", ":ops-server", ":view-store-domain", ":view-store-server", ":analytics-catalog-domain",
-    ":analytics-catalog-server", ":architecture", ":benchmark-server", ":benchmark-search-server",
+    ":analytics-catalog-server", ":analytics-insights-server", ":architecture", ":benchmark-server", ":benchmark-search-server",
     ":benchmark-subscriptions-server", ":migration-rehearsal", ":spi-consumer",
 )
 // Projects whose compile classpath carries no `:annotations` (no Wow module dependencies): passing Wow's opt-in markers
@@ -222,6 +222,7 @@ val checkShards = mapOf(
     "host" to includedProjects(":spring-boot", ":cosec", ":http", ":client"),
     "apps" to includedProjects(
         ":console-relay", ":ops-server", ":view-store-server", ":analytics-catalog-server", ":analytics-catalog-domain",
+        ":analytics-insights-server",
         ":eshop-catalog-server", ":eshop-basket-server", ":eshop-ordering-server", ":eshop-inventory-server",
         ":eshop-payment-server", ":quickstart", ":java-smoke", ":query", ":query-api", ":query-tck",
         ":elasticsearch", ":migrate-data",

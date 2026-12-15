@@ -168,7 +168,10 @@ test('a pre-release published everywhere, its floating tags untouched, passes', 
   assert.deepEqual(problems, []);
   assert.equal(lines.length, IMAGES.length * 3 * 3);
   // The token is asked once per repository, then reused.
-  assert.equal(reads.filter(read => read.startsWith('token')).length, 12);
+  assert.equal(
+    reads.filter(read => read.startsWith('token')).length,
+    IMAGES.length * IMAGE_REGISTRIES.length,
+  );
   assert.ok(
     reads.includes(`HEAD ghcr.io/ahoo-wang/wow-ops-server latest`),
     'the floating tags are read by HEAD',

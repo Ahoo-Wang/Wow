@@ -80,6 +80,7 @@ jobs:
       view-store-contract: ${{ steps.scope.outputs.viewStoreContract }}
       ops-console: ${{ steps.scope.outputs.opsConsole }}
       catalog-console: ${{ steps.scope.outputs.catalogConsole }}
+      insights-console: ${{ steps.scope.outputs.insightsConsole }}
       axon-server: ${{ steps.scope.outputs.axonServer }}
       helm: ${{ steps.scope.outputs.helm }}
       deploy-keys: ${{ steps.scope.outputs.deployKeys }}
@@ -1687,6 +1688,37 @@ jobs:
         working-directory: platform/analytics/catalog/console
         run: pnpm coverage
 
+  insights-console:
+    name: Insights Console
+    needs: scope
+    if: needs.scope.outputs.insights-console == 'true'
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.24.0
+          cache: 'pnpm'
+      - name: Install packages
+        run: pnpm install --frozen-lockfile --filter wow-analytics-insights-console...
+      - name: Build the workspace packages the console uses
+        run: pnpm --filter 'wow-analytics-insights-console^...' build
+      - name: Lint
+        working-directory: platform/analytics/insights/console
+        run: pnpm lint
+      - name: Typecheck and build
+        working-directory: platform/analytics/insights/console
+        run: pnpm build
+      - name: Test
+        working-directory: platform/analytics/insights/console
+        run: pnpm test
+
   catalog-console-e2e:
     name: Catalog Console End to End
     needs: scope
@@ -2123,6 +2155,7 @@ jobs:
         ops-console-e2e,
         catalog-console,
         catalog-console-e2e,
+        insights-console,
         axon-server,
         migrate-data-image,
         image-platforms,

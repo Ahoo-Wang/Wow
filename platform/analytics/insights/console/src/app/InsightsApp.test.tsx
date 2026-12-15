@@ -1,0 +1,417 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { Fetcher } from "@ahoo-wang/fetcher";
+import {
+  AggregationDatePart,
+  AggregationDateUnit,
+  AggregationExpressionType,
+  AggregationFunction,
+  AggregationGroupType,
+  AggregationMetricType,
+  DateDiffUnit,
+  FilterOperator,
+  PagingMode,
+  QueryFieldRoles,
+  QueryModels,
+  QueryValueKind,
+  QueryValueTypes,
+  type FieldDescriptor,
+  type QueryModelDescriptor,
+} from "@ahoo-wang/wow-client/dsl";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { InsightsProvider } from "@/app/InsightsContext.tsx";
+import { I18nProvider } from "@/i18n.tsx";
+import type { Locale } from "@/i18nContext.ts";
+import { insightsRoutes } from "@/router.tsx";
+import { createInsightsServices } from "@/services/insights.ts";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function field(
+  path: string,
+  overrides: Partial<FieldDescriptor> = {},
+): FieldDescriptor {
+  return {
+    path,
+    types: [QueryValueTypes.STRING],
+    kind: QueryValueKind.SCALAR,
+    nullable: true,
+    project: true,
+    filter: { operators: Object.values(FilterOperator) },
+    sort: { paged: true, cursor: true },
+    aggregate: {
+      groups: Object.values(AggregationGroupType),
+      missingKey: true,
+      functions: Object.values(AggregationFunction),
+      distinctCount: true,
+      percentile: false,
+      any: false,
+      firstLast: false,
+      expressionInput: true,
+      inMetricFilter: true,
+    },
+    aliases: [],
+    ...overrides,
+  };
+}
+
+function baseDatasetDescriptor(
+  version: string,
+  identity: string,
+  fields: FieldDescriptor[],
+  overrides: Partial<QueryModelDescriptor> = {},
+): QueryModelDescriptor {
+  return {
+    model: QueryModels.DATASET,
+    version,
+    timeZone: "UTC",
+    record: {
+      identity,
+      paging: [PagingMode.LIST, PagingMode.PAGED],
+      rootOperators: [],
+    },
+    limits: {
+      maxListSize: 500,
+      defaultListSize: 20,
+      maxPageSize: 100,
+      maxPageWindow: 10_000,
+      maxFilterNodes: 128,
+      maxFilterValues: 200,
+      maxSortFields: 4,
+      aggregation: {
+        maxGroups: 4,
+        maxMetrics: 8,
+        maxElements: 2,
+        maxLimit: 500,
+        maxExpressionDepth: 4,
+        maxExpressionNodes: 32,
+      },
+    },
+    analysis: {
+      metrics: Object.values(AggregationMetricType),
+      expressions: true,
+      having: { metrics: Object.values(AggregationMetricType) },
+      sort: { groups: true, metrics: true },
+      dense: false,
+      approximate: [],
+      dateUnits: Object.values(AggregationDateUnit),
+      dateParts: Object.values(AggregationDatePart),
+      dateDiffUnits: Object.values(DateDiffUnit),
+    },
+    fields,
+    elements: [],
+    dynamic: [],
+    constraints: [],
+    ...overrides,
+  };
+}
+
+function makeOrderDescriptor(): QueryModelDescriptor {
+  return baseDatasetDescriptor(
+    "sha256:orders-v1",
+    "orderId",
+    [
+      field("orderId", {
+        title: "订单编号",
+        role: QueryFieldRoles.IDENTITY,
+      }),
+      field("totalAmount", {
+        title: "成交额",
+        types: [QueryValueTypes.DECIMAL],
+      }),
+      field("customerPhone", {
+        title: "客户手机号",
+      }),
+    ],
+    {
+      metrics: [
+        {
+          name: "gmv",
+          title: "总成交额",
+          description: "已支付订单成交金额合计",
+          metric: {
+            type: AggregationMetricType.NUMERIC,
+            function: AggregationFunction.SUM,
+            expression: {
+              type: AggregationExpressionType.FIELD,
+              field: "totalAmount",
+            },
+            alias: "gmv",
+          },
+        },
+      ],
+      access: {
+        scoped: true,
+        maskedColumns: ["customerPhone"],
+      },
+    },
+  );
+}
+
+function makeInventoryDescriptor(): QueryModelDescriptor {
+  return baseDatasetDescriptor("sha256:inv-v1", "sku", [
+    field("sku", {
+      title: "商品编码",
+      role: QueryFieldRoles.IDENTITY,
+    }),
+  ]);
+}
+
+function createMockFetcher(options: { viewStoreAvailable?: boolean } = {}) {
+  const { viewStoreAvailable = false } = options;
+  return new Fetcher({
+    baseURL: "http://insights.test",
+    fetch: async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.endsWith("/view-store/capabilities")) {
+        if (!viewStoreAvailable) return new Response(null, { status: 501 });
+        return jsonResponse({
+          available: true,
+          audiences: {
+            personal: { create: true, save: true, rename: true, delete: true },
+            shared: { create: true, save: true, rename: true, delete: true },
+            system: { edit: false },
+          },
+          changeAudience: true,
+          preferences: { reorder: true, setDefault: true },
+          datasetWording: { edit: false },
+          limits: { maxPageSize: 200, maxViewConfigBytes: 65536 },
+        });
+      }
+      if (url.endsWith("/wow/dataset")) {
+        return jsonResponse({
+          datasets: [
+            {
+              name: "orders.sales_summary",
+              context: "orders",
+              dataset: "sales_summary",
+              title: "订单销售宽表",
+              description:
+                "汇总各渠道成交订单与客单指标，支持按门店和日期下钻。",
+              path: "/api/datasets/orders/sales_summary/query",
+              version: "sha256:orders-v1",
+              tags: ["交易", "经营"],
+            },
+            {
+              name: "inventory.stock_health",
+              context: "inventory",
+              dataset: "stock_health",
+              title: "库存健康视图",
+              description: "监控各仓库可售库存、周转与预警商品。",
+              path: "/api/datasets/inventory/stock_health/query",
+              version: "sha256:inv-v1",
+              tags: ["供应链"],
+            },
+          ],
+        });
+      }
+      if (
+        method === "GET" &&
+        url.includes("/api/datasets/orders/sales_summary/query")
+      ) {
+        return jsonResponse(makeOrderDescriptor());
+      }
+      if (
+        method === "GET" &&
+        url.includes("/api/datasets/inventory/stock_health/query")
+      ) {
+        return jsonResponse(makeInventoryDescriptor());
+      }
+      if (method === "POST" && url.includes("/api/datasets/")) {
+        return jsonResponse({ total: 0, list: [] });
+      }
+      return jsonResponse([]);
+    },
+  });
+}
+
+function renderPortal(
+  options: {
+    initialPath?: string;
+    locale?: Locale;
+    viewStoreAvailable?: boolean;
+  } = {},
+) {
+  const {
+    initialPath = "/plaza",
+    locale = "zh-CN",
+    viewStoreAvailable = false,
+  } = options;
+  const fetcher = createMockFetcher({ viewStoreAvailable });
+  const services = createInsightsServices({
+    fetcher,
+    config: { viewStore: { enabled: true, basePath: "/view-store" } },
+  });
+  const router = createMemoryRouter(insightsRoutes, {
+    initialEntries: [initialPath],
+  });
+
+  const view = render(
+    <I18nProvider initialLocale={locale}>
+      <InsightsProvider services={services}>
+        <RouterProvider router={router} />
+      </InsightsProvider>
+    </I18nProvider>,
+  );
+
+  return { ...view, services, router };
+}
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
+
+describe("Wow Insights Portal", () => {
+  it("discovers datasets in Data Plaza with search, topic filter, favorites, field guide, and zero jargon", async () => {
+    const user = userEvent.setup();
+    const { services } = renderPortal({
+      initialPath: "/plaza",
+      locale: "zh-CN",
+    });
+
+    try {
+      await waitFor(() => {
+        expect(screen.getByText("订单销售宽表")).toBeTruthy();
+        expect(screen.getByText("库存健康视图")).toBeTruthy();
+      });
+
+      // Recommended KPI metrics and privacy/access badges from live descriptor
+      expect(screen.getByText("总成交额")).toBeTruthy();
+      expect(screen.getByText("按权限范围展示")).toBeTruthy();
+      expect(screen.getByText("含脱敏字段")).toBeTruthy();
+
+      // Zero developer jargon on visible page
+      const visibleText = document.body.textContent ?? "";
+      for (const jargon of [
+        "Manifest",
+        "ClickHouse",
+        "AggregateRef",
+        "ViewStore",
+        "ETag",
+      ]) {
+        expect(visibleText).not.toContain(jargon);
+      }
+
+      // Filter by topic tag
+      await user.click(screen.getByRole("button", { name: "供应链 (1)" }));
+      expect(screen.getByText("库存健康视图")).toBeTruthy();
+      expect(screen.queryByText("订单销售宽表")).toBeNull();
+
+      // Reset to all topics
+      await user.click(screen.getByRole("button", { name: "全部主题 (2)" }));
+      expect(screen.getByText("订单销售宽表")).toBeTruthy();
+
+      // Favorite toggle + favorites-only filter
+      const favButtons = screen.getAllByRole("button", {
+        name: "收藏数据视图",
+      });
+      await user.click(favButtons[0]!);
+      await user.click(screen.getByRole("button", { name: "只看收藏" }));
+      expect(screen.getByText("订单销售宽表")).toBeTruthy();
+      expect(screen.queryByText("库存健康视图")).toBeNull();
+
+      // Open Field Guide drawer ("口径说明")
+      await user.click(screen.getByRole("button", { name: "口径说明" }));
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(screen.getByText("客户手机号")).toBeTruthy();
+      expect(screen.getByText("该字段已做隐私保护")).toBeTruthy();
+
+      // Close drawer and toggle language to English
+      await user.click(screen.getAllByRole("button", { name: "关闭" })[0]!);
+      await user.click(
+        screen.getByRole("button", { name: "Switch to English" }),
+      );
+      expect(screen.getByRole("heading", { name: "Data Plaza" })).toBeTruthy();
+      expect(screen.getByText("Analysis Explorer")).toBeTruthy();
+      expect(screen.getByText("Dashboard Space")).toBeTruthy();
+      expect(screen.getByText("Embed Center")).toBeTruthy();
+    } finally {
+      services.dispose();
+    }
+  });
+
+  it("navigates across Analysis Explorer, Dashboard Space (local fallback), and Embed Center", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const { services } = renderPortal({
+      initialPath: "/dashboards",
+      locale: "en",
+      viewStoreAvailable: false,
+    });
+
+    try {
+      await waitFor(() => {
+        expect(screen.getByText("Saved in This Browser")).toBeTruthy();
+      });
+
+      // Navigate to Embed Center and verify generated snippet + copy
+      await user.click(screen.getByRole("link", { name: "Embed Center" }));
+      await waitFor(() => {
+        expect(document.querySelector("pre code")?.textContent).toContain(
+          "<QuickAnalysis",
+        );
+      });
+
+      await user.click(screen.getByRole("button", { name: /Quick Table/ }));
+      expect(document.querySelector("pre code")?.textContent).toContain(
+        "<QuickTable",
+      );
+
+      await user.click(screen.getByRole("button", { name: "Copy Code" }));
+      expect(writeText).toHaveBeenCalledOnce();
+      expect(screen.getByText("Copied")).toBeTruthy();
+
+      // Navigate to Analysis Explorer
+      await user.click(screen.getByRole("link", { name: "Analysis Explorer" }));
+      await waitFor(() => {
+        expect(
+          screen.getByRole("heading", { name: "Analysis Explorer" }),
+        ).toBeTruthy();
+      });
+    } finally {
+      services.dispose();
+    }
+  });
+
+  it("shows Team Sharing Active badge in Dashboard Space when remote view-store is available", async () => {
+    const { services } = renderPortal({
+      initialPath: "/dashboards",
+      locale: "en",
+      viewStoreAvailable: true,
+    });
+
+    try {
+      await waitFor(() => {
+        expect(screen.getByText("Team Sharing Active")).toBeTruthy();
+      });
+    } finally {
+      services.dispose();
+    }
+  });
+});

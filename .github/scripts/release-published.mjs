@@ -52,6 +52,7 @@ export const IMAGES = [
   'wow-ops-server',
   'wow-view-store-server',
   'wow-analytics-catalog-server',
+  'wow-analytics-insights-server',
   'wow-migrate-data',
 ];
 

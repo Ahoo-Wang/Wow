@@ -53,6 +53,12 @@ on:
       analytics-catalog-server-sha256:
         type: string
         required: true
+      analytics-insights-server-artifact-id:
+        type: string
+        required: true
+      analytics-insights-server-sha256:
+        type: string
+        required: true
       migrate-data-artifact-id:
         type: string
         required: true
@@ -138,8 +144,10 @@ jobs:
     outputs:
       ops-server-ui-artifact-id: ${{ steps.upload-ops-server-ui.outputs.artifact-id }}
       analytics-catalog-server-ui-artifact-id: ${{ steps.upload-analytics-catalog-server-ui.outputs.artifact-id }}
+      analytics-insights-server-ui-artifact-id: ${{ steps.upload-analytics-insights-server-ui.outputs.artifact-id }}
       ops-server-ui-sha256: ${{ steps.pack.outputs.ops-server-ui-sha256 }}
       analytics-catalog-server-ui-sha256: ${{ steps.pack.outputs.analytics-catalog-server-ui-sha256 }}
+      analytics-insights-server-ui-sha256: ${{ steps.pack.outputs.analytics-insights-server-ui-sha256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -169,7 +177,8 @@ jobs:
           consoles=false
           for entry in \
             wow-ops-server:ops-server \
-            wow-analytics-catalog-server:analytics-catalog-server; do
+            wow-analytics-catalog-server:analytics-catalog-server \
+            wow-analytics-insights-server:analytics-insights-server; do
             image=${entry%%:*}
             project=${entry#*:}
             out=$(GITHUB_OUTPUT='' node .github/scripts/registry-push.mjs image "$image" --version "$VERSION")
@@ -193,6 +202,7 @@ jobs:
         env:
           BUILD_OPS: ${{ steps.registries.outputs.ops-server }}
           BUILD_CATALOG: ${{ steps.registries.outputs.analytics-catalog-server }}
+          BUILD_INSIGHTS: ${{ steps.registries.outputs.analytics-insights-server }}
         run: |
           pnpm install --frozen-lockfile
           if [ "$BUILD_OPS" = true ]; then
@@ -200,6 +210,9 @@ jobs:
           fi
           if [ "$BUILD_CATALOG" = true ]; then
             pnpm --filter "wow-analytics-catalog-console..." build
+          fi
+          if [ "$BUILD_INSIGHTS" = true ]; then
+            pnpm --filter "wow-analytics-insights-console..." build
           fi
 
       # Pack each console UI as a tarball and record its SHA-256 in an
@@ -211,6 +224,7 @@ jobs:
         env:
           BUILD_OPS: ${{ steps.registries.outputs.ops-server }}
           BUILD_CATALOG: ${{ steps.registries.outputs.analytics-catalog-server }}
+          BUILD_INSIGHTS: ${{ steps.registries.outputs.analytics-insights-server }}
         run: |
           mkdir -p "${RUNNER_TEMP}/consoles"
           pack_ui() {
@@ -224,6 +238,7 @@ jobs:
           }
           pack_ui "$BUILD_OPS" ops-server platform/ops/console/dist
           pack_ui "$BUILD_CATALOG" analytics-catalog-server platform/analytics/catalog/console/dist
+          pack_ui "$BUILD_INSIGHTS" analytics-insights-server platform/analytics/insights/console/dist
 
       - name: Upload ops-server console UI
         id: upload-ops-server-ui
@@ -243,6 +258,17 @@ jobs:
         with:
           name: ui-analytics-catalog-server
           path: ${{ runner.temp }}/consoles/analytics-catalog-server-ui.tar
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload analytics-insights-server console UI
+        id: upload-analytics-insights-server-ui
+        if: steps.registries.outputs.analytics-insights-server == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-analytics-insights-server
+          path: ${{ runner.temp }}/consoles/analytics-insights-server-ui.tar
           retention-days: 1
           if-no-files-found: error
           overwrite: true
@@ -294,6 +320,16 @@ jobs:
             dist-sha256: ${{ inputs.analytics-catalog-server-sha256 }}
             ui-artifact-id: ${{ needs.build-consoles.outputs.analytics-catalog-server-ui-artifact-id }}
             ui-sha256: ${{ needs.build-consoles.outputs.analytics-catalog-server-ui-sha256 }}
+          - image: wow-analytics-insights-server
+            project: analytics-insights-server
+            context: platform/analytics/insights/server
+            service: Wow Insights consumption portal
+            caveat: run it behind your gateway.
+            has-console: true
+            dist-artifact-id: ${{ inputs.analytics-insights-server-artifact-id }}
+            dist-sha256: ${{ inputs.analytics-insights-server-sha256 }}
+            ui-artifact-id: ${{ needs.build-consoles.outputs.analytics-insights-server-ui-artifact-id }}
+            ui-sha256: ${{ needs.build-consoles.outputs.analytics-insights-server-ui-sha256 }}
           - image: wow-migrate-data
             project: migrate-data
             context: migration/migrate-data

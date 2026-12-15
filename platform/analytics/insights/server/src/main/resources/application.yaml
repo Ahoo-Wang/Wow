@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: analytics-insights-service
+  web:
+    resources:
+      # The Insights SPA (platform/analytics/insights/console): the distribution's ui/ folder, or the console's
+      # own build when the server runs from its project directory (`./gradlew :analytics-insights-server:run`).
+      static-locations: file:./ui/, file:../console/dist/
+server:
+  port: 8088
+# No identity provider until the `cosec` profile.
+wow.cosec.mode: disabled
+management:
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState
+        liveness:
+          include: livenessState
+wow:
+  bff:
+    datasets:
+      # Transparent federated proxy prefix: `{prefix}/{upstream}/wow/dataset/...`.
+      # Configure `wow.bff.datasets.upstreams.<name>=<baseUrl>` to federate domain services and the analytics catalog.
+      prefix: /api/datasets
+      upstreams: {}
+  console:
+    view-store:
+      # Keep saved views, preferences, and dataset wordings in a view store service instead of browser localStorage
+      # (served via GET /console-config.json). Set base-path when a gateway mounts /view-store/** under a same-origin
+      # prefix, or set upstream-url to enable the server-side /view-store/** relay.
+      enabled: false
+      base-path: ""
+      upstream-url: ""
+---
+spring:
+  config:
+    activate:
+      on-profile: cosec
+wow:
+  cosec:
+    mode: gateway
