@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetEnumValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField
@@ -58,18 +60,29 @@ internal object ClickHouseDatasetColumns {
     }
 
     /** Translates a ClickHouse column [type] and catalog field metadata into a storage-neutral [PublishedDatasetField]. */
+    @Suppress("LongParameterList")
     fun toField(
         type: String?,
         title: String? = null,
         sensitivity: DatasetSensitivity? = null,
         reference: DatasetReference? = null,
+        description: String? = null,
+        group: String? = null,
+        explicitSemantic: DatasetColumnSemantic? = null,
+        enumValues: List<DatasetEnumValue> = emptyList(),
+        exactNumber: Boolean? = null,
     ): PublishedDatasetField {
         val effectiveSensitivity = sensitivity?.takeIf { it.level != null }
-        val refSemantic = reference?.let { PublishedDatasetSemantic.reference(it.context, it.aggregate) }
+        val declaredSemantic = explicitSemantic?.let(PublishedDatasetSemantic::from)
+            ?: reference?.let { PublishedDatasetSemantic.reference(it.context, it.aggregate, it.tenantField) }
         if (type == null) {
             return PublishedDatasetField(
                 title = title,
-                semantic = refSemantic,
+                description = description,
+                group = group,
+                exactNumber = exactNumber,
+                semantic = declaredSemantic,
+                enumValues = enumValues,
                 sensitive = effectiveSensitivity,
             )
         }
@@ -78,7 +91,11 @@ internal object ClickHouseDatasetColumns {
             return PublishedDatasetField(
                 kind = QueryValueKind.ARRAY,
                 title = title,
-                semantic = refSemantic,
+                description = description,
+                group = group,
+                exactNumber = exactNumber,
+                semantic = declaredSemantic,
+                enumValues = enumValues,
                 items = PublishedDatasetField(
                     kind = QueryValueKind.SCALAR,
                     types = listOf(QueryValueType.STRING.value),
@@ -89,16 +106,24 @@ internal object ClickHouseDatasetColumns {
         val value = valueOf(base)
             ?: return PublishedDatasetField(
                 title = title,
-                semantic = refSemantic,
+                description = description,
+                group = group,
+                exactNumber = exactNumber,
+                semantic = declaredSemantic,
+                enumValues = enumValues,
                 sensitive = effectiveSensitivity,
             )
-        val semantic = refSemantic ?: PublishedDatasetSemantic.DATE.takeIf { base.startsWith("Date") }
+        val semantic = declaredSemantic ?: PublishedDatasetSemantic.DATE.takeIf { base.startsWith("Date") }
         return PublishedDatasetField(
             kind = QueryValueKind.SCALAR,
             types = listOf(value.value),
             nullable = unwrap(type, LOW_CARDINALITY).startsWith(NULLABLE),
             title = title,
+            description = description,
+            group = group,
+            exactNumber = exactNumber,
             semantic = semantic,
+            enumValues = enumValues,
             sensitive = effectiveSensitivity,
         )
     }

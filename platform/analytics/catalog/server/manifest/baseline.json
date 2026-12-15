@@ -13,7 +13,7 @@
       "description" : "A wide table over the catalog's sources: its definition, its versions and where each is published",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.dataset",
-        "fingerprint" : "3cd9edea8e7681c1"
+        "fingerprint" : "a5780887af2370a1"
       },
       "snapshot" : {
         "enabled" : true
@@ -443,6 +443,111 @@
       "ownership" : "tenant"
     } ],
     "subscriptions" : [ {
+      "name" : "DatasetPublicationNotifierReactor.onChannelPromoted",
+      "kind" : "reactor",
+      "source" : {
+        "context" : "analytics-catalog",
+        "aggregates" : [ "dataset" ],
+        "events" : [ "DatasetChannelPromoted" ]
+      },
+      "function" : {
+        "kind" : "react",
+        "context" : "analytics-catalog",
+        "processor" : "DatasetPublicationNotifierReactor",
+        "name" : "onChannelPromoted"
+      },
+      "start" : "end"
+    }, {
+      "name" : "DatasetPublicationNotifierReactor.onDistributionConfigured",
+      "kind" : "reactor",
+      "source" : {
+        "context" : "analytics-catalog",
+        "aggregates" : [ "dataset" ],
+        "events" : [ "DatasetDistributionConfigured" ]
+      },
+      "function" : {
+        "kind" : "react",
+        "context" : "analytics-catalog",
+        "processor" : "DatasetPublicationNotifierReactor",
+        "name" : "onDistributionConfigured"
+      },
+      "start" : "end"
+    }, {
+      "name" : "DatasetPublicationNotifierReactor.onNeedsRevision",
+      "kind" : "reactor",
+      "source" : {
+        "context" : "analytics-catalog",
+        "aggregates" : [ "dataset" ],
+        "events" : [ "DatasetNeedsRevision" ]
+      },
+      "function" : {
+        "kind" : "react",
+        "context" : "analytics-catalog",
+        "processor" : "DatasetPublicationNotifierReactor",
+        "name" : "onNeedsRevision"
+      },
+      "start" : "end"
+    }, {
+      "name" : "DatasetPublicationNotifierReactor.onPublished",
+      "kind" : "reactor",
+      "source" : {
+        "context" : "analytics-catalog",
+        "aggregates" : [ "dataset" ],
+        "events" : [ "DatasetPublished" ]
+      },
+      "function" : {
+        "kind" : "react",
+        "context" : "analytics-catalog",
+        "processor" : "DatasetPublicationNotifierReactor",
+        "name" : "onPublished"
+      },
+      "start" : "end"
+    }, {
+      "name" : "DatasetPublicationNotifierReactor.onRetired",
+      "kind" : "reactor",
+      "source" : {
+        "context" : "analytics-catalog",
+        "aggregates" : [ "dataset" ],
+        "events" : [ "DatasetRetired" ]
+      },
+      "function" : {
+        "kind" : "react",
+        "context" : "analytics-catalog",
+        "processor" : "DatasetPublicationNotifierReactor",
+        "name" : "onRetired"
+      },
+      "start" : "end"
+    }, {
+      "name" : "DatasetPublicationNotifierReactor.onRevisionCleared",
+      "kind" : "reactor",
+      "source" : {
+        "context" : "analytics-catalog",
+        "aggregates" : [ "dataset" ],
+        "events" : [ "DatasetRevisionCleared" ]
+      },
+      "function" : {
+        "kind" : "react",
+        "context" : "analytics-catalog",
+        "processor" : "DatasetPublicationNotifierReactor",
+        "name" : "onRevisionCleared"
+      },
+      "start" : "end"
+    }, {
+      "name" : "DatasetPublicationNotifierReactor.onRolledBack",
+      "kind" : "reactor",
+      "source" : {
+        "context" : "analytics-catalog",
+        "aggregates" : [ "dataset" ],
+        "events" : [ "DatasetRolledBack" ]
+      },
+      "function" : {
+        "kind" : "react",
+        "context" : "analytics-catalog",
+        "processor" : "DatasetPublicationNotifierReactor",
+        "name" : "onRolledBack"
+      },
+      "start" : "end"
+    }, {
       "name" : "DatasetRecompilation.onSourceChanged",
       "kind" : "saga",
       "source" : {
@@ -1322,6 +1427,9 @@
         "ddl" : {
           "type" : "string"
         },
+        "description" : {
+          "type" : [ "string", "null" ]
+        },
         "eventTime" : {
           "type" : [ "string", "null" ]
         },
@@ -1332,6 +1440,21 @@
             "properties" : {
               "computed" : {
                 "type" : "boolean"
+              },
+              "description" : {
+                "type" : [ "string", "null" ]
+              },
+              "enumValues" : {
+                "type" : "array",
+                "items" : {
+                  "$ref" : "#/$defs/analytics-catalog.dataset.DatasetEnumValue"
+                }
+              },
+              "exactNumber" : {
+                "type" : [ "boolean", "null" ]
+              },
+              "group" : {
+                "type" : [ "string", "null" ]
               },
               "inputs" : {
                 "type" : "array",
@@ -1350,10 +1473,20 @@
                   },
                   "context" : {
                     "type" : "string"
+                  },
+                  "tenantField" : {
+                    "type" : [ "string", "null" ]
                   }
                 },
                 "required" : [ "aggregate", "context" ],
                 "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference"
+              },
+              "semantic" : {
+                "anyOf" : [ {
+                  "type" : "null"
+                }, {
+                  "$ref" : "#/$defs/analytics-catalog.dataset.DatasetColumnSemantic"
+                } ]
               },
               "sensitivity" : {
                 "anyOf" : [ {
@@ -1372,6 +1505,12 @@
         },
         "identity" : {
           "type" : [ "string", "null" ]
+        },
+        "metrics" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.dataset.DatasetMetric"
+          }
         },
         "name" : {
           "type" : "string"
@@ -1436,6 +1575,41 @@
       "title" : "A dataset's distribution channel was promoted",
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted"
     },
+    "analytics-catalog.dataset.DatasetColumnSemantic" : {
+      "type" : "object",
+      "properties" : {
+        "aggregateName" : {
+          "type" : [ "string", "null" ]
+        },
+        "contextName" : {
+          "type" : [ "string", "null" ]
+        },
+        "currency" : {
+          "type" : [ "string", "null" ]
+        },
+        "currencyField" : {
+          "type" : [ "string", "null" ]
+        },
+        "pattern" : {
+          "type" : [ "string", "null" ]
+        },
+        "scale" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int32"
+        },
+        "tenantField" : {
+          "type" : [ "string", "null" ]
+        },
+        "timeUnit" : {
+          "type" : [ "string", "null" ]
+        },
+        "type" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "type" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic"
+    },
     "analytics-catalog.dataset.DatasetDefinition" : {
       "type" : "object",
       "properties" : {
@@ -1444,14 +1618,36 @@
           "items" : {
             "type" : "object",
             "properties" : {
+              "description" : {
+                "type" : [ "string", "null" ]
+              },
+              "enumValues" : {
+                "type" : "array",
+                "items" : {
+                  "$ref" : "#/$defs/analytics-catalog.dataset.DatasetEnumValue"
+                }
+              },
+              "exactNumber" : {
+                "type" : [ "boolean", "null" ]
+              },
               "expression" : {
                 "type" : [ "string", "null" ]
               },
               "from" : {
                 "type" : [ "string", "null" ]
               },
+              "group" : {
+                "type" : [ "string", "null" ]
+              },
               "name" : {
                 "type" : "string"
+              },
+              "semantic" : {
+                "anyOf" : [ {
+                  "type" : "null"
+                }, {
+                  "$ref" : "#/$defs/analytics-catalog.dataset.DatasetColumnSemantic"
+                } ]
               },
               "sensitivity" : {
                 "anyOf" : [ {
@@ -1467,6 +1663,9 @@
             "required" : [ "name" ],
             "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn"
           }
+        },
+        "description" : {
+          "type" : [ "string", "null" ]
         },
         "eventTime" : {
           "type" : [ "string", "null" ]
@@ -1522,6 +1721,71 @@
             "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin"
           }
         },
+        "metrics" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.dataset.DatasetMetric"
+          }
+        },
+        "rollups" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "alias" : {
+                "type" : "string"
+              },
+              "filters" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "string"
+                }
+              },
+              "groupBy" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "object",
+                  "properties" : {
+                    "from" : {
+                      "type" : "string"
+                    },
+                    "name" : {
+                      "type" : "string"
+                    }
+                  },
+                  "required" : [ "from", "name" ],
+                  "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey"
+                }
+              },
+              "metrics" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "object",
+                  "properties" : {
+                    "from" : {
+                      "type" : [ "string", "null" ]
+                    },
+                    "function" : {
+                      "type" : "string",
+                      "enum" : [ "SUM", "COUNT", "MIN", "MAX" ],
+                      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction"
+                    },
+                    "name" : {
+                      "type" : "string"
+                    }
+                  },
+                  "required" : [ "function", "name" ],
+                  "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric"
+                }
+              },
+              "sourceId" : {
+                "type" : "string"
+              }
+            },
+            "required" : [ "alias", "groupBy", "metrics", "sourceId" ],
+            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup"
+          }
+        },
         "sources" : {
           "type" : "array",
           "items" : {
@@ -1540,6 +1804,22 @@
         },
         "subject" : {
           "type" : "string"
+        },
+        "unnests" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "alias" : {
+                "type" : "string"
+              },
+              "from" : {
+                "type" : "string"
+              }
+            },
+            "required" : [ "alias", "from" ],
+            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest"
+          }
         }
       },
       "required" : [ "columns", "sources", "subject" ],
@@ -1637,10 +1917,79 @@
       "title" : "A dataset was drafted",
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted"
     },
+    "analytics-catalog.dataset.DatasetEnumValue" : {
+      "type" : "object",
+      "properties" : {
+        "description" : {
+          "type" : [ "string", "null" ]
+        },
+        "value" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "value" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetEnumValue"
+    },
     "analytics-catalog.dataset.DatasetJoinKind" : {
       "type" : "string",
       "enum" : [ "INNER", "LEFT" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind"
+    },
+    "analytics-catalog.dataset.DatasetMetric" : {
+      "type" : "object",
+      "properties" : {
+        "description" : {
+          "type" : [ "string", "null" ]
+        },
+        "field" : {
+          "type" : [ "string", "null" ]
+        },
+        "filter" : {
+          "type" : [ "object", "null" ],
+          "properties" : {
+            "field" : {
+              "type" : "string"
+            },
+            "value" : {
+              "type" : [ "string", "null" ]
+            },
+            "values" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            }
+          },
+          "required" : [ "field" ],
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricFilter"
+        },
+        "group" : {
+          "type" : [ "string", "null" ]
+        },
+        "kind" : {
+          "type" : "string",
+          "enum" : [ "COUNT", "SUM", "AVG", "MIN", "MAX", "DISTINCT_COUNT", "STDDEV", "VARIANCE", "PERCENTILE" ],
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind"
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "quantile" : {
+          "type" : [ "number", "null" ]
+        },
+        "semantic" : {
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/analytics-catalog.dataset.DatasetColumnSemantic"
+          } ]
+        },
+        "title" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "kind", "name" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric"
     },
     "analytics-catalog.dataset.DatasetNeedsRevision" : {
       "type" : "object",

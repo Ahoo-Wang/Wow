@@ -78,9 +78,11 @@ export interface DatasetArtifact {
   context: string;
   database: string;
   ddl: string;
+  description?: string | null;
   eventTime?: string | null;
-  fields: { computed?: boolean; inputs?: string[]; name: string; reference?: { aggregate: string; context: string; } | null; sensitivity?: null | DatasetSensitivity; title?: string | null; }[];
+  fields: { computed?: boolean; description?: string | null; enumValues?: DatasetEnumValue[]; exactNumber?: boolean | null; group?: string | null; inputs?: string[]; name: string; reference?: { aggregate: string; context: string; tenantField?: string | null; } | null; semantic?: null | DatasetColumnSemantic; sensitivity?: null | DatasetSensitivity; title?: string | null; }[];
   identity?: string | null;
+  metrics?: DatasetMetric[];
   name: string;
   scope: { owner?: string | null; space?: string | null; tenant?: string | null; tenantless?: boolean; };
   select?: string;
@@ -102,15 +104,33 @@ export interface DatasetChannelPromoted {
 }
 
 
+/** - key: `analytics-catalog.dataset.DatasetColumnSemantic` */
+export interface DatasetColumnSemantic {
+  aggregateName?: string | null;
+  contextName?: string | null;
+  currency?: string | null;
+  currencyField?: string | null;
+  pattern?: string | null;
+  scale?: number | null;
+  tenantField?: string | null;
+  timeUnit?: string | null;
+  type: string;
+}
+
+
 /** - key: `analytics-catalog.dataset.DatasetDefinition` */
 export interface DatasetDefinition {
-  columns: { expression?: string | null; from?: string | null; name: string; sensitivity?: null | DatasetSensitivity; title?: string | null; }[];
+  columns: { description?: string | null; enumValues?: DatasetEnumValue[]; exactNumber?: boolean | null; expression?: string | null; from?: string | null; group?: string | null; name: string; semantic?: null | DatasetColumnSemantic; sensitivity?: null | DatasetSensitivity; title?: string | null; }[];
+  description?: string | null;
   eventTime?: string | null;
   filters?: string[];
   identity?: string | null;
   joins?: { accessMode?: null | JoinAccessMode; alias: string; allowUnmatched?: boolean; kind?: DatasetJoinKind; on: { left: string; right: string; }[]; }[];
+  metrics?: DatasetMetric[];
+  rollups?: { alias: string; filters?: string[]; groupBy: { from: string; name: string; }[]; metrics: { from?: string | null; function: 'SUM' | 'COUNT' | 'MIN' | 'MAX'; name: string; }[]; sourceId: string; }[];
   sources: { alias: string; sourceId: string; }[];
   subject: string;
+  unnests?: { alias: string; from: string; }[];
 }
 
 
@@ -145,8 +165,29 @@ export interface DatasetDrafted {
 }
 
 
+/** - key: `analytics-catalog.dataset.DatasetEnumValue` */
+export interface DatasetEnumValue {
+  description?: string | null;
+  value: string;
+}
+
+
 /** - key: `analytics-catalog.dataset.DatasetJoinKind` */
 export type DatasetJoinKind = 'INNER' | 'LEFT';
+
+/** - key: `analytics-catalog.dataset.DatasetMetric` */
+export interface DatasetMetric {
+  description?: string | null;
+  field?: string | null;
+  filter?: { field: string; value?: string | null; values?: string[]; } | null;
+  group?: string | null;
+  kind: 'COUNT' | 'SUM' | 'AVG' | 'MIN' | 'MAX' | 'DISTINCT_COUNT' | 'STDDEV' | 'VARIANCE' | 'PERCENTILE';
+  name: string;
+  quantile?: number | null;
+  semantic?: null | DatasetColumnSemantic;
+  title?: string | null;
+}
+
 
 /**
  * A dataset needs revision

@@ -21,7 +21,12 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
@@ -134,6 +139,125 @@ class DatasetViewIntegrationTest {
             .takeWhile { !it.startsWith("ReadFromMergeTree") }
         merged.assert().describedAs(plan.joinToString("\n")).contains("PrimaryKey")
             .anyMatch { it.startsWith("Condition:") && "tenant_id" in it }
+    }
+
+    private fun prepareUnnestRollupSources(): Pair<String, Pair<String, Map<String, SourceState>>> {
+        execute(
+            "CREATE TABLE $DATABASE.shop__order_adv__state (id String, tenant_id String, version UInt32, state String) " +
+                "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, id)",
+        )
+        execute(
+            "CREATE TABLE $DATABASE.order_payments (tenant String, order_id String, status String, paid Decimal(18, 2)) " +
+                "ENGINE = MergeTree ORDER BY (tenant, order_id)",
+        )
+        execute(
+            "INSERT INTO $DATABASE.shop__order_adv__state VALUES " +
+                "('o1', 't1', 1, '{\"items\":[{\"sku\":\"SKU-A\",\"qty\":\"2\"},{\"sku\":\"SKU-B\",\"qty\":\"1\"}]}'), " +
+                "('o2', 't1', 1, '{\"items\":[]}')",
+        )
+        execute(
+            "INSERT INTO $DATABASE.order_payments VALUES " +
+                "('t1', 'o1', 'PAID', 6.00), ('t1', 'o1', 'PAID', 4.50), ('t1', 'o1', 'VOID', 99.00)",
+        )
+        val orderAdvId = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "shop__order_adv__state")
+        val payId = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "order_payments")
+        val orderAdvSource = SourceState().apply {
+            onSourcing(
+                WowEnrichmentAdopted(
+                    connection = "warehouse",
+                    engine = "clickhouse",
+                    database = DATABASE,
+                    table = "shop__order_adv__state",
+                    tableUuid = "u-adv",
+                    tableEngine = "ReplacingMergeTree",
+                    columns = listOf(
+                        SourceColumn("id", "String"),
+                        SourceColumn("tenant_id", "String"),
+                        SourceColumn("version", "UInt32"),
+                        SourceColumn("state", "String"),
+                    ),
+                    enrichment = WowEnrichment("shop-service", "shop", "order_adv", "state", "TENANT", "f", "w", "t", access = "default"),
+                    tenantColumn = "tenant_id",
+                    sensitivity = emptyList(),
+                    declaredPaths = listOf("state.items", "state.items.sku", "state.items.qty"),
+                ),
+            )
+        }
+        val paySource = analyst(
+            "order_payments",
+            listOf(
+                SourceColumn("tenant", "String"),
+                SourceColumn("order_id", "String"),
+                SourceColumn("status", "String"),
+                SourceColumn("paid", "Decimal(18, 2)"),
+            ),
+            tenant = "tenant",
+        )
+        return orderAdvId to (payId to mapOf(orderAdvId to orderAdvSource, payId to paySource))
+    }
+
+    private fun unnestRollupDefinition(orderAdvId: String, payId: String): DatasetDefinition = DatasetDefinition(
+        sources = listOf(DatasetSource("o", orderAdvId)),
+        subject = "o",
+        unnests = listOf(DatasetUnnest("item", "o.state.items")),
+        rollups = listOf(
+            DatasetRollup(
+                alias = "pay",
+                sourceId = payId,
+                groupBy = listOf(
+                    DatasetRollupKey("tenant", "pay.tenant"),
+                    DatasetRollupKey("order_id", "pay.order_id")
+                ),
+                metrics = listOf(
+                    DatasetRollupMetric("paid_total", DatasetRollupFunction.SUM, "pay.paid"),
+                    DatasetRollupMetric("paid_count", DatasetRollupFunction.COUNT),
+                ),
+                filters = listOf("pay.status = 'PAID'"),
+            ),
+        ),
+        joins = listOf(
+            DatasetJoin(
+                alias = "pay",
+                kind = DatasetJoinKind.LEFT,
+                on = listOf(DatasetJoinKey("o.tenant_id", "pay.tenant"), DatasetJoinKey("o.id", "pay.order_id")),
+            ),
+        ),
+        columns = listOf(
+            DatasetColumn("order_id", from = "o.id"),
+            DatasetColumn("sku", from = "item.sku"),
+            DatasetColumn("qty", from = "item.qty"),
+            DatasetColumn("paid_total", from = "pay.paid_total"),
+            DatasetColumn("paid_count", from = "pay.paid_count"),
+        ),
+        identity = "order_id",
+    )
+
+    @Test
+    fun `compiled unnest and rollup views execute cleanly on ClickHouse without fanout`() {
+        val (orderAdvId, payAndSources) = prepareUnnestRollupSources()
+        val (payId, sources) = payAndSources
+        val compiled = DatasetCompiler.compile(
+            unnestRollupDefinition(orderAdvId, payId),
+            sources,
+            "shop",
+            "order_lines_rollup",
+            1
+        )
+            as DatasetCompilation.Compiled
+        execute(compiled.artifact.ddl)
+        val rows = client.queryAll(
+            "SELECT order_id, sku, qty, paid_total, paid_count FROM ${compiled.artifact.database}.${compiled.artifact.view} ORDER BY order_id, sku",
+        )
+        rows.assert().hasSize(3)
+        rows[0].getString("order_id").assert().isEqualTo("o1")
+        rows[0].getString("sku").assert().isEqualTo("SKU-A")
+        rows[0].getString("paid_total").assert().isEqualTo("10.50")
+        rows[0].getString("paid_count").assert().isEqualTo("2")
+        rows[1].getString("order_id").assert().isEqualTo("o1")
+        rows[1].getString("sku").assert().isEqualTo("SKU-B")
+        rows[1].getString("paid_total").assert().isEqualTo("10.50")
+        rows[2].getString("order_id").assert().isEqualTo("o2")
+        rows[2].hasValue("paid_total").assert().isFalse()
     }
 
     private companion object {

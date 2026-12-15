@@ -7,7 +7,7 @@ description: "Every key of the host's wow.* configuration, its type, default and
 
 # Configuration Keys
 
-Every key of the `wow.*` configuration a Spring Boot host reads, 331 in all, generated from the host's configuration metadata ([`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)). Spring Boot binds them relaxed: `max-concurrent`, `maxConcurrent` and `MAX_CONCURRENT` are one key. A `wow.*` key that no property of the host or of a module on the class path names refuses the node's start, pointing at the migration guide's page of the keys of earlier versions. So does an environment variable under a Wow group (`WOW_KAFKA_…`: the first word of a key), read as Spring maps it; give a variable of your own a name outside these groups. A key below a map takes the map's key in brackets when it holds a dot: `wow.aggregates.[shop.cart].tenant`; each map's own keys are listed below it, its entry written `<name>` or `[<context>.<aggregate>]`. [Module Configuration Keys](./module-configuration) lists the keys of the platform services, of wow-cosid and of wow-cocache. The keys are the contract, not the host's property classes, which are Wow's own: an application reads a key through Spring's `Environment`, `@Value` or a `Binder`.
+Every key of the `wow.*` configuration a Spring Boot host reads, 333 in all, generated from the host's configuration metadata ([`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)). Spring Boot binds them relaxed: `max-concurrent`, `maxConcurrent` and `MAX_CONCURRENT` are one key. A `wow.*` key that no property of the host or of a module on the class path names refuses the node's start, pointing at the migration guide's page of the keys of earlier versions. So does an environment variable under a Wow group (`WOW_KAFKA_…`: the first word of a key), read as Spring maps it; give a variable of your own a name outside these groups. A key below a map takes the map's key in brackets when it holds a dot: `wow.aggregates.[shop.cart].tenant`; each map's own keys are listed below it, its entry written `<name>` or `[<context>.<aggregate>]`. [Module Configuration Keys](./module-configuration) lists the keys of the platform services, of wow-cosid and of wow-cocache. The keys are the contract, not the host's property classes, which are Wow's own: an application reads a key through Spring's `Environment`, `@Value` or a `Binder`.
 
 ## `wow`
 
@@ -594,6 +594,15 @@ Subscription to an analytics catalog's incremental publication feed (`wow.query.
 | `wow.query.dataset.catalog.reconcile-interval` | `Duration` | `PT5M` | How often the subscriber runs a full reconciliation without `since` to catch removals or target changes. |
 | `wow.query.dataset.catalog.request-timeout` | `Duration` | `PT10S` | HTTP request timeout for each call to the analytics catalog publication feed. |
 | `wow.query.dataset.catalog.tags` | `List<String>` |  | Domain tags sent as the `tags` selector of the publication feed (OR matched). |
+
+## `wow.query.dataset.catalog.sse`
+
+Optional Server-Sent Events (`GET /analytics-catalog/publications/events`) Pull-on-Notify wakeup settings (`wow.query.dataset.catalog.sse.*`).
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `wow.query.dataset.catalog.sse.enabled` | `Boolean` | `false` | Whether to open the catalog's SSE notification stream for sub-second Pull-on-Notify incremental sync wakeups; periodic polling and reconciliation remain active as fallback. |
+| `wow.query.dataset.catalog.sse.reconnect-delay` | `Duration` | `PT1S` | Initial reconnect delay when the analytics catalog SSE wakeup stream disconnects (exponentially backed off up to 30s). |
 
 ## `wow.query.events`
 

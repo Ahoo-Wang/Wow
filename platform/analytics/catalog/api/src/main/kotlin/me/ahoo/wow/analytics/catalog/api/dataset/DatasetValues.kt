@@ -35,6 +35,150 @@ data class DatasetDefinition(
     val filters: List<String> = emptyList(),
     val identity: String? = null,
     val eventTime: String? = null,
+    val unnests: List<DatasetUnnest> = emptyList(),
+    val rollups: List<DatasetRollup> = emptyList(),
+    val metrics: List<DatasetMetric> = emptyList(),
+    val description: String? = null,
+)
+
+/**
+ * Expands a JSON array at [from] (`<parentAlias>.<column>.<path>`) into one row per element under [alias]
+ * (`LEFT ARRAY JOIN JSONExtractArrayRaw(...)`), reusing the parent source's declared paths and sensitivity lineage.
+ */
+data class DatasetUnnest(
+    val alias: String,
+    val from: String,
+)
+
+/** Supported aggregation functions for pre-aggregated rollup subqueries. */
+enum class DatasetRollupFunction {
+    SUM,
+    COUNT,
+    MIN,
+    MAX,
+}
+
+/** One grouping key of a [DatasetRollup]: projects [from] (`<rollupAlias>.<column>[.<path>]`) as [name]. */
+data class DatasetRollupKey(
+    val name: String,
+    val from: String,
+)
+
+/**
+ * One aggregated output column [name] of a [DatasetRollup], computing [function] over optional [from]
+ * (`<rollupAlias>.<column>[.<path>]`). [DatasetRollupFunction.COUNT] may omit [from] to count all rows.
+ */
+data class DatasetRollupMetric(
+    val name: String,
+    val function: DatasetRollupFunction,
+    val from: String? = null,
+)
+
+/**
+ * Pre-aggregates a 1:N source [sourceId] under [alias] (`SELECT groupBy..., metrics... FROM source [WHERE ...] GROUP BY ...`)
+ * before joining onto the primary table so 1:N relationships do not fan out primary-table metrics.
+ */
+data class DatasetRollup(
+    val alias: String,
+    val sourceId: String,
+    val groupBy: List<DatasetRollupKey>,
+    val metrics: List<DatasetRollupMetric>,
+    val filters: List<String> = emptyList(),
+)
+
+/** One declared enumeration value on a dataset column, with an optional human-readable [description]. */
+data class DatasetEnumValue(
+    val value: String,
+    val description: String? = null,
+)
+
+/**
+ * Explicit semantic type declared on a [DatasetColumn] or [DatasetMetric], propagated to `PublishedDatasetDescriptor`
+ * and `QueryDataset` instead of inferring only from warehouse physical column types.
+ */
+data class DatasetColumnSemantic(
+    val type: String,
+    val contextName: String? = null,
+    val aggregateName: String? = null,
+    val tenantField: String? = null,
+    val currency: String? = null,
+    val currencyField: String? = null,
+    val scale: Int? = null,
+    val timeUnit: String? = null,
+    val pattern: String? = null,
+) {
+    companion object {
+        const val TEMPORAL_DATE: String = "TEMPORAL_DATE"
+        const val TEMPORAL_EPOCH: String = "TEMPORAL_EPOCH"
+        const val TEMPORAL_FORMATTED: String = "TEMPORAL_FORMATTED"
+        const val DECIMAL: String = "DECIMAL"
+        const val MONEY: String = "MONEY"
+        const val DURATION: String = "DURATION"
+        const val REFERENCE: String = "REFERENCE"
+
+        fun temporalDate(): DatasetColumnSemantic = DatasetColumnSemantic(type = TEMPORAL_DATE)
+
+        fun temporalEpoch(timeUnit: String = "milliseconds"): DatasetColumnSemantic =
+            DatasetColumnSemantic(type = TEMPORAL_EPOCH, timeUnit = timeUnit)
+
+        fun temporalFormatted(pattern: String): DatasetColumnSemantic =
+            DatasetColumnSemantic(type = TEMPORAL_FORMATTED, pattern = pattern)
+
+        fun decimal(scale: Int): DatasetColumnSemantic = DatasetColumnSemantic(type = DECIMAL, scale = scale)
+
+        fun money(currency: String? = null, currencyField: String? = null, scale: Int? = null): DatasetColumnSemantic =
+            DatasetColumnSemantic(type = MONEY, currency = currency, currencyField = currencyField, scale = scale)
+
+        fun duration(timeUnit: String): DatasetColumnSemantic =
+            DatasetColumnSemantic(type = DURATION, timeUnit = timeUnit)
+
+        fun reference(
+            contextName: String,
+            aggregateName: String,
+            tenantField: String? = null,
+        ): DatasetColumnSemantic = DatasetColumnSemantic(
+            type = REFERENCE,
+            contextName = contextName,
+            aggregateName = aggregateName,
+            tenantField = tenantField,
+        )
+    }
+}
+
+/** Aggregation metric kinds supported for predefined KPI metrics on a [DatasetDefinition]. */
+enum class DatasetMetricKind {
+    COUNT,
+    SUM,
+    AVG,
+    MIN,
+    MAX,
+    DISTINCT_COUNT,
+    STDDEV,
+    VARIANCE,
+    PERCENTILE,
+}
+
+/** Equality or membership filter condition on a dataset column for a filtered KPI [DatasetMetric]. */
+data class DatasetMetricFilter(
+    val field: String,
+    val value: String? = null,
+    val values: List<String> = emptyList(),
+)
+
+/**
+ * A predefined business KPI metric declared on a [DatasetDefinition] (for example `gmv`, `aov`, `paid_orders`),
+ * carried through `PublishedDatasetDescriptor` to `QueryDataset.metrics`.
+ */
+data class DatasetMetric(
+    val name: String,
+    val kind: DatasetMetricKind,
+    val field: String? = null,
+    val quantile: Double? = null,
+    val filter: DatasetMetricFilter? = null,
+    val title: String? = null,
+    val description: String? = null,
+    val semantic: DatasetColumnSemantic? = null,
+    val group: String? = null,
 )
 
 /** The catalog source [sourceId] (`<connection>:<database>:<table>`), referred to as [alias] in the definition. */
@@ -97,6 +241,11 @@ data class DatasetColumn(
     val expression: String? = null,
     val title: String? = null,
     val sensitivity: DatasetSensitivity? = null,
+    val description: String? = null,
+    val group: String? = null,
+    val semantic: DatasetColumnSemantic? = null,
+    val enumValues: List<DatasetEnumValue> = emptyList(),
+    val exactNumber: Boolean? = null,
 )
 
 /**

@@ -31,6 +31,8 @@ data class PublishedDatasetDescriptor(
     val dataset: String,
     /** Human-readable title, if configured. */
     val title: String? = null,
+    /** Human-readable description, if configured. */
+    val description: String? = null,
     /** Storage-neutral query schema declaration of the dataset's fields. */
     val schema: PublishedDatasetSchema,
     /** Row scope columns (`tenant`/`owner`/`space`/`tenantless`). */
@@ -80,30 +82,63 @@ data class PublishedDatasetField(
     val nullable: Boolean? = null,
     val title: String? = null,
     val description: String? = null,
+    val group: String? = null,
+    val exactNumber: Boolean? = null,
     val semantic: PublishedDatasetSemantic? = null,
+    val enumValues: List<DatasetEnumValue> = emptyList(),
     val items: PublishedDatasetField? = null,
     val sensitive: DatasetSensitivity? = null,
 )
 
 /**
  * Storage-neutral semantic annotation matching Wow's `QuerySemanticType` wire format:
- * - `TEMPORAL_DATE`
- * - `REFERENCE` (`contextName`, `aggregateName`)
+ * `TEMPORAL_DATE`, `TEMPORAL_EPOCH`, `TEMPORAL_FORMATTED`, `DECIMAL`, `MONEY`, `DURATION`, and `REFERENCE`.
  */
 data class PublishedDatasetSemantic(
     val type: String,
     val contextName: String? = null,
     val aggregateName: String? = null,
+    val tenantField: String? = null,
+    val currency: String? = null,
+    val currencyField: String? = null,
+    val scale: Int? = null,
+    val timeUnit: String? = null,
+    val pattern: String? = null,
 ) {
     companion object {
-        const val TEMPORAL_DATE: String = "TEMPORAL_DATE"
-        const val REFERENCE: String = "REFERENCE"
+        const val TEMPORAL_DATE: String = DatasetColumnSemantic.TEMPORAL_DATE
+        const val TEMPORAL_EPOCH: String = DatasetColumnSemantic.TEMPORAL_EPOCH
+        const val TEMPORAL_FORMATTED: String = DatasetColumnSemantic.TEMPORAL_FORMATTED
+        const val DECIMAL: String = DatasetColumnSemantic.DECIMAL
+        const val MONEY: String = DatasetColumnSemantic.MONEY
+        const val DURATION: String = DatasetColumnSemantic.DURATION
+        const val REFERENCE: String = DatasetColumnSemantic.REFERENCE
 
         @JvmField
         val DATE: PublishedDatasetSemantic = PublishedDatasetSemantic(type = TEMPORAL_DATE)
 
-        fun reference(contextName: String, aggregateName: String): PublishedDatasetSemantic =
-            PublishedDatasetSemantic(type = REFERENCE, contextName = contextName, aggregateName = aggregateName)
+        fun reference(
+            contextName: String,
+            aggregateName: String,
+            tenantField: String? = null,
+        ): PublishedDatasetSemantic = PublishedDatasetSemantic(
+            type = REFERENCE,
+            contextName = contextName,
+            aggregateName = aggregateName,
+            tenantField = tenantField,
+        )
+
+        fun from(semantic: DatasetColumnSemantic): PublishedDatasetSemantic = PublishedDatasetSemantic(
+            type = semantic.type,
+            contextName = semantic.contextName,
+            aggregateName = semantic.aggregateName,
+            tenantField = semantic.tenantField,
+            currency = semantic.currency,
+            currencyField = semantic.currencyField,
+            scale = semantic.scale,
+            timeUnit = semantic.timeUnit,
+            pattern = semantic.pattern,
+        )
     }
 }
 
@@ -161,6 +196,21 @@ data class PublishedDatasetMetric(
     val description: String? = null,
     val metric: String,
     val field: String? = null,
+    val quantile: Double? = null,
+    val filter: DatasetMetricFilter? = null,
+    val semantic: PublishedDatasetSemantic? = null,
+    val group: String? = null,
+)
+
+/**
+ * Minimal publication change notification emitted over `GET /analytics-catalog/publications/events` (SSE) to wake
+ * host subscribers for an immediate incremental pull.
+ */
+data class DatasetPublicationNotification(
+    val name: String,
+    val channel: String,
+    val catalogVersion: Int,
+    val status: DatasetStatus,
 )
 
 /**

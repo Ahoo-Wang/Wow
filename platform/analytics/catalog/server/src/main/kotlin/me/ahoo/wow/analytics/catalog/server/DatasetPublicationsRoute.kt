@@ -32,6 +32,7 @@ import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
+import org.springframework.web.reactive.function.server.bodyAndAwait
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.buildAndAwait
 import org.springframework.web.reactive.function.server.coRouter
@@ -50,10 +51,40 @@ import org.springframework.web.reactive.function.server.coRouter
 class DatasetPublicationsRoute(
     private val queries: () -> NodeQueryApi,
     private val callerResolver: CallerResolver,
+    private val events: DatasetPublicationEvents = DatasetPublicationEvents(),
 ) {
-    /** Mounts `GET /analytics-catalog/publications`. */
+    /** Mounts `GET /analytics-catalog/publications` and `GET /analytics-catalog/publications/events` (SSE). */
     fun router(): RouterFunction<ServerResponse> = coRouter {
         GET(PATH, ::handle)
+        GET(EVENTS_PATH, ::handleEvents)
+    }
+
+    internal suspend fun handleEvents(request: ServerRequest): ServerResponse {
+        val caller = callerResolver.resolve(request)
+            ?: return problem(
+                HttpStatus.UNAUTHORIZED,
+                FrameworkCodes.AUTH_UNAUTHENTICATED,
+                "Authentication is required to subscribe to analytics catalog publication events.",
+            )
+        authorize(caller)?.let { return it }
+
+        val query = parseEventQuery(request) ?: return problem(
+            HttpStatus.BAD_REQUEST,
+            FrameworkCodes.REQUEST_MALFORMED,
+            "Invalid query parameters: 'channel' must be '*' or match [A-Za-z][A-Za-z0-9_-]*.",
+        )
+
+        val stream = events.subscribe(
+            channel = query.channel,
+            app = query.app,
+            contexts = query.contexts,
+            tags = query.tags,
+        )
+        return ServerResponse.ok()
+            .contentType(MediaType.TEXT_EVENT_STREAM)
+            .header(HttpHeaders.CACHE_CONTROL, SSE_CACHE_CONTROL)
+            .header(ACCEL_BUFFERING_HEADER, "no")
+            .bodyAndAwait(stream)
     }
 
     internal suspend fun handle(request: ServerRequest): ServerResponse {
@@ -155,6 +186,17 @@ class DatasetPublicationsRoute(
         return null
     }
 
+    private fun parseEventQuery(request: ServerRequest): FeedQuery? {
+        val params = request.queryParams()
+        val app = params.getFirst("app")?.trim()?.takeIf { it.isNotEmpty() }
+        val contexts = parseCsvSet(params["contexts"])
+        val tags = parseCsvSet(params["tags"])
+        val channel = params.getFirst("channel")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: DatasetDistribution.STABLE_CHANNEL
+        if (channel != DatasetPublicationEvents.ALL_CHANNELS && !CHANNEL_NAME.matches(channel)) return null
+        return FeedQuery(app = app, contexts = contexts, tags = tags, channel = channel, since = null)
+    }
+
     private fun parseQuery(request: ServerRequest): FeedQuery? {
         val params = request.queryParams()
         val app = params.getFirst("app")?.trim()?.takeIf { it.isNotEmpty() }
@@ -204,7 +246,10 @@ class DatasetPublicationsRoute(
 
     companion object {
         const val PATH: String = "/analytics-catalog/publications"
+        const val EVENTS_PATH: String = "/analytics-catalog/publications/events"
         const val CACHE_CONTROL: String = "private, no-cache"
+        const val SSE_CACHE_CONTROL: String = "no-cache"
+        private const val ACCEL_BUFFERING_HEADER: String = "X-Accel-Buffering"
         private val CHANNEL_NAME = Regex("[A-Za-z][A-Za-z0-9_-]*")
 
         /** RFC 9110 §13.1.2 weak entity-tag comparison for `If-None-Match` headers. */
