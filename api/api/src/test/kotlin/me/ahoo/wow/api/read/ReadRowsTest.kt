@@ -69,13 +69,22 @@ class ReadRowsTest {
     @Test
     fun `the reified entries should pass their type argument's class`() {
         val snapshots = mockk<TenantSnapshotQueries<String>>()
-        val rows = mockk<RowQueries<Map<*, *>>>()
+        val sales = DatasetName.of("sales", "orders")
+        val datasets = mockk<DatasetQueries<Map<*, *>>> {
+            every { name } returns sales
+        }
+        val dynamicDatasets = mockk<DatasetQueries<String>>()
+        val rows: RowQueries<Map<*, *>> = datasets
         val queries = mockk<Queries> {
             every { snapshots(String::class.java) } returns snapshots
-            every { datasets(DatasetName.of("sales", "orders"), Map::class.java) } returns rows
+            every { datasets(sales, Map::class.java) } returns datasets
         }
         queries.snapshots<String>().assert().isSameAs(snapshots)
-        queries.datasets<Map<*, *>>(DatasetName.of("sales", "orders")).assert().isSameAs(rows)
+        val resolved: DatasetQueries<Map<*, *>> = queries.datasets<Map<*, *>>(sales)
+        resolved.assert().isSameAs(datasets)
+        resolved.name.assert().isEqualTo(sales)
+        every { datasets.dynamic(String::class.java) } returns dynamicDatasets
+        resolved.dynamic<String>().assert().isSameAs(dynamicDatasets)
         every { snapshots.dynamic(Map::class.java) } returns rows
         snapshots.dynamic<Map<*, *>>().assert().isSameAs(rows)
         val query = AggregationQuery(metrics = listOf(AggregationMetric.Count("count")))

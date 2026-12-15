@@ -30,7 +30,9 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.api.index.QueryIndexes` | object | `wow-api` |
 | `me.ahoo.wow.api.read.DatasetName` | class | `wow-api` |
 | `me.ahoo.wow.api.read.QueryModels.datasets` | fun | `wow-api` |
+| `me.ahoo.wow.api.read.DatasetQueries` | interface | `wow-api` |
 | `me.ahoo.wow.api.read.datasets` | fun | `wow-api` |
+| `me.ahoo.wow.api.read.DatasetQueries` | fun | `wow-api` |
 | `me.ahoo.wow.api.schedule.ScheduleJobs.RUN_JOB` | val | `wow-api` |
 | `me.ahoo.wow.api.schedule.Schedules.FIRE_TIMER` | val | `wow-api` |
 | `me.ahoo.wow.spi.peer.PeerDiscovery` | interface | `wow-spi` |
@@ -65,6 +67,8 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.http.ops.OpsPaths` | object | `wow-http` |
 | `me.ahoo.wow.http.ops.WebhookNotifier` | class | `wow-http` |
 | `me.ahoo.wow.client.java.JavaQueryModels.datasets` | fun | `wow-client` |
+| `me.ahoo.wow.client.java.JavaQueryModels.datasets` | fun | `wow-client` |
+| `me.ahoo.wow.client.java.JavaDatasetQueries` | class | `wow-client` |
 | `me.ahoo.wow.cosec.CoSecActions` | object | `wow-cosec` |
 | `me.ahoo.wow.cosec.CoSecCallerOptions` | class | `wow-cosec` |
 | `me.ahoo.wow.cosec.CoSecCallerResolver` | class | `wow-cosec` |

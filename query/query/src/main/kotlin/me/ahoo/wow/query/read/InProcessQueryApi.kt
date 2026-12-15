@@ -40,6 +40,7 @@ import me.ahoo.wow.api.query.ProjectionCapable
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.EventStream
 import me.ahoo.wow.api.read.Positioned
@@ -64,6 +65,8 @@ import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.backend.single
+import me.ahoo.wow.query.dataset.get
+import me.ahoo.wow.query.dataset.toAggregateType
 import me.ahoo.wow.query.engine.CommittedStates
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.engine.ReadFacade
@@ -155,11 +158,11 @@ class InProcessQueryApi @InternalWowApi constructor(
         override fun events(type: AggregateType): EventQueries = Events(type) { caller }
 
         @OptIn(ExperimentalWowApi::class)
-        override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> {
+        override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> {
             // The caller is admitted before the dataset's visibility is asked of it, as every read admits it first.
             mapped(name.context) { QueryTargets.checkSubject(caller) }
             datasetGateway(name, caller)
-            return Rows(name.context, { datasetGateway(name, it) }, { caller }) { decode(it, rowType) }
+            return Datasets(name, { datasetGateway(name, it) }, { caller }) { decode(it, rowType) }
         }
     }
 
@@ -179,10 +182,10 @@ class InProcessQueryApi @InternalWowApi constructor(
         override fun events(type: AggregateType): EventQueries = Events(type) { admit(type) }
 
         @OptIn(ExperimentalWowApi::class)
-        override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> {
-            val type = AggregateType(name.context, name.name)
+        override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> {
+            val type = name.toAggregateType()
             datasetGateway(name, admit(type))
-            return Rows(name.context, { datasetGateway(name, it) }, { admit(type) }) { decode(it, rowType) }
+            return Datasets(name, { datasetGateway(name, it) }, { admit(type) }) { decode(it, rowType) }
         }
 
         private fun admit(type: AggregateType): QueryCaller = mapped(type.context) {
@@ -447,6 +450,18 @@ class InProcessQueryApi @InternalWowApi constructor(
         ): RowQueries<T> = Rows(context, gatewayOf, callerOf) { decode(it, rowType) }
     }
 
+    @OptIn(ExperimentalWowApi::class)
+    private inner class Datasets<R : Any>(
+        override val name: DatasetName,
+        gatewayOf: (QueryCaller) -> QueryGateway,
+        callerOf: () -> QueryCaller,
+        row: (ObjectNode) -> R,
+    ) : Rows<R>(name.context, gatewayOf, callerOf, row = row),
+        DatasetQueries<R> {
+        override fun <T : Any> dynamic(rowType: Class<T>): DatasetQueries<T> =
+            Datasets(name, gatewayOf, callerOf) { decode(it, rowType) }
+    }
+
     /**
      * The failure the public port would answer [failure] with: a [QueryError] of the query engine is the
      * [WowProblemException] of its code, status (from [statusOverrides], the context's error table in [engine], else
@@ -483,7 +498,7 @@ class InProcessQueryApi @InternalWowApi constructor(
 
     @OptIn(ExperimentalWowApi::class)
     private fun datasetGateway(name: DatasetName, caller: QueryCaller): QueryGateway =
-        engine.datasets[AggregateType(name.context, name.name)]?.takeIf {
+        engine.datasets[name]?.takeIf {
             engine.datasetVisibility.visible(it.dataset, caller)
         } ?: throw Misuse.Argument("No dataset $name is served.")
 

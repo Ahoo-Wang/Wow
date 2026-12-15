@@ -24,10 +24,10 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.client.typeOf
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Queries
-import me.ahoo.wow.api.read.RowQueries
 import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.read.TrustedQueries
@@ -291,7 +291,7 @@ class RoutedQueryApi(
         override fun events(type: AggregateType): EventQueries = peerOf(type.context)?.events(type) ?: local.events(type)
 
         @ExperimentalWowApi
-        override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> =
+        override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> =
             peerOf(name.context)?.datasets(name, rowType) ?: local.datasets(name, rowType)
 
         private fun peerOf(context: String): Queries? {

@@ -124,7 +124,7 @@ interface QueryModels {
      * @throws IllegalArgumentException when no dataset of that name is served to this reader.
      */
     @ExperimentalWowApi
-    fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R>
+    fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R>
 }
 
 /**
@@ -306,6 +306,26 @@ interface TenantSnapshotQueries<S : Any> : SnapshotQueries<S> {
 }
 
 /**
+ * The queries of a dataset, its rows decoded as [R]: a first-class subtype of [RowQueries] carrying the dataset's
+ * [name] and allowing the same queries with each row decoded as another type ([dynamic]).
+ *
+ * Wow implements it and an application calls it: implementing it needs an opt-in to [InternalWowApi], which an
+ * application does not give, so members may be added in a minor release.
+ */
+@ExperimentalWowApi
+@SubclassOptInRequired(InternalWowApi::class)
+interface DatasetQueries<R : Any> : RowQueries<R> {
+    /** The dataset these queries read. */
+    val name: DatasetName
+
+    /**
+     * The same queries with each row decoded as [rowType] rather than [R]: for a projection, which leaves out
+     * fields a typed row needs, or a reader that walks the row as stored ([ObjectNode]).
+     */
+    fun <T : Any> dynamic(rowType: Class<T>): DatasetQueries<T>
+}
+
+/**
  * The events queries of an aggregate type: one row per commit, an [EventStream].
  *
  * Wow implements it and an application calls it: implementing it needs an opt-in to [InternalWowApi], which an
@@ -322,7 +342,11 @@ inline fun <reified S : Any> TrustedQueries.snapshots(): SnapshotQueries<S> = sn
 
 /** The rows of the dataset [name] decoded as [R]; see [QueryModels.datasets]. */
 @ExperimentalWowApi
-inline fun <reified R : Any> QueryModels.datasets(name: DatasetName): RowQueries<R> = datasets(name, R::class.java)
+inline fun <reified R : Any> QueryModels.datasets(name: DatasetName): DatasetQueries<R> = datasets(name, R::class.java)
+
+/** These dataset queries with each row decoded as [T]; see [DatasetQueries.dynamic]. */
+@ExperimentalWowApi
+inline fun <reified T : Any> DatasetQueries<*>.dynamic(): DatasetQueries<T> = dynamic(T::class.java)
 
 /** These queries with each row decoded as [T]; see [ModelQueries.dynamic]. */
 inline fun <reified T : Any> ModelQueries<*>.dynamic(): RowQueries<T> = dynamic(T::class.java)

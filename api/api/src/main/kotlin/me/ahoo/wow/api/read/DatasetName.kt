@@ -45,5 +45,15 @@ class DatasetName @InternalWowApi constructor(val context: String, val name: Str
         /** The dataset [name] of [context]. */
         @JvmStatic
         fun of(context: String, name: String): DatasetName = DatasetName(context, name)
+
+        /** Parses a wire dataset name `{context}.{dataset}` into a [DatasetName]. */
+        @JvmStatic
+        fun parse(value: String): DatasetName {
+            val separator = value.lastIndexOf('.')
+            require(separator > 0 && separator < value.length - 1) {
+                "Dataset name \"$value\" must be {context}.{dataset}."
+            }
+            return DatasetName(value.substring(0, separator), value.substring(separator + 1))
+        }
     }
 }

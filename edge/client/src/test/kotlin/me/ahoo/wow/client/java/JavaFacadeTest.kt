@@ -34,6 +34,7 @@ import me.ahoo.wow.api.query.PagedList
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Positioned
@@ -98,22 +99,27 @@ class JavaFacadeTest {
         }
         val unbounded = mockk<TrustedQueries>(relaxed = true)
         val revealed = mockk<TrustedQueries> { every { events(type) } returns events }
+        val sales = DatasetName.of("shop", "sales")
+        val datasets = mockk<DatasetQueries<String>> {
+            every { name } returns sales
+            coEvery { single(SingleQuery(all)) } returns "one"
+        }
         val trusted = mockk<TrustedQueries> {
             every { events(type) } returns events
             every { unbounded() } returns unbounded
             every { revealed() } returns revealed
             @OptIn(me.ahoo.wow.api.annotation.ExperimentalWowApi::class)
-            every { datasets(DatasetName.of("shop", "sales"), String::class.java) } returns rows
+            every { datasets(sales, String::class.java) } returns datasets
         }
         val api = JavaQueryApi.of(mockk<NodeQueryApi> { every { trusted() } returns trusted })
         val queries = api.trusted()
         queries.events(type).type.assert().isEqualTo(type)
         queries.events(type).dynamic(String::class.java).list(ListQuery(all)).assert().containsExactly("a", "b")
         @OptIn(me.ahoo.wow.api.annotation.ExperimentalWowApi::class)
-        queries.datasets(
-            DatasetName.of("shop", "sales"),
-            String::class.java
-        ).single(SingleQuery(all)).assert().isEqualTo("one")
+        queries.datasets(sales, String::class.java).also {
+            it.name.assert().isEqualTo(sales)
+            it.single(SingleQuery(all)).assert().isEqualTo("one")
+        }
         queries.unbounded().assert().isNotNull()
         // The revealing queries are the delegate's own.
         queries.revealed().events(type).type.assert().isEqualTo(type)

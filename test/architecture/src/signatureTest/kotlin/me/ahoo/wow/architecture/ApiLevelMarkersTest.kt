@@ -39,6 +39,8 @@ class ApiLevelMarkersTest {
         methods.getValue("aggregateAsync").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
         val modelMethods = methodAnnotations(ArchitectureRules.CLIENT, "me/ahoo/wow/client/java/JavaQueryModels")
         modelMethods.getValue("datasets").assert().contains(EXPERIMENTAL)
+        classAnnotations(ArchitectureRules.CLIENT, "me/ahoo/wow/client/java/JavaDatasetQueries")
+            .assert().contains(EXPERIMENTAL)
     }
 
     @Test
@@ -48,6 +50,7 @@ class ApiLevelMarkersTest {
         val modelMethods = methodAnnotations(ArchitectureRules.API, "me/ahoo/wow/api/read/QueryModels")
         modelMethods.getValue("datasets").assert().contains(EXPERIMENTAL)
         classAnnotations(ArchitectureRules.API, "me/ahoo/wow/api/read/DatasetName").assert().contains(EXPERIMENTAL)
+        classAnnotations(ArchitectureRules.API, "me/ahoo/wow/api/read/DatasetQueries").assert().contains(EXPERIMENTAL)
 
         listOf(
             "me/ahoo/wow/api/query/AggregationQuery",

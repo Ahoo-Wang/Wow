@@ -29,6 +29,7 @@ import me.ahoo.wow.api.query.PagedList
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.EventStream
 import me.ahoo.wow.api.read.ModelQueries
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -91,8 +92,13 @@ open class JavaQueryModels internal constructor(private val delegate: QueryModel
 
     /** The rows of the dataset [name] as [rowType] ([QueryModels.datasets]). */
     @ExperimentalWowApi
-    fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): JavaRowQueries<R> =
-        JavaRowQueries(delegate.datasets(name, rowType))
+    fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): JavaDatasetQueries<R> =
+        JavaDatasetQueries(delegate.datasets(name, rowType))
+
+    /** The rows of the dataset [name] as [ObjectNode]s ([QueryModels.datasets]). */
+    @ExperimentalWowApi
+    fun datasets(name: DatasetName): JavaDatasetQueries<ObjectNode> =
+        JavaDatasetQueries(delegate.datasets(name, ObjectNode::class.java))
 }
 
 /** [Queries] for Java callers: a tenant's reader, which reads a state by its aggregate id too. */
@@ -167,6 +173,19 @@ open class JavaRowQueries<R : Any> internal constructor(private val delegate: Ro
     /** The groups of [query] asynchronously, each as [groupType] ([RowQueries.aggregate]). */
     fun <G : Any> aggregateAsync(query: AggregationQuery, groupType: Class<G>): CompletableFuture<List<G>> =
         JavaFlows.async { delegate.aggregate(query, groupType).toList() }
+}
+
+/** [DatasetQueries] for Java callers. */
+@ExperimentalWowApi
+@JvmSuppressWildcards
+class JavaDatasetQueries<R : Any> internal constructor(private val delegate: DatasetQueries<R>) :
+    JavaRowQueries<R>(delegate) {
+    /** The dataset these queries read ([DatasetQueries.name]). */
+    val name: DatasetName get() = delegate.name
+
+    /** These queries with each row as [rowType] ([DatasetQueries.dynamic]). */
+    fun <T : Any> dynamic(rowType: Class<T>): JavaDatasetQueries<T> =
+        JavaDatasetQueries(delegate.dynamic(rowType))
 }
 
 /** [ModelQueries] for Java callers. */
