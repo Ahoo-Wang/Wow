@@ -106,10 +106,44 @@ class RawStepEdgeTest {
             },
         ) { _ -> worker {} }
         step.flushes.assert().isGreaterThan(50)
-        // Were the schedule not moved on by the pause, a third of the flushes would start up to half a second after
-        // they were due, late and timed through it. Lateness itself (a millisecond) is not asserted: a paced flush's
-        // start is the thread's wake-up, which a loaded machine delays by more than that with no pause at all.
+        // Were the schedule not moved on by the pause, flushes would start up to half a second late, or fire early
+        // with negative latency when `due` jumped forward while waiting on `gate.read`.
+        step.p50FlushMs.assert().isGreaterThanOrEqualTo(0.0).isLessThan(1.0)
         step.p99FlushMs.assert().isLessThan(150.0)
+        step.late.assert().isLessThan(step.flushes / 10)
+    }
+
+    @Test
+    fun `a paced step with fast workers is not marked systematically late by parkNanos wake-up jitter`() {
+        // Reproduces #9156: 2 workers, 100 units/s (10 ms interval, 20 ms per worker), 1 s window, no-op flush.
+        // Setup delay also verifies worker construction time is not charged against the schedule.
+        val step = runStep(
+            case = case,
+            connections = 2,
+            pace = Pace(0 to 1, rate = 100.0),
+            cpu = ContainerCpu(null),
+            counters = { emptyMap() },
+        ) { _ ->
+            Thread.sleep(25)
+            worker {}
+        }
+        step.flushes.assert().isGreaterThan(50)
+        step.p50FlushMs.assert().isGreaterThanOrEqualTo(0.0).isLessThan(1.0)
+        step.late.assert().isLessThan(step.flushes / 10)
+    }
+
+    @Test
+    fun `a paced step whose workers fall behind the target rate still counts late flushes`() {
+        // 2 workers each taking 30 ms per flush cap out around 66/s, well below 100/s.
+        val step = runStep(
+            case = case,
+            connections = 2,
+            pace = Pace(0 to 1, rate = 100.0),
+            cpu = ContainerCpu(null),
+            counters = { emptyMap() },
+        ) { _ -> worker { Thread.sleep(30) } }
+        step.flushes.assert().isGreaterThan(10)
+        step.late.assert().isGreaterThan(step.flushes / 2)
     }
 
     @Test
