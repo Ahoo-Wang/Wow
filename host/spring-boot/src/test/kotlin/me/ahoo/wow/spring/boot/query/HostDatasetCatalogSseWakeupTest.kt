@@ -95,13 +95,16 @@ class HostDatasetCatalogSseWakeupTest {
             subscriber.start()
             try {
                 datasets[AggregateType("shop", "orders")]?.title.assert().isEqualTo("Orders v1")
-                // Wait for SSE stream to fail attempt 1 and reconnect on attempt 2.
-                val deadline = System.currentTimeMillis() + 2_000
-                while (streamConnections.get() < 2 && System.currentTimeMillis() < deadline) {
+                // Wait for SSE stream to fail attempt 1, reconnect on attempt 2, and subscribe to notifications.
+                val deadline = System.currentTimeMillis() + 5_000
+                while (
+                    (streamConnections.get() < 2 || notifications.subscriptionCount.value < 1) &&
+                    System.currentTimeMillis() < deadline
+                ) {
                     delay(10)
                 }
                 streamConnections.get().assert().isGreaterThanOrEqualTo(2)
-                delay(20)
+                notifications.subscriptionCount.value.assert().isGreaterThanOrEqualTo(1)
 
                 // Publish v2 and trigger SSE wakeup -> must converge well under 500ms despite 5-minute pollInterval.
                 version.set(2)

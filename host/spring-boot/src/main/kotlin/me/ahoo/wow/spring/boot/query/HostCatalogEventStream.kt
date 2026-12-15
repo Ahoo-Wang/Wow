@@ -18,10 +18,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.spi.json.WowJson
 import java.io.BufferedReader
 import java.io.IOException
@@ -103,7 +103,7 @@ internal class HttpCatalogEventStream private constructor(
             throw CancellationException("Analytics catalog SSE stream cancelled.")
         }
         throw IOException("Analytics catalog SSE stream [$uri] ended.")
-    }.flowOn(Dispatchers.IO)
+    }
 
     override fun close() {
         if (ownsClient) {
@@ -146,7 +146,7 @@ internal class HttpCatalogEventStream private constructor(
         var eventType: String? = null
         val data = StringBuilder()
         while (currentCoroutineContext().isActive) {
-            val line = reader.readLine() ?: break
+            val line = withContext(Dispatchers.IO) { reader.readLine() } ?: break
             when {
                 line.isEmpty() -> {
                     parseFrame(eventType, data)?.let { onEvent(it) }

@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -31,6 +33,8 @@ import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.springframework.http.codec.ServerSentEvent
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -109,15 +113,21 @@ class DatasetPublicationsSseTest {
         sseResponse.headers().firstValue("Content-Type").orElse("").assert().contains("text/event-stream")
         sseResponse.headers().firstValue("Cache-Control").orElse("").assert().isEqualTo("no-cache")
         sseResponse.headers().firstValue("X-Accel-Buffering").orElse("").assert().isEqualTo("no")
+        val connected = CompletableDeferred<Unit>()
         kotlinx.coroutines.coroutineScope {
             val sseData = async(kotlinx.coroutines.Dispatchers.IO) {
                 sseResponse.body().use { lines ->
                     lines.iterator().asSequence()
-                        .firstOrNull { it.startsWith("data:") && it.contains("\"RETIRED\"") }
+                        .firstOrNull { line ->
+                            if (line.startsWith(":") && line.contains("connected")) {
+                                connected.complete(Unit)
+                            }
+                            line.startsWith("data:") && line.contains("\"RETIRED\"")
+                        }
                         ?.removePrefix("data:")?.trim()
                 }
             }
-            delay(100)
+            withTimeout(5.seconds) { connected.await() }
             node.datasetCommand(datasetId, "retire-dataset", "{}", Who.EDITOR).assertOk()
             val retiredJson = withTimeout(5.seconds) { sseData.await() }
             retiredJson.assert().isNotNull()
@@ -132,10 +142,9 @@ class DatasetPublicationsSseTest {
     fun `sse publications events pushes minimal notification on publish, rollback and retire`() {
         runBlocking {
             val sourceId = registerSseOrdersSource()
-            val next = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            val next = async(start = CoroutineStart.UNDISPATCHED) {
                 withTimeout(5.seconds) { events.stream().first { it.notification.name == "shop.sse_orders" } }
             }
-            delay(50)
             val datasetId = AnalyticsCatalogContext.datasetIdOf("shop", "sse_orders")
             val def = """{"sources":[{"alias":"o","sourceId":"$sourceId"}],"subject":"o","identity":"order_id",""" +
                 """"columns":[{"name":"order_id","from":"o.order_id"},{"name":"amount","from":"o.amount"}]}"""
@@ -195,8 +204,11 @@ class DatasetPublicationsSseTest {
                 heartbeatInterval = java.time.Duration.ofMillis(60),
                 retryDelay = java.time.Duration.ofMillis(500),
             )
-            val collected = mutableListOf<org.springframework.http.codec.ServerSentEvent<String>>()
-            val job = launch {
+            val collected = CopyOnWriteArrayList<ServerSentEvent<String>>()
+            val connected = CompletableDeferred<ServerSentEvent<String>>()
+            val keepAlive = CompletableDeferred<ServerSentEvent<String>>()
+            val publication = CompletableDeferred<ServerSentEvent<String>>()
+            val job = launch(start = CoroutineStart.UNDISPATCHED) {
                 hub.subscribe(
                     channel = DatasetPublicationEvents.ALL_CHANNELS,
                     app = "eshop",
@@ -204,31 +216,40 @@ class DatasetPublicationsSseTest {
                     tags = setOf("kpi"),
                 ).collect { frame ->
                     collected.add(frame)
+                    when {
+                        frame.comment() == "connected" -> connected.complete(frame)
+                        frame.comment() == "keep-alive" -> keepAlive.complete(frame)
+                        frame.event() == DatasetPublicationEvents.EVENT_NAME -> publication.complete(frame)
+                    }
                 }
             }
-            delay(100)
-            // Non-matching target should be filtered out.
-            hub.notify(
-                me.ahoo.wow.analytics.catalog.domain.dataset.DatasetPublicationSignal(
-                    notification = DatasetPublicationNotification("other.ds", "stable", 1, DatasetStatus.PUBLISHED),
-                    targets = me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets(
-                        apps = setOf("other-app")
+            try {
+                // Waiting for connected and keep-alive ensures the subscription and heartbeat loop are live.
+                val connectedFrame = withTimeout(5.seconds) { connected.await() }
+                connectedFrame.retry().assert().isEqualTo(java.time.Duration.ofMillis(500))
+                withTimeout(5.seconds) { keepAlive.await() }
+                // Non-matching target should be filtered out before the subsequent matching target is delivered.
+                hub.notify(
+                    me.ahoo.wow.analytics.catalog.domain.dataset.DatasetPublicationSignal(
+                        notification = DatasetPublicationNotification("other.ds", "stable", 1, DatasetStatus.PUBLISHED),
+                        targets = me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets(
+                            apps = setOf("other-app")
+                        ),
                     ),
-                ),
-            )
-            // Matching target on canary channel should be delivered under '*' wildcard.
-            hub.notify(
-                me.ahoo.wow.analytics.catalog.domain.dataset.DatasetPublicationSignal(
-                    notification = DatasetPublicationNotification("shop.ds", "canary", 3, DatasetStatus.PUBLISHED),
-                    targets = me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets(
-                        apps = setOf("eshop")
+                )
+                // Matching target on canary channel should be delivered under '*' wildcard.
+                hub.notify(
+                    me.ahoo.wow.analytics.catalog.domain.dataset.DatasetPublicationSignal(
+                        notification = DatasetPublicationNotification("shop.ds", "canary", 3, DatasetStatus.PUBLISHED),
+                        targets = me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets(
+                            apps = setOf("eshop")
+                        ),
                     ),
-                ),
-            )
-            delay(100)
-            job.cancel()
-            collected.any { it.comment() == "connected" && it.retry() == java.time.Duration.ofMillis(500) }.assert().isTrue()
-            collected.any { it.comment() == "keep-alive" }.assert().isTrue()
+                )
+                withTimeout(5.seconds) { publication.await() }
+            } finally {
+                job.cancelAndJoin()
+            }
             val dataFrames = collected.filter { it.event() == DatasetPublicationEvents.EVENT_NAME }
             dataFrames.assert().hasSize(1)
             dataFrames.single().data()!!.assert().contains("\"name\":\"shop.ds\"").contains("\"channel\":\"canary\"")
