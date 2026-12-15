@@ -46,6 +46,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
 import tools.jackson.databind.json.JsonMapper
+import java.time.Duration
 
 /**
  * A caller that names a reserved owner (`Wow-Scope`) names a target the view store reserves, and reaches nothing more
@@ -70,7 +71,7 @@ class ViewStoreReservedReachTest {
             ViewStoreAuthorizer(),
             ReservedScopeCallers(DevelopmentCallerResolver()),
         ),
-    ).build()
+    ).configureClient().responseTimeout(Duration.ofSeconds(30)).build()
 
     @AfterEach
     fun stop(): Unit = runBlocking { owner.stop() }

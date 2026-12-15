@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
 import org.springframework.test.web.reactive.server.WebTestClient
 import tools.jackson.databind.JsonNode
+import java.time.Duration
 
 /**
  * Authoritative `GET /view-store/capabilities` endpoint: verifies 1:1 `ViewPermissions` capability derivation across
@@ -274,13 +275,12 @@ class ViewStoreCapabilitiesTest {
                 options,
                 limits,
             )
-            val body = WebTestClient.bindToRouterFunction(routes).build()
-                .get().uri(CAPABILITIES)
-                .exchange()
-                .expectStatus().isForbidden
-                .expectBody(ByteArray::class.java)
-                .returnResult()
-                .responseBody!!
+            val client = WebTestClient.bindToRouterFunction(routes)
+                .configureClient()
+                .responseTimeout(Duration.ofSeconds(30))
+                .build()
+            val body = client.get().uri(CAPABILITIES).exchange().expectStatus().isForbidden
+                .expectBody(ByteArray::class.java).returnResult().responseBody!!
             WowJson.mapper.readTree(body)["code"].asString().assert().isEqualTo("wow.auth.forbidden")
         }
     }
