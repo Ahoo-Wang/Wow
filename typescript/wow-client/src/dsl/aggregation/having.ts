@@ -17,8 +17,6 @@ import { ComparisonOperator } from './types.js';
 
 /**
  * The kind of a {@link HavingExpression} node, sent as its `type`.
- *
- * @experimental
  */
 export const HavingExpressionType = {
   /** A metric compared with a number; `aggregation.having.eq` … `lte`. */
@@ -40,8 +38,6 @@ export const HavingExpressionType = {
 
 /**
  * A {@link HavingExpressionType} value.
- *
- * @experimental
  */
 export type HavingExpressionType =
   (typeof HavingExpressionType)[keyof typeof HavingExpressionType];
@@ -53,8 +49,6 @@ export type HavingExpressionType =
  * number grammar (`'9007199254740993'`), which goes on the wire as the number
  * it spells: a metric the service computes exactly meets that number, so a
  * `MAX` read as its digits past 2^53 can be filtered by them (#9037).
- *
- * @experimental
  */
 export type HavingExpression =
   | {
@@ -93,8 +87,6 @@ export type HavingExpression =
  * exact text in JSON's number grammar, and throws a `TypeError` with the
  * message Wow answers; `aggregation.query()` checks what spans the query:
  * that `metric` names a declared, non-ANY metric, and that the query groups.
- *
- * @experimental
  */
 export interface HavingDsl {
   /**

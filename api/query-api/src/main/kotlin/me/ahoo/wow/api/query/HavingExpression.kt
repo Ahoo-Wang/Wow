@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.api.query
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -23,7 +22,6 @@ import java.math.BigInteger
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 sealed interface HavingExpression {
     /** Both this expression and [other] hold. */
     infix fun and(other: HavingExpression): HavingExpression = And(listOf(this, other))

@@ -329,15 +329,10 @@ test('the compatibility page lists the packages’ experimental declarations by 
   const named = experimental.map(({ name, entry }) => `${entry} ${name}`);
   for (const expected of [
     '@ahoo-wang/wow-client DatasetClient',
-    '@ahoo-wang/wow-client QueryModelClient.aggregate',
-    '@ahoo-wang/wow-client/dsl AggregationQuery',
-    '@ahoo-wang/wow-client/dsl FilterOperator.EXPRESSION',
-    '@ahoo-wang/wow-client/dsl filter.expression',
     '@ahoo-wang/wow-client/dsl QuerySemanticType',
     '@ahoo-wang/wow-client/dsl QuerySemanticTypes',
     '@ahoo-wang/wow-client/dsl QueryValueType',
     '@ahoo-wang/wow-client/dsl QueryValueTypes',
-    '@ahoo-wang/wow-react useAggregateQuery',
     '@ahoo-wang/wow-view-engine AggregationFunctionName',
     '@ahoo-wang/wow-view-engine AnalysisViewConfig',
     '@ahoo-wang/wow-view-engine compileAnalysis',
@@ -346,10 +341,10 @@ test('the compatibility page lists the packages’ experimental declarations by 
     '@ahoo-wang/wow-view-store datasetCatalogOf',
   ])
     assert.ok(named.includes(expected), expected);
-  // Stable declarations stay out.
+  // Stable declarations (including Track 1 graduated aggregation protocol) stay out.
   assert.ok(
     !named.some(name =>
-      / (?:FilterOperator\.EQ|SnapshotQueryClient|useSingleQuery|ViewSource|ViewSource\.paged|RecordViewConfig)$/.test(
+      / (?:QueryModelClient\.aggregate|AggregationQuery|FilterOperator\.EXPRESSION|filter\.expression|useAggregateQuery|FilterOperator\.EQ|SnapshotQueryClient|useSingleQuery|ViewSource|ViewSource\.paged|RecordViewConfig)$/.test(
         name,
       ),
     ),

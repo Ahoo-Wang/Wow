@@ -49,7 +49,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 
 ### 实验性声明 {#experimental-declarations}
 
-数据集查询、聚合查询及其表达式（连同只由它们引发的查询错误码）、查询 schema 的值类型与语义类型（`QueryValueType`、`QuerySemanticType`），以及视图引擎构建在聚合协议之上的分析接口面（`ViewSource.aggregate`、`compileAnalysis`、`Analysis*` 配置与能力类型、聚合枚举的 `*Name` 别名），都是实验性的，与它们的 Kotlin 声明一样（`@ExperimentalWowApi`，见 [API 级别](../reference/api-levels#experimental-declarations)）。它们的 TypeScript 声明带有 `@experimental`，编辑器悬停时会显示。10.0 API 的冻结与补丁版本的兼容都不包括它们：10.x 的任何版本都可能改动或移除它们，并在发布说明中写明。
+数据集查询、查询 schema 的值类型与语义类型（`QueryValueType`、`QuerySemanticType`），以及视图引擎的分析接口面（`ViewSource.aggregate`、`compileAnalysis`、`Analysis*` 配置与能力类型、聚合枚举的 `*Name` 别名），都是实验性的，与它们的 Kotlin 声明一样（`@ExperimentalWowApi`，见 [API 级别](../reference/api-levels#experimental-declarations)）。它们的 TypeScript 声明带有 `@experimental`，编辑器悬停时会显示。10.0 API 的冻结与补丁版本的兼容都不包括它们：10.x 的任何版本都可能改动或移除它们，并在发布说明中写明。
 
 已保存的分析视图（视图存储中的 `AnalysisViewConfig`）直接持久化了聚合协议的线缆名称与结构。当某个 10.x 版本改动或移除该协议的一部分时，打开此前按旧形状保存的分析视图将通不过准入检查：`validateAnalysis` 会报告校验错误，运行时拒绝执行该查询，直到该存储配置按该版本发布说明迁移或重新保存为新形状。
 
@@ -73,78 +73,15 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `DatasetListResult` | type | `@ahoo-wang/wow-client` |
 | `DatasetOpenResult` | interface | `@ahoo-wang/wow-client` |
 | `DatasetTarget` | type | `@ahoo-wang/wow-client` |
-| `QueryModelClient.aggregate` | method | `@ahoo-wang/wow-client` |
 | `ReferenceActions` | interface | `@ahoo-wang/wow-client` |
 | `ReferenceActionsResult` | type | `@ahoo-wang/wow-client` |
 | `ReferenceCommand` | interface | `@ahoo-wang/wow-client` |
 | `ReferenceField` | interface | `@ahoo-wang/wow-client` |
-| `aggregation` | const | `@ahoo-wang/wow-client/dsl` |
-| `AGGREGATION_LIMITS` | const | `@ahoo-wang/wow-client/dsl` |
-| `AggregationDatePart` | const | `@ahoo-wang/wow-client/dsl` |
-| `AggregationDateUnit` | const | `@ahoo-wang/wow-client/dsl` |
-| `AggregationElement` | interface | `@ahoo-wang/wow-client/dsl` |
-| `AggregationExpression` | type | `@ahoo-wang/wow-client/dsl` |
-| `AggregationExpressionOperator` | const | `@ahoo-wang/wow-client/dsl` |
-| `AggregationExpressionType` | const | `@ahoo-wang/wow-client/dsl` |
-| `AggregationFunction` | const | `@ahoo-wang/wow-client/dsl` |
-| `AggregationGroup` | type | `@ahoo-wang/wow-client/dsl` |
-| `AggregationGroupInput` | type | `@ahoo-wang/wow-client/dsl` |
-| `AggregationGroupScope` | const | `@ahoo-wang/wow-client/dsl` |
-| `AggregationGroupScopeOptions` | interface | `@ahoo-wang/wow-client/dsl` |
-| `AggregationGroupType` | const | `@ahoo-wang/wow-client/dsl` |
-| `AggregationMetric` | type | `@ahoo-wang/wow-client/dsl` |
-| `AggregationMetricOptions` | interface | `@ahoo-wang/wow-client/dsl` |
-| `AggregationMetricType` | const | `@ahoo-wang/wow-client/dsl` |
-| `AggregationQuery` | interface | `@ahoo-wang/wow-client/dsl` |
-| `AggregationResult` | interface | `@ahoo-wang/wow-client/dsl` |
-| `AnyAggregationMetric` | interface | `@ahoo-wang/wow-client/dsl` |
-| `BinaryAggregationExpression` | interface | `@ahoo-wang/wow-client/dsl` |
-| `ComparisonOperator` | const | `@ahoo-wang/wow-client/dsl` |
-| `ConstantAggregationExpression` | interface | `@ahoo-wang/wow-client/dsl` |
-| `CountAggregationMetric` | interface | `@ahoo-wang/wow-client/dsl` |
 | `DatasetAccessDescriptor` | interface | `@ahoo-wang/wow-client/dsl` |
 | `DatasetJoinMaskDescriptor` | interface | `@ahoo-wang/wow-client/dsl` |
-| `DateDiffAggregationExpression` | interface | `@ahoo-wang/wow-client/dsl` |
-| `DateDiffUnit` | const | `@ahoo-wang/wow-client/dsl` |
-| `DateHistogramAggregationGroup` | interface | `@ahoo-wang/wow-client/dsl` |
-| `DateHistogramAggregationOptions` | interface | `@ahoo-wang/wow-client/dsl` |
-| `DatePartAggregationGroup` | interface | `@ahoo-wang/wow-client/dsl` |
-| `DatePartAggregationOptions` | interface | `@ahoo-wang/wow-client/dsl` |
-| `DerivedAggregationMetric` | interface | `@ahoo-wang/wow-client/dsl` |
-| `DerivedExpression` | type | `@ahoo-wang/wow-client/dsl` |
-| `DerivedExpressionDsl` | interface | `@ahoo-wang/wow-client/dsl` |
-| `DerivedExpressionType` | const | `@ahoo-wang/wow-client/dsl` |
-| `DerivedWindow` | type | `@ahoo-wang/wow-client/dsl` |
-| `DistinctCountAggregationMetric` | interface | `@ahoo-wang/wow-client/dsl` |
 | `DurationSemantic` | interface | `@ahoo-wang/wow-client/dsl` |
-| `EdgeAggregationMetric` | interface | `@ahoo-wang/wow-client/dsl` |
-| `EdgeAggregationOptions` | interface | `@ahoo-wang/wow-client/dsl` |
-| `ExpressionFilter` | type | `@ahoo-wang/wow-client/dsl` |
-| `FieldAggregationExpression` | interface | `@ahoo-wang/wow-client/dsl` |
-| `filter.expression` | method | `@ahoo-wang/wow-client/dsl` |
-| `FilterOperator.EXPRESSION` | property | `@ahoo-wang/wow-client/dsl` |
-| `HavingDsl` | interface | `@ahoo-wang/wow-client/dsl` |
-| `HavingExpression` | type | `@ahoo-wang/wow-client/dsl` |
-| `HavingExpressionType` | const | `@ahoo-wang/wow-client/dsl` |
-| `HistogramAggregationGroup` | type | `@ahoo-wang/wow-client/dsl` |
-| `HistogramAggregationOptions` | interface | `@ahoo-wang/wow-client/dsl` |
-| `NumericAggregationMetric` | interface | `@ahoo-wang/wow-client/dsl` |
 | `NumericDecimal` | interface | `@ahoo-wang/wow-client/dsl` |
 | `NumericMoney` | type | `@ahoo-wang/wow-client/dsl` |
-| `PercentileAggregationMetric` | interface | `@ahoo-wang/wow-client/dsl` |
-| `PercentileAggregationOptions` | interface | `@ahoo-wang/wow-client/dsl` |
-| `QueryErrorCodes.ANY_REQUIRES_SINGLE_VALUE` | property | `@ahoo-wang/wow-client/dsl` |
-| `QueryErrorCodes.FIRST_LAST_REQUIRES_ORDER_BY` | property | `@ahoo-wang/wow-client/dsl` |
-| `QueryErrorCodes.FIRST_LAST_REQUIRES_SINGLE_VALUE` | property | `@ahoo-wang/wow-client/dsl` |
-| `QueryErrorCodes.METRIC_FILTER_ARRAY_FIELD` | property | `@ahoo-wang/wow-client/dsl` |
-| `QueryErrorCodes.METRIC_FILTER_ELEMENT_MATCH` | property | `@ahoo-wang/wow-client/dsl` |
-| `QueryErrorCodes.METRIC_FILTER_SEARCH` | property | `@ahoo-wang/wow-client/dsl` |
-| `QueryErrorCodes.MISSING_KEY_REQUIRES_STRING` | property | `@ahoo-wang/wow-client/dsl` |
-| `QueryErrorCodes.PREVIOUS_UNSHIFTABLE` | property | `@ahoo-wang/wow-client/dsl` |
-| `QueryErrorCodes.PROTECTED_AGGREGATION` | property | `@ahoo-wang/wow-client/dsl` |
-| `QueryErrorCodes.RESIDUAL_GROUPS_EXCEEDED` | property | `@ahoo-wang/wow-client/dsl` |
-| `QueryErrorCodes.TEMPORAL_AGGREGATION_UNSUPPORTED` | property | `@ahoo-wang/wow-client/dsl` |
-| `QueryErrorCodes.TOO_MANY_GROUPS` | property | `@ahoo-wang/wow-client/dsl` |
 | `QueryModelDescriptor.access` | property | `@ahoo-wang/wow-client/dsl` |
 | `QueryModelDescriptor.metrics` | property | `@ahoo-wang/wow-client/dsl` |
 | `QuerySemanticType` | type | `@ahoo-wang/wow-client/dsl` |
@@ -152,17 +89,10 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `QueryValueType` | type | `@ahoo-wang/wow-client/dsl` |
 | `QueryValueTypes` | const | `@ahoo-wang/wow-client/dsl` |
 | `ReferenceSemantic` | type | `@ahoo-wang/wow-client/dsl` |
-| `RunningFunction` | const | `@ahoo-wang/wow-client/dsl` |
 | `SemanticMetricDescriptor` | interface | `@ahoo-wang/wow-client/dsl` |
 | `TemporalDate` | interface | `@ahoo-wang/wow-client/dsl` |
 | `TemporalEpoch` | interface | `@ahoo-wang/wow-client/dsl` |
 | `TemporalFormatted` | interface | `@ahoo-wang/wow-client/dsl` |
-| `TermsAggregationGroup` | type | `@ahoo-wang/wow-client/dsl` |
-| `TermsAggregationOptions` | interface | `@ahoo-wang/wow-client/dsl` |
-| `WindowFunction` | const | `@ahoo-wang/wow-client/dsl` |
-| `useAggregateQuery` | function | `@ahoo-wang/wow-react` |
-| `UseAggregateQueryOptions` | interface | `@ahoo-wang/wow-react` |
-| `UseAggregateQueryReturn` | interface | `@ahoo-wang/wow-react` |
 | `useDatasetActions` | function | `@ahoo-wang/wow-react` |
 | `UseDatasetActionsOptions` | interface | `@ahoo-wang/wow-react` |
 | `UseDatasetActionsReturn` | interface | `@ahoo-wang/wow-react` |

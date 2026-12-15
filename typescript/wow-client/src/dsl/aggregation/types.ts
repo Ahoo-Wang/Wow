@@ -24,8 +24,6 @@ import type { AggregationMetric } from './metrics.js';
 
 /**
  * The kind of an {@link AggregationExpression} node, sent as its `type`.
- *
- * @experimental
  */
 export const AggregationExpressionType = {
   /** The value of a field; {@link aggregation.field}. */
@@ -43,8 +41,6 @@ export const AggregationExpressionType = {
 
 /**
  * A {@link AggregationExpressionType} value.
- *
- * @experimental
  */
 export type AggregationExpressionType =
   (typeof AggregationExpressionType)[keyof typeof AggregationExpressionType];
@@ -53,8 +49,6 @@ export type AggregationExpressionType =
  * The unit a `DATE_DIFF` measures elapsed time in. Each has a fixed length:
  * a `DAY` is exactly 24 hours, and months and years, whose length depends on
  * a calendar and a time zone, are not offered.
- *
- * @experimental
  */
 export const DateDiffUnit = {
   SECOND: 'second',
@@ -65,16 +59,12 @@ export const DateDiffUnit = {
 
 /**
  * A {@link DateDiffUnit} value.
- *
- * @experimental
  */
 export type DateDiffUnit = (typeof DateDiffUnit)[keyof typeof DateDiffUnit];
 
 /**
  * The arithmetic of a `BINARY` node, in an {@link AggregationExpression} or a
  * {@link DerivedExpression}.
- *
- * @experimental
  */
 export const AggregationExpressionOperator = {
   /** `left + right` */
@@ -89,8 +79,6 @@ export const AggregationExpressionOperator = {
 
 /**
  * A {@link AggregationExpressionOperator} value.
- *
- * @experimental
  */
 export type AggregationExpressionOperator =
   (typeof AggregationExpressionOperator)[keyof typeof AggregationExpressionOperator];
@@ -99,8 +87,6 @@ export type AggregationExpressionOperator =
  * An array field whose elements the query aggregates over instead of the
  * root documents; build it with {@link aggregation.element}. A query takes at
  * most `AGGREGATION_LIMITS.MAX_ELEMENTS` of them.
- *
- * @experimental
  */
 export interface AggregationElement {
   /** The array field, a query field path. */
@@ -114,8 +100,6 @@ export interface AggregationElement {
 
 /**
  * The value of a field, as an operand; {@link aggregation.field}.
- *
- * @experimental
  */
 export interface FieldAggregationExpression<FIELDS extends string = string> {
   type: typeof AggregationExpressionType.FIELD;
@@ -125,8 +109,6 @@ export interface FieldAggregationExpression<FIELDS extends string = string> {
 
 /**
  * A number, as an operand; {@link aggregation.constant}.
- *
- * @experimental
  */
 export interface ConstantAggregationExpression {
   type: typeof AggregationExpressionType.CONSTANT;
@@ -137,8 +119,6 @@ export interface ConstantAggregationExpression {
 /**
  * `left operator right`; {@link aggregation.add}, {@link aggregation.subtract},
  * {@link aggregation.multiply}, {@link aggregation.divide}.
- *
- * @experimental
  */
 export interface BinaryAggregationExpression<FIELDS extends string = string> {
   type: typeof AggregationExpressionType.BINARY;
@@ -156,8 +136,6 @@ export interface BinaryAggregationExpression<FIELDS extends string = string> {
  * value when either is absent. Both are single-valued time fields (their
  * `aggregate.groups` list `DATE_HISTOGRAM`), each read in its own encoding;
  * {@link aggregation.dateDiff}. Wow 9.2 and later.
- *
- * @experimental
  */
 export interface DateDiffAggregationExpression<FIELDS extends string = string> {
   type: typeof AggregationExpressionType.DATE_DIFF;
@@ -176,8 +154,6 @@ export interface DateDiffAggregationExpression<FIELDS extends string = string> {
  * `AGGREGATION_LIMITS.MAX_EXPRESSION_DEPTH` deep and `MAX_EXPRESSION_NODES`
  * large, counted over a query's metrics together and over each group or
  * filter on its own.
- *
- * @experimental
  */
 export type AggregationExpression<FIELDS extends string = string> =
   | FieldAggregationExpression<FIELDS>
@@ -187,8 +163,6 @@ export type AggregationExpression<FIELDS extends string = string> =
 
 /**
  * The comparison of a `CONDITION` in a {@link HavingExpression}.
- *
- * @experimental
  */
 export const ComparisonOperator = {
   /** `=` */
@@ -207,8 +181,6 @@ export const ComparisonOperator = {
 
 /**
  * A {@link ComparisonOperator} value.
- *
- * @experimental
  */
 export type ComparisonOperator =
   (typeof ComparisonOperator)[keyof typeof ComparisonOperator];
@@ -227,7 +199,6 @@ export type ComparisonOperator =
  *
  * @template ROOT_FIELDS - The fields `filter` may name
  * @template AGGREGATION_FIELDS - The fields groups and metrics may name
- * @experimental
  */
 export interface AggregationQuery<
   ROOT_FIELDS extends string = string,
@@ -263,8 +234,6 @@ export interface AggregationQuery<
 
 /**
  * What an `aggregate` query answers: its groups and metrics, one row per group.
- *
- * @experimental
  */
 export interface AggregationResult<ROW = Record<string, unknown>> {
   readonly rows: readonly ROW[];
@@ -276,8 +245,6 @@ export interface AggregationResult<ROW = Record<string, unknown>> {
  * A query that breaks one of them is refused by the server, which says what
  * was wrong but not which metric or group said it. Checking here keeps the
  * complaint next to the call that built the query.
- *
- * @experimental
  */
 export const AGGREGATION_LIMITS = Object.freeze({
   /** Rows returned when a query names no limit of its own. */

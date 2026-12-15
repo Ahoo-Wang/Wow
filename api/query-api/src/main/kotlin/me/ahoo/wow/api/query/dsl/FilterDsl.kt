@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.api.query.dsl
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.AfterNowFilter
 import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregateIdsFilter
@@ -120,7 +119,6 @@ class FilterDsl internal constructor(
     }
 
     /** `EXPRESSION`: compares the computed [expression] of each record with [value]. */
-    @ExperimentalWowApi
     fun expression(expression: AggregationExpression, comparison: ComparisonOperator, value: Double) =
         expression(ExpressionFilter(expression, comparison, value))
 
@@ -129,7 +127,6 @@ class FilterDsl internal constructor(
      * resolving fields in this filter block's path and element scope:
      * `expression { dateDiff("state.paidAt", "state.shippedAt", DateDiffUnit.HOUR) gt 24 }`.
      */
-    @ExperimentalWowApi
     fun expression(block: ExpressionFilterDsl.() -> ExpressionFilter) =
         add(ExpressionFilterDsl(::field).block())
 
@@ -137,7 +134,6 @@ class FilterDsl internal constructor(
      * `EXPRESSION`: compares the expression built by [block] with [value] using [comparison],
      * resolving fields in this filter block's path and element scope.
      */
-    @ExperimentalWowApi
     fun expression(
         comparison: ComparisonOperator,
         value: Double,

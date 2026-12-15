@@ -20,8 +20,6 @@ import type { AggregationExpression } from './types.js';
  * The kind of an {@link AggregationMetric}, sent as its `type`. Wow 8.12
  * knows `COUNT` and `NUMERIC`, Wow 9.0 adds `ANY`, and the other three need
  * Wow 9.1.
- *
- * @experimental
  */
 export const AggregationMetricType = {
   /** The number of rows; {@link metricBuilders.count | `aggregation.count`}. */
@@ -62,8 +60,6 @@ export const AggregationMetricType = {
 
 /**
  * A {@link AggregationMetricType} value.
- *
- * @experimental
  */
 export type AggregationMetricType =
   (typeof AggregationMetricType)[keyof typeof AggregationMetricType];
@@ -71,8 +67,6 @@ export type AggregationMetricType =
 /**
  * What a `NUMERIC` metric computes over its expression; each has a builder,
  * {@link metricBuilders.sum | `aggregation.sum`} through {@link metricBuilders.variance | `aggregation.variance`}.
- *
- * @experimental
  */
 export const AggregationFunction = {
   /** The sum */
@@ -91,16 +85,12 @@ export const AggregationFunction = {
 
 /**
  * A {@link AggregationFunction} value.
- *
- * @experimental
  */
 export type AggregationFunction =
   (typeof AggregationFunction)[keyof typeof AggregationFunction];
 
 /**
  * The number of rows in each group; {@link metricBuilders.count | `aggregation.count`}.
- *
- * @experimental
  */
 export interface CountAggregationMetric<FIELDS extends string = string> {
   /** Counts only the rows that match. Wow 9.1 and later. */
@@ -113,8 +103,6 @@ export interface CountAggregationMetric<FIELDS extends string = string> {
 /**
  * An {@link AggregationFunction} of an expression; {@link metricBuilders.sum | `aggregation.sum`},
  * `avg`, `min`, `max`, `stddev`, `variance`.
- *
- * @experimental
  */
 export interface NumericAggregationMetric<FIELDS extends string = string> {
   /** Aggregates only the rows that match. Wow 9.1 and later. */
@@ -133,8 +121,6 @@ export interface NumericAggregationMetric<FIELDS extends string = string> {
  * {@link metricBuilders.any | `aggregation.any`}. Wow 9.0 and later. The key is the model's
  * unique key with its identity first; records without a value are skipped. Neither a derived metric
  * nor `having` may refer to it.
- *
- * @experimental
  */
 export interface AnyAggregationMetric<FIELDS extends string = string> {
   /** Aggregates only the rows that match. Wow 9.1 and later. */
@@ -158,8 +144,6 @@ export interface AnyAggregationMetric<FIELDS extends string = string> {
  * tied on `orderBy` are ordered by the record's key, ascending for `FIRST`
  * and descending for `LAST`. Like `ANY`, neither a
  * derived metric nor `having` may refer to it.
- *
- * @experimental
  */
 export interface EdgeAggregationMetric<FIELDS extends string = string> {
   type: typeof AggregationMetricType.FIRST | typeof AggregationMetricType.LAST;
@@ -179,8 +163,6 @@ export interface EdgeAggregationMetric<FIELDS extends string = string> {
 /**
  * The number of distinct values of an expression;
  * {@link metricBuilders.distinctCount | `aggregation.distinctCount`}. Wow 9.1 and later.
- *
- * @experimental
  */
 export interface DistinctCountAggregationMetric<
   FIELDS extends string = string,
@@ -197,8 +179,6 @@ export interface DistinctCountAggregationMetric<
 /**
  * A percentile of an expression; {@link metricBuilders.percentile | `aggregation.percentile`}. Wow 9.1 and
  * later.
- *
- * @experimental
  */
 export interface PercentileAggregationMetric<FIELDS extends string = string> {
   type: typeof AggregationMetricType.PERCENTILE;
@@ -215,8 +195,6 @@ export interface PercentileAggregationMetric<FIELDS extends string = string> {
 /**
  * One column an {@link AggregationQuery} computes for each group; a query
  * takes 1 to `AGGREGATION_LIMITS.MAX_METRICS` of them.
- *
- * @experimental
  */
 export type AggregationMetric<FIELDS extends string = string> =
   | CountAggregationMetric<FIELDS>
@@ -229,8 +207,6 @@ export type AggregationMetric<FIELDS extends string = string> =
 
 /**
  * The options every metric builder takes after its target and alias.
- *
- * @experimental
  */
 export interface AggregationMetricOptions<FIELDS extends string = string> {
   /** Counts only the rows that match; sent as the metric's `filter`. */
@@ -239,8 +215,6 @@ export interface AggregationMetricOptions<FIELDS extends string = string> {
 
 /**
  * The options of {@link metricBuilders.first | `aggregation.first`} and {@link metricBuilders.last | `aggregation.last`}.
- *
- * @experimental
  */
 export interface EdgeAggregationOptions<
   FIELDS extends string = string,
@@ -254,8 +228,6 @@ export interface EdgeAggregationOptions<
 
 /**
  * The options of {@link metricBuilders.percentile | `aggregation.percentile`}.
- *
- * @experimental
  */
 export interface PercentileAggregationOptions<
   FIELDS extends string = string,

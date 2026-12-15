@@ -17,7 +17,6 @@ import me.ahoo.wow.openapi.Json.array
 import me.ahoo.wow.openapi.Json.closedObject
 import me.ahoo.wow.openapi.Json.constString
 import me.ahoo.wow.openapi.Json.enumString
-import me.ahoo.wow.openapi.Json.experimental
 import me.ahoo.wow.openapi.Json.nullable
 import me.ahoo.wow.openapi.Json.obj
 import me.ahoo.wow.openapi.Json.schemaRef
@@ -75,7 +74,7 @@ internal object QueryRequestSchemas {
 
     private fun queryRequest(): Map<String, Any?> = obj(
         "description" to "A query request discriminated by `kind`: `list`, `paged`, `cursor`, `single`, `count` or " +
-            "`aggregate` (`aggregate` is experimental and may still change in a 10.x minor).",
+            "`aggregate`.",
         "oneOf" to listOf(
             schemaRef(LIST_QUERY_REQUEST),
             schemaRef(PAGED_QUERY_REQUEST),
@@ -158,27 +157,24 @@ internal object QueryRequestSchemas {
         "A `count` query: how many records match, up to `limit`.",
     )
 
-    private fun aggregationQuery(): Map<String, Any?> = experimental(
-        closedObject(
-            linkedMapOf(
-                "kind" to constString("aggregate"),
-                "filter" to schemaRef(FILTER_EXPRESSION),
-                "elements" to array(schemaRef(AggregationSchemas.AGGREGATION_ELEMENT)) +
-                    obj("maxItems" to MAX_AGGREGATION_ELEMENTS),
-                "groupBy" to array(schemaRef(AggregationSchemas.AGGREGATION_GROUP)) +
-                    obj("maxItems" to MAX_AGGREGATION_GROUPS),
-                "metrics" to array(schemaRef(AggregationSchemas.AGGREGATION_METRIC)) + obj(
-                    "minItems" to 1,
-                    "maxItems" to MAX_AGGREGATION_METRICS,
-                ),
-                "sort" to sortArray(),
-                "limit" to obj("type" to "integer", "minimum" to 1, "maximum" to MAX_AGGREGATION_LIMIT),
-                "having" to nullable(schemaRef(AggregationSchemas.HAVING_EXPRESSION)),
+    private fun aggregationQuery(): Map<String, Any?> = closedObject(
+        linkedMapOf(
+            "kind" to constString("aggregate"),
+            "filter" to schemaRef(FILTER_EXPRESSION),
+            "elements" to array(schemaRef(AggregationSchemas.AGGREGATION_ELEMENT)) +
+                obj("maxItems" to MAX_AGGREGATION_ELEMENTS),
+            "groupBy" to array(schemaRef(AggregationSchemas.AGGREGATION_GROUP)) +
+                obj("maxItems" to MAX_AGGREGATION_GROUPS),
+            "metrics" to array(schemaRef(AggregationSchemas.AGGREGATION_METRIC)) + obj(
+                "minItems" to 1,
+                "maxItems" to MAX_AGGREGATION_METRICS,
             ),
-            listOf("kind", "metrics"),
-            "An `aggregate` query: groups and metrics over matching records or expanded array elements " +
-                "(experimental: may still change in a 10.x minor).",
+            "sort" to sortArray(),
+            "limit" to obj("type" to "integer", "minimum" to 1, "maximum" to MAX_AGGREGATION_LIMIT),
+            "having" to nullable(schemaRef(AggregationSchemas.HAVING_EXPRESSION)),
         ),
+        listOf("kind", "metrics"),
+        "An `aggregate` query: groups and metrics over matching records or expanded array elements.",
     )
 
     private fun projection(): Map<String, Any?> = closedObject(
@@ -389,15 +385,13 @@ internal object QueryRequestSchemas {
         listOf("op", "field"),
     )
 
-    private fun expressionFilter(): Map<String, Any?> = experimental(
-        closedObject(
-            linkedMapOf(
-                "op" to constString("expression"),
-                "expression" to schemaRef(AggregationSchemas.AGGREGATION_EXPRESSION),
-                "comparison" to enumString(COMPARISON_OPERATORS),
-                "value" to NUMBER,
-            ),
-            listOf("op", "expression", "comparison", "value"),
+    private fun expressionFilter(): Map<String, Any?> = closedObject(
+        linkedMapOf(
+            "op" to constString("expression"),
+            "expression" to schemaRef(AggregationSchemas.AGGREGATION_EXPRESSION),
+            "comparison" to enumString(COMPARISON_OPERATORS),
+            "value" to NUMBER,
         ),
+        listOf("op", "expression", "comparison", "value"),
     )
 }

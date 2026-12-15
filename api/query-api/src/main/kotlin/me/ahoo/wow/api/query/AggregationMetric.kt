@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.api.query
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
@@ -21,7 +20,6 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 sealed interface AggregationMetric {
     val alias: String
 
@@ -356,7 +354,6 @@ sealed interface AggregationMetric {
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 enum class AggregationFunction {
     SUM,
     AVG,

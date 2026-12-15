@@ -7249,7 +7249,7 @@
         }
       },
       "wow.QueryRequest" : {
-        "description" : "A query request discriminated by `kind`: `list`, `paged`, `cursor`, `single`, `count` or `aggregate` (`aggregate` is experimental and may still change in a 10.x minor).",
+        "description" : "A query request discriminated by `kind`: `list`, `paged`, `cursor`, `single`, `count` or `aggregate`.",
         "oneOf" : [ {
           "$ref" : "#/components/schemas/wow.ListQueryRequest"
         }, {
@@ -7414,7 +7414,7 @@
       },
       "wow.AggregationQueryRequest" : {
         "type" : "object",
-        "description" : "An `aggregate` query: groups and metrics over matching records or expanded array elements (experimental: may still change in a 10.x minor).",
+        "description" : "An `aggregate` query: groups and metrics over matching records or expanded array elements.",
         "properties" : {
           "kind" : {
             "type" : "string",
@@ -7466,8 +7466,7 @@
           }
         },
         "required" : [ "kind", "metrics" ],
-        "additionalProperties" : false,
-        "x-wow-experimental" : true
+        "additionalProperties" : false
       },
       "wow.FilterExpression" : {
         "description" : "A filter expression of the query protocol, discriminated by `op`.",
@@ -7778,8 +7777,7 @@
             }
           },
           "required" : [ "op", "expression", "comparison", "value" ],
-          "additionalProperties" : false,
-          "x-wow-experimental" : true
+          "additionalProperties" : false
         } ]
       },
       "wow.Projection" : {
@@ -7843,8 +7841,7 @@
           }
         },
         "required" : [ "path" ],
-        "additionalProperties" : false,
-        "x-wow-experimental" : true
+        "additionalProperties" : false
       },
       "wow.AggregationExpression" : {
         "description" : "Per-row arithmetic over fields, constants and time differences (`type` defaults to `field`).",
@@ -7914,8 +7911,7 @@
           },
           "required" : [ "type", "from", "to", "unit" ],
           "additionalProperties" : false
-        } ],
-        "x-wow-experimental" : true
+        } ]
       },
       "wow.AggregationGroup" : {
         "description" : "One dimension of an aggregation's `groupBy`, discriminated by `type`.",
@@ -8098,8 +8094,7 @@
           },
           "required" : [ "type", "field", "part", "alias" ],
           "additionalProperties" : false
-        } ],
-        "x-wow-experimental" : true
+        } ]
       },
       "wow.AggregationMetric" : {
         "description" : "One column computed per group in an aggregation, discriminated by `type`.",
@@ -8242,8 +8237,7 @@
           },
           "required" : [ "type", "field", "alias" ],
           "additionalProperties" : false
-        } ],
-        "x-wow-experimental" : true
+        } ]
       },
       "wow.DerivedExpression" : {
         "description" : "Post-aggregation arithmetic and window functions over earlier metrics, discriminated by `type`.",
@@ -8393,8 +8387,7 @@
           },
           "required" : [ "type", "metric" ],
           "additionalProperties" : false
-        } ],
-        "x-wow-experimental" : true
+        } ]
       },
       "wow.HavingExpression" : {
         "description" : "Filters grouped aggregation rows by their metric aliases, discriminated by `type`.",
@@ -8490,8 +8483,7 @@
           },
           "required" : [ "type", "operands" ],
           "additionalProperties" : false
-        } ],
-        "x-wow-experimental" : true
+        } ]
       },
       "wow.ListResult" : {
         "type" : "object",
@@ -8552,7 +8544,7 @@
       },
       "wow.AggregationResult" : {
         "type" : "object",
-        "description" : "The groups and metrics of an aggregation, one row per group: experimental, as `kind: aggregate` is.",
+        "description" : "The groups and metrics of an aggregation, one row per group.",
         "properties" : {
           "rows" : {
             "type" : "array",
@@ -8561,8 +8553,7 @@
             }
           }
         },
-        "required" : [ "rows" ],
-        "x-wow-experimental" : true
+        "required" : [ "rows" ]
       },
       "wow.QueryDescriptor" : {
         "type" : "object",

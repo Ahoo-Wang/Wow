@@ -19,8 +19,6 @@ import { aggregationAlias } from './aliases.js';
 
 /**
  * The kind of a {@link DerivedExpression} node, sent as its `type`.
- *
- * @experimental
  */
 export const DerivedExpressionType = {
   /** The value of another metric of the row, by its alias. */
@@ -41,8 +39,6 @@ export const DerivedExpressionType = {
 
 /**
  * A {@link DerivedExpressionType} value.
- *
- * @experimental
  */
 export type DerivedExpressionType =
   (typeof DerivedExpressionType)[keyof typeof DerivedExpressionType];
@@ -50,8 +46,6 @@ export type DerivedExpressionType =
 /**
  * The window functions of derived expressions, as a storage declares them in
  * `analysis.windows` of its descriptor.
- *
- * @experimental
  */
 export const WindowFunction = {
   TOTAL: 'total',
@@ -62,16 +56,12 @@ export const WindowFunction = {
 
 /**
  * A {@link WindowFunction} value.
- *
- * @experimental
  */
 export type WindowFunction =
   (typeof WindowFunction)[keyof typeof WindowFunction];
 
 /**
  * What a `RUNNING` window computes over its frame.
- *
- * @experimental
  */
 export const RunningFunction = {
   SUM: 'sum',
@@ -80,8 +70,6 @@ export const RunningFunction = {
 
 /**
  * A {@link RunningFunction} value.
- *
- * @experimental
  */
 export type RunningFunction =
   (typeof RunningFunction)[keyof typeof RunningFunction];
@@ -92,8 +80,6 @@ export type RunningFunction =
  * names a non-derived numeric metric declared before the derived one, and
  * `within`, `order` and `along` name groups of the query. Wow 9.9 and later,
  * where `analysis.windows` lists the function.
- *
- * @experimental
  */
 export type DerivedWindow =
   | {
@@ -136,8 +122,6 @@ export type DerivedWindow =
 /**
  * Post-aggregation arithmetic; references must name earlier metrics that are
  * not `ANY`, `FIRST` or `LAST`.
- *
- * @experimental
  */
 export type DerivedExpression =
   | { type: typeof DerivedExpressionType.METRIC_REF; metric: string }
@@ -153,8 +137,6 @@ export type DerivedExpression =
 /**
  * A metric computed from metrics declared before it in the same query, after
  * aggregation; {@link derivedBuilders.derived | `aggregation.derived`}. Wow 9.1 and later.
- *
- * @experimental
  */
 export interface DerivedAggregationMetric {
   type: typeof AggregationMetricType.DERIVED;
@@ -176,8 +158,6 @@ export interface DerivedAggregationMetric {
  *
  * These are not `aggregation.add` and friends: those build the expressions a
  * metric aggregates over, which name fields, not metrics.
- *
- * @experimental
  */
 export interface DerivedExpressionDsl {
   /** The value of another metric of the row. `{ type: 'metric-ref', metric }`. */

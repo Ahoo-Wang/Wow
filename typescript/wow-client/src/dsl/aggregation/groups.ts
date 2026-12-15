@@ -20,8 +20,6 @@ import { aggregationAlias } from './aliases.js';
 
 /**
  * The kind of an {@link AggregationGroup}, sent as its `type`.
- *
- * @experimental
  */
 export const AggregationGroupType = {
   /** One group per distinct value; {@link groupBuilders.terms | `aggregation.terms`}. */
@@ -39,8 +37,6 @@ export const AggregationGroupType = {
 
 /**
  * A {@link AggregationGroupType} value.
- *
- * @experimental
  */
 export type AggregationGroupType =
   (typeof AggregationGroupType)[keyof typeof AggregationGroupType];
@@ -48,8 +44,6 @@ export type AggregationGroupType =
 /**
  * What an {@link AggregationGroup}'s field is relative to when the query
  * expands elements, sent as its `scope`. Wow 9.9 and later.
- *
- * @experimental
  */
 export const AggregationGroupScope = {
   /** The innermost expanded element; the default. */
@@ -60,8 +54,6 @@ export const AggregationGroupScope = {
 
 /**
  * A {@link AggregationGroupScope} value.
- *
- * @experimental
  */
 export type AggregationGroupScope =
   (typeof AggregationGroupScope)[keyof typeof AggregationGroupScope];
@@ -69,8 +61,6 @@ export type AggregationGroupScope =
 /**
  * The calendar unit of a `DATE_HISTOGRAM` bucket, cut in the group's
  * `timeZone`.
- *
- * @experimental
  */
 export const AggregationDateUnit = {
   YEAR: 'year',
@@ -85,8 +75,6 @@ export const AggregationDateUnit = {
 
 /**
  * A {@link AggregationDateUnit} value.
- *
- * @experimental
  */
 export type AggregationDateUnit =
   (typeof AggregationDateUnit)[keyof typeof AggregationDateUnit];
@@ -95,8 +83,6 @@ export type AggregationDateUnit =
  * The calendar part a `DATE_PART` group takes of each instant, read in the
  * group's `timeZone`. Its keys are integers from a fixed domain, so records
  * from different days, weeks or years fall into one bucket.
- *
- * @experimental
  */
 export const AggregationDatePart = {
   /** The ISO weekday: 1 is Monday, 7 is Sunday. */
@@ -114,8 +100,6 @@ export const AggregationDatePart = {
 
 /**
  * A {@link AggregationDatePart} value.
- *
- * @experimental
  */
 export type AggregationDatePart =
   (typeof AggregationDatePart)[keyof typeof AggregationDatePart];
@@ -140,8 +124,6 @@ interface AggregationGroupBase<FIELDS extends string = string> {
  * expression in its place (Wow 9.2 and later), never both. An expression
  * input is an expensive computation the server admits only where
  * `analysis.expressions` is `true`.
- *
- * @experimental
  */
 export type AggregationGroupInput<FIELDS extends string = string> =
   | {
@@ -158,8 +140,6 @@ export type AggregationGroupInput<FIELDS extends string = string> =
 /**
  * One group per distinct value of a field, or of an expression;
  * {@link groupBuilders.terms | `aggregation.terms`}. `missingKey` needs a field.
- *
- * @experimental
  */
 export type TermsAggregationGroup<FIELDS extends string = string> = {
   type: typeof AggregationGroupType.TERMS;
@@ -179,8 +159,6 @@ export type TermsAggregationGroup<FIELDS extends string = string> = {
 /**
  * Buckets of equal width over a number field, or over an expression;
  * {@link groupBuilders.histogram | `aggregation.histogram`}.
- *
- * @experimental
  */
 export type HistogramAggregationGroup<FIELDS extends string = string> = {
   type: typeof AggregationGroupType.HISTOGRAM;
@@ -200,8 +178,6 @@ export type HistogramAggregationGroup<FIELDS extends string = string> = {
 /**
  * Calendar buckets over a time field in epoch milliseconds;
  * {@link groupBuilders.dateHistogram | `aggregation.dateHistogram`}.
- *
- * @experimental
  */
 export interface DateHistogramAggregationGroup<
   FIELDS extends string = string,
@@ -223,8 +199,6 @@ export interface DateHistogramAggregationGroup<
  * weekday or the hour; {@link groupBuilders.datePart | `aggregation.datePart`}. Its keys in the result
  * rows are integers from the part's domain, such as 1 (Monday) to 7 (Sunday)
  * for `DAY_OF_WEEK`. Wow 9.2 and later.
- *
- * @experimental
  */
 export interface DatePartAggregationGroup<
   FIELDS extends string = string,
@@ -245,8 +219,6 @@ export interface DatePartAggregationGroup<
 /**
  * One dimension of an {@link AggregationQuery}'s `groupBy`: each result row
  * is one combination of the groups' keys.
- *
- * @experimental
  */
 export type AggregationGroup<FIELDS extends string = string> =
   | TermsAggregationGroup<FIELDS>
@@ -256,8 +228,6 @@ export type AggregationGroup<FIELDS extends string = string> =
 
 /**
  * The option every group builder takes.
- *
- * @experimental
  */
 export interface AggregationGroupScopeOptions {
   /**
@@ -270,8 +240,6 @@ export interface AggregationGroupScopeOptions {
 
 /**
  * The options of {@link groupBuilders.terms | `aggregation.terms`}.
- *
- * @experimental
  */
 export interface TermsAggregationOptions extends AggregationGroupScopeOptions {
   /** The key rows without a value are grouped under; must not be blank. */
@@ -280,8 +248,6 @@ export interface TermsAggregationOptions extends AggregationGroupScopeOptions {
 
 /**
  * The options of {@link groupBuilders.histogram | `aggregation.histogram`}.
- *
- * @experimental
  */
 export interface HistogramAggregationOptions extends AggregationGroupScopeOptions {
   /** The width of each bucket: finite and greater than 0. */
@@ -290,8 +256,6 @@ export interface HistogramAggregationOptions extends AggregationGroupScopeOption
 
 /**
  * The options of {@link groupBuilders.dateHistogram | `aggregation.dateHistogram`}.
- *
- * @experimental
  */
 export interface DateHistogramAggregationOptions extends AggregationGroupScopeOptions {
   /** The calendar unit of each bucket. */
@@ -307,8 +271,6 @@ export interface DateHistogramAggregationOptions extends AggregationGroupScopeOp
 
 /**
  * The options of {@link groupBuilders.datePart | `aggregation.datePart`}.
- *
- * @experimental
  */
 export interface DatePartAggregationOptions extends AggregationGroupScopeOptions {
   /** The calendar part each row is grouped by. */

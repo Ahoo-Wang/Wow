@@ -352,8 +352,6 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    * `number` up to ±(2^53 − 1) and its digits past it. Any other computed
    * value (a histogram's bucket, a count, an average, a percentile, a metric
    * of an expression) is read as a `number`.
-   *
-   * @experimental
    */
   async aggregate<ROW = Record<string, unknown>>(
     query: AggregationQuery<FIELDS, string>,

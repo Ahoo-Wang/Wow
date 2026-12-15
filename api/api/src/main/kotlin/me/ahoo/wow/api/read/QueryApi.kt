@@ -236,10 +236,8 @@ interface RowQueries<R : Any> {
     suspend fun count(query: CountQuery): CountResult
 
     /**
-     * The groups of [query], each decoded as [groupType]: a class of its groups and metrics, or a `Map`. Experimental,
-     * as the aggregation protocol is.
+     * The groups of [query], each decoded as [groupType]: a class of its groups and metrics, or a `Map`.
      */
-    @ExperimentalWowApi
     fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): Flow<G>
 }
 
@@ -330,7 +328,6 @@ inline fun <reified R : Any> QueryModels.datasets(name: DatasetName): RowQueries
 inline fun <reified T : Any> ModelQueries<*>.dynamic(): RowQueries<T> = dynamic(T::class.java)
 
 /** The groups of [query] decoded as [G]; see [RowQueries.aggregate]. */
-@ExperimentalWowApi
 inline fun <reified G : Any> RowQueries<*>.aggregate(query: AggregationQuery): Flow<G> =
     aggregate(query, G::class.java)
 

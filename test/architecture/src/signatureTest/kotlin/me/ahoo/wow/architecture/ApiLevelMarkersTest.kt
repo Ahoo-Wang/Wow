@@ -33,10 +33,63 @@ class ApiLevelMarkersTest {
             .canonicalFile
 
     @Test
-    fun `JavaRowQueries aggregate methods should carry ExperimentalWowApi`() {
+    fun `JavaRowQueries aggregate methods should be public without ExperimentalWowApi`() {
         val methods = methodAnnotations(ArchitectureRules.CLIENT, "me/ahoo/wow/client/java/JavaRowQueries")
-        methods.getValue("aggregate").assert().contains(EXPERIMENTAL)
-        methods.getValue("aggregateAsync").assert().contains(EXPERIMENTAL)
+        methods.getValue("aggregate").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        methods.getValue("aggregateAsync").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        val modelMethods = methodAnnotations(ArchitectureRules.CLIENT, "me/ahoo/wow/client/java/JavaQueryModels")
+        modelMethods.getValue("datasets").assert().contains(EXPERIMENTAL)
+    }
+
+    @Test
+    fun `RowQueries aggregate and aggregation protocol declarations should be public while datasets remain experimental`() {
+        val rowMethods = methodAnnotations(ArchitectureRules.API, "me/ahoo/wow/api/read/RowQueries")
+        rowMethods.getValue("aggregate").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        val modelMethods = methodAnnotations(ArchitectureRules.API, "me/ahoo/wow/api/read/QueryModels")
+        modelMethods.getValue("datasets").assert().contains(EXPERIMENTAL)
+        classAnnotations(ArchitectureRules.API, "me/ahoo/wow/api/read/DatasetName").assert().contains(EXPERIMENTAL)
+
+        listOf(
+            "me/ahoo/wow/api/query/AggregationQuery",
+            "me/ahoo/wow/api/query/AggregationQuery\$Builder",
+            "me/ahoo/wow/api/query/AggregationElement",
+            "me/ahoo/wow/api/query/AggregationGroup",
+            "me/ahoo/wow/api/query/AggregationMetric",
+            "me/ahoo/wow/api/query/AggregationExpression",
+            "me/ahoo/wow/api/query/DerivedExpression",
+            "me/ahoo/wow/api/query/HavingExpression",
+            "me/ahoo/wow/api/query/ComparisonOperator",
+            "me/ahoo/wow/api/query/ExpressionFilter",
+            "me/ahoo/wow/api/query/dsl/AggregationQueryDsl",
+            "me/ahoo/wow/api/query/dsl/AggregationExpressionDsl",
+            "me/ahoo/wow/api/query/dsl/ExpressionFilterDsl",
+            "me/ahoo/wow/api/query/dsl/DerivedExpressionDsl",
+            "me/ahoo/wow/api/query/dsl/HavingDsl",
+        ).forEach { internalName ->
+            classAnnotations(ArchitectureRules.QUERY_API, internalName)
+                .assert().describedAs(internalName).doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        }
+
+        val operators = fieldAnnotations(ArchitectureRules.QUERY_API, "me/ahoo/wow/api/query/FilterOperator")
+        operators.getValue("EXPRESSION").assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+
+        val errorCodes = fieldAnnotations(ArchitectureRules.QUERY_API, "me/ahoo/wow/api/query/QueryErrorCodes")
+        listOf(
+            "RESIDUAL_GROUPS_EXCEEDED",
+            "TOO_MANY_GROUPS",
+            "PROTECTED_AGGREGATION",
+            "MISSING_KEY_REQUIRES_STRING",
+            "ANY_REQUIRES_SINGLE_VALUE",
+            "METRIC_FILTER_SEARCH",
+            "METRIC_FILTER_ELEMENT_MATCH",
+            "METRIC_FILTER_ARRAY_FIELD",
+            "FIRST_LAST_REQUIRES_SINGLE_VALUE",
+            "FIRST_LAST_REQUIRES_ORDER_BY",
+            "TEMPORAL_AGGREGATION_UNSUPPORTED",
+            "PREVIOUS_UNSHIFTABLE",
+        ).forEach { name ->
+            errorCodes.getValue(name).assert().describedAs(name).doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
+        }
     }
 
     @Test
