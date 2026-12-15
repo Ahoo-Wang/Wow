@@ -43,7 +43,13 @@ internal class ForwardedHeadersFilter(private val names: List<String>) : WebFilt
             val attributes = exchange.attributes
             val context = attributes[CoWebFilter.COROUTINE_CONTEXT_ATTRIBUTE] as CoroutineContext?
                 ?: Dispatchers.Unconfined
-            attributes[CoWebFilter.COROUTINE_CONTEXT_ATTRIBUTE] = context + ForwardedHeaders(headers)
+            val existing = context[ForwardedHeaders]?.headers
+            val merged = if (existing.isNullOrEmpty()) {
+                headers
+            } else {
+                LinkedHashMap<String, String>(existing).apply { putAll(headers) }
+            }
+            attributes[CoWebFilter.COROUTINE_CONTEXT_ATTRIBUTE] = context + ForwardedHeaders(merged)
         }
         return chain.filter(exchange)
     }

@@ -14,8 +14,11 @@
 package me.ahoo.wow.postgres.query
 
 import kotlinx.coroutines.CancellationException
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.AbsentValues
 import me.ahoo.wow.query.schema.AggregationSupport
@@ -79,6 +82,7 @@ internal class PostgresDatasetSchemaAdapter(
         if (paths.keys.any { it.segments.size > 1 }) {
             throw invalid("declares a nested field; a dataset declares root columns only")
         }
+        val maskedColumns = maskedColumnsOf(dataset)
         val bindings = paths.mapValues { (path, value) ->
             val name = (path.segments.single() as QueryPathSegment.Property).name
             val column = table.columns[name]
@@ -89,13 +93,24 @@ internal class PostgresDatasetSchemaAdapter(
                 if (column.array) throw invalid("keys on the array column [$name]")
             }
             val native = QueryFieldBindingTemplate(path, setOf(QueryStorageType(column.family.name)))
-            QueryValueBindings(column.capabilities().associateWith { native }, path, path)
+            val capabilities = if (name in maskedColumns && !column.array) {
+                (column.capabilities() - QueryCapability.CURSOR_SORT) + QueryCapability.PRESENCE
+            } else {
+                column.capabilities()
+            }
+            QueryValueBindings(capabilities.associateWith { native }, path, path)
         }
+        val datasetAccess = if (dataset.scope.accessSources.isNotEmpty()) SupportMode.NATIVE else SupportMode.NONE
         return QueryStorageFacts(
             bindings = bindings,
-            storage = storageSupport(maxOffsetWindow),
+            storage = storageSupport(maxOffsetWindow, datasetAccess),
         )
     }
+
+    @OptIn(ExperimentalWowApi::class)
+    private fun maskedColumnsOf(dataset: QueryDataset): Set<String> = dataset.scope.accessSources
+        .filter { it.role == DatasetAccessSourceRole.LEFT && it.mode == DatasetJoinAccessMode.MASK_COLUMNS }
+        .flatMapTo(linkedSetOf()) { it.dependentColumns }
 
     @Suppress("ThrowsCount", "CyclomaticComplexMethod")
     private fun PostgresDatasetColumn.requireDeclared(value: QueryValueSchema) {
@@ -141,6 +156,7 @@ internal class PostgresDatasetSchemaAdapter(
 
         fun storageSupport(
             maxOffsetWindow: Int? = PostgresDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
+            datasetAccess: SupportMode = SupportMode.NONE,
         ): StorageSupport = StorageSupport.of(
             paging = PagingSupport.of(maxOffsetWindow = maxOffsetWindow),
             aggregation = AggregationSupport.of(
@@ -150,7 +166,7 @@ internal class PostgresDatasetSchemaAdapter(
             parallelArraySort = SupportMode.NONE,
             absentValues = AbsentValues.AS_MISSING,
             arrayEquality = SupportMode.NATIVE,
-            datasetAccess = SupportMode.NONE,
+            datasetAccess = datasetAccess,
         )
 
         internal fun PostgresDatasetColumn.capabilities(): Set<QueryCapability> = buildSet {

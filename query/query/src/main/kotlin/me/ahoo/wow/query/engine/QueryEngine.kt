@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.QueryGateway
@@ -45,6 +46,8 @@ import me.ahoo.wow.query.observe.QueryLogObserver
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.AccessQueryPolicy
+import me.ahoo.wow.query.policy.DatasetAccessSourceResolver
+import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryOwnership
@@ -104,7 +107,7 @@ class QueryEngine private constructor(
      * Who may read each model at all, asked before every query, state read, trace and descriptor
      * ([QueryType.DESCRIBE][me.ahoo.wow.query.filter.QueryType.DESCRIBE]).
      */
-    readAuthorizer: ReadAuthorizer,
+    val readAuthorizer: ReadAuthorizer,
     private val contextErrorStatuses: Map<String, Map<String, Int>> = emptyMap(),
     private val manifestErrorStatuses: Map<String, Int> = emptyMap(),
 ) {
@@ -204,6 +207,11 @@ class QueryEngine private constructor(
         private var observers: List<QueryObserver> = emptyList()
         private var entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT
         private var readAuthorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL
+        private var datasetAccessSourceResolver: DatasetAccessSourceResolver = DatasetAccessSourceResolver.FAIL_CLOSED
+
+        @OptIn(WowSpi::class)
+        private var datasetPolicyResolver: DatasetPolicyResolver = DatasetPolicyResolver.ALLOW_ALL
+
         private var snapshotCounts: QueryCountCache? = null
         private var eventCounts: QueryCountCache? = null
         private var reading: (AggregateType) -> ((EventRecord) -> EventRecord?) = { { it } }
@@ -308,6 +316,15 @@ class QueryEngine private constructor(
          */
         fun readAuthorizers(authorizers: List<ReadAuthorizer>) =
             apply { this.readAuthorizer = ReadAuthorizer.allOf(authorizers) }
+
+        /** Resolves delegated remote access policies for governed dataset sources lacking local/declarative IR. */
+        fun datasetAccessSourceResolver(resolver: DatasetAccessSourceResolver) =
+            apply { this.datasetAccessSourceResolver = resolver }
+
+        /** Layer 3 enterprise policy overlays for datasets, composed monotonically via `AND`. */
+        @OptIn(WowSpi::class)
+        fun datasetPolicyResolvers(resolvers: List<DatasetPolicyResolver>) =
+            apply { this.datasetPolicyResolver = DatasetPolicyResolver.allOf(resolvers) }
 
         /** The count caches of the snapshot and the events gateways; none by default. */
         fun counts(snapshots: QueryCountCache?, events: QueryCountCache?) = apply {
@@ -431,6 +448,7 @@ class QueryEngine private constructor(
                 entryPolicy = entryPolicy,
                 bulkhead = { name -> bulkheads(name, QueryModel.DATASET) },
                 authorizer = readAuthorizer,
+                policyResolver = datasetPolicyResolver,
             )
         }
 
@@ -515,7 +533,11 @@ class QueryEngine private constructor(
         }
 
         private fun accessPolicy(access: AccessPolicies): List<QueryPolicy> =
-            if (access.governed.isEmpty()) emptyList() else listOf(AccessQueryPolicy(access))
+            if (access.governed.isEmpty() && datasetBackend == null) {
+                emptyList()
+            } else {
+                listOf(AccessQueryPolicy(access, datasetAccessSourceResolver))
+            }
 
         /**
          * Refuses a dataset bound to an aggregate the node does not have ([QueryDatasetScope.access]), now and as one

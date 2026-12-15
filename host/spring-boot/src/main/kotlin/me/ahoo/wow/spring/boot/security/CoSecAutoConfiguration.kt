@@ -25,6 +25,8 @@ import me.ahoo.wow.cosec.CoSecCallerOptions
 import me.ahoo.wow.cosec.CoSecCallerResolver
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
 import me.ahoo.wow.cosec.CoSecFilterCodes
+import me.ahoo.wow.cosec.CoSecIdentity
+import me.ahoo.wow.cosec.CoSecIdentityCallerResolver
 import me.ahoo.wow.cosec.CoSecProblemRenderer
 import me.ahoo.wow.cosec.CoSecRequestIds
 import me.ahoo.wow.cosec.CoSecServiceRouteAuthorizer
@@ -35,6 +37,8 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
+import me.ahoo.wow.spring.boot.http.AccessResolveCallerResolver
+import me.ahoo.wow.spring.boot.http.ForwardedHeadersFilter
 import org.springframework.beans.factory.ListableBeanFactory
 import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.beans.factory.config.BeanPostProcessor
@@ -50,6 +54,7 @@ import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Import
 import org.springframework.core.type.AnnotatedTypeMetadata
 import org.springframework.util.ClassUtils
+import org.springframework.web.server.WebFilter
 
 /**
  * Wires CoSec into the host when the application has wow-cosec and CoSec's WebFlux module: the host
@@ -91,6 +96,25 @@ class CoSecAutoConfiguration {
     @InternalWowApi
     fun wowCoSecCallerResolver(properties: WowProperties): CoSecCallerResolver =
         CoSecCallerResolver(callerOptions(properties))
+
+    /**
+     * Parses forwarded `CoSec-Identity` headers on the internal `POST /wow/internal/access/resolve` route, which runs
+     * outside CoSec's public WebFlux filter chain.
+     */
+    @Bean
+    @ConditionalOnProperty(COSEC_ENABLED, havingValue = "true", matchIfMissing = true)
+    @InternalWowApi
+    fun wowCoSecAccessResolveCallerResolver(properties: WowProperties): AccessResolveCallerResolver =
+        AccessResolveCallerResolver(CoSecIdentityCallerResolver(callerOptions(properties)))
+
+    /**
+     * Preserves an incoming `CoSec-Identity` header in [me.ahoo.wow.client.ForwardedHeaders] while CoSec is active so
+     * Layer 2 `AccessResolveClient` calls forward full end-user identity credentials to owning services.
+     */
+    @Bean
+    @ConditionalOnProperty(COSEC_ENABLED, havingValue = "true", matchIfMissing = true)
+    @InternalWowApi
+    fun wowCoSecIdentityForwardedFilter(): WebFilter = ForwardedHeadersFilter(listOf(CoSecIdentity.HEADER))
 
     /**
      * CoSec's cross-scope roles (`wow.cosec.cross-scope.roles`) as platform roles, so that the edge refuses a caller of

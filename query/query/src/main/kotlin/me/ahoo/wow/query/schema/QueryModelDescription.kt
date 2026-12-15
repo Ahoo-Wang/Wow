@@ -464,9 +464,14 @@ internal fun QueryModelDescriptor.withConstraints(extra: List<ConstraintDescript
     return described.copy(version = versionOf(described))
 }
 
-/** `sha256:` of the canonical JSON: object members sorted by name, so equal content always has equal versions. */
-private fun versionOf(descriptor: QueryModelDescriptor): String {
-    val canonical = StringBuilder().also { QueryJson.mapper.valueToTree<JsonNode>(descriptor).canonical(it) }.toString()
+/** `sha256:` of the canonical JSON (optionally suffixed with [extra]): equal content always has equal versions. */
+internal fun versionOf(descriptor: QueryModelDescriptor, extra: String = ""): String {
+    val canonical = StringBuilder().also {
+        QueryJson.mapper.valueToTree<JsonNode>(descriptor).canonical(it)
+        if (extra.isNotEmpty()) {
+            it.append('|').append(extra)
+        }
+    }.toString()
     val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
     return "sha256:" + HexFormat.of().formatHex(digest)
 }

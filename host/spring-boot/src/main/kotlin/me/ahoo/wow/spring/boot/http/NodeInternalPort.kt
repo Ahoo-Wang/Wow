@@ -19,6 +19,7 @@ import me.ahoo.wow.client.Port
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.callRoutes
 import me.ahoo.wow.http.caller.CallPermits
+import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.internal.HttpClusterChannel
 import me.ahoo.wow.http.internal.HttpSignalSender
@@ -27,10 +28,12 @@ import me.ahoo.wow.http.internal.InternalHttp
 import me.ahoo.wow.http.internal.InternalPort
 import me.ahoo.wow.http.internal.InternalPortSettings
 import me.ahoo.wow.http.internal.NodeOriginResolver
+import me.ahoo.wow.http.internal.accessResolveRoutes
 import me.ahoo.wow.http.internal.internalRoutes
 import me.ahoo.wow.http.peerReadRoutes
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.cluster.ClusterMembers
@@ -151,6 +154,9 @@ internal class NodeInternalPort {
         environment: Environment,
         reads: StateReads,
         queries: ObjectProvider<HttpQueries>,
+        engine: ObjectProvider<QueryEngine>,
+        accessResolveCallers: ObjectProvider<AccessResolveCallerResolver>,
+        callerResolver: ObjectProvider<CallerResolver>,
         masks: PayloadMasks,
         routes: RoutesScope,
         permits: CallPermits,
@@ -163,38 +169,49 @@ internal class NodeInternalPort {
             maxMessageSize = InternalHttp.messageLimit(publicCodecLimit(environment)),
             readTimeout = properties.http.checkedReadTimeout(),
         )
-        return InternalPort.of(
-            settings,
-            internalRoutes(
-                node.forwardHandler,
-                node.waits,
-                scope = routes.scope,
-                service = identity.service,
-                standby = NodeStandby(node),
-                members = {
-                    ClusterMembers(
-                        service = node.service,
-                        members = node.knownMembers().map { (id, address) -> ClusterMembers.NodeEndpoint(id, address) },
-                    )
-                },
-            )
-                // The services' peer reads, before the call routes: their catch-all routes of an
-                // unknown command would take a query's POST.
-                .and(
-                    peerReadRoutes(
-                        manifest,
-                        node.gateway,
-                        services,
-                        queries.getIfAvailable { HttpQueries.NONE },
-                        reads,
-                        options,
-                        permits,
-                        masks,
-                        routes.scope,
-                    ),
+        val baseRoutes = internalRoutes(
+            node.forwardHandler,
+            node.waits,
+            scope = routes.scope,
+            service = identity.service,
+            standby = NodeStandby(node),
+            members = {
+                ClusterMembers(
+                    service = node.service,
+                    members = node.knownMembers().map { (id, address) -> ClusterMembers.NodeEndpoint(id, address) },
                 )
-                .and(callRoutes(manifest, node.gateway, services, options, permits, routes.scope)),
+            },
         )
+            // The services' peer reads, before the call routes: their catch-all routes of an
+            // unknown command would take a query's POST.
+            .and(
+                peerReadRoutes(
+                    manifest,
+                    node.gateway,
+                    services,
+                    queries.getIfAvailable { HttpQueries.NONE },
+                    reads,
+                    options,
+                    permits,
+                    masks,
+                    routes.scope,
+                ),
+            )
+            .and(callRoutes(manifest, node.gateway, services, options, permits, routes.scope))
+        val allRoutes = engine.ifAvailable?.let { queryEngine ->
+            val resolveCaller = accessResolveCallerResolver(
+                accessResolveCallers.orderedStream().map { it.resolver }.toList(),
+                callerResolver.ifAvailable,
+            )
+            accessResolveRoutes(
+                manifest = manifest,
+                access = queryEngine.access,
+                callerResolver = resolveCaller,
+                readAuthorizer = queryEngine.readAuthorizer,
+                options = options,
+            ).and(baseRoutes)
+        } ?: baseRoutes
+        return InternalPort.of(settings, allRoutes)
     }
 
     /** Binds the internal port, then gives a node without a configured address the one it is bound at. */
@@ -231,5 +248,28 @@ internal class NodeInternalPort {
                 properties.callers.mapValues { it.value.commands.toList() },
                 properties.callers.mapValues { it.value.reads.toList() },
             )
+
+        internal fun accessResolveCallerResolver(
+            dedicated: List<CallerResolver>,
+            fallback: CallerResolver?,
+        ): CallerResolver {
+            val chain = buildList(dedicated.size + 1) {
+                addAll(dedicated)
+                if (fallback != null) add(fallback)
+            }
+            return when (chain.size) {
+                0 -> CallerResolver { null }
+                1 -> chain.single()
+                else -> CallerResolver { request -> chain.firstNotNullOfOrNull { it.resolve(request) } }
+            }
+        }
     }
 }
+
+/**
+ * Dedicated [CallerResolver] for the internal `POST /wow/internal/access/resolve` route, kept distinct from the
+ * public port's [CallerResolver] bean so optional identity-header resolvers (such as CoSec's `CoSec-Identity`)
+ * never interfere with public caller resolution.
+ */
+@InternalWowApi
+class AccessResolveCallerResolver(val resolver: CallerResolver)

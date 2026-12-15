@@ -14,10 +14,16 @@
 package me.ahoo.wow.query.dataset
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
@@ -44,10 +50,14 @@ import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryObserver
+import me.ahoo.wow.query.policy.DatasetPolicyDecision
+import me.ahoo.wow.query.policy.DatasetPolicyEnforcement
+import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.query.policy.ReadDeniedException
 import me.ahoo.wow.query.policy.allows
 import me.ahoo.wow.query.policy.authorizeOrThrow
 import me.ahoo.wow.query.schema.QueryModel
@@ -69,30 +79,183 @@ interface DatasetQueryGateway : QueryGateway {
 
 /** A [DatasetQueryGateway] over [backend], admitting against the schema [schemaProvider] compiles. */
 @InternalWowApi
-class DefaultDatasetQueryGateway(
+@OptIn(WowSpi::class)
+class DefaultDatasetQueryGateway private constructor(
     override val dataset: QueryDataset,
-    backend: QueryBackend,
-    schemaProvider: QueryModelSchemaProvider,
-    filters: List<QueryFilter> = emptyList(),
-    policies: List<QueryPolicy> = emptyList(),
-    observer: QueryObserver = QueryObserver.NONE,
-    entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT,
-    authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
-) : DatasetQueryGateway,
-    QueryGateway by DefaultQueryGateway(
-        dataset.name,
-        backend,
-        schemaProvider,
-        filters,
-        policies,
-        observer,
-        entryPolicy,
-        model = QueryModel.DATASET,
-        authorizer = authorizer,
+    private val delegate: DefaultQueryGateway,
+    private val policyResolver: DatasetPolicyResolver,
+) : DatasetQueryGateway, QueryGateway by delegate {
+    constructor(
+        dataset: QueryDataset,
+        backend: QueryBackend,
+        schemaProvider: QueryModelSchemaProvider,
+        filters: List<QueryFilter> = emptyList(),
+        policies: List<QueryPolicy> = emptyList(),
+        observer: QueryObserver = QueryObserver.NONE,
+        entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT,
+        authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
+        policyResolver: DatasetPolicyResolver = DatasetPolicyResolver.ALLOW_ALL,
+    ) : this(
+        dataset = dataset,
+        delegate = DefaultQueryGateway(
+            dataset.name,
+            backend,
+            schemaProvider,
+            filters,
+            if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) {
+                policies
+            } else {
+                policies + DatasetPolicyEnforcement.ROW_FILTER_POLICY
+            },
+            observer,
+            entryPolicy,
+            model = QueryModel.DATASET,
+            authorizer = authorizer,
+        ),
+        policyResolver = policyResolver,
     ) {
-    init {
         require(backend.aggregateType == dataset.name) {
             "The backend of [${backend.aggregateType}] does not serve dataset [${dataset.name}]."
+        }
+    }
+
+    private suspend fun <T> withPolicy(
+        operation: QueryType,
+        query: Any,
+        caller: QueryCaller,
+        block: suspend (DatasetPolicyDecision) -> T,
+    ): T {
+        if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return block(DatasetPolicyDecision.ALLOW)
+        val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, operation, caller)
+        DatasetPolicyEnforcement.validateQuery(query, decision, dataset)
+        val rowFilter = DatasetPolicyEnforcement.compileRowFilter(decision, dataset)
+        return withContext(DatasetPolicyEnforcement.ActiveRowFilter(rowFilter)) { block(decision) }
+    }
+
+    override suspend fun single(query: SingleQuery, caller: QueryCaller): ObjectNode? =
+        withPolicy(QueryType.SINGLE, query, caller) { decision ->
+            delegate.single(query, caller)?.let { DatasetPolicyEnforcement.applyColumnActions(it, decision, dataset) }
+        }
+
+    override fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode> {
+        if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return delegate.list(query, caller)
+        return flow {
+            val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.LIST, caller)
+            DatasetPolicyEnforcement.validateQuery(query, decision, dataset)
+            val rowFilter = DatasetPolicyEnforcement.compileRowFilter(decision, dataset)
+            emitAll(
+                delegate.list(query, caller)
+                    .flowOn(DatasetPolicyEnforcement.ActiveRowFilter(rowFilter))
+                    .map { DatasetPolicyEnforcement.applyColumnActions(it, decision, dataset) },
+            )
+        }
+    }
+
+    override suspend fun listResult(query: ListQuery, caller: QueryCaller): ListResult =
+        withPolicy(QueryType.LIST, query, caller) { decision ->
+            val result = delegate.listResult(query, caller)
+            if (decision.columnActions.isEmpty()) {
+                result
+            } else {
+                result.copy(
+                    list = result.list.map { DatasetPolicyEnforcement.applyColumnActions(it, decision, dataset) },
+                )
+            }
+        }
+
+    override fun stream(
+        query: ListQuery,
+        caller: QueryCaller,
+        after: String?,
+        chunkSize: Int,
+    ): Flow<PositionedRecord> {
+        if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return delegate.stream(query, caller, after, chunkSize)
+        return flow {
+            val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.LIST, caller)
+            DatasetPolicyEnforcement.validateQuery(query, decision, dataset)
+            val rowFilter = DatasetPolicyEnforcement.compileRowFilter(decision, dataset)
+            emitAll(
+                delegate.stream(query, caller, after, chunkSize)
+                    .flowOn(DatasetPolicyEnforcement.ActiveRowFilter(rowFilter))
+                    .map { positioned ->
+                        PositionedRecord(
+                            DatasetPolicyEnforcement.applyColumnActions(positioned.record, decision, dataset),
+                            positioned.position,
+                        )
+                    },
+            )
+        }
+    }
+
+    override suspend fun paged(query: PagedQuery, caller: QueryCaller): PagedList<ObjectNode> =
+        withPolicy(QueryType.PAGED, query, caller) { decision ->
+            val page = delegate.paged(query, caller)
+            if (decision.columnActions.isEmpty()) {
+                page
+            } else {
+                page.copy(list = page.list.map { DatasetPolicyEnforcement.applyColumnActions(it, decision, dataset) })
+            }
+        }
+
+    override suspend fun cursor(query: CursorQuery, caller: QueryCaller): CursorPage<ObjectNode> =
+        withPolicy(QueryType.CURSOR, query, caller) { decision ->
+            val page = delegate.cursor(query, caller)
+            if (decision.columnActions.isEmpty()) {
+                page
+            } else {
+                page.copy(list = page.list.map { DatasetPolicyEnforcement.applyColumnActions(it, decision, dataset) })
+            }
+        }
+
+    override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult =
+        withPolicy(QueryType.COUNT, query, caller) { decision ->
+            val result = delegate.count(query, caller)
+            val min = decision.minGroupCount
+            if (min != null && min > 1 && result.count in 1L until min.toLong()) {
+                CountResult(0L, exact = false)
+            } else {
+                result
+            }
+        }
+
+    override fun aggregate(query: AggregationQuery, caller: QueryCaller): Flow<ObjectNode> {
+        if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return delegate.aggregate(query, caller)
+        return flow {
+            val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.AGGREGATION, caller)
+            DatasetPolicyEnforcement.validateQuery(query, decision, dataset)
+            val rowFilter = DatasetPolicyEnforcement.compileRowFilter(decision, dataset)
+            val plan = DatasetPolicyEnforcement.enforceKAnonymity(query, decision.minGroupCount)
+            val minK = decision.minGroupCount?.takeIf { it > 1 }?.toLong()
+            emitAll(
+                delegate.aggregate(plan.query, caller)
+                    .flowOn(DatasetPolicyEnforcement.ActiveRowFilter(rowFilter))
+                    .mapNotNull { row ->
+                        val count = plan.countAlias?.let { row.get(it)?.asLong() }
+                        if (minK != null && count != null && count < minK) {
+                            null
+                        } else {
+                            if (plan.stripAlias != null) row.remove(plan.stripAlias)
+                            row
+                        }
+                    },
+            )
+        }
+    }
+
+    override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor {
+        val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.DESCRIBE, caller)
+        val base = delegate.describe(entry, caller, defaultListSize)
+        return DatasetPolicyEnforcement.applyDescriptor(base, decision)
+    }
+
+    override suspend fun allowsDescribe(caller: QueryCaller): Boolean {
+        if (!delegate.allowsDescribe(caller)) return false
+        if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return true
+        return try {
+            DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.DESCRIBE, caller)
+            true
+        } catch (_: ReadDeniedException) {
+            false
         }
     }
 }
@@ -133,19 +296,22 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             datasets: QueryDatasets,
             requireServable: (QueryDataset) -> Unit = {},
             create: (QueryDataset) -> DatasetQueryGateway,
-        ): DatasetQueryGateways = build(datasets, requireServable, ReadAuthorizer.ALLOW_ALL, create)
+        ): DatasetQueryGateways =
+            build(datasets, requireServable, ReadAuthorizer.ALLOW_ALL, DatasetPolicyResolver.ALLOW_ALL, create)
 
+        @OptIn(WowSpi::class)
         private fun build(
             datasets: QueryDatasets,
             requireServable: (QueryDataset) -> Unit,
             authorizer: ReadAuthorizer,
+            policyResolver: DatasetPolicyResolver,
             create: (QueryDataset) -> DatasetQueryGateway,
         ): DatasetQueryGateways {
             val served = { dataset: QueryDataset ->
                 if (dataset.unavailable == null) {
                     create(dataset)
                 } else {
-                    UnavailableDatasetQueryGateway(dataset, authorizer)
+                    UnavailableDatasetQueryGateway(dataset, authorizer, policyResolver)
                 }
             }
             datasets.all.forEach(requireServable)
@@ -185,6 +351,7 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
         @JvmStatic
         @JvmOverloads
         @InternalWowApi
+        @OptIn(WowSpi::class)
         fun of(
             datasets: QueryDatasets,
             catalog: QuerySchemaCatalog,
@@ -195,6 +362,7 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT,
             bulkhead: (AggregateType) -> QueryBulkhead? = { null },
             authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
+            policyResolver: DatasetPolicyResolver = DatasetPolicyResolver.ALLOW_ALL,
         ): DatasetQueryGateways = build(
             datasets,
             requireServable = { dataset ->
@@ -204,6 +372,7 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
                 }
             },
             authorizer,
+            policyResolver,
         ) { dataset ->
             DefaultDatasetQueryGateway(
                 dataset = dataset,
@@ -214,6 +383,7 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
                 observer = observer,
                 entryPolicy = entryPolicy,
                 authorizer = authorizer,
+                policyResolver = policyResolver,
             )
         }
     }
@@ -225,9 +395,11 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
  * then fail with a [QueryDatasetUnavailableException], before anything reads its table.
  */
 @ExperimentalWowApi
+@OptIn(WowSpi::class)
 internal class UnavailableDatasetQueryGateway(
     override val dataset: QueryDataset,
     private val authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
+    private val policyResolver: DatasetPolicyResolver = DatasetPolicyResolver.ALLOW_ALL,
 ) : DatasetQueryGateway {
     override val aggregateType: AggregateType get() = dataset.name
     override val entryPolicy: QueryEntryPolicy get() = QueryEntryPolicy.DEFAULT
@@ -237,6 +409,7 @@ internal class UnavailableDatasetQueryGateway(
         authorizer.authorizeOrThrow(caller) {
             ReadAction(aggregateType, QueryModel.DATASET, operation, caller.entry, caller.vouched)
         }
+        DatasetPolicyEnforcement.evaluate(policyResolver, dataset, operation, caller)
     }
 
     private suspend fun unavailable(operation: QueryType, caller: QueryCaller): QueryDatasetUnavailableException {
@@ -284,8 +457,16 @@ internal class UnavailableDatasetQueryGateway(
 
     override suspend fun allowsDescribe(caller: QueryCaller): Boolean {
         QueryTargets.checkSubject(caller)
-        return authorizer.allows(caller) {
+        val authorized = authorizer.allows(caller) {
             ReadAction(aggregateType, QueryModel.DATASET, QueryType.DESCRIBE, caller.entry, caller.vouched)
+        }
+        if (!authorized) return false
+        if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return true
+        return try {
+            DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.DESCRIBE, caller)
+            true
+        } catch (_: ReadDeniedException) {
+            false
         }
     }
 }

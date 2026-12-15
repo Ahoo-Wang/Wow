@@ -19,6 +19,8 @@ import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.observe.QueryObserver
+import me.ahoo.wow.query.policy.DatasetAccessSourceResolver
+import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.query.schema.QuerySchemaSource
@@ -36,4 +38,8 @@ class QueryBeans internal constructor(
     internal val access: ObjectProvider<AccessPolicy<*>>,
     /** Who may read each model at all: every bean asked, in its order, before each read. */
     internal val readers: ObjectProvider<ReadAuthorizer>,
+    /** Delegated Layer 2 resolver for governed wide-table sources without local policy or Layer 1 IR. */
+    internal val datasetAccessSources: ObjectProvider<DatasetAccessSourceResolver>,
+    /** Layer 3 enterprise dataset policy resolvers composed via AND with Layers 1 and 2. */
+    internal val datasetPolicies: ObjectProvider<DatasetPolicyResolver>,
 )

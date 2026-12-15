@@ -42,4 +42,18 @@ fun interface GovernedAggregates {
 
     /** Optional exported policy metadata (mode, digest, declarative IR JSON) of [type], or `null` if unavailable. */
     fun policyOf(type: AggregateType): GovernedAccessPolicy? = null
+
+    @InternalWowApi
+    companion object {
+        /**
+         * Defers both [governs] and [policyOf] to the [GovernedAggregates] returned by [provider], asked on each call
+         * once the node has started.
+         */
+        @JvmStatic
+        fun deferred(provider: () -> GovernedAggregates): GovernedAggregates = object : GovernedAggregates {
+            override fun governs(type: AggregateType): Boolean = provider().governs(type)
+
+            override fun policyOf(type: AggregateType): GovernedAccessPolicy? = provider().policyOf(type)
+        }
+    }
 }
