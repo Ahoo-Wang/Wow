@@ -161,6 +161,17 @@ abstract class WowExtension {
      * Set to `false` to leave Jackson resolution entirely to the build.
      */
     abstract val alignJackson: Property<Boolean>
+
+    /**
+     * Whether the plugin automatically applies Wow's aggregate `decide`-purity detekt rules (`ForbiddenMethodCall` and
+     * `ForbiddenImport` for non-deterministic clock and random reads) to `detektMain` when the Detekt Gradle plugin
+     * (`io.gitlab.arturbosch.detekt`) is applied to this module (`true` by default).
+     *
+     * Does nothing when Detekt is not applied (the plugin never adds a Detekt dependency). Wow's purity config is
+     * layered before the project's own `detekt { config }` files so any custom rules in the project's configuration
+     * take precedence. Set to `false` to opt out completely.
+     */
+    abstract val detektPurity: Property<Boolean>
 }
 
 /**
@@ -202,6 +213,17 @@ abstract class WowServiceExtension : WowExtension() {
      * rewrites; `manifest/baseline.json` of the project by default. Commit it.
      */
     abstract val manifestBaseline: RegularFileProperty
+
+    /**
+     * Whether `checkWowManifest` automatically writes the initial [manifestBaseline] on the first build when no
+     * baseline file exists yet (`true` by default).
+     *
+     * Auto-initialization applies only in non-CI environments (when the `CI` environment variable is unset, blank, or
+     * `"false"`). In CI environments a missing baseline always fails the gate so the Manifest compatibility check is
+     * never silently bypassed. An existing baseline file is never overwritten by `checkWowManifest`. Set to `false` to
+     * fail on a missing baseline in local builds as well.
+     */
+    abstract val autoInitializeBaseline: Property<Boolean>
 
     /** The service's Kubernetes manifests, rendered from the `wow-service` chart ([WowKubernetesExtension]). */
     @get:Nested

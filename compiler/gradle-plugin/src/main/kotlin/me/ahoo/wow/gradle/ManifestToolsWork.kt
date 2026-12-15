@@ -233,7 +233,7 @@ internal object ManifestToolsWork {
         }
     }
 
-    /** Compares the service's Manifest with its baseline: fails on none, on a breaking change and on a stale one. */
+    /** Compares the service's Manifest with its baseline: fails on none (unless auto-initializing locally), on a breaking change and on a stale one. */
     abstract class CheckCompatibility : WorkAction<CheckCompatibility.Parameters> {
         interface Parameters : WorkParameters {
             val baseline: RegularFileProperty
@@ -241,17 +241,42 @@ internal object ManifestToolsWork {
             val report: RegularFileProperty
             val owner: Property<String>
             val classpath: ConfigurableFileCollection
+            val autoInitializeBaseline: Property<Boolean>
         }
 
         override fun execute() {
+            val baselineFile = parameters.baseline.get().asFile
+            val manifestFile = parameters.manifest.get().asFile
+            val reportFile = parameters.report.get().asFile
+            val owner = parameters.owner.get()
+            val classpath = parameters.classpath.files.toList<File>()
+            if (parameters.autoInitializeBaseline.getOrElse(false) && !baselineFile.exists()) {
+                call(
+                    javaClass.classLoader,
+                    "recordBaseline",
+                    manifestFile,
+                    baselineFile,
+                    false,
+                    reportFile,
+                    owner,
+                    classpath,
+                    false,
+                    warnings(CheckCompatibility::class.java),
+                )
+                Logging.getLogger(CheckCompatibility::class.java).lifecycle(
+                    "Initialized Manifest baseline for {} at {} (first local build; review and commit it).",
+                    owner,
+                    baselineFile.name,
+                )
+            }
             call(
                 javaClass.classLoader,
                 "checkCompatibility",
-                parameters.baseline.get().asFile,
-                parameters.manifest.get().asFile,
-                parameters.report.get().asFile,
-                parameters.owner.get(),
-                parameters.classpath.files.toList<File>(),
+                baselineFile,
+                manifestFile,
+                reportFile,
+                owner,
+                classpath,
             )
         }
     }

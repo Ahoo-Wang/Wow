@@ -125,7 +125,9 @@ class ManifestCompatibilityFunctionalTest {
         val baseline = File(projectDir, WowPlugin.BASELINE_FILE)
         val report = File(projectDir, "build/wow/manifest-compatibility.txt")
 
-        val missing = runner("check").buildAndFail()
+        val missing = runner("check")
+            .withEnvironment(System.getenv() + ("CI" to "true"))
+            .buildAndFail()
         missing.output.assert().contains(
             "project ':' has no Manifest baseline (baseline.json): run updateWowManifestBaseline of project ':'",
         )
@@ -424,5 +426,84 @@ class ManifestCompatibilityFunctionalTest {
             "contexts[shop].aggregates[order].commands[CancelOrder].schema.note",
             "field 'note' was previously removed from CancelOrder, so timers stored before its removal",
         )
+    }
+
+    @Test
+    @Suppress("LongMethod") // End-to-end Gradle TestKit fixture for #9277.
+    fun `first local build should auto-initialize missing baseline while CI still refuses and existing baselines stay intact`() {
+        write("settings.gradle.kts", """rootProject.name = "shop"""")
+        write(
+            "gradle.properties",
+            """
+            kotlin.compiler.execution.strategy=in-process
+            org.gradle.jvmargs=-Xmx1g
+            """,
+        )
+        val baseBuild = """
+            plugins {
+                id("org.jetbrains.kotlin.jvm")
+                id("me.ahoo.wow.service")
+            }
+
+            version = "1.0.0"
+
+            repositories {
+                ${FixtureRepositories.central}
+                maven { url = uri("${System.getProperty("wow-test.fixture.repository")}") }
+            }
+
+            dependencies {
+                implementation(files(${classpath("wow-test.fixture.compileClasspath")}))
+                ksp(files(${classpath("wow-test.fixture.processorClasspath")}))
+                wowTools(files(${classpath("wow-test.fixture.toolsClasspath")}))
+            }
+        """.trimIndent()
+        write("build.gradle.kts", baseBuild)
+        writeCart(addItem = "val productId: String, val quantity: Int", itemAdded = "val productId: String")
+        val baseline = File(projectDir, WowPlugin.BASELINE_FILE)
+        val localEnv = System.getenv() - "CI"
+        val ciEnv = localEnv + ("CI" to "true")
+
+        // 1. In CI, a missing baseline strictly fails the gate and is never created silently.
+        val ciMissing = runner("check").withEnvironment(ciEnv).buildAndFail()
+        ciMissing.output.assert().contains(
+            "project ':' has no Manifest baseline (baseline.json): run updateWowManifestBaseline of project ':'",
+        )
+        baseline.exists().assert().isFalse()
+
+        // 2. Locally with explicit opt-out, a missing baseline also fails without creating the file.
+        write("build.gradle.kts", "$baseBuild\nwow { autoInitializeBaseline = false }\n")
+        val disabled = runner("check").withEnvironment(localEnv).buildAndFail()
+        disabled.output.assert().contains(
+            "project ':' has no Manifest baseline (baseline.json): run updateWowManifestBaseline of project ':'",
+        )
+        baseline.exists().assert().isFalse()
+
+        // 3. Locally with default settings, the first build auto-initializes the baseline and logs clearly.
+        write("build.gradle.kts", baseBuild)
+        val firstLocal = runner("check", "--configuration-cache").withEnvironment(localEnv).build()
+        firstLocal.task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        firstLocal.output.assert().contains(
+            "Initialized Manifest baseline for project ':' at baseline.json (first local build; review and commit it).",
+        )
+        baseline.isFile.assert().isTrue()
+        val initialContent = baseline.readText()
+        initialContent.assert().contains("\"name\" : \"AddItem\"", "\"generatorRevision\" : 1").doesNotContain("1.0.0")
+
+        // 4. Subsequent local build with unchanged domain passes without re-initializing.
+        val secondLocal = runner("check", "--configuration-cache").withEnvironment(localEnv).build()
+        secondLocal.output.assert().doesNotContain("Initialized Manifest baseline")
+        baseline.readText().assert().isEqualTo(initialContent)
+
+        // 5. Once a baseline exists, a domain change fails the gate and never overwrites the baseline.
+        writeCart(
+            addItem = "val productId: String, val quantity: Int, val note: String? = null",
+            itemAdded = "val productId: String",
+        )
+        val drifted = runner("check").withEnvironment(localEnv).buildAndFail()
+        drifted.output.assert()
+            .contains("The Manifest baseline of project ':' does not record the Manifest this build produces")
+            .doesNotContain("Initialized Manifest baseline")
+        baseline.readText().assert().isEqualTo(initialContent)
     }
 }

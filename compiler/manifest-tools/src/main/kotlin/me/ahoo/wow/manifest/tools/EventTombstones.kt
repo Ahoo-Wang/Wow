@@ -141,8 +141,10 @@ internal object EventTombstones {
 
     /**
      * Computes the tombstones to store alongside [current] given the [existing] baseline:
-     * - carries forward prior tombstones of events kept (or renamed via `@Alias`) at the same revision;
-     * - adds newly removed fields (top-level and nested) with their snapshotted schemas and reachable `$defs`;
+     * - carries forward prior tombstones of events kept (or renamed via `@Alias`) at the same revision, including
+     *   across a schema generator revision change without comparing schemas of different generator revisions (#8944);
+     * - adds newly removed fields (top-level and nested) with their snapshotted schemas and reachable `$defs` when on
+     *   the same schema generator revision;
      * - clears a field's tombstone once the event holds a live non-`readOnly` field at that path again (while keeping
      *   tombstones for any sub-fields that were absent in a re-added object);
      * - clears all tombstones of an event whose revision changed, or that was retired/removed.
@@ -152,7 +154,8 @@ internal object EventTombstones {
         current: Manifest,
         generatorRevision: Int = SchemaIntrospector.REVISION,
     ): Map<String, EventTombstone> {
-        if (existing == null || existing.generatorRevision != generatorRevision) return emptyMap()
+        if (existing == null) return emptyMap()
+        val revisionChanged = existing.generatorRevision != generatorRevision
         val result = sortedMapOf<String, EventTombstone>()
         current.contexts.forEach { currentContext ->
             val oldContext = existing.manifest.contexts.firstOrNull { it.name == currentContext.name }
@@ -168,14 +171,18 @@ internal object EventTombstones {
                     if (currentEvent.revision != oldEvent.revision) return@forEach
                     val prior = existing.eventTombstones["$scope.${oldEvent.name}"]
                         ?.takeIf { it.revision == currentEvent.revision }
-                    val (fields, defs) = nextRemoved(
-                        oldEvent.schema,
-                        currentEvent.schema,
-                        existing.manifest.defs,
-                        current.defs,
-                        prior?.fields.orEmpty(),
-                        prior?.defs.orEmpty(),
-                    )
+                    val (fields, defs) = if (revisionChanged) {
+                        carryPrior(prior?.fields.orEmpty(), prior?.defs.orEmpty())
+                    } else {
+                        nextRemoved(
+                            oldEvent.schema,
+                            currentEvent.schema,
+                            existing.manifest.defs,
+                            current.defs,
+                            prior?.fields.orEmpty(),
+                            prior?.defs.orEmpty(),
+                        )
+                    }
                     if (fields.isNotEmpty()) {
                         result["$scope.${currentEvent.name}"] = EventTombstone(currentEvent.revision, fields, defs)
                     }
@@ -184,6 +191,16 @@ internal object EventTombstones {
         }
         return result
     }
+
+    /**
+     * Carries [priorFields] and their reachable [priorDefs] across a schema generator revision change without
+     * comparing schemas from different generator revisions (#8944).
+     */
+    internal fun carryPrior(
+        priorFields: Map<String, Any?>,
+        priorDefs: Map<String, Any?>,
+    ): Pair<Map<String, Any?>, Map<String, Any?>> =
+        priorFields.toSortedMap() to pruneDefs(priorFields.values, priorDefs).toSortedMap()
 
     /**
      * The fields a stored body has lost, as the baseline keeps them once the body's schema moves from [oldSchema] to

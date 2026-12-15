@@ -53,6 +53,7 @@ internal object ServiceRole {
      */
     fun service(project: Project, extension: WowServiceExtension) {
         extension.manifestBaseline.convention(project.layout.projectDirectory.file(BASELINE_FILE))
+        extension.autoInitializeBaseline.convention(true)
         project.pluginManager.withPlugin(KOTLIN_JVM) { configureService(project, extension) }
     }
 
@@ -136,6 +137,9 @@ internal object ServiceRole {
             task.owner.set("project '${project.path}'")
             task.report.set(project.layout.buildDirectory.file("wow/manifest-baseline.txt"))
         }
+        val inCi = project.providers.environmentVariable(CI_ENVIRONMENT_VARIABLE)
+            .map(::isCiEnvironment)
+            .orElse(false)
         val check = project.tasks.register(CHECK_TASK, CheckManifestCompatibility::class.java) { task ->
             task.group = LifecycleBasePlugin.VERIFICATION_GROUP
             task.description = "Fails when the merged Manifest breaks its baseline, or the baseline does not record it."
@@ -143,13 +147,31 @@ internal object ServiceRole {
             task.manifest.set(merge.flatMap { it.outputFile })
             task.classpath.from(merge.map { it.classpath })
             task.tools.from(tools)
+            task.autoInitializeBaseline.set(
+                extension.autoInitializeBaseline.zip(inCi) { enabled, ci -> enabled && !ci },
+            )
             // Recording the baseline and checking against it in one build checks the new baseline.
             task.mustRunAfter(update)
             task.report.set(project.layout.buildDirectory.file("wow/manifest-compatibility.txt"))
             task.owner.set("project '${project.path}'")
+            // Never cache or treat the task as up-to-date while no baseline file exists yet, so local
+            // auto-initialization always writes the initial baseline file.
+            task.outputs.cacheIf("Baseline file exists") {
+                (it as CheckManifestCompatibility).baseline.get().asFile.isFile
+            }
+            task.outputs.upToDateWhen {
+                (it as CheckManifestCompatibility).baseline.get().asFile.isFile
+            }
         }
         project.tasks.named(LifecycleBasePlugin.CHECK_TASK_NAME) { it.dependsOn(check) }
     }
+
+    /**
+     * Whether a `CI` environment variable [value] denotes a CI environment: any non-blank value other than `"false"`
+     * (case-insensitive), such as `"true"`, `"1"`, or `"GITHUB_ACTIONS"`.
+     */
+    internal fun isCiEnvironment(value: String?): Boolean =
+        !value.isNullOrBlank() && !value.equals("false", ignoreCase = true)
 
     /**
      * A switch given as a Gradle property: with no value (`-Pwow.manifest.allowBreaking`, as the pages and the refusals
@@ -195,6 +217,7 @@ internal object ServiceRole {
     }
 
     private const val GROUP_NAME = "wow"
+    private const val CI_ENVIRONMENT_VARIABLE = "CI"
 
     /** Where a service module's jar carries the service its build names, and the contexts it serves. */
     const val SERVICE_RESOURCE = "META-INF/wow/service.json"

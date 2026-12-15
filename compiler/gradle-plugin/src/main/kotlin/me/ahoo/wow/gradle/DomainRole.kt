@@ -104,6 +104,8 @@ internal object DomainRole {
         AlignJackson.register(project, extension)
         // Its tests run Wow's JSON, and a service's runtime too.
         CheckJackson.register(project, service = id == WowPlugin.SERVICE_ID)
+        // Applies aggregate decide-purity detekt rules to detektMain when the detekt plugin is applied.
+        DetektPurity.register(project, extension)
 
         val tools = toolsConfiguration(project)
         // The tests see the contracts of the build's api modules on their class paths, their own api's included: most

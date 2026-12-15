@@ -228,7 +228,7 @@ class StoredCommandsTest {
     }
 
     @Test
-    fun `next should keep nothing for no baseline or another generator revision, or a context or aggregate gone`() {
+    fun `next should carry prior storedCommands across generator revision changes and keep nothing when absent`() {
         val stored = Baseline.of(
             Release(AGG).manifest(VERSIONS[0]),
             10,
@@ -237,9 +237,53 @@ class StoredCommandsTest {
         val current = Release(AGG).manifest(VERSIONS[1])
         StoredCommands.next(stored, current, emptyList()).assert().isEqualTo(stored.storedCommands)
         StoredCommands.next(null, current, emptyList()).assert().isEmpty()
-        StoredCommands.next(stored, current, emptyList(), generatorRevision = 2).assert().isEmpty()
+        // Across a generator revision change, prior stored-command tombstones are preserved (#8944).
+        StoredCommands.next(stored, current, emptyList(), generatorRevision = 2)
+            .assert().isEqualTo(stored.storedCommands)
+        // Without prior tombstones, a generator revision change does not diff schemas across revisions.
+        val withoutPrior = Baseline.of(Release(AGG, NOTE to NULLABLE_STRING).manifest(VERSIONS[0]), 10)
+        StoredCommands.next(withoutPrior, current, emptyList(), generatorRevision = 2).assert().isEmpty()
+        // A command leaving schedules during a generator revision change still gets a once-scheduled marker (#8943).
+        val unscheduled = Release(Scheduler.NONE).manifest(VERSIONS[1])
+        StoredCommands.next(withoutPrior, unscheduled, emptyList(), generatorRevision = 2)
+            .assert().isEqualTo(mapOf(KEY to StoredCommand()))
         StoredCommands.next(stored, current.cart { it.copyWith(name = "basket") }, emptyList()).assert().isEmpty()
         StoredCommands.next(stored, current.context { it.copyWith(name = "store") }, emptyList()).assert().isEmpty()
+    }
+
+    @Test
+    fun `stored command tombstones and once-scheduled markers should survive a schema generator revision upgrade`(
+        @TempDir directory: File,
+    ) {
+        val build = releases(
+            directory,
+            listOf(Release(AGG, NOTE to NULLABLE_STRING), Release(AGG), Release(AGG)),
+        )
+        val beforeUpgrade = Baseline.read(build.baseline)
+        beforeUpgrade.storedCommands.assert().isEqualTo(mapOf(KEY to StoredCommand(mapOf(NOTE to NULLABLE_STRING))))
+
+        // Simulate baseline recorded under another schema generator revision, then re-record under current revision.
+        beforeUpgrade.copy(generatorRevision = SchemaIntrospector.REVISION + 1).write(build.baseline)
+        ManifestTools.recordBaseline(build.current, build.baseline, false, build.recordReport, owner)
+        Baseline.read(build.baseline).let { afterUpgrade ->
+            afterUpgrade.generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
+            afterUpgrade.storedCommands.assert().isEqualTo(beforeUpgrade.storedCommands)
+        }
+        ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner).assert().isZero()
+
+        // Re-adding note at an incompatible type after the generator revision upgrade is still UNREADABLE!
+        ManifestJson.write(Release(AGG, NOTE to NOTE_OBJECT).manifest(VERSIONS[3]), build.current)
+        assertThrows<IllegalStateException> {
+            ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner)
+        }.message.assert().contains(UNREADABLE, NOTE_NARROWED)
+
+        // Renaming the command via @Alias across a generator revision upgrade carries its storedCommands entry.
+        Baseline.read(build.baseline).copy(generatorRevision = SchemaIntrospector.REVISION + 1).write(build.baseline)
+        ManifestJson.write(Release(AGG, name = "PutItem").manifest(VERSIONS[3]), build.current)
+        ManifestTools.recordBaseline(build.current, build.baseline, false, build.recordReport, owner)
+        Baseline.read(build.baseline).storedCommands.assert().isEqualTo(
+            mapOf("shop.cart.PutItem" to StoredCommand(mapOf(NOTE to NULLABLE_STRING))),
+        )
     }
 
     companion object {
