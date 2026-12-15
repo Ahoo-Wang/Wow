@@ -1,0 +1,53 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+ * Standalone stylesheet paired with `@ahoo-wang/wow-view-engine/ui/embed`:
+ * identical layers, tokens, and scoped component styles to `styles.css`,
+ * without `react-grid-layout` or dashboard-grid rules.
+ */
+
+@layer fve-reset;
+
+/* Tailwind v4 resolves string imports itself; url() would leave them to the browser. */
+/* stylelint-disable import-notation */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme) prefix(fve) theme(inline reference);
+@import 'tailwindcss/preflight.css' layer(base);
+@import 'tailwindcss/utilities.css' layer(utilities);
+@import 'tw-animate-css/prefix';
+@import 'shadcn/tailwind.css';
+
+@import './styles/theme.css';
+@import './styles/brand.css';
+@import './styles/links.css';
+@import './styles/tokens.css';
+@import './styles/axes.css';
+@import './styles/registry.css';
+@import './styles/roles.css';
+@import './styles/states.css';
+@import './styles/tokens-dark.css';
+@import './styles/reset.css';
+@import './styles/base.css';
+@import './styles/print.css';
+@import './styles/forced-colors.css';
+@import './styles/layout-workbench.css';
+@import './styles/layout-tiles.css';
+@import './styles/layout-drawings.css';
+@import './styles/layout-embed.css';
+@import './styles/layout-expansion.css';
+/* stylelint-enable import-notation */
+
+/* Only this package is scanned, so the shipped stylesheet holds only what it uses. */
+@source "./";
+@source inline("fve:bg-canvas");

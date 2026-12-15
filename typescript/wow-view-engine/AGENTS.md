@@ -121,6 +121,7 @@ src/
   index.ts                    — Root entry — model, four kernels, runtime, store port
   styles.ts                   — Build entry that carries styles.css into dist
   styles.css                  — Theme; consumers import it explicitly. The entry: the layers, the libraries' imports, one `@import` a part of `styles/` in the order their rules were written as one file, and what Tailwind scans; Tailwind inlines the parts, so one `styles.css` ships. Read whole through `scripts/styles.mjs` (`stylesSource`)
+  embed.css                   — Standalone embed stylesheet paired with `/ui/embed`: same layers, tokens, and scoped component styles as `styles.css`, without `react-grid-layout` or dashboard-grid rules
   styles/                     — The stylesheet's parts, one responsibility each
     theme.css                 — The `dark` variant, decided once for both boundaries, and the `@theme inline reference` map from the utilities to the tokens
     brand.css                 — The one `@supports (color: oklch(from red l c h))` block: the brand's colours (`--_fve-brand-*`) derived from a host's `--fve-brand` within the bounds a preset gives (`--fvp-brand-*`), read between the host's layer and the preset's by the tokens the registry marks `brand` (docs/design/ui/theme.md, S4)

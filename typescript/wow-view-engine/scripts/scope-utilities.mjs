@@ -73,6 +73,7 @@ import prefixer from 'postcss-prefix-selector';
  * shipped rules, and its other stylesheets must stay as they are.
  */
 const THEME = fileURLToPath(new URL('../src/styles.css', import.meta.url));
+const EMBED_THEME = fileURLToPath(new URL('../src/embed.css', import.meta.url));
 const PSEUDO_ELEMENT =
   /(?<!\\)(::[\w-]+|:(?:before|after|first-line|first-letter))/;
 
@@ -111,7 +112,7 @@ function scoped(part) {
 export function scopeUtilities() {
   return prefixer({
     prefix: BOUNDARIES[0],
-    includeFiles: [THEME],
+    includeFiles: [THEME, EMBED_THEME],
     transform(_prefix, selector, _prefixed, _file, rule) {
       const part = selector.trim();
       const layer = rule.parent;
