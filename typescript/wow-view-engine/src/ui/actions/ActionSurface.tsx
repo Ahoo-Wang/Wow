@@ -298,6 +298,7 @@ export function useActionSurface({
       <ActionDialog
         pending={controller.pending}
         onInput={controller.setInput}
+        onRetryOptions={controller.retryOptions}
         onOnlyAble={controller.onlyAble}
         onConfirm={controller.confirm}
         onCancel={controller.cancel}

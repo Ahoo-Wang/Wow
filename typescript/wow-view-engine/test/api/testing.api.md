@@ -49,6 +49,9 @@ interface ActionContext {
 }
 
 // @public
+type ActionFieldOptionsResolver = (rows: readonly RecordRow[], context: ActionFormOptionsContext) => readonly FieldOption[] | undefined | Promise<readonly FieldOption[] | undefined>;
+
+// @public
 type ActionForm = Readonly<Record<string, ActionFormField>>;
 
 // @public
@@ -59,7 +62,13 @@ interface ActionFormField {
     // (undocumented)
     label: string;
     options?: readonly FieldOption[];
+    optionsFor?: ActionFieldOptionsResolver;
     required?: boolean;
+}
+
+// @public
+interface ActionFormOptionsContext extends ActionContext {
+    readonly signal: AbortSignal;
 }
 
 // @public
@@ -74,6 +83,9 @@ export interface ActionHarness {
     changesAt(key?: RecordKey): Date | null;
     choice(id: string): readonly FieldOption[] | null;
     form(id: string): HarnessField[] | null;
+    formFor(id: string, keys: readonly RecordKey[], input?: ActionInput, options?: {
+        signal?: AbortSignal;
+    }): Promise<HarnessField[] | null>;
     readonly ids: readonly string[];
     missing(id: string, input: ActionInput): string[];
     run(id: string, key: RecordKey, input?: ActionInput, options?: {
@@ -1822,6 +1834,14 @@ type ViewDefinition = DataViewDefinition | DashboardDefinition;
 export type ViewDestination = ViewRoute | ViewNavigation;
 
 // @public
+interface ViewEphemeralState {
+    // (undocumented)
+    filter?: FilterTree;
+    // (undocumented)
+    sort?: readonly (RecordSort | AnalysisSort)[];
+}
+
+// @public
 type ViewHandOver = SavedViewTarget | UnsavedViewTarget;
 
 // @public
@@ -1855,6 +1875,7 @@ interface ViewRouteState {
     filters?: DashboardFilters;
     handOver?: ViewHandOver;
     tab?: string | null;
+    views?: Record<string, ViewEphemeralState>;
 }
 
 // @public

@@ -103,6 +103,17 @@ export interface ActionHarness {
   ): { asks: boolean; confirm: ActionConfirm | null };
   /** The form's fields, or `null` without one; a choice is one `select`. */
   form(id: string): HarnessField[] | null;
+  /**
+   * Resolves the form's fields for the given record(s), running any field's
+   * `optionsFor` resolver (synchronous or asynchronous) against those rows.
+   * Returns `null` when the action has no form.
+   */
+  formFor(
+    id: string,
+    keys: readonly RecordKey[],
+    input?: ActionInput,
+    options?: { signal?: AbortSignal },
+  ): Promise<HarnessField[] | null>;
   /** Whether it is a choice: a form of one field of options, offered as them. */
   choice(id: string): readonly FieldOption[] | null;
   /** The required fields `input` leaves blank, the form's `initial` under it. */
@@ -191,6 +202,36 @@ export function actionHarness(
         options: field.options ?? null,
         required: field.required !== false,
       }));
+    },
+    async formFor(id, keys, input, options = {}) {
+      const action = find(id);
+      const form = action.form;
+      if (!form) return null;
+      const targetRows = keys.map(rowOf);
+      const now = clock();
+      const signal = options.signal ?? new AbortController().signal;
+      const given = pressed(action, input);
+      return Promise.all(
+        Object.entries(form).map(
+          async ([name, field]): Promise<HarnessField> => {
+            const resolved = field.optionsFor
+              ? await field.optionsFor(targetRows, {
+                  now,
+                  input: given,
+                  signal,
+                })
+              : undefined;
+            const optionsList = resolved ?? field.options ?? null;
+            return {
+              name,
+              label: field.label,
+              input: optionsList !== null ? 'select' : (field.input ?? 'text'),
+              options: optionsList,
+              required: field.required !== false,
+            };
+          },
+        ),
+      );
     },
     choice: id => choiceOf(find(id))?.options ?? null,
     missing: (id, input) => {

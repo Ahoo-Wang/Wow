@@ -457,6 +457,7 @@ src/
     analysisEditing.ts        — The edits to the question as plain functions over the draft (`questionEditing`): dimensions, metrics and their order (`moveMetric`), conditions, copies, formulas, derived metrics, durations and their bands (`addDuration`, `groupByDuration`, `durationEnds`), having
     openConditions.ts         — The condition blocks open over a runtime's draft that name nothing yet (#7918): a block registers `openCondition` while open; every press that runs or stores the draft calls `settleOpenConditions` first, and an open, empty block writes the empty group then
     useAutoRefresh.ts         — `RefreshController`: refresh now, the cadence ladder cut to the limits, the countdown
+    actionFieldOptions.ts     — `useActionFieldOptions`: resolves `ActionFormField.optionsFor` per pending dialog opening (sync or async with `AbortSignal`, retry and stale selection pruning, UI-38)
     useRecordActions.ts       — `useRecordActions`: the declared actions of one record surface — what a record and the selection are offered, the press that asks first or runs, the question or form pending (able, refused by reason, what is missing), only-the-able, and the runner; `useKeyedRecordActions`, the engine's, asks which records its command is for
     rulesClock.ts             — The clock the record actions' rules are asked at (`useAskedAt`), and the timer that moves it to the next moment a record on screen changes on its own (`useRulesClock`, `changesAt`)
     useSearchBox.ts           — The view's search kept on hand: the definition's search field, the draft's and the applied text, set / submit / clear; whether the source searches it by words (`byWords`)
@@ -922,6 +923,7 @@ src/
       LeaveGuard.tsx          — `LeaveDialog`: draws the headless guard's question
       ViewEngineProvider.tsx  — `ViewEngineProvider`, `ViewHost`'s inside and not an export: the context every surface reads — the engine, its starting words for `useSay`, its words checked for missing keys (`setText`, the outermost naming it), the route, the bindings (with the address's `?id=` merged into a bound reading), the router; it provides `/react`'s `EngineContext` as well; `useRoutedNavigate`, `useBindings`, `useViewRouter`
       address.ts              — The address a router port keeps: `?view=` for a workbench, `?id=` for a bound detail, the history entry's `ViewRouteState` (a view handed over, a board's filters and tab), and the router's handling of a way off
+      viewAddress.ts          — Ephemeral data-view query state (`?views=`, UI-19): validates and syncs active filter and sort diffs to `ViewRouter` with `replace: true`, URL length ceilings, and graceful fallback on malformed or stale parameters
       bindings.ts             — `bind`: a definition's behaviour in the host — `route`, `reading` (D60), its declared `actions` and its `slots`
       RefreshControl.tsx      — Refresh now, and the auto-refresh cadence menu, as one split button
       ResultToolbar.tsx       — Selection, bulk slot, layout, columns, refresh

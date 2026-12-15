@@ -57,6 +57,9 @@ export interface ActionFailureContext {
 }
 
 // @public
+type ActionFieldOptionsResolver = (rows: readonly RecordRow[], context: ActionFormOptionsContext) => readonly FieldOption[] | undefined | Promise<readonly FieldOption[] | undefined>;
+
+// @public
 type ActionForm = Readonly<Record<string, ActionFormField>>;
 
 // @public
@@ -67,7 +70,13 @@ interface ActionFormField {
     // (undocumented)
     label: string;
     options?: readonly FieldOption[];
+    optionsFor?: ActionFieldOptionsResolver;
     required?: boolean;
+}
+
+// @public
+interface ActionFormOptionsContext extends ActionContext {
+    readonly signal: AbortSignal;
 }
 
 // @public
@@ -2831,6 +2840,7 @@ export interface PendingAction {
     // (undocumented)
     action: RecordAction;
     confirm: ActionConfirm | null;
+    fieldOptions?: Readonly<Record<string, PendingFieldOptions>>;
     form: boolean;
     // (undocumented)
     input: ActionInput;
@@ -2846,6 +2856,19 @@ export interface PendingAction {
     };
     value: string | null;
 }
+
+// @public
+export type PendingFieldOptions = {
+    readonly status: 'loading';
+} | {
+    readonly status: 'ready';
+    readonly options: readonly FieldOption[];
+} | {
+    readonly status: 'fallback';
+} | {
+    readonly status: 'error';
+    readonly reason: string | null;
+};
 
 // @public
 type Picked = ChartType | 'table';
@@ -3024,6 +3047,7 @@ export interface RecordActionsController extends Pick<ActionRunner, 'running' | 
     onlyAble(): void;
     // (undocumented)
     pending: PendingAction | null;
+    retryOptions?(name: string): void;
     runCommand(selection: BulkSelection, command: BulkRun): void;
     // (undocumented)
     setInput(name: string, value: unknown): void;

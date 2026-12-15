@@ -37,7 +37,13 @@ import {
   type RecordViewConfig,
 } from '../model/index.js';
 import { recordProjection, type RecordRow } from '../record/index.js';
-import type { ActionContext, RecordAction, RecordActions } from './actions.js';
+import type {
+  ActionContext,
+  ActionFormField,
+  ActionFormOptionsContext,
+  RecordAction,
+  RecordActions,
+} from './actions.js';
 import { inDevelopment } from './failure/issueReport.js';
 import type { RecordViewRuntime } from './viewRuntimeTypes.js';
 
@@ -186,6 +192,26 @@ export function watchedActions(
     if (action.changesAt)
       rules.changesAt = (row: RecordRow, context: ActionContext) =>
         asking(action, () => action.changesAt?.(seen(row), context));
+    if (
+      action.form &&
+      Object.values(action.form).some(field => field.optionsFor !== undefined)
+    ) {
+      const watchedForm: Record<string, ActionFormField> = {};
+      for (const [name, field] of Object.entries(action.form)) {
+        const resolver = field.optionsFor;
+        watchedForm[name] = resolver
+          ? {
+              ...field,
+              optionsFor: (
+                targetRows: readonly RecordRow[],
+                context: ActionFormOptionsContext,
+              ) =>
+                asking(action, () => resolver(targetRows.map(seen), context)),
+            }
+          : field;
+      }
+      rules.form = watchedForm;
+    }
     return Object.assign(Object.create(action) as RecordAction, rules);
   });
 }

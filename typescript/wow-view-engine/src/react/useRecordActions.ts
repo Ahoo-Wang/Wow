@@ -45,6 +45,10 @@ import {
   type KeyedActionRunner,
 } from './actionRunner.js';
 import type { RuntimeEnvironment } from '../runtime/environment.js';
+import {
+  useActionFieldOptions,
+  type PendingFieldOptions,
+} from './actionFieldOptions.js';
 import { SYSTEM_CLOCK, useAskedAt, useRulesClock } from './rulesClock.js';
 
 /** What of a record table the actions read and act on. */
@@ -162,6 +166,11 @@ export interface PendingAction {
    * (`RecordCapability.rowName`); the key where absent.
    */
   names?: ReadonlyMap<RecordKey, string>;
+  /**
+   * Resolution state of form fields declaring `optionsFor`, keyed by field
+   * name. Absent when no field on the form uses `optionsFor`.
+   */
+  fieldOptions?: Readonly<Record<string, PendingFieldOptions>>;
 }
 
 /**
@@ -202,6 +211,8 @@ export interface RecordActionsController extends Pick<
   ): void;
   pending: PendingAction | null;
   setInput(name: string, value: unknown): void;
+  /** Re-runs `optionsFor` for a form field whose dynamic options failed to load. */
+  retryOptions?(name: string): void;
   /** Picks only the records that take it — 「只选能做的」. */
   onlyAble(): void;
   /** Runs what is pending; the refused are reported, not sent. */
@@ -270,14 +281,30 @@ function stillRefused(
   return refused;
 }
 
-/** The words a choice's `{value}` is said with: the option picked. */
-function valueOf(action: RecordAction, input: ActionInput): string | null {
+/** The words a choice's (or single dynamic-option field's) `{value}` is said with: the option picked. */
+function valueOf(
+  action: RecordAction,
+  input: ActionInput,
+  fieldOptions?: Readonly<Record<string, PendingFieldOptions>>,
+): string | null {
   const choice = choiceOf(action);
-  if (!choice) return null;
-  const picked = input[choice.name];
-  const option = choice.options.find(each => each.value === picked);
+  if (choice) {
+    const picked = input[choice.name];
+    const option = choice.options.find(each => each.value === picked);
+    if (option) return option.label;
+    // A value outside the options is shown as it is, where it is a value.
+    return typeof picked === 'string' || typeof picked === 'number'
+      ? String(picked)
+      : null;
+  }
+  const entries = Object.entries(action.form ?? {});
+  if (entries.length !== 1) return null;
+  const [name] = entries[0];
+  const resolved = fieldOptions?.[name];
+  if (resolved?.status !== 'ready') return null;
+  const picked = input[name];
+  const option = resolved.options.find(each => each.value === picked);
   if (option) return option.label;
-  // A value outside the options is shown as it is, where it is a value.
   return typeof picked === 'string' || typeof picked === 'number'
     ? String(picked)
     : null;
@@ -365,6 +392,48 @@ export function useRecordActions(
   return useKeyedRecordActions(input);
 }
 
+/** Assembles the `PendingAction` view from a pressed action and current state. */
+function buildPendingAction(
+  pressed: Pressed,
+  rowOf: (key: RecordKey) => RecordRow | undefined,
+  namesOf: (
+    keys: readonly RecordKey[],
+  ) => ReadonlyMap<RecordKey, string> | undefined,
+  now: Date,
+  fieldOptions: Readonly<Record<string, PendingFieldOptions>> | undefined,
+): PendingAction {
+  const { action, place, keys, input, returned } = pressed;
+  const split = splitFor(action, keys, rowOf, { now, input });
+  const choice = choiceOf(action);
+  const names = namesOf(keys);
+  return {
+    action,
+    place,
+    keys,
+    input,
+    confirm: confirmOf(action, input),
+    form: action.form !== undefined && choice === null,
+    able: split.able,
+    refused: refusalsByReason(split.refused),
+    missing: missingInput(action, input),
+    invalid: {
+      ...stillRefused(returned, input),
+      ...invalidInput(action, input),
+    },
+    value: valueOf(action, input, fieldOptions),
+    ...(names ? { names } : {}),
+    ...(fieldOptions ? { fieldOptions } : {}),
+    ...(returned
+      ? {
+          returned: {
+            reason:
+              Object.keys(returned.fields).length > 0 ? null : returned.reason,
+          },
+        }
+      : {}),
+  };
+}
+
 /** `useRecordActions`, with the records its command is for. */
 export function useKeyedRecordActions({
   actions,
@@ -407,14 +476,50 @@ export function useKeyedRecordActions({
     [rowName, rowOf],
   );
 
+  const targetRows = useMemo(
+    () =>
+      pressed
+        ? pressed.keys
+            .map(key => rowOf(key))
+            .filter((row): row is RecordRow => row !== undefined)
+        : NO_ROWS,
+    [pressed, rowOf],
+  );
+
+  const pruneStaleSelection = useCallback(
+    (name: string, options: readonly FieldOption[]) => {
+      setPressed(last => {
+        if (!last) return last;
+        const current = last.input[name];
+        if (current === undefined || current === null) return last;
+        if (options.some(option => Object.is(option.value, current)))
+          return last;
+        const nextInput: Record<string, unknown> = { ...last.input };
+        delete nextInput[name];
+        return { ...last, input: nextInput };
+      });
+    },
+    [],
+  );
+
+  const { fieldOptions, retryOptions } = useActionFieldOptions(
+    pressed,
+    targetRows,
+    now,
+    pruneStaleSelection,
+  );
+
   const busy = runner.running !== null;
   const { run } = runner;
 
   const execute = useCallback(
-    (pressed: Pressed) => {
+    (
+      pressed: Pressed,
+      resolvedOptions?: Readonly<Record<string, PendingFieldOptions>>,
+    ) => {
       const { action, place, keys, input } = pressed;
       const confirm = confirmOf(action, input);
-      const value = valueOf(action, input);
+      const value = valueOf(action, input, resolvedOptions);
       const names = namesOf(keys);
       // The records whose input the source refused, which the form comes
       // back over once the run has settled — the runner's refresh.
@@ -479,40 +584,13 @@ export function useKeyedRecordActions({
     [actions, busy, selection, selectedRows, execute, clock, setNow],
   );
 
-  const pending = useMemo<PendingAction | null>(() => {
-    if (!pressed) return null;
-    const { action, place, keys, input, returned } = pressed;
-    const split = splitFor(action, keys, rowOf, { now, input });
-    const choice = choiceOf(action);
-    const names = namesOf(keys);
-    return {
-      action,
-      place,
-      keys,
-      input,
-      confirm: confirmOf(action, input),
-      form: action.form !== undefined && choice === null,
-      able: split.able,
-      refused: refusalsByReason(split.refused),
-      missing: missingInput(action, input),
-      invalid: {
-        ...stillRefused(returned, input),
-        ...invalidInput(action, input),
-      },
-      value: valueOf(action, input),
-      ...(names ? { names } : {}),
-      ...(returned
-        ? {
-            returned: {
-              reason:
-                Object.keys(returned.fields).length > 0
-                  ? null
-                  : returned.reason,
-            },
-          }
-        : {}),
-    };
-  }, [pressed, rowOf, namesOf, now]);
+  const pending = useMemo<PendingAction | null>(
+    () =>
+      pressed
+        ? buildPendingAction(pressed, rowOf, namesOf, now, fieldOptions)
+        : null,
+    [pressed, rowOf, namesOf, now, fieldOptions],
+  );
 
   const { forRow, forSelection } = useActionViews(
     actions,
@@ -539,14 +617,18 @@ export function useKeyedRecordActions({
 
   const confirm = useCallback(() => {
     if (!pressed || !pending) return;
+    const optionsBlocked = Object.values(pending.fieldOptions ?? {}).some(
+      entry => entry.status === 'loading' || entry.status === 'error',
+    );
     if (
+      optionsBlocked ||
       pending.missing.length > 0 ||
       Object.keys(pending.invalid).length > 0 ||
       pending.able.length === 0
     )
       return;
     setPressed(null);
-    execute(pressed);
+    execute(pressed, pending.fieldOptions);
   }, [pressed, pending, execute]);
 
   const cancel = useCallback(() => setPressed(null), []);
@@ -559,6 +641,7 @@ export function useKeyedRecordActions({
     start,
     pending,
     setInput,
+    retryOptions,
     onlyAble,
     confirm,
     cancel,

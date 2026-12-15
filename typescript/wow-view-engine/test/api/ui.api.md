@@ -55,6 +55,9 @@ interface ActionContext {
 }
 
 // @public
+type ActionFieldOptionsResolver = (rows: readonly RecordRow[], context: ActionFormOptionsContext) => readonly FieldOption[] | undefined | Promise<readonly FieldOption[] | undefined>;
+
+// @public
 type ActionForm = Readonly<Record<string, ActionFormField>>;
 
 // @public
@@ -65,7 +68,13 @@ interface ActionFormField {
     // (undocumented)
     label: string;
     options?: readonly FieldOption[];
+    optionsFor?: ActionFieldOptionsResolver;
     required?: boolean;
+}
+
+// @public
+interface ActionFormOptionsContext extends ActionContext {
+    readonly signal: AbortSignal;
 }
 
 // @public
@@ -1437,6 +1446,7 @@ export interface DataWorkbenchProps {
     optionsFor?(remote: string): FieldOption[] | undefined;
     preset?: ViewPreset;
     record?: RecordViewOptions;
+    stateInAddress?: boolean;
     templates?: {
         record?: RecordViewConfig;
         analysis?: AnalysisViewConfig;
@@ -1737,6 +1747,10 @@ const enCatalogue: {
     'label.action.only-able-one': string;
     'label.action.cancel': string;
     'label.action.required': string;
+    'label.action.options.loading': string;
+    'label.action.options.empty': string;
+    'label.action.options.failed': string;
+    'label.action.options.retry': string;
     'label.action.unseen': string;
     'label.action.not-offered': string;
     'label.action.unavailable': string;
@@ -7878,6 +7892,14 @@ interface ViewEngineOptions {
 }
 
 // @public
+export interface ViewEphemeralState {
+    // (undocumented)
+    filter?: FilterTree;
+    // (undocumented)
+    sort?: readonly (RecordSort | AnalysisSort)[];
+}
+
+// @public
 interface ViewErrorContexts {
     action: ViewErrorPlace & {
         operation: string;
@@ -7987,6 +8009,7 @@ export interface ViewHostProps {
     rememberColorMode?: string;
     router?: ViewRouter;
     tokenSource?: 'host';
+    viewsInAddress?: boolean;
 }
 
 // @public
@@ -8256,6 +8279,7 @@ export interface ViewRouteState {
     filters?: DashboardFilters;
     handOver?: ViewHandOver;
     tab?: string | null;
+    views?: Record<string, ViewEphemeralState>;
 }
 
 // @public

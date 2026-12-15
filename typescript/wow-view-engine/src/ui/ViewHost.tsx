@@ -70,6 +70,15 @@ export interface ViewHostProps {
    */
   boardsInAddress?: boolean;
   /**
+   * Whether a data view's ephemeral query state (active filters and sorting
+   * where they differ from the saved view) is synced into the address's
+   * search (`?views=`) so links can be shared, bookmarked or reloaded without
+   * losing the reader's current filter and sort. Off by default: the search is
+   * the host's to keep tidy. The outer host's when left out; nothing without a
+   * `router`. A single `DataWorkbench` can override this with `stateInAddress`.
+   */
+  viewsInAddress?: boolean;
+  /**
    * Whether the surface's three single-character keys act: 「/」 puts the
    * keyboard in a view's search box, and J and K step through the records
    * of a record's detail, each while the keyboard is inside the view or
@@ -139,6 +148,7 @@ export function ViewHost({
   messages,
   router: own,
   boardsInAddress,
+  viewsInAddress,
   characterKeys,
   navigate,
   bindings,
@@ -171,6 +181,7 @@ export function ViewHost({
       bindings={bindings}
       router={own}
       {...(boardsInAddress === undefined ? {} : { boardsInAddress })}
+      {...(viewsInAddress === undefined ? {} : { viewsInAddress })}
       {...(characterKeys === undefined ? {} : { characterKeys })}
       detail={detail}
       hosted

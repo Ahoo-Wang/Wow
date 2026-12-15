@@ -55,6 +55,8 @@ interface HostContext {
   router: ViewRouter | undefined;
   /** `ViewHost`'s `boardsInAddress`: boards kept in the search too. */
   boardsInAddress: boolean;
+  /** `ViewHost`'s `viewsInAddress`: ephemeral view filter/sort kept in the search. */
+  viewsInAddress: boolean;
   /**
    * The record open in the address (`?id=`), for every bound resource's
    * record detail that holds none of its own; see `ViewHost`.
@@ -72,6 +74,7 @@ const Context = createContext<HostContext>({
   worded: new Set(),
   router: undefined,
   boardsInAddress: false,
+  viewsInAddress: false,
   detail: undefined,
   hosted: false,
 });
@@ -117,6 +120,8 @@ interface ViewEngineProviderProps {
   router?: ViewRouter;
   /** Boards kept in the search too; the outer provider's when left out. */
   boardsInAddress?: boolean;
+  /** Data views' ephemeral filter and sort kept in the search; the outer provider's when left out. */
+  viewsInAddress?: boolean;
   /** Whether 「/」, J and K act; the outer provider's when left out. */
   characterKeys?: boolean;
   /** The record open in the address; the outer provider's when left out. */
@@ -149,6 +154,7 @@ export function ViewEngineProvider({
   bindings,
   router,
   boardsInAddress,
+  viewsInAddress,
   characterKeys,
   detail,
   hosted,
@@ -188,6 +194,7 @@ export function ViewEngineProvider({
           : outer.worded,
       router: router ?? outer.router,
       boardsInAddress: boardsInAddress ?? outer.boardsInAddress,
+      viewsInAddress: viewsInAddress ?? outer.viewsInAddress,
       detail: detail ?? outer.detail,
       hosted: hosted ?? outer.hosted,
     }),
@@ -201,6 +208,8 @@ export function ViewEngineProvider({
       outer.router,
       boardsInAddress,
       outer.boardsInAddress,
+      viewsInAddress,
+      outer.viewsInAddress,
       detail,
       outer.detail,
       hosted,
@@ -317,6 +326,11 @@ export function useViewRouter(): ViewRouter | undefined {
 /** Whether the `ViewHost` above keeps boards in the search too. */
 export function useBoardsInAddress(): boolean {
   return useContext(Context).boardsInAddress;
+}
+
+/** Whether the `ViewHost` above keeps data views' ephemeral state in the search. */
+export function useViewsInAddress(): boolean {
+  return useContext(Context).viewsInAddress;
 }
 
 /** Whether a `ViewHost` is above. */

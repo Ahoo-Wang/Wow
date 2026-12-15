@@ -18,7 +18,12 @@
  * bindings that hold the routes are React's (`/ui`'s `bind`).
  */
 
-import type { DashboardFilters } from '../model/index.js';
+import type {
+  AnalysisSort,
+  DashboardFilters,
+  FilterTree,
+  RecordSort,
+} from '../model/index.js';
 import type {
   DashboardTarget,
   SavedViewTarget,
@@ -30,6 +35,16 @@ import type {
 /** A way off a board or a view that leads to one of the host's resources. */
 export type RoutedTarget =
   SavedViewTarget | UnsavedViewTarget | DashboardTarget;
+
+/**
+ * Ephemeral query state kept in the address (`?views=`) or history entry
+ * (`ViewRouteState.views`) for one data view: its active filter and sort
+ * where they differ from the saved view.
+ */
+export interface ViewEphemeralState {
+  filter?: FilterTree;
+  sort?: readonly (RecordSort | AnalysisSort)[];
+}
 
 /** What the page a route opens is handed with it, as history state. */
 export interface ViewRouteState {
@@ -46,6 +61,14 @@ export interface ViewRouteState {
    * nothing here yet reads `filters` and `tab` above.
    */
   boards?: Record<string, { filters?: DashboardFilters; tab?: string | null }>;
+  /**
+   * Ephemeral filter and sort state of data views kept by the address, keyed
+   * by view instance id (`/ui`'s `ViewHost` writes it when `viewsInAddress` or
+   * `DataWorkbench`'s `stateInAddress` is on): serves as the fallback when
+   * serialized state exceeds the URL length ceiling so a reload in the same
+   * tab still restores it.
+   */
+  views?: Record<string, ViewEphemeralState>;
 }
 
 /**

@@ -61,6 +61,7 @@ export {
   type BulkRunning,
   type BulkSelection,
 } from './actionRunner.js';
+export type { PendingFieldOptions } from './actionFieldOptions.js';
 export {
   type BulkActionView,
   type PendingAction,

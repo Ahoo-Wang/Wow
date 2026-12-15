@@ -11,7 +11,13 @@
  * limitations under the License.
  */
 
-import { useMemo, type ReactNode } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from 'react';
 import type {
   AnalysisViewConfig,
   FieldOption,
@@ -28,11 +34,13 @@ import {
   useAddressedHandOver,
   useAddressedInstance,
 } from './workbench/address.js';
+import { useAddressedViewState } from './workbench/viewAddress.js';
 import { useEngine } from '../react/engineContext.js';
 import { InReachContext, workbenchReach } from './workbench/engineInReach.js';
 import {
   useBindings,
   useRoutedNavigate,
+  useViewsInAddress,
 } from './workbench/ViewEngineProvider.js';
 import type { ViewMessages } from './kit/messages.js';
 import { featuresOf, type WorkbenchFeatures } from './kit/features.js';
@@ -192,6 +200,14 @@ export interface DataWorkbenchProps {
    */
   onRenderFailure?: RenderFailureHandler;
   /**
+   * Whether this workbench syncs ephemeral query state (active filters and
+   * sorting where they differ from the saved view) to the router address
+   * (`?views=`) so filtered or sorted views can be shared, bookmarked or
+   * reloaded. Inherits `ViewHost`'s `viewsInAddress` when left out (`false` by
+   * default); does nothing without a `ViewRouter`.
+   */
+  stateInAddress?: boolean;
+  /**
    * What the host says about the record views: its business actions, how a
    * cell is read, whether rows can be picked, what an empty result says.
    * They are one object because none of them means anything to an analysis
@@ -283,11 +299,15 @@ function DataWorkbenchSurface({
   landmark,
   features,
   onRenderFailure,
+  stateInAddress,
   record: given,
 }: DataWorkbenchProps) {
   const engine = useEngine(own);
   const onNavigate = useRoutedNavigate(route);
+  const hostViewsInAddress = useViewsInAddress();
   const record = useBoundRecord(definitionId, given);
+  const lastSavedIdRef = useRef<string | null>(null);
+  const leavingViewId = useCallback(() => lastSavedIdRef.current, []);
   // Under a `ViewHost`'s router, the address's view and what the page was
   // handed, where the host passes neither (host-integration.md 4.2).
   const addressed = useAddressedInstance(
@@ -295,6 +315,7 @@ function DataWorkbenchSurface({
     definitionId,
     instanceId,
     onInstanceChange,
+    leavingViewId,
   );
   const handed = useAddressedHandOver(handOver);
   // The host's wording, resolved here rather than read off the provider:
@@ -314,6 +335,17 @@ function DataWorkbenchSurface({
     },
   });
   const { runtime } = workbench;
+  const savedId = workbench.state?.saved?.id ?? null;
+  useLayoutEffect(() => {
+    if (savedId !== null) lastSavedIdRef.current = savedId;
+  }, [savedId]);
+  useAddressedViewState({
+    enabled: stateInAddress ?? hostViewsInAddress,
+    runtime,
+    state: workbench.state,
+    held: workbench.held !== null,
+    handedOver: workbench.handedOver,
+  });
 
   // What a boundary in it catches reaches the host's `onError` too (D40).
   const view = (

@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/react exports, generated fro
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/react` exports — 106 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 23 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/react.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/react` exports — 107 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 23 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/react.api.md). This index is English only.
 
 ::: v-pre
 
@@ -55,6 +55,7 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 106 — with its kind 
 | `OpenViewOptions` | interface | How `useOpenView` opens: what narrows the view, and what it opens on. | [React Hooks](./react#api-useOpenView) |
 | `OpenViewState` | interface | — | [React Hooks](./react#api-useOpenView) |
 | `PendingAction` | interface | An action pressed and waiting on the reader: its question, its form. | — |
+| `PendingFieldOptions` | type | Resolution state of an action form field whose options come from `ActionFormField.optionsFor`. | — |
 | `PreferencesUnread` | class | A preferences write that failed, and the read after it that failed too: what the store holds is not known. | — |
 | `QuestionEditing` | interface | The edits to the question: the dimensions, the metrics, and what keeps a group. | — |
 | `RecordActionSlots` | interface | Where a host hangs markup of its own on a record surface — the escape hatch beside the declared actions (`actions()`, host-integration.md 5), drawn after them: a link out, a control the declarations cannot say. | [React Hooks](./react#api-useRecordActions) |
