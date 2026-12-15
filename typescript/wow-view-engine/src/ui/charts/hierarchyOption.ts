@@ -12,16 +12,17 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
-import type {
-  HierarchyData,
-  HierarchyNode,
-  SankeyData,
+import {
+  groupKeyText,
+  type HierarchyData,
+  type HierarchyNode,
+  type SankeyData,
 } from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import { formatShare } from './axis.js';
 import type { ColumnTitle, ValueLabel } from './family.js';
 import { FADED_OPACITY } from './highlight.js';
-import { color } from './palette.js';
+import { color, pinnedColor } from './palette.js';
 import {
   emphasized,
   inkOn,
@@ -29,6 +30,11 @@ import {
   type ChartTheme,
   chartText,
 } from './theme.js';
+import {
+  SUNBURST_INNER,
+  SUNBURST_OUTER,
+  WIDE_ARC_SHARE,
+} from './sunburstFit.js';
 import { tooltipFrame, tooltipHtml } from './tooltip.js';
 import { levelColors, PALEST } from './treemapOption.js';
 
@@ -118,13 +124,14 @@ export function partOf(
 }
 
 /**
- * The option's nodes: the first level a slot each (one hue shaded by size
- * past the palette, `levelColors`), each deeper part its parent's colour
- * shaded toward the ground by rank among its siblings, as a treemap nests.
+ * The option's nodes: the first level honours `spec.colors` first and falls
+ * back to `levelColors`, and each deeper part shades its parent's colour
+ * toward the ground by rank among its siblings, as a treemap nests.
  */
 function nodesOf(
   data: HierarchyData,
   parts: readonly DrawnPart[],
+  spec: ChartSpec | undefined,
   theme: ChartTheme,
   lit: (row: RecordData) => boolean,
   anyLit: boolean,
@@ -135,6 +142,7 @@ function nodesOf(
    */
   onMark: boolean,
 ) {
+  const whole = data.nodes.reduce((sum, entry) => sum + entry.value, 0);
   let at = 0;
   const node = (entry: HierarchyNode, fill: string): object => {
     const part = parts[at];
@@ -142,6 +150,7 @@ function nodesOf(
     at += 1;
     const children = entry.children ?? [];
     const faint = anyLit && part.leaf && !lit(part.row);
+    const wide = onMark && whole > 0 && entry.value / whole > WIDE_ARC_SHARE;
     return {
       id,
       name: part.name,
@@ -150,7 +159,14 @@ function nodesOf(
         color: fill,
         ...(faint ? { opacity: FADED_OPACITY } : {}),
       },
-      ...(onMark ? { label: { color: inkOn(theme, fill) } } : {}),
+      ...(onMark
+        ? {
+            label: {
+              color: inkOn(theme, fill),
+              ...(wide ? { rotate: 'tangential' } : {}),
+            },
+          }
+        : {}),
       emphasis: { itemStyle: { color: emphasized(theme, fill) } },
       ...(children.length > 0
         ? {
@@ -171,9 +187,14 @@ function nodesOf(
     };
   };
   const first = levelColors(theme, data.nodes.length);
-  return data.nodes.map((entry, index) =>
-    node(entry, first[index] ?? theme.resolve(color(0))),
-  );
+  return data.nodes.map((entry, index) => {
+    const pinned = pinnedColor(spec, groupKeyText(entry.group));
+    const fill =
+      pinned === undefined
+        ? (first[index] ?? theme.resolve(color(0)))
+        : theme.resolve(pinned);
+    return node(entry, fill);
+  });
 }
 
 /**
@@ -221,7 +242,7 @@ export function sunburstOption(
   const anyLit = highlight
     ? parts.some(part => part.leaf && highlight(part.row))
     : false;
-  const nodes = nodesOf(data, parts, theme, lit, anyLit, true);
+  const nodes = nodesOf(data, parts, spec, theme, lit, anyLit, true);
   const fills = flatFills(nodes);
   const measured = column(spec?.sunburst?.value) ?? '';
   return {
@@ -246,7 +267,7 @@ export function sunburstOption(
         cursor: pickable ? 'pointer' : 'default',
         nodeClick: false,
         sort: undefined,
-        radius: ['12%', '92%'],
+        radius: [`${SUNBURST_INNER * 100}%`, `${SUNBURST_OUTER * 100}%`],
         data: nodes,
         // The seam between two parts is a pie's, between two slices.
         itemStyle: {
@@ -282,7 +303,7 @@ export function treeOption(
   const anyLit = highlight
     ? parts.some(part => part.leaf && highlight(part.row))
     : false;
-  const nodes = nodesOf(data, parts, theme, lit, anyLit, false);
+  const nodes = nodesOf(data, parts, spec, theme, lit, anyLit, false);
   const fills = flatFills(nodes);
   const measured = column(spec?.tree?.value) ?? '';
   const value = spec?.tree?.value;
@@ -451,9 +472,15 @@ export function sankeyOption(
   const fills: string[] = [];
   for (const [level, indices] of byLevel) {
     const colors = levelColors(theme, indices.length);
-    indices.forEach(
-      (index, rank) => (fills[index] = level === 0 ? colors[rank] : neutral),
-    );
+    indices.forEach((index, rank) => {
+      if (level !== 0) {
+        fills[index] = neutral;
+        return;
+      }
+      const pinned = pinnedColor(spec, groupKeyText(data.nodes[index].group));
+      fills[index] =
+        pinned === undefined ? colors[rank] : theme.resolve(pinned);
+    });
   }
   const anyLit = highlight ? bands.some(band => highlight(band.row)) : false;
   const measured = column(spec?.sankey?.value) ?? '';

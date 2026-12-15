@@ -16,7 +16,7 @@ import type { MapData } from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import type { ColumnTitle, ValueLabel } from './family.js';
 import { FADED_OPACITY } from './highlight.js';
-import { color } from './palette.js';
+import { colorOf } from './palette.js';
 import { emphasized, mixColor, type ChartTheme, chartText } from './theme.js';
 import { tooltipFrame, tooltipHtml } from './tooltip.js';
 import { MAP_FILLS } from '../theme/pairs.js';
@@ -88,7 +88,9 @@ export function mapOption(
 ): EChartsCoreOption {
   const { spec, label, column, animate, pickable, highlight } = context;
   const drawn = drawnRegions(data, context);
-  const fill = theme.resolve(color(0));
+  const fill = theme.resolve(
+    colorOf(spec, 0, ...(spec?.map?.value ? [spec.map.value] : [])),
+  );
   const palest = mixColor(theme.ground, fill, PALEST);
   const high = data.high === data.low ? data.low + 1 : data.high;
   const shade = (value: number) =>

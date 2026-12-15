@@ -12,12 +12,12 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
-import type { BoxplotData } from '../../analysis/index.js';
+import { groupKeyText, type BoxplotData } from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import { categoryFrame } from './categoryFrame.js';
 import type { ColumnTitle, ValueLabel } from './family.js';
 import { FADED_OPACITY } from './highlight.js';
-import { color } from './palette.js';
+import { colorOf, pinnedColor } from './palette.js';
 import { emphasized, mixColor, type ChartTheme } from './theme.js';
 import { tooltipHtml } from './tooltip.js';
 
@@ -82,10 +82,19 @@ export function boxplotOption(
   const { spec, label, column, animate, pickable, highlight } = context;
   const boxplot = spec?.boxplot;
   const boxes = drawnBoxes(data, context);
-  const edge = theme.resolve(color(0));
-  const fill = mixColor(theme.ground, edge, BOX_FILL);
-  const anyLit = highlight ? boxes.some(box => highlight(box.row)) : false;
   const measured = boxplot?.median;
+  const defaultEdge = theme.resolve(
+    colorOf(spec, 0, ...(measured ? [measured] : [])),
+  );
+  const defaultFill = mixColor(theme.ground, defaultEdge, BOX_FILL);
+  const edges = data.boxes.map(box => {
+    const pinned = pinnedColor(spec, groupKeyText(box.group));
+    return pinned === undefined ? defaultEdge : theme.resolve(pinned);
+  });
+  const fills = edges.map(edge =>
+    edge === defaultEdge ? defaultFill : mixColor(theme.ground, edge, BOX_FILL),
+  );
+  const anyLit = highlight ? boxes.some(box => highlight(box.row)) : false;
   const frame = categoryFrame({
     theme,
     animate,
@@ -105,10 +114,12 @@ export function boxplotOption(
         // Each number named by its column — 「实付的第 25 百分位」, never a
         // 「下四分位」 the metrics may not be — highest first, as the box
         // reads from the top.
+        const boxEdge = edges[dataIndex] ?? defaultEdge;
+        const boxFill = fills[dataIndex] ?? defaultFill;
         return tooltipHtml(
           boxes[dataIndex]?.name ?? '',
           [...FIVE].reverse().map(slot => ({
-            color: slot === 'median' ? edge : fill,
+            color: slot === 'median' ? boxEdge : boxFill,
             name: column(boxplot[slot]) ?? slot,
             value: label(boxplot[slot], box[slot]),
           })),
@@ -120,23 +131,45 @@ export function boxplotOption(
         type: 'boxplot',
         cursor: pickable ? 'pointer' : 'default',
         boxWidth: ['20%', BOX_MAX_WIDTH],
-        data: data.boxes.map((box, index) => ({
-          value: FIVE.map(slot => box[slot]),
-          ...(anyLit && !highlight?.(boxes[index].row)
-            ? { itemStyle: { opacity: FADED_OPACITY } }
-            : {}),
-        })),
+        data: data.boxes.map((box, index) => {
+          const boxEdge = edges[index] ?? defaultEdge;
+          const boxFill = fills[index] ?? defaultFill;
+          const faint = anyLit && !highlight?.(boxes[index].row);
+          const custom = boxEdge !== defaultEdge;
+          return {
+            value: FIVE.map(slot => box[slot]),
+            ...(custom || faint
+              ? {
+                  itemStyle: {
+                    ...(custom ? { color: boxFill, borderColor: boxEdge } : {}),
+                    ...(faint ? { opacity: FADED_OPACITY } : {}),
+                  },
+                }
+              : {}),
+            ...(custom
+              ? {
+                  emphasis: {
+                    itemStyle: {
+                      color: mixColor(theme.ground, boxEdge, BOX_FILL * 2),
+                      borderColor: emphasized(theme, boxEdge),
+                      borderWidth: theme.line.width,
+                    },
+                  },
+                }
+              : {}),
+          };
+        }),
         // A box's outline is drawn as a derived line is, three quarters of
         // a line; under the pointer, a whole one.
         itemStyle: {
-          color: fill,
-          borderColor: edge,
+          color: defaultFill,
+          borderColor: defaultEdge,
           borderWidth: theme.line.width * 0.75,
         },
         emphasis: {
           itemStyle: {
-            color: mixColor(theme.ground, edge, BOX_FILL * 2),
-            borderColor: emphasized(theme, edge),
+            color: mixColor(theme.ground, defaultEdge, BOX_FILL * 2),
+            borderColor: emphasized(theme, defaultEdge),
             borderWidth: theme.line.width,
           },
         },

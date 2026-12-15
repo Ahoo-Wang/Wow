@@ -16,7 +16,13 @@ import type { CalendarData, ThemeRiverData } from '../../analysis/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import type { ColumnTitle, SeriesName, ToneOf, ValueLabel } from './family.js';
 import { FADED_OPACITY } from './highlight.js';
-import { color, heldTones, OTHER_COLOR, pinnedColor } from './palette.js';
+import {
+  color,
+  colorOf,
+  heldTones,
+  OTHER_COLOR,
+  pinnedColor,
+} from './palette.js';
 import { mixColor, type ChartTheme, chartText } from './theme.js';
 import { tooltipFrame, tooltipHtml } from './tooltip.js';
 
@@ -94,7 +100,9 @@ export function calendarOption(
 ): EChartsCoreOption {
   const { spec, label, column, locale, animate, pickable, highlight } = context;
   const calendar = spec?.calendar;
-  const fill = theme.resolve(color(0));
+  const fill = theme.resolve(
+    colorOf(spec, 0, ...(calendar?.value ? [calendar.value] : [])),
+  );
   const palest = mixColor(theme.ground, fill, PALEST);
   const zh = chinese(locale);
   const anyLit = highlight

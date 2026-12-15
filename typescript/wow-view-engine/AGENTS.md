@@ -608,7 +608,8 @@ src/
       Profiles.tsx            — A radar or parallel axes through `radarOption` / `parallelOption`: a pressed shape or line handed back as its group, the legend while each group has a colour, what was left out said over it
       profileOption.ts        — `radarOption` and `parallelOption`: an axis per metric on its own scale to a round top, a shape or a line per group in its slot (one faint hue for parallel lines past the palette); `drawnProfiles`
       Hierarchy.tsx           — A sunburst, a tree or a sankey through its option: an innermost part or a two-level band pressed as its group, what has no size said over it
-      hierarchyOption.ts      — `sunburstOption`, `treeOption` and `sankeyOption`: the first level a slot each, deeper parts shaded from their parent's colour, a sankey's bands in their source's colour; `drawnParts`, `drawnFlow`
+      hierarchyOption.ts      — `sunburstOption`, `treeOption` and `sankeyOption`: the first level honours `spec.colors` before `levelColors`, deeper parts shaded from their parent's colour, a sankey's bands in their source's colour; `drawnParts`, `drawnFlow`
+      sunburstFit.ts          — `sunburstFit`: bounds sunburst ring label widths to radial thickness (or tangential chord width on all-wide rings) so labels stay inside their ring
       echartsHierarchy.ts     — The hierarchy and flow families' chunk (sunburst, tree, sankey), registered on first use by `loadCharts('hierarchy')`
       TimeCharts.tsx          — A calendar heatmap or a theme river through its option: a pressed day or a stream at a bucket handed back as its group, the river's legend and what it drew as 0 said over it
       timeOption.ts           — `calendarOption` (a block a year, weeks across from Monday, a day shaded from the palest step to the first slot, the scale under them) and `themeRiverOption` (streams stacked round a centre line along the time axis, 「其他」 grey); `drawnStreams`, `dayOf`

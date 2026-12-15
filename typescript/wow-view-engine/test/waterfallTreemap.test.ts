@@ -89,6 +89,12 @@ const theme: ChartTheme = {
       'var(--_fve-fall-fill)': 'rgb(193, 0, 7)',
       'var(--chart-1)': 'rgb(38, 117, 211)',
       'var(--chart-2)': 'rgb(235, 104, 52)',
+      'var(--chart-3)': 'rgb(27, 175, 122)',
+      'var(--chart-4)': 'rgb(237, 161, 0)',
+      'var(--chart-5)': 'rgb(232, 123, 164)',
+      'var(--chart-6)': 'rgb(0, 131, 0)',
+      'var(--chart-7)': 'rgb(74, 58, 167)',
+      'var(--chart-8)': 'rgb(227, 73, 72)',
     })[color] ?? 'rgb(0, 131, 0)',
 };
 
@@ -455,7 +461,7 @@ describe('a treemap', () => {
    * number, in the ink that stands off its own fill, and its tooltip says
    * its share of the whole.
    */
-  it('colours a tile a slot up to eight, one hue shaded by rank past that', () => {
+  it('colours a tile a slot up to eight, and cycles tinted palette waves past that', () => {
     const few: TreemapData = {
       type: 'treemap',
       tiles: [
