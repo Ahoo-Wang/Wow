@@ -25,20 +25,17 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
-import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.query.schema.QueryMask
-import me.ahoo.wow.spi.json.WowJson
 import org.springframework.context.SmartLifecycle
 import java.time.Clock
 import java.time.Duration
@@ -140,9 +137,18 @@ class DatasetPublicationWatcher(
             logger.warn { "$name comes from a dataset file, which takes precedence over its publication." }
             return false
         }
+        if (!state.distribution.targets.catalogHosted) {
+            return if (name in applied) {
+                remove(name)
+            } else {
+                clearRefused(name)
+                false
+            }
+        }
         // Needing revision, a dataset whose published version no longer holds is served unavailable.
         val revision = state.status == DatasetStatus.NEEDS_REVISION && state.serving() == null
-        val serving = state.serving() ?: state.published()?.artifact?.takeIf { revision }
+        val serving = state.serving()
+            ?: state.resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf { revision }
         // A dataset that needs revision is served unavailable: a version of its own, never one a publication has.
         val version = serving?.version?.let { if (revision) -it else it }
         return when {
@@ -286,33 +292,9 @@ class DatasetPublicationWatcher(
 
         /**
          * The dataset a query node serves for [artifact]: its version's view, its scope, its fields' protection, which
-         * the catalog compiled from its sources' ([QueryDatasetLineage.DECLARED]).
+         * the catalog compiled from its sources' (`QueryDatasetLineage.DECLARED`), via the storage-neutral descriptor.
          */
-        @OptIn(WowSpi::class)
         fun datasetOf(artifact: DatasetArtifact): QueryDataset =
-            QueryDataset.of(AggregateType(artifact.context, artifact.name)) {
-                val scope = artifact.scope
-                scope.tenant?.let { tenant(it) } ?: tenantless()
-                scope.owner?.let { owner(it) }
-                scope.space?.let { space(it) }
-                artifact.identity?.let { identity(it) }
-                artifact.eventTime?.let { eventTime(it) }
-                artifact.title?.let { title(it) }
-                storage(WowJson.mapper.createObjectNode().put("table", "${artifact.database}.${artifact.view}"))
-                // Its fields' protection is compiled from wow_catalog's, where loosening one takes an approver.
-                lineage(QueryDatasetLineage.DECLARED)
-                val types = artifact.columns.associate { it.name to it.type }
-                (listOfNotNull(scope.tenant, scope.owner, scope.space) + artifact.fields.map { it.name }).forEach { name ->
-                    val column = artifact.fields.firstOrNull { it.name == name }
-                    field(name) {
-                        types[name]?.let { ClickHouseDatasetColumns.declare(this, it) }
-                        column?.title?.let { title(it) }
-                        column?.reference?.let { reference(it.context, it.aggregate) }
-                    }
-                    val sensitivity = column?.sensitivity ?: return@forEach
-                    val level = sensitivity.level ?: return@forEach
-                    sensitive(name, level, QueryMask.Keep.of(sensitivity.keepPrefix, sensitivity.keepSuffix))
-                }
-            }
+            PublishedDatasetDescriptors.toQueryDataset(PublishedDatasetDescriptors.fromArtifact(artifact))
     }
 }

@@ -11,6 +11,8 @@ export const AnalyticsCatalogEnumWordingKeys = {
   ANALYTICS_CATALOG_HOP__STAGE: 'AnalyticsCatalogHop.stage',
   /** Values: `'INNER' | 'LEFT'` */
   DATASET_DEFINITION__JOINS__KIND: 'DatasetDefinition.joins.kind',
+  /** Values: `'CATALOG_HOSTED' | 'APP_EMBEDDED'` */
+  DATASET_DISTRIBUTION__SERVING_MODE: 'DatasetDistribution.servingMode',
   /** Values: `'DRAFT' | 'PUBLISHED' | 'RETIRED' | 'NEEDS_REVISION'` */
   DATASET_STATE__STATUS: 'DatasetState.status',
   /** Values: `'display' | 'confidential'` */

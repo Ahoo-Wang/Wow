@@ -15,8 +15,12 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
+import me.ahoo.wow.analytics.catalog.api.dataset.ConfigureDatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRefused
@@ -30,6 +34,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetViewsDropped
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DropDatasetViews
+import me.ahoo.wow.analytics.catalog.api.dataset.PromoteDatasetChannel
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RefuseDatasetPublication
@@ -172,6 +177,85 @@ class Dataset(private val state: DatasetState) {
         }
         if (command.reason.isBlank()) reject(SourceRejections.INVALID, "A refusal says why.")
         return DatasetPublicationRefused(command.reason)
+    }
+
+    /**
+     * Updates the dataset's distribution policy (targets, channels, app overrides, serving mode) without touching or
+     * recompiling warehouse views. Every referenced channel/override version must be an already-compiled version.
+     */
+    @OnCommand
+    fun onConfigureDistribution(command: ConfigureDatasetDistribution): DatasetDistributionConfigured? {
+        val distribution = command.distribution
+        validateDistribution(distribution)
+        if (distribution == state.distribution) return null
+        return DatasetDistributionConfigured(distribution)
+    }
+
+    /**
+     * Points [PromoteDatasetChannel.channel] to compiled [PromoteDatasetChannel.version] without recompiling
+     * warehouse views, enabling zero-conflict canary rollout and instant rollback.
+     */
+    @OnCommand
+    fun onPromoteChannel(command: PromoteDatasetChannel): DatasetChannelPromoted? {
+        if (!NAME.matches(command.channel)) {
+            reject(
+                SourceRejections.INVALID,
+                "${command.channel} is not a channel name: a letter, then letters, digits, _ and -.",
+            )
+        }
+        if (state.status == DatasetStatus.DRAFT || state.versions.isEmpty()) {
+            reject(
+                DatasetRejections.NOT_PUBLISHED,
+                "${state.context}.${state.name} was never published: there is no version to promote.",
+            )
+        }
+        if (state.status == DatasetStatus.RETIRED) {
+            reject(
+                DatasetRejections.NOT_PUBLISHED,
+                "${state.context}.${state.name} is retired: publish it again before promoting a channel.",
+            )
+        }
+        requireCompiledVersion(command.version)
+        val previous = state.distribution.channels[command.channel]
+        if (previous == command.version) return null
+        return DatasetChannelPromoted(command.channel, command.version, previous)
+    }
+
+    private fun validateDistribution(distribution: DatasetDistribution) {
+        val targets = distribution.targets
+        if (targets.apps.any { it.isBlank() } ||
+            targets.contexts.any { it.isBlank() } ||
+            targets.tags.any { it.isBlank() }
+        ) {
+            reject(
+                SourceRejections.INVALID,
+                "Distribution targets (apps, contexts, tags) must not contain blank values.",
+            )
+        }
+        distribution.channels.forEach { (channel, version) ->
+            if (!NAME.matches(channel)) {
+                reject(
+                    SourceRejections.INVALID,
+                    "$channel is not a channel name: a letter, then letters, digits, _ and -.",
+                )
+            }
+            requireCompiledVersion(version)
+        }
+        distribution.appOverrides.forEach { (app, version) ->
+            if (app.isBlank()) {
+                reject(SourceRejections.INVALID, "Distribution appOverrides must not contain a blank app name.")
+            }
+            requireCompiledVersion(version)
+        }
+    }
+
+    private fun requireCompiledVersion(version: Int) {
+        if (state.version(version) == null) {
+            reject(
+                SourceRejections.INVALID,
+                "Version $version of ${state.context}.${state.name} was never published.",
+            )
+        }
     }
 
     /**

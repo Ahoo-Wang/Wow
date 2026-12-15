@@ -34,6 +34,7 @@ import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
+import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.platform.console.ConsoleViewStoreRoutes
@@ -115,6 +116,20 @@ class AnalyticsCatalogConfiguration {
         consoleProperties,
         (webClientBuilder.ifAvailable ?: WebClient.builder()).build(),
     )
+
+    /**
+     * Incremental dataset publication feed (`GET /analytics-catalog/publications`):
+     * storage-neutral `PublishedDatasetDescriptor` feed with OR target filtering, channel/appOverride resolution,
+     * `since` incremental cursors, and `ETag`/`If-None-Match` (`304 Not Modified`).
+     */
+    @Bean
+    fun analyticsCatalogPublicationsRouter(
+        queries: ObjectProvider<NodeQueryApi>,
+        callerResolver: ObjectProvider<CallerResolver>,
+    ): RouterFunction<ServerResponse> = DatasetPublicationsRoute(
+        queries = { queries.getObject() },
+        callerResolver = callerResolver.getIfAvailable { CallerResolver.ANONYMOUS },
+    ).router()
 
     /**
      * The service's one ClickHouse client, of `wow.clickhouse.*` as the Sink and the dataset backend read it: they use

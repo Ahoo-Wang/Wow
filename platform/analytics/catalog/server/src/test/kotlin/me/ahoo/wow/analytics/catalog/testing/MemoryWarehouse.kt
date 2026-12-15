@@ -65,6 +65,7 @@ class MemoryWarehouse(override val connection: String = "warehouse") : Warehouse
 class MemoryDatasetWarehouse : DatasetWarehouse {
     val created = ConcurrentHashMap<String, DatasetArtifact>()
     val dropped = CopyOnWriteArrayList<String>()
+    val columnTypes = ConcurrentHashMap<String, String>()
 
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
         created["${artifact.database}.${artifact.view}"] = artifact
@@ -73,7 +74,7 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
 
     private fun columnsOf(artifact: DatasetArtifact): List<SourceColumn> {
         val scope = listOfNotNull(artifact.scope.tenant, artifact.scope.owner, artifact.scope.space)
-        return (scope + artifact.fields.map { it.name }).map { SourceColumn(it, "String") }
+        return (scope + artifact.fields.map { it.name }).map { SourceColumn(it, columnTypes[it] ?: "String") }
     }
 
     /** The columns of a view created, or that the published artifact's select gives: text, by the artifact's names. */

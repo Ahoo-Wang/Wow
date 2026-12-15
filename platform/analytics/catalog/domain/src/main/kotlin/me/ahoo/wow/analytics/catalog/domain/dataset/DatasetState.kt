@@ -14,7 +14,10 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRefused
@@ -74,8 +77,22 @@ class DatasetState {
     var dropped: Boolean = false
         private set
 
+    /** How the dataset is distributed across subscribing applications and channels. */
+    var distribution: DatasetDistribution = DatasetDistribution.DEFAULT
+        private set
+
     /** The version queries read, or null before the first publication. */
     fun published(): DatasetVersion? = version(current)
+
+    /** Resolves the compiled [DatasetVersion] for [channel] and optional [app], or null when none applies. */
+    fun resolvedVersion(
+        channel: String = DatasetDistribution.STABLE_CHANNEL,
+        app: String? = null,
+    ): DatasetVersion? {
+        val number = distribution.resolveVersion(channel = channel, app = app, fallbackCurrent = current)
+            ?: return null
+        return version(number)
+    }
 
     /** The published [version], or null when there is none. */
     fun version(version: Int): DatasetVersion? = versions.firstOrNull { it.artifact.version == version }
@@ -152,11 +169,21 @@ class DatasetState {
         dropped = true
     }
 
+    fun onSourcing(event: DatasetDistributionConfigured) {
+        distribution = event.distribution
+    }
+
+    fun onSourcing(event: DatasetChannelPromoted) {
+        distribution = distribution.copy(
+            channels = distribution.channels + (event.channel to event.version),
+        )
+    }
+
     /**
-     * The artifact queries read, or null when none is published, the dataset is retired, or it needs revision and its
-     * published version no longer holds.
+     * The artifact queries read on the catalog's default (`stable`) channel, or null when none is published, the
+     * dataset is retired, or it needs revision and its published version no longer holds.
      */
-    fun serving(): DatasetArtifact? = published()?.artifact?.takeIf {
+    fun serving(): DatasetArtifact? = resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf {
         status == DatasetStatus.PUBLISHED || status == DatasetStatus.NEEDS_REVISION && stillServing
     }
 }
