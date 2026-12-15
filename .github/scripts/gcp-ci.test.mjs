@@ -1472,6 +1472,22 @@ test('bench-cluster shell orchestrators pass bash -n and wire Hyperdisk auto-del
   assert.match(clusterSh, /KAFKA_DEFAULT_REPLICATION_FACTOR=3/);
   assert.match(clusterSh, /KAFKA_MIN_INSYNC_REPLICAS=2/);
 
+  // Confluent KRaft requires CLUSTER_ID to decode to a 16-byte UUID (22 unpadded base64url chars).
+  const clusterIds = [...clusterSh.matchAll(/CLUSTER_ID=([^\s\\]+)/g)].map(
+    m => m[1],
+  );
+  assert.ok(
+    clusterIds.length >= 2,
+    'cluster-bench.sh must define KRaft CLUSTER_IDs',
+  );
+  for (const id of clusterIds) {
+    assert.match(
+      id,
+      /^[A-Za-z0-9_-]{22}$/,
+      `KRaft CLUSTER_ID ${id} must be exactly 22 base64url chars (16-byte UUID), got ${id.length}`,
+    );
+  }
+
   // remote-bench.sh implements the full VPC command contract and passes shared benchmark-load flags.
   for (const cmd of [
     'run',

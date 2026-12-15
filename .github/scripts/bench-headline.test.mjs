@@ -374,6 +374,7 @@ test("every headline.json in the tree is what its report's data gives", () => {
     'gcp-capacity',
     'gcp-recovery',
     'gcp-idle',
+    'gcp-ha',
   ]) {
     assert.ok(present.includes(core), `missing committed core report ${core}`);
   }

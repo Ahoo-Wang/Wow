@@ -552,7 +552,7 @@ cmd_up() {
           sudo docker rm -f wow-bench-bus >/dev/null 2>&1 || true
           sudo docker run -d --name wow-bench-bus --restart unless-stopped \
             -p 9092:9092 -p 29093:29093 \
-            -e CLUSTER_ID=wow-gcp-bench-kafka-ha3 \
+            -e CLUSTER_ID=wow-gcp-bench-kafka-03 \
             -e KAFKA_NODE_ID=${bnode} \
             -e KAFKA_PROCESS_ROLES=broker,controller \
             -e KAFKA_CONTROLLER_QUORUM_VOTERS='${voters}' \

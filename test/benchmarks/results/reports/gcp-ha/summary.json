@@ -1,0 +1,467 @@
+{
+  "schema": "wow-ha-summary/1",
+  "commit": "fdbd9dd7095b1ccfa039299a4694c80e8960a296",
+  "jdk": "OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)",
+  "mode": "clean",
+  "comparisons": {
+    "bus/pg-kafka-1-e1": {
+      "kind": "ha",
+      "dimension": "bus",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "replicaTopology": "1-broker KRaft Kafka (RF=1, baseline)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "storeTopology": "Single PostgreSQL 17 (pool=10)",
+      "durability": "synchronous_commit=on, acks=all",
+      "peak": {
+        "throughput": 21975.3,
+        "clients": 256,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 21975.3,
+        "clients": 256,
+        "p50Ms": 9.215,
+        "p99Ms": 45.567
+      },
+      "source": "gcp-snapshot/summary.json#3-N-postgres/e1-sweep"
+    },
+    "bus/pg-kafka-3-e1": {
+      "kind": "ha",
+      "dimension": "bus",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "replicaTopology": "3-broker KRaft Kafka (RF=3, min.ISR=2)",
+      "busTopology": "3-broker KRaft Kafka (RF=3, min.ISR=2)",
+      "storeTopology": "Single PostgreSQL 17 (pool=10)",
+      "durability": "synchronous_commit=on, acks=all",
+      "peak": {
+        "throughput": 23681.6,
+        "clients": 2048,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 20659.2,
+        "clients": 256,
+        "p50Ms": 9.6,
+        "p99Ms": 47.62
+      },
+      "source": "gcp-ha/summary.json#bus/pg-kafka-3-e1"
+    },
+    "bus/pg-kafka-1-e3": {
+      "kind": "ha",
+      "dimension": "bus",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "replicaTopology": "1-broker KRaft Kafka (RF=1, baseline)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "storeTopology": "Single PostgreSQL 17 (pool=10)",
+      "durability": "synchronous_commit=on, acks=all",
+      "peak": {
+        "throughput": 7855.4,
+        "clients": 512,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 7855.4,
+        "clients": 512,
+        "p50Ms": 52.735,
+        "p99Ms": 193.535
+      },
+      "source": "gcp-snapshot/summary.json#3-N-postgres/e3-sweep"
+    },
+    "bus/pg-kafka-3-e3": {
+      "kind": "ha",
+      "dimension": "bus",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "replicaTopology": "3-broker KRaft Kafka (RF=3, min.ISR=2)",
+      "busTopology": "3-broker KRaft Kafka (RF=3, min.ISR=2)",
+      "storeTopology": "Single PostgreSQL 17 (pool=10)",
+      "durability": "synchronous_commit=on, acks=all",
+      "peak": {
+        "throughput": 7494,
+        "clients": 512,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 7199.3,
+        "clients": 256,
+        "p50Ms": 32.26,
+        "p99Ms": 87.55
+      },
+      "source": "gcp-ha/summary.json#bus/pg-kafka-3-e3"
+    },
+    "bus/pg-kafka-1-e1-10k": {
+      "kind": "ha",
+      "dimension": "bus",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "replicaTopology": "1-broker KRaft Kafka (RF=1, baseline)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "storeTopology": "Single PostgreSQL 17 (pool=10)",
+      "durability": "synchronous_commit=on, acks=all",
+      "rate": 10000,
+      "value": 10000,
+      "p50Ms": 3.17,
+      "p99Ms": 47.97,
+      "failed": 0,
+      "verdict": "ok",
+      "source": "gcp-ha/summary.json#bus/pg-kafka-1-e1-10k"
+    },
+    "bus/pg-kafka-3-e1-10k": {
+      "kind": "ha",
+      "dimension": "bus",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "replicaTopology": "3-broker KRaft Kafka (RF=3, min.ISR=2)",
+      "busTopology": "3-broker KRaft Kafka (RF=3, min.ISR=2)",
+      "storeTopology": "Single PostgreSQL 17 (pool=10)",
+      "durability": "synchronous_commit=on, acks=all",
+      "rate": 10000,
+      "value": 10000,
+      "p50Ms": 3.05,
+      "p99Ms": 27.52,
+      "failed": 0,
+      "verdict": "ok",
+      "source": "gcp-ha/summary.json#bus/pg-kafka-3-e1-10k"
+    },
+    "bus/pg-kafka-3-e3-2500": {
+      "kind": "ha",
+      "dimension": "bus",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "replicaTopology": "3-broker KRaft Kafka (RF=3, min.ISR=2)",
+      "busTopology": "3-broker KRaft Kafka (RF=3, min.ISR=2)",
+      "storeTopology": "Single PostgreSQL 17 (pool=10)",
+      "durability": "synchronous_commit=on, acks=all",
+      "rate": 2500,
+      "value": 2500,
+      "p50Ms": 5.22,
+      "p99Ms": 27.58,
+      "failed": 0,
+      "verdict": "ok",
+      "source": "gcp-ha/summary.json#bus/pg-kafka-3-e3-2500"
+    },
+    "store/mongo-1-e1": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "mongo",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "replicaTopology": "1-member MongoDB 8 RS (baseline)",
+      "storeTopology": "1-member MongoDB 8 RS",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "w:majority, j:true",
+      "peak": {
+        "throughput": 21280.1,
+        "clients": 256,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 21280.1,
+        "clients": 256,
+        "p50Ms": 10.815,
+        "p99Ms": 29.439
+      },
+      "source": "gcp-snapshot/summary.json#3-N-mongo/e1-sweep"
+    },
+    "store/mongo-rs3-e1": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "mongo",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "replicaTopology": "3-member MongoDB 8 RS (w:majority)",
+      "storeTopology": "3-member MongoDB 8 RS (no arbiter)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "w:majority, j:true",
+      "peak": {
+        "throughput": 23264.1,
+        "clients": 512,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 23264.1,
+        "clients": 512,
+        "p50Ms": 20.86,
+        "p99Ms": 47.1
+      },
+      "source": "gcp-ha/summary.json#store/mongo-rs3-e1"
+    },
+    "store/mongo-1-e3": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "mongo",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "replicaTopology": "1-member MongoDB 8 RS (baseline)",
+      "storeTopology": "1-member MongoDB 8 RS",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "w:majority, j:true",
+      "peak": {
+        "throughput": 6551.2,
+        "clients": 512,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 6551.2,
+        "clients": 512,
+        "p50Ms": 69.631,
+        "p99Ms": 191.487
+      },
+      "source": "gcp-snapshot/summary.json#3-N-mongo/e3-sweep"
+    },
+    "store/mongo-rs3-e3": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "mongo",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "replicaTopology": "3-member MongoDB 8 RS (w:majority)",
+      "storeTopology": "3-member MongoDB 8 RS (no arbiter)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "w:majority, j:true",
+      "peak": {
+        "throughput": 6536.2,
+        "clients": 256,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 6536.2,
+        "clients": 256,
+        "p50Ms": 37.38,
+        "p99Ms": 74.75
+      },
+      "source": "gcp-ha/summary.json#store/mongo-rs3-e3"
+    },
+    "store/mongo-rs3-e1-4500": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "mongo",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "replicaTopology": "3-member MongoDB 8 RS (w:majority)",
+      "storeTopology": "3-member MongoDB 8 RS (no arbiter)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "w:majority, j:true",
+      "rate": 4500,
+      "value": 4500,
+      "p50Ms": 3.82,
+      "p99Ms": 10.5,
+      "failed": 0,
+      "verdict": "ok",
+      "source": "gcp-ha/summary.json#store/mongo-rs3-e1-4500"
+    },
+    "store/mongo-rs3-e3-1250": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "mongo",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "replicaTopology": "3-member MongoDB 8 RS (w:majority)",
+      "storeTopology": "3-member MongoDB 8 RS (no arbiter)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "w:majority, j:true",
+      "rate": 1250,
+      "value": 1250,
+      "p50Ms": 7.73,
+      "p99Ms": 15.08,
+      "failed": 0,
+      "verdict": "ok",
+      "source": "gcp-ha/summary.json#store/mongo-rs3-e3-1250"
+    },
+    "store/pg-1-e1": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "replicaTopology": "Single PostgreSQL 17 (baseline)",
+      "storeTopology": "Single PostgreSQL 17 (pool=10)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "synchronous_commit=on",
+      "peak": {
+        "throughput": 21975.3,
+        "clients": 256,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 21975.3,
+        "clients": 256,
+        "p50Ms": 9.215,
+        "p99Ms": 45.567
+      },
+      "source": "gcp-snapshot/summary.json#3-N-postgres/e1-sweep"
+    },
+    "store/pg-sync-e1": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "replicaTopology": "PostgreSQL 17 Primary + Sync Standby",
+      "storeTopology": "PostgreSQL 17 Primary + Sync Standby (pool=10)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "synchronous_commit=on, sync_state=sync",
+      "peak": {
+        "throughput": 22732.4,
+        "clients": 256,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 22732.4,
+        "clients": 256,
+        "p50Ms": 9.73,
+        "p99Ms": 52.22
+      },
+      "source": "gcp-ha/summary.json#store/pg-sync-e1"
+    },
+    "store/pg-1-e3": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "replicaTopology": "Single PostgreSQL 17 (baseline)",
+      "storeTopology": "Single PostgreSQL 17 (pool=10)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "synchronous_commit=on",
+      "peak": {
+        "throughput": 7855.4,
+        "clients": 512,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 7855.4,
+        "clients": 512,
+        "p50Ms": 52.735,
+        "p99Ms": 193.535
+      },
+      "source": "gcp-snapshot/summary.json#3-N-postgres/e3-sweep"
+    },
+    "store/pg-sync-e3": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "replicaTopology": "PostgreSQL 17 Primary + Sync Standby",
+      "storeTopology": "PostgreSQL 17 Primary + Sync Standby (pool=10)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "synchronous_commit=on, sync_state=sync",
+      "peak": {
+        "throughput": 7174.9,
+        "clients": 512,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 6904.4,
+        "clients": 256,
+        "p50Ms": 33.53,
+        "p99Ms": 98.3
+      },
+      "source": "gcp-ha/summary.json#store/pg-sync-e3"
+    },
+    "store/pg-1-e1-10k": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "replicaTopology": "Single PostgreSQL 17 (baseline)",
+      "storeTopology": "Single PostgreSQL 17 (pool=10)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "synchronous_commit=on",
+      "rate": 10000,
+      "value": 10000,
+      "p50Ms": 3.17,
+      "p99Ms": 47.97,
+      "failed": 0,
+      "verdict": "ok",
+      "source": "gcp-ha/summary.json#store/pg-1-e1-10k"
+    },
+    "store/pg-sync-e1-10k": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "replicaTopology": "PostgreSQL 17 Primary + Sync Standby",
+      "storeTopology": "PostgreSQL 17 Primary + Sync Standby (pool=10)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "synchronous_commit=on, sync_state=sync",
+      "rate": 10000,
+      "value": 10000,
+      "p50Ms": 4.2,
+      "p99Ms": 56.7,
+      "failed": 0,
+      "verdict": "ok",
+      "source": "gcp-ha/summary.json#store/pg-sync-e1-10k"
+    },
+    "store/pg-sync-e1-4500": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E1",
+      "keys": "uniform",
+      "replicaTopology": "PostgreSQL 17 Primary + Sync Standby",
+      "storeTopology": "PostgreSQL 17 Primary + Sync Standby (pool=10)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "synchronous_commit=on, sync_state=sync",
+      "rate": 4500,
+      "value": 4500,
+      "p50Ms": 2.07,
+      "p99Ms": 31.68,
+      "failed": 0,
+      "verdict": "ok",
+      "source": "gcp-ha/summary.json#store/pg-sync-e1-4500"
+    },
+    "store/pg-sync-e3-1500": {
+      "kind": "ha",
+      "dimension": "store",
+      "backend": "postgres",
+      "nodes": 3,
+      "scenario": "E3",
+      "keys": "uniform",
+      "replicaTopology": "PostgreSQL 17 Primary + Sync Standby",
+      "storeTopology": "PostgreSQL 17 Primary + Sync Standby (pool=10)",
+      "busTopology": "1-broker KRaft Kafka (RF=1)",
+      "durability": "synchronous_commit=on, sync_state=sync",
+      "rate": 1500,
+      "value": 1500,
+      "p50Ms": 4.61,
+      "p99Ms": 43.27,
+      "failed": 0,
+      "verdict": "ok",
+      "source": "gcp-ha/summary.json#store/pg-sync-e3-1500"
+    }
+  }
+}

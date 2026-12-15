@@ -92,6 +92,8 @@ const WORDS = {
     haHead:
       '| Store | Scenario | Configuration | Durability | Rate / Peak | Sustainable | p50 | p99 |',
     haNote:
+      'Decoupled distributed HA comparisons on dedicated GCP VMs (single-zone VPC): each section changes one replication layer at a time while holding the others fixed.',
+    haNoteMultiAz:
       'Decoupled distributed HA and multi-AZ comparisons on dedicated GCP VMs: each section changes one layer at a time while holding the others fixed.',
     haDimensions: {
       bus: {
@@ -156,6 +158,8 @@ const WORDS = {
     haHead:
       '| 存储 | 场景 | 配置 | 持久性 | 速率 / 峰值 | 可持续 | p50 | p99 |',
     haNote:
+      'GCP 独立虚拟机（单可用区 VPC）上的解耦分布式高可用对比：每节只改变一层复制配置，保持其余层不变。',
+    haNoteMultiAz:
       'GCP 独立虚拟机上的解耦高可用与跨可用区对比：每节只改变一层配置，保持其余层不变。',
     haDimensions: {
       bus: {
@@ -528,6 +532,7 @@ export function haBlock(locale, headlines) {
       ].join('\n'),
     );
   }
+  const hasZone = figures.some(f => f.dimension === 'zone');
   return [
     words.generated,
     '',
@@ -538,7 +543,7 @@ export function haBlock(locale, headlines) {
     ),
     ...(meta ? ['', meta] : []),
     '',
-    words.haNote,
+    hasZone ? words.haNoteMultiAz : words.haNote,
     '',
     sections.join('\n\n'),
   ].join('\n');
