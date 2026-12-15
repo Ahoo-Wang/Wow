@@ -9,6 +9,10 @@
     "description" : "How each context's built-in subscription `wow.access` stamps an aggregate's access attributes over its history when a commit changes them: `wow.access.*`.",
     "sourceType" : "me.ahoo.wow.spring.boot.WowProperties"
   }, {
+    "name" : "wow.bff.datasets",
+    "type" : "me.ahoo.wow.spring.boot.http.DatasetBffProperties",
+    "description" : "Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across multiple upstream Wow services and transparently proxies dataset query, descriptor, row-action, and state-preview routes under a single same-origin prefix."
+  }, {
     "name" : "wow.clickhouse",
     "type" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
     "description" : "The settings of ClickHouse: the connection the Sink and the dataset backend share, the Sink's and the datasets'. Experimental in 10.0 with wow-clickhouse, which is incubating: they may change without a deprecation cycle until the dataset and analytics modules are released stable."
@@ -366,6 +370,29 @@
     "description" : "The backend of a node that names no `wow.stores`: `auto` (the default) takes PostgreSQL or MongoDB by the application's `DataSource` or `MongoClient`, and refuses to start without either, so that data is not lost by mistake, unless a profile of `wow.dev-profiles` is active; `memory` keeps the data in memory on purpose, for one node whose data does not outlive it. `postgres`, `mongo` or the type of a community backend's store provider (`me.ahoo.wow.spi.store.StoreProvider`) name one.",
     "sourceType" : "me.ahoo.wow.spring.boot.WowProperties",
     "defaultValue" : "auto"
+  }, {
+    "name" : "wow.bff.datasets.connect-timeout",
+    "type" : "java.time.Duration",
+    "description" : "Maximum duration to wait when establishing a TCP connection to a dataset upstream. Positive.",
+    "sourceType" : "me.ahoo.wow.spring.boot.http.DatasetBffProperties",
+    "defaultValue" : "PT5S"
+  }, {
+    "name" : "wow.bff.datasets.prefix",
+    "type" : "java.lang.String",
+    "description" : "URL path prefix under which upstream dataset routes are proxied (`{prefix}/{upstream}/wow/dataset/...`), starting with `/` and without a trailing `/`.",
+    "sourceType" : "me.ahoo.wow.spring.boot.http.DatasetBffProperties",
+    "defaultValue" : "/api/datasets"
+  }, {
+    "name" : "wow.bff.datasets.timeout",
+    "type" : "java.time.Duration",
+    "description" : "Maximum duration to wait for an upstream dataset directory or proxy response. Positive.",
+    "sourceType" : "me.ahoo.wow.spring.boot.http.DatasetBffProperties",
+    "defaultValue" : "PT30S"
+  }, {
+    "name" : "wow.bff.datasets.upstreams",
+    "type" : "java.util.Map<java.lang.String,java.net.URI>",
+    "description" : "Ordered map of upstream service names to their public HTTP base URLs (for example `wow.bff.datasets.upstreams.ordering=http://ordering:8080`). When two upstreams serve the same dataset name, the upstream listed first wins. Leave empty to disable the federated dataset BFF routes.",
+    "sourceType" : "me.ahoo.wow.spring.boot.http.DatasetBffProperties"
   }, {
     "name" : "wow.callers",
     "type" : "java.util.Map<java.lang.String,me.ahoo.wow.spring.boot.http.CallerPermitsProperties>",

@@ -14,3 +14,4 @@ me.ahoo.wow.spring.boot.observability.NodeSamplerAutoConfiguration
 me.ahoo.wow.spring.boot.observability.ObservabilityAutoConfiguration
 me.ahoo.wow.spring.boot.openapi.SpringdocAutoConfiguration
 me.ahoo.wow.spring.boot.observability.HealthAutoConfiguration
+me.ahoo.wow.spring.boot.http.DatasetBffAutoConfiguration

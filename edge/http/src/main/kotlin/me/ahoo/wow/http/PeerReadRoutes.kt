@@ -35,6 +35,7 @@ import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.query.HttpQueries
+import me.ahoo.wow.http.query.PeerDatasetListing
 import me.ahoo.wow.http.query.QueryHandler
 import me.ahoo.wow.http.query.QueryTarget
 import me.ahoo.wow.http.read.StateHandler
@@ -44,6 +45,7 @@ import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
+import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.runtime.admission.CallContext
@@ -70,7 +72,8 @@ import java.util.Locale
  * - `POST` and `GET /{context}/{aggregate}/{model}/query` of each query model of the Manifest, 404 for one [queries]
  *   does not serve (never the call routes' unknown command);
  * - `GET /{context}/{aggregate}/{id}/state` (`?version=`, `?at=`) of each aggregate, over [reads];
- * - `POST` and `GET /wow/dataset/{context}/{dataset}/query` of the datasets [queries] has;
+ * - `GET /wow/dataset` (`?tag=`), and `POST` and `GET /wow/dataset/{context}/{dataset}/query` of the datasets
+ *   [queries] has;
  * - `GET /wow/manifest`, the service's Manifest, for a service that calls it by its Manifest alone
  *   (`wow.peers.<context>.contract: manifest`): any service may read it, whatever models [permits] list.
  *
@@ -111,6 +114,7 @@ fun peerReadRoutes(
     permits: CallPermits = CallPermits(emptyMap()),
     masks: PayloadMasks = PayloadMasks(manifest),
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    datasetTags: (QueryDataset) -> List<String> = QueryDataset::tags,
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val roots = PeerRoots(callerResolver, permits, statuses, queries.displayShared)
@@ -125,6 +129,7 @@ fun peerReadRoutes(
     // A peer's reads: the failures the framework knows, never the application's mappers.
     val problems = FailureProblems(statuses)
     val queryHandler = QueryHandler(queries, authenticator, headers, statuses, targets, scope, problems)
+    val datasetListing = PeerDatasetListing(queries, authenticator, headers, statuses, targets, permits, datasetTags)
     val states = StateHandler(reads, authenticator, headers, statuses, targets, queries, masks)
     val document = HttpJson.write(ManifestTree.write(manifest))
     val parameters = RouteParameters()
@@ -146,7 +151,7 @@ fun peerReadRoutes(
             }
         }
         if (queries.datasets !== DatasetQueryGateways.NONE) {
-            peerDatasetRoutes(roots, queryHandler, parameters)
+            peerDatasetRoutes(roots, queryHandler, datasetListing, parameters)
         }
         // Peer reads of a model or aggregate this node's Manifest lacks (e.g. during a rolling update): answered 404
         // `wow.route.not-found` so the caller fails over to another node and never falls into `callRoutes` (#8558).
@@ -196,12 +201,19 @@ private fun CoRouterFunctionDsl.peerQueryRoutes(
     }
 }
 
-/** Dataset query and descriptor routes on the internal port, refusing blank segments after auth (#7789). */
+/** Dataset listing, query and descriptor routes on the internal port, refusing blank segments after auth (#7789). */
 private fun CoRouterFunctionDsl.peerDatasetRoutes(
     roots: PeerRoots,
     queryHandler: QueryHandler,
+    datasetListing: PeerDatasetListing,
     parameters: RouteParameters,
 ) {
+    parameters.own(WowPaths.DATASETS)
+    GET(WowPaths.DATASETS) { request ->
+        roots.reading(request, model = null) {
+            datasetListing.list(request, PeerRoots.serviceOf(request))
+        }
+    }
     val path = "${WowPaths.DATASETS}/{$DATASET_CONTEXT}/{$DATASET_NAME}/${QueryRoutes.SEGMENT}"
     parameters.read(path)
     POST(path) { request ->
@@ -244,6 +256,9 @@ private const val ROOT_CALLER = "me.ahoo.wow.http.peerReadCaller"
 /** The request attribute that holds the target a peer read's root names, when it names one. */
 private const val ROOT_TARGET = "me.ahoo.wow.http.peerReadTarget"
 
+/** The request attribute that holds the authenticated calling service identity. */
+private const val ROOT_SERVICE = "me.ahoo.wow.http.peerReadService"
+
 /**
  * The caller of a peer's read: the root caller [PeerRoots] put on the request, on the internal port, held to this
  * node's [platformRoles] as on its public port.
@@ -282,6 +297,7 @@ internal class PeerRoots(
         try {
             val root = rootOf(request, model)
             request.attributes()[ROOT_CALLER] = root.caller
+            root.service?.let { request.attributes()[ROOT_SERVICE] = it }
             root.target?.let { request.attributes()[ROOT_TARGET] = it }
             if (root.vouched) request.attributes()[VOUCHED_READER] = true
             if (reveals(request, root.caller)) request.attributes()[REVEALS_DISPLAY] = true
@@ -296,10 +312,10 @@ internal class PeerRoots(
         }
 
     /**
-     * A peer read's root: the [caller] it runs as, the [target] it names, null for none, and whether the calling
-     * service vouches for that caller ([vouched]): a caller's request, not the calling service's own read as itself.
+     * A peer read's root: the [caller] it runs as, the [target] it names, null for none, whether the calling
+     * service vouches for that caller ([vouched]), and the calling [service] identity.
      */
-    class Root(val caller: Caller, val target: TargetScope?, val vouched: Boolean)
+    class Root(val caller: Caller, val target: TargetScope?, val vouched: Boolean, val service: Caller? = null)
 
     /**
      * The root context [request] reads for, once it may read [model] (any service when null): its caller as the
@@ -335,7 +351,7 @@ internal class PeerRoots(
                 ),
             )
         }
-        return Root(call.callerOf(service), call.request?.target, vouched = !call.isOwn)
+        return Root(call.callerOf(service), call.request?.target, vouched = !call.isOwn, service = service)
     }
 
     /**
@@ -377,5 +393,9 @@ internal class PeerRoots(
         /** The target the root of [request], a peer's read [PeerRoots] admitted, names; null for none. */
         fun targetOf(request: ServerRequest): TargetScope? =
             request.attribute(ROOT_TARGET).orElse(null) as TargetScope?
+
+        /** The authenticated service identity of [request], when [PeerRoots] admitted it. */
+        fun serviceOf(request: ServerRequest): Caller? =
+            request.attribute(ROOT_SERVICE).orElse(null) as Caller?
     }
 }

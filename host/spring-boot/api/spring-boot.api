@@ -26,6 +26,10 @@ public final class me/ahoo/wow/spring/boot/config/DevelopmentMode {
 public final class me/ahoo/wow/spring/boot/config/DevelopmentMode$Companion {
 }
 
+public final class me/ahoo/wow/spring/boot/http/DatasetBffAutoConfiguration {
+	public fun <init> ()V
+}
+
 public abstract interface class me/ahoo/wow/spring/boot/node/ServiceNodeListener {
 	public abstract fun onStep (Lme/ahoo/wow/runtime/node/ServiceNode$Step;)V
 }
