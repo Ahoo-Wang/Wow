@@ -48,7 +48,10 @@ class QueryValuesTest {
                     .filter { Modifier.isStatic(it.modifiers) && (it.name == "of" || it.name == "ofDecimals") }
                     .filter { of ->
                         of.parameters.zip(of.genericParameterTypes).all { (parameter, type) ->
-                            accepts(type, property(sample, parameter.name))
+                            val value = property(sample, parameter.name)
+                            // Split factories (e.g. Terms.of(field, ...) vs Terms.of(expression, ...)) require their
+                            // leading input to be non-null; Java reflection does not expose Kotlin's non-nullability.
+                            (value != null || parameter.name !in setOf("field", "expression")) && accepts(type, value)
                         }
                     }
                     .maxBy { it.parameterCount }
@@ -65,18 +68,23 @@ class QueryValuesTest {
                     runCatching { of.invoke(null, *of.parameters.map { property(sample, it.name) }.toTypedArray()) }
                 }
                 sample.javaClass.methods.singleOrNull { it.name == "copy" && !Modifier.isStatic(it.modifiers) }
-                    ?.invoke(sample, *values)?.assert()?.isEqualTo(sample)
-                // The synthetic default-argument forms, with every argument given and with none: Wow's copy of
-                // nothing is the value itself; the factory of nothing takes the defaults, or refuses them.
-                sample.javaClass.declaredMethods.singleOrNull { it.name == "copy\$default" }?.let { copy ->
-                    copy.invoke(null, sample, *values, 0, null).assert().isEqualTo(sample)
-                    val zeros = copy.parameterTypes.drop(1).dropLast(2).map(::zero)
-                    copy.invoke(null, sample, *zeros.toTypedArray(), (1 shl zeros.size) - 1, null)
-                        .assert().isEqualTo(sample)
-                }
+                    ?.let { copy ->
+                        val copyValues = copy.parameters.map { property(sample, it.name) }.toTypedArray()
+                        copy.invoke(sample, *copyValues).assert().isEqualTo(sample)
+                        // The synthetic default-argument forms, with every argument given and with none: Wow's copy of
+                        // nothing is the value itself.
+                        sample.javaClass.declaredMethods.singleOrNull { it.name == "copy\$default" }?.let { copyDef ->
+                            copyDef.invoke(null, sample, *copyValues, 0, null).assert().isEqualTo(sample)
+                            val zeros = copyDef.parameterTypes.drop(1).dropLast(2).map(::zero)
+                            copyDef.invoke(null, sample, *zeros.toTypedArray(), (1 shl zeros.size) - 1, null)
+                                .assert().isEqualTo(sample)
+                        }
+                    }
                 val companion = sample.javaClass.getField("Companion").get(null)
-                companion.javaClass.declaredMethods.singleOrNull { it.name == "of\$default" }?.let { of ->
-                    of.invoke(null, companion, *values, 0, null).assert().isEqualTo(sample)
+                companion.javaClass.declaredMethods.filter { it.name == "of\$default" }.forEach { of ->
+                    if (of.parameterTypes.drop(1).dropLast(2) == factory.parameterTypes.toList()) {
+                        of.invoke(null, companion, *values, 0, null).assert().isEqualTo(sample)
+                    }
                     val zeros = of.parameterTypes.drop(1).dropLast(2).map(::zero)
                     runCatching { of.invoke(null, companion, *zeros.toTypedArray(), (1 shl zeros.size) - 1, null) }
                 }
@@ -127,7 +135,15 @@ class QueryValuesTest {
             { AggregationQuery(metrics = listOf(AggregationMetric.Count("c"))) },
             { AggregationElement(path = QueryField("a")) },
             { AggregationGroup.Terms(field = QueryField("a"), alias = "a") },
+            { AggregationGroup.Terms(alias = "a", expression = AggregationExpression.Field(QueryField("a"))) },
             { AggregationGroup.Histogram(field = QueryField("a"), alias = "a", interval = 1.0) },
+            {
+                AggregationGroup.Histogram(
+                    alias = "a",
+                    interval = 1.0,
+                    expression = AggregationExpression.Field(QueryField("a")),
+                )
+            },
             {
                 AggregationGroup.DateHistogram(
                     field = QueryField("a"),

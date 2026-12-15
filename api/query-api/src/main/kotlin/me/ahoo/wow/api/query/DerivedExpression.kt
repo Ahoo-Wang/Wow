@@ -23,6 +23,22 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  */
 @ExperimentalWowApi
 sealed interface DerivedExpression {
+    /** `this + other`. */
+    fun add(other: DerivedExpression): DerivedExpression =
+        Binary(AggregationExpressionOperator.ADD, this, other)
+
+    /** `this - other`. */
+    fun subtract(other: DerivedExpression): DerivedExpression =
+        Binary(AggregationExpressionOperator.SUBTRACT, this, other)
+
+    /** `this * other`. */
+    fun multiply(other: DerivedExpression): DerivedExpression =
+        Binary(AggregationExpressionOperator.MULTIPLY, this, other)
+
+    /** `this / other`. */
+    fun divide(other: DerivedExpression): DerivedExpression =
+        Binary(AggregationExpressionOperator.DIVIDE, this, other)
+
     class MetricRef @InternalWowApi constructor(val metric: String) : DerivedExpression {
         override fun equals(other: kotlin.Any?): Boolean =
             this === other || other is MetricRef && valueFields() == other.valueFields()
@@ -254,6 +270,48 @@ sealed interface DerivedExpression {
         const val MAX_WINDOWS: Int = 8
         const val MAX_FRAME: Int = AggregationQuery.MAX_LIMIT
         const val MAX_SHIFT: Int = 1_000
+
+        /** References the value of another metric of the group by its [metric] alias. */
+        @JvmStatic
+        fun ref(metric: String): MetricRef = MetricRef(metric)
+
+        /** A finite numeric constant. */
+        @JvmStatic
+        fun constant(value: Double): Constant = Constant(value)
+
+        /** The sum of [metric] over the groups sharing this group's [within] keys. */
+        @JvmStatic
+        fun total(metric: String, vararg within: String): Total = Total(metric, within.toList())
+
+        /** [metric] accumulated along [order] over the groups sharing [within]. */
+        @JvmStatic
+        @JvmOverloads
+        fun running(
+            metric: String,
+            order: Sort,
+            within: List<String> = emptyList(),
+            frame: Int? = null,
+            function: RunningFunction = RunningFunction.SUM,
+        ): Running = Running(metric, order, within, frame, function)
+
+        /** [metric] of the group [shift] buckets, or [period]s, earlier along [along]. */
+        @JvmStatic
+        @JvmOverloads
+        fun previous(
+            metric: String,
+            along: String,
+            shift: Int = 1,
+            period: AggregationDateUnit? = null,
+        ): Previous = Previous(metric, along, shift, period)
+
+        /** The dense rank of [metric] among the groups sharing [within] in [direction]. */
+        @JvmStatic
+        @JvmOverloads
+        fun rank(
+            metric: String,
+            within: List<String> = emptyList(),
+            direction: Sort.Direction = Sort.Direction.DESC,
+        ): Rank = Rank(metric, within, direction)
     }
 }
 

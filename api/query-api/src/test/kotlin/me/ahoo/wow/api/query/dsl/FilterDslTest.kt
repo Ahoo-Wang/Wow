@@ -215,6 +215,97 @@ class FilterDslTest {
     }
 
     @Test
+    fun `an expression filter block reuses the shared expression DSL and resolves scopes`() {
+        val hours = AggregationExpression.DateDiff(
+            QueryField("state.paidAt"),
+            QueryField("state.shippedAt"),
+            DateDiffUnit.HOUR,
+        )
+        val total = AggregationExpression.Binary(
+            AggregationExpressionOperator.SUBTRACT,
+            AggregationExpression.Binary(
+                AggregationExpressionOperator.MULTIPLY,
+                AggregationExpression.Field(QueryField("state.price")),
+                AggregationExpression.Field(QueryField("state.quantity")),
+            ),
+            AggregationExpression.Constant(10.0),
+        )
+        val comparisons = filter {
+            expression { dateDiff("state.paidAt", "state.shippedAt", DateDiffUnit.HOUR) eq 1 }
+            expression { dateDiff(QueryField("state.paidAt"), QueryField("state.shippedAt"), DateDiffUnit.HOUR) ne 2L }
+            expression { dateDiff("state.paidAt", "state.shippedAt", DateDiffUnit.HOUR) gt 24 }
+            expression { field("state.price") * field("state.quantity") - constant(10.0) gte 100.5 }
+            expression { field(QueryField("state.price")) + field(QueryField("state.tax")) lt 50 }
+            expression { field("state.price") / constant(2.0) lte 25.0 }
+            expression(ComparisonOperator.GT, 24.0) {
+                dateDiff("state.paidAt", "state.shippedAt", DateDiffUnit.HOUR)
+            }
+        } as AndFilter
+        comparisons.operands.assert().containsExactly(
+            ExpressionFilter(hours, ComparisonOperator.EQ, 1.0),
+            ExpressionFilter(hours, ComparisonOperator.NE, 2.0),
+            ExpressionFilter(hours, ComparisonOperator.GT, 24.0),
+            ExpressionFilter(total, ComparisonOperator.GTE, 100.5),
+            ExpressionFilter(
+                AggregationExpression.Binary(
+                    AggregationExpressionOperator.ADD,
+                    AggregationExpression.Field(QueryField("state.price")),
+                    AggregationExpression.Field(QueryField("state.tax")),
+                ),
+                ComparisonOperator.LT,
+                50.0,
+            ),
+            ExpressionFilter(
+                AggregationExpression.Binary(
+                    AggregationExpressionOperator.DIVIDE,
+                    AggregationExpression.Field(QueryField("state.price")),
+                    AggregationExpression.Constant(2.0),
+                ),
+                ComparisonOperator.LTE,
+                25.0,
+            ),
+            ExpressionFilter(hours, ComparisonOperator.GT, 24.0),
+        )
+    }
+
+    @Test
+    fun `an expression filter block resolves path and element scopes`() {
+        val hours = AggregationExpression.DateDiff(
+            QueryField("state.paidAt"),
+            QueryField("state.shippedAt"),
+            DateDiffUnit.HOUR,
+        )
+        // Path scope prefixes relative fields inside expression blocks.
+        filter {
+            "state".path {
+                expression { dateDiff("paidAt", "shippedAt", DateDiffUnit.HOUR) gt 24 }
+            }
+        }.assert().isEqualTo(ExpressionFilter(hours, ComparisonOperator.GT, 24.0))
+
+        // Element scope in expand(...) makes fields under the element path relative to the element.
+        val expanded = aggregationQuery {
+            expand("state.items") {
+                expression { field(QueryField("state.items.price")) * field("quantity") gte 50 }
+            }
+            count("bigLines")
+        }
+        expanded.elements.single().assert().isEqualTo(
+            AggregationElement(
+                QueryField("state.items"),
+                ExpressionFilter(
+                    AggregationExpression.Binary(
+                        AggregationExpressionOperator.MULTIPLY,
+                        AggregationExpression.Field(QueryField("price")),
+                        AggregationExpression.Field(QueryField("quantity")),
+                    ),
+                    ComparisonOperator.GTE,
+                    50.0,
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun `search names its fields or none`() {
         val title = QueryField("state.title")
         filter { search("wow") }.assert().isEqualTo(SearchFilter("wow"))

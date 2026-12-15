@@ -18,8 +18,10 @@ import me.ahoo.wow.api.aggregate.AggregateType;
 import me.ahoo.wow.api.caller.Caller;
 import me.ahoo.wow.api.client.CommandRejectedException;
 import me.ahoo.wow.api.client.CommandRequest;
+import me.ahoo.wow.api.query.AggregationQuery;
 import me.ahoo.wow.api.query.ListQuery;
 import me.ahoo.wow.api.query.MatchAllFilter;
+import me.ahoo.wow.api.query.HavingExpression;
 import me.ahoo.wow.api.read.Positioned;
 import me.ahoo.wow.api.read.Snapshot;
 import me.ahoo.wow.api.result.CommandResult;
@@ -159,6 +161,23 @@ class JavaClientSmokeTest {
         peer.reply(Reply.Companion.problem(404, Map.of("code", "wow.aggregate.not-found"), null));
         assertNull(parcels.state("p-2"));
         assertTrue(parcels.getType().equals(parcel));
+
+        peer.reply(
+            new Reply(200, Map.of("Content-Type", "application/json"),
+                "{\"rows\":[{\"to\":\"bob\",\"count\":3}]}".getBytes(), null, false),
+            new Reply(200, Map.of("Content-Type", "application/json"),
+                "{\"rows\":[{\"to\":\"bob\",\"count\":3}]}".getBytes(), null, false));
+        AggregationQuery aggregation = AggregationQuery.builder()
+            .terms("state.to", "to")
+            .count("count")
+            .having(HavingExpression.gt("count", 1L))
+            .sortDesc("count")
+            .limit(10)
+            .build();
+        List<Map> groups = parcels.aggregate(aggregation, Map.class);
+        assertEquals(1, groups.size());
+        assertEquals("bob", groups.get(0).get("to"));
+        assertEquals(1, parcels.aggregateAsync(aggregation, Map.class).join().size());
     }
 
     @Test

@@ -15,7 +15,7 @@ package me.ahoo.wow.elasticsearch.query.aggregation
 
 import co.elastic.clients.elasticsearch._types.SortOrder
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.query.dsl.aggregation
+import me.ahoo.wow.api.query.dsl.aggregationQuery
 import me.ahoo.wow.elasticsearch.query.aggregationTestSchema
 import me.ahoo.wow.elasticsearch.query.compile
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -27,7 +27,7 @@ class ElasticsearchTermsTopNTest {
 
     private fun order(metric: me.ahoo.wow.api.query.dsl.AggregationQueryDsl.() -> Unit) =
         ElasticsearchAggregationCompiler.compile(
-            aggregation {
+            aggregationQuery {
                 terms("state.product", "product")
                 metric()
                 sort { "m".desc() }
@@ -51,7 +51,7 @@ class ElasticsearchTermsTopNTest {
     @Test
     fun `a plan without a metric sort has no metric order`() {
         ElasticsearchAggregationCompiler.compile(
-            aggregation {
+            aggregationQuery {
                 terms("state.product", "product")
                 count("m")
             },
@@ -64,7 +64,7 @@ class ElasticsearchTermsTopNTest {
         assertThrows<QueryExecutionException> { order { sum("state.amount", "m") } }
         assertThrows<QueryExecutionException> {
             ElasticsearchAggregationCompiler.compile(
-                aggregation {
+                aggregationQuery {
                     terms("state.product", "product")
                     terms("state.category", "category")
                     count("m")

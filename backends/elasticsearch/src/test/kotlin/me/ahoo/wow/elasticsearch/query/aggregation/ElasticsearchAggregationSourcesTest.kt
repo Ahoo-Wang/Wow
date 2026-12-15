@@ -19,7 +19,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.QueryValueKind
-import me.ahoo.wow.api.query.dsl.aggregation
+import me.ahoo.wow.api.query.dsl.aggregationQuery
 import me.ahoo.wow.elasticsearch.query.ElasticsearchIndexMapping
 import me.ahoo.wow.elasticsearch.query.compile
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapter
@@ -40,7 +40,7 @@ internal class ElasticsearchAggregationSourcesTest : ElasticsearchAggregationCom
     @Test
     fun `numeric epoch histogram uses request local parameterized date runtime`() {
         val plan = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 dateHistogram("createdAt", AggregationDateUnit.DAY, "day")
                 count("count")
             },
@@ -53,7 +53,7 @@ internal class ElasticsearchAggregationSourcesTest : ElasticsearchAggregationCom
         script.params().values.map { it.to(Any::class.java) }.assert().contains("createdAt", 1L, 1_000L)
         requireNotNull(script.source()).scriptString().assert().contains("doc.containsKey").contains("size() == 1")
             .contains("Double.isFinite").contains("Long.MAX_VALUE")
-        compiler.compile(aggregation { count("count") }, schema).runtimeMappings.assert().isEmpty()
+        compiler.compile(aggregationQuery { count("count") }, schema).runtimeMappings.assert().isEmpty()
     }
 
     /**
@@ -94,7 +94,7 @@ internal class ElasticsearchAggregationSourcesTest : ElasticsearchAggregationCom
             ),
         )
         fun daily(field: String, zone: ZoneId = ZoneOffset.UTC) = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 dateHistogram(field, AggregationDateUnit.DAY, "day", zone)
                 count("count")
             },
@@ -119,7 +119,7 @@ internal class ElasticsearchAggregationSourcesTest : ElasticsearchAggregationCom
             .contains("seenAt", "AGGREGATE_TEMPORAL")
 
         val nested = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 expand("orders")
                 dateHistogram("createdAt", AggregationDateUnit.DAY, "day")
                 count("count")
@@ -133,7 +133,7 @@ internal class ElasticsearchAggregationSourcesTest : ElasticsearchAggregationCom
     @Test
     fun `date part groups by a long runtime field computed in the time zone`() {
         val plan = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 datePart("createdAt", AggregationDatePart.DAY_OF_WEEK, "weekday", java.time.ZoneId.of("Asia/Shanghai"))
                 count("count")
             },
@@ -152,7 +152,7 @@ internal class ElasticsearchAggregationSourcesTest : ElasticsearchAggregationCom
     @Test
     fun `terms and any consume logical names and choose keyword native binding`() {
         val plan = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 terms("name", "name")
                 any("name", "sample")
             },
@@ -161,14 +161,14 @@ internal class ElasticsearchAggregationSourcesTest : ElasticsearchAggregationCom
         plan.groupSources.single().value().terms().field().assert().isEqualTo("name.keyword")
         (plan.metrics.single() as ElasticsearchAggregationMetric.Any).field.assert().isEqualTo("name.keyword")
         assertThrows<QuerySchemaValidationException> {
-            compiler.compile(aggregation { any("name.keyword", "sample") }, schema)
+            compiler.compile(aggregationQuery { any("name.keyword", "sample") }, schema)
         }
     }
 
     @Test
     fun `terms missingKey routes the source through a keyword runtime field`() {
         val plan = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 terms("name", "name", missingKey = "UNKNOWN")
                 count("count")
             },
@@ -189,7 +189,7 @@ internal class ElasticsearchAggregationSourcesTest : ElasticsearchAggregationCom
     @Test
     fun `terms without missingKey keeps the physical field`() {
         val plan = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 terms("name", "name")
                 count("count")
             },

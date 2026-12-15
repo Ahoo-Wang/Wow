@@ -14,10 +14,11 @@
 package me.ahoo.wow.api.query
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.query.dsl.aggregation
+import me.ahoo.wow.api.query.dsl.aggregationQuery
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
+import java.math.BigInteger
 
 /** A HAVING operand is the number its text spells (#9037), and a double operand its shortest decimal text. */
 class HavingOperandTest {
@@ -83,7 +84,7 @@ class HavingOperandTest {
 
     @Test
     fun `the DSL takes an operand as the number its text spells`() {
-        val query = aggregation {
+        val query = aggregationQuery {
             terms("state.status", "status")
             count("c")
             having {
@@ -103,5 +104,42 @@ class HavingOperandTest {
                 HavingExpression.In.of("c", listOf(past)),
             ).reduce { left, right -> HavingExpression.And(listOf(left, right)) },
         )
+    }
+
+    @Test
+    fun `the DSL accepts Int, Long, Float, BigInteger and vararg values with exact integer fidelity`() {
+        val pastLong = 9_007_199_254_740_993L
+        val pastBigInt = BigInteger("9007199254740993")
+        val query = aggregationQuery {
+            terms("state.status", "status")
+            count("c")
+            having {
+                (("c" eq 1) and ("c" ne 2L) and ("c" gt pastLong) and ("c" gte pastBigInt)) and
+                    (("c" lt 0.5f) and ("c" lte 10) and "c".between(1, 10.5)) and
+                    (("c" isIn listOf(1, 2L, pastLong)) and "c".isIn(3, 4L, 5.5))
+            }
+        }
+        fun HavingExpression.leaves(): List<HavingExpression> = when (this) {
+            is HavingExpression.And -> operands.flatMap { it.leaves() }
+            else -> listOf(this)
+        }
+        requireNotNull(query.having).leaves().assert().containsExactly(
+            HavingExpression.Condition.of("c", ComparisonOperator.EQ, 1L),
+            HavingExpression.Condition.of("c", ComparisonOperator.NE, 2L),
+            HavingExpression.Condition.of("c", ComparisonOperator.GT, pastLong),
+            HavingExpression.Condition.of("c", ComparisonOperator.GTE, past),
+            HavingExpression.Condition.of("c", ComparisonOperator.LT, BigDecimal("0.5")),
+            HavingExpression.Condition.of("c", ComparisonOperator.LTE, 10L),
+            HavingExpression.Between.of("c", BigDecimal.ONE, BigDecimal("10.5")),
+            HavingExpression.In.of("c", listOf(BigDecimal.ONE, BigDecimal.valueOf(2L), past)),
+            HavingExpression.In.of("c", listOf(BigDecimal.valueOf(3L), BigDecimal.valueOf(4L), BigDecimal("5.5"))),
+        )
+        assertThrows<IllegalArgumentException> {
+            aggregationQuery {
+                terms("state.status", "status")
+                count("c")
+                having { "c" gt Float.NaN }
+            }
+        }.message.assert().isEqualTo("having condition [c] value must be finite.")
     }
 }

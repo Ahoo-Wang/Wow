@@ -73,16 +73,24 @@ sealed interface AggregationGroup {
         private fun valueFields(): List<kotlin.Any?> = listOf(field, alias, missingKey, expression, scope)
 
         companion object {
-            /** A [Terms] of the given values. */
+            /** A [Terms] group over [field]. */
             @JvmStatic
             @JvmOverloads
             fun of(
-                field: QueryField<*>? = null,
+                field: QueryField<*>,
                 alias: String,
                 missingKey: String? = null,
-                expression: AggregationExpression? = null,
                 scope: AggregationGroupScope? = null,
-            ): Terms = Terms(field, alias, missingKey, expression, scope)
+            ): Terms = Terms(field = field, alias = alias, missingKey = missingKey, scope = scope)
+
+            /** A [Terms] group over [expression]. */
+            @JvmStatic
+            @JvmOverloads
+            fun of(
+                expression: AggregationExpression,
+                alias: String,
+                scope: AggregationGroupScope? = null,
+            ): Terms = Terms(alias = alias, expression = expression, scope = scope)
         }
     }
 
@@ -123,16 +131,25 @@ sealed interface AggregationGroup {
         private fun valueFields(): List<kotlin.Any?> = listOf(field, alias, interval, expression, scope)
 
         companion object {
-            /** A [Histogram] of the given values. */
+            /** A [Histogram] group over [field]. */
             @JvmStatic
             @JvmOverloads
             fun of(
-                field: QueryField<*>? = null,
+                field: QueryField<*>,
                 alias: String,
                 interval: Double,
-                expression: AggregationExpression? = null,
                 scope: AggregationGroupScope? = null,
-            ): Histogram = Histogram(field, alias, interval, expression, scope)
+            ): Histogram = Histogram(field = field, alias = alias, interval = interval, scope = scope)
+
+            /** A [Histogram] group over [expression]. */
+            @JvmStatic
+            @JvmOverloads
+            fun of(
+                expression: AggregationExpression,
+                alias: String,
+                interval: Double,
+                scope: AggregationGroupScope? = null,
+            ): Histogram = Histogram(alias = alias, interval = interval, expression = expression, scope = scope)
         }
     }
 

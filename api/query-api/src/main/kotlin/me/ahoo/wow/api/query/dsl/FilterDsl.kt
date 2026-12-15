@@ -124,6 +124,26 @@ class FilterDsl internal constructor(
     fun expression(expression: AggregationExpression, comparison: ComparisonOperator, value: Double) =
         expression(ExpressionFilter(expression, comparison, value))
 
+    /**
+     * `EXPRESSION`: builds and compares a computed expression using the shared [AggregationExpressionDsl] scope,
+     * resolving fields in this filter block's path and element scope:
+     * `expression { dateDiff("state.paidAt", "state.shippedAt", DateDiffUnit.HOUR) gt 24 }`.
+     */
+    @ExperimentalWowApi
+    fun expression(block: ExpressionFilterDsl.() -> ExpressionFilter) =
+        add(ExpressionFilterDsl(::field).block())
+
+    /**
+     * `EXPRESSION`: compares the expression built by [block] with [value] using [comparison],
+     * resolving fields in this filter block's path and element scope.
+     */
+    @ExperimentalWowApi
+    fun expression(
+        comparison: ComparisonOperator,
+        value: Double,
+        block: AggregationExpressionDsl.() -> AggregationExpression,
+    ) = add(ExpressionFilter(AggregationExpressionDsl(::field).block(), comparison, value))
+
     fun matchAll() = add(MatchAllFilter)
 
     fun matchNone() = add(MatchNoneFilter)

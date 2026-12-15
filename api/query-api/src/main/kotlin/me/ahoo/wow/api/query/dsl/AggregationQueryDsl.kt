@@ -27,14 +27,86 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.DateDiffUnit
 import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RunningFunction
 import me.ahoo.wow.api.query.Sort
-import java.math.BigDecimal
+import me.ahoo.wow.api.query.betweenNotFinite
+import me.ahoo.wow.api.query.conditionNotFinite
+import me.ahoo.wow.api.query.havingOperand
+import me.ahoo.wow.api.query.inNotFinite
 import java.time.ZoneId
+
+/**
+ * Shared expression DSL for [AggregationExpression]: [field] references, [constant]s, elapsed time ([dateDiff]) and
+ * arithmetic (`+`, `-`, `*`, `/`). Used by both [AggregationQueryDsl] and [FilterDsl.expression].
+ */
+@QueryDslMarker
+@ExperimentalWowApi
+open class AggregationExpressionDsl internal constructor(
+    private val resolveField: (String) -> QueryField<*> = ::QueryField,
+) {
+    fun field(name: String): AggregationExpression = AggregationExpression.Field(resolveField(name))
+
+    fun field(name: QueryField<*>): AggregationExpression = AggregationExpression.Field(resolveField(name.path))
+
+    fun constant(value: Double): AggregationExpression = AggregationExpression.Constant(value)
+
+    /** The time from [from] to [to] in [unit]: `dateDiff("state.paidAt", "state.shippedAt", DateDiffUnit.HOUR)`. */
+    fun dateDiff(from: String, to: String, unit: DateDiffUnit): AggregationExpression =
+        AggregationExpression.DateDiff(resolveField(from), resolveField(to), unit)
+
+    fun dateDiff(from: QueryField<*>, to: QueryField<*>, unit: DateDiffUnit): AggregationExpression =
+        AggregationExpression.DateDiff(resolveField(from.path), resolveField(to.path), unit)
+
+    operator fun AggregationExpression.plus(other: AggregationExpression): AggregationExpression =
+        binary(AggregationExpressionOperator.ADD, other)
+
+    operator fun AggregationExpression.minus(other: AggregationExpression): AggregationExpression =
+        binary(AggregationExpressionOperator.SUBTRACT, other)
+
+    operator fun AggregationExpression.times(other: AggregationExpression): AggregationExpression =
+        binary(AggregationExpressionOperator.MULTIPLY, other)
+
+    operator fun AggregationExpression.div(other: AggregationExpression): AggregationExpression =
+        binary(AggregationExpressionOperator.DIVIDE, other)
+
+    private fun AggregationExpression.binary(
+        operator: AggregationExpressionOperator,
+        other: AggregationExpression,
+    ): AggregationExpression = AggregationExpression.Binary(operator, this, other)
+}
+
+/**
+ * The expression context of [FilterDsl.expression]: inherits [AggregationExpressionDsl] and adds the six comparison
+ * operators (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`) to produce an [ExpressionFilter].
+ */
+@QueryDslMarker
+@ExperimentalWowApi
+class ExpressionFilterDsl internal constructor(
+    resolveField: (String) -> QueryField<*>,
+) : AggregationExpressionDsl(resolveField) {
+    infix fun AggregationExpression.eq(value: Number): ExpressionFilter =
+        ExpressionFilter(this, ComparisonOperator.EQ, value.toDouble())
+
+    infix fun AggregationExpression.ne(value: Number): ExpressionFilter =
+        ExpressionFilter(this, ComparisonOperator.NE, value.toDouble())
+
+    infix fun AggregationExpression.gt(value: Number): ExpressionFilter =
+        ExpressionFilter(this, ComparisonOperator.GT, value.toDouble())
+
+    infix fun AggregationExpression.gte(value: Number): ExpressionFilter =
+        ExpressionFilter(this, ComparisonOperator.GTE, value.toDouble())
+
+    infix fun AggregationExpression.lt(value: Number): ExpressionFilter =
+        ExpressionFilter(this, ComparisonOperator.LT, value.toDouble())
+
+    infix fun AggregationExpression.lte(value: Number): ExpressionFilter =
+        ExpressionFilter(this, ComparisonOperator.LTE, value.toDouble())
+}
 
 /**
  * Builds an `aggregate` query: its [filter], the collections it [expand]s into elements, its groups (`terms`,
@@ -44,7 +116,7 @@ import java.time.ZoneId
  */
 @QueryDslMarker
 @ExperimentalWowApi
-class AggregationQueryDsl internal constructor() {
+class AggregationQueryDsl internal constructor() : AggregationExpressionDsl() {
     private var filter: FilterExpression = MatchAllFilter
     private val elements = mutableListOf<AggregationElement>()
     private val groups = mutableListOf<AggregationGroup>()
@@ -193,51 +265,37 @@ class AggregationQueryDsl internal constructor() {
         metrics += AggregationMetric.Last(field, alias, orderBy, filterOf(init))
     }
 
-    fun field(name: String): AggregationExpression = field(QueryField(name))
-
-    fun field(name: QueryField<*>): AggregationExpression = AggregationExpression.Field(name)
-
-    fun constant(value: Double): AggregationExpression = AggregationExpression.Constant(value)
-
-    /** The time from [from] to [to] in [unit]: `dateDiff("state.paidAt", "state.shippedAt", DateDiffUnit.HOUR)`. */
-    fun dateDiff(from: String, to: String, unit: DateDiffUnit): AggregationExpression =
-        dateDiff(QueryField(from), QueryField(to), unit)
-
-    fun dateDiff(from: QueryField<*>, to: QueryField<*>, unit: DateDiffUnit): AggregationExpression =
-        AggregationExpression.DateDiff(from, to, unit)
-
-    operator fun AggregationExpression.plus(other: AggregationExpression): AggregationExpression =
-        binary(AggregationExpressionOperator.ADD, other)
-
-    operator fun AggregationExpression.minus(other: AggregationExpression): AggregationExpression =
-        binary(AggregationExpressionOperator.SUBTRACT, other)
-
-    operator fun AggregationExpression.times(other: AggregationExpression): AggregationExpression =
-        binary(AggregationExpressionOperator.MULTIPLY, other)
-
-    operator fun AggregationExpression.div(other: AggregationExpression): AggregationExpression =
-        binary(AggregationExpressionOperator.DIVIDE, other)
-
-    private fun AggregationExpression.binary(
-        operator: AggregationExpressionOperator,
-        other: AggregationExpression,
-    ): AggregationExpression = AggregationExpression.Binary(operator, this, other)
-
     fun sum(field: String, alias: String) = sum(field(field), alias)
+
+    fun sum(field: QueryField<*>, alias: String) = sum(field(field), alias)
 
     fun sum(field: String, alias: String, init: FilterDsl.() -> Unit) = sum(field(field), alias, init)
 
+    fun sum(field: QueryField<*>, alias: String, init: FilterDsl.() -> Unit) = sum(field(field), alias, init)
+
     fun avg(field: String, alias: String) = avg(field(field), alias)
+
+    fun avg(field: QueryField<*>, alias: String) = avg(field(field), alias)
 
     fun avg(field: String, alias: String, init: FilterDsl.() -> Unit) = avg(field(field), alias, init)
 
+    fun avg(field: QueryField<*>, alias: String, init: FilterDsl.() -> Unit) = avg(field(field), alias, init)
+
     fun min(field: String, alias: String) = min(field(field), alias)
+
+    fun min(field: QueryField<*>, alias: String) = min(field(field), alias)
 
     fun min(field: String, alias: String, init: FilterDsl.() -> Unit) = min(field(field), alias, init)
 
+    fun min(field: QueryField<*>, alias: String, init: FilterDsl.() -> Unit) = min(field(field), alias, init)
+
     fun max(field: String, alias: String) = max(field(field), alias)
 
+    fun max(field: QueryField<*>, alias: String) = max(field(field), alias)
+
     fun max(field: String, alias: String, init: FilterDsl.() -> Unit) = max(field(field), alias, init)
+
+    fun max(field: QueryField<*>, alias: String, init: FilterDsl.() -> Unit) = max(field(field), alias, init)
 
     fun sum(expression: AggregationExpression, alias: String) = numeric(AggregationFunction.SUM, expression, alias)
 
@@ -261,7 +319,12 @@ class AggregationQueryDsl internal constructor() {
 
     fun distinctCount(field: String, alias: String) = distinctCount(field(field), alias)
 
+    fun distinctCount(field: QueryField<*>, alias: String) = distinctCount(field(field), alias)
+
     fun distinctCount(field: String, alias: String, init: FilterDsl.() -> Unit) =
+        distinctCount(field(field), alias, init)
+
+    fun distinctCount(field: QueryField<*>, alias: String, init: FilterDsl.() -> Unit) =
         distinctCount(field(field), alias, init)
 
     fun distinctCount(expression: AggregationExpression, alias: String) {
@@ -274,7 +337,11 @@ class AggregationQueryDsl internal constructor() {
 
     fun stddev(field: String, alias: String) = stddev(field(field), alias)
 
+    fun stddev(field: QueryField<*>, alias: String) = stddev(field(field), alias)
+
     fun stddev(field: String, alias: String, init: FilterDsl.() -> Unit) = stddev(field(field), alias, init)
+
+    fun stddev(field: QueryField<*>, alias: String, init: FilterDsl.() -> Unit) = stddev(field(field), alias, init)
 
     fun stddev(expression: AggregationExpression, alias: String) =
         numeric(AggregationFunction.STDDEV, expression, alias)
@@ -284,7 +351,11 @@ class AggregationQueryDsl internal constructor() {
 
     fun variance(field: String, alias: String) = variance(field(field), alias)
 
+    fun variance(field: QueryField<*>, alias: String) = variance(field(field), alias)
+
     fun variance(field: String, alias: String, init: FilterDsl.() -> Unit) = variance(field(field), alias, init)
+
+    fun variance(field: QueryField<*>, alias: String, init: FilterDsl.() -> Unit) = variance(field(field), alias, init)
 
     fun variance(expression: AggregationExpression, alias: String) =
         numeric(AggregationFunction.VARIANCE, expression, alias)
@@ -294,7 +365,12 @@ class AggregationQueryDsl internal constructor() {
 
     fun percentile(field: String, p: Double, alias: String) = percentile(field(field), p, alias)
 
+    fun percentile(field: QueryField<*>, p: Double, alias: String) = percentile(field(field), p, alias)
+
     fun percentile(field: String, p: Double, alias: String, init: FilterDsl.() -> Unit) =
+        percentile(field(field), p, alias, init)
+
+    fun percentile(field: QueryField<*>, p: Double, alias: String, init: FilterDsl.() -> Unit) =
         percentile(field(field), p, alias, init)
 
     fun percentile(expression: AggregationExpression, p: Double, alias: String) {
@@ -307,7 +383,11 @@ class AggregationQueryDsl internal constructor() {
 
     fun median(field: String, alias: String) = median(field(field), alias)
 
+    fun median(field: QueryField<*>, alias: String) = median(field(field), alias)
+
     fun median(field: String, alias: String, init: FilterDsl.() -> Unit) = median(field(field), alias, init)
+
+    fun median(field: QueryField<*>, alias: String, init: FilterDsl.() -> Unit) = median(field(field), alias, init)
 
     fun median(expression: AggregationExpression, alias: String) = percentile(expression, MEDIAN, alias)
 
@@ -346,10 +426,13 @@ class AggregationQueryDsl internal constructor() {
         this.limit = limit
     }
 
-    /** Keeps the groups whose metrics match: `having { ("count" gte 10.0) and ("sum".isNotNull()) }`. */
-    fun having(init: HavingDsl.() -> HavingExpression) {
-        having = HavingDsl().init()
+    /** Keeps the groups that match [having]. */
+    fun having(having: HavingExpression) {
+        this.having = having
     }
+
+    /** Keeps the groups whose metrics match: `having { ("count" gte 10) and ("sum".isNotNull()) }`. */
+    fun having(init: HavingDsl.() -> HavingExpression) = having(HavingDsl().init())
 
     internal fun build(): AggregationQuery =
         AggregationQuery(filter, elements, groups, metrics, sort, limit, having = having)
@@ -381,10 +464,29 @@ class DerivedExpressionDsl internal constructor() {
     fun running(
         metric: String,
         order: Sort,
-        within: List<String> = emptyList(),
+        vararg within: String,
         frame: Int? = null,
         function: RunningFunction = RunningFunction.SUM,
-    ): DerivedExpression = DerivedExpression.Running(metric, order, within, frame, function)
+    ): DerivedExpression = DerivedExpression.Running(metric, order, within.toList(), frame, function)
+
+    /**
+     * [metric] accumulated along [orderBy] (in [direction], ascending by default) within the groups sharing this
+     * group's [within] keys.
+     */
+    fun running(
+        metric: String,
+        orderBy: String,
+        vararg within: String,
+        direction: Sort.Direction = Sort.Direction.ASC,
+        frame: Int? = null,
+        function: RunningFunction = RunningFunction.SUM,
+    ): DerivedExpression = DerivedExpression.Running(
+        metric,
+        Sort(QueryField(orderBy), direction),
+        within.toList(),
+        frame,
+        function,
+    )
 
     /** [metric] of the group [shift] buckets, or [period]s, earlier along the DATE_HISTOGRAM group [along]. */
     fun previous(
@@ -422,58 +524,42 @@ class DerivedExpressionDsl internal constructor() {
 /**
  * The expression context of [AggregationQueryDsl.having]: its [String.eq] takes a number and yields a
  * [HavingExpression] rather than the [FilterExpression] of [FilterDsl], so the two scopes do not share a receiver
- * type. Each name is a metric alias. A [BigDecimal] operand is compared as its text spells it, a [Double] as its
- * shortest decimal text ([HavingExpression.Condition]).
+ * type. Each name is a metric alias. Integer and decimal operands (`Int`, `Long`, `BigInteger`, `BigDecimal`) are
+ * compared with exact value fidelity, and `Float`/`Double` operands as their shortest decimal text
+ * ([HavingExpression.Condition]).
  */
 @QueryDslMarker
 @ExperimentalWowApi
 class HavingDsl internal constructor() {
-    infix fun String.eq(value: Double): HavingExpression = condition(ComparisonOperator.EQ, value)
+    infix fun String.eq(value: Number): HavingExpression = condition(ComparisonOperator.EQ, value)
 
-    infix fun String.eq(value: BigDecimal): HavingExpression = condition(ComparisonOperator.EQ, value)
+    infix fun String.ne(value: Number): HavingExpression = condition(ComparisonOperator.NE, value)
 
-    infix fun String.ne(value: Double): HavingExpression = condition(ComparisonOperator.NE, value)
+    infix fun String.gt(value: Number): HavingExpression = condition(ComparisonOperator.GT, value)
 
-    infix fun String.ne(value: BigDecimal): HavingExpression = condition(ComparisonOperator.NE, value)
+    infix fun String.gte(value: Number): HavingExpression = condition(ComparisonOperator.GTE, value)
 
-    infix fun String.gt(value: Double): HavingExpression = condition(ComparisonOperator.GT, value)
+    infix fun String.lt(value: Number): HavingExpression = condition(ComparisonOperator.LT, value)
 
-    infix fun String.gt(value: BigDecimal): HavingExpression = condition(ComparisonOperator.GT, value)
+    infix fun String.lte(value: Number): HavingExpression = condition(ComparisonOperator.LTE, value)
 
-    infix fun String.gte(value: Double): HavingExpression = condition(ComparisonOperator.GTE, value)
+    fun String.between(lower: Number, upper: Number): HavingExpression = HavingExpression.Between(
+        this,
+        lower.havingOperand { betweenNotFinite(this) },
+        upper.havingOperand { betweenNotFinite(this) },
+    )
 
-    infix fun String.gte(value: BigDecimal): HavingExpression = condition(ComparisonOperator.GTE, value)
+    infix fun String.isIn(values: Iterable<Number>): HavingExpression = HavingExpression.In(
+        this,
+        values.map { value -> value.havingOperand { inNotFinite(this) } },
+    )
 
-    infix fun String.lt(value: Double): HavingExpression = condition(ComparisonOperator.LT, value)
-
-    infix fun String.lt(value: BigDecimal): HavingExpression = condition(ComparisonOperator.LT, value)
-
-    infix fun String.lte(value: Double): HavingExpression = condition(ComparisonOperator.LTE, value)
-
-    infix fun String.lte(value: BigDecimal): HavingExpression = condition(ComparisonOperator.LTE, value)
-
-    fun String.between(lower: Double, upper: Double): HavingExpression = HavingExpression.Between.of(this, lower, upper)
-
-    fun String.between(lower: BigDecimal, upper: BigDecimal): HavingExpression =
-        HavingExpression.Between.of(this, lower, upper)
-
-    fun String.isIn(values: List<Double>): HavingExpression = HavingExpression.In.of(this, values)
-
-    @JvmName("isInDecimals")
-    fun String.isIn(values: List<BigDecimal>): HavingExpression = HavingExpression.In.of(this, values)
+    fun String.isIn(vararg values: Number): HavingExpression = isIn(values.asList())
 
     fun String.isNull(): HavingExpression = HavingExpression.IsNull(this)
 
     fun String.isNotNull(): HavingExpression = HavingExpression.IsNull(this, negated = true)
 
-    infix fun HavingExpression.and(other: HavingExpression): HavingExpression =
-        HavingExpression.And(listOf(this, other))
-
-    infix fun HavingExpression.or(other: HavingExpression): HavingExpression = HavingExpression.Or(listOf(this, other))
-
-    private fun String.condition(operator: ComparisonOperator, value: Double) =
-        HavingExpression.Condition.of(this, operator, value)
-
-    private fun String.condition(operator: ComparisonOperator, value: BigDecimal) =
-        HavingExpression.Condition(this, operator, value)
+    private fun String.condition(operator: ComparisonOperator, value: Number) =
+        HavingExpression.Condition(this, operator, value.havingOperand { conditionNotFinite(this) })
 }

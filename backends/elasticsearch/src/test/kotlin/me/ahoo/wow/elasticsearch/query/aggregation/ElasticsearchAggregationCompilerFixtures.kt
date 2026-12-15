@@ -16,7 +16,6 @@ package me.ahoo.wow.elasticsearch.query.aggregation
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.QueryValueKind
-import me.ahoo.wow.api.query.dsl.aggregation
 import me.ahoo.wow.api.query.fields
 import me.ahoo.wow.elasticsearch.query.ElasticsearchIndexMapping
 import me.ahoo.wow.elasticsearch.query.compile

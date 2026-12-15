@@ -47,6 +47,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.api.query.AggregationMetric` | interface | `wow-query-api` |
 | `me.ahoo.wow.api.query.AggregationFunction` | class | `wow-query-api` |
 | `me.ahoo.wow.api.query.AggregationQuery` | class | `wow-query-api` |
+| `me.ahoo.wow.api.query.AggregationQuery.Builder` | class | `wow-query-api` |
 | `me.ahoo.wow.api.query.AggregationElement` | class | `wow-query-api` |
 | `me.ahoo.wow.api.query.ComparisonOperator` | class | `wow-query-api` |
 | `me.ahoo.wow.api.query.DerivedExpression` | interface | `wow-query-api` |
@@ -68,10 +69,14 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.api.query.QueryErrorCodes.FIRST_LAST_REQUIRES_ORDER_BY` | val | `wow-query-api` |
 | `me.ahoo.wow.api.query.QueryErrorCodes.TEMPORAL_AGGREGATION_UNSUPPORTED` | val | `wow-query-api` |
 | `me.ahoo.wow.api.query.QueryErrorCodes.PREVIOUS_UNSHIFTABLE` | val | `wow-query-api` |
+| `me.ahoo.wow.api.query.dsl.AggregationExpressionDsl` | class | `wow-query-api` |
+| `me.ahoo.wow.api.query.dsl.ExpressionFilterDsl` | class | `wow-query-api` |
 | `me.ahoo.wow.api.query.dsl.AggregationQueryDsl` | class | `wow-query-api` |
 | `me.ahoo.wow.api.query.dsl.DerivedExpressionDsl` | class | `wow-query-api` |
 | `me.ahoo.wow.api.query.dsl.HavingDsl` | class | `wow-query-api` |
-| `me.ahoo.wow.api.query.dsl.aggregation` | fun | `wow-query-api` |
+| `me.ahoo.wow.api.query.dsl.aggregationQuery` | fun | `wow-query-api` |
+| `me.ahoo.wow.api.query.dsl.FilterDsl.expression` | fun | `wow-query-api` |
+| `me.ahoo.wow.api.query.dsl.FilterDsl.expression` | fun | `wow-query-api` |
 | `me.ahoo.wow.api.query.dsl.FilterDsl.expression` | fun | `wow-query-api` |
 | `me.ahoo.wow.spi.peer.PeerDiscovery` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.peer.PeerTargets` | interface | `wow-spi` |

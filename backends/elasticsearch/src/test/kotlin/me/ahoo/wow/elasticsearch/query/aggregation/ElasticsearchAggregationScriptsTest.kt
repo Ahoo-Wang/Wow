@@ -20,7 +20,7 @@ import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.QueryField
-import me.ahoo.wow.api.query.dsl.aggregation
+import me.ahoo.wow.api.query.dsl.aggregationQuery
 import me.ahoo.wow.api.query.fields
 import me.ahoo.wow.elasticsearch.query.ElasticsearchFilterCompiler
 import me.ahoo.wow.elasticsearch.query.compile
@@ -80,7 +80,7 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
     @Test
     fun `non-field distinct count and percentile expressions compile to runtime fields`() {
         val plan = ElasticsearchAggregationCompiler.compile(
-            aggregation {
+            aggregationQuery {
                 distinctCount(field("amount") + constant(0.0), "amounts")
                 percentile(field("amount") * constant(1.0), 95.0, "p95")
             },
@@ -101,7 +101,7 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
     @Test
     fun `derived metrics plan bucket scripts with guarded paths`() {
         val plan = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 count("paid") { "deleted" eq false }
                 sum("amount", "paidAmount") { "deleted" eq false }
                 sum("amount", "totalAmount")
@@ -141,7 +141,7 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
     @Test
     fun `derived chains reference prior derived aliases`() {
         val plan = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 count("total")
                 derived("half") { ref("total") / constant(2.0) }
                 derived("quarter") { ref("half") / constant(2.0) }
@@ -158,7 +158,7 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
     @Test
     fun `derived metrics reference percentile distinct and deviation paths`() {
         val plan = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 percentile("amount", 95.0, "p95")
                 distinctCount("customerId", "customers")
                 stddev("amount", "deviation")
@@ -197,7 +197,7 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
 
     @Test
     fun `computed metric emits guarded parameterized native fields`() {
-        val plan = compiler.compile(aggregation { sum(field("amount") / constant(2.0), "total") }, schema)
+        val plan = compiler.compile(aggregationQuery { sum(field("amount") / constant(2.0), "total") }, schema)
         val runtime = plan.runtimeMappings.values.single()
         runtime.type().assert().isEqualTo(RuntimeFieldType.Double)
         val script = runtime.script()!!
@@ -209,7 +209,7 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
     @Test
     fun `derived arithmetic keeps its NaN sentinel script for every operator`() {
         val plan = compiler.compile(
-            aggregation {
+            aggregationQuery {
                 count("total")
                 sum("amount", "paid")
                 derived("mixed") { (ref("paid") + constant(1.0)) * ref("total") - constant(3.0) / ref("paid") }
@@ -239,7 +239,7 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
             ),
             binary(AggregationExpressionOperator.DIVIDE, two, amount),
         )
-        val plan = compiler.compile(aggregation { sum(expression, "total") }, schema)
+        val plan = compiler.compile(aggregationQuery { sum(expression, "total") }, schema)
         plan.runtimeMappings.values.single().script()!!.source()!!.scriptString().assert().isEqualTo(
             "def v0=null;String f0=params.f0;if(doc.containsKey(f0)&&doc[f0].size() == 1){" +
                 "def r0=doc[f0].value;if (r0 instanceof Number) {double c0=((Number)r0).doubleValue();" +
@@ -266,7 +266,7 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
 
     @Test
     fun `maximum expression fits default script limit`() {
-        val plan = compiler.compile(aggregation { sum(maximumExpression(), "total") }, schema)
+        val plan = compiler.compile(aggregationQuery { sum(maximumExpression(), "total") }, schema)
         val source = plan.runtimeMappings.values.single().script()!!.source()!!.scriptString()
         source.toByteArray(Charsets.UTF_8).size.assert().isLessThanOrEqualTo(65_535)
     }
