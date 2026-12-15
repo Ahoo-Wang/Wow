@@ -71,7 +71,7 @@ export const DataPlazaJourney: Story = {
 
     // Star 「售后退款归因」 and reset to all topics
     await userEvent.click(
-      canvas.getByRole('button', { name: '收藏售后退款归因' }),
+      canvas.getByRole('button', { name: '收藏 售后退款归因' }),
     );
     await userEvent.click(topicBar.getByRole('button', { name: '全部主题' }));
 

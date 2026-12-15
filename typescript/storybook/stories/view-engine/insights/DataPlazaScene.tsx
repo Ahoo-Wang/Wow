@@ -238,7 +238,11 @@ export function DataPlazaScene() {
                     <Button
                       variant={starred ? 'secondary' : 'ghost'}
                       size="sm"
-                      aria-label={`${starred ? '取消收藏' : '收藏'}${entry.title}`}
+                      aria-label={
+                        starred
+                          ? `已收藏 ${entry.title}（点击取消）`
+                          : `收藏 ${entry.title}`
+                      }
                       onClick={() => toggleFavorite(entry.name)}
                     >
                       {starred ? '已收藏' : '收藏'}
