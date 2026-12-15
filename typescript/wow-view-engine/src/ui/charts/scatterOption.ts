@@ -12,12 +12,12 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
-import type { ScatterData } from '../../analysis/index.js';
+import { groupKeyText, type ScatterData } from '../../analysis/index.js';
 import type { AxisSpec, ChartSpec } from '../../model/index.js';
 import { logScaleFits } from '../../analysis/logScale.js';
 import { allWhole, logBounds, sideTitle, specTick } from './axis.js';
 import type { ColumnTitle, ValueLabel } from './family.js';
-import { color } from './palette.js';
+import { colorOf, pinnedColor } from './palette.js';
 import { emphasized, type ChartTheme, chartText } from './theme.js';
 import { tooltipFrame, tooltipHtml } from './tooltip.js';
 
@@ -172,7 +172,18 @@ export function scatterOption(
       },
     };
   };
-  const fill = theme.resolve(color(0));
+  const defaultFill = theme.resolve(
+    colorOf(
+      spec,
+      0,
+      ...(measured?.y ? [measured.y] : []),
+      ...(measured?.x ? [measured.x] : []),
+    ),
+  );
+  const fills = data.points.map(point => {
+    const pinned = pinnedColor(spec, groupKeyText(point.category));
+    return pinned === undefined ? defaultFill : theme.resolve(pinned);
+  });
   return {
     animation: animate,
     animationDuration: 300,
@@ -193,12 +204,13 @@ export function scatterOption(
       formatter: ({ dataIndex }: { dataIndex: number }) => {
         const point = data.points[dataIndex];
         if (!point) return '';
+        const pointFill = fills[dataIndex] ?? defaultFill;
         const row = (
           alias: string | undefined,
           which: string,
           value: number,
         ) => ({
-          color: fill,
+          color: pointFill,
           name: column(alias) ?? which,
           value: label(alias, value),
         });
@@ -215,16 +227,30 @@ export function scatterOption(
       {
         type: 'scatter',
         cursor: pickable ? 'pointer' : 'default',
-        data: data.points.map(point => ({
-          value: [point.x, point.y],
-          symbolSize: diameter(point.size),
-        })),
-        itemStyle: { color: fill, opacity: 0.85 },
+        data: data.points.map((point, index) => {
+          const pointFill = fills[index] ?? defaultFill;
+          return {
+            value: [point.x, point.y],
+            symbolSize: diameter(point.size),
+            ...(pointFill === defaultFill
+              ? {}
+              : {
+                  itemStyle: { color: pointFill, opacity: 0.85 },
+                  emphasis: {
+                    itemStyle: {
+                      color: emphasized(theme, pointFill),
+                      opacity: 1,
+                    },
+                  },
+                }),
+          };
+        }),
+        itemStyle: { color: defaultFill, opacity: 0.85 },
         // The point under the pointer steps toward the ink, as every mark
         // does, and grows a little; no ring, which read as a second point.
         emphasis: {
           scale: 1.2,
-          itemStyle: { color: emphasized(theme, fill), opacity: 1 },
+          itemStyle: { color: emphasized(theme, defaultFill), opacity: 1 },
         },
         ...(named
           ? {

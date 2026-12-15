@@ -16,7 +16,7 @@ import type { GaugeData } from '../../analysis/index.js';
 import type { ChartSpec } from '../../model/index.js';
 import { formatShare, formatValue } from './axis.js';
 import type { ValueLabel } from './family.js';
-import { color } from './palette.js';
+import { colorOf } from './palette.js';
 import { mixColor, type ChartTheme, chartText } from './theme.js';
 
 /** What a gauge reads besides its number. */
@@ -85,8 +85,10 @@ export function gaugeOption(
   context: GaugeContext,
   theme: ChartTheme,
 ): EChartsCoreOption {
-  const { animate, reached } = context;
-  const fill = theme.resolve(color(0));
+  const { spec, animate, reached } = context;
+  const fill = theme.resolve(
+    colorOf(spec, 0, ...(spec?.gauge?.metric ? [spec.gauge.metric] : [])),
+  );
   const track = mixColor(theme.ground, theme.muted, TRACK);
   const value =
     data.value === null

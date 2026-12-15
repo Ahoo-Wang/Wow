@@ -391,6 +391,7 @@ export function MetricCard({
       sparklineOption(
         trend ?? [],
         {
+          spec,
           label,
           x: card?.trend?.x,
           metric: card?.metric,
@@ -400,7 +401,7 @@ export function MetricCard({
         },
         theme,
       ),
-    [trend, label, card, trendName, animate, filled],
+    [trend, spec, label, card, trendName, animate, filled],
   );
   /**
    * The headline number as its own column reads it, so a card of money says

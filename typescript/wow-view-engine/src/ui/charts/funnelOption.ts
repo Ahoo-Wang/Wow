@@ -13,11 +13,11 @@
 
 import type { EChartsCoreOption } from 'echarts/core';
 import { stageValue } from '../../analysis/funnel.js';
-import type { FunnelData } from '../../analysis/index.js';
+import { groupKeyText, type FunnelData } from '../../analysis/index.js';
 import type { ChartSpec } from '../../model/index.js';
 import { formatShare } from './axis.js';
 import { stageName, type ColumnTitle, type ValueLabel } from './family.js';
-import { color } from './palette.js';
+import { color, colorOf, pinnedColor } from './palette.js';
 import { emphasized, inkOn, type ChartTheme, chartText } from './theme.js';
 import { tooltipFrame, tooltipHtml } from './tooltip.js';
 
@@ -200,7 +200,24 @@ export function funnelOption(
   const { spec, animate, pickable = false, words } = context;
   const stages = drawnStages(data, context);
   const horizontal = spec?.funnel?.orientation === 'horizontal';
-  const fill = theme.resolve(color(0));
+  const specStages = spec?.funnel?.stages;
+  const defaultFill = theme.resolve(
+    specStages?.from === 'group'
+      ? colorOf(spec, 0, specStages.value)
+      : color(0),
+  );
+  const fills = data.stages.map((stage, index) => {
+    const keys: string[] = [];
+    if (specStages?.from === 'metrics') {
+      const metric = specStages.items[index]?.metric;
+      if (metric) keys.push(metric);
+    } else if (specStages?.from === 'group') {
+      if ('group' in stage) keys.push(groupKeyText(stage.group));
+      keys.push(specStages.value);
+    }
+    const pinned = pinnedColor(spec, ...keys);
+    return pinned === undefined ? defaultFill : theme.resolve(pinned);
+  });
   const longest = Math.max(0, ...stages.map(stage => stage.width));
   const last = stages[stages.length - 1];
   const series = {
@@ -220,27 +237,42 @@ export function funnelOption(
     label: { show: false },
     labelLine: { show: false },
     itemStyle: {
-      color: fill,
+      color: defaultFill,
       borderColor: theme.ground,
       borderWidth: theme.slice.border,
     },
     emphasis: {
       label: { show: false },
-      itemStyle: { color: emphasized(theme, fill) },
+      itemStyle: { color: emphasized(theme, defaultFill) },
     },
     data: [
-      ...stages.map(stage => ({
-        name: stage.name,
-        value: Math.max(0, stage.width),
-        // A stage with no number is a band of nothing: its place kept, its
-        // words beside it, no fill to read a width off.
-        ...(stage.value === null
-          ? {
-              itemStyle: { color: 'transparent', borderColor: 'transparent' },
-              emphasis: { disabled: true },
-            }
-          : {}),
-      })),
+      ...stages.map((stage, index) => {
+        const stageFill = fills[index] ?? defaultFill;
+        return {
+          name: stage.name,
+          value: Math.max(0, stage.width),
+          // A stage with no number is a band of nothing: its place kept, its
+          // words beside it, no fill to read a width off.
+          ...(stage.value === null
+            ? {
+                itemStyle: { color: 'transparent', borderColor: 'transparent' },
+                emphasis: { disabled: true },
+              }
+            : stageFill === defaultFill
+              ? {}
+              : {
+                  itemStyle: {
+                    color: stageFill,
+                    borderColor: theme.ground,
+                    borderWidth: theme.slice.border,
+                  },
+                  emphasis: {
+                    label: { show: false },
+                    itemStyle: { color: emphasized(theme, stageFill) },
+                  },
+                }),
+        };
+      }),
       // The last stage's foot: as wide as the last stage, of no length.
       ...(last === undefined
         ? []
@@ -270,13 +302,14 @@ export function funnelOption(
       formatter: ({ dataIndex }: { dataIndex: number }) => {
         const stage = stages[dataIndex];
         if (!stage) return '';
+        const stageFill = fills[dataIndex] ?? defaultFill;
         return tooltipHtml(stage.name, [
-          { color: fill, name: words.value, value: stage.text },
+          { color: stageFill, name: words.value, value: stage.text },
           ...(stage.drop === undefined
             ? []
             : [
                 {
-                  color: fill,
+                  color: stageFill,
                   name: words.drop,
                   value: dropText(stage.drop),
                   ...(stage.drop.largest ? { note: words.largest } : {}),
@@ -286,19 +319,25 @@ export function funnelOption(
             ? []
             : [
                 {
-                  color: fill,
+                  color: stageFill,
                   name: words.fromPrevious,
                   value: stage.conversion,
                 },
               ]),
           ...(stage.share === undefined || stage.drop === undefined
             ? []
-            : [{ color: fill, name: words.fromFirst, value: stage.share }]),
+            : [
+                {
+                  color: stageFill,
+                  name: words.fromFirst,
+                  value: stage.share,
+                },
+              ]),
         ]);
       },
     },
     series: [series],
-    graphic: { elements: funnelWords(stages, theme, fill) },
+    graphic: { elements: funnelWords(stages, theme, fills, defaultFill) },
   };
 }
 
@@ -311,7 +350,8 @@ export function funnelOption(
 function funnelWords(
   stages: readonly DrawnStage[],
   theme: ChartTheme,
-  fill: string,
+  fills: readonly string[],
+  defaultFill: string,
 ): Record<string, unknown>[] {
   const text = (id: string, ink: string, weight?: number) => ({
     id,
@@ -339,7 +379,11 @@ function funnelWords(
   });
   return [
     ...stages.flatMap((_stage, index) => [
-      text(`stage-in-${index}`, inkOn(theme, fill), STAGE_WEIGHT),
+      text(
+        `stage-in-${index}`,
+        inkOn(theme, fills[index] ?? defaultFill),
+        STAGE_WEIGHT,
+      ),
       text(`stage-out-${index}`, theme.foreground, STAGE_WEIGHT),
       leader(`leader-${index}`, theme.axis.color),
     ]),

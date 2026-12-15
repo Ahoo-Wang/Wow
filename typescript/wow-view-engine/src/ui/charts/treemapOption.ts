@@ -12,13 +12,17 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
-import type { TreemapData, TreemapTile } from '../../analysis/index.js';
+import {
+  groupKeyText,
+  type TreemapData,
+  type TreemapTile,
+} from '../../analysis/index.js';
 import { CHART_COLOR_SLOTS, type ChartSpec } from '../../model/index.js';
 import type { RecordData } from '../../model/index.js';
 import { formatShare } from './axis.js';
 import type { ColumnTitle, ValueLabel } from './family.js';
 import { FADED_OPACITY } from './highlight.js';
-import { color } from './palette.js';
+import { color, pinnedColor } from './palette.js';
 import {
   emphasized,
   inkOn,
@@ -101,21 +105,26 @@ export function drawnTiles(
 
 /**
  * The colours of one level's tiles. Up to the palette's size each takes a
- * slot of its own, in order; past it a slot handed out twice would say two
- * tiles are one thing, so the level wears the first slot alone, shaded
- * toward the ground by rank (largest first) — a treemap is how a result of
- * more categories than colours is read (D33 Q56), and every tile carries
- * its own name, so the colour need not.
+ * slot of its own, in order; past it, each subsequent wave of slots steps
+ * progressively toward the ground (floored at `PALEST`) so every tile stays
+ * distinct without collapsing Top 15–20 treemaps into a single monochrome hue.
  */
+const WAVE_STEP = 0.28;
+
 export function levelColors(theme: ChartTheme, count: number): string[] {
   if (count <= CHART_COLOR_SLOTS)
     return Array.from({ length: count }, (_, index) =>
       theme.resolve(color(index)),
     );
-  const fill = theme.resolve(color(0));
-  return Array.from({ length: count }, (_, index) =>
-    mixColor(theme.ground, fill, 1 - (index / (count - 1)) * (1 - PALEST)),
-  );
+  const waves = Math.ceil(count / CHART_COLOR_SLOTS);
+  const step = Math.min(WAVE_STEP, (1 - PALEST) / Math.max(1, waves - 1));
+  return Array.from({ length: count }, (_, index) => {
+    const base = theme.resolve(color(index));
+    const wave = Math.floor(index / CHART_COLOR_SLOTS);
+    return wave === 0
+      ? base
+      : mixColor(theme.ground, base, Math.max(PALEST, 1 - wave * step));
+  });
 }
 
 /**
@@ -160,9 +169,15 @@ export function treemapOption(
     };
   };
   const outer = levelColors(theme, data.tiles.length);
+  const outerFill = (group: unknown, index: number) => {
+    const pinned = pinnedColor(spec, groupKeyText(group));
+    return pinned === undefined
+      ? (outer[index] ?? theme.resolve(color(0)))
+      : theme.resolve(pinned);
+  };
   const nodes = data.nested
     ? data.tiles.map((block, index) => {
-        const fill = outer[index] ?? theme.resolve(color(0));
+        const fill = outerFill(block.group, index);
         const inner = block.tiles ?? [];
         return {
           id: `p${index}`,
@@ -184,9 +199,7 @@ export function treemapOption(
           ),
         };
       })
-    : data.tiles.map((tile, index) =>
-        node(tile, outer[index] ?? theme.resolve(color(0))),
-      );
+    : data.tiles.map((tile, index) => node(tile, outerFill(tile.group, index)));
   const measured = column(spec?.treemap?.value) ?? '';
   /** Which innermost tile a datum is (`t{n}`); an outer block is none. */
   const tileOf = (datum: { id?: string } | undefined) =>

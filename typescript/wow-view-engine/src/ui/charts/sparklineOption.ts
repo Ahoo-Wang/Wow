@@ -13,13 +13,15 @@
 
 import type { EChartsCoreOption } from 'echarts/core';
 import type { MetricCardData } from '../../analysis/index.js';
+import type { ChartSpec } from '../../model/index.js';
 import type { FilledNote, ValueLabel } from './family.js';
-import { color } from './palette.js';
+import { colorOf } from './palette.js';
 import { chartText, type ChartTheme } from './theme.js';
 import { tooltipFrame, tooltipHtml } from './tooltip.js';
 
 /** What a metric card's trend reads besides its points. */
 interface SparklineContext {
+  spec?: ChartSpec;
   label: ValueLabel;
   /** The date dimension the trend runs along. */
   x?: string;
@@ -43,10 +45,10 @@ const SPARK_AREA = 0.6;
 
 export function sparklineOption(
   trend: NonNullable<MetricCardData['trend']>,
-  { label, x, metric, name, animate, filled }: SparklineContext,
+  { spec, label, x, metric, name, animate, filled }: SparklineContext,
   theme: ChartTheme,
 ): EChartsCoreOption {
-  const stroke = theme.resolve(color(0));
+  const stroke = theme.resolve(colorOf(spec, 0, ...(metric ? [metric] : [])));
   const days = trend.map(point => label(x, point.x));
   return {
     animation: animate,

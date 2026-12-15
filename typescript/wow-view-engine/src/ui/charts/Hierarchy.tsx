@@ -32,6 +32,7 @@ import {
   treeOption,
 } from './hierarchyOption.js';
 import { useChartMotion } from './motion.js';
+import { sunburstFit } from './sunburstFit.js';
 import type { ChartTheme } from './theme.js';
 
 /**
@@ -76,6 +77,10 @@ export function Hierarchy({
           : treeOption(data, context, theme);
     },
     [data, spec, label, column, locale, animate, pickable, highlight, messages],
+  );
+  const adapt = useMemo(
+    () => (data.type === 'sunburst' ? sunburstFit(data) : undefined),
+    [data],
   );
   const onClick = useMemo(
     () =>
@@ -133,6 +138,7 @@ export function Hierarchy({
       name={name}
       className={className}
       option={option}
+      adapt={adapt}
       onClick={onClick}
       chunk="hierarchy"
       legend={chartNotes(notes, `${data.type}-notes`)}

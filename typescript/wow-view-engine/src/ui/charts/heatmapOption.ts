@@ -17,7 +17,7 @@ import { logScaleFits } from '../../analysis/logScale.js';
 import type { ChartSpec } from '../../model/index.js';
 import { categoryTick, sideTitle } from './axis.js';
 import type { ColumnTitle, ValueLabel } from './family.js';
-import { color } from './palette.js';
+import { colorOf } from './palette.js';
 import {
   CHART_FALLBACK,
   chartText,
@@ -80,7 +80,9 @@ export function heatmapOption(
   const unshade = (at: number) => (logged ? 10 ** at : at);
   const xs = data.xs.map(x => label(heatmap?.x, x));
   const ys = data.ys.map(y => label(heatmap?.y, y));
-  const fill = theme.resolve(color(0));
+  const fill = theme.resolve(
+    colorOf(spec, 0, ...(heatmap?.value ? [heatmap.value] : [])),
+  );
   const palest = mixColor(theme.ground, fill, PALEST);
   const bottom = high === low ? shade(low) - 1 : shade(low);
   const top = shade(high);
