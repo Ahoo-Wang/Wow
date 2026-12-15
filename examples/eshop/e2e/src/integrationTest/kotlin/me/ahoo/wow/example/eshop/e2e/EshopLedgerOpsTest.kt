@@ -141,7 +141,7 @@ class EshopLedgerOpsTest {
             {"op":"eq","field":"state.status","value":"${ParkedStatus.EXHAUSTED}"},
             {"op":"gte","field":"state.failedAt","value":$startedAt}]}"""
         eventually("the parked payment listed by ops") { listed(exhausted) == listOf(id) }
-        val entry = opsState(id)!!
+        val entry = checkNotNull(opsState(id))
         entry["service"].asString().assert().isEqualTo("eshop-payment-service")
         entry["subscription"].asString().assert().isEqualTo(GATEWAY_SAGA)
         entry["aggregate"]["id"].asString().assert().isEqualTo("carol-1")
@@ -161,7 +161,7 @@ class EshopLedgerOpsTest {
         eventually(
             "the entry resolved in the ops view"
         ) { opsState(id)?.get("status")?.asString() == ParkedStatus.RESOLVED }
-        opsState(id)!!["outcome"].asString().assert().isEqualTo("retried")
+        checkNotNull(opsState(id))["outcome"].asString().assert().isEqualTo("retried")
         listed(exhausted).assert().isEmpty()
         eventually("carol-1 paid") { orderStatus("carol-1") == "PAID" }
         val paid = payment.get("/eshop-payment/payment/carol-1/state")

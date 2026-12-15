@@ -44,9 +44,9 @@ internal fun holdingWrites(target: DataSource, hold: () -> Unit): DataSource =
 /** What every statement that appends streams says, and no other: it bumps a partition's counter. */
 private const val APPENDS = "SET sequence = "
 
-private fun <T : Any> proxied(type: Class<T>, delegate: T, intercept: (String, Array<Any?>) -> Any?): T = type.cast(
+private fun <T : Any> proxied(type: Class<T>, delegate: T, intercept: (String, Array<out Any?>) -> Any?): T = type.cast(
     Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
-        val arguments = args ?: emptyArray()
+        val arguments = args.orEmpty()
         intercept(method.name, arguments) ?: try {
             method.invoke(delegate, *arguments)
         } catch (thrown: InvocationTargetException) {

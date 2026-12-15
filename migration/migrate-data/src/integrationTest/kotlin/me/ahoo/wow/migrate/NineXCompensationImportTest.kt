@@ -168,10 +168,10 @@ class NineXCompensationImportTest {
                     recoverable = Recoverable.RECOVERABLE,
                 ),
             )
-            ledger.parked(cartSaga, ref)!!.reason.assert().isEqualTo(
+            checkNotNull(ledger.parked(cartSaga, ref)).reason.assert().isEqualTo(
                 "IllegalState: [9.x execution 0VYC0mp1nA0001]",
             )
-            ledger.parked(orderState, ref)!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+            checkNotNull(ledger.parked(orderState, ref)).recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
             // Only this service's ledger holds them.
             MongoFailureLedger(NineXMongoStore.client, TARGET, service = "another-service").list(cartSaga)
                 .assert().isEmpty()
@@ -212,7 +212,7 @@ class NineXCompensationImportTest {
             // 9.x's next retry for the first; the second's by its applied spec, after its retry started.
             page.entries.map { it.nextRetryAt }.assert()
                 .containsExactly(FAILED_AT + 180_000, FAILED_AT + 180_000 + 120_000, null)
-            ops.markRecoverable(orderState, ref, Recoverable.RECOVERABLE)!!.status.assert()
+            checkNotNull(ops.markRecoverable(orderState, ref, Recoverable.RECOVERABLE)).status.assert()
                 .isEqualTo(ParkedView.Status.SCHEDULED)
             runtime.start((0 until PARTITIONS).toSet())
             try {
@@ -253,7 +253,7 @@ class NineXCompensationImportTest {
             password = postgres.password
         }
         val ledger = PostgresFailureLedger(dataSource, service = service)
-        ledger.parked(orderState, ref)!!.also {
+        checkNotNull(ledger.parked(orderState, ref)).also {
             it.fromVersion.assert().isEqualTo(3)
             it.retries.assert().isEqualTo(1)
             it.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)

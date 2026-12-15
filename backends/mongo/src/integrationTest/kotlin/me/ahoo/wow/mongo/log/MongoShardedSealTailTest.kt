@@ -283,13 +283,17 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
         val recorded = ConcurrentLinkedQueue<RecordedAggregate>()
         val listener = object : CommandListener {
             override fun commandStarted(event: CommandStartedEvent) {
-                if (event.commandName != "aggregate") return
-                val target = event.command["aggregate"]?.takeIf { it.isString }?.asString()?.value ?: return
-                val rc = event.command["readConcern"]?.takeIf { it.isDocument }?.asDocument()
-                val level = rc?.get("level")?.takeIf { it.isString }?.asString()?.value
-                val afterClusterTime = rc?.get("afterClusterTime")?.takeIf { it.isTimestamp }?.asTimestamp()
-                val lsid = event.command["lsid"]?.takeIf { it.isDocument }?.asDocument()?.toJson()
-                recorded += RecordedAggregate(target, level, afterClusterTime, lsid)
+                if (event.commandName != "aggregate") {
+                    return
+                }
+                val target = event.command["aggregate"]?.takeIf { it.isString }?.asString()?.value
+                if (target != null) {
+                    val rc = event.command["readConcern"]?.takeIf { it.isDocument }?.asDocument()
+                    val level = rc?.get("level")?.takeIf { it.isString }?.asString()?.value
+                    val afterClusterTime = rc?.get("afterClusterTime")?.takeIf { it.isTimestamp }?.asTimestamp()
+                    val lsid = event.command["lsid"]?.takeIf { it.isDocument }?.asDocument()?.toJson()
+                    recorded += RecordedAggregate(target, level, afterClusterTime, lsid)
+                }
             }
         }
         val client = MongoClients.create(

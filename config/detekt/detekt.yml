@@ -13,6 +13,18 @@ complexity:
     active: false
   TooManyFunctions:
     active: false
+coroutines:
+  InjectDispatcher:
+    # Tests drive concurrent coroutines directly on Dispatchers.IO / Dispatchers.Default; main sources still enforce it.
+    excludes:
+      - '**/test/**'
+      - '**/integrationTest/**'
+      - '**/testFixtures/**'
+  RedundantSuspendModifier:
+    # Detekt 1.23.8 embeds Kotlin 2.0.21 K1 type resolution, which cannot read suspend metadata from Kotlin 2.4.21 /
+    # kotlinx-coroutines 1.11.0 bytecode and flags genuine suspending calls (withTimeout, delay, Flow.toList, await) as
+    # redundant. Re-enable once detekt supports Kotlin 2.4 K2 type resolution.
+    active: false
 style:
   ForbiddenComment:
     comments:

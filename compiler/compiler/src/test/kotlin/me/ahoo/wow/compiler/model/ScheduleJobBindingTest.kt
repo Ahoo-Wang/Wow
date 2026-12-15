@@ -49,10 +49,7 @@ import java.net.URLClassLoader
  */
 @OptIn(ExperimentalCompilerApi::class)
 class ScheduleJobBindingTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "billing",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "billing-domain",
-    )
+    private val options = modelOptions("billing")
 
     private val billing = SourceFile.kotlin(
         "Billing.kt",

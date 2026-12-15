@@ -52,7 +52,7 @@ class PostgresLeaseStoreTest : LeaseStoreSpec() {
         pool.borrowed.get().assert().isEqualTo(1)
 
         // The kept connection breaks: the operation fails, and the next borrows another.
-        pool.last!!.close()
+        checkNotNull(pool.last).close()
         runCatching { store.renew(group, listOf(0), "node-a", TTL) }.isFailure.assert().isTrue()
         store.renew(group, listOf(0), "node-a", TTL).map { it.partition }.assert().containsExactly(0)
         store.release(group, 1, "node-a").assert().isTrue()

@@ -293,7 +293,7 @@ class UpgradeAndAliasTest {
     @Test
     fun `an alias equal to the full current name is a compile error when the context is known`() {
         val source = ledger(revision = 1, alias = "@Alias(\"bank.ledger.Enter\")", extra = "")
-        val (_, result) = compileModel("generate", mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "bank"), source)
+        val (_, result) = compileModel("generate", modelOptions("bank", module = null), source)
         failed(result).assert().contains("command Enter's @Alias(\"bank.ledger.Enter\") is the type's current name")
     }
 
@@ -319,7 +319,7 @@ class UpgradeAndAliasTest {
             }
             """,
         )
-        val (_, result) = compileModel("generate", mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "bank"), source)
+        val (_, result) = compileModel("generate", modelOptions("bank", module = null), source)
         failed(result).assert()
             .contains(
                 "command Enter's former name \"bank.journal.Posted\" is also a former name of command Post of sample.Journal"

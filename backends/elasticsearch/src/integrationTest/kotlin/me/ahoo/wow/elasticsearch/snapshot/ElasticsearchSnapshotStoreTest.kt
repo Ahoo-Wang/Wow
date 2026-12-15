@@ -93,7 +93,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
             ElasticsearchFixture.client.index<ObjectNode> {
                 it.index(tables).id(id).document(later).refresh(Refresh.True)
             }.await()
-            store.table(type)!!.revision.assert().isEqualTo(2)
+            checkNotNull(store.table(type)).revision.assert().isEqualTo(2)
             // A fill this version does not know, its old spelling among them, is refused, naming it.
             later.put("fill", "SUBSCRIPTION")
             ElasticsearchFixture.client.index<ObjectNode> {
@@ -239,7 +239,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         store.save(newer).assert().isTrue()
         store.save(snapshot("a", 5, aggregate = type)).assert().isFalse()
         store.save(snapshot("a", 4, aggregate = type)).assert().isFalse()
-        store.rebuilds!!.pending(type, 2, limit = 10).assert().containsExactly(newer.ref)
+        checkNotNull(store.rebuilds).pending(type, 2, limit = 10).assert().containsExactly(newer.ref)
         ElasticsearchFixture.client.indices().delete {
             it.index(ElasticsearchIndices.concreteOf(ElasticsearchFixture.names.snapshots(context, "aggregate")))
         }.get()
@@ -333,7 +333,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
                     released.await()
                 }
             }
-            checking.rebuilds!!.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+            checkNotNull(checking.rebuilds).claim(type, 1, SnapshotFill.SUBSCRIPTION)
             checking.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
             removeTable(type)
             val logger = LoggerFactory.getLogger(ElasticsearchSnapshotStore::class.java.name) as Logger
@@ -349,7 +349,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
                         arrived.onAwait { true }
                         saving.onAwait { false }
                     }.assert().isTrue()
-                    createStore(context).rebuilds!!.renew(type, 2)!!.generation.assert().isEqualTo(2)
+                    checkNotNull(createStore(context).rebuilds).renew(type, 2)!!.generation.assert().isEqualTo(2)
                 } finally {
                     released.countDown()
                 }
@@ -405,14 +405,14 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         val store = createStore(context)
         val type = AggregateType(context, "aggregate")
         val index = ElasticsearchFixture.names.snapshots(context, "aggregate")
-        store.rebuilds!!.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+        checkNotNull(store.rebuilds).claim(type, 1, SnapshotFill.SUBSCRIPTION)
         store.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
         removeTable(type)
         // The write that misses it writes nothing, and is not a failure: what it held is the log's.
         store.save(snapshot("a", 2, aggregate = type)).assert().isFalse()
         store.saveAll(listOf(snapshot("b", 1, aggregate = type))).assert().containsExactly(SnapshotSaveOutcome.Refused)
         store.load(type.ref("tenant", "a")).assert().isNull()
-        store.rebuilds!!.table(type)!!.removed.assert().isTrue()
+        checkNotNull(store.rebuilds).table(type)!!.removed.assert().isTrue()
         // Not created again under auto.
         ElasticsearchFixture.client.indices().existsAlias { it.name(index) }.get().value().assert().isFalse()
     }
@@ -423,13 +423,13 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
             val context = ElasticsearchFixture.newContext()
             val store = createStore(context)
             val type = AggregateType(context, "aggregate")
-            store.rebuilds!!.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+            checkNotNull(store.rebuilds).claim(type, 1, SnapshotFill.SUBSCRIPTION)
             store.saveAll(listOf(snapshot("a", 1, aggregate = type))).assert()
                 .containsExactly(SnapshotSaveOutcome.Written)
             removeTable(type)
             store.saveAll(listOf(snapshot("a", 2, aggregate = type), snapshot("b", 1, aggregate = type))).assert()
                 .containsExactly(SnapshotSaveOutcome.Refused, SnapshotSaveOutcome.Refused)
-            store.rebuilds!!.table(type)!!.removed.assert().isTrue()
+            checkNotNull(store.rebuilds).table(type)!!.removed.assert().isTrue()
         }
 
     @Test

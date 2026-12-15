@@ -157,10 +157,7 @@ class DroppedHandlersTest {
         """.trimIndent(),
     )
 
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     private fun handlers(compilation: KotlinCompilation, result: JvmCompilationResult): List<String> {
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)

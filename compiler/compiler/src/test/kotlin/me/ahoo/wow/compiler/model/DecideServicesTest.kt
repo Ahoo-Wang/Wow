@@ -34,10 +34,7 @@ import java.util.jar.JarFile
  */
 @OptIn(ExperimentalCompilerApi::class)
 class DecideServicesTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "library",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "library-domain",
-    )
+    private val options = modelOptions("library")
 
     /** The guide's two reads of the read side, a caller's and a trusted one, and an after hook taking the client. */
     private val library = SourceFile.kotlin(

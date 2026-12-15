@@ -30,10 +30,7 @@ import org.junit.jupiter.api.Test
  */
 @OptIn(ExperimentalCompilerApi::class)
 class ServiceRouteTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-server",
-    )
+    private val options = modelOptions(module = "shop-server")
 
     private val routes = SourceFile.kotlin(
         "Routes.kt",

@@ -55,7 +55,7 @@ class PostgresIcuLocaleQueryBackendTest : QueryBackendSpec() {
     )
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
-        PostgresSnapshotQueryStorage(PostgresIcuDatabase.dataSource, type.context).binding(type)!!
+        checkNotNull(PostgresSnapshotQueryStorage(PostgresIcuDatabase.dataSource, type.context).binding(type))
 
     @Test
     fun `the database should collate by ICU's en-US`() {

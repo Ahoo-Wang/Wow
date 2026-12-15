@@ -44,10 +44,7 @@ import kotlin.reflect.KType
  */
 @OptIn(ExperimentalCompilerApi::class, InternalWowApi::class)
 class EscapedStringLiteralsTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-server",
-    )
+    private val options = modelOptions(module = "shop-server")
 
     private object TestRouteCall : RouteCall {
         override val caller: Caller = Caller(tenantId = "t1")

@@ -37,7 +37,7 @@ import javax.sql.DataSource
  * Each test has a schema and a role of its own, which the admin's connections act as (`SET ROLE`): the admin creates
  * the log and the tables a test names, and grants the role the format table, the counters and the registry in full.
  */
-abstract class PostgresGrantRefusalFixture : PostgresLogFixtures() {
+open class PostgresGrantRefusalFixture : PostgresLogFixtures() {
     protected val order = AggregateType(CONTEXT, ORDER)
     protected val refund = AggregateType(CONTEXT, REFUND)
 
@@ -148,7 +148,7 @@ abstract class PostgresGrantRefusalFixture : PostgresLogFixtures() {
                 InvocationHandler { _, method, args ->
                     if (method.name == "prepareStatement") (args?.firstOrNull() as? String)?.let(before)
                     val result = try {
-                        method.invoke(delegate, *(args ?: emptyArray()))
+                        method.invoke(delegate, *(args.orEmpty()))
                     } catch (failure: InvocationTargetException) {
                         throw failure.targetException
                     }

@@ -47,7 +47,9 @@ class MongoEventQueryBackendTest : EventQueryBackendSpec() {
     }
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
-        MongoEventQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context).binding(type)!!
+        checkNotNull(
+            MongoEventQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context).binding(type)
+        )
 
     override suspend fun stamp(
         ref: AggregateRef,
@@ -68,12 +70,14 @@ class MongoEventQueryBackendTest : EventQueryBackendSpec() {
     @Test
     fun `the reads may go to a secondary`(): Unit = runBlocking {
         val schema = given().schema
-        val secondary = MongoEventQueryStorage(
-            MongoLogFixture.client,
-            MongoLogFixture.DATABASE,
-            type.context,
-            readPreference = ReadPreference.secondaryPreferred(),
-        ).binding(type)!!.backend
+        val secondary = checkNotNull(
+            MongoEventQueryStorage(
+                MongoLogFixture.client,
+                MongoLogFixture.DATABASE,
+                type.context,
+                readPreference = ReadPreference.secondaryPreferred(),
+            ).binding(type)
+        ).backend
         // The test replica set has one member: the read falls back to the primary.
         secondary.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema)).toList().assert().hasSize(7)
     }

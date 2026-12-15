@@ -129,7 +129,10 @@ class PostgresResumableStreamTest {
         // A record written since, after the position, is read; no record is read twice.
         val opened = host.post("/bank/account/open-account", """{"owner":"$owner-9"}""")
         opened.status.assert().isEqualTo(200)
-        val withNew = byOwner.replace("\"values\":[", "\"values\":[\"${opened.body!!["ref"]["id"].asString()}\",")
+        val withNew = byOwner.replace(
+            "\"values\":[",
+            "\"values\":[\"${checkNotNull(opened.body)["ref"]["id"].asString()}\","
+        )
         owners(stream(host, lastEventId, body = withNew)).assert().isEqualTo(expected.drop(3) + "$owner-9")
     }
 

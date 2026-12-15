@@ -25,10 +25,7 @@ import java.net.URLClassLoader
 /** Decision D119, D419: `@DependencyName` on a dependency parameter names the dependency it takes. */
 @OptIn(ExperimentalCompilerApi::class)
 class DependencyNameTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "bank",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "bank-domain",
-    )
+    private val options = modelOptions("bank")
 
     private val wallet = SourceFile.kotlin(
         "Wallet.kt",

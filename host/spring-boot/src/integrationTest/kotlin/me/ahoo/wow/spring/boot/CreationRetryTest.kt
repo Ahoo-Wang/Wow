@@ -301,7 +301,7 @@ abstract class CreationRetrySpec {
  */
 class MongoCreationRetryTest : CreationRetrySpec() {
     override fun assertRetry(retried: CommandResult, ids: List<String>): String {
-        retried.error!!.code.assert().describedAs(retried.toString()).isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
+        checkNotNull(retried.error).code.assert().describedAs(retried.toString()).isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
         retried.ref.id.assert().isEqualTo(ids[0])
         return ids[0]
     }

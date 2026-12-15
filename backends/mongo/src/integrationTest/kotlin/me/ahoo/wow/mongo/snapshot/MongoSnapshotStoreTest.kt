@@ -100,7 +100,7 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
                     }
                 }
             }
-            val table = checkNotNull(checking.rebuilds!!.table(type))
+            val table = checkNotNull(checkNotNull(checking.rebuilds).table(type))
             // Each lost mark checked again: the last one lands, on the generation the last renewal left.
             races.assert().isEqualTo(RACES)
             table.removed.assert().isTrue()
@@ -149,8 +149,10 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
             MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
                 .getCollection(MongoSnapshotStore.collectionName(context, other.name))
                 .dropIndex(MongoSnapshotStore.OWNER_INDEX)
-            MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context, ddl = Ddl.NONE)
-                .table(other)!!.removed.assert().isFalse()
+            checkNotNull(
+                MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context, ddl = Ddl.NONE)
+                    .table(other)
+            ).removed.assert().isFalse()
         }
 
     @Test
@@ -175,7 +177,7 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
                     registry().deleteOne(recordOf(type))
                 }
             }
-            assertThrownBy<IllegalStateException> { runBlocking { checking.rebuilds!!.table(type) } }
+            assertThrownBy<IllegalStateException> { runBlocking { checkNotNull(checking.rebuilds).table(type) } }
                 .hasMessageContainingAll(collection(context), MongoSnapshotStore.TABLES, " generation ")
             marks.assert().isEqualTo(0)
         }

@@ -236,7 +236,7 @@ class PostgresNonAutoCommitTest {
                         returned.record(delegate)
                     }
                     val result = try {
-                        method.invoke(delegate, *(args ?: emptyArray()))
+                        method.invoke(delegate, *(args.orEmpty()))
                     } catch (failure: InvocationTargetException) {
                         throw failure.targetException
                     }

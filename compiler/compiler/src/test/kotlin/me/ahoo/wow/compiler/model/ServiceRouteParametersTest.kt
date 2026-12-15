@@ -26,10 +26,7 @@ import org.junit.jupiter.api.Test
  */
 @OptIn(ExperimentalCompilerApi::class)
 class ServiceRouteParametersTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-server",
-    )
+    private val options = modelOptions(module = "shop-server")
 
     /** Routes of a nullable body and of a non-null one. */
     private val bodyRoutes = SourceFile.kotlin(

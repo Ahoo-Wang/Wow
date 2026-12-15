@@ -22,10 +22,7 @@ import org.junit.jupiter.api.Test
 /** What the subscription resolver refuses ([SubscriptionResolver]): names, `@Name`s and processors the binding cannot build. */
 @OptIn(ExperimentalCompilerApi::class)
 class SubscriptionResolverTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     @Test
     fun `a processor named with Wow's reserved prefix should fail the compilation`() {

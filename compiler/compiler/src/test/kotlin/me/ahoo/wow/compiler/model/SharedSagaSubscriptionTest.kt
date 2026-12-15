@@ -37,10 +37,7 @@ import java.net.URLClassLoader
 /** Compile-time validation, codegen and Manifest fragment tests for `@OnEvent(subscription = "…")` (#7453). */
 @OptIn(ExperimentalCompilerApi::class)
 class SharedSagaSubscriptionTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     private val aggregateSource = SourceFile.kotlin(
         "OrderAggregate.kt",

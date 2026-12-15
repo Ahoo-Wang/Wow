@@ -67,10 +67,13 @@ class DocumentedKeysGuardTest {
                 // A group above several keys set: each alone holds its own refusal or acceptance.
                 named.isNotEmpty() -> named.onEach { one -> addIfMisnamed(one, pending.getValue(one)) }
                 // Refused naming no key set: each alone, to say which one.
-                else -> listOf(
-                    pending.keys.firstOrNull { addIfMisnamed(it, pending.getValue(it)) }
-                        ?: throw AssertionError("A start with $pending failed naming none of them: $refused"),
-                )
+                else -> {
+                    val culprit = pending.keys.firstOrNull { addIfMisnamed(it, pending.getValue(it)) }
+                    if (culprit == null) {
+                        throw AssertionError("A start with $pending failed naming none of them: $refused")
+                    }
+                    listOf(culprit)
+                }
             }
             pending = pending - culprits.toSet()
         }
@@ -89,9 +92,13 @@ class DocumentedKeysGuardTest {
      */
     private fun startRefusal(settings: Map<String, String>): Pair<String, List<String>>? {
         val failure = runCatching { startHost(*BASE, *settings.toList().toTypedArray()).close() }.exceptionOrNull()
-            ?: return null
+        if (failure == null) {
+            return null
+        }
         val refusal = generateSequence(failure) { it.cause }.filterIsInstance<WowConfigurationException>().firstOrNull()
-            ?: return "${failure.javaClass.simpleName}: ${failure.message}" to emptyList()
+        if (refusal == null) {
+            return "${failure.javaClass.simpleName}: ${failure.message}" to emptyList()
+        }
         val named = settings.keys.filter { key ->
             key == refusal.key || key.startsWith(refusal.key + ".") || key.startsWith(refusal.key + "[")
         }

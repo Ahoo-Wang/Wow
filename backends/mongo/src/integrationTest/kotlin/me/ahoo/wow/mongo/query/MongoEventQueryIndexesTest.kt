@@ -380,11 +380,13 @@ class MongoEventQueryIndexesTest {
     private suspend fun schema() = QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
         .compile(
             QuerySchemaContext(type, QueryModel.EVENTS),
-            MongoEventQueryStorage(
-                MongoLogFixture.client,
-                MongoLogFixture.DATABASE,
-                type.context
-            ).binding(type)!!.storage,
+            checkNotNull(
+                MongoEventQueryStorage(
+                    MongoLogFixture.client,
+                    MongoLogFixture.DATABASE,
+                    type.context
+                ).binding(type)
+            ).storage,
         )
         .schema()
 

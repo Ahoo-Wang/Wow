@@ -342,7 +342,7 @@ class ClickHouseDatasetStorageTest {
         val rows = target.backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), target.schema())).toList()
         val tokens = rows.flatMap { row ->
             val text = QueryJson.mapper.writeValueAsString(row)
-            listOf("f64", "f32").map { field -> numberToken(field).find(text)!!.groupValues[1] }
+            listOf("f64", "f32").map { field -> checkNotNull(numberToken(field).find(text)).groupValues[1] }
         }
         tokens.size.assert().isEqualTo(values.size * 2)
         tokens.forEach { token ->

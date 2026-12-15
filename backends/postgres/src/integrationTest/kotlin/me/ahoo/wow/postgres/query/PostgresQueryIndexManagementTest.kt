@@ -39,7 +39,7 @@ class PostgresQueryIndexManagementTest : QueryIndexManagementSpec() {
     }
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
-        PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type)!!
+        checkNotNull(PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type))
 
     override fun queries(ddl: Ddl): SnapshotStoreQueries {
         val store = PostgresStore(StoreConfig("indexes", PostgresStoreProvider.TYPE), PostgresFixture.dataSource)

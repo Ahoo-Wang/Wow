@@ -60,17 +60,25 @@ class CatalogSearchQueryableTest {
 
     @Test
     fun `a price changed with the queryable wait should be in the product list read next, every time`() {
-        val id = post(
-            "/eshop-catalog/product/create-product",
-            """{"name":"Queryable mug $run","price":1.00}""",
-            QUERYABLE,
-        ).assertOk().body!!["ref"]["id"].asString()
+        val id = checkNotNull(
+            post(
+                "/eshop-catalog/product/create-product",
+                """{"name":"Queryable mug $run","price":1.00}""",
+                QUERYABLE,
+            ).assertOk().body
+        )["ref"]["id"].asString()
         listed(id).assert().isEqualByComparingTo("1.00")
 
         repeat(REPETITIONS) { round ->
             val price = BigDecimal(round + 2).setScale(2)
-            val changed = post("/eshop-catalog/product/$id/change-product-price", """{"price":$price}""", QUERYABLE)
-                .assertOk().body!!
+            val changed = checkNotNull(
+                post(
+                    "/eshop-catalog/product/$id/change-product-price",
+                    """{"price":$price}""",
+                    QUERYABLE
+                )
+                    .assertOk().body
+            )
             changed["hop"]["subscription"].asString().assert().isEqualTo("wow.queryable")
             // Read at once, with no retry: the list the copy serves already holds the change.
             listed(id).assert().describedAs("round $round").isEqualByComparingTo(price)
@@ -79,8 +87,10 @@ class CatalogSearchQueryableTest {
 
     /** The price the product list, served by the Elasticsearch copy, holds for the product [id]. */
     private fun listed(id: String): BigDecimal {
-        val list = post(PRODUCTS, """{"kind":"list","filter":{"op":"id","value":"$id"}}""", EMPLOYEE)
-            .assertOk().body!!["list"]
+        val list = checkNotNull(
+            post(PRODUCTS, """{"kind":"list","filter":{"op":"id","value":"$id"}}""", EMPLOYEE)
+                .assertOk().body
+        )["list"]
         return list.values().single()["state"]["price"].decimalValue()
     }
 

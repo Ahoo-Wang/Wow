@@ -100,7 +100,7 @@ class MongoAccessNullMarkerTest {
         return DefaultQueryModelSchemaProvider(
             context,
             listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, declaration)))),
-            storage.binding(type)!!.storage,
+            checkNotNull(storage.binding(type)).storage,
         ).schema()
     }
 
@@ -155,7 +155,7 @@ class MongoAccessNullMarkerTest {
             )
             val admittedList = QueryAdmission.Trusted.list(ListQuery(pair, limit = 10), schema)
             val admittedCount = QueryAdmission.Trusted.count(CountQuery(pair), schema)
-            val backend = storage.binding(type)!!.backend
+            val backend = checkNotNull(storage.binding(type)).backend
             // The pair is the marker's equality: the snapshot without the attribute is not a declared null.
             MongoMatchCompiler.compile(admittedCount.query.filter, admittedCount).toBsonDocument().toJson()
                 .assert().contains(MongoSnapshotWrites.ACCESS_NULL).doesNotContain("\$exists")
@@ -212,7 +212,7 @@ class MongoAccessNullMarkerTest {
             ),
             schema,
         )
-        val rows = storage.binding(type)!!.backend.aggregate(metricQuery, GroupWindow.First(10)).toList()
+        val rows = checkNotNull(storage.binding(type)).backend.aggregate(metricQuery, GroupWindow.First(10)).toList()
         rows.single().path("nullRegions").longValue().assert().isEqualTo(1L)
     }
 }

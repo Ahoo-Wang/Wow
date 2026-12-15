@@ -105,7 +105,7 @@ class MongoNineXSnapshotSourceTest {
             .append("state", bsonState)
         database.getCollection("order${MongoNineXSnapshotSource.SUFFIX}").insertOne(doc)
 
-        val read = source.snapshot(order, "dbref-order")!!
+        val read = checkNotNull(source.snapshot(order, "dbref-order"))
         WowJson.mapper.writeValueAsString(read.state).assert().isEqualTo(stateJson)
 
         val paged = source.snapshots(order, after = null, limit = 10).single { it.aggregateId.id == "dbref-order" }

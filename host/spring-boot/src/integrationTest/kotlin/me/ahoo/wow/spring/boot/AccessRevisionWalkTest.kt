@@ -108,7 +108,7 @@ abstract class AccessRevisionWalkSpec {
             }
         }
         walking(log, asWritten).maintain()
-        (log as AccessWalks).walk(type)!!.completed.assert().isTrue()
+        checkNotNull((log as AccessWalks).walk(type)).completed.assert().isTrue()
         departments(log, "d-1").assert().containsExactly("legal", "legal")
         return log
     }
@@ -129,7 +129,7 @@ abstract class AccessRevisionWalkSpec {
         runBlocking {
             val log = walkedAsWritten()
             walking(log, model(revision = 2) { it.department?.uppercase() }).maintain()
-            (log as AccessWalks).walk(type)!!.let {
+            checkNotNull((log as AccessWalks).walk(type)).let {
                 it.schema.assert().isEqualTo("department:string;revision=2")
                 it.walked.assert().isEqualTo(2)
                 it.completed.assert().isTrue()

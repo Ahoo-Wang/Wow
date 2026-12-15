@@ -109,8 +109,8 @@ class MongoDbRefShapedPayloadTest {
             tailed.stream.headers.assert().isEqualTo(headers)
 
             // Event query storage.
-            val binding = MongoEventQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
-                .binding(type)!!
+            val storage = MongoEventQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
+            val binding = checkNotNull(storage.binding(type))
             val schema = DefaultQueryModelSchemaProvider(
                 QuerySchemaContext(type, QueryModel.EVENTS),
                 emptyList(),
@@ -152,8 +152,10 @@ class MongoDbRefShapedPayloadTest {
             loaded.state.assert().isEqualTo(state)
         }
 
-        val binding = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
-            .binding(type)!!
+        val binding = checkNotNull(
+            MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
+                .binding(type)
+        )
         val schema = DefaultQueryModelSchemaProvider(
             QuerySchemaContext(type, QueryModel.SNAPSHOT),
             emptyList(),

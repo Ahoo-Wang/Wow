@@ -37,7 +37,7 @@ class PostgresEventQueryBackendTest : EventQueryBackendSpec() {
     }
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
-        PostgresEventQueryStorage(PostgresFixture.dataSource, type.context).binding(type)!!
+        checkNotNull(PostgresEventQueryStorage(PostgresFixture.dataSource, type.context).binding(type))
 
     override suspend fun stamp(
         ref: AggregateRef,

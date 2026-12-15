@@ -68,7 +68,7 @@ class ElasticsearchSnapshotPendingTest {
             val context = ElasticsearchFixture.newContext()
             val type = AggregateType(context, "aggregate")
             val store = store(context)
-            val rebuilds = store.rebuilds!!
+            val rebuilds = checkNotNull(store.rebuilds)
             rebuilds.claim(type, 3, SnapshotFill.SUBSCRIPTION)
             val ids = (0 until 5).map { "a$it" }
             ids.forEach { store.save(snapshot(type, it, 2, 3)) }
@@ -85,7 +85,7 @@ class ElasticsearchSnapshotPendingTest {
         val context = ElasticsearchFixture.newContext()
         val type = AggregateType(context, "aggregate")
         val store = store(context)
-        val rebuilds = store.rebuilds!!
+        val rebuilds = checkNotNull(store.rebuilds)
         rebuilds.claim(type, 3, SnapshotFill.SUBSCRIPTION)
         val ids = (0 until 5).map { "b$it" }
         ids.forEach { store.save(snapshot(type, it, 2, 3)) }
@@ -104,11 +104,11 @@ class ElasticsearchSnapshotPendingTest {
         // A rolling upgrade that raised the revision and set wait-for with it: the old node writes at none.
         val writer = store(context)
         val claimant = store(context, refresh = "wait-for")
-        claimant.rebuilds!!.claim(type, 3, SnapshotFill.SUBSCRIPTION)
+        checkNotNull(claimant.rebuilds).claim(type, 3, SnapshotFill.SUBSCRIPTION)
         claimant.save(snapshot(type, "w0", 2, 3)).assert().isTrue()
-        claimant.rebuilds!!.pending(type, 3, limit = 10).assert().isEmpty()
-        writer.rebuilds!!.rewrite(snapshot(type, "w0", 2, 2)).assert().isTrue()
-        claimant.rebuilds!!.pending(type, 3, limit = 10).map { it.id }.assert().containsExactly("w0")
+        checkNotNull(claimant.rebuilds).pending(type, 3, limit = 10).assert().isEmpty()
+        checkNotNull(writer.rebuilds).rewrite(snapshot(type, "w0", 2, 2)).assert().isTrue()
+        checkNotNull(claimant.rebuilds).pending(type, 3, limit = 10).map { it.id }.assert().containsExactly("w0")
     }
 
     @Test
@@ -129,14 +129,14 @@ class ElasticsearchSnapshotPendingTest {
         val context = ElasticsearchFixture.newContext()
         val type = AggregateType(context, "aggregate")
         val store = store(context)
-        val rebuilds = store.rebuilds!!
+        val rebuilds = checkNotNull(store.rebuilds)
         rebuilds.claim(type, 3, SnapshotFill.SUBSCRIPTION)
         store.save(snapshot(type, "e0", 2, 3)).assert().isTrue()
         val index = ElasticsearchFixture.names.snapshots(context, "aggregate")
         ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.await()
         // The refresh misses the index, as the search would: the table is found removed, and nothing is pending.
         rebuilds.pending(type, 3, limit = 10).assert().isEmpty()
-        rebuilds.table(type)!!.removed.assert().isTrue()
+        checkNotNull(rebuilds.table(type)).removed.assert().isTrue()
     }
 
     /** [delegate], refusing every refresh as Elasticsearch refuses one to an account without the privilege. */

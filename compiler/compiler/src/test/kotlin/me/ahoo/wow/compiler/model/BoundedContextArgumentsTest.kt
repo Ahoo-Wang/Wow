@@ -127,7 +127,7 @@ class BoundedContextArgumentsTest {
         domain.workingDir.walkTopDown().any { it.name == "CartModel.kt" }.assert().isTrue()
 
         // A service module, named by the option, whose domain's compiled context is on its class path.
-        val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop")
+        val options = modelOptions(module = null)
         val (service, serviceResult) = compileModelAgainst("generate", options, listOf(ledger), cart)
         serviceResult.exitCode.assert().withFailMessage { serviceResult.messages }
             .isEqualTo(KotlinCompilation.ExitCode.OK)

@@ -26,10 +26,7 @@ import org.junit.jupiter.api.Test
  */
 @OptIn(ExperimentalCompilerApi::class)
 class EscapedTypesTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     /** A counter whose package and classes have the names given, ordinary ones by default. */
     @Suppress("LongParameterList", "LongMethod")

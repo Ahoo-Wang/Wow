@@ -66,7 +66,7 @@ The host provides a `QueryApi` bean. Choose the caller with `of(caller)`, then r
 ```kotlin
 // The ordering api's generated view of the order's state: the read finds the aggregate from it.
 val orders = basket.bean<QueryApi>().of(alice).snapshots<OrderStateView>()
-val state = orders.state("client-alice-1")!!
+val state = checkNotNull(orders.state("client-alice-1"))
 state.scope.ownerId.assert().isEqualTo("alice")
 state.state.items.single().productId.assert().isEqualTo("mug")
 state.state.totalAmount.assert().isEqualByComparingTo("17.00")

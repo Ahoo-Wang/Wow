@@ -48,7 +48,7 @@ import java.util.UUID
  * What the differential tests share: a fresh aggregate type per test, its records saved to PostgreSQL and to the
  * in-memory reference, each [Side]'s reads, and [same], which runs one on both sides and compares the answers.
  */
-internal abstract class PostgresDifferentialFixtures {
+internal open class PostgresDifferentialFixtures {
     private val type = AggregateType("diff_" + UUID.randomUUID().toString().replace("-", "").take(12), "order")
 
     protected class Side(val backend: QueryBackend, val schema: QueryModelSchema) {
@@ -84,9 +84,11 @@ internal abstract class PostgresDifferentialFixtures {
             val orders = QueryFixtures.orders(type)
             val store = PostgresFixture.snapshotStore(type.context)
             orders.forEach { store.save(it) }
-            val postgres = PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type)
+            val postgres = checkNotNull(
+                PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type),
+            )
             val memory = InMemoryQueryStorage().also { storage -> orders.forEach(storage::save) }.binding(type)
-            Side(postgres!!.backend, QueryFixtures.schema(type, postgres!!.storage)) to
+            Side(postgres.backend, QueryFixtures.schema(type, postgres.storage)) to
                 Side(memory.backend, QueryFixtures.schema(type, memory.storage))
         }
     }

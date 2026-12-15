@@ -221,7 +221,7 @@ class KafkaRouterTest {
             Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
                 check(!killed) { "The node is gone." }
                 try {
-                    method.invoke(store, *(args ?: emptyArray()))
+                    method.invoke(store, *(args.orEmpty()))
                 } catch (failure: InvocationTargetException) {
                     throw failure.targetException
                 }

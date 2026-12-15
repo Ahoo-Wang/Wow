@@ -60,7 +60,7 @@ class PostgresFailureLedgerTenantIndexTest {
             "CREATE INDEX \"$index\" ON \"$table\" (service, subscription_context, subscription, tenant_id, context, " +
                 "aggregate, tenant_id, aggregate_id)",
         )
-        assertThrows<IllegalStateException> { ledger.createSchema() }.message!!.assert()
+        checkNotNull(assertThrows<IllegalStateException> { ledger.createSchema() }.message).assert()
             .contains("$index is CREATE INDEX", "tenant_id, context, aggregate, tenant_id, aggregate_id)", TENANT_INDEX)
         // The upgrade: drop it before the start, which creates it again.
         execute("DROP INDEX \"$index\"")

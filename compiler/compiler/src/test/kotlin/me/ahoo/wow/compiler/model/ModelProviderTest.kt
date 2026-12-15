@@ -36,10 +36,7 @@ import java.net.URLClassLoader
 /** Decisions D107 and D91: the module's binding index, and `@AggregateRoot(lifecycle)`. */
 @OptIn(ExperimentalCompilerApi::class)
 class ModelProviderTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "bank",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "bank-domain",
-    )
+    private val options = modelOptions("bank")
 
     private val account = SourceFile.kotlin(
         "Account.kt",
@@ -323,10 +320,7 @@ class ModelProviderTest {
         )
         val (compilation, result) = compileModel(
             "generate",
-            mapOf(
-                ModelSymbolProcessorProvider.CONTEXT_OPTION to "notes",
-                ModelSymbolProcessorProvider.MODULE_OPTION to "9-notes",
-            ),
+            modelOptions("notes", "9-notes"),
             note,
         )
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)

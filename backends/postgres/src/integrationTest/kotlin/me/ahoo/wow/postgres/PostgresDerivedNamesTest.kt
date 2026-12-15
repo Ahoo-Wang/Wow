@@ -469,8 +469,8 @@ class PostgresDerivedNamesTest {
                 val secondRef = AggregateType(context, second).ref("t", "id-2")
                 store.save(snapshot(firstRef)).assert().isTrue()
                 store.save(snapshot(secondRef)).assert().isTrue()
-                store.load(firstRef)!!.ref.assert().isEqualTo(firstRef)
-                store.load(secondRef)!!.ref.assert().isEqualTo(secondRef)
+                checkNotNull(store.load(firstRef)).ref.assert().isEqualTo(firstRef)
+                checkNotNull(store.load(secondRef)).ref.assert().isEqualTo(secondRef)
                 val validating = PostgresSnapshotStore(dataSource, context, ddl = Ddl.VALIDATE)
                 validating.createTable(first)
                 validating.createTable(second)
@@ -493,8 +493,8 @@ class PostgresDerivedNamesTest {
                 store.reserve(secondScope, "k-2", secondRef, ReservationAttempt.of("a-2", "r-2", 1), 5.minutes)
                     .assert().isNotNull()
                 val validating = PostgresReservationStore(dataSource, ddl = Ddl.VALIDATE)
-                validating.find(firstScope, "k-1")!!.owner.assert().isEqualTo(firstRef)
-                validating.find(secondScope, "k-2")!!.owner.assert().isEqualTo(secondRef)
+                checkNotNull(validating.find(firstScope, "k-1")).owner.assert().isEqualTo(firstRef)
+                checkNotNull(validating.find(secondScope, "k-2")).owner.assert().isEqualTo(secondRef)
             }
         },
     )

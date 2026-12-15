@@ -180,7 +180,7 @@ class KafkaSourcedSubscriptionTest {
         }
         // node-2 leaves: node-1 takes its partitions from their checkpoints.
         two.stop()
-        eventually { one.ownership!!.owned == (0 until PARTITIONS).toSet() }
+        eventually { checkNotNull(one.ownership).owned == (0 until PARTITIONS).toSet() }
         publish(topic, *refs.map { record(it, 3) }.toTypedArray())
         eventually { handled.size == refs.size * 3 }
         refs.forEach { versionsOf(it).assert().containsExactly(1, 2, 3) }
@@ -196,7 +196,7 @@ class KafkaSourcedSubscriptionTest {
             failing[parked] = 2
             publish(topic, record(parked, 1), record(other, 1), record(parked, 2), record(parked, 3), record(other, 2))
             eventually { ledger.parked(BOARD_ID, parked) != null && versionsOf(other) == listOf(1, 2) }
-            val entry = ledger.parked(BOARD_ID, parked)!!
+            val entry = checkNotNull(ledger.parked(BOARD_ID, parked))
             entry.fromVersion.assert().isEqualTo(2)
             entry.fromPosition.assert().isNotNull()
             versionsOf(parked).assert().containsExactly(1)
@@ -216,7 +216,7 @@ class KafkaSourcedSubscriptionTest {
         val gap = ORDER.ref("t", "o-gap")
         publish(topic, record(gap, 1), record(gap, 3))
         eventually { ledger.parked(BOARD_ID, gap) != null }
-        ledger.parked(BOARD_ID, gap)!!.fromVersion.assert().isEqualTo(2)
+        checkNotNull(ledger.parked(BOARD_ID, gap)).fromVersion.assert().isEqualTo(2)
         versionsOf(gap).assert().containsExactly(1)
         // The late record lands after the one that showed the gap: the retry re-scans the partition in version order.
         publish(topic, record(gap, 2), record(gap, 4))

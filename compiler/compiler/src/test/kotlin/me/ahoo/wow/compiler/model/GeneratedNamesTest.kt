@@ -26,10 +26,7 @@ import org.junit.jupiter.api.Test
  */
 @OptIn(ExperimentalCompilerApi::class)
 class GeneratedNamesTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     /** A domain declaring the names the generators write, each hiding Kotlin's in its package. */
     private val shadowing = SourceFile.kotlin(

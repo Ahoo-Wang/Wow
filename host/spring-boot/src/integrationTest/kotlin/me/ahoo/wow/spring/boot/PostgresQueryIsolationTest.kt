@@ -256,7 +256,7 @@ class PostgresQueryIsolationTest {
     private fun Host.openAccount(owner: String): String {
         val opened = post("/bank/account/open-account", """{"owner":"$owner"}""", COMMITTED)
         opened.status.assert().isEqualTo(200)
-        return opened.body!!["ref"]["id"].asString()
+        return checkNotNull(opened.body)["ref"]["id"].asString()
     }
 
     private fun eventually(condition: () -> Boolean) {

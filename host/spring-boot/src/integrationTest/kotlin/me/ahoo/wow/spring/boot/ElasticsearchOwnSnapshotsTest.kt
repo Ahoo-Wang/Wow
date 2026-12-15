@@ -111,7 +111,7 @@ class ElasticsearchOwnSnapshotsTest {
     private fun Host.balance(id: String): Long {
         val state = get("/bank/account/$id/state")
         state.status.assert().isEqualTo(200)
-        return state.body!!["state"]["balance"].asLong()
+        return checkNotNull(state.body)["state"]["balance"].asLong()
     }
 
     private fun Host.eventually(condition: () -> Boolean) {

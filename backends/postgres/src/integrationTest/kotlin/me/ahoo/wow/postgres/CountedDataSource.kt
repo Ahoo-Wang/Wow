@@ -46,13 +46,13 @@ class CountedDataSource(target: DataSource) {
             arrayOf(type),
             InvocationHandler { _, method, args ->
                 if (method.name == "prepareStatement") {
-                    prepared += args?.firstOrNull() as? String ?: ""
+                    prepared += (args?.firstOrNull() as? String).orEmpty()
                 }
                 if (method.name == "commit") {
                     committed.incrementAndGet()
                 }
                 val result = try {
-                    method.invoke(delegate, *(args ?: emptyArray()))
+                    method.invoke(delegate, *(args.orEmpty()))
                 } catch (failure: InvocationTargetException) {
                     throw failure.targetException
                 }

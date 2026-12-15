@@ -99,7 +99,7 @@ class PostgresSnapshotTableRemovedTest {
     private fun Host.open(): String {
         val opened = post("/bank/account/open-account", """{"owner":"removed"}""")
         opened.status.assert().isEqualTo(OK)
-        return opened.body!!["ref"]["id"].asString()
+        return checkNotNull(opened.body)["ref"]["id"].asString()
     }
 
     private fun Host.drop() {
@@ -129,8 +129,10 @@ class PostgresSnapshotTableRemovedTest {
     private fun Host.refused() {
         val answer = query()
         answer.status.assert().describedAs(answer.body.toString()).isEqualTo(CONFLICT)
-        answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
-        answer.body!!["detail"].asString().assert().contains("[bank.account]").contains("removed from the store ")
+        checkNotNull(answer.body)["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
+        checkNotNull(
+            answer.body
+        )["detail"].asString().assert().contains("[bank.account]").contains("removed from the store ")
     }
 
     private fun Host.eventually(condition: () -> Boolean) {

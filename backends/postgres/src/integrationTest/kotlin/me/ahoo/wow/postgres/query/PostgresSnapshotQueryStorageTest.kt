@@ -119,10 +119,10 @@ class PostgresSnapshotQueryStorageTest {
     @Test
     fun `a table not created yet is provisional and empty`(): Unit = runBlocking {
         val type = newType()
-        val binding = PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type)
-        val provisional = QueryFixtures.schema(type, binding!!.storage)
+        val binding = checkNotNull(PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type))
+        val provisional = QueryFixtures.schema(type, binding.storage)
         provisional.provisional.assert().isTrue()
-        val backend = binding!!.backend
+        val backend = binding.backend
         val status = QueryField("state.status")
         backend.list(QueryAdmission.Trusted.list(ListQuery(EqualFilter(status, "NEW")), provisional)).toList()
             .assert().isEmpty()
@@ -147,7 +147,7 @@ class PostgresSnapshotQueryStorageTest {
 
         // Once the aggregate's first snapshot creates the table, its catalog proves the facts.
         PostgresFixture.snapshotStore(type.context).save(QueryFixtures.snapshot(type, "a", """{"status":"NEW"}"""))
-        QueryFixtures.schema(type, binding!!.storage).provisional.assert().isFalse()
+        QueryFixtures.schema(type, binding.storage).provisional.assert().isFalse()
     }
 
     @Test
@@ -160,7 +160,7 @@ class PostgresSnapshotQueryStorageTest {
         // A store that checks refuses a table of another column type (#8546); one under none reads what it finds.
         val unchecked =
             PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context, PostgresQueryOptions(Ddl.NONE))
-        val schema = QueryFixtures.schema(type, unchecked.binding(type)!!.storage)
+        val schema = QueryFixtures.schema(type, checkNotNull(unchecked.binding(type)).storage)
         checkNotNull(schema.field(QueryField("version"))).capabilities
             .assert().containsExactly(QueryCapability.PRESENCE)
         checkNotNull(schema.field(QueryField("state.status"))).capabilities
@@ -238,7 +238,7 @@ class PostgresSnapshotQueryStorageTest {
             runCatching { backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema(type))).toList() }
                 .exceptionOrNull().assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
             // The query that missed it recorded it: the store serves it no more.
-            snapshots.table(type)!!.removed.assert().isTrue()
+            checkNotNull(snapshots.table(type)).removed.assert().isTrue()
             // One with no record does not exist yet: empty, as before, and the query makes no table for it.
             val unclaimed = AggregateType(type.context, "unclaimed")
             checkNotNull(queries.binding(unclaimed)).backend

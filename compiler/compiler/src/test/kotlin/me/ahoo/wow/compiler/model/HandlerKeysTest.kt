@@ -30,10 +30,7 @@ import org.junit.jupiter.api.TestFactory
  */
 @OptIn(ExperimentalCompilerApi::class)
 class HandlerKeysTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     /**
      * A cart whose commands are declared by [commands], with the further functions [root] and [state]; its root extends

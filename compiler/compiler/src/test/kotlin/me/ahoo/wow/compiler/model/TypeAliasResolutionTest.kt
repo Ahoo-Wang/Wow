@@ -289,10 +289,7 @@ class TypeAliasResolutionTest {
     @Suppress("LongMethod") // Real and aliased subscription sources, whole.
     @Test
     fun `subscription handlers whose state is a typealias should match the real state in the Manifest`() {
-        val options = mapOf(
-            ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-            ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-        )
+        val options = modelOptions()
         val shop = SourceFile.kotlin(
             "Shop.kt",
             """
@@ -393,10 +390,7 @@ class TypeAliasResolutionTest {
     @Suppress("LongMethod") // Refused state typealias fixtures, whole.
     @Test
     fun `subscription handlers whose state typealias is wrong or generic should be refused`() {
-        val options = mapOf(
-            ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-            ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-        )
+        val options = modelOptions()
         val broken = SourceFile.kotlin(
             "BrokenAliasSubscriptions.kt",
             """

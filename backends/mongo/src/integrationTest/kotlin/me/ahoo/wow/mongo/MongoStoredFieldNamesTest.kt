@@ -91,8 +91,10 @@ class MongoStoredFieldNamesTest {
         val ref = type.ref("tenant-1", "o-1")
         writeFixtures(context, type, ref)
 
-        val binding = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
-            .binding(type)!!
+        val binding = checkNotNull(
+            MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
+                .binding(type)
+        )
         val schema = DefaultQueryModelSchemaProvider(
             QuerySchemaContext(type, QueryModel.SNAPSHOT),
             emptyList(),
@@ -143,8 +145,10 @@ class MongoStoredFieldNamesTest {
         val ref = type.ref("tenant-1", "o-1")
         writeFixtures(context, type, ref)
 
-        val binding = MongoEventQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
-            .binding(type)!!
+        val binding = checkNotNull(
+            MongoEventQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
+                .binding(type)
+        )
         val schema = DefaultQueryModelSchemaProvider(
             QuerySchemaContext(type, QueryModel.EVENTS),
             emptyList(),

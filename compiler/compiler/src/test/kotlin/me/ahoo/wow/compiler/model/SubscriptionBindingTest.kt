@@ -44,10 +44,7 @@ import java.net.URLClassLoader
 /** The bindings of `@Projection`, `@Reactor` and `@Saga` processors (design 04 §1, decision D37). */
 @OptIn(ExperimentalCompilerApi::class)
 class SubscriptionBindingTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     private val processors = SourceFile.kotlin(
         "Processors.kt",

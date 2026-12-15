@@ -280,7 +280,7 @@ class ProducedEventsTest {
             fun onSourcing(event: Created) { log.add("created") }
             """.trimIndent(),
         )
-        val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop")
+        val options = modelOptions(module = null)
         val (compilation, result) = compileModel("generate", options, source, scenario)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         result.classLoader.loadClass("sample.ScenarioKt").getMethod("run").invoke(null)

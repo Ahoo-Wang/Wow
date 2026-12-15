@@ -99,9 +99,9 @@ class PostgresEventLogTest : EventLogSpec() {
         return PostgresEventLog(dataSource, context, partitions).also { it.createSchema() }
     }
 
-    private fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<Any?>) -> Any?): T = type.cast(
+    private fun <T : Any> proxy(type: Class<T>, delegate: T, intercept: (String, Array<out Any?>) -> Any?): T = type.cast(
         Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
-            val arguments = args ?: emptyArray()
+            val arguments = args.orEmpty()
             intercept(method.name, arguments) ?: try {
                 method.invoke(delegate, *arguments)
             } catch (thrown: InvocationTargetException) {

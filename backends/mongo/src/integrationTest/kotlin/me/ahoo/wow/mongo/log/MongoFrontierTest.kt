@@ -151,7 +151,7 @@ class MongoFrontierTest : MongoLogFixtures() {
             // A's next append lands in its open block, below the head: after the frontier all the same.
             val later = a.sequenceOf(stream("z", 1, aggregate = order))
             (later > start).assert().describedAs("$later lies after the frontier $start").isTrue()
-            (later < b.head(0)!!).assert().describedAs("$later lies below the head").isTrue()
+            (later < checkNotNull(b.head(0))).assert().describedAs("$later lies below the head").isTrue()
             b.tailed(start, "z").position.sequence.assert().isEqualTo(later)
         }
 

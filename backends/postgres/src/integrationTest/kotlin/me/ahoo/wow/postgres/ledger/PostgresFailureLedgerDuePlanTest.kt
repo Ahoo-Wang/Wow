@@ -132,7 +132,7 @@ class PostgresFailureLedgerDuePlanTest {
             setSubscription(1)
             setInt(4, entry.partition)
             setLong(5, NOW)
-            setLong(6, entry.nextAttemptAt!!)
+            setLong(6, checkNotNull(entry.nextAttemptAt))
             setRef(7, entry)
             setInt(11, PAGE)
             setArray(12, connection.createArrayOf("integer", later))

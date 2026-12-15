@@ -67,7 +67,7 @@ class MongoQueryIndexManagementTest : QueryIndexManagementSpec() {
     }
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
-        MongoSnapshotQueryStorage(client, MongoLogFixture.DATABASE, type.context).binding(type)!!
+        checkNotNull(MongoSnapshotQueryStorage(client, MongoLogFixture.DATABASE, type.context).binding(type))
 
     override fun queries(ddl: Ddl): SnapshotStoreQueries {
         val store =

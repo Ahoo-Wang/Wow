@@ -41,7 +41,7 @@ class PostgresIcuLocaleEventQueryBackendTest : EventQueryBackendSpec() {
     }
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
-        PostgresEventQueryStorage(PostgresIcuDatabase.dataSource, type.context).binding(type)!!
+        checkNotNull(PostgresEventQueryStorage(PostgresIcuDatabase.dataSource, type.context).binding(type))
 
     override suspend fun stamp(
         ref: AggregateRef,

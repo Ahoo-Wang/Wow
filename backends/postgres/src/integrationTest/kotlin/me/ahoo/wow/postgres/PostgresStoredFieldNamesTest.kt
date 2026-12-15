@@ -96,7 +96,7 @@ class PostgresStoredFieldNamesTest {
         val ref = type.ref("tenant-1", "o-1")
         writeFixtures(context, type, ref)
 
-        val binding = PostgresSnapshotQueryStorage(PostgresFixture.dataSource, context).binding(type)!!
+        val binding = checkNotNull(PostgresSnapshotQueryStorage(PostgresFixture.dataSource, context).binding(type))
         val schema = DefaultQueryModelSchemaProvider(
             QuerySchemaContext(type, QueryModel.SNAPSHOT),
             emptyList(),

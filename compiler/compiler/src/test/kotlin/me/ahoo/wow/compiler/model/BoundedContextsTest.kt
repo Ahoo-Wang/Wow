@@ -50,7 +50,7 @@ class BoundedContextsTest {
 
     @Test
     fun `a context option whose name breaks the rule should fail the compilation`() {
-        val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "Store_Front")
+        val options = modelOptions("Store_Front", module = null)
         val (_, result) = compileModel("generate", options, cart)
         result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
         result.messages.assert().contains("KSP option wow.context: context name \"Store_Front\" is not valid")

@@ -28,10 +28,7 @@ import org.junit.jupiter.api.Test
  */
 @OptIn(ExperimentalCompilerApi::class)
 class ServiceRouteWireNamesTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-server",
-    )
+    private val options = modelOptions(module = "shop-server")
 
     private fun routes(vararg functions: String) = SourceFile.kotlin(
         "Storefront.kt",

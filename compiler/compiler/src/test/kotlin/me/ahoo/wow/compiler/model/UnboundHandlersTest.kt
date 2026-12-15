@@ -32,7 +32,7 @@ import org.junit.jupiter.api.Test
  */
 @OptIn(ExperimentalCompilerApi::class)
 class UnboundHandlersTest {
-    private val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop")
+    private val options = modelOptions(module = null)
 
     private fun cart(rest: String, members: String = ""): SourceFile = SourceFile.kotlin(
         "Cart.kt",

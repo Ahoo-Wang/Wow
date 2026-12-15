@@ -63,11 +63,11 @@ class PostgresFailureLedgerTest : FailureLedgerSpec() {
         billing.list(PROJECTION).assert().isEmpty()
         billing.resolveAnywhere(PROJECTION, ref).assert().isNull()
         billing.park(ParkedAggregate(PROJECTION, ref, 0, 5, "other", 8)).assert().isTrue()
-        orders.parked(PROJECTION, ref)!!.fromVersion.assert().isEqualTo(3)
+        checkNotNull(orders.parked(PROJECTION, ref)).fromVersion.assert().isEqualTo(3)
         orders.list(PROJECTION).map { it.reason }.assert().containsExactly("boom")
         orders.list(PROJECTION, after = AggregateType("shared", "a").ref("t", "a")).size.assert().isEqualTo(1)
-        orders.resolveAnywhere(PROJECTION, ref)!!.reason.assert().isEqualTo("boom")
-        billing.parked(PROJECTION, ref)!!.reason.assert().isEqualTo("other")
+        checkNotNull(orders.resolveAnywhere(PROJECTION, ref)).reason.assert().isEqualTo("boom")
+        checkNotNull(billing.parked(PROJECTION, ref)).reason.assert().isEqualTo("other")
     }
 
     @Test
@@ -76,7 +76,9 @@ class PostgresFailureLedgerTest : FailureLedgerSpec() {
         ledger.createSchema()
         val ref = AggregateType("ledger", "order").ref("tenant", "last-retry-" + System.nanoTime())
         ledger.park(ParkedAggregate(PROJECTION, ref, 0, 1, "failed", 7)).assert().isTrue()
-        ledger.amend(PROJECTION, ref, ParkedAmendment.ClaimRetry(0, 42))!!.lastRetryAt.assert().isEqualTo(42L)
+        checkNotNull(
+            ledger.amend(PROJECTION, ref, ParkedAmendment.ClaimRetry(0, 42))
+        ).lastRetryAt.assert().isEqualTo(42L)
         PostgresFixture.dataSource.connection.use { connection ->
             connection.prepareStatement("SELECT last_retry_at FROM ledger_last_retry_at WHERE aggregate_id = ?").use {
                 it.setString(1, ref.id)

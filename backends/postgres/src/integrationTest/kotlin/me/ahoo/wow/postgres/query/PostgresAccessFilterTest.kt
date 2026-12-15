@@ -92,7 +92,7 @@ class PostgresAccessFilterTest : AccessFilterSpec() {
     override val keepsUnstamped: Boolean = false
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
-        PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type)!!
+        checkNotNull(PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type))
 
     /**
      * The reads of the gained attribute `org` a row compares: a policy's `IS_NULL`, its negation and an equality, as
