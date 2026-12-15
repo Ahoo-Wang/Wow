@@ -1376,17 +1376,36 @@ test('cpuLayout gives a paired MongoDB suite a CPU each, a paired PostgreSQL sui
     );
     assert.deepEqual(
       cpuLayout(definition, 8),
-      { load: '7', bus: '6', store: '5', server: '0-4' },
+      { load: '6-7', bus: '5', store: '3-4', server: '0-2' },
+      name,
+    );
+    assert.deepEqual(
+      cpuLayout(definition, 16),
+      { load: '12-15', bus: '10-11', store: '6-9', server: '0-5' },
       name,
     );
   }
-  for (const [name, definition] of pg)
+  for (const [name, definition] of pg) {
     assert.deepEqual(
       cpuLayout(definition, 4),
       // Kafka, which neither server of the Axon comparison uses, does not run there.
       { load: '2-3', server: '0-1' },
       name,
     );
+    if (name === 'axon-pg') {
+      assert.deepEqual(
+        cpuLayout(definition, 8),
+        { load: '6-7', store: '4-5', server: '0-3' },
+        name,
+      );
+    } else if (name === 'e1-pg-uniform') {
+      assert.deepEqual(
+        cpuLayout(definition, 8),
+        { load: '6-7', bus: '5', store: '3-4', server: '0-2' },
+        name,
+      );
+    }
+  }
   // A sessions suite whose arm uses Kafka has it on the generator's CPUs.
   assert.deepEqual(
     cpuLayout(

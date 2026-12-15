@@ -305,10 +305,15 @@ test("a raw run's store is on the CPUs its paired suites give it: mongod alone, 
     server: '0,2',
   });
   assert.deepEqual(rawCpus(measured, 'postgres'), { load: '3', server: '0-1' });
-  assert.deepEqual(rawCpus({ load: '7', server: '0-6' }, 'mongo'), {
-    load: '7',
-    store: '5',
-    server: '0,1,2,3,4,6',
+  assert.deepEqual(rawCpus({ load: '6-7', server: '0-5' }, 'mongo'), {
+    load: '6-7',
+    store: '3-4',
+    server: '0,1,2,5',
+  });
+  assert.deepEqual(rawCpus({ load: '6-7', server: '0-5' }, 'postgres'), {
+    load: '6-7',
+    store: '3-4',
+    server: '0,1,2,5',
   });
   assert.deepEqual(rawCpus({}, 'mongo'), {});
   assert.ok(

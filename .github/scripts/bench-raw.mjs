@@ -60,8 +60,30 @@ export function rawSuites(HEAD_PG, HEAD_MONGO) {
  * the last); below four CPUs, as it is.
  */
 export function rawCpus(cpuset, backend) {
-  const total = Number(cpuset.load) + 1;
+  const lastLoad = Number(
+    String(cpuset.load ?? '')
+      .split('-')
+      .at(-1),
+  );
+  const total = lastLoad + 1;
   if (!(total >= 4) || !cpuset.server) return cpuset;
+  if (total >= 8) {
+    const loadCount = Math.floor(total / 4);
+    const storeCount = Math.floor(total / 4);
+    const busCount = Math.max(1, Math.floor(total / 8));
+    const storeStart = total - loadCount - busCount - storeCount;
+    const storeEnd = storeStart + storeCount - 1;
+    const storeSet = new Set();
+    for (let c = storeStart; c <= storeEnd; c++) storeSet.add(c);
+    const others = [...Array(total - loadCount).keys()].filter(
+      cpu => !storeSet.has(cpu),
+    );
+    return {
+      ...cpuset,
+      store: storeCount === 1 ? `${storeStart}` : `${storeStart}-${storeEnd}`,
+      server: others.join(','),
+    };
+  }
   if (backend === 'mongo') {
     const store = total - 3;
     const others = [...Array(total - 1).keys()].filter(cpu => cpu !== store);
