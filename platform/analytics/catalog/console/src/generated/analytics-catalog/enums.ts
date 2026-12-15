@@ -9,12 +9,16 @@ export const AnalyticsCatalogEnumWordingKeys = {
   ANALYTICS_CATALOG_COMMAND_RESULT__STATUS: 'AnalyticsCatalogCommandResult.status',
   /** Values: `'accepted' | 'committed' | 'handled'` */
   ANALYTICS_CATALOG_HOP__STAGE: 'AnalyticsCatalogHop.stage',
-  /** Values: `'INNER' | 'LEFT'` */
-  DATASET_DEFINITION__JOINS__KIND: 'DatasetDefinition.joins.kind',
+  /** Values: `'PRIMARY' | 'INNER' | 'LEFT'` */
+  DATASET_ARTIFACT__ACCESS_SOURCES__ROLE: 'DatasetArtifact.accessSources.role',
   /** Values: `'CATALOG_HOSTED' | 'APP_EMBEDDED'` */
   DATASET_DISTRIBUTION__SERVING_MODE: 'DatasetDistribution.servingMode',
+  /** Values: `'INNER' | 'LEFT'` */
+  DATASET_JOIN_KIND: 'DatasetJoinKind',
   /** Values: `'DRAFT' | 'PUBLISHED' | 'RETIRED' | 'NEEDS_REVISION'` */
   DATASET_STATE__STATUS: 'DatasetState.status',
+  /** Values: `'MASK_COLUMNS' | 'RESTRICT' | 'REFERENCE_ONLY'` */
+  JOIN_ACCESS_MODE: 'JoinAccessMode',
   /** Values: `'display' | 'confidential'` */
   SENSITIVITY_LEVEL: 'SensitivityLevel',
   /** Values: `'ANALYST' | 'WOW'` */

@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.domain.warehouse
 
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
+import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
 
@@ -125,4 +126,12 @@ data class CatalogRow(
      * `state.wallets.{key}.label`, `body.sku`), as `wow_catalog.declared_paths` records them (#7829).
      */
     val declaredPaths: List<String> = emptyList(),
+    /** Declared + built-in access attributes whose `access_<name>` columns exist on the table. */
+    val accessAttributes: List<SourceAccessAttribute> = emptyList(),
+    /** Read access policy mode (`"declarative"`, `"delegated"`, or empty). */
+    val accessPolicyMode: String = "",
+    /** Deterministic SHA-256 hex digest of the declarative read rule, or empty. */
+    val accessPolicyDigest: String = "",
+    /** Canonical JSON IR of the declarative read rule, or empty. */
+    val accessPolicyRule: String = "",
 )

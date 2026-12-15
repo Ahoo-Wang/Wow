@@ -294,6 +294,10 @@ class Source(private val state: SourceState) {
     private fun adopted(connection: String, engine: String, table: WarehouseTable, row: CatalogRow): Decision {
         val unchanged = state.kind == SourceKind.WOW && !state.enrichmentLost && !state.missing &&
             state.enrichment?.fingerprint == row.fingerprint && state.enrichment?.writtenAt == row.writtenAt &&
+            state.enrichment?.accessAttributes == row.accessAttributes &&
+            state.enrichment?.accessPolicyMode == row.accessPolicyMode &&
+            state.enrichment?.accessPolicyDigest == row.accessPolicyDigest &&
+            state.enrichment?.accessPolicyRule == row.accessPolicyRule &&
             state.tableUuid == table.uuid && state.columns == table.columns &&
             state.declaredPaths == row.declaredPaths
         if (unchanged) {
@@ -321,6 +325,10 @@ class Source(private val state: SourceState) {
                     writtenAt = row.writtenAt,
                     eventRevisions = row.eventRevisions,
                     access = row.access,
+                    accessAttributes = row.accessAttributes,
+                    accessPolicyMode = row.accessPolicyMode,
+                    accessPolicyDigest = row.accessPolicyDigest,
+                    accessPolicyRule = row.accessPolicyRule,
                 ),
                 tenantColumn = row.tenantColumn,
                 ownerColumn = row.ownerColumn.ifEmpty { null },

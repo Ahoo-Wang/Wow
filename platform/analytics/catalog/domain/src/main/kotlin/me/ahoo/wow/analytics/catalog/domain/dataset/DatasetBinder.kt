@@ -17,6 +17,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceKind
 import me.ahoo.wow.analytics.catalog.api.source.SourceStatus
@@ -31,6 +32,8 @@ internal data class BoundJoin(
     val source: BoundSource,
     val kind: DatasetJoinKind,
     val on: List<Pair<DatasetExpression.Ref, DatasetExpression.Ref>>,
+    val accessMode: JoinAccessMode = if (kind == DatasetJoinKind.LEFT) JoinAccessMode.MASK_COLUMNS else JoinAccessMode.RESTRICT,
+    val allowUnmatched: Boolean = kind == DatasetJoinKind.LEFT,
 )
 
 /**
@@ -80,6 +83,12 @@ internal object DatasetBinder {
     const val SPACE: String = "space_id"
     val SCOPE: Set<String> = setOf(TENANT, OWNER, SPACE)
 
+    /** Reserved column-name prefix for hidden access columns inlined into compiled wide-table views. */
+    const val HIDDEN_ACCESS_PREFIX: String = "__access_"
+    private const val POLICY_RULE = "policy"
+    private const val ACCESS_COLUMN = "access"
+    private const val ACCESS_ATTR_PREFIX = "access_"
+
     private val NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
     /**
@@ -109,7 +118,7 @@ internal object DatasetBinder {
                 problems += "The alias ${source.alias} names one source only."
             } else {
                 val state = sources[source.sourceId]
-                forbidden = forbidden || state != null && governs(state)
+                forbidden = forbidden || state != null && unbindableGoverned(state)
                 val unusable = unusable(source.sourceId, state, approvedOnly)
                 if (unusable != null) problems += unusable else aliases[source.alias] = BoundSource(source.alias, source.sourceId, state!!)
             }
@@ -203,19 +212,40 @@ internal object DatasetBinder {
                 }
             }
             val source = aliases[join.alias]
+            val effectiveMode = join.accessMode ?: if (join.kind == DatasetJoinKind.LEFT) {
+                JoinAccessMode.MASK_COLUMNS
+            } else {
+                JoinAccessMode.RESTRICT
+            }
+            if (join.kind == DatasetJoinKind.INNER && effectiveMode == JoinAccessMode.MASK_COLUMNS) {
+                problems += "$what uses MASK_COLUMNS, which is only allowed on a LEFT JOIN."
+            }
+            val effectiveAllowUnmatched = join.kind == DatasetJoinKind.LEFT && join.allowUnmatched
             if (source != null && keys.size == join.on.size && subject != null) {
                 tenantProblem(source, keys, aliases, subject)?.let { problems += "$what $it" }
                 val sensitive = sensitiveRefs(keys.flatMap { listOf(it.first, it.second) }, aliases)
-                if (sensitive.isNotEmpty()) {
+                if (effectiveMode == JoinAccessMode.REFERENCE_ONLY) {
+                    val rightSensitive = sensitiveRefs(keys.map { it.second }, aliases)
+                    if (rightSensitive.isNotEmpty()) {
+                        problems += "$what uses REFERENCE_ONLY and cannot key on sensitive values $rightSensitive."
+                    }
+                    val aggregate = source.state.enrichment?.let { "${it.context}.${it.aggregate}" } ?: source.id
+                    approvals += "$what exempts row-level access policy (REFERENCE_ONLY) on $aggregate."
+                } else if (sensitive.isNotEmpty()) {
                     approvals += "$what keys on the sensitive values $sensitive."
                 }
-                joins += BoundJoin(source, join.kind, keys)
+                joins += BoundJoin(source, join.kind, keys, effectiveMode, effectiveAllowUnmatched)
             }
             joined += join.alias
         }
         definition.sources.map { it.alias }.filter { it !in joined }.distinct().forEach {
             problems += "The source $it is never joined."
         }
+
+        val referenceOnlyAliases = joins.filter { it.accessMode == JoinAccessMode.REFERENCE_ONLY }
+            .mapTo(HashSet()) { it.source.alias }
+        // Check for hidden __access_<a>_<attr> column name collisions across governed sources.
+        checkHiddenAccessCollisions(subject, joins, problems)
 
         // The columns: each from a source's value or computed from them, its protection from its lineage.
         val columns = mutableListOf<BoundColumn>()
@@ -225,6 +255,8 @@ internal object DatasetBinder {
             val what = "The column ${column.name}"
             when {
                 !NAME.matches(column.name) -> problems += "$what is not a name: letters, digits and _."
+                column.name.startsWith(HIDDEN_ACCESS_PREFIX) ->
+                    problems += "$what uses the reserved prefix $HIDDEN_ACCESS_PREFIX."
                 column.name in SCOPE -> problems += "$what is the subject's scope column, which the dataset has already."
                 !names.add(column.name) -> problems += "$what is declared once only."
             }
@@ -243,6 +275,13 @@ internal object DatasetBinder {
             val computed = column.from == null
             val lineage = DatasetLineage.of(expression, aliases, keepMask = !computed)
             val sensitive = sensitiveRefs(expression.refs(), aliases)
+            val refOnlySensitive = expression.refs().filter { it.alias in referenceOnlyAliases }
+                .filter { DatasetLineage.of(it, aliases, keepMask = false) != null }
+            if (refOnlySensitive.isNotEmpty() ||
+                (column.sensitivity?.level != null && expression.refs().any { it.alias in referenceOnlyAliases })
+            ) {
+                problems += "$what reads a REFERENCE_ONLY source and cannot project sensitive value ${column.name}."
+            }
             if (computed && sensitive.isNotEmpty()) {
                 approvals += "$what computes from the sensitive values $sensitive."
             }
@@ -282,6 +321,11 @@ internal object DatasetBinder {
         val filters = definition.filters.mapIndexedNotNull { index, filter ->
             val what = "The filter ${index + 1}"
             parse(filter, what)?.let { resolve(it, joined, what) }?.also { expression ->
+                val refOnlySensitive = expression.refs().filter { it.alias in referenceOnlyAliases }
+                    .filter { DatasetLineage.of(it, aliases, keepMask = false) != null }
+                if (refOnlySensitive.isNotEmpty()) {
+                    problems += "$what uses a REFERENCE_ONLY source and cannot filter on sensitive values $refOnlySensitive."
+                }
                 val sensitive = sensitiveRefs(expression.refs(), aliases)
                 if (sensitive.isNotEmpty()) {
                     approvals += "$what reads the sensitive values $sensitive."
@@ -319,7 +363,7 @@ internal object DatasetBinder {
         state.missing -> "The source $id's table is gone."
         state.status == SourceStatus.DRAFT -> "The source $id is a draft: it is reviewed first."
         approvedOnly && !state.approved -> "The source $id awaits an approver's approval."
-        governs(state) -> governed(id, state)
+        unbindableGoverned(state) -> governed(id, state)
         else -> null
     }
 
@@ -327,8 +371,44 @@ internal object DatasetBinder {
      * Whether [state] is a Wow table whose aggregate's rows an access policy decides: only its service says an
      * aggregate is read by the default rule, so a row that does not say reads as a policy's.
      */
-    private fun governs(state: SourceState): Boolean =
+    internal fun governs(state: SourceState): Boolean =
         state.exists && state.kind == SourceKind.WOW && state.enrichment?.access != DEFAULT_RULE
+
+    /** Whether a governed Wow source lacks usable `access_attributes` metadata or physical `access`/`access_*` columns. */
+    private fun unbindableGoverned(state: SourceState): Boolean {
+        if (!governs(state)) return false
+        val enrichment = state.enrichment ?: return true
+        if (enrichment.access != POLICY_RULE) return true
+        if (enrichment.accessAttributes.isEmpty()) return true
+        val columnNames = state.columns.mapTo(HashSet()) { it.name }
+        if (ACCESS_COLUMN !in columnNames) return true
+        return enrichment.accessAttributes.any { "$ACCESS_ATTR_PREFIX${it.name}" !in columnNames }
+    }
+
+    private fun checkHiddenAccessCollisions(
+        subject: BoundSource?,
+        joins: List<BoundJoin>,
+        problems: MutableList<String>,
+    ) {
+        val seen = HashMap<String, String>()
+        val governedSources = buildList {
+            if (subject != null && governs(subject.state)) add(subject)
+            joins.filter { it.accessMode != JoinAccessMode.REFERENCE_ONLY && governs(it.source.state) }
+                .forEach { add(it.source) }
+        }
+        governedSources.forEach { bound ->
+            val rawName = "${HIDDEN_ACCESS_PREFIX}${bound.alias}__raw"
+            seen.put(rawName, bound.alias)?.let { prev ->
+                problems += "Hidden access column $rawName collides between aliases $prev and ${bound.alias}."
+            }
+            bound.state.enrichment?.accessAttributes.orEmpty().forEach { attr ->
+                val attrCol = "${HIDDEN_ACCESS_PREFIX}${bound.alias}_${attr.name}"
+                seen.put(attrCol, bound.alias)?.let { prev ->
+                    problems += "Hidden access column $attrCol collides between aliases $prev and ${bound.alias}."
+                }
+            }
+        }
+    }
 
     /**
      * Why the Wow source [id] ([state]) is not one a dataset of the catalog reads: its aggregate's rows are read by

@@ -38,6 +38,9 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.peer.PeerDiscovery` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.peer.PeerTargets` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.peer.PeerDiscoveryConfig` | class | `wow-spi` |
+| `me.ahoo.wow.query.dataset.DatasetJoinAccessMode` | class | `wow-query` |
+| `me.ahoo.wow.query.dataset.DatasetAccessSourceRole` | class | `wow-query` |
+| `me.ahoo.wow.query.dataset.QueryDatasetAccessSource` | class | `wow-query` |
 | `me.ahoo.wow.query.dataset.DatasetVisibility` | interface | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetAccess` | class | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetScope` | class | `wow-query` |

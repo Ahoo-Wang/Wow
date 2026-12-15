@@ -32,6 +32,10 @@ data class CatalogSensitive(
 @InternalWowApi
 data class CatalogReference(val path: String, val context: String, val aggregate: String)
 
+/** An access attribute whose computed `access_<name>` column exists on the table: its [name], [type], and [multiple]. */
+@InternalWowApi
+data class CatalogAccessAttribute(val name: String, val type: String, val multiple: Boolean = false)
+
 /**
  * What the Sink adds to the warehouse's own metadata of one of its tables, one row of `wow_catalog`
  * ([ClickHouseCatalog]): who the table is of, by the Manifest and never by its name.
@@ -69,6 +73,10 @@ data class CatalogEntry(
     val columnsHash: String,
     val access: String = "",
     val declaredPaths: List<String> = emptyList(),
+    val accessAttributes: List<CatalogAccessAttribute> = emptyList(),
+    val accessPolicyMode: String = "",
+    val accessPolicyDigest: String = "",
+    val accessPolicyRule: String = "",
 ) {
     val fingerprint: String by lazy {
         ClickHouseCatalog.sha256(
@@ -81,6 +89,10 @@ data class CatalogEntry(
                     columnsHash,
                     access,
                     declaredPaths,
+                    accessAttributes.map { listOf(it.name, it.type, it.multiple) },
+                    accessPolicyMode,
+                    accessPolicyDigest,
+                    accessPolicyRule,
                 ),
             ),
         )
@@ -124,6 +136,18 @@ object ClickHouseCatalog {
     /** The column of declared schema sub-paths inside JSON document columns (#7829). */
     const val DECLARED_PATHS: String = "declared_paths"
 
+    /** The column of access attributes whose computed `access_<name>` columns exist on the table. */
+    const val ACCESS_ATTRIBUTES: String = "access_attributes"
+
+    /** The read access policy mode (`"declarative"`, `"delegated"`, or empty when ungoverned/unknown). */
+    const val ACCESS_POLICY_MODE: String = "access_policy_mode"
+
+    /** Deterministic SHA-256 hex digest of the canonical declarative read rule, or empty. */
+    const val ACCESS_POLICY_DIGEST: String = "access_policy_digest"
+
+    /** Canonical JSON IR of the declarative read rule, or empty when delegated/ungoverned. */
+    const val ACCESS_POLICY_RULE: String = "access_policy_rule"
+
     /** The columns of `wow_catalog`, in order, with their ClickHouse types. */
     val COLUMNS: List<ClickHouseColumn> = listOf(
         ClickHouseColumn("format", "UInt32"),
@@ -148,6 +172,10 @@ object ClickHouseCatalog {
         ClickHouseColumn("columns_hash", "String"),
         ClickHouseColumn("access", "LowCardinality(String)"),
         ClickHouseColumn(DECLARED_PATHS, "Array(String)"),
+        ClickHouseColumn(ACCESS_ATTRIBUTES, "Array(Tuple(name String, type String, multiple Bool))"),
+        ClickHouseColumn(ACCESS_POLICY_MODE, "LowCardinality(String)"),
+        ClickHouseColumn(ACCESS_POLICY_DIGEST, "String"),
+        ClickHouseColumn(ACCESS_POLICY_RULE, "String"),
         ClickHouseColumn("written_at", "DateTime64(3, 'UTC') DEFAULT now64(3)"),
         ClickHouseColumn("writer", "String MATERIALIZED currentUser()"),
     )
@@ -199,6 +227,14 @@ object ClickHouseCatalog {
             put("columns_hash", entry.columnsHash)
             put("access", entry.access)
             putArray(DECLARED_PATHS).apply { entry.declaredPaths.forEach(::add) }
+            putArray(ACCESS_ATTRIBUTES).apply {
+                entry.accessAttributes.forEach {
+                    addObject().put("name", it.name).put("type", it.type).put("multiple", it.multiple)
+                }
+            }
+            put(ACCESS_POLICY_MODE, entry.accessPolicyMode)
+            put(ACCESS_POLICY_DIGEST, entry.accessPolicyDigest)
+            put(ACCESS_POLICY_RULE, entry.accessPolicyRule)
         },
     )
 

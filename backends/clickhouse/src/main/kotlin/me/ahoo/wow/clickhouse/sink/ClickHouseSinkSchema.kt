@@ -270,7 +270,9 @@ class ClickHouseSinkSchema(
             add(
                 ClickHouseObject(
                     stateFlat,
-                    FLAT_SYSTEM_COLUMNS + flatColumns.map { ClickHouseColumn(it.name, it.type) }
+                    FLAT_SYSTEM_COLUMNS +
+                        accessColumns.map { ClickHouseColumn(it.name, it.type) } +
+                        flatColumns.map { ClickHouseColumn(it.name, it.type) },
                 )
             )
         }
@@ -317,8 +319,9 @@ class ClickHouseSinkSchema(
 
     private fun settings(): String = "SETTINGS non_replicated_deduplication_window = $deduplicationWindow"
 
-    private fun flatSelect(): List<String> = (FLAT_SYSTEM_COLUMNS.map { it.name } + flatColumns.map { it.name })
-        .map(::identifier)
+    private fun flatSelect(): List<String> =
+        (FLAT_SYSTEM_COLUMNS.map { it.name } + accessColumns.map { it.name } + flatColumns.map { it.name })
+            .map(::identifier)
 
     override fun toString(): String = "ClickHouseSinkSchema($database.${prefixOf(type)})"
 
@@ -446,6 +449,9 @@ class ClickHouseSinkSchema(
          * with the access attributes after it, which a dataset bound to [type] reads its rows by.
          */
         fun stateOf(type: AggregateType): String = nameOf(type, STATE)
+
+        /** The name of [type]'s `_state_flat` view, reading `_state FINAL` with access and flat columns. */
+        fun stateFlatOf(type: AggregateType): String = nameOf(type, STATE_FLAT)
 
         /** The names of every table and view of [type], whether it keeps its history or not. */
         fun namesOf(type: AggregateType): List<String> = SUFFIXES.map { nameOf(type, it) }

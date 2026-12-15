@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
@@ -30,16 +31,26 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetServingMode
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetStorage
+import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.accessPolicy
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
+import me.ahoo.wow.query.policy.AccessRuleJson
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalWowApi::class)
@@ -179,5 +190,114 @@ class PublishedDatasetDescriptorsTest {
         DatasetPublicationsRoute.matchesIfNoneMatch(listOf("\"0-old\""), "\"1-abc\"").assert().isFalse()
         PublishedDatasetAccessSource("o", "shop", "order").alias.assert().isEqualTo("o")
         PublishedDatasetMetric(name = "gmv", metric = "SUM", field = "amount").name.assert().isEqualTo("gmv")
+    }
+
+    private data class SampleOrder(val id: String)
+
+    private val sampleOrderRule = accessPolicy<SampleOrder> {
+        read(AccessAttribute.single<SampleOrder, String>("region", String::class.java) eq callerClaim("dept"))
+        write(denyAll())
+    }.readRule!!
+
+    @Test
+    fun `accessSources should round-trip into QueryDataset with declarative IR while hiding __access_ columns from schema`() {
+        val orderRule = sampleOrderRule
+        val artifact = sampleArtifact().copy(
+            accessSources = listOf(
+                PublishedDatasetAccessSource(
+                    alias = "o",
+                    context = "shop",
+                    aggregate = "order",
+                    role = DatasetAccessRole.PRIMARY,
+                    accessMode = JoinAccessMode.RESTRICT,
+                    accessColumnPrefix = "__access_o_",
+                    rawAccessColumn = "__access_o__raw",
+                    attributes = listOf(SourceAccessAttribute("region", "string", false)),
+                    dependentColumns = listOf("order_id", "amount"),
+                    ownership = "owner",
+                    policyMode = "declarative",
+                    policyDigest = AccessRuleJson.digest(orderRule),
+                    policyRule = AccessRuleJson.toCanonicalJson(orderRule),
+                ),
+                PublishedDatasetAccessSource(
+                    alias = "c",
+                    context = "crm",
+                    aggregate = "customer",
+                    role = DatasetAccessRole.LEFT,
+                    accessMode = JoinAccessMode.MASK_COLUMNS,
+                    allowUnmatched = true,
+                    accessColumnPrefix = "__access_c_",
+                    rawAccessColumn = "__access_c__raw",
+                    dependentColumns = listOf("phone"),
+                    ownership = "tenant",
+                    policyMode = "delegated",
+                ),
+                PublishedDatasetAccessSource(
+                    alias = "r",
+                    context = "ref",
+                    aggregate = "country",
+                    role = DatasetAccessRole.INNER,
+                    accessMode = JoinAccessMode.REFERENCE_ONLY,
+                ),
+            ),
+        )
+        val descriptor = PublishedDatasetDescriptors.fromArtifact(artifact)
+        descriptor.schema.fields.keys.none { it.startsWith("__access_") }.assert().isTrue()
+        val sources = PublishedDatasetDescriptors.toQueryDataset(descriptor).scope.accessSources
+        sources.size.assert().isEqualTo(3)
+        sources[0].aggregate.assert().isEqualTo(AggregateType("shop", "order"))
+        sources[0].role.assert().isEqualTo(DatasetAccessSourceRole.PRIMARY)
+        sources[0].accessRule.assert().isEqualTo(orderRule)
+        sources[1].mode.assert().isEqualTo(DatasetJoinAccessMode.MASK_COLUMNS)
+        sources[1].accessRule.assert().isNull()
+        sources[1].ownership.assert().isEqualTo(Ownership.TENANT)
+        sources[2].role.assert().isEqualTo(DatasetAccessSourceRole.INNER)
+        sources[2].mode.assert().isEqualTo(DatasetJoinAccessMode.REFERENCE_ONLY)
+        sources[2].accessColumnPrefix.assert().isNull()
+    }
+
+    @Test
+    fun `ClickHouseWarehouseCatalog catalogRowOf should parse access_attributes and policy metadata`() {
+        val node = WowJson.mapper.readTree(
+            """
+            {
+              "database": "default",
+              "table": "shop__order__state_flat",
+              "table_uuid": "00000000-0000-0000-0000-000000000001",
+              "role": "state_flat",
+              "service": "eshop",
+              "context": "shop",
+              "aggregate": "order",
+              "ownership": "owner",
+              "tenant_column": "tenant_id",
+              "owner_column": "owner_id",
+              "space_column": "space_id",
+              "sensitive": [],
+              "references": [],
+              "event_revisions": {},
+              "fingerprint": "fp1",
+              "columns_hash": "ch1",
+              "written_at": "2026-12-15 00:00:00.000",
+              "writer": "sink",
+              "access": "policy",
+              "declared_paths": ["amount"],
+              "access_attributes": [
+                {"name": "region", "type": "string", "multiple": false},
+                {"name": "tags", "type": "string", "multiple": true}
+              ],
+              "access_policy_mode": "declarative",
+              "access_policy_digest": "abc123",
+              "access_policy_rule": "{\"kind\":\"allow\"}"
+            }
+            """.trimIndent(),
+        )
+        val row = ClickHouseWarehouseCatalog.catalogRowOf(node)
+        row.accessAttributes.assert().containsExactly(
+            SourceAccessAttribute("region", "string", false),
+            SourceAccessAttribute("tags", "string", true),
+        )
+        row.accessPolicyMode.assert().isEqualTo("declarative")
+        row.accessPolicyDigest.assert().isEqualTo("abc123")
+        row.accessPolicyRule.assert().isEqualTo("{\"kind\":\"allow\"}")
     }
 }

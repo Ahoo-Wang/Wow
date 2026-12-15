@@ -324,7 +324,9 @@ internal class QueryResolver(
     }
 
     private fun elementMatch(expression: ElementMatchFilter, at: At): FilterExpression {
-        if (expression.field == DatasetAccess.FIELD) return datasetAccess(expression, at)
+        if (expression.field == DatasetAccess.FIELD || DatasetAccess.aliasOf(expression.field) != null) {
+            return datasetAccess(expression, at)
+        }
         val reference = reference(expression.field, at.scope, expression.requiredCapability())
         requireValid(!at.metric) { QueryViolation.MetricFilterElementMatch }
         val container = register(reference, at.scope)
@@ -342,14 +344,20 @@ internal class QueryResolver(
      * vocabulary and passed on as the policy compiled it.
      */
     private fun datasetAccess(expression: ElementMatchFilter, at: At): FilterExpression {
-        val bound = (schema.profile as? DatasetQueryModelProfile)?.dataset?.scope?.access
-        requireValid(at.trusted && !at.metric && at.scope === ROOT && bound != null) {
-            QueryViolation.UnknownField(DatasetAccess.FIELD)
+        val dataset = (schema.profile as? DatasetQueryModelProfile)?.dataset
+        val alias = DatasetAccess.aliasOf(expression.field)
+        val recognized = if (alias == null) {
+            dataset?.scope?.access != null
+        } else {
+            dataset?.scope?.accessSources?.any { it.alias == alias } == true
+        }
+        requireValid(at.trusted && !at.metric && at.scope === ROOT && recognized) {
+            QueryViolation.UnknownField(expression.field)
         }
         requireValid(schema.storage.datasetAccess != SupportMode.NONE) {
             QueryViolation.StorageUnsupported("the access attributes of a dataset's aggregate")
         }
-        return ElementMatchFilter(DatasetAccess.FIELD, DatasetAccess.requireComparisons(expression.predicate))
+        return ElementMatchFilter(expression.field, DatasetAccess.requireComparisons(expression.predicate))
     }
 
     /**

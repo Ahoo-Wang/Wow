@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.exactHavingOperand
+import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryViolation
 import java.math.BigDecimal
@@ -59,22 +60,32 @@ internal class ClickHouseAggregationCompiler(
     table: ClickHouseTable,
     private val source: String,
     access: ClickHouseDatasetAccess? = null,
+    private val dataset: QueryDataset? = null,
 ) {
     private val parameters = SqlParameters()
-    private val filters = ClickHouseFilterCompiler(admitted, table, parameters, access)
+    private val plan = ClickHouseAccessPlan.of(
+        dataset,
+        admitted,
+        table,
+        source,
+        parameters,
+        access,
+        admitted.query.filter
+    )
+    private val filters = ClickHouseFilterCompiler(admitted, plan.effectiveTable, parameters, access)
     private val query = admitted.query
     private val aliases: Set<String> = (query.groupBy.map { it.alias } + query.metrics.map { it.alias }).toSet()
-    private val groupNames: List<String> = query.groupBy.indices.map { table.ownName("__g$it", aliases) }
-    private val metricNames: List<String> = query.metrics.indices.map { table.ownName("__m$it", aliases) }
+    private val groupNames: List<String> = query.groupBy.indices.map { plan.effectiveTable.ownName("__g$it", aliases) }
+    private val metricNames: List<String> = query.metrics.indices.map { plan.effectiveTable.ownName("__m$it", aliases) }
 
     /**
      * The columns that order an ANY, FIRST or LAST tie: the dataset's identity, or none without one. Each as its field
      * orders it ([TypedColumn.compared]): a UUID or an Enum by its text, not by its native order.
      */
-    private val tieKey: List<String> = admitted.aggregationTieKey.map { table.column(it.path).compared }
+    private val tieKey: List<String> = admitted.aggregationTieKey.map { plan.effectiveTable.column(it.path).compared }
 
     /** The inner column counting a group's rows, when a narrow integer sum needs its bound ([bounded]). */
-    private val rowsName: String? = table.ownName("__rows", aliases).takeIf {
+    private val rowsName: String? = plan.effectiveTable.ownName("__rows", aliases).takeIf {
         query.metrics.any { it is AggregationMetric.Numeric && it.narrowSum() }
     }
 
@@ -101,8 +112,8 @@ internal class ClickHouseAggregationCompiler(
         val sql = buildString {
             append("SELECT ").append(outer.joinToString(", "))
             append(" FROM (SELECT ").append(inner.joinToString(", "))
-            append(" FROM ").append(source)
-            append(" WHERE ").append(filters.compile(query.filter))
+            append(" FROM ").append(plan.fromSource)
+            append(" WHERE ").append(plan.where)
             if (query.groupBy.isNotEmpty()) {
                 append(" GROUP BY ").append(groupNames.joinToString(", "))
             }

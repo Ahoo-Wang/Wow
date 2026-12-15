@@ -284,6 +284,24 @@ public abstract interface class me/ahoo/wow/query/cache/SnapshotWriteCheckpoint 
 	public abstract fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class me/ahoo/wow/query/dataset/DatasetAccessSourceRole : java/lang/Enum {
+	public static final field INNER Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;
+	public static final field LEFT Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;
+	public static final field PRIMARY Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;
+	public static fun values ()[Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;
+}
+
+public final class me/ahoo/wow/query/dataset/DatasetJoinAccessMode : java/lang/Enum {
+	public static final field MASK_COLUMNS Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;
+	public static final field REFERENCE_ONLY Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;
+	public static final field RESTRICT Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;
+	public static fun values ()[Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;
+}
+
 public abstract interface class me/ahoo/wow/query/dataset/DatasetVisibility {
 	public static final field Companion Lme/ahoo/wow/query/dataset/DatasetVisibility$Companion;
 	public static final field DEFAULT Lme/ahoo/wow/query/dataset/DatasetVisibility;
@@ -340,10 +358,50 @@ public final class me/ahoo/wow/query/dataset/QueryDatasetAccess$Companion {
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/dataset/QueryDatasetAccess;
 }
 
+public final class me/ahoo/wow/query/dataset/QueryDatasetAccessSource {
+	public static final field Companion Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAccessColumnPrefix ()Ljava/lang/String;
+	public final fun getAccessRule ()Lme/ahoo/wow/api/access/AccessRule;
+	public final fun getAggregate ()Lme/ahoo/wow/api/aggregate/AggregateType;
+	public final fun getAlias ()Ljava/lang/String;
+	public final fun getAllowUnmatched ()Z
+	public final fun getDependentColumns ()Ljava/util/Set;
+	public final fun getMode ()Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;
+	public final fun getOwnership ()Lme/ahoo/wow/api/aggregate/Ownership;
+	public final fun getRawAccessColumn ()Ljava/lang/String;
+	public final fun getRole ()Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;
+	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;Z)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;ZLjava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;ZLjava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;ZLjava/lang/String;Ljava/lang/String;Ljava/util/Set;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;ZLjava/lang/String;Ljava/lang/String;Ljava/util/Set;Lme/ahoo/wow/api/access/AccessRule;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public static final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;ZLjava/lang/String;Ljava/lang/String;Ljava/util/Set;Lme/ahoo/wow/api/access/AccessRule;Lme/ahoo/wow/api/aggregate/Ownership;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/query/dataset/QueryDatasetAccessSource$Companion {
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;Z)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;ZLjava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;ZLjava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;ZLjava/lang/String;Ljava/lang/String;Ljava/util/Set;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;ZLjava/lang/String;Ljava/lang/String;Ljava/util/Set;Lme/ahoo/wow/api/access/AccessRule;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public final fun of (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;ZLjava/lang/String;Ljava/lang/String;Ljava/util/Set;Lme/ahoo/wow/api/access/AccessRule;Lme/ahoo/wow/api/aggregate/Ownership;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+	public static synthetic fun of$default (Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource$Companion;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;ZLjava/lang/String;Ljava/lang/String;Ljava/util/Set;Lme/ahoo/wow/api/access/AccessRule;Lme/ahoo/wow/api/aggregate/Ownership;ILjava/lang/Object;)Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;
+}
+
 public final class me/ahoo/wow/query/dataset/QueryDatasetBuilder {
 	public fun <init> (Lme/ahoo/wow/api/aggregate/AggregateType;)V
 	public fun <init> (Lme/ahoo/wow/api/read/DatasetName;)V
 	public final fun access (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun accessSource (Lme/ahoo/wow/query/dataset/QueryDatasetAccessSource;)V
 	public final fun build ()Lme/ahoo/wow/query/dataset/QueryDataset;
 	public final fun eventTime (Ljava/lang/String;)V
 	public final fun field (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
@@ -467,6 +525,7 @@ public final class me/ahoo/wow/query/dataset/QueryDatasetScope {
 	public static final field Companion Lme/ahoo/wow/query/dataset/QueryDatasetScope$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAccess ()Lme/ahoo/wow/query/dataset/QueryDatasetAccess;
+	public final fun getAccessSources ()Ljava/util/List;
 	public final fun getFields ()Ljava/util/List;
 	public final fun getFixedTenantId ()Ljava/lang/String;
 	public final fun getOwner ()Lme/ahoo/wow/api/query/QueryField;
@@ -480,6 +539,7 @@ public final class me/ahoo/wow/query/dataset/QueryDatasetScope {
 	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/dataset/QueryDatasetScope;
 	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Z)Lme/ahoo/wow/query/dataset/QueryDatasetScope;
 	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;ZLme/ahoo/wow/query/dataset/QueryDatasetAccess;)Lme/ahoo/wow/query/dataset/QueryDatasetScope;
+	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;ZLme/ahoo/wow/query/dataset/QueryDatasetAccess;Ljava/util/List;)Lme/ahoo/wow/query/dataset/QueryDatasetScope;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -490,7 +550,8 @@ public final class me/ahoo/wow/query/dataset/QueryDatasetScope$Companion {
 	public final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/dataset/QueryDatasetScope;
 	public final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Z)Lme/ahoo/wow/query/dataset/QueryDatasetScope;
 	public final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;ZLme/ahoo/wow/query/dataset/QueryDatasetAccess;)Lme/ahoo/wow/query/dataset/QueryDatasetScope;
-	public static synthetic fun of$default (Lme/ahoo/wow/query/dataset/QueryDatasetScope$Companion;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;ZLme/ahoo/wow/query/dataset/QueryDatasetAccess;ILjava/lang/Object;)Lme/ahoo/wow/query/dataset/QueryDatasetScope;
+	public final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;ZLme/ahoo/wow/query/dataset/QueryDatasetAccess;Ljava/util/List;)Lme/ahoo/wow/query/dataset/QueryDatasetScope;
+	public static synthetic fun of$default (Lme/ahoo/wow/query/dataset/QueryDatasetScope$Companion;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;ZLme/ahoo/wow/query/dataset/QueryDatasetAccess;Ljava/util/List;ILjava/lang/Object;)Lme/ahoo/wow/query/dataset/QueryDatasetScope;
 }
 
 public final class me/ahoo/wow/query/dataset/QueryDatasetSource {

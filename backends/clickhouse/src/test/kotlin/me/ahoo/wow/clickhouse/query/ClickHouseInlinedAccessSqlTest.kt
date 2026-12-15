@@ -1,0 +1,562 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.clickhouse.query
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.ContainsAllFilter
+import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
+import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.IsEmptyFilter
+import me.ahoo.wow.api.query.IsNotNullFilter
+import me.ahoo.wow.api.query.IsNullFilter
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.MatchNoneFilter
+import me.ahoo.wow.api.query.NorFilter
+import me.ahoo.wow.api.query.OrFilter
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Queryable
+import me.ahoo.wow.api.query.StartsWithFilter
+import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.admission.AdmittedQuery
+import me.ahoo.wow.query.backend.BackendPage
+import me.ahoo.wow.query.backend.CursorPositionCodec
+import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.backend.QueryBackend
+import me.ahoo.wow.query.dataset.DatasetAccess
+import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
+import me.ahoo.wow.query.dataset.DefaultDatasetQueryGateway
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
+import me.ahoo.wow.query.policy.QueryPolicy
+import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.schema.QueryModelSchemaProvider
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.json.WowJson
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.ObjectNode
+import java.time.Duration
+
+/**
+ * Verifies ClickHouse SQL compilation for wide-table views with inlined `__access_*` hidden columns,
+ * single-aggregate `_state_flat` direct pushdown (eliminating outer semi-joins), and all `JoinAccessMode` modes.
+ */
+class ClickHouseInlinedAccessSqlTest {
+    private val orderType = AggregateType("shop", "order")
+    private val customerType = AggregateType("crm", "customer")
+    private val storeType = AggregateType("org", "store")
+
+    private val wideTable = ClickHouseTable(
+        database = "wow_datasets",
+        name = "ds_bi_orders_v1",
+        engine = "View",
+        columns = listOf(
+            ClickHouseColumn("tenant_id", "String"),
+            ClickHouseColumn("order_id", "String"),
+            ClickHouseColumn("amount", "Int64"),
+            ClickHouseColumn("vip_level", "Nullable(String)"),
+            ClickHouseColumn("tags", "Array(String)"),
+            ClickHouseColumn("store_name", "Nullable(String)"),
+            ClickHouseColumn("__access_o__raw", "String"),
+            ClickHouseColumn("__access_o_department", "Nullable(String)"),
+            ClickHouseColumn("__access_c__raw", "Nullable(String)"),
+            ClickHouseColumn("__access_c_region", "Nullable(String)"),
+        ),
+    )
+
+    private val stateFlatTable = ClickHouseTable(
+        database = "wow",
+        name = "shop__order__state_flat",
+        engine = "View",
+        columns = listOf(
+            ClickHouseColumn("tenant_id", "String"),
+            ClickHouseColumn("aggregate_id", "String"),
+            ClickHouseColumn("amount", "Int64"),
+            ClickHouseColumn("access", "String"),
+            ClickHouseColumn("access_owner", "Nullable(String)"),
+            ClickHouseColumn("access_space", "Nullable(String)"),
+            ClickHouseColumn("access_department", "Nullable(String)"),
+        ),
+    )
+
+    private fun wideDataset(vararg sources: QueryDatasetAccessSource): QueryDataset =
+        QueryDataset.of(AggregateType("bi", "orders")) {
+            tenant("tenant_id")
+            identity("order_id")
+            storage(WowJson.mapper.createObjectNode().put("table", "wow_datasets.ds_bi_orders_v1"))
+            sources.forEach(::accessSource)
+            field("tenant_id") {
+                types(QueryValueType.STRING)
+                nullable(false)
+            }
+            field("order_id") {
+                types(QueryValueType.STRING)
+                nullable(false)
+            }
+            field("amount") {
+                types(QueryValueType.INTEGER)
+                nullable(false)
+            }
+            field("vip_level") {
+                types(QueryValueType.STRING)
+                nullable(true)
+            }
+            field("tags") {
+                items { types(QueryValueType.STRING) }
+            }
+            field("store_name") {
+                types(QueryValueType.STRING)
+                nullable(true)
+            }
+        }
+
+    private fun schemaOf(dataset: QueryDataset, table: ClickHouseTable): QueryModelSchema {
+        val storage = ClickHouseDatasetStorage.of(dataset, "wow")
+        val metadata = ClickHouseTableMetadata(Duration.ofMinutes(1)) { table }
+        val adapter = ClickHouseQuerySchemaAdapter(dataset, storage, metadata)
+        return ClickHouseQueryFixtures.schema(adapter, dataset)
+    }
+
+    private class CapturingBackend(override val aggregateType: AggregateType) : QueryBackend {
+        override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
+        var lastList: AdmittedQuery<ListQuery>? = null
+        var lastAggregate: AdmittedQuery<AggregationQuery>? = null
+
+        override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> {
+            lastList = query
+            return emptyFlow()
+        }
+
+        override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage =
+            error("unused")
+
+        override suspend fun count(query: AdmittedQuery<CountQuery>): Long = 0L
+
+        override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> {
+            lastAggregate = query
+            return emptyFlow()
+        }
+    }
+
+    private fun admitList(
+        dataset: QueryDataset,
+        schema: QueryModelSchema,
+        policyFilter: FilterExpression,
+        callerFilter: FilterExpression = MatchAllFilter,
+    ): AdmittedQuery<ListQuery> = runBlocking {
+        val backend = CapturingBackend(dataset.name)
+        val gw = DefaultDatasetQueryGateway(
+            dataset = dataset,
+            backend = backend,
+            schemaProvider = object : QueryModelSchemaProvider {
+                override suspend fun schema(): QueryModelSchema = schema
+            },
+            policies = listOf(QueryPolicy { _, _ -> policyFilter }),
+        )
+        gw.list(ListQuery(callerFilter), QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))).toList()
+        checkNotNull(backend.lastList)
+    }
+
+    private fun admitAggregate(
+        dataset: QueryDataset,
+        schema: QueryModelSchema,
+        policyFilter: FilterExpression,
+        query: AggregationQuery,
+    ): AdmittedQuery<AggregationQuery> = runBlocking {
+        val backend = CapturingBackend(dataset.name)
+        val gw = DefaultDatasetQueryGateway(
+            dataset = dataset,
+            backend = backend,
+            schemaProvider = object : QueryModelSchemaProvider {
+                override suspend fun schema(): QueryModelSchema = schema
+            },
+            policies = listOf(QueryPolicy { _, _ -> policyFilter }),
+        )
+        gw.aggregate(query, QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))).toList()
+        checkNotNull(backend.lastAggregate)
+    }
+
+    @Test
+    fun `single-aggregate _state_flat pushes predicate directly onto access columns without semi-join`() {
+        val dataset = QueryDataset.of(AggregateType("bi", "order_flat")) {
+            tenant("tenant_id")
+            identity("aggregate_id")
+            access("shop.order", "aggregate_id")
+            storage(WowJson.mapper.createObjectNode().put("table", "wow.shop__order__state_flat"))
+            field("tenant_id") {
+                types(QueryValueType.STRING)
+                nullable(false)
+            }
+            field("aggregate_id") {
+                types(QueryValueType.STRING)
+                nullable(false)
+            }
+            field("amount") {
+                types(QueryValueType.INTEGER)
+                nullable(false)
+            }
+        }
+        val schema = schemaOf(dataset, stateFlatTable)
+        val admitted = admitList(
+            dataset = dataset,
+            schema = schema,
+            policyFilter = AndFilter(
+                listOf(
+                    TenantIdFilter("t1"),
+                    DatasetAccess.restriction(EqualFilter(QueryField("department"), "sales")),
+                ),
+            ),
+        )
+        val access = ClickHouseDatasetAccess(
+            dataset = dataset,
+            database = "wow",
+            state = ClickHouseTableMetadata(Duration.ofMinutes(1)) { stateFlatTable },
+            storage = ClickHouseDatasetStorage.of(dataset, "wow"),
+        )
+        runBlocking { access.load() }
+        val sql = ClickHouseFilterCompiler(admitted, stateFlatTable, SqlParameters(), access)
+            .compile(admitted.query.filter)
+        sql.assert()
+            .contains("`access` != ''")
+            .contains("`access_department` IN ({p")
+            .doesNotContain("IN (SELECT")
+            .doesNotContain("__state FINAL")
+    }
+
+    @Test
+    fun `wide-table INNER JOIN pushes both source predicates directly onto hidden access columns without semi-join`() {
+        val dataset = wideDataset(
+            QueryDatasetAccessSource.of(
+                alias = "o",
+                aggregate = orderType,
+                role = DatasetAccessSourceRole.PRIMARY,
+                mode = DatasetJoinAccessMode.RESTRICT,
+                allowUnmatched = false,
+                accessColumnPrefix = "__access_o_",
+                rawAccessColumn = "__access_o__raw",
+                dependentColumns = setOf("order_id", "amount"),
+            ),
+            QueryDatasetAccessSource.of(
+                alias = "c",
+                aggregate = customerType,
+                role = DatasetAccessSourceRole.INNER,
+                mode = DatasetJoinAccessMode.RESTRICT,
+                allowUnmatched = false,
+                accessColumnPrefix = "__access_c_",
+                rawAccessColumn = "__access_c__raw",
+                dependentColumns = setOf("vip_level", "tags"),
+            ),
+        )
+        val schema = schemaOf(dataset, wideTable)
+        val filter = AndFilter(
+            listOf(
+                TenantIdFilter("t1"),
+                DatasetAccess.sourceRestriction("o", EqualFilter(QueryField("department"), "sales")),
+                DatasetAccess.sourceRestriction("c", EqualFilter(QueryField("region"), "east")),
+            ),
+        )
+        val admitted = admitList(dataset, schema, policyFilter = filter)
+        val params = SqlParameters()
+        val plan = ClickHouseAccessPlan.of(dataset, admitted, wideTable, wideTable.qualifiedName, params, null)
+        plan.hasMaskedColumns.assert().isFalse()
+        plan.fromSource.assert().isEqualTo(wideTable.qualifiedName)
+        plan.where.assert()
+            .contains("`__access_o__raw` != ''")
+            .contains("`__access_o_department` IN (")
+            .contains("`__access_c__raw`")
+            .contains("`__access_c_region` IN (")
+            .doesNotContain("IN (SELECT")
+    }
+
+    private fun leftMaskWideDataset() = wideDataset(
+        QueryDatasetAccessSource.of(
+            "o",
+            orderType,
+            DatasetAccessSourceRole.PRIMARY,
+            DatasetJoinAccessMode.RESTRICT,
+            false,
+            "__access_o_",
+            "__access_o__raw",
+            setOf("order_id", "amount"),
+        ),
+        QueryDatasetAccessSource.of(
+            "c",
+            customerType,
+            DatasetAccessSourceRole.LEFT,
+            DatasetJoinAccessMode.MASK_COLUMNS,
+            true,
+            "__access_c_",
+            "__access_c__raw",
+            setOf("vip_level", "tags"),
+        ),
+        QueryDatasetAccessSource.of(
+            "s",
+            storeType,
+            DatasetAccessSourceRole.LEFT,
+            DatasetJoinAccessMode.REFERENCE_ONLY,
+            true,
+            dependentColumns = setOf("store_name"),
+        ),
+    )
+
+    @Test
+    fun `wide-table LEFT JOIN MASK_COLUMNS wraps right columns and preserves main-table WHERE`() {
+        val dataset = leftMaskWideDataset()
+        val policyFilter = AndFilter(
+            listOf(
+                TenantIdFilter("t1"),
+                DatasetAccess.sourceRestriction("o", EqualFilter(QueryField("department"), "sales")),
+                DatasetAccess.sourceRestriction("c", InFilter(QueryField("region"), listOf("east"))),
+            ),
+        )
+        val admitted = admitAggregate(
+            dataset = dataset,
+            schema = schemaOf(dataset, wideTable),
+            policyFilter = policyFilter,
+            query = AggregationQuery(
+                filter = EqualFilter(QueryField("vip_level"), "S"),
+                metrics = listOf(
+                    AggregationMetric.Numeric(
+                        AggregationFunction.SUM,
+                        AggregationExpression.Field(QueryField("amount")),
+                        "gmv",
+                    ),
+                ),
+            ),
+        )
+        val stmt = ClickHouseAggregationCompiler(admitted, wideTable, wideTable.qualifiedName, dataset = dataset)
+            .compile(GroupWindow.All)
+        stmt.sql.assert()
+            .contains("`__access_o_department` IN (")
+            .contains(
+                "if(ifNull((isNotNull(`__access_c__raw`) AND `__access_c__raw` != '' AND (`__access_c_region` IN (",
+            )
+            .contains("`vip_level`, NULL) AS `vip_level`")
+            .contains("`tags`, emptyArrayString()) AS `tags`")
+            .contains("`vip_level` = ")
+            .doesNotContain("IN (SELECT")
+    }
+
+    @Test
+    fun `wide-table LEFT JOIN RESTRICT supports allowUnmatched true and false`() {
+        fun compileRestrict(allowUnmatched: Boolean, rightPredicate: FilterExpression): String {
+            val dataset = wideDataset(
+                QueryDatasetAccessSource.of(
+                    alias = "c",
+                    aggregate = customerType,
+                    role = DatasetAccessSourceRole.LEFT,
+                    mode = DatasetJoinAccessMode.RESTRICT,
+                    allowUnmatched = allowUnmatched,
+                    accessColumnPrefix = "__access_c_",
+                    rawAccessColumn = "__access_c__raw",
+                    dependentColumns = setOf("vip_level"),
+                ),
+            )
+            val schema = schemaOf(dataset, wideTable)
+            val admitted = admitList(
+                dataset = dataset,
+                schema = schema,
+                policyFilter = DatasetAccess.sourceRestriction("c", rightPredicate),
+            )
+            val plan = ClickHouseAccessPlan.of(
+                dataset,
+                admitted,
+                wideTable,
+                wideTable.qualifiedName,
+                SqlParameters(),
+                null
+            )
+            return plan.where
+        }
+
+        // allowUnmatched = true -> isNull(__access_c__raw) OR (__access_c__raw != '' AND pred)
+        compileRestrict(true, EqualFilter(QueryField("region"), "east")).assert()
+            .contains("isNull(`__access_c__raw`) OR")
+            .contains("`__access_c_region` IN (")
+        // allowUnmatched = true with Denied right predicate still preserves unmatched rows.
+        compileRestrict(true, MatchNoneFilter).assert().contains("isNull(`__access_c__raw`)")
+        // allowUnmatched = false -> isNotNull(__access_c__raw) AND __access_c__raw != '' AND pred
+        compileRestrict(false, EqualFilter(QueryField("region"), "east")).assert()
+            .contains("isNotNull(`__access_c__raw`) AND `__access_c__raw` != ''")
+            .doesNotContain("isNull(`__access_c__raw`) OR")
+        compileRestrict(false, MatchAllFilter).assert().contains("isNotNull(`__access_c__raw`)")
+        compileRestrict(false, MatchNoneFilter).assert().isEqualTo("0")
+    }
+
+    @Test
+    fun `declaring a field with reserved __access_ prefix is rejected by QueryDataset`() {
+        assertThrows<IllegalArgumentException> {
+            QueryDataset.of(AggregateType("bi", "bad")) {
+                tenant("tenant_id")
+                field("tenant_id") { types(QueryValueType.STRING) }
+                field("__access_o_department") { types(QueryValueType.STRING) }
+            }
+        }.message.assert().contains("__access_")
+    }
+
+    private fun nonNullMaskFixture(): Pair<ClickHouseTable, QueryDataset> {
+        val table = ClickHouseTable(
+            database = "bi",
+            name = "ds_non_null",
+            engine = "View",
+            columns = listOf(
+                ClickHouseColumn("tenant_id", "String"),
+                ClickHouseColumn("order_id", "String"),
+                ClickHouseColumn("amount", "Int64"),
+                ClickHouseColumn("tier", "LowCardinality(String)"),
+                ClickHouseColumn("city", "String"),
+                ClickHouseColumn("__access_o__raw", "String"),
+                ClickHouseColumn("__access_o_department", "Nullable(String)"),
+                ClickHouseColumn("__access_c__raw", "Nullable(String)"),
+                ClickHouseColumn("__access_c_region", "Nullable(String)"),
+            ),
+        )
+        val dataset = QueryDataset.of(AggregateType("bi", "non_null_mask")) {
+            tenant("tenant_id")
+            identity("order_id")
+            storage(WowJson.mapper.createObjectNode().put("table", "bi.ds_non_null"))
+            accessSource(
+                QueryDatasetAccessSource.of(
+                    "o",
+                    orderType,
+                    DatasetAccessSourceRole.PRIMARY,
+                    DatasetJoinAccessMode.RESTRICT,
+                    false,
+                    "__access_o_",
+                    "__access_o__raw",
+                    setOf("order_id", "amount"),
+                ),
+            )
+            accessSource(
+                QueryDatasetAccessSource.of(
+                    "c",
+                    customerType,
+                    DatasetAccessSourceRole.LEFT,
+                    DatasetJoinAccessMode.MASK_COLUMNS,
+                    true,
+                    "__access_c_",
+                    "__access_c__raw",
+                    setOf("tier", "city"),
+                ),
+            )
+            field("tenant_id") { types(QueryValueType.STRING) }
+            field("order_id") { types(QueryValueType.STRING) }
+            field("amount") { types(QueryValueType.INTEGER) }
+            field("tier") { types(QueryValueType.STRING) }
+            field("city") { types(QueryValueType.STRING) }
+        }
+        return table to dataset
+    }
+
+    @Test
+    fun `ClickHouseAccessPlan wraps LowCardinality and non-null masked columns and rejects missing hidden columns`() {
+        val (nonNullTable, dataset) = nonNullMaskFixture()
+        val schema = schemaOf(dataset, nonNullTable)
+        val masked = admitList(
+            dataset = dataset,
+            schema = schema,
+            policyFilter = AndFilter(
+                listOf(
+                    DatasetAccess.sourceRestriction("o", EqualFilter(QueryField("department"), "sales")),
+                    DatasetAccess.sourceRestriction("o", EqualFilter(QueryField("department"), "ops")),
+                    DatasetAccess.sourceRestriction("c", EqualFilter(QueryField("region"), "east")),
+                ),
+            ),
+        )
+        val plan = ClickHouseAccessPlan.of(
+            dataset,
+            masked,
+            nonNullTable,
+            nonNullTable.qualifiedName,
+            SqlParameters(),
+            null,
+        )
+        plan.hasMaskedColumns.assert().isTrue()
+        plan.effectiveTable.column("tier").type.assert().isEqualTo("LowCardinality(Nullable(String))")
+        plan.effectiveTable.column("city").type.assert().isEqualTo("Nullable(String)")
+
+        val allowAll = admitList(
+            dataset = dataset,
+            schema = schema,
+            policyFilter = AndFilter(
+                listOf(
+                    DatasetAccess.sourceRestriction("o", MatchAllFilter),
+                    DatasetAccess.sourceRestriction("c", MatchAllFilter),
+                ),
+            ),
+        )
+        val unmaskedPlan = ClickHouseAccessPlan.of(
+            dataset,
+            allowAll,
+            nonNullTable,
+            nonNullTable.qualifiedName,
+            SqlParameters(),
+            null,
+        )
+        unmaskedPlan.hasMaskedColumns.assert().isFalse()
+        unmaskedPlan.where.assert().isEqualTo("1")
+
+        val brokenTable = ClickHouseTable(
+            database = "bi",
+            name = "ds_missing",
+            engine = "View",
+            columns = listOf(ClickHouseColumn("tenant_id", "String"), ClickHouseColumn("order_id", "String")),
+        )
+        assertThrows<RuntimeException> {
+            ClickHouseAccessPlan.of(dataset, allowAll, brokenTable, brokenTable.qualifiedName, SqlParameters(), null)
+        }.message.assert().contains("__access_o__raw")
+    }
+
+    @Test
+    fun `AccessPredicates hasColumns verifies every supported filter operator`() {
+        val allOperators = AndFilter(
+            listOf(
+                MatchAllFilter,
+                MatchNoneFilter,
+                EqualFilter(QueryField("department"), "sales"),
+                InFilter(QueryField("department"), listOf("sales")),
+                ContainsAllFilter(QueryField("department"), listOf("sales")),
+                StartsWithFilter(QueryField("department"), "sa"),
+                IsEmptyFilter(QueryField("department")),
+                IsNullFilter(QueryField("department")),
+                IsNotNullFilter(QueryField("department")),
+                ExistsFilter(QueryField("department")),
+                OrFilter(listOf(EqualFilter(QueryField("department"), "a"))),
+                NorFilter(listOf(EqualFilter(QueryField("department"), "b"))),
+            ),
+        )
+        AccessPredicates.hasColumns(allOperators, wideTable, "__access_o_").assert().isTrue()
+        AccessPredicates.hasColumns(EqualFilter(QueryField("unknown_attr"), "x"), wideTable, "__access_o_")
+            .assert().isFalse()
+    }
+}

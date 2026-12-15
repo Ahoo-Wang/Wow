@@ -104,8 +104,9 @@ class ClickHouseDatasetSources(
     private fun provisionalTablesOf(schema: ClickHouseSinkSchema): List<Pair<String, ClickHouseTable>> {
         val stateColumns =
             ClickHouseSinkSchema.STATE_COLUMNS + schema.computed.map { ClickHouseColumn(it.name, it.type) }
-        val flatColumns =
-            ClickHouseSinkSchema.FLAT_SYSTEM_COLUMNS + schema.flatColumns.map { ClickHouseColumn(it.name, it.type) }
+        val flatColumns = ClickHouseSinkSchema.FLAT_SYSTEM_COLUMNS +
+            schema.accessColumns.map { ClickHouseColumn(it.name, it.type) } +
+            schema.flatColumns.map { ClickHouseColumn(it.name, it.type) }
         return listOf(
             schema.stateFlat to ClickHouseTable(database, schema.stateFlat, VIEW_ENGINE, flatColumns),
             schema.state to ClickHouseTable(database, schema.state, REPLACING_ENGINE, stateColumns),

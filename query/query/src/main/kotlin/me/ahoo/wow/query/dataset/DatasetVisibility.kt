@@ -45,6 +45,7 @@ fun interface DatasetVisibility {
                 caller.crossTenant?.covers(fixed) ?: (caller.tenantId == null || caller.tenantId == fixed)
             tenant && (
                 scope.access != null ||
+                    scope.accessSources.isNotEmpty() ||
                     (caller.principal.ownerId == null || scope.owner != null) &&
                     (caller.principal.spaceId == null || scope.space != null)
                 )

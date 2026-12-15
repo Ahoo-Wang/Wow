@@ -14,10 +14,13 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetServingMode
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
+import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetDescriptor
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSchema
@@ -25,10 +28,16 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetStorage
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
+import me.ahoo.wow.query.policy.AccessRuleJson
 import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
 import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.query.schema.QueryValueType
@@ -114,7 +123,7 @@ internal object PublishedDatasetDescriptors {
                 table = "${artifact.database}.${artifact.view}",
                 deduplicate = PublishedDatasetStorage.DEDUPLICATE_NONE,
             ),
-            accessSources = emptyList(),
+            accessSources = artifact.accessSources,
             metrics = emptyList(),
             catalogVersion = artifact.version,
             channel = channel,
@@ -150,6 +159,9 @@ internal object PublishedDatasetDescriptors {
             )
             // Protection is compiled from wow_catalog's lineage, where loosening takes an approver.
             lineage(QueryDatasetLineage.DECLARED)
+            descriptor.accessSources.forEach { source ->
+                accessSource(toQueryAccessSource(source))
+            }
             descriptor.schema.fields.forEach { (name, declared) ->
                 field(name) { declareField(this, declared) }
                 val sensitivity = declared.sensitive ?: return@forEach
@@ -188,6 +200,36 @@ internal object PublishedDatasetDescriptors {
                 }
             }
         }
+    }
+
+    /** Converts a catalog [PublishedDatasetAccessSource] into a runtime [QueryDatasetAccessSource]. */
+    @OptIn(WowSpi::class)
+    private fun toQueryAccessSource(source: PublishedDatasetAccessSource): QueryDatasetAccessSource {
+        val role = when (source.role) {
+            DatasetAccessRole.PRIMARY -> DatasetAccessSourceRole.PRIMARY
+            DatasetAccessRole.INNER -> DatasetAccessSourceRole.INNER
+            DatasetAccessRole.LEFT -> DatasetAccessSourceRole.LEFT
+        }
+        val mode = when (source.accessMode) {
+            JoinAccessMode.MASK_COLUMNS -> DatasetJoinAccessMode.MASK_COLUMNS
+            JoinAccessMode.RESTRICT -> DatasetJoinAccessMode.RESTRICT
+            JoinAccessMode.REFERENCE_ONLY -> DatasetJoinAccessMode.REFERENCE_ONLY
+        }
+        val ownership = WireNames.entryOf<Ownership>(source.ownership) ?: Ownership.OWNER
+        val rule = source.policyRule.takeIf { it.isNotBlank() && source.policyMode == "declarative" }
+            ?.let(AccessRuleJson::fromJson)
+        return QueryDatasetAccessSource.of(
+            alias = source.alias,
+            aggregate = AggregateType(source.context, source.aggregate),
+            role = role,
+            mode = mode,
+            allowUnmatched = source.allowUnmatched,
+            accessColumnPrefix = source.accessColumnPrefix,
+            rawAccessColumn = source.rawAccessColumn,
+            dependentColumns = source.dependentColumns.toSet(),
+            accessRule = rule,
+            ownership = ownership,
+        )
     }
 
     /** First 64 bits (16 hex digits) of the SHA-256 digest of [bytes]. */

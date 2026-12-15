@@ -17,6 +17,17 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
+ * Exported access policy metadata of a governed aggregate for `wow_catalog`: its [mode] (`"declarative"` or
+ * `"delegated"`), deterministic SHA-256 [digest], and canonical JSON [ruleJson] when declarative.
+ */
+@InternalWowApi
+data class GovernedAccessPolicy(
+    val mode: String,
+    val digest: String = "",
+    val ruleJson: String = "",
+)
+
+/**
  * Which of a service's aggregates are read by an access policy of their own ([AccessPolicies.governs]), as the node
  * that has the policies decides. A service publishes it beside the data it writes elsewhere, so that a reader that
  * cannot evaluate the policy, such as the analytics catalog's nodes, refuses those aggregates' rows rather than reading
@@ -28,4 +39,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 fun interface GovernedAggregates {
     /** Whether [type] is read by an access policy of its own. */
     fun governs(type: AggregateType): Boolean
+
+    /** Optional exported policy metadata (mode, digest, declarative IR JSON) of [type], or `null` if unavailable. */
+    fun policyOf(type: AggregateType): GovernedAccessPolicy? = null
 }

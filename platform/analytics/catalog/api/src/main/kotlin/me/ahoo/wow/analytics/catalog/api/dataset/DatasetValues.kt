@@ -49,6 +49,27 @@ enum class DatasetJoinKind {
     LEFT,
 }
 
+/** How a governed joined source's access policy composes with a wide-table dataset's rows. */
+enum class JoinAccessMode {
+    /**
+     * Default for `LEFT JOIN`: outer `WHERE` retains the left/subject policy so main-table metrics stay intact,
+     * while columns sourced from or computed from this joined alias are masked to `NULL` for unauthorized rows.
+     */
+    MASK_COLUMNS,
+
+    /**
+     * Filters rows by the joined source's policy (`allowUnmatched = true` preserves unmatched left rows while dropping
+     * matched unauthorized rows; `allowUnmatched = false` drops unmatched rows too).
+     */
+    RESTRICT,
+
+    /**
+     * Exempts row-level access policy on an approved reference dimension; requires publication approval and
+     * hard-locks the dataset to project only non-sensitive columns from this source.
+     */
+    REFERENCE_ONLY,
+}
+
 /**
  * Brings the source [alias] in, matched by [on]: each key pairs a column of the sources before it ([DatasetJoinKey.left])
  * with one of [alias] ([DatasetJoinKey.right]).
@@ -56,7 +77,9 @@ enum class DatasetJoinKind {
 data class DatasetJoin(
     val alias: String,
     val on: List<DatasetJoinKey>,
-    val kind: DatasetJoinKind = DatasetJoinKind.INNER
+    val kind: DatasetJoinKind = DatasetJoinKind.INNER,
+    val accessMode: JoinAccessMode? = null,
+    val allowUnmatched: Boolean = true,
 )
 
 /** One key of a join: the [left] column (`<alias>.<column>` of a source joined before) equals the [right] one. */

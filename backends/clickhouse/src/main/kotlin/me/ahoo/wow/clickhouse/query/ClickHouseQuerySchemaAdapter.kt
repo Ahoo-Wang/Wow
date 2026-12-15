@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse.query
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.AbsentValues
 import me.ahoo.wow.query.schema.AggregationSupport
@@ -89,6 +90,9 @@ internal class ClickHouseQuerySchemaAdapter(
         if (paths.keys.any { it.segments.size > 1 }) {
             throw invalid("declares a nested field; a dataset declares root columns only")
         }
+        val maskedByJoin = dataset.scope.accessSources
+            .filter { it.mode == DatasetJoinAccessMode.MASK_COLUMNS }
+            .flatMapTo(HashSet()) { it.dependentColumns }
         val bindings = paths.mapValues { (path, value) ->
             val name = (path.segments.single() as QueryPathSegment.Property).name
             val column = table.columns[name]
@@ -102,7 +106,14 @@ internal class ClickHouseQuerySchemaAdapter(
                 throw invalid("holds its aggregate's ids in [$name], which is not a String column")
             }
             val native = QueryFieldBindingTemplate(path, setOf(QueryStorageType(column.family.name)))
-            QueryValueBindings(column.capabilities().associateWith { native }, path, path)
+            val capabilities = column.capabilities().let { caps ->
+                if (name in maskedByJoin && !column.array) {
+                    (caps - QueryCapability.CURSOR_SORT) + QueryCapability.PRESENCE
+                } else {
+                    caps
+                }
+            }
+            QueryValueBindings(capabilities.associateWith { native }, path, path)
         }
         return QueryStorageFacts(
             bindings = bindings,
