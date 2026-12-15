@@ -14,6 +14,42 @@ public final class me/ahoo/wow/http/WowHttpOptions {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class me/ahoo/wow/http/bff/FederatedDatasetBffKt {
+	public static final fun federatedDatasetBffRoutes (Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions;Lorg/springframework/web/reactive/function/client/WebClient;Lkotlinx/coroutines/CoroutineScope;)Lorg/springframework/web/reactive/function/server/RouterFunction;
+	public static synthetic fun federatedDatasetBffRoutes$default (Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions;Lorg/springframework/web/reactive/function/client/WebClient;Lkotlinx/coroutines/CoroutineScope;ILjava/lang/Object;)Lorg/springframework/web/reactive/function/server/RouterFunction;
+}
+
+public final class me/ahoo/wow/http/bff/FederatedDatasetBffOptions {
+	public static final field Companion Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions$Companion;
+	public static final field DEFAULT_PREFIX Ljava/lang/String;
+	public fun <init> (Ljava/util/Map;)V
+	public fun <init> (Ljava/util/Map;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/util/Map;Ljava/lang/String;JJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/util/Map;Ljava/lang/String;JJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/util/Map;Ljava/lang/String;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConnectTimeout-UwyO8pc ()J
+	public final fun getPrefix ()Ljava/lang/String;
+	public final fun getTimeout-UwyO8pc ()J
+	public final fun getUpstreams ()Ljava/util/Map;
+	public fun hashCode ()I
+	public static final fun of (Ljava/util/Map;)Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions;
+	public static final fun of (Ljava/util/Map;Ljava/lang/String;)Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions;
+	public static final fun of-SxA4cEA (Ljava/util/Map;Ljava/lang/String;J)Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions;
+	public static final fun of-VTINZ0E (Ljava/util/Map;Ljava/lang/String;JJ)Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/http/bff/FederatedDatasetBffOptions$Companion {
+	public final fun getDEFAULT_CONNECT_TIMEOUT-UwyO8pc ()J
+	public final fun getDEFAULT_TIMEOUT-UwyO8pc ()J
+	public final fun of (Ljava/util/Map;)Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions;
+	public final fun of (Ljava/util/Map;Ljava/lang/String;)Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions;
+	public final fun of-SxA4cEA (Ljava/util/Map;Ljava/lang/String;J)Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions;
+	public final fun of-VTINZ0E (Ljava/util/Map;Ljava/lang/String;JJ)Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions;
+	public static synthetic fun of-VTINZ0E$default (Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions$Companion;Ljava/util/Map;Ljava/lang/String;JJILjava/lang/Object;)Lme/ahoo/wow/http/bff/FederatedDatasetBffOptions;
+}
+
 public abstract interface class me/ahoo/wow/http/caller/CallerResolver {
 	public static final field ANONYMOUS Lme/ahoo/wow/http/caller/CallerResolver;
 	public static final field Companion Lme/ahoo/wow/http/caller/CallerResolver$Companion;

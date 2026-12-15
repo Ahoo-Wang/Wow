@@ -14,8 +14,10 @@
 package me.ahoo.wow.client
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.manifest.ClassPathContracts
@@ -48,11 +50,15 @@ import kotlin.time.Duration.Companion.seconds
  */
 class WowClient private constructor(
     private val http: HttpCommandClient,
-    /** The query client of the peers' read routes, for a caller ([QueryApi.of]); see [HttpQueryApi]. */
-    val queries: QueryApi,
+    private val httpQueries: HttpQueryApi,
+    private val transport: HttpTransport,
+    private val ids: GlobalIdGenerator,
     /** The JDK client this client built, closed with it; null when it was given one. */
     private val owned: HttpClient?,
 ) : AutoCloseable {
+    /** The query client of the peers' read routes, for a caller ([QueryApi.of]); see [HttpQueryApi]. */
+    val queries: QueryApi get() = httpQueries
+
     /** The command client, sending as an anonymous caller until [CommandClient.of] gives it another. */
     val commands: CommandClient get() = http
 
@@ -69,6 +75,15 @@ class WowClient private constructor(
      */
     suspend fun manifestOf(context: String, caller: Caller): Manifest =
         (http.of(caller) as HttpCommandClient).manifestOf(context)
+
+    /**
+     * A [DatasetDirectory] targeting the datasets served by [peer] (a peer context or a federated Dataset BFF key in
+     * [EndpointResolver]) as [caller], optionally scoped to [target].
+     */
+    @ExperimentalWowApi
+    @JvmOverloads
+    fun datasetsOf(peer: String, caller: Caller, target: TargetScope? = null): DatasetDirectory =
+        HttpDatasetDirectory(peer, caller, target, transport, httpQueries, ids)
 
     /** Closes the JDK client this client built; one it was given stays its owner's to close. */
     override fun close() {
@@ -207,6 +222,8 @@ class WowClient private constructor(
                             ?.let { ManifestPeers(it, transport) },
                     ),
                     HttpQueryApi(transport, models, ids),
+                    transport,
+                    ids,
                     owned,
                 )
             }

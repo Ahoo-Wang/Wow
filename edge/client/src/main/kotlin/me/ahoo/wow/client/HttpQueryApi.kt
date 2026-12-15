@@ -121,6 +121,15 @@ internal class HttpQueryApi(
      */
     override fun of(caller: Caller, target: TargetScope): Queries = Scoped(caller, target = target)
 
+    /** Typed dataset [RowQueries] targeting an explicit [peer] and authoritative [path]. */
+    internal fun <R : Any> datasetRows(
+        peer: String,
+        path: String,
+        caller: Caller,
+        target: TargetScope?,
+        rowType: Class<R>,
+    ): RowQueries<R> = Rows(peer, path, Scoped(caller, target = target)) { decode(it, rowType) }
+
     /**
      * The queries of [caller], a service's own identity, asking the peer for the raw value of its `DISPLAY` fields
      * (`Wow-Reveal`): a subscription handler's revealing queries of a peer's model. Only in service mode, the peer's

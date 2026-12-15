@@ -1,0 +1,261 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.client
+
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.decide.requireUse
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.RowQueries
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.CallWire
+import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.spi.id.GlobalIdGenerator
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
+
+/**
+ * One dataset entry returned by `GET /wow/dataset`: its `{context}.{dataset}` [name], human [title], authoritative
+ * query route [path], and optional metadata ([description], [version], [tags], and row-actions route [actionsPath]).
+ */
+@ExperimentalWowApi
+class DatasetEntry @InternalWowApi constructor(
+    val name: String,
+    val context: String,
+    val dataset: String,
+    val title: String? = null,
+    val path: String,
+    val description: String? = null,
+    val version: String? = null,
+    tags: List<String> = emptyList(),
+    val actionsPath: String? = null,
+) {
+    /** Labels classifying this dataset for discovery (`?tag=`). */
+    val tags: List<String> = tags.toList()
+
+    /** This entry's validated [DatasetName]. */
+    val datasetName: DatasetName get() = DatasetName.of(context, dataset)
+
+    init {
+        require(name.isNotBlank()) { "DatasetEntry.name must not be blank." }
+        require(context.isNotBlank()) { "DatasetEntry.context must not be blank." }
+        require(dataset.isNotBlank()) { "DatasetEntry.dataset must not be blank." }
+        require(path.isNotBlank() && path.startsWith("/")) {
+            "DatasetEntry.path must be a non-blank path starting with '/'."
+        }
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other || other is DatasetEntry && valueFields() == other.valueFields()
+
+    override fun hashCode(): Int = valueFields().hashCode()
+
+    override fun toString(): String =
+        "DatasetEntry(name=$name, context=$context, dataset=$dataset, title=$title, path=$path, " +
+            "description=$description, version=$version, tags=$tags, actionsPath=$actionsPath)"
+
+    private fun valueFields(): List<Any?> =
+        listOf(name, context, dataset, title, path, description, version, tags, actionsPath)
+
+    companion object {
+        /** Builds a [DatasetEntry] from the given values. */
+        @JvmStatic
+        @JvmOverloads
+        fun of(
+            name: String,
+            context: String,
+            dataset: String,
+            title: String? = null,
+            path: String,
+            description: String? = null,
+            version: String? = null,
+            tags: List<String> = emptyList(),
+            actionsPath: String? = null,
+        ): DatasetEntry = DatasetEntry(name, context, dataset, title, path, description, version, tags, actionsPath)
+    }
+}
+
+/**
+ * Discovers, describes, and queries datasets served by one peer (or a federated Dataset BFF) over HTTP, forwarding the
+ * client's caller identity in [ClientMode.User] or [ClientMode.Service].
+ *
+ * Wow implements it and an application calls it: implementing it needs an opt-in to [InternalWowApi], so members may
+ * be added in a minor release.
+ */
+@ExperimentalWowApi
+@SubclassOptInRequired(InternalWowApi::class)
+interface DatasetDirectory {
+    /** Lists the datasets visible and describable to the caller, optionally filtered by [tag]. */
+    suspend fun list(tag: String? = null): List<DatasetEntry>
+
+    /** Reads the capability descriptor JSON of [name] at `/wow/dataset/{context}/{dataset}/query`. */
+    suspend fun describe(name: DatasetName): ObjectNode
+
+    /** Reads the capability descriptor JSON of [entry] at its authoritative [DatasetEntry.path]. */
+    suspend fun describe(entry: DatasetEntry): ObjectNode
+
+    /** Returns typed [RowQueries] targeting [entry]'s authoritative [DatasetEntry.path] on this peer. */
+    fun <R : Any> queries(entry: DatasetEntry, rowType: Class<R>): RowQueries<R>
+
+    /** Returns typed [RowQueries] targeting `/wow/dataset/{context}/{dataset}/query` on this peer. */
+    fun <R : Any> queries(name: DatasetName, rowType: Class<R>): RowQueries<R>
+}
+
+/** Typed [RowQueries] targeting [entry]'s authoritative [DatasetEntry.path]; see [DatasetDirectory.queries]. */
+@ExperimentalWowApi
+inline fun <reified R : Any> DatasetDirectory.queries(entry: DatasetEntry): RowQueries<R> =
+    queries(entry, R::class.java)
+
+/** Typed [RowQueries] targeting [name] on this peer; see [DatasetDirectory.queries]. */
+@ExperimentalWowApi
+inline fun <reified R : Any> DatasetDirectory.queries(name: DatasetName): RowQueries<R> =
+    queries(name, R::class.java)
+
+@OptIn(ExperimentalWowApi::class, InternalWowApi::class)
+internal class HttpDatasetDirectory(
+    private val peer: String,
+    private val caller: Caller,
+    private val target: TargetScope?,
+    private val transport: HttpTransport,
+    private val queryApi: HttpQueryApi,
+    private val ids: GlobalIdGenerator,
+) : DatasetDirectory {
+    init {
+        requireUse(peer.isNotBlank()) { "A dataset peer name must not be blank." }
+    }
+
+    override suspend fun list(tag: String?): List<DatasetEntry> {
+        val path = tag?.takeIf { it.isNotBlank() }?.let { "$DATASETS_PATH?tag=${HttpTransport.encode(it)}" }
+            ?: DATASETS_PATH
+        val root = getJsonObject(path, "Listing datasets on $peer")
+        val items = root[DATASETS] as? ArrayNode
+            ?: throw invalidPayload("Listing datasets on $peer expected a JSON array '$DATASETS'.")
+        return items.iterator().asSequence().map(::parseEntry).toList()
+    }
+
+    override suspend fun describe(name: DatasetName): ObjectNode =
+        describePath(HttpQueryApi.datasetPath(name.context, name.name), "Describing dataset $name on $peer")
+
+    override suspend fun describe(entry: DatasetEntry): ObjectNode =
+        describePath(entry.path, "Describing dataset ${entry.name} on $peer")
+
+    override fun <R : Any> queries(entry: DatasetEntry, rowType: Class<R>): RowQueries<R> =
+        queryApi.datasetRows(peer, entry.path, caller, target, rowType)
+
+    override fun <R : Any> queries(name: DatasetName, rowType: Class<R>): RowQueries<R> =
+        queryApi.datasetRows(peer, HttpQueryApi.datasetPath(name.context, name.name), caller, target, rowType)
+
+    private suspend fun describePath(path: String, what: String): ObjectNode = getJsonObject(path, what)
+
+    private suspend fun getJsonObject(path: String, what: String): ObjectNode {
+        val request = PeerRequest(
+            context = peer,
+            path = path,
+            caller = caller,
+            call = rootCall(),
+            headers = headers(),
+            method = "GET",
+        )
+        val bytes = when (val answer = transport.exchange(request, Exchange.QUERY)) {
+            is Answer.Ok -> answer.value
+            is Answer.Problem -> throw answer.problem.exception(what)
+        }
+        return parseJsonObject(bytes, what)
+    }
+
+    private fun parseJsonObject(bytes: ByteArray, what: String): ObjectNode {
+        val tree = try {
+            ClientJson.mapper.readTree(bytes)
+        } catch (invalid: JacksonException) {
+            throw invalidPayload("$what received malformed JSON.", invalid)
+        }
+        return tree as? ObjectNode
+            ?: throw invalidPayload("$what expected a JSON object, got ${tree.nodeType.name.lowercase()}.")
+    }
+
+    private fun rootCall(): CallWire? =
+        (transport.mode as? ClientMode.Service)?.let { caller.rootOf(ids.next(), target, it.service) }
+
+    private fun headers(): Map<String, String> =
+        if (transport.mode is ClientMode.User) {
+            caller.scopeHeaderOf(target)?.let { mapOf(WowHeaders.SCOPE to it) }.orEmpty()
+        } else {
+            emptyMap()
+        }
+
+    private fun parseEntry(node: JsonNode): DatasetEntry {
+        val obj = node as? ObjectNode
+            ?: throw invalidPayload("Dataset entry on $peer expected a JSON object.")
+        val name = requiredString(obj, "name")
+        val context = requiredString(obj, "context")
+        val dataset = requiredString(obj, "dataset")
+        val path = requiredString(obj, "path")
+        return DatasetEntry(
+            name = name,
+            context = context,
+            dataset = dataset,
+            title = optionalString(obj, "title"),
+            path = path,
+            description = optionalString(obj, "description"),
+            version = optionalString(obj, "version"),
+            tags = parseTags(obj, name),
+            actionsPath = optionalString(obj, "actionsPath"),
+        )
+    }
+
+    private fun parseTags(obj: ObjectNode, name: String): List<String> {
+        val tagsNode = obj["tags"]
+        return when {
+            tagsNode == null || tagsNode.isNull -> emptyList()
+            tagsNode is ArrayNode -> tagsNode.iterator().asSequence().map { element ->
+                if (!element.isString) {
+                    throw invalidPayload("Dataset entry '$name' tags must contain only strings.")
+                }
+                element.stringValue()
+            }.toList()
+            else -> throw invalidPayload("Dataset entry '$name' field 'tags' must be an array.")
+        }
+    }
+
+    private fun requiredString(obj: ObjectNode, field: String): String =
+        obj[field]?.takeIf { it.isString }?.stringValue()?.takeIf { it.isNotBlank() }
+            ?: throw invalidPayload("Dataset entry on $peer is missing non-blank string field '$field'.")
+
+    private fun optionalString(obj: ObjectNode, field: String): String? {
+        val node = obj[field] ?: return null
+        if (node.isNull) return null
+        if (!node.isString) throw invalidPayload("Dataset entry on $peer field '$field' must be a string.")
+        return node.stringValue()
+    }
+
+    private fun invalidPayload(detail: String, cause: Throwable? = null): RuntimeException = PeerProblem(
+        status = PeerProblem.BAD_GATEWAY,
+        code = FrameworkCodes.QUERY_FAILED,
+        detail = detail,
+        result = null,
+        retry = RetryAdvice.NONE,
+        retryAfter = null,
+        cause = cause,
+    ).exception(detail)
+
+    private companion object {
+        const val DATASETS_PATH = "/wow/dataset"
+        const val DATASETS = "datasets"
+    }
+}

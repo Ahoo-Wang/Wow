@@ -20,6 +20,7 @@ import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.store.StoreProvider
 import me.ahoo.wow.spi.transport.TopicTransportOptions
 import me.ahoo.wow.spi.transport.TransportProvider
+import me.ahoo.wow.spring.boot.http.DatasetBffProperties
 import me.ahoo.wow.spring.boot.http.DnsPeerDiscovery
 import me.ahoo.wow.spring.boot.observability.ObservabilityProperties
 import me.ahoo.wow.spring.boot.query.QueryProperties
@@ -114,6 +115,7 @@ class DocumentedKeysTest {
             QueryProperties::class.java to QueryProperties.PREFIX,
             QueryStateProperties::class.java to QueryStateProperties.PREFIX,
             ObservabilityProperties::class.java to ObservabilityProperties.PREFIX,
+            DatasetBffProperties::class.java to DatasetBffProperties.PREFIX,
         )
 
         /** A value of [type] that is not [default], as a property source writes it; null for a type it has none of. */

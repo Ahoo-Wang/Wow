@@ -68,6 +68,8 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.clickhouse.sink.AggregateSinkOptions` | class | `wow-clickhouse` |
 | `me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions` | class | `wow-clickhouse` |
 | `me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider` | class | `wow-clickhouse` |
+| `me.ahoo.wow.http.bff.FederatedDatasetBffOptions` | class | `wow-http` |
+| `me.ahoo.wow.http.bff.federatedDatasetBffRoutes` | fun | `wow-http` |
 | `me.ahoo.wow.http.ops.OpsPaths` | object | `wow-http` |
 | `me.ahoo.wow.http.ops.WebhookNotifier` | class | `wow-http` |
 | `me.ahoo.wow.http.query.DatasetCommandInput` | class | `wow-http` |
@@ -79,6 +81,11 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.http.query.DatasetStatePreviewCall` | class | `wow-http` |
 | `me.ahoo.wow.http.query.DatasetStatePreview` | class | `wow-http` |
 | `me.ahoo.wow.http.query.DatasetActionsProvider` | interface | `wow-http` |
+| `me.ahoo.wow.client.DatasetEntry` | class | `wow-client` |
+| `me.ahoo.wow.client.DatasetDirectory` | interface | `wow-client` |
+| `me.ahoo.wow.client.queries` | fun | `wow-client` |
+| `me.ahoo.wow.client.queries` | fun | `wow-client` |
+| `me.ahoo.wow.client.WowClient.datasetsOf` | fun | `wow-client` |
 | `me.ahoo.wow.client.java.JavaQueryModels.datasets` | fun | `wow-client` |
 | `me.ahoo.wow.client.java.JavaQueryModels.datasets` | fun | `wow-client` |
 | `me.ahoo.wow.client.java.JavaDatasetQueries` | class | `wow-client` |
@@ -90,6 +97,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.cosec.CoSecIdentityCallerResolver` | class | `wow-cosec` |
 | `me.ahoo.wow.cosec.CoSecProblemRenderer` | class | `wow-cosec` |
 | `me.ahoo.wow.cosec.CoSecServiceRouteAuthorizer` | class | `wow-cosec` |
+| `me.ahoo.wow.spring.boot.http.DatasetBffAutoConfiguration` | class | `wow-spring-boot` |
 | `me.ahoo.wow.spring.boot.security.CoSecAutoConfiguration` | class | `wow-spring-boot` |
 | `me.ahoo.wow.spring.boot.security.CoSecAuthorizersAutoConfiguration` | class | `wow-spring-boot` |
 | `me.ahoo.wow.spring.boot.security.CoSecRouteMapAutoConfiguration` | class | `wow-spring-boot` |

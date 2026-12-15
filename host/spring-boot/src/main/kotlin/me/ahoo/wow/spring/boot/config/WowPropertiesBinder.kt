@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.config
 
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.http.DatasetBffProperties
 import me.ahoo.wow.spring.boot.observability.ObservabilityProperties
 import me.ahoo.wow.spring.boot.query.QueryProperties
 import me.ahoo.wow.spring.boot.query.QueryStateProperties
@@ -37,6 +38,7 @@ internal object WowPropertiesBinder {
         QueryProperties::class.java to QueryProperties.PREFIX,
         QueryStateProperties::class.java to QueryStateProperties.PREFIX,
         ObservabilityProperties::class.java to ObservabilityProperties.PREFIX,
+        DatasetBffProperties::class.java to DatasetBffProperties.PREFIX,
     )
 
     fun <T : Any> bind(environment: Environment, prefix: ConfigurationPropertyName, type: Class<T>): T =
