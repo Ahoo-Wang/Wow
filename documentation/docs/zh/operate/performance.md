@@ -207,6 +207,59 @@ GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对同一台存�
 - **然后是热点聚合**，无论节点多少，都停在它的上限（[第 4 节](#ceilings)）。
 - **然后是一种聚合的日志只在一个数据库上；** 拆分它计划在 10.x 中提供。
 
+### 分布式高可用开销 {#ha-overhead}
+
+在单可用区（约 0.22 ms VPC RTT）内为高可用生产集群做容量规划时，按各层实测复制开销独立核算（[`gcp-ha.md`](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-ha.md)）：
+
+<!-- performance:begin gcp-ha -->
+<!-- 由 .github/scripts/docs-performance.mjs 依据各报告的 headline.json 生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
+
+**GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC**：[gcp-ha](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-ha.md)，构建 `fdbd9dd709`。
+
+拓扑: multi-vm，可用区: us-central1-a (single-zone VPC)，虚拟机: load=c3-highcpu-22, app=c3-standard-8 (x3), store=c3-standard-8-lssd (1-3 nodes), bus=c3-standard-8-lssd (1-3 brokers)，VPC RTT: 0.22 ms，存储: Local NVMe SSD (RAID-0, 2x375 GiB)，持久性: postgres=synchronous_commit=on (sync_state=sync on standby), mongo=w:majority, j:true, kafka=acks=all (RF=3, min.ISR=2 on 3-broker)，连接池: 10，副本拓扑: Decoupled HA axes: 3-broker Kafka RF=3 | 3-member MongoDB RS | PG Primary + Sync Standby
+
+GCP 独立虚拟机（单可用区 VPC）上的解耦分布式高可用对比：每节只改变一层复制配置，保持其余层不变。
+
+**Kafka 总线复制（单 Broker 对比 3 Broker KRaft RF=3）**
+
+固定存储拓扑，仅改变 Kafka Broker 数量与副本因子（`RF=3, min.ISR=2, acks=all`）。
+
+| 存储 | 场景 | 配置 | 持久性 | 速率 / 峰值 | 可持续 | p50 | p99 |
+| --- | --- | --- | --- | --- | --- | ---: | ---: |
+| PostgreSQL | E1 | 1-broker KRaft Kafka (RF=1, baseline) | synchronous_commit=on, acks=all | 21,975.3/s，256 个客户端 | 21,975.3/s，256 个客户端，p99 45.57 ms | 9.21 ms | 45.57 ms |
+| PostgreSQL | E1 | 3-broker KRaft Kafka (RF=3, min.ISR=2) | synchronous_commit=on, acks=all | 23,681.6/s，2,048 个客户端 | 20,659.2/s，256 个客户端，p99 47.62 ms | 9.6 ms | 47.62 ms |
+| PostgreSQL | E3 | 1-broker KRaft Kafka (RF=1, baseline) | synchronous_commit=on, acks=all | 7,855.4/s，512 个客户端 | 7,855.4/s，512 个客户端，p99 193.53 ms | 52.73 ms | 193.53 ms |
+| PostgreSQL | E3 | 3-broker KRaft Kafka (RF=3, min.ISR=2) | synchronous_commit=on, acks=all | 7,494/s，512 个客户端 | 7,199.3/s，256 个客户端，p99 87.55 ms | 32.26 ms | 87.55 ms |
+| PostgreSQL | E1 | 1-broker KRaft Kafka (RF=1, baseline) | synchronous_commit=on, acks=all | 10,000/s，开环 | – | 3.17 ms | 47.97 ms |
+| PostgreSQL | E1 | 3-broker KRaft Kafka (RF=3, min.ISR=2) | synchronous_commit=on, acks=all | 10,000/s，开环 | – | 3.05 ms | 27.52 ms |
+| PostgreSQL | E3 | 3-broker KRaft Kafka (RF=3, min.ISR=2) | synchronous_commit=on, acks=all | 2,500/s，开环 | – | 5.22 ms | 27.58 ms |
+
+**存储高可用（单节点对比高可用复制）**
+
+固定 Kafka 总线拓扑，对比单机存储与 3 成员 MongoDB 副本集（`w:majority, j:true`）及 PostgreSQL 主库 + 同步备库。
+
+| 存储 | 场景 | 配置 | 持久性 | 速率 / 峰值 | 可持续 | p50 | p99 |
+| --- | --- | --- | --- | --- | --- | ---: | ---: |
+| MongoDB | E1 | 1-member MongoDB 8 RS (baseline) | w:majority, j:true | 21,280.1/s，256 个客户端 | 21,280.1/s，256 个客户端，p99 29.44 ms | 10.81 ms | 29.44 ms |
+| MongoDB | E1 | 3-member MongoDB 8 RS (w:majority) | w:majority, j:true | 23,264.1/s，512 个客户端 | 23,264.1/s，512 个客户端，p99 47.1 ms | 20.86 ms | 47.1 ms |
+| MongoDB | E3 | 1-member MongoDB 8 RS (baseline) | w:majority, j:true | 6,551.2/s，512 个客户端 | 6,551.2/s，512 个客户端，p99 191.49 ms | 69.63 ms | 191.49 ms |
+| MongoDB | E3 | 3-member MongoDB 8 RS (w:majority) | w:majority, j:true | 6,536.2/s，256 个客户端 | 6,536.2/s，256 个客户端，p99 74.75 ms | 37.38 ms | 74.75 ms |
+| MongoDB | E1 | 3-member MongoDB 8 RS (w:majority) | w:majority, j:true | 4,500/s，开环 | – | 3.82 ms | 10.5 ms |
+| MongoDB | E3 | 3-member MongoDB 8 RS (w:majority) | w:majority, j:true | 1,250/s，开环 | – | 7.73 ms | 15.08 ms |
+| PostgreSQL | E1 | Single PostgreSQL 17 (baseline) | synchronous_commit=on | 21,975.3/s，256 个客户端 | 21,975.3/s，256 个客户端，p99 45.57 ms | 9.21 ms | 45.57 ms |
+| PostgreSQL | E1 | PostgreSQL 17 Primary + Sync Standby | synchronous_commit=on, sync_state=sync | 22,732.4/s，256 个客户端 | 22,732.4/s，256 个客户端，p99 52.22 ms | 9.73 ms | 52.22 ms |
+| PostgreSQL | E3 | Single PostgreSQL 17 (baseline) | synchronous_commit=on | 7,855.4/s，512 个客户端 | 7,855.4/s，512 个客户端，p99 193.53 ms | 52.73 ms | 193.53 ms |
+| PostgreSQL | E3 | PostgreSQL 17 Primary + Sync Standby | synchronous_commit=on, sync_state=sync | 7,174.9/s，512 个客户端 | 6,904.4/s，256 个客户端，p99 98.3 ms | 33.53 ms | 98.3 ms |
+| PostgreSQL | E1 | Single PostgreSQL 17 (baseline) | synchronous_commit=on | 10,000/s，开环 | – | 3.17 ms | 47.97 ms |
+| PostgreSQL | E1 | PostgreSQL 17 Primary + Sync Standby | synchronous_commit=on, sync_state=sync | 10,000/s，开环 | – | 4.2 ms | 56.7 ms |
+| PostgreSQL | E1 | PostgreSQL 17 Primary + Sync Standby | synchronous_commit=on, sync_state=sync | 4,500/s，开环 | – | 2.07 ms | 31.68 ms |
+| PostgreSQL | E3 | PostgreSQL 17 Primary + Sync Standby | synchronous_commit=on, sync_state=sync | 1,500/s，开环 | – | 4.61 ms | 43.27 ms |
+<!-- performance:end -->
+
+- **Kafka `RF=3, min.ISR=2`：** 命令路径吞吐与延迟无损耗；为 Broker 预留约 13 倍总 CPU（10k/s E1 下 3 台合计约 150%，每台 8 vCPU VM 约 6%）。
+- **MongoDB 3 成员副本集（`w:majority, j:true`）：** 峰值吞吐持平；预留约 +1.0 ms 写入中位延迟，以及分摊到 3 个成员的约 2.5 倍总存储 CPU（4.5k/s E1 与 1.25k/s E3 下主库 328–346%、从库 207–305%）。
+- **PostgreSQL 主库 + 同步备库（`sync_state=sync`）：** E1 峰值持平、E3 峰值约降 8.7%；预留 +0.3–1.0 ms 写入中位延迟，以及同步备库约 24% CPU 以维持零延迟 WAL 回放。
+
 ## 7. 数字何时适用，以及怎样测出你自己的数字 {#transfer}
 
 **这些数字适用于：**
@@ -216,7 +269,7 @@ GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对同一台存�
 - 基准测试中小的事件与状态；
 - 除非注明，键均匀分布；
 - JDK 25，4 GB 堆（`-Xms4g -Xmx4g`），G1；
-- 开启单 Broker KRaft Kafka 发布（`acks=all`）。
+- 开启单 Broker KRaft Kafka 发布（`acks=all`）；部署 3 Broker Kafka `RF=3`、3 成员 MongoDB 副本集或 PostgreSQL 同步备库时，参见[分布式高可用开销](#ha-overhead)中的单可用区复制预算（跨可用区多 AZ 延迟代价尚未测量）。
 
 **你自己的数字**，在你的硬件上，于仓库根目录，用 Docker 与 JDK 25：
 
