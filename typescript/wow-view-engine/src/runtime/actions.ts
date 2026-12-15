@@ -66,6 +66,33 @@ export interface ActionContext {
 export type Availability = true | string;
 
 /**
+ * Context passed to an action form field's `optionsFor` resolver: the clock
+ * (`now`), current form input (`input`), and an `AbortSignal` that aborts when
+ * the action dialog closes or the target records change.
+ */
+export interface ActionFormOptionsContext extends ActionContext {
+  /** Aborted when the action dialog closes or its target selection changes. */
+  readonly signal: AbortSignal;
+}
+
+/**
+ * Resolves selectable options for an action form field against the target
+ * record(s) — synchronously from the rows in hand, or asynchronously (for
+ * example, loading a record's published versions directly in a list view
+ * without switching into the detail view).
+ *
+ * Returning `undefined` falls back to the field's static `options` or typed
+ * `input`; returning `[]` reports that no option is available to pick.
+ */
+export type ActionFieldOptionsResolver = (
+  rows: readonly RecordRow[],
+  context: ActionFormOptionsContext,
+) =>
+  | readonly FieldOption[]
+  | undefined
+  | Promise<readonly FieldOption[] | undefined>;
+
+/**
  * One field of an action's form, drawn by the condition editor's own value
  * controls: a list of options, a number, a yes/no or a line of text.
  */
@@ -73,6 +100,13 @@ export interface ActionFormField {
   label: string;
   /** Options to pick one of; the field is then a choice. */
   options?: readonly FieldOption[];
+  /**
+   * Per-record options resolved when the form opens — synchronously from the
+   * target row(s) or asynchronously (for example, selecting a target version
+   * directly from a list view). Returning `undefined` falls back to `options`
+   * or `input`; returning `[]` shows that no option is available.
+   */
+  optionsFor?: ActionFieldOptionsResolver;
   /** Without options: what is typed. `text` by default. */
   input?: 'text' | 'number' | 'boolean';
   /** Whether the command can run without it; `true` by default. */
@@ -325,6 +359,7 @@ export function choiceOf(action: RecordAction): ActionChoice | null {
   const entries = Object.entries(action.form ?? {});
   if (entries.length !== 1) return null;
   const [name, field] = entries[0];
+  if (field.optionsFor) return null;
   const options = field.options;
   return options && options.length > 0 ? { name, field, options } : null;
 }

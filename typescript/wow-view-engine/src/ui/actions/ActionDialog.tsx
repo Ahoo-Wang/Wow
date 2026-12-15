@@ -12,10 +12,11 @@
  */
 
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { RotateCcwIcon } from 'lucide-react';
 import type { FilterValue, RecordKey } from '../../model/index.js';
 import type { EditorDescriptor } from '../../filter/index.js';
 import type { ActionFormField } from '../../runtime/actions.js';
-import type { PendingAction } from '../../react/index.js';
+import type { PendingAction, PendingFieldOptions } from '../../react/index.js';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,8 +26,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '../components/alert-dialog.js';
-import { Alert, AlertDescription } from '../components/alert.js';
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from '../components/alert.js';
 import { Button } from '../components/button.js';
+import { Skeleton } from '../components/skeleton.js';
+import { LineAlert } from '../kit/alerts.js';
 import {
   Field,
   FieldDescription,
@@ -48,6 +56,8 @@ interface ActionDialogProps {
   /** What is waiting on the reader; nothing is open while `null`. */
   pending: PendingAction | null;
   onInput(name: string, value: unknown): void;
+  /** Re-runs `optionsFor` for a field whose dynamic options failed to load. */
+  onRetryOptions?(name: string): void;
   onOnlyAble(): void;
   onConfirm(): void;
   onCancel(): void;
@@ -82,6 +92,7 @@ const KEYS_NAMED = 3;
 export function ActionDialog({
   pending,
   onInput,
+  onRetryOptions,
   onOnlyAble,
   onConfirm,
   onCancel,
@@ -153,6 +164,9 @@ export function ActionDialog({
   const marked = tried === opening || returned !== undefined;
   const noneId = `${id}-none`;
   const Confirm = danger ? DestructiveAction : AlertDialogAction;
+  const optionsPending = Object.values(shown.fieldOptions ?? {}).some(
+    entry => entry.status === 'loading' || entry.status === 'error',
+  );
   // What keeps the answer from being sent: the blank, then the refused,
   // each in the form's order.
   const blocked = Object.keys(action.form ?? {}).filter(
@@ -165,6 +179,7 @@ export function ActionDialog({
       field => field.getAttribute('data-field') === blocked[0],
     );
   const press = () => {
+    if (optionsPending) return;
     if (blocked.length > 0) {
       setTried(opening);
       focusIn(firstBlocked());
@@ -179,7 +194,7 @@ export function ActionDialog({
     if (event.key !== 'Enter' || isComposingKey(event)) return;
     if (!(event.target instanceof HTMLInputElement)) return;
     event.preventDefault();
-    if (open && able.length > 0) press();
+    if (open && able.length > 0 && !optionsPending) press();
   };
   return (
     <AlertDialog
@@ -221,45 +236,29 @@ export function ActionDialog({
                 id={`${id}-${index}`}
                 name={name}
                 field={field}
+                resolvedOptions={shown.fieldOptions?.[name]}
                 value={shown.input[name]}
                 invalid={marked && blocked.includes(name)}
                 problem={marked ? invalid[name] : undefined}
                 onChange={value => onInput(name, value)}
+                onRetryOptions={
+                  onRetryOptions ? () => onRetryOptions(name) : undefined
+                }
                 messages={messages}
               />
             ))}
           </FieldGroup>
         )}
         {refused.length > 0 && (
-          <div
-            data-slot="action-refused"
-            className="fve:flex fve:flex-col fve:gap-1 fve:text-sm fve:text-muted-foreground"
-          >
-            <p id={noneId}>
-              {messages.label(
-                able.length === 0
-                  ? 'label.action.none-able'
-                  : 'label.action.able',
-                { able: able.length, count: keys.length, action: named },
-              )}
-            </p>
-            <p>{messages.label('label.action.refused')}</p>
-            <ul className="fve:list-disc fve:pl-5">
-              {refused.map(group => (
-                <li key={group.reason}>
-                  <span>
-                    {messages.label('label.bulk.reason', {
-                      reason: messages.say(group.reason),
-                      count: group.keys.length,
-                    })}
-                  </span>{' '}
-                  <span className="fve:break-all">
-                    {keysOf(group.keys, messages, nameOf)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
+          <RefusedRecords
+            noneId={noneId}
+            ableCount={able.length}
+            totalCount={keys.length}
+            actionName={named}
+            refused={refused}
+            nameOf={nameOf}
+            messages={messages}
+          />
         )}
         <AlertDialogFooter>
           <AlertDialogCancel>
@@ -275,11 +274,11 @@ export function ActionDialog({
               {messages.label('label.action.only-able', { count: able.length })}
             </Button>
           )}
-          {/* Held off only when nothing would be sent, and said why: the
-              sentence above that counts none able. */}
+          {/* Held off when nothing would be sent (said why above) or while
+              dynamic field options are loading or failed to load. */}
           <Confirm
             className="fve:aria-disabled:opacity-50"
-            disabled={!open || able.length === 0}
+            disabled={!open || able.length === 0 || optionsPending}
             focusableWhenDisabled
             aria-describedby={able.length === 0 ? noneId : undefined}
             onClick={press}
@@ -289,6 +288,55 @@ export function ActionDialog({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  );
+}
+
+/** Records that cannot take the action, grouped by refusal reason. */
+function RefusedRecords({
+  noneId,
+  ableCount,
+  totalCount,
+  actionName,
+  refused,
+  nameOf,
+  messages,
+}: {
+  noneId: string;
+  ableCount: number;
+  totalCount: number;
+  actionName: string;
+  refused: PendingAction['refused'];
+  nameOf(key: RecordKey): string;
+  messages: MessageFormatters;
+}) {
+  return (
+    <div
+      data-slot="action-refused"
+      className="fve:flex fve:flex-col fve:gap-1 fve:text-sm fve:text-muted-foreground"
+    >
+      <p id={noneId}>
+        {messages.label(
+          ableCount === 0 ? 'label.action.none-able' : 'label.action.able',
+          { able: ableCount, count: totalCount, action: actionName },
+        )}
+      </p>
+      <p>{messages.label('label.action.refused')}</p>
+      <ul className="fve:list-disc fve:pl-5">
+        {refused.map(group => (
+          <li key={group.reason}>
+            <span>
+              {messages.label('label.bulk.reason', {
+                reason: messages.say(group.reason),
+                count: group.keys.length,
+              })}
+            </span>{' '}
+            <span className="fve:break-all">
+              {keysOf(group.keys, messages, nameOf)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -325,26 +373,123 @@ function FormField({
   id,
   name,
   field,
+  resolvedOptions,
   value,
   invalid,
   problem,
   onChange,
+  onRetryOptions,
   messages,
 }: {
   id: string;
   name: string;
   field: ActionFormField;
+  resolvedOptions?: PendingFieldOptions;
   value: unknown;
   invalid: boolean;
   /** Why the field's `check` refuses its value, once marked. */
   problem: string | undefined;
   onChange(value: FilterValue): void;
+  onRetryOptions?(): void;
   messages: MessageFormatters;
 }) {
   const label = messages.say(field.label);
   const required = field.required !== false;
   const hint = `${id}-hint`;
   const described = required || problem !== undefined;
+
+  if (resolvedOptions?.status === 'loading') {
+    return (
+      <Field data-field={name} data-loading="">
+        <FieldLabel>{label}</FieldLabel>
+        <div
+          data-slot="action-field-loading"
+          role="status"
+          aria-busy="true"
+          className="fve:flex fve:items-center fve:gap-2"
+        >
+          <Skeleton className="fve:h-8 fve:flex-1" />
+          <span className="fve:sr-only">
+            {messages.label('label.action.options.loading')}
+          </span>
+        </div>
+      </Field>
+    );
+  }
+
+  if (resolvedOptions?.status === 'error') {
+    return (
+      <Field data-field={name} data-invalid="">
+        <FieldLabel>{label}</FieldLabel>
+        <LineAlert tone="error" data-slot="action-field-error">
+          <AlertTitle>
+            {resolvedOptions.reason
+              ? messages.say(resolvedOptions.reason)
+              : messages.label('label.action.options.failed')}
+          </AlertTitle>
+          {onRetryOptions && (
+            <AlertAction>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                data-slot="action-field-retry"
+                onClick={onRetryOptions}
+              >
+                <RotateCcwIcon data-icon="inline-start" />
+                {messages.label('label.action.options.retry')}
+              </Button>
+            </AlertAction>
+          )}
+        </LineAlert>
+      </Field>
+    );
+  }
+
+  if (resolvedOptions?.status === 'ready') {
+    if (resolvedOptions.options.length === 0) {
+      return (
+        <Field data-field={name} data-invalid={invalid || undefined}>
+          <FieldLabel>{label}</FieldLabel>
+          <p
+            data-slot="action-field-empty"
+            role="status"
+            className="fve:text-sm fve:text-muted-foreground"
+          >
+            {messages.label('label.action.options.empty')}
+          </p>
+        </Field>
+      );
+    }
+    const dynamicOptions = [...resolvedOptions.options];
+    return (
+      <Field data-field={name} data-invalid={invalid || undefined}>
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        <FilterValueEditor
+          editor={{ input: 'select', options: dynamicOptions }}
+          kind="enum"
+          label={field.label}
+          value={(value ?? null) as FilterValue}
+          invalid={invalid}
+          control={{
+            id,
+            required,
+            ...(described ? { describedBy: hint } : {}),
+          }}
+          options={dynamicOptions}
+          onChange={onChange}
+        />
+        {described && (
+          <FieldDescription id={hint}>
+            {problem !== undefined
+              ? messages.say(problem)
+              : messages.label('label.action.required')}
+          </FieldDescription>
+        )}
+      </Field>
+    );
+  }
+
   return (
     <Field data-field={name} data-invalid={invalid || undefined}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>

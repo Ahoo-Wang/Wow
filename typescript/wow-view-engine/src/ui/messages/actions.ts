@@ -46,6 +46,11 @@ export const actionsMessages = {
   'label.action.only-able-one': 'Only the one that can',
   'label.action.cancel': 'Cancel',
   'label.action.required': 'Required',
+  // Dynamic per-record form field options (`ActionFormField.optionsFor`).
+  'label.action.options.loading': 'Loading options…',
+  'label.action.options.empty': 'No options available',
+  'label.action.options.failed': 'Could not load options',
+  'label.action.options.retry': 'Try again',
   // Why a record is not sent, where the host said nothing of its own.
   'label.action.unseen': 'Not on the page in view',
   'label.action.not-offered': 'Not offered for this record',

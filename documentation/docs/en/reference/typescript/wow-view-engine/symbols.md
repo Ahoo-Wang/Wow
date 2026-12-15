@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine exports, generated from its 
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine` exports — 443 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine` exports — 445 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 45 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -17,8 +17,10 @@ Every name `@ahoo-wang/wow-view-engine` exports — 443 — with its kind and th
 |---|---|---|---|
 | `ActionConfirm` | interface | The question an action asks before it runs. | [Host Wiring](./host#api-actions) |
 | `ActionContext` | interface | What an action's rules are asked with: the time they are asked at — the engine's clock, a harness's own in a test — and, where one is known, the input the command would run with (a choice's option, a filled form). | — |
+| `ActionFieldOptionsResolver` | type | Resolves selectable options for an action form field against the target record(s) — synchronously from the rows in hand, or asynchronously (for example, loading a record's published versions directly in a list view without switching into the detail view). | — |
 | `ActionForm` | type | An action's form, by field name: what `run` receives as its input. | — |
 | `ActionFormField` | interface | One field of an action's form, drawn by the condition editor's own value controls: a list of options, a number, a yes/no or a line of text. | [Host Wiring](./host#api-actions) |
+| `ActionFormOptionsContext` | interface | Context passed to an action form field's `optionsFor` resolver: the clock (`now`), current form input (`input`), and an `AbortSignal` that aborts when the action dialog closes or the target records change. | — |
 | `ActionInput` | type | What a form (or a choice) gave, by field name. | — |
 | `ActionInputError` | class | What an action's `run` throws when the source refused what the form gave — a value it cannot read, a number past its range — rather than the record. | [Host Wiring](./host#api-ActionInputError) |
 | `ActionPlace` | type | Where a declared action is offered. | — |

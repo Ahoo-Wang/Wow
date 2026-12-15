@@ -447,8 +447,10 @@ export type {
 export {
   type ActionConfirm,
   type ActionContext,
+  type ActionFieldOptionsResolver,
   type ActionForm,
   type ActionFormField,
+  type ActionFormOptionsContext,
   type ActionInput,
   type ActionPlace,
   type ActionTone,

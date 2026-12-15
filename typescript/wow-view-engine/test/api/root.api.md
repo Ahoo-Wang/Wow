@@ -51,6 +51,9 @@ export interface ActionContext {
 }
 
 // @public
+export type ActionFieldOptionsResolver = (rows: readonly RecordRow[], context: ActionFormOptionsContext) => readonly FieldOption[] | undefined | Promise<readonly FieldOption[] | undefined>;
+
+// @public
 export type ActionForm = Readonly<Record<string, ActionFormField>>;
 
 // @public
@@ -61,7 +64,13 @@ export interface ActionFormField {
     // (undocumented)
     label: string;
     options?: readonly FieldOption[];
+    optionsFor?: ActionFieldOptionsResolver;
     required?: boolean;
+}
+
+// @public
+export interface ActionFormOptionsContext extends ActionContext {
+    readonly signal: AbortSignal;
 }
 
 // @public
