@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -23,8 +24,11 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.net.ConnectException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
@@ -205,4 +209,61 @@ class ClickHouseSinkVersionsTest {
             "shop__order__events_mv",
         )
     }
+
+    @Test
+    fun `default recheck interval should be 15 minutes and non-transient insert failures should trigger immediate recheck`(): Unit =
+        runTest {
+            ClickHouseSink.DEFAULT_RECHECK.assert().isEqualTo(15.minutes)
+
+            val sink = ClickHouseSink(
+                ClickHouseSinks(statements, SinkFixtures.MANIFEST).schemaOf(ORDER),
+                statements,
+                Ddl.AUTO,
+                clock = { now },
+            )
+            statements.create(sink.schema)
+            sink.write(listOf(recordOf(version = 1)))
+            val initialDdlCount = statements.executed.size
+
+            // Transient unavailability / busy / raw network error / cancellation do NOT clear checkedAt.
+            listOf<Throwable>(
+                StorageUnavailableException("unavailable"),
+                StorageBusyException("busy"),
+                ConnectException("connection refused"),
+                CancellationException("cancelled"),
+            ).forEach { transientError ->
+                statements.failInsert = transientError
+                runCatching { sink.write(listOf(recordOf(version = 2))) }.exceptionOrNull().assert()
+                    .isSameAs(transientError)
+                statements.failInsert = null
+                sink.write(listOf(recordOf(version = 2)))
+                // No extra DDL recheck ran before DEFAULT_RECHECK elapsed.
+                statements.executed.size.assert().isEqualTo(initialDdlCount)
+            }
+
+            // A non-transient insert error (e.g. table dropped / UNKNOWN_TABLE) clears checkedAt so the next write
+            // immediately runs prepare() without waiting 15 minutes.
+            statements.failInsert = IllegalStateException("UNKNOWN_TABLE")
+            runCatching { sink.write(listOf(recordOf(version = 3))) }.exceptionOrNull()?.message.assert()
+                .isEqualTo("UNKNOWN_TABLE")
+            statements.failInsert = null
+            sink.write(listOf(recordOf(version = 3)))
+            statements.executed.size.assert().isGreaterThan(initialDdlCount)
+
+            // Under Ddl.VALIDATE, a non-transient insert error also forces immediate validation on the next write.
+            val validateSink = ClickHouseSink(
+                ClickHouseSinks(statements, SinkFixtures.MANIFEST).schemaOf(ORDER),
+                statements,
+                Ddl.VALIDATE,
+                clock = { now },
+            )
+            validateSink.write(listOf(recordOf(version = 4)))
+            statements.tables.remove("default.shop__order__events")
+            statements.failInsert = IllegalStateException("UNKNOWN_TABLE")
+            runCatching { validateSink.write(listOf(recordOf(version = 5))) }.exceptionOrNull()?.message.assert()
+                .isEqualTo("UNKNOWN_TABLE")
+            statements.failInsert = null
+            runCatching { validateSink.write(listOf(recordOf(version = 5))) }.exceptionOrNull()?.message.assert()
+                .contains("shop__order__events does not exist")
+        }
 }
