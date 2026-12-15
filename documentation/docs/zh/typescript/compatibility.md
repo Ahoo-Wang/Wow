@@ -49,122 +49,16 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 
 ### 实验性声明 {#experimental-declarations}
 
-数据集查询、查询 schema 的值类型与语义类型（`QueryValueType`、`QuerySemanticType`），以及视图引擎的分析接口面（`ViewSource.aggregate`、`compileAnalysis`、`Analysis*` 配置与能力类型、聚合枚举的 `*Name` 别名），都是实验性的，与它们的 Kotlin 声明一样（`@ExperimentalWowApi`，见 [API 级别](../reference/api-levels#experimental-declarations)）。它们的 TypeScript 声明带有 `@experimental`，编辑器悬停时会显示。10.0 API 的冻结与补丁版本的兼容都不包括它们：10.x 的任何版本都可能改动或移除它们，并在发布说明中写明。
+实验性的 TypeScript 声明与 Kotlin 的 `@ExperimentalWowApi` 接口面相对应（见 [API 级别](../reference/api-levels#experimental-declarations)），在 TSDoc 中带有 `@experimental`，编辑器悬停时会显示。10.0 API 的冻结与补丁版本的兼容都不覆盖实验性声明：10.x 的任何版本都可能改动或移除它们，并在发布说明中写明。在 10.0.0 中，聚合协议、数据集查询与操作、查询 schema 的值类型与语义类型（`QueryValueType`、`QuerySemanticType`），以及视图引擎的分析与数据集接口面均已毕业为稳定 API。
 
-已保存的分析视图（视图存储中的 `AnalysisViewConfig`）直接持久化了聚合协议的线缆名称与结构。当某个 10.x 版本改动或移除该协议的一部分时，打开此前按旧形状保存的分析视图将通不过准入检查：`validateAnalysis` 会报告校验错误，运行时拒绝执行该查询，直到该存储配置按该版本发布说明迁移或重新保存为新形状。
+已保存的分析视图（视图存储中的 `AnalysisViewConfig`）直接持久化了聚合协议的线缆名称与结构；打开视图时 `validateAnalysis` 会校验存储配置，拒绝不符合当前协议的形状。
 
 下面的列表由各包的源码生成，附上导入每个声明的入口：
 
 <!-- experimental:begin -->
 <!-- 由 .github/scripts/docs-reference.mjs 依据各包的源码生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
 
-| 声明 | 种类 | 入口 |
-| --- | --- | --- |
-| `CommandInput` | interface | `@ahoo-wang/wow-client` |
-| `DatasetActionRequest` | interface | `@ahoo-wang/wow-client` |
-| `DatasetActionsClient` | class | `@ahoo-wang/wow-client` |
-| `DatasetActionSendOptions` | interface | `@ahoo-wang/wow-client` |
-| `DatasetActionsSource` | type | `@ahoo-wang/wow-client` |
-| `DatasetActionTarget` | interface | `@ahoo-wang/wow-client` |
-| `DatasetClient` | class | `@ahoo-wang/wow-client` |
-| `DatasetEntry` | interface | `@ahoo-wang/wow-client` |
-| `DatasetList` | interface | `@ahoo-wang/wow-client` |
-| `DatasetListOptions` | interface | `@ahoo-wang/wow-client` |
-| `DatasetListResult` | type | `@ahoo-wang/wow-client` |
-| `DatasetOpenResult` | interface | `@ahoo-wang/wow-client` |
-| `DatasetTarget` | type | `@ahoo-wang/wow-client` |
-| `ReferenceActions` | interface | `@ahoo-wang/wow-client` |
-| `ReferenceActionsResult` | type | `@ahoo-wang/wow-client` |
-| `ReferenceCommand` | interface | `@ahoo-wang/wow-client` |
-| `ReferenceField` | interface | `@ahoo-wang/wow-client` |
-| `DatasetAccessDescriptor` | interface | `@ahoo-wang/wow-client/dsl` |
-| `DatasetJoinMaskDescriptor` | interface | `@ahoo-wang/wow-client/dsl` |
-| `DurationSemantic` | interface | `@ahoo-wang/wow-client/dsl` |
-| `NumericDecimal` | interface | `@ahoo-wang/wow-client/dsl` |
-| `NumericMoney` | type | `@ahoo-wang/wow-client/dsl` |
-| `QueryModelDescriptor.access` | property | `@ahoo-wang/wow-client/dsl` |
-| `QueryModelDescriptor.metrics` | property | `@ahoo-wang/wow-client/dsl` |
-| `QuerySemanticType` | type | `@ahoo-wang/wow-client/dsl` |
-| `QuerySemanticTypes` | const | `@ahoo-wang/wow-client/dsl` |
-| `QueryValueType` | type | `@ahoo-wang/wow-client/dsl` |
-| `QueryValueTypes` | const | `@ahoo-wang/wow-client/dsl` |
-| `ReferenceSemantic` | type | `@ahoo-wang/wow-client/dsl` |
-| `SemanticMetricDescriptor` | interface | `@ahoo-wang/wow-client/dsl` |
-| `TemporalDate` | interface | `@ahoo-wang/wow-client/dsl` |
-| `TemporalEpoch` | interface | `@ahoo-wang/wow-client/dsl` |
-| `TemporalFormatted` | interface | `@ahoo-wang/wow-client/dsl` |
-| `useDatasetActions` | function | `@ahoo-wang/wow-react` |
-| `UseDatasetActionsOptions` | interface | `@ahoo-wang/wow-react` |
-| `UseDatasetActionsReturn` | interface | `@ahoo-wang/wow-react` |
-| `useDatasets` | function | `@ahoo-wang/wow-react` |
-| `UseDatasetsOptions` | interface | `@ahoo-wang/wow-react` |
-| `UseDatasetsReturn` | interface | `@ahoo-wang/wow-react` |
-| `AggregationDatePartName` | type | `@ahoo-wang/wow-view-engine` |
-| `AggregationDateUnitName` | type | `@ahoo-wang/wow-view-engine` |
-| `AggregationExpressionOperatorName` | type | `@ahoo-wang/wow-view-engine` |
-| `AggregationFieldCapability` | interface | `@ahoo-wang/wow-view-engine` |
-| `AggregationFunctionName` | type | `@ahoo-wang/wow-view-engine` |
-| `AggregationGroupTypeName` | type | `@ahoo-wang/wow-view-engine` |
-| `AnalysisCapability` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisColumn` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisColumnView` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisDerivedExpression` | type | `@ahoo-wang/wow-view-engine` |
-| `AnalysisElement` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisElementCapability` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisExpression` | type | `@ahoo-wang/wow-view-engine` |
-| `AnalysisGroup` | type | `@ahoo-wang/wow-view-engine` |
-| `AnalysisHavingExpression` | type | `@ahoo-wang/wow-view-engine` |
-| `AnalysisLayout` | type | `@ahoo-wang/wow-view-engine` |
-| `AnalysisLimitBounds` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisLimits` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisMetric` | type | `@ahoo-wang/wow-view-engine` |
-| `AnalysisNamed` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisProjection` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisSort` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisSpec` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisTableSpec` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisTop` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisViewConfig` | interface | `@ahoo-wang/wow-view-engine` |
-| `AnalysisViewRuntime` | type | `@ahoo-wang/wow-view-engine` |
-| `compileAnalysis` | function | `@ahoo-wang/wow-view-engine` |
-| `CompileAnalysisOptions` | interface | `@ahoo-wang/wow-view-engine` |
-| `datasetReferenceActions` | function | `@ahoo-wang/wow-view-engine` |
-| `DatasetReferenceActionsOptions` | interface | `@ahoo-wang/wow-view-engine` |
-| `DatasetReferenceActionsResult` | interface | `@ahoo-wang/wow-view-engine` |
-| `DataViewDefinition.access` | property | `@ahoo-wang/wow-view-engine` |
-| `DataViewDefinition.metrics` | property | `@ahoo-wang/wow-view-engine` |
-| `DateDiffUnitName` | type | `@ahoo-wang/wow-view-engine` |
-| `defaultAnalysisConfig` | function | `@ahoo-wang/wow-view-engine` |
-| `DerivedFormat` | type | `@ahoo-wang/wow-view-engine` |
-| `FieldAnalysisSpec` | interface | `@ahoo-wang/wow-view-engine` |
-| `FieldDefinition.duration` | property | `@ahoo-wang/wow-view-engine` |
-| `FieldDuration` | interface | `@ahoo-wang/wow-view-engine` |
-| `HavingOperator` | type | `@ahoo-wang/wow-view-engine` |
-| `HavingRow` | interface | `@ahoo-wang/wow-view-engine` |
-| `listDatasetsCached` | function | `@ahoo-wang/wow-view-engine` |
-| `MetricFunction` | type | `@ahoo-wang/wow-view-engine` |
-| `projectAnalysis` | function | `@ahoo-wang/wow-view-engine` |
-| `ProjectAnalysisOptions` | interface | `@ahoo-wang/wow-view-engine` |
-| `ProjectedAnalysis` | interface | `@ahoo-wang/wow-view-engine` |
-| `SummaryFunction` | type | `@ahoo-wang/wow-view-engine` |
-| `synthesizeDefaultDatasetViews` | function | `@ahoo-wang/wow-view-engine` |
-| `validateAnalysis` | function | `@ahoo-wang/wow-view-engine` |
-| `ValidateAnalysisOptions` | interface | `@ahoo-wang/wow-view-engine` |
-| `ViewSource.aggregate` | method | `@ahoo-wang/wow-view-engine` |
-| `WindowFunctionName` | type | `@ahoo-wang/wow-view-engine` |
-| `createWowViewApp` | function | `@ahoo-wang/wow-view-engine/ui` |
-| `QuickAnalysis` | function | `@ahoo-wang/wow-view-engine/ui` |
-| `QuickAnalysisProps` | interface | `@ahoo-wang/wow-view-engine/ui` |
-| `QuickDatasetProps` | interface | `@ahoo-wang/wow-view-engine/ui` |
-| `QuickDatasetTarget` | type | `@ahoo-wang/wow-view-engine/ui` |
-| `QuickTable` | function | `@ahoo-wang/wow-view-engine/ui` |
-| `QuickTableProps` | interface | `@ahoo-wang/wow-view-engine/ui` |
-| `ViewHostProps.app` | property | `@ahoo-wang/wow-view-engine/ui` |
-| `WowViewApp` | interface | `@ahoo-wang/wow-view-engine/ui` |
-| `WowViewApp.actionsClient` | property | `@ahoo-wang/wow-view-engine/ui` |
-| `WowViewApp.datasetClient` | property | `@ahoo-wang/wow-view-engine/ui` |
-| `WowViewAppOptions` | interface | `@ahoo-wang/wow-view-engine/ui` |
-| `datasetCatalogOf` | function | `@ahoo-wang/wow-view-store` |
+没有实验性的声明。
 
 <!-- experimental:end -->
 

@@ -97,8 +97,6 @@ export interface DatasetEntityActionGroup {
  * Options for {@link datasetReferenceActions}: turns `GET {actionsPath}`
  * discovery into declared {@link RecordActions} grouped by referenced entity
  * and merged with typed overrides by command name.
- *
- * @experimental
  */
 export interface DatasetReferenceActionsOptions {
   /** Client calling `POST {actionsPath}/{field}/{command}`. */
@@ -118,8 +116,6 @@ export interface DatasetReferenceActionsOptions {
 /**
  * Result of {@link datasetReferenceActions}: flat {@link RecordActions} ready
  * for `bind(..., { actions })` alongside entity-grouped metadata.
- *
- * @experimental
  */
 export interface DatasetReferenceActionsResult {
   readonly actions: RecordActions;
@@ -130,8 +126,6 @@ export interface DatasetReferenceActionsResult {
  * Builds entity-grouped {@link RecordActions} from a dataset's discovered
  * `ReferenceActions` (`GET {actionsPath}`), seamlessly merging typed
  * `CommandClient` overrides from `entities` / `overrides` by command name.
- *
- * @experimental
  */
 export function datasetReferenceActions(
   options: DatasetReferenceActionsOptions,

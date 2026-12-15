@@ -86,7 +86,7 @@ console.log(page.total, page.list.map(record => record.state.status));
 | `paged` | 一页，`{ total, exact, list }`；`pagedQuery` 的 `total` 决定总数怎么计：`'bounded'`（服务端的默认）、`'exact'` 或 `'none'` |
 | `cursor` | 一页，以及下一页的 `nextCursor`，最后一页之后为 `null` |
 | `count` | `{ count, exact }` |
-| `aggregate` | `{ rows }`：聚合的行（分组和指标）。与 `aggregation.*`、`filter.expression` 一样是实验性的（[实验性声明](./compatibility#experimental-declarations)） |
+| `aggregate` | `{ rows }`：聚合的行（分组和指标） |
 | `stream` | 以服务端推送事件逐条返回记录 |
 | `describe` | 查询模型的描述符：字段、每个字段接受的操作符、排序和聚合，以及上限 |
 
@@ -178,7 +178,7 @@ for (const commit of commits.list)
 
 ## 查询数据集 {#query-datasets}
 
-数据集是服务为分析而发布的表（[从服务发布数据集](../guide/datasets)）。数据集在运行时注册，所以不在 Manifest 中，也没有生成的客户端：`DatasetClient` 列出调用方能看到的数据集，并按名字查询其中一个。数据集查询是实验性的（[实验性声明](./compatibility#experimental-declarations)）：
+数据集是服务为分析而发布的表（[从服务发布数据集](../guide/datasets)）。数据集在运行时注册，所以不在 Manifest 中，也没有生成的客户端：`DatasetClient` 列出调用方能看到的数据集，并按名字查询其中一个：
 
 ```ts
 import { Fetcher } from '@ahoo-wang/fetcher';
@@ -197,8 +197,6 @@ console.log(rows.list.length, rows.limited);
 ```
 
 数据集的行没有 Manifest 类型，所以它的客户端按数据集的描述符所声明的来读。整数字段中双精度数能精确表示的值（`Number.isSafeInteger`，绝对值不超过 2^53 − 1）仍是原来的 `number`；超出的值读成它的数字文本（`string`），于是超过 2^53 的标识不会变成另一个数：是 `'9007199254740993'`，不是 `9007199254740992`。同一列可以同时有两种，`42` 与 `'9007199254740993'`：把这样的字段按 `number | string` 读，需要每个值都精确时用 `BigInt(value)`。读到的数字文本放回过滤条件时按它所写的数字发送，视图引擎也把它当作它所表示的数来显示、汇总和导出。小数字段（描述符里 ClickHouse 的 `Decimal`、`Float32`、`Float64` 都是小数）的值在 double 装得下时仍是原来的 `number`：每个浮点数（ClickHouse 写它的最短文本）和不超过 15 位有效数字的小数都是；double 装不下的读成它的精确文本，用普通数字写、保留标度，例如 `'1234567890123456.7890'`，放回过滤条件时按它所写的数字发送。`1.50` 装得下，所以读作 `1.5`。图表不画这样的文本，表格与导出照原文显示。客户端的 `readsNumberExactly(path)` 说它是否这样读某个字段；视图引擎据此让这种字段上键入或点选的条件值保留全部数字，double 装得下的仍是 `number`。唯一的例外是声明类型同时包含数字和字符串的字段：它按 `JSON.parse` 的方式读取，所以其中超过 2^53 的值会被舍入，因为从它读到的数字文本可能是二者之一。客户端在第一次查询前读一次描述符（同一路径上的 `GET`），之后每次调用 `describe` 时再读。读不到描述符的查询以该应答失败，而不是读出被舍入的数。描述符路由没有被提供时（不带任何错误码的 404 或 405，例如网关只转发查询本身），超过 2^53 的整数和 double 装不下的小数按早先版本的方式读取；转发并允许同一路径上的 `GET` 即可精确读取。对该 `GET` 的其他拒绝会使查询失败。要自己指定标记，把它们作为第三个参数传入（[精确数字](./generate#exact-numbers)）：`{}` 像 `JSON.parse` 一样读每个数，`{ quantity: true }` 把每个 `quantity` 都读成文本。
-
-数据集查询在 10.0 中是实验性的：它的 API 仍可能改变。
 
 ## 查询失败时 {#when-a-query-fails}
 

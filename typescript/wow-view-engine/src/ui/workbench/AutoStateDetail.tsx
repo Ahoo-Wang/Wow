@@ -37,8 +37,6 @@ export interface AutoStateTarget {
  * for referenced entities via `DatasetActionsClient.readState`
  * (`GET {actionsPath}/{field}/state?id={id}&tenantId={tenantId?}` — strictly
  * relative subpath, never an absolute `statePath`).
- *
- * @experimental
  */
 export function buildAutoStateDetail(
   client: DatasetActionsClient,

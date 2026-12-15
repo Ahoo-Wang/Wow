@@ -39,8 +39,6 @@ import {
  * function, so the two vocabularies are folded into one here — that is what
  * lets a column header, a format rule and a catalogue key all be chosen from
  * the same word.
- *
- * @experimental
  */
 export type MetricFunction =
   | AggregationFunctionName
