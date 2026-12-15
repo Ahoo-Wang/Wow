@@ -23,6 +23,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetDescriptor
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField
+import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSchema
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetStorage
@@ -31,20 +32,33 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
+import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.policy.AccessRuleJson
+import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
 import me.ahoo.wow.query.schema.QueryMask
+import me.ahoo.wow.query.schema.QuerySemanticType
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.databind.node.ObjectNode
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.TimeUnit
 
 /**
  * Converts compiled catalog artifacts into storage-neutral [PublishedDatasetDescriptor] contracts and materializes
@@ -107,13 +121,20 @@ internal object PublishedDatasetDescriptors {
                 title = column?.title,
                 sensitivity = column?.sensitivity,
                 reference = column?.reference,
+                description = column?.description,
+                group = column?.group,
+                explicitSemantic = column?.semantic,
+                enumValues = column?.enumValues.orEmpty(),
+                exactNumber = column?.exactNumber,
             )
         }
+        val publishedMetrics = artifact.metrics.map(::toPublishedMetric)
         val descriptor = PublishedDatasetDescriptor(
             name = AnalyticsCatalogContext.datasetIdOf(artifact.context, artifact.name),
             context = artifact.context,
             dataset = artifact.name,
             title = artifact.title,
+            description = artifact.description,
             schema = PublishedDatasetSchema(fields),
             scope = scope,
             identity = artifact.identity,
@@ -124,7 +145,7 @@ internal object PublishedDatasetDescriptors {
                 deduplicate = PublishedDatasetStorage.DEDUPLICATE_NONE,
             ),
             accessSources = artifact.accessSources,
-            metrics = emptyList(),
+            metrics = publishedMetrics,
             catalogVersion = artifact.version,
             channel = channel,
             etag = "",
@@ -149,6 +170,8 @@ internal object PublishedDatasetDescriptors {
             descriptor.identity?.let { identity(it) }
             descriptor.eventTime?.let { eventTime(it) }
             descriptor.title?.let { title(it) }
+            descriptor.description?.takeIf(String::isNotBlank)?.let(::description)
+            if (descriptor.tags.isNotEmpty()) tags(descriptor.tags)
             storage(
                 WowJson.mapper.createObjectNode().apply {
                     put("table", descriptor.storage.table)
@@ -159,16 +182,24 @@ internal object PublishedDatasetDescriptors {
             )
             // Protection is compiled from wow_catalog's lineage, where loosening takes an approver.
             lineage(QueryDatasetLineage.DECLARED)
-            descriptor.accessSources.forEach { source ->
-                accessSource(toQueryAccessSource(source))
-            }
-            descriptor.schema.fields.forEach { (name, declared) ->
-                field(name) { declareField(this, declared) }
-                val sensitivity = declared.sensitive ?: return@forEach
-                val level = sensitivity.level ?: return@forEach
-                sensitive(name, level, QueryMask.Keep.of(sensitivity.keepPrefix, sensitivity.keepSuffix))
-            }
+            descriptor.accessSources.forEach { source -> accessSource(toQueryAccessSource(source)) }
+            applyFields(this, descriptor.schema.fields)
+            descriptor.metrics.forEach { m -> toSemanticMetric(m)?.let(::metric) }
         }
+
+    private fun applyFields(
+        builder: me.ahoo.wow.query.dataset.QueryDatasetBuilder,
+        fields: Map<String, PublishedDatasetField>,
+    ) {
+        fields.forEach { (name, declared) ->
+            builder.field(name) { declareField(this, declared) }
+            declared.group?.takeIf(String::isNotBlank)?.let { builder.fieldGroup(name, it) }
+            declared.exactNumber?.let { builder.exactNumber(name, it) }
+            val sensitivity = declared.sensitive ?: return@forEach
+            val level = sensitivity.level ?: return@forEach
+            builder.sensitive(name, level, QueryMask.Keep.of(sensitivity.keepPrefix, sensitivity.keepSuffix))
+        }
+    }
 
     private val VALUE_TYPES: Map<String, QueryValueType> = listOf(
         QueryValueType.STRING,
@@ -186,21 +217,154 @@ internal object PublishedDatasetDescriptors {
         declared.nullable?.let { builder.nullable(it) }
         declared.title?.let { builder.title(it) }
         declared.description?.let { builder.description(it) }
+        declared.enumValues.forEach { builder.enumValue(it.value, it.description) }
         declared.items?.let { item -> builder.items { declareField(this, item) } }
-        when (val semantic = declared.semantic) {
-            null -> Unit
-            else -> when (semantic.type) {
-                PublishedDatasetSemantic.TEMPORAL_DATE -> builder.semantic(Temporal.Date)
-                PublishedDatasetSemantic.REFERENCE -> {
-                    val contextName = semantic.contextName
-                    val aggregateName = semantic.aggregateName
-                    if (contextName != null && aggregateName != null) {
-                        builder.reference(contextName, aggregateName)
-                    }
-                }
-            }
+        applySemantic(builder, declared.semantic)
+    }
+
+    private fun toPublishedMetric(
+        m: me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric,
+    ): PublishedDatasetMetric = PublishedDatasetMetric(
+        name = m.name,
+        title = m.title,
+        description = m.description,
+        metric = m.kind.name.lowercase(),
+        field = m.field,
+        quantile = m.quantile,
+        filter = m.filter,
+        semantic = m.semantic?.let(PublishedDatasetSemantic::from),
+        group = m.group,
+    )
+
+    private fun applySemantic(builder: QueryFieldDeclarationBuilder, semantic: PublishedDatasetSemantic?) {
+        if (semantic == null) return
+        if (semantic.type.equals(PublishedDatasetSemantic.REFERENCE, ignoreCase = true)) {
+            applyReferenceSemantic(builder, semantic)
+        } else {
+            resolveSemanticType(semantic)?.let(builder::semantic)
         }
     }
+
+    private fun applyReferenceSemantic(builder: QueryFieldDeclarationBuilder, semantic: PublishedDatasetSemantic) {
+        val contextName = semantic.contextName
+        val aggregateName = semantic.aggregateName
+        if (!contextName.isNullOrBlank() && !aggregateName.isNullOrBlank()) {
+            builder.reference(contextName, aggregateName, semantic.tenantField?.takeIf(String::isNotBlank))
+        }
+    }
+
+    private val NUMERIC_METRIC_FUNCTIONS: Map<String, AggregationFunction> = mapOf(
+        "sum" to AggregationFunction.SUM,
+        "avg" to AggregationFunction.AVG,
+        "min" to AggregationFunction.MIN,
+        "max" to AggregationFunction.MAX,
+        "stddev" to AggregationFunction.STDDEV,
+        "variance" to AggregationFunction.VARIANCE,
+    )
+
+    private fun toSemanticMetric(metric: PublishedDatasetMetric): SemanticMetricDescriptor? {
+        if (metric.name.isBlank()) return null
+        val filter = resolveMetricFilter(metric.filter) ?: return null
+        val agg = resolveAggregationMetric(metric, filter) ?: return null
+        return SemanticMetricDescriptor.of(
+            name = metric.name,
+            metric = agg,
+            title = metric.title,
+            description = metric.description,
+            semantic = metric.semantic?.let(::resolveSemanticType),
+            group = metric.group?.takeIf(String::isNotBlank),
+        )
+    }
+
+    private fun resolveMetricFilter(filter: me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricFilter?): FilterExpression? {
+        val f = filter ?: return MatchAllFilter
+        if (f.field.isBlank()) return null
+        return when {
+            f.value != null -> EqualFilter.of(QueryField(f.field), f.value!!)
+            f.values.isNotEmpty() -> InFilter.of(QueryField(f.field), f.values)
+            else -> MatchAllFilter
+        }
+    }
+
+    private fun resolveAggregationMetric(metric: PublishedDatasetMetric, filter: FilterExpression): AggregationMetric? {
+        val normalized = metric.metric.lowercase()
+        NUMERIC_METRIC_FUNCTIONS[normalized]?.let { fn ->
+            val field = metric.field?.takeIf(String::isNotBlank) ?: return null
+            return AggregationMetric.Numeric.of(
+                fn,
+                AggregationExpression.Field.of(QueryField(field)),
+                metric.name,
+                filter
+            )
+        }
+        return when (normalized) {
+            "count" -> AggregationMetric.Count.of(metric.name, filter)
+            "distinct_count", "distinct-count" -> metric.field?.takeIf(String::isNotBlank)?.let { field ->
+                AggregationMetric.DistinctCount.of(
+                    AggregationExpression.Field.of(QueryField(field)),
+                    metric.name,
+                    filter
+                )
+            }
+            "percentile" -> {
+                val field = metric.field?.takeIf(String::isNotBlank) ?: return null
+                val q = metric.quantile?.takeIf { it.isFinite() && it > 0.0 && it < 1.0 } ?: return null
+                AggregationMetric.Percentile.of(
+                    AggregationExpression.Field.of(QueryField(field)),
+                    q,
+                    metric.name,
+                    filter
+                )
+            }
+            else -> null
+        }
+    }
+
+    private fun resolveSemanticType(semantic: PublishedDatasetSemantic): QuerySemanticType? = when (semantic.type.uppercase()) {
+        PublishedDatasetSemantic.TEMPORAL_DATE, "TEMPORAL-DATE" -> Temporal.Date
+        PublishedDatasetSemantic.TEMPORAL_EPOCH, "TEMPORAL-EPOCH" ->
+            Temporal.Epoch.of(parseTimeUnit(semantic.timeUnit) ?: TimeUnit.MILLISECONDS)
+        PublishedDatasetSemantic.TEMPORAL_FORMATTED, "TEMPORAL-FORMATTED" ->
+            semantic.pattern?.takeIf(String::isNotBlank)?.let(Temporal.Formatted::of)
+        PublishedDatasetSemantic.DECIMAL -> semantic.scale?.let { scale ->
+            decodeSemantic(WowJson.mapper.createObjectNode().put("type", "decimal").put("scale", scale), "decimal")
+        }
+        PublishedDatasetSemantic.MONEY -> decodeMoneySemantic(semantic)
+        PublishedDatasetSemantic.DURATION -> semantic.timeUnit?.lowercase()?.let { unit ->
+            decodeSemantic(WowJson.mapper.createObjectNode().put("type", "duration").put("timeUnit", unit), "integer")
+        }
+        else -> null
+    }
+
+    private fun decodeMoneySemantic(semantic: PublishedDatasetSemantic): QuerySemanticType? {
+        val node = WowJson.mapper.createObjectNode().put("type", "money")
+        semantic.currency?.let { node.put("currency", it) }
+        semantic.currencyField?.let { node.put("currencyField", it) }
+        val resolvedScale = semantic.scale ?: semantic.currency?.let {
+            runCatching { java.util.Currency.getInstance(it).defaultFractionDigits }.getOrNull()
+        }
+        if (resolvedScale != null) node.put("scale", resolvedScale)
+        return decodeSemantic(node, "decimal")
+    }
+
+    private fun decodeSemantic(node: ObjectNode, valueType: String): QuerySemanticType? {
+        val doc = WowJson.mapper.createObjectNode().apply {
+            putObject("scope").put("tenantless", true)
+            putObject("storage").put("table", "t")
+            putObject("fields").putObject("v").apply {
+                putArray("types").add(valueType)
+                set("semantic", node)
+            }
+        }
+        val parsed = runCatching {
+            QueryDataset.parse(AggregateType("catalog", "semantic"), WowJson.mapper.writeValueAsString(doc))
+        }.getOrNull() ?: return null
+        val field = parsed.declaration.fields.values.singleOrNull() ?: return null
+        return (field.semanticType as? DeclarationValue.Set)?.value
+    }
+
+    private fun parseTimeUnit(raw: String?): TimeUnit? =
+        raw?.uppercase()?.let { runCatching { TimeUnit.valueOf(it) }.getOrNull() }
 
     /** Converts a catalog [PublishedDatasetAccessSource] into a runtime [QueryDatasetAccessSource]. */
     @OptIn(WowSpi::class)

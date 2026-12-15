@@ -13,12 +13,14 @@
 
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetEnumValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
-import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceKind
 import me.ahoo.wow.analytics.catalog.api.source.SourceStatus
 import me.ahoo.wow.analytics.catalog.domain.source.SourceSensitivity
@@ -48,11 +50,16 @@ internal data class BoundColumn(
     val title: String?,
     val sensitivity: DatasetSensitivity?,
     val reference: DatasetReference? = null,
+    val description: String? = null,
+    val group: String? = null,
+    val semantic: DatasetColumnSemantic? = null,
+    val enumValues: List<DatasetEnumValue> = emptyList(),
+    val exactNumber: Boolean? = null,
 )
 
 /**
- * A definition checked against the catalog: its [subject], [joins], [columns] and [filters], with every reference
- * resolved; [approvals] says why publishing it takes an approver (-2), empty when it does not.
+ * A definition checked against the catalog: its [subject], [joins], [unnests], [rollups], [columns], [filters], and
+ * [metrics], with every reference resolved; [approvals] says why publishing it takes an approver, empty when none.
  */
 internal data class BoundDataset(
     val subject: BoundSource,
@@ -62,11 +69,19 @@ internal data class BoundDataset(
     val identity: String?,
     val eventTime: String?,
     val approvals: List<String>,
+    val unnests: List<BoundUnnest> = emptyList(),
+    val rollups: List<BoundRollup> = emptyList(),
+    val metrics: List<DatasetMetric> = emptyList(),
+    val description: String? = null,
 ) {
     /** Whether the dataset has no tenant column: its subject is a shared dimension, and it is the default tenant's. */
     val tenantless: Boolean get() = subject.state.tenantless
 
     val sources: List<BoundSource> get() = listOf(subject) + joins.map { it.source }
+
+    val unnestsByAlias: Map<String, BoundUnnest> get() = unnests.associateBy { it.alias }
+
+    val rollupsByAlias: Map<String, BoundRollup> get() = rollups.associateBy { it.alias }
 }
 
 /**
@@ -124,6 +139,16 @@ internal object DatasetBinder {
             }
         }
         if (definition.sources.isEmpty()) problems += "A dataset reads one source at least."
+        val approvals = mutableListOf<String>()
+        val rollups = DatasetAdvancedBinder.bindRollups(
+            definition.rollups,
+            sources,
+            aliases,
+            approvedOnly,
+            problems,
+            approvals,
+            ::unusable,
+        ) { state -> forbidden = forbidden || unbindableGoverned(state) }
         val warehouses = aliases.values.map { it.state.connection to it.state.engine }.distinct()
         if (warehouses.size > 1) problems += "A dataset reads one warehouse only, not $warehouses."
         val subject = aliases[definition.subject]
@@ -132,6 +157,7 @@ internal object DatasetBinder {
             // Every join and reference is read from the subject on: without it, nothing else can be checked.
             return Result.Invalid(problems, forbidden)
         }
+        val unnests = DatasetAdvancedBinder.bindUnnests(definition.unnests, definition, aliases, rollups, problems)
 
         fun parse(text: String, what: String): DatasetExpression? = try {
             DatasetExpression.parse(text)
@@ -140,7 +166,7 @@ internal object DatasetBinder {
             null
         }
 
-        /** [expression] when each reference it reads names a column of a source in [scope], else null. */
+        /** [expression] when each reference it reads names a column of a source/rollup/unnest in [scope], else null. */
         fun resolve(
             expression: DatasetExpression,
             scope: Set<String>,
@@ -149,9 +175,45 @@ internal object DatasetBinder {
         ): DatasetExpression? {
             var resolved = true
             expression.refs().forEach { ref ->
+                val unnest = unnests[ref.alias]
+                val rollup = rollups[ref.alias]
                 val source = aliases[ref.alias]
                 when {
-                    source == null && definition.sources.none { it.alias == ref.alias } -> {
+                    unnest != null -> {
+                        if (ref.alias !in scope) {
+                            problems += "$what reads $ref before ${ref.alias} is joined."
+                            resolved = false
+                        } else {
+                            val root = aliases.getValue(unnest.rootSourceAlias)
+                            DatasetLineage.problem(root.state, unnest.expand(ref), checkDeclared)?.let {
+                                problems += "$what reads $ref: $it"
+                                resolved = false
+                            }
+                        }
+                    }
+
+                    rollup != null -> {
+                        when {
+                            ref.alias !in scope -> {
+                                problems += "$what reads $ref before ${ref.alias} is joined."
+                                resolved = false
+                            }
+
+                            ref.path.isNotEmpty() -> {
+                                problems += "$what reads $ref: rollup column ${ref.column} has no sub-path."
+                                resolved = false
+                            }
+
+                            ref.column !in rollup.outputNames -> {
+                                problems += "$what reads $ref: ${ref.column} is not an output of rollup ${rollup.alias}."
+                                resolved = false
+                            }
+                        }
+                    }
+
+                    source == null && definition.sources.none { it.alias == ref.alias } &&
+                        definition.rollups.none { it.alias == ref.alias } &&
+                        definition.unnests.none { it.alias == ref.alias } -> {
                         problems += "$what reads $ref: ${ref.alias} is not an alias of the sources."
                         resolved = false
                     }
@@ -185,25 +247,32 @@ internal object DatasetBinder {
             return resolve(expression, scope, what, checkDeclared) as DatasetExpression.Ref?
         }
 
-        // The joins, in order: each brings one source in, keyed on what is joined before it.
-        val approvals = mutableListOf<String>()
+        // The joins, in order: each brings one source or rollup in, keyed on what is joined (or unnested) before it.
         val joined = linkedSetOf(definition.subject)
+        unnests.values.filter { it.rootSourceAlias == definition.subject }.forEach { joined += it.alias }
         val joins = mutableListOf<BoundJoin>()
         definition.joins.forEach { join ->
             val what = "The join of ${join.alias}"
+            val knownTarget = definition.sources.any { it.alias == join.alias } ||
+                definition.rollups.any { it.alias == join.alias }
             when {
                 join.alias == definition.subject -> problems += "$what: the subject is not joined."
                 join.alias in joined -> problems += "$what: a source is joined once."
-                definition.sources.none { it.alias == join.alias } ->
-                    problems += "$what: ${join.alias} is not an alias of the sources."
+                !knownTarget -> problems += "$what: ${join.alias} is not an alias of the sources."
             }
             if (join.on.isEmpty()) problems += "$what has no key."
             val keys = join.on.mapNotNull { key ->
                 val left = ref(key.left, joined, "$what", checkDeclared = false)
                 val right = ref(key.right, setOf(join.alias), "$what", checkDeclared = false)
-                val path = listOfNotNull(left, right).any { it.path.isNotEmpty() }
-                if (path) {
+                val badPath = (left != null && left.path.isNotEmpty() && left.alias !in unnests) ||
+                    (right != null && right.path.isNotEmpty())
+                val badRollupKey = right != null && rollups[right.alias]?.keyByName(right.column) == null &&
+                    right.alias in rollups
+                if (badPath) {
                     problems += "$what keys on ${key.left} = ${key.right}: a key is a whole column."
+                    null
+                } else if (badRollupKey) {
+                    problems += "$what keys on ${key.right}: a rollup join key must be a groupBy key."
                     null
                 } else if (left != null && right != null) {
                     left to right
@@ -222,12 +291,15 @@ internal object DatasetBinder {
             }
             val effectiveAllowUnmatched = join.kind == DatasetJoinKind.LEFT && join.allowUnmatched
             if (source != null && keys.size == join.on.size && subject != null) {
-                tenantProblem(source, keys, aliases, subject)?.let { problems += "$what $it" }
-                val sensitive = sensitiveRefs(keys.flatMap { listOf(it.first, it.second) }, aliases)
+                tenantProblem(source, keys, aliases, rollups, subject)?.let { problems += "$what $it" }
+                val sensitive = sensitiveRefs(keys.flatMap { listOf(it.first, it.second) }, aliases, unnests, rollups)
                 if (effectiveMode == JoinAccessMode.REFERENCE_ONLY) {
-                    val rightSensitive = sensitiveRefs(keys.map { it.second }, aliases)
+                    val rightSensitive = sensitiveRefs(keys.map { it.second }, aliases, unnests, rollups)
                     if (rightSensitive.isNotEmpty()) {
                         problems += "$what uses REFERENCE_ONLY and cannot key on sensitive values $rightSensitive."
+                    }
+                    if (rollups[join.alias]?.readsSensitive() == true) {
+                        problems += "$what uses REFERENCE_ONLY and its rollup cannot read sensitive values."
                     }
                     val aggregate = source.state.enrichment?.let { "${it.context}.${it.aggregate}" } ?: source.id
                     approvals += "$what exempts row-level access policy (REFERENCE_ONLY) on $aggregate."
@@ -237,10 +309,12 @@ internal object DatasetBinder {
                 joins += BoundJoin(source, join.kind, keys, effectiveMode, effectiveAllowUnmatched)
             }
             joined += join.alias
+            unnests.values.filter { it.rootSourceAlias == join.alias }.forEach { joined += it.alias }
         }
-        definition.sources.map { it.alias }.filter { it !in joined }.distinct().forEach {
-            problems += "The source $it is never joined."
-        }
+        (definition.sources.map { it.alias } + definition.rollups.map { it.alias })
+            .filter { it !in joined }
+            .distinct()
+            .forEach { problems += "The source $it is never joined." }
 
         val referenceOnlyAliases = joins.filter { it.accessMode == JoinAccessMode.REFERENCE_ONLY }
             .mapTo(HashSet()) { it.source.alias }
@@ -263,6 +337,7 @@ internal object DatasetBinder {
             column.sensitivity?.let {
                 if (it.keepPrefix < 0 || it.keepSuffix < 0) problems += "$what keeps no negative number of characters."
             }
+            DatasetAdvancedBinder.validateColumnMetadata(column, problems)
             val expression = when {
                 (column.from == null) == (column.expression == null) -> {
                     problems += "$what is either from a source's value or an expression."
@@ -273,12 +348,21 @@ internal object DatasetBinder {
                 else -> parse(column.expression!!, what)?.let { resolve(it, joined, what) }
             } ?: return@forEach
             val computed = column.from == null
-            val lineage = DatasetLineage.of(expression, aliases, keepMask = !computed)
-            val sensitive = sensitiveRefs(expression.refs(), aliases)
-            val refOnlySensitive = expression.refs().filter { it.alias in referenceOnlyAliases }
-                .filter { DatasetLineage.of(it, aliases, keepMask = false) != null }
+            val lineage = DatasetLineage.of(
+                expression,
+                aliases,
+                keepMask = !computed,
+                unnests = unnests,
+                rollups = rollups
+            )
+            val sensitive = sensitiveRefs(expression.refs(), aliases, unnests, rollups)
+            val refOnlySensitive = expression.refs().filter { rootAlias(it.alias, unnests) in referenceOnlyAliases }
+                .filter { DatasetLineage.of(it, aliases, keepMask = false, unnests = unnests, rollups = rollups) != null }
             if (refOnlySensitive.isNotEmpty() ||
-                (column.sensitivity?.level != null && expression.refs().any { it.alias in referenceOnlyAliases })
+                (
+                    column.sensitivity?.level != null &&
+                        expression.refs().any { rootAlias(it.alias, unnests) in referenceOnlyAliases }
+                    )
             ) {
                 problems += "$what reads a REFERENCE_ONLY source and cannot project sensitive value ${column.name}."
             }
@@ -296,15 +380,35 @@ internal object DatasetBinder {
                         "than its lineage's (${lineage.keepPrefix}/${lineage.keepSuffix})."
                 }
             }
+            val explicitReference = column.semantic
+                ?.takeIf { it.type.equals(DatasetColumnSemantic.REFERENCE, ignoreCase = true) }
+                ?.let { sem ->
+                    val ctx = sem.contextName
+                    val agg = sem.aggregateName
+                    if (!ctx.isNullOrBlank() && !agg.isNullOrBlank()) {
+                        DatasetReference(
+                            ctx,
+                            agg,
+                            sem.tenantField
+                        )
+                    } else {
+                        null
+                    }
+                }
             columns += BoundColumn(
                 name = column.name,
                 expression = expression,
                 computed = computed,
                 title = column.title,
                 sensitivity = given?.takeUnless { it.level == null } ?: lineage.takeIf { given == null },
-                reference = (expression as? DatasetExpression.Ref)?.let {
-                    DatasetLineage.referenceOf(aliases.getValue(it.alias).state, it)
+                reference = explicitReference ?: (expression as? DatasetExpression.Ref)?.let {
+                    referenceFor(it, aliases, unnests, rollups)
                 },
+                description = column.description,
+                group = column.group,
+                semantic = column.semantic,
+                enumValues = column.enumValues,
+                exactNumber = column.exactNumber,
             )
         }
         val boundByName = columns.associateBy { it.name }
@@ -316,17 +420,18 @@ internal object DatasetBinder {
                 }
             }
         }
+        DatasetAdvancedBinder.validateMetrics(definition.metrics, boundByName, problems)
 
         // The filters every row passes; one reading a sensitive value asks an approver, as a computed column does.
         val filters = definition.filters.mapIndexedNotNull { index, filter ->
             val what = "The filter ${index + 1}"
             parse(filter, what)?.let { resolve(it, joined, what) }?.also { expression ->
-                val refOnlySensitive = expression.refs().filter { it.alias in referenceOnlyAliases }
-                    .filter { DatasetLineage.of(it, aliases, keepMask = false) != null }
+                val refOnlySensitive = expression.refs().filter { rootAlias(it.alias, unnests) in referenceOnlyAliases }
+                    .filter { DatasetLineage.of(it, aliases, keepMask = false, unnests = unnests, rollups = rollups) != null }
                 if (refOnlySensitive.isNotEmpty()) {
                     problems += "$what uses a REFERENCE_ONLY source and cannot filter on sensitive values $refOnlySensitive."
                 }
-                val sensitive = sensitiveRefs(expression.refs(), aliases)
+                val sensitive = sensitiveRefs(expression.refs(), aliases, unnests, rollups)
                 if (sensitive.isNotEmpty()) {
                     approvals += "$what reads the sensitive values $sensitive."
                 }
@@ -342,16 +447,43 @@ internal object DatasetBinder {
                 identity = definition.identity,
                 eventTime = definition.eventTime,
                 approvals = approvals,
+                unnests = unnests.values.toList(),
+                rollups = rollups.values.toList(),
+                metrics = definition.metrics,
+                description = definition.description,
             ),
         )
+    }
+
+    private fun rootAlias(alias: String, unnests: Map<String, BoundUnnest>): String =
+        unnests[alias]?.rootSourceAlias ?: alias
+
+    private fun referenceFor(
+        ref: DatasetExpression.Ref,
+        aliases: Map<String, BoundSource>,
+        unnests: Map<String, BoundUnnest>,
+        rollups: Map<String, BoundRollup>,
+    ): DatasetReference? {
+        unnests[ref.alias]?.let { unnest ->
+            return DatasetLineage.referenceOf(aliases.getValue(unnest.rootSourceAlias).state, unnest.expand(ref))
+        }
+        rollups[ref.alias]?.let { rollup ->
+            val keyRef = rollup.keyByName(ref.column)?.ref ?: return null
+            return DatasetLineage.referenceOf(rollup.source.state, keyRef)
+        }
+        return DatasetLineage.referenceOf(aliases.getValue(ref.alias).state, ref)
     }
 
     /** Sensitive references among [refs] formatted with their level, so tightening DISPLAY to CONFIDENTIAL asks again. */
     private fun sensitiveRefs(
         refs: Iterable<DatasetExpression.Ref>,
         aliases: Map<String, BoundSource>,
+        unnests: Map<String, BoundUnnest> = emptyMap(),
+        rollups: Map<String, BoundRollup> = emptyMap(),
     ): List<String> = refs.distinct().mapNotNull { ref ->
-        DatasetLineage.of(ref, aliases, keepMask = false)?.level?.let { level -> "$ref ($level)" }
+        DatasetLineage.of(ref, aliases, keepMask = false, unnests = unnests, rollups = rollups)?.level?.let { level ->
+            "$ref ($level)"
+        }
     }
 
     /**
@@ -438,130 +570,23 @@ internal object DatasetBinder {
         source: BoundSource,
         keys: List<Pair<DatasetExpression.Ref, DatasetExpression.Ref>>,
         aliases: Map<String, BoundSource>,
+        rollups: Map<String, BoundRollup>,
         subject: BoundSource,
     ): String? {
         if (source.state.tenantless) return null
         if (subject.state.tenantless) {
             return "brings a tenant's rows into a shared dimension's dataset, which has no tenant column to keep them apart."
         }
+        val rightTenant = rollups[source.alias]?.tenantKeyName() ?: source.state.tenantColumn
         val tenant = keys.any { (left, right) ->
-            val before = aliases.getValue(left.alias).state
-            !before.tenantless && left.column == before.tenantColumn && right.column == source.state.tenantColumn
+            val before = aliases[left.alias]?.state ?: return@any false
+            val leftTenant = rollups[left.alias]?.tenantKeyName() ?: before.tenantColumn
+            !before.tenantless && left.column == leftTenant && right.column == rightTenant
         }
         return if (tenant) {
             null
         } else {
             "keys on no tenant: one key pairs the tenant columns, unless ${source.alias} is an approved shared dimension."
         }
-    }
-}
-
-/** The protection a dataset's value inherits from the sources it reads. */
-internal object DatasetLineage {
-    /** The column of a Wow table that holds its aggregate's id (the Sink's `aggregate_id`). */
-    const val AGGREGATE_ID: String = "aggregate_id"
-
-    /** The placeholder segment a `wow_catalog` mark uses for any key of a map's values (`additionalProperties`). */
-    private const val KEY_SEGMENT = "{key}"
-
-    /**
-     * The aggregate the value [ref] reads is the id of, or null when it is no id: a value the [source] declares a
-     * reference to a known aggregate (matching `{key}` map-value marks), or a Wow table's `aggregate_id`, the id of
-     * the aggregate the table is of.
-     */
-    fun referenceOf(source: SourceState, ref: DatasetExpression.Ref): DatasetReference? {
-        val refSegments = listOf(ref.column) + ref.path
-        source.references.firstOrNull { reference ->
-            val markSegments = reference.path.split('.')
-            markSegments.size == refSegments.size && matches(markSegments, refSegments)
-        }?.let { return DatasetReference(it.context, it.aggregate) }
-        val enrichment = source.enrichment.takeIf { source.kind == SourceKind.WOW } ?: return null
-        return DatasetReference(enrichment.context, enrichment.aggregate)
-            .takeIf { ref.path.isEmpty() && ref.column == AGGREGATE_ID }
-    }
-
-    /** The types a value with a path inside is read from: JSON text, or a `JSON` column. */
-    private val JSON = Regex("(Nullable\\()?(LowCardinality\\()?(Nullable\\()?(String|JSON.*|Object\\(.*)\\)*")
-
-    /** Why [ref] names no value of [source], or null when it does. */
-    fun problem(source: SourceState, ref: DatasetExpression.Ref, checkDeclared: Boolean = true): String? {
-        val column = source.columns.firstOrNull { it.name == ref.column }
-            ?: return "${ref.column} is not a column of ${source.database}.${source.table}."
-        if (ref.path.isEmpty()) return null
-        if (!JSON.matches(column.type)) {
-            return "${ref.column} is ${column.type}, not a JSON value with a path inside."
-        }
-        // A Wow table holds JSON as stored; a sub-path its schema does not declare is not known to be safe (#7829).
-        if (checkDeclared && source.kind == SourceKind.WOW && !isDeclared(source, ref)) {
-            val path = (listOf(ref.column) + ref.path).joinToString(".")
-            val owner = source.enrichment?.let { "${it.context}.${it.aggregate}" }
-                ?: "${source.database}.${source.table}"
-            return "$path is not declared by the schema of $owner."
-        }
-        return null
-    }
-
-    /** Whether [source]'s schema declares the sub-path [ref] reads, with `{key}` matching any single segment. */
-    private fun isDeclared(source: SourceState, ref: DatasetExpression.Ref): Boolean {
-        val refSegments = listOf(ref.column) + ref.path
-        return source.declaredPaths.any { declared ->
-            val declaredSegments = declared.split('.')
-            declaredSegments.size == refSegments.size && matches(declaredSegments, refSegments)
-        }
-    }
-
-    /**
-     * The protection of [expression]'s value, or null when none of what it reads is sensitive: the highest level of
-     * its references; with the mask of the one value it reads when [keepMask] and it reads one value marked at that
-     * level, and a full mask otherwise.
-     */
-    fun of(
-        expression: DatasetExpression,
-        aliases: Map<String, BoundSource>,
-        keepMask: Boolean,
-    ): DatasetSensitivity? {
-        val marks = expression.refs().flatMap { marks(aliases.getValue(it.alias).state, it) }
-        val maxRank = marks.maxOfOrNull { SourceSensitivity.rank(it.second.level) } ?: return null
-        val highest = marks.filter { SourceSensitivity.rank(it.second.level) == maxRank }
-        val level = highest.first().second.level
-        val keep = keepMask && highest.all { (whole, mark) -> whole && mark.strategy == null }
-        val masks = highest.map { (_, mark) -> mark.keepPrefix to mark.keepSuffix }.distinct()
-        return if (keep && masks.size == 1) {
-            DatasetSensitivity(level, masks.single().first, masks.single().second)
-        } else {
-            DatasetSensitivity(level)
-        }
-    }
-
-    /**
-     * The sensitive marks of [source] on the value [ref] reads: a mark of that value or of one that holds it
-     * (`true`: its mask applies to the whole value), or of a value inside it (`false`). A `{key}` segment in a mark
-     * matches any concrete map key at that position. A JSON column's synthetic column-level rollup
-     * ([SourceSensitivity.claimed], at the highest level of the values inside it) applies only when the whole column is
-     * read, never to unrelated sub-paths; an explicit whole-column review ([SourceState.reviewedColumns], whether from
-     * `ReviewSourceSensitivity` on a Wow source or an analyst source later adopted as Wow) applies to every sub-path
-     * even when a sub-path carries the same sensitivity level.
-     */
-    private fun marks(source: SourceState, ref: DatasetExpression.Ref): List<Pair<Boolean, FieldSensitivity>> {
-        val refSegments = listOf(ref.column) + ref.path
-        return source.sensitivity.filter { it.level != null }.mapNotNull { mark ->
-            if (ref.path.isNotEmpty() && mark.path == ref.column && source.isSyntheticRollup(mark)) {
-                return@mapNotNull null
-            }
-            val markSegments = mark.path.split('.')
-            if (!matches(markSegments, refSegments)) {
-                null
-            } else if (markSegments.size <= refSegments.size) {
-                true to mark
-            } else {
-                false to mark
-            }
-        }
-    }
-
-    /** Whether [mark] and [ref] agree across their common prefix, with `{key}` in [mark] matching any segment. */
-    private fun matches(mark: List<String>, ref: List<String>): Boolean {
-        val common = minOf(mark.size, ref.size)
-        return (0 until common).all { index -> mark[index] == KEY_SEGMENT || mark[index] == ref[index] }
     }
 }

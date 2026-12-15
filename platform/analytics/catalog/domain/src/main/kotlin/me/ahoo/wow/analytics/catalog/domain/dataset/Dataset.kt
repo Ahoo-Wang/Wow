@@ -473,7 +473,8 @@ class Dataset(private val state: DatasetState) {
     private suspend fun statesOf(definition: DatasetDefinition, sources: DatasetSources) =
         sourcesOf(definition).associateWith { sources.source(it) }
 
-    private fun sourcesOf(definition: DatasetDefinition): List<String> = definition.sources.map { it.sourceId }.distinct()
+    private fun sourcesOf(definition: DatasetDefinition): List<String> =
+        (definition.sources.map { it.sourceId } + definition.rollups.map { it.sourceId }).distinct()
 
     private companion object {
         val NAME = Regex("[A-Za-z][A-Za-z0-9_-]*")

@@ -105,28 +105,8 @@ object DatasetCompiler {
         val view = viewOf(context, name, version)
         val scope = scopeOf(dataset)
         val accessSources = accessSourcesOf(dataset)
-        val hiddenAccess = hiddenAccessColumnsOf(accessSources)
         val read = readOf(dataset, scope, accessSources)
-        val source = { bound: BoundSource -> source(bound, read[bound.alias].orEmpty()) }
-        val select = buildString {
-            append("SELECT\n")
-            val columns = scope.columns.map { (column, ref) -> "${expression(ref, dataset)} AS ${quote(column)}" } +
-                dataset.columns.map { "${column(it, dataset)} AS ${quote(it.name)}" } +
-                hiddenAccess
-            append(columns.joinToString(",\n") { "    $it" })
-            append("\nFROM ").append(source(dataset.subject))
-            dataset.joins.forEach { join ->
-                append('\n').append(if (join.kind == DatasetJoinKind.LEFT) "LEFT JOIN " else "INNER JOIN ")
-                append(source(join.source)).append(" ON ")
-                append(join.on.joinToString(" AND ") { (left, right) -> "${ref(left)} = ${ref(right)}" })
-            }
-            if (dataset.filters.isNotEmpty()) {
-                append("\nWHERE ").append(dataset.filters.joinToString(" AND ") { "(${expression(it, dataset)})" })
-            }
-            if (dataset.joins.any { it.kind == DatasetJoinKind.LEFT }) {
-                append("\nSETTINGS join_use_nulls = 1")
-            }
-        }
+        val select = buildSelect(dataset, scope, accessSources, read)
         return DatasetArtifact(
             context = context,
             name = name,
@@ -145,14 +125,79 @@ object DatasetCompiler {
                     inputs = column.expression.refs().map { inputOf(it, dataset) }.distinct(),
                     computed = column.computed,
                     reference = column.reference,
+                    description = column.description,
+                    group = column.group,
+                    semantic = column.semantic,
+                    enumValues = column.enumValues,
+                    exactNumber = column.exactNumber,
                 )
             },
             identity = dataset.identity,
             eventTime = dataset.eventTime,
-            sources = dataset.sources.map { it.id },
+            sources = dataset.sources.map { it.id }.distinct(),
             approvals = dataset.approvals,
             accessSources = accessSources,
+            description = dataset.description,
+            metrics = dataset.metrics,
         )
+    }
+
+    private fun buildSelect(
+        dataset: BoundDataset,
+        scope: Scope,
+        accessSources: List<PublishedDatasetAccessSource>,
+        read: Map<String, List<String>>,
+    ): String {
+        val accessByAlias = accessSources.associateBy { it.alias }
+        val rollupsByAlias = dataset.rollupsByAlias
+        val source = { bound: BoundSource -> source(bound, read[bound.alias].orEmpty()) }
+        val hiddenAccess = hiddenAccessColumnsOf(accessSources)
+        val emittedUnnests = HashSet<String>()
+        fun StringBuilder.appendUnnestsFor(parentAlias: String) {
+            dataset.unnests.filter { it.parentAlias == parentAlias && emittedUnnests.add(it.alias) }.forEach { unnest ->
+                append('\n').append(DatasetCompilerSql.unnestClause(unnest, dataset))
+                appendUnnestsFor(unnest.alias)
+            }
+        }
+        return buildString {
+            append("SELECT\n")
+            val columns = scope.columns.map { (column, ref) -> "${expression(ref, dataset)} AS ${quote(column)}" } +
+                dataset.columns.map { "${column(it, dataset)} AS ${quote(it.name)}" } +
+                hiddenAccess
+            append(columns.joinToString(",\n") { "    $it" })
+            append("\nFROM ").append(source(dataset.subject))
+            appendUnnestsFor(dataset.subject.alias)
+            dataset.joins.forEach { join ->
+                append('\n').append(if (join.kind == DatasetJoinKind.LEFT) "LEFT JOIN " else "INNER JOIN ")
+                val rollup = rollupsByAlias[join.source.alias]
+                if (rollup != null) {
+                    append(
+                        DatasetCompilerSql.rollupSource(
+                            rollup = rollup,
+                            read = read[rollup.alias].orEmpty(),
+                            access = accessByAlias[rollup.alias],
+                            sourceSql = ::source,
+                            exprSql = ::expression,
+                        ),
+                    )
+                } else {
+                    append(source(join.source))
+                }
+                append(" ON ")
+                append(
+                    join.on.joinToString(" AND ") { (left, right) ->
+                        "${expression(left, dataset)} = ${ref(right)}"
+                    },
+                )
+                appendUnnestsFor(join.source.alias)
+            }
+            if (dataset.filters.isNotEmpty()) {
+                append("\nWHERE ").append(dataset.filters.joinToString(" AND ") { "(${expression(it, dataset)})" })
+            }
+            if (dataset.joins.any { it.kind == DatasetJoinKind.LEFT }) {
+                append("\nSETTINGS join_use_nulls = 1")
+            }
+        }
     }
 
     private class Scope(val value: DatasetScope, val columns: List<Pair<String, DatasetExpression.Ref>>)
@@ -180,6 +225,21 @@ object DatasetCompiler {
 
     /** [ref]'s value as the lineage names it: `<source id>/<column>[.<path>]`. */
     private fun inputOf(ref: DatasetExpression.Ref, dataset: BoundDataset): String {
+        val unnest = dataset.unnestsByAlias[ref.alias]
+        if (unnest != null) {
+            val expanded = unnest.expand(ref)
+            val id = dataset.sources.first { it.alias == expanded.alias }.id
+            return "$id/${(listOf(expanded.column) + expanded.path).joinToString(".")}"
+        }
+        val rollup = dataset.rollupsByAlias[ref.alias]
+        if (rollup != null) {
+            val underlying = rollup.keyByName(ref.column)?.ref ?: rollup.metricByName(ref.column)?.ref
+            return if (underlying != null) {
+                "${rollup.source.id}/${(listOf(underlying.column) + underlying.path).joinToString(".")}"
+            } else {
+                "${rollup.source.id}/*"
+            }
+        }
         val id = dataset.sources.first { it.alias == ref.alias }.id
         return "$id/${(listOf(ref.column) + ref.path).joinToString(".")}"
     }
@@ -189,8 +249,9 @@ object DatasetCompiler {
      * hidden `__access_<a>_` column prefix, attributes, dependent exposed columns, and Layer 1 policy metadata.
      */
     private fun accessSourcesOf(dataset: BoundDataset): List<PublishedDatasetAccessSource> {
+        val unnestsByAlias = dataset.unnestsByAlias
         fun dependentColumns(alias: String): List<String> = dataset.columns
-            .filter { col -> col.expression.refs().any { it.alias == alias } }
+            .filter { col -> col.expression.refs().any { (unnestsByAlias[it.alias]?.rootSourceAlias ?: it.alias) == alias } }
             .map { it.name }
 
         fun entryOf(
@@ -268,10 +329,16 @@ object DatasetCompiler {
         scope: Scope,
         accessSources: List<PublishedDatasetAccessSource>,
     ): Map<String, List<String>> {
-        val refs = scope.columns.map { it.second } +
+        val unnestsByAlias = dataset.unnestsByAlias
+        val rollupsByAlias = dataset.rollupsByAlias
+        val directRefs = scope.columns.map { it.second } +
             (dataset.columns.map { it.expression } + dataset.filters).flatMap { it.refs() } +
             dataset.joins.flatMap { join -> join.on.flatMap { listOf(it.first, it.second) } }
-        val byAlias = refs.groupBy({ it.alias }, { it.column })
+        val expandedRefs = directRefs.map { ref -> unnestsByAlias[ref.alias]?.expand(ref) ?: ref } +
+            dataset.unnests.map { DatasetExpression.Ref(it.rootSourceAlias, it.column) } +
+            dataset.rollups.flatMap { it.allRefs() }
+        val byAlias = expandedRefs.filter { it.alias !in rollupsByAlias || it in dataset.rollups.flatMap { r -> r.allRefs() } }
+            .groupBy({ it.alias }, { it.column })
         val accessByAlias = accessSources.associate { source ->
             val cols = if (source.rawAccessColumn == null) {
                 emptyList()
@@ -300,15 +367,25 @@ object DatasetCompiler {
 
     @Suppress("CyclomaticComplexMethod") // One branch per kind of expression.
     private fun expression(expression: DatasetExpression, dataset: BoundDataset): String = when (expression) {
-        is DatasetExpression.Ref -> if (expression.path.isEmpty()) {
-            ref(expression)
-        } else {
-            val type = dataset.sources.first { it.alias == expression.alias }.state.columns
-                .first { it.name == expression.column }.type
-            if (JSON_TYPE.containsMatchIn(type)) {
-                (listOf(ref(expression)) + expression.path.map(::quote)).joinToString(".")
-            } else {
-                "JSONExtractString(${ref(expression)}, ${expression.path.joinToString(", ") { literal(it) }})"
+        is DatasetExpression.Ref -> {
+            val unnest = dataset.unnestsByAlias[expression.alias]
+            when {
+                unnest != null -> {
+                    val keys = (listOf(expression.column) + expression.path).joinToString(", ") { literal(it) }
+                    "JSONExtractString(${quote(expression.alias)}, $keys)"
+                }
+
+                expression.path.isEmpty() -> ref(expression)
+
+                else -> {
+                    val type = dataset.sources.first { it.alias == expression.alias }.state.columns
+                        .first { it.name == expression.column }.type
+                    if (JSON_TYPE.containsMatchIn(type)) {
+                        (listOf(ref(expression)) + expression.path.map(::quote)).joinToString(".")
+                    } else {
+                        "JSONExtractString(${ref(expression)}, ${expression.path.joinToString(", ") { literal(it) }})"
+                    }
+                }
             }
         }
 
@@ -364,6 +441,13 @@ object DatasetCompiler {
     /** Whether [expression] is text already: a column of a text type, or a value read out of JSON text. */
     private fun text(expression: DatasetExpression, dataset: BoundDataset): Boolean {
         val ref = expression as? DatasetExpression.Ref ?: return false
+        if (ref.alias in dataset.unnestsByAlias) return true
+        val rollup = dataset.rollupsByAlias[ref.alias]
+        if (rollup != null) {
+            val keyRef = rollup.keyByName(ref.column)?.ref ?: return false
+            val type = rollup.source.state.columns.first { it.name == keyRef.column }.type
+            return if (keyRef.path.isEmpty()) TEXT_TYPE.matches(type) else !JSON_TYPE.containsMatchIn(type)
+        }
         val type = dataset.sources.first { it.alias == ref.alias }.state.columns.first { it.name == ref.column }.type
         return if (ref.path.isEmpty()) TEXT_TYPE.matches(type) else !JSON_TYPE.containsMatchIn(type)
     }
@@ -426,6 +510,14 @@ object DatasetCompiler {
 
     private fun isNullable(operand: DatasetExpression, dataset: BoundDataset): Boolean {
         val ref = operand as? DatasetExpression.Ref ?: return false
+        val unnest = dataset.unnestsByAlias[ref.alias]
+        if (unnest != null) {
+            return dataset.joins.any { it.kind == DatasetJoinKind.LEFT && it.source.alias == unnest.rootSourceAlias }
+        }
+        val rollup = dataset.rollupsByAlias[ref.alias]
+        if (rollup != null) {
+            return dataset.joins.any { it.kind == DatasetJoinKind.LEFT && it.source.alias == rollup.alias }
+        }
         val type = dataset.sources.first { it.alias == ref.alias }.state.columns.first { it.name == ref.column }.type
         val joinedLeft = dataset.joins.any { it.kind == DatasetJoinKind.LEFT && it.source.alias == ref.alias }
         return joinedLeft || type.removePrefix(LOW_CARDINALITY).startsWith(NULLABLE) ||

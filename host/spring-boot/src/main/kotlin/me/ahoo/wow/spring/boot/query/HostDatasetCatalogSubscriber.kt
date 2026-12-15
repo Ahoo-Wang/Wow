@@ -20,11 +20,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -68,6 +73,8 @@ internal data class HostDatasetCatalogOptions(
     val lkgPath: Path? = null,
     val precedence: DatasetPrecedence = DatasetPrecedence.FILE_FIRST,
     val headers: Map<String, String> = emptyMap(),
+    val sseEnabled: Boolean = false,
+    val sseReconnectDelay: Duration = QueryProperties.DEFAULT_CATALOG_SSE_RECONNECT_DELAY,
 ) {
     companion object {
         fun from(dataset: QueryProperties.Dataset): HostDatasetCatalogOptions {
@@ -91,8 +98,14 @@ internal data class HostDatasetCatalogOptions(
                 catalog.requestTimeout,
                 "Set wow.query.dataset.catalog.request-timeout to a positive duration.",
             ) { "wow.query.dataset.catalog.request-timeout must be positive." }
+            configCheck(
+                !catalog.sse.reconnectDelay.isZero && !catalog.sse.reconnectDelay.isNegative,
+                "${QueryProperties.PREFIX}.dataset.catalog.sse.reconnect-delay",
+                catalog.sse.reconnectDelay,
+                "Set wow.query.dataset.catalog.sse.reconnect-delay to a positive duration.",
+            ) { "wow.query.dataset.catalog.sse.reconnect-delay must be positive." }
             return HostDatasetCatalogOptions(
-                endpoint = endpoint!!,
+                endpoint = endpoint,
                 app = catalog.app,
                 contexts = catalog.contexts.toList(),
                 tags = catalog.tags.toList(),
@@ -103,6 +116,8 @@ internal data class HostDatasetCatalogOptions(
                 lkgPath = catalog.lkgPath?.trim()?.takeIf(String::isNotEmpty)?.let(Path::of),
                 precedence = dataset.precedence,
                 headers = LinkedHashMap(catalog.headers),
+                sseEnabled = catalog.sse.enabled,
+                sseReconnectDelay = catalog.sse.reconnectDelay,
             )
         }
     }
@@ -176,16 +191,20 @@ class HostDatasetCatalogSubscriber internal constructor(
     private val options: HostDatasetCatalogOptions,
     private val client: CatalogFeedClient = HttpCatalogFeedClient(options),
     private val clock: Clock = Clock.systemUTC(),
+    private val eventStream: CatalogEventStream? = if (options.sseEnabled) HttpCatalogEventStream(options) else null,
 ) : SmartLifecycle {
     private val lkg: DatasetCatalogLkgStore? = options.lkgPath?.let(::DatasetCatalogLkgStore)
     private val fileDatasets: Set<AggregateType> = datasets.all.map { it.name }.toSet()
     private val applied = linkedMapOf<AggregateType, CatalogDatasetPublications.Descriptor>()
     private val refusedByName = linkedMapOf<AggregateType, String>()
+    private val syncMutex = Mutex()
+    private val wakeup = Channel<Unit>(Channel.CONFLATED)
     private var cursor: Long = 0L
     private var lastEtag: String? = null
     private var lastFullSync: Long = 0L
     private var scope: CoroutineScope? = null
     private var job: Job? = null
+    private var sseJob: Job? = null
 
     @Volatile
     var synced: Boolean = false
@@ -247,7 +266,7 @@ class HostDatasetCatalogSubscriber internal constructor(
     }
 
     /** Polls the catalog feed (full on first sync or every `reconcileInterval`, incremental otherwise); returns changes applied. */
-    suspend fun sync(): Int {
+    suspend fun sync(): Int = syncMutex.withLock {
         val now = clock.millis()
         val full = lastFullSync == 0L || now - lastFullSync >= options.reconcileInterval.toMillis()
         val since = if (full) null else cursor
@@ -257,7 +276,7 @@ class HostDatasetCatalogSubscriber internal constructor(
             synced = true
             servingLkg = false
             degraded = null
-            return 0
+            return@withLock 0
         }
         val updated = result as CatalogFeedResult.Updated
         val changes = applyFeed(updated.feed, full = full)
@@ -271,7 +290,7 @@ class HostDatasetCatalogSubscriber internal constructor(
         if (changes > 0 || full) {
             persistLkg(now)
         }
-        return changes
+        changes
     }
 
     private fun applySnapshot(snapshot: CatalogDatasetPublications.LkgSnapshot) {
@@ -395,16 +414,49 @@ class HostDatasetCatalogSubscriber internal constructor(
         scope = started
         job = started.launch {
             while (isActive) {
-                delay(options.pollInterval.toMillis())
+                withTimeoutOrNull(options.pollInterval.toMillis()) { wakeup.receive() }
                 pollOnce()
             }
+        }
+        val stream = eventStream
+        if (stream != null) {
+            sseJob = started.launch { listenSse(stream) }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // SSE disconnect retries with backoff while poll fallback remains active.
+    private suspend fun listenSse(stream: CatalogEventStream) {
+        val baseDelayMs = options.sseReconnectDelay.toMillis().coerceAtLeast(MIN_BACKOFF_MS)
+        val maxDelayMs = maxOf(baseDelayMs, MAX_SSE_RECONNECT_DELAY_MS)
+        var backoffMs = baseDelayMs
+        while (currentCoroutineContext().isActive) {
+            try {
+                stream.open().collect {
+                    backoffMs = baseDelayMs
+                    wakeup.trySend(Unit)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                logger.warn(failure) {
+                    "Analytics catalog SSE stream disconnected; reconnecting in ${backoffMs}ms."
+                }
+            }
+            delay(backoffMs)
+            backoffMs = (backoffMs * 2).coerceAtMost(maxDelayMs)
         }
     }
 
     override fun stop() {
+        val activeSse = sseJob
         scope?.cancel()
+        runCatching { (eventStream as? AutoCloseable)?.close() }
+        if (activeSse != null) {
+            runBlocking { withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) { activeSse.join() } }
+        }
         scope = null
         job = null
+        sseJob = null
     }
 
     override fun isRunning(): Boolean = job?.isActive == true
@@ -415,6 +467,10 @@ class HostDatasetCatalogSubscriber internal constructor(
     companion object {
         /** Degraded reason surfaced in status/health when serving LKG or unable to reach the catalog. */
         const val DEGRADED_CATALOG_UNREACHABLE: String = "catalog-unreachable"
+
+        private const val MIN_BACKOFF_MS: Long = 10L
+        private const val MAX_SSE_RECONNECT_DELAY_MS: Long = 30_000L
+        private const val STOP_JOIN_TIMEOUT_MS: Long = 1_000L
 
         private val logger = KotlinLogging.logger {}
     }

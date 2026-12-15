@@ -17,15 +17,29 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
+import me.ahoo.wow.query.schema.NumericFormat
 import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
 import me.ahoo.wow.query.schema.QueryMask
+import me.ahoo.wow.query.schema.QuerySemanticType
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.Reference
 import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.query.schema.TimeSpan
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.TimeUnit
 
 /**
  * Storage-neutral wire DTOs and [QueryDataset] conversion for the analytics catalog's publication feed
@@ -63,6 +77,7 @@ object CatalogDatasetPublications {
         val context: String,
         val dataset: String,
         val title: String? = null,
+        val description: String? = null,
         val schema: Schema = Schema(),
         val scope: Scope = Scope(),
         val identity: String? = null,
@@ -86,13 +101,22 @@ object CatalogDatasetPublications {
     data class Schema(val fields: Map<String, Field> = emptyMap())
 
     @InternalWowApi
+    data class EnumValue(
+        val value: String = "",
+        val description: String? = null,
+    )
+
+    @InternalWowApi
     data class Field(
         val kind: String? = null,
         val types: List<String> = emptyList(),
         val nullable: Boolean? = null,
         val title: String? = null,
         val description: String? = null,
+        val group: String? = null,
+        val exactNumber: Boolean? = null,
         val semantic: Semantic? = null,
+        val enumValues: List<EnumValue> = emptyList(),
         val items: Field? = null,
         val sensitive: Sensitivity? = null,
     )
@@ -102,6 +126,12 @@ object CatalogDatasetPublications {
         val type: String = "",
         val contextName: String? = null,
         val aggregateName: String? = null,
+        val tenantField: String? = null,
+        val currency: String? = null,
+        val currencyField: String? = null,
+        val scale: Int? = null,
+        val timeUnit: String? = null,
+        val pattern: String? = null,
     )
 
     @InternalWowApi
@@ -137,13 +167,79 @@ object CatalogDatasetPublications {
     )
 
     @InternalWowApi
+    data class MetricFilter(
+        val field: String = "",
+        val value: String? = null,
+        val values: List<String> = emptyList(),
+    )
+
+    @InternalWowApi
     data class Metric(
         val name: String = "",
         val title: String? = null,
         val description: String? = null,
         val metric: String = "",
         val field: String? = null,
-    )
+        val quantile: Double? = null,
+        val filter: MetricFilter? = null,
+        val semantic: Semantic? = null,
+        val group: String? = null,
+    ) {
+        /** Compiles this publication KPI into a `wow-query-api` [AggregationMetric], or `null` if invalid/unsupported. */
+        fun toAggregationMetric(): AggregationMetric? {
+            if (name.isBlank()) return null
+            val metricFilter = resolveFilter() ?: return null
+            val normalized = metric.lowercase()
+            NUMERIC_FUNCTIONS[normalized]?.let { fn ->
+                val f = field?.takeIf(String::isNotBlank) ?: return null
+                return AggregationMetric.Numeric.of(
+                    fn,
+                    AggregationExpression.Field.of(QueryField(f)),
+                    name,
+                    metricFilter
+                )
+            }
+            return when (normalized) {
+                "count" -> AggregationMetric.Count.of(name, metricFilter)
+                "distinct_count", "distinct-count" -> field?.takeIf(String::isNotBlank)?.let {
+                    AggregationMetric.DistinctCount.of(
+                        AggregationExpression.Field.of(QueryField(it)),
+                        name,
+                        metricFilter
+                    )
+                }
+                "percentile" -> resolvePercentile(metricFilter)
+                else -> null
+            }
+        }
+
+        private fun resolveFilter(): FilterExpression? {
+            val f = filter ?: return MatchAllFilter
+            if (f.field.isBlank()) return null
+            return when {
+                f.value != null -> EqualFilter(QueryField(f.field), f.value)
+                f.values.isNotEmpty() -> InFilter(QueryField(f.field), f.values)
+                else -> MatchAllFilter
+            }
+        }
+
+        private fun resolvePercentile(metricFilter: FilterExpression): AggregationMetric? {
+            val f = field?.takeIf(String::isNotBlank) ?: return null
+            val q = quantile?.takeIf { it.isFinite() && it > 0.0 && it < 1.0 } ?: return null
+            return AggregationMetric.Percentile.of(AggregationExpression.Field.of(QueryField(f)), q, name, metricFilter)
+        }
+
+        private companion object {
+            val NUMERIC_FUNCTIONS: Map<String, AggregationFunction> = mapOf(
+                "sum" to AggregationFunction.SUM,
+                "avg" to AggregationFunction.AVG,
+                "min" to AggregationFunction.MIN,
+                "max" to AggregationFunction.MAX,
+                "stddev" to AggregationFunction.STDDEV,
+                "variance" to AggregationFunction.VARIANCE,
+            )
+        }
+    }
 
     /** On-disk Last-Known-Good (LKG) publication snapshot for cold-start resilience when the catalog is unreachable. */
     @InternalWowApi
@@ -161,10 +257,26 @@ object CatalogDatasetPublications {
             descriptor.identity?.takeIf(String::isNotBlank)?.let(::identity)
             descriptor.eventTime?.takeIf(String::isNotBlank)?.let(::eventTime)
             descriptor.title?.let(::title)
+            descriptor.description?.takeIf(String::isNotBlank)?.let(::description)
+            if (descriptor.tags.isNotEmpty()) tags(descriptor.tags)
             storage(buildStorageNode(descriptor.storage))
             // Trusted catalog endpoint boundary: catalog compiled protection from wow_catalog lineage.
             lineage(QueryDatasetLineage.DECLARED)
             applyFields(this, descriptor.schema.fields)
+            descriptor.metrics.forEach { m ->
+                m.toAggregationMetric()?.let { agg ->
+                    metric(
+                        SemanticMetricDescriptor.of(
+                            name = m.name,
+                            metric = agg,
+                            title = m.title,
+                            description = m.description,
+                            semantic = toQuerySemanticType(m.semantic),
+                            group = m.group?.takeIf(String::isNotBlank),
+                        ),
+                    )
+                }
+            }
         }
         return descriptor.unavailable?.takeIf(String::isNotBlank)?.let(dataset::withUnavailable) ?: dataset
     }
@@ -186,6 +298,8 @@ object CatalogDatasetPublications {
     private fun applyFields(builder: QueryDatasetBuilder, fields: Map<String, Field>) {
         fields.forEach { (fieldName, declared) ->
             builder.field(fieldName) { declareField(this, declared) }
+            declared.group?.takeIf(String::isNotBlank)?.let { builder.fieldGroup(fieldName, it) }
+            declared.exactNumber?.let { builder.exactNumber(fieldName, it) }
             val sensitive = declared.sensitive ?: return@forEach
             val level = sensitive.level?.let(::parseSensitivityLevel) ?: return@forEach
             builder.sensitive(fieldName, level, QueryMask.Keep.of(sensitive.keepPrefix, sensitive.keepSuffix))
@@ -199,22 +313,49 @@ object CatalogDatasetPublications {
         declared.nullable?.let(builder::nullable)
         declared.title?.let(builder::title)
         declared.description?.let(builder::description)
+        declared.enumValues.forEach { builder.enumValue(it.value, it.description) }
         declared.items?.let { item -> builder.items { declareField(this, item) } }
-        applySemantic(builder, declared.semantic)
+        toQuerySemanticType(declared.semantic)?.let(builder::semantic)
     }
 
-    private fun applySemantic(builder: QueryFieldDeclarationBuilder, semantic: Semantic?) {
-        when (semantic?.type) {
-            "TEMPORAL_DATE" -> builder.semantic(Temporal.Date)
+    /** Translates a wire [Semantic] into its runtime [QuerySemanticType], or `null` when absent/unrecognized. */
+    fun toQuerySemanticType(semantic: Semantic?): QuerySemanticType? {
+        if (semantic == null) return null
+        return when (semantic.type.uppercase()) {
+            "TEMPORAL_DATE", "TEMPORAL-DATE" -> Temporal.Date
+            "TEMPORAL_EPOCH", "TEMPORAL-EPOCH" -> Temporal.Epoch.of(
+                parseTimeUnit(semantic.timeUnit) ?: TimeUnit.MILLISECONDS
+            )
+            "TEMPORAL_FORMATTED", "TEMPORAL-FORMATTED" ->
+                semantic.pattern?.takeIf(String::isNotBlank)?.let(Temporal.Formatted::of)
+            "DECIMAL" -> semantic.scale?.let(NumericFormat::Decimal)
+            "MONEY" -> runCatching {
+                NumericFormat.Money.of(
+                    currency = semantic.currency?.takeIf(String::isNotBlank),
+                    currencyField = semantic.currencyField?.takeIf(String::isNotBlank),
+                    scale = semantic.scale,
+                )
+            }.getOrNull()
+            "DURATION" -> parseTimeUnit(semantic.timeUnit)?.let(::TimeSpan)
             "REFERENCE" -> {
                 val contextName = semantic.contextName
                 val aggregateName = semantic.aggregateName
                 if (!contextName.isNullOrBlank() && !aggregateName.isNullOrBlank()) {
-                    builder.reference(contextName, aggregateName)
+                    Reference(
+                        contextName = contextName,
+                        aggregateName = aggregateName,
+                        tenantField = semantic.tenantField?.takeIf(String::isNotBlank),
+                    )
+                } else {
+                    null
                 }
             }
+            else -> null
         }
     }
+
+    private fun parseTimeUnit(raw: String?): TimeUnit? =
+        raw?.uppercase()?.let { runCatching { TimeUnit.valueOf(it) }.getOrNull() }
 
     private fun parseKind(raw: String): QueryValueKind? =
         WireNames.entryOf<QueryValueKind>(raw.lowercase())

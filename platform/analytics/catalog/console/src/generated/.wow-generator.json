@@ -2,12 +2,12 @@
   "version": 1,
   "files": {
     "analytics-catalog/client.ts": "15939c3e58596ddd988cba6304648603b7830ef6e0e758e415dad0a2b66ae084",
-    "analytics-catalog/contract.ts": "7ec110ff31fbec5fb8f8c7a01c1bb0076b57ad77ee22bd2eb1ce165679455c61",
-    "analytics-catalog/dataset/aggregate.ts": "3cc37c537543a8e39cbe1a7b92a84299b39de5bca92fa378450591d62e05c4b0",
+    "analytics-catalog/contract.ts": "43c58802a3f3713bfbc436ebc3799f6e708518ab52b841a856635578eb072ee4",
+    "analytics-catalog/dataset/aggregate.ts": "beb231a2ce16d6c5075373ba406c8544dcb1c8aeedc40643e43bf2f4fd3f523f",
     "analytics-catalog/dataset/commandClient.ts": "8c0d7f8c9b4743e7fc1ecb1f9de7a9b624f1646a805f3735dfbd017fe725cecf",
     "analytics-catalog/dataset/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/dataset/queryClient.ts": "67c0cd91be5c0c5417e7f86e2de3f8c66d041cf5f7aa55e2d6b4df9c6069a2f9",
-    "analytics-catalog/enums.ts": "09eb865b6ebc2294cf4db8d33764faaa0de2fffe1c93d6d662b71f52640167dd",
+    "analytics-catalog/enums.ts": "4a397fc52abbd4d17e1c48e9a100bba62b0063e9c73305937a59d799f5a86f75",
     "analytics-catalog/index.ts": "56d341ecd040265db434cc088428d58ba3f69cd12b6bc0d8c1521588bb4738d2",
     "analytics-catalog/manifest.ts": "a67f532943d225b538c3eb580123806ab7270785dd3648d8ad5962812869d402",
     "analytics-catalog/routes.ts": "e04965d4d6a2ab75b06e8137f0484a079ee4770b03d66de4660f7f79895be79b",
@@ -15,7 +15,7 @@
     "analytics-catalog/source/commandClient.ts": "3830f0cf750db93542165250883304c4fdb8c31e3710df3e4e7207ed3c809afd",
     "analytics-catalog/source/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/source/queryClient.ts": "572c9ef845f40a5bc7ebaa5b0aea7dbb52557d614829efeac935cccc0192dfd7",
-    "analytics-catalog/types.ts": "8df098add4924794c7de11b0b9b2e9e311687eeaf18dcde6df84c1b82e0b8206",
+    "analytics-catalog/types.ts": "5a332326dd15619cafc1dc4bcdcc875f64f44bfa039317c34a956834118b9716",
     "index.ts": "8967377c1d9185ff9a38139bfec65c29425ee5689daeeb06d46ab12bfbbce0f0"
   }
 }

@@ -11,10 +11,14 @@ export const AnalyticsCatalogEnumWordingKeys = {
   ANALYTICS_CATALOG_HOP__STAGE: 'AnalyticsCatalogHop.stage',
   /** Values: `'PRIMARY' | 'INNER' | 'LEFT'` */
   DATASET_ARTIFACT__ACCESS_SOURCES__ROLE: 'DatasetArtifact.accessSources.role',
+  /** Values: `'SUM' | 'COUNT' | 'MIN' | 'MAX'` */
+  DATASET_DEFINITION__ROLLUPS__METRICS__FUNCTION: 'DatasetDefinition.rollups.metrics.function',
   /** Values: `'CATALOG_HOSTED' | 'APP_EMBEDDED'` */
   DATASET_DISTRIBUTION__SERVING_MODE: 'DatasetDistribution.servingMode',
   /** Values: `'INNER' | 'LEFT'` */
   DATASET_JOIN_KIND: 'DatasetJoinKind',
+  /** Values: `'COUNT' | 'SUM' | 'AVG' | 'MIN' | 'MAX' | 'DISTINCT_COUNT' | 'STDDEV' | 'VARIANCE' | 'PERCENTILE'` */
+  DATASET_METRIC__KIND: 'DatasetMetric.kind',
   /** Values: `'DRAFT' | 'PUBLISHED' | 'RETIRED' | 'NEEDS_REVISION'` */
   DATASET_STATE__STATUS: 'DatasetState.status',
   /** Values: `'MASK_COLUMNS' | 'RESTRICT' | 'REFERENCE_ONLY'` */

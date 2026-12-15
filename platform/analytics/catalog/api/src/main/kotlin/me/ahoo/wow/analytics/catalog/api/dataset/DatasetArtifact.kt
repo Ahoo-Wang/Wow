@@ -41,6 +41,8 @@ data class DatasetArtifact(
     val columns: List<SourceColumn> = emptyList(),
     val select: String = "",
     val accessSources: List<PublishedDatasetAccessSource> = emptyList(),
+    val description: String? = null,
+    val metrics: List<DatasetMetric> = emptyList(),
 )
 
 /**
@@ -67,7 +69,16 @@ data class DatasetField(
     val inputs: List<String> = emptyList(),
     val computed: Boolean = false,
     val reference: DatasetReference? = null,
+    val description: String? = null,
+    val group: String? = null,
+    val semantic: DatasetColumnSemantic? = null,
+    val enumValues: List<DatasetEnumValue> = emptyList(),
+    val exactNumber: Boolean? = null,
 )
 
-/** The aggregate a dataset's value is the id of: [aggregate] of the bounded context [context]. */
-data class DatasetReference(val context: String, val aggregate: String)
+/** The aggregate a dataset's value is the id of: [aggregate] of the bounded context [context], with optional [tenantField]. */
+data class DatasetReference(
+    val context: String,
+    val aggregate: String,
+    val tenantField: String? = null,
+)

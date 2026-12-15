@@ -57,7 +57,9 @@ class DatasetRecompilation {
     }
 
     private fun DatasetVersion?.reads(source: String): Boolean =
-        this?.definition?.sources?.any { it.sourceId == source } == true
+        this?.definition?.let { def ->
+            def.sources.any { it.sourceId == source } || def.rollups.any { it.sourceId == source }
+        } == true
 
     private companion object {
         val DATASET = DatasetModel.TYPE

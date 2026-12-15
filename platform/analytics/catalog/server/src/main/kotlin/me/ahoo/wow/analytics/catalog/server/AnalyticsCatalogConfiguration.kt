@@ -117,18 +117,23 @@ class AnalyticsCatalogConfiguration {
         (webClientBuilder.ifAvailable ?: WebClient.builder()).build(),
     )
 
+    /** Broadcast hub for SSE publication change notifications (`GET /analytics-catalog/publications/events`). */
+    @Bean
+    fun datasetPublicationEvents(): DatasetPublicationEvents = DatasetPublicationEvents()
+
     /**
-     * Incremental dataset publication feed (`GET /analytics-catalog/publications`):
-     * storage-neutral `PublishedDatasetDescriptor` feed with OR target filtering, channel/appOverride resolution,
-     * `since` incremental cursors, and `ETag`/`If-None-Match` (`304 Not Modified`).
+     * Incremental dataset publication feed (`GET /analytics-catalog/publications`) and SSE change notification stream
+     * (`GET /analytics-catalog/publications/events`).
      */
     @Bean
     fun analyticsCatalogPublicationsRouter(
         queries: ObjectProvider<NodeQueryApi>,
         callerResolver: ObjectProvider<CallerResolver>,
+        events: DatasetPublicationEvents,
     ): RouterFunction<ServerResponse> = DatasetPublicationsRoute(
         queries = { queries.getObject() },
         callerResolver = callerResolver.getIfAvailable { CallerResolver.ANONYMOUS },
+        events = events,
     ).router()
 
     /**
