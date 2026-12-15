@@ -16,9 +16,12 @@ package me.ahoo.wow.spi.access
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.core.JsonParser
+import tools.jackson.core.JsonToken
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
+import java.io.StringWriter
 
 /**
  * An aggregate's access attributes as every record stores them (a stream, a snapshot, a published state event): by
@@ -87,21 +90,88 @@ object AccessValues {
     }
 
     /** The attributes [text], the JSON text of an object of them, holds; null for null text. */
-    fun parse(text: String?): Map<String, Any?>? = text?.let { of(WowJson.mapper.readTree(it)) }
+    fun parse(text: String?): Map<String, Any?>? {
+        if (text == null || text == "null") {
+            return null
+        }
+        if (text == "{}") {
+            return emptyMap()
+        }
+        WowJson.mapper.createParser(text).use { parser ->
+            val first = parser.nextToken() ?: return null
+            if (first == JsonToken.VALUE_NULL) {
+                return null
+            }
+            require(first == JsonToken.START_OBJECT) {
+                "Access attributes are a JSON object, not ${tokenKind(first)}."
+            }
+            val values = LinkedHashMap<String, Any?>()
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                val name = parser.currentName()
+                val token = parser.nextToken()
+                values[name] = readValue(name, parser, token)
+            }
+            return values
+        }
+    }
 
     /** [access] as a JSON object. */
     fun json(access: Map<String, Any?>): ObjectNode = WowJson.mapper.createObjectNode().also { node ->
         access.forEach { (name, value) ->
             when (value) {
                 null -> node.putNull(name)
+                is String -> node.put(name, value)
+                is Long -> node.put(name, value)
+                is Boolean -> node.put(name, value)
                 is List<*> -> node.putArray(name).also { array -> value.forEach { array.add(it) } }
                 else -> node.set(name, WowJson.mapper.valueToTree<JsonNode>(value))
             }
         }
     }
 
-    /** [access] as JSON text. */
-    fun text(access: Map<String, Any?>): String = WowJson.mapper.writeValueAsString(json(access))
+    /** [access] as JSON text, streamed directly without building an intermediate [ObjectNode] tree. */
+    fun text(access: Map<String, Any?>): String {
+        if (access.isEmpty()) {
+            return "{}"
+        }
+        val writer = StringWriter(access.size * ENTRY_ESTIMATE_CHARS)
+        WowJson.mapper.createGenerator(writer).use { gen ->
+            gen.writeStartObject()
+            access.forEach { (name, value) -> writeEntry(gen, name, value) }
+            gen.writeEndObject()
+        }
+        return writer.toString()
+    }
+
+    private fun writeEntry(gen: tools.jackson.core.JsonGenerator, name: String, value: Any?) {
+        when (value) {
+            null -> gen.writeNullProperty(name)
+            is String -> gen.writeStringProperty(name, value)
+            is Long -> gen.writeNumberProperty(name, value)
+            is Boolean -> gen.writeBooleanProperty(name, value)
+            is Int -> gen.writeNumberProperty(name, value)
+            is Short -> gen.writeNumberProperty(name, value)
+            is Byte -> gen.writeNumberProperty(name, value.toInt())
+            is List<*> -> writeList(gen, name, value)
+            else -> gen.writePOJOProperty(name, value)
+        }
+    }
+
+    private fun writeList(gen: tools.jackson.core.JsonGenerator, name: String, value: List<*>) {
+        gen.writeName(name)
+        gen.writeStartArray()
+        value.forEach { element ->
+            when (element) {
+                is String -> gen.writeString(element)
+                is Long -> gen.writeNumber(element)
+                is Boolean -> gen.writeBoolean(element)
+                else -> throw IllegalArgumentException(
+                    "An access value is a String, a Long or a Boolean, not ${element?.javaClass?.name}.",
+                )
+            }
+        }
+        gen.writeEndArray()
+    }
 
     /**
      * The attributes of a stream: the built-in ones of [scope], then [declared], the declared ones in this form; what
@@ -140,7 +210,101 @@ object AccessValues {
     }
 
     /** [access] without the built-in attributes: what a snapshot keeps. */
-    fun declared(access: Map<String, Any?>): Map<String, Any?> = access.filterKeys { it !in BUILT_IN }
+    fun declared(access: Map<String, Any?>): Map<String, Any?> {
+        if (access.isEmpty()) {
+            return emptyMap()
+        }
+        var count = 0
+        for (key in access.keys) {
+            if (key != OWNER && key != SPACE) {
+                count++
+            }
+        }
+        if (count == 0) {
+            return emptyMap()
+        }
+        val result = LinkedHashMap<String, Any?>(count * 2)
+        for ((key, value) in access) {
+            if (key != OWNER && key != SPACE) {
+                result[key] = value
+            }
+        }
+        return result
+    }
+
+    /**
+     * Whether the non-built-in keys of [access] equal [names] exactly, without allocating an intermediate filtered map.
+     */
+    fun hasDeclaredNames(access: Map<String, Any?>, names: Set<String>): Boolean {
+        var matched = 0
+        for (key in access.keys) {
+            if (key == OWNER || key == SPACE) {
+                continue
+            }
+            if (key !in names) {
+                return false
+            }
+            matched++
+        }
+        return matched == names.size
+    }
+
+    private const val ENTRY_ESTIMATE_CHARS = 32
+
+    private fun readValue(name: String, parser: JsonParser, token: JsonToken?): Any? = when (token) {
+        JsonToken.VALUE_NULL -> null
+        JsonToken.START_ARRAY -> readArray(name, parser)
+        else -> readScalar(name, parser, token)
+    }
+
+    private fun readArray(name: String, parser: JsonParser): List<Any> {
+        var first: Any? = null
+        var list: ArrayList<Any>? = null
+        while (true) {
+            val token = parser.nextToken()
+            if (token == JsonToken.END_ARRAY) {
+                break
+            }
+            if (token == JsonToken.VALUE_NULL) {
+                continue
+            }
+            val scalar = readScalar(name, parser, token)
+            if (first == null) {
+                first = scalar
+            } else {
+                val items = list ?: ArrayList<Any>(4).also {
+                    it.add(first)
+                    list = it
+                }
+                items.add(scalar)
+            }
+        }
+        val items = list ?: return if (first == null) emptyList() else listOf(first)
+        return items.distinct().sortedWith(ORDER)
+    }
+
+    private fun readScalar(name: String, parser: JsonParser, token: JsonToken?): Any = when (token) {
+        JsonToken.VALUE_STRING -> parser.string
+        JsonToken.VALUE_NUMBER_INT ->
+            if (parser.numberType == JsonParser.NumberType.BIG_INTEGER) {
+                parser.bigIntegerValue.toLong()
+            } else {
+                parser.longValue
+            }
+        JsonToken.VALUE_TRUE -> true
+        JsonToken.VALUE_FALSE -> false
+        else -> throw IllegalArgumentException(
+            "The access attribute $name holds a JSON ${tokenKind(token)}: " +
+                "a string, an integer or a boolean is required.",
+        )
+    }
+
+    private fun tokenKind(token: JsonToken?): String = when (token) {
+        JsonToken.START_OBJECT -> "OBJECT"
+        JsonToken.START_ARRAY -> "ARRAY"
+        JsonToken.VALUE_NUMBER_FLOAT -> "NUMBER"
+        else -> token?.name ?: "MISSING"
+    }
 
     private fun ArrayNode.add(value: Any?) {
         when (value) {

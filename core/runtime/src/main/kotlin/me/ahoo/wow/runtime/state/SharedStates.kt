@@ -96,10 +96,10 @@ class SharedStateOptions @InternalWowApi constructor(
     private fun valueFields(): List<Any?> = listOf(capacity, ttl, maxBytes)
 
     companion object {
-        const val DEFAULT_CAPACITY: Int = 16_384
+        const val DEFAULT_CAPACITY: Int = 65_536
         val DEFAULT_TTL: Duration = 1.minutes
 
-        /** 64 MiB of serialized state per context: 16384 views of 4 KiB. */
+        /** 64 MiB of serialized state per context, strictly bounding memory across up to [DEFAULT_CAPACITY] views. */
         const val DEFAULT_MAX_BYTES: Long = 64L * 1024 * 1024
     }
 }
@@ -161,13 +161,16 @@ class SharedStates(
     /** The aggregate types whose views are recorded: those some reader reads. */
     val types: Set<AggregateType> get() = readersOf.keys
 
+    private val monotonic: Boolean = timeSource === TimeSource.Monotonic
+    private val ttlNanos: Long = options.ttl.inWholeNanoseconds
+
     /**
      * The views, striped by aggregate as [me.ahoo.wow.runtime.LruStateCache] is: each stripe holds its
      * share of [SharedStateOptions.capacity] under its own lock, so the executor's [record] and the consumers' [get] and
      * [pass] of different aggregates rarely take the same lock; age and capacity are then bounded per stripe, and the
      * bytes across them ([heldBytes]). A commit takes its aggregate's stripe several times (the executor's expectation
      * and record, each reader's read and pass), so the views are spread finer than the state cache's: shares of
-     * [STRIPE_SHARE] views, up to [STRIPES] stripes, 64 of 256 views at the default capacity.
+     * [STRIPE_SHARE] views, up to [STRIPES] stripes, 64 stripes at the default capacity.
      */
     private val stripes: Array<Stripe> = Stripes.of(options.capacity, STRIPE_SHARE, STRIPES).let { count ->
         Array(count) { index ->
@@ -377,31 +380,55 @@ class SharedStates(
             }
         }
 
-        /** Every view held, in the order it was put: the oldest first. */
-        private val order = LinkedHashMap<Key, Entry>()
+        /** Views at least one reader has not passed yet, in the order they were put: oldest first. */
+        private val unpassed = LinkedHashMap<Key, Entry>()
 
-        val size: Int get() = lock.withLock { order.size }
+        /**
+         * Views every reader has already passed (kept as the latest base for each aggregate's next version), in the
+         * order they became passed: evicted before [unpassed] under capacity or byte pressure so active readers do not
+         * lose unconsumed views to already-consumed ones.
+         */
+        private val passed = LinkedHashMap<Key, Entry>()
+
+        val size: Int get() = lock.withLock { unpassed.size + passed.size }
 
         fun put(ref: AggregateRef, view: SerializedState, readers: Set<String>) {
+            val nowNanos = if (monotonic) System.nanoTime() else 0L
             lock.withLock {
-                expire()
-                val held = slots[ref]
-                if (held != null &&
-                    (held.views.containsKey(view.version) || readers.all { (held.passed[it] ?: 0) > view.version })
-                ) {
+                putLocked(ref, view, readers, nowNanos)
+            }
+        }
+
+        private fun putLocked(ref: AggregateRef, view: SerializedState, readers: Set<String>, nowNanos: Long) {
+            expire(nowNanos)
+            val held = slots[ref]
+            val minPassed = if (held != null) {
+                if (held.views.containsKey(view.version)) {
                     return
                 }
-                val slot = held ?: Slot().also { slots[ref] = it }
-                val entry = Entry(view, timeSource.markNow())
-                slot.views[view.version] = entry
-                order[Key(ref, view.version)] = entry
-                heldBytes.addAndGet(entry.bytes)
-                // The view just put stays, even alone over the bytes: its readers are about to read it. A stripe evicts its
-                // own views alone, under its lock, so the sum may exceed the bound by at most each stripe's last view
-                // until those stripes' next puts.
-                while (order.size > capacity || heldBytes.get() > options.maxBytes && order.size > 1) {
-                    evictEldest(if (order.size > capacity) evictions.overCapacity else evictions.overBytes)
+                minPassedOf(held, readers).also {
+                    if (it > view.version) {
+                        return
+                    }
                 }
+            } else {
+                0
+            }
+            val slot = held ?: Slot().also { slots[ref] = it }
+            val entry = Entry(view, nowNanos, if (monotonic) null else timeSource.markNow())
+            val key = Key(ref, view.version)
+            slot.views[view.version] = entry
+            if (minPassed == view.version) {
+                passed[key] = entry
+            } else {
+                unpassed[key] = entry
+            }
+            heldBytes.addAndGet(entry.bytes)
+            // The view just put stays, even alone over the bytes: its readers are about to read it. A stripe evicts its
+            // own views alone, under its lock, so the sum may exceed the bound by at most each stripe's last view
+            // until those stripes' next puts. Already-passed views are evicted before unpassed ones.
+            while (totalViews() > capacity || heldBytes.get() > options.maxBytes && totalViews() > 1) {
+                evictEldest(if (totalViews() > capacity) evictions.overCapacity else evictions.overBytes, key)
             }
         }
 
@@ -427,19 +454,25 @@ class SharedStates(
          * Puts [view] of [ref] and drops the aggregate's pending view under one hold of the lock: a reader
          * between the two would find neither, and read the store.
          */
-        fun commit(ref: AggregateRef, view: SerializedState, readers: Set<String>) = lock.withLock {
-            put(ref, view, readers)
-            committedUpTo(ref, view.version)
+        fun commit(ref: AggregateRef, view: SerializedState, readers: Set<String>) {
+            val nowNanos = if (monotonic) System.nanoTime() else 0L
+            lock.withLock {
+                putLocked(ref, view, readers, nowNanos)
+                committedUpTo(ref, view.version)
+            }
         }
 
         /**
          * The view at [stream]'s version, else the pending view of that very append, made a view when some [readers]
          * read its type: both looked up under one hold of the lock, so a [commit] in between cannot hide the view.
          */
-        fun committed(stream: EventStreamRecord, readers: Set<String>?): SerializedState? = lock.withLock {
-            val ref = stream.ref
-            get(ref, stream.version) ?: pendingOf(stream)?.view?.also { view ->
-                readers?.let { put(ref, view, it) }
+        fun committed(stream: EventStreamRecord, readers: Set<String>?): SerializedState? {
+            val nowNanos = if (monotonic) System.nanoTime() else 0L
+            return lock.withLock {
+                val ref = stream.ref
+                slots[ref]?.views?.get(stream.version)?.view ?: pendingOf(stream)?.view?.also { view ->
+                    readers?.let { putLocked(ref, view, it, nowNanos) }
+                }
             }
         }
 
@@ -451,29 +484,76 @@ class SharedStates(
             lock.withLock {
                 val slot = slots[ref] ?: return
                 slot.passed.merge(reader, version, ::maxOf)
-                val passed = readers.minOf { slot.passed[it] ?: 0 }
-                val evicted = slot.views.headMap(passed, false)
-                evicted.keys.forEach { order.remove(Key(ref, it)) }
-                evicted.values.forEach { heldBytes.addAndGet(-it.bytes) }
-                evictions.passedByAll.add(evicted.size.toLong())
-                evicted.clear()
+                val minPassed = minPassedOf(slot, readers)
+                if (minPassed == 0) {
+                    return
+                }
+                val evicted = slot.views.headMap(minPassed, false)
+                if (evicted.isNotEmpty()) {
+                    evicted.forEach { (evictedVersion, entry) ->
+                        val key = Key(ref, evictedVersion)
+                        if (unpassed.remove(key) == null) {
+                            passed.remove(key)
+                        }
+                        heldBytes.addAndGet(-entry.bytes)
+                    }
+                    evictions.passedByAll.add(evicted.size.toLong())
+                    evicted.clear()
+                }
+                if (slot.views.containsKey(minPassed)) {
+                    val key = Key(ref, minPassed)
+                    unpassed.remove(key)?.let { entry -> passed[key] = entry }
+                }
                 if (slot.views.isEmpty()) {
                     slots.remove(ref)
                 }
             }
         }
 
-        /** Called under the lock, from [put] alone: evicts the views older than the maximum age, oldest first. */
-        private fun expire() {
-            while (order.isNotEmpty() && order.values.first().recorded.elapsedNow() > options.ttl) {
-                evictEldest(evictions.overAge)
+        private fun totalViews(): Int = unpassed.size + passed.size
+
+        private fun minPassedOf(slot: Slot, readers: Set<String>): Int {
+            if (slot.passed.size < readers.size) {
+                return 0
+            }
+            var min = Int.MAX_VALUE
+            for (reader in readers) {
+                val value = slot.passed[reader] ?: return 0
+                if (value < min) {
+                    min = value
+                }
+            }
+            return if (min == Int.MAX_VALUE) 0 else min
+        }
+
+        /** Called under the lock, from [putLocked] alone: evicts the views older than the maximum age, oldest first. */
+        private fun expire(nowNanos: Long) {
+            expireFrom(passed, nowNanos)
+            expireFrom(unpassed, nowNanos)
+        }
+
+        private fun expireFrom(queue: LinkedHashMap<Key, Entry>, nowNanos: Long) {
+            while (queue.isNotEmpty() && isExpired(queue.firstEntry().value, nowNanos)) {
+                evictFrom(queue, evictions.overAge)
             }
         }
 
+        private fun isExpired(entry: Entry, nowNanos: Long): Boolean = if (monotonic) {
+            nowNanos - entry.recordedNanos > ttlNanos
+        } else {
+            checkNotNull(entry.recorded).elapsedNow() > options.ttl
+        }
+
+        /** Called under the lock: evicts an already-passed view first, never evicting [keep]. */
+        private fun evictEldest(cause: LongAdder, keep: Key) {
+            val source = if (passed.isNotEmpty() && passed.firstEntry().key != keep) passed else unpassed
+            evictFrom(source, cause)
+        }
+
         /** Called under the lock. */
-        private fun evictEldest(cause: LongAdder) {
+        private fun evictFrom(queue: LinkedHashMap<Key, Entry>, cause: LongAdder) {
             cause.increment()
-            val (eldest, entry) = order.pollFirstEntry()
+            val (eldest, entry) = queue.pollFirstEntry()
             heldBytes.addAndGet(-entry.bytes)
             val slot = slots[eldest.ref] ?: return
             slot.views.remove(eldest.version)
@@ -508,7 +588,7 @@ class SharedStates(
                 committed.commitTime == stream.commitTime
     }
 
-    private class Entry(val view: SerializedState, val recorded: TimeMark) {
+    private class Entry(val view: SerializedState, val recordedNanos: Long, val recorded: TimeMark?) {
         /** What the view's state takes in memory: two bytes a character. */
         val bytes: Long = view.state.length * 2L
     }

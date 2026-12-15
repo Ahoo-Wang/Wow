@@ -192,8 +192,8 @@ class ForwardCodecTest {
     @Test
     fun `handoff and shared-state default capacities are raised to absorb multi-node bursts`() {
         HandoffOptions().capacity.assert().isEqualTo(4_096)
-        SharedStateOptions().capacity.assert().isEqualTo(16_384)
-        SharedStateOptions.DEFAULT_CAPACITY.assert().isEqualTo(16_384)
+        SharedStateOptions().capacity.assert().isEqualTo(65_536)
+        SharedStateOptions.DEFAULT_CAPACITY.assert().isEqualTo(65_536)
     }
 
     @Test

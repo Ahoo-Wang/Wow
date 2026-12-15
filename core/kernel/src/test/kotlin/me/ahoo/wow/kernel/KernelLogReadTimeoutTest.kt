@@ -474,4 +474,47 @@ class KernelLogReadTimeoutTest {
             Outcome.MISS,
         )
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `BoundedEventLog read completes normally without cancelling the upstream reader coroutine`() = runTest {
+        val seed = Kernel(backing, codec)
+        seed.execute(cartModel, Command("c-1", "r-1", ref, CreateCart("ahoo")))
+        seed.execute(cartModel, Command("c-2", "r-2", ref, AddItem("apple", 1)))
+        val seeded = backing.read(ref).toList()
+
+        var upstreamCancelledOnEof = 0
+        val normalLog = object : EventLog by backing {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
+                try {
+                    seeded.forEach { emit(it) }
+                } catch (cancelled: CancellationException) {
+                    upstreamCancelledOnEof++
+                    throw cancelled
+                }
+            }
+        }
+        val read = BoundedEventLog(normalLog, 1.seconds, testScheduler.timeSource).read(ref).toList()
+        read.map { it.version }.assert().containsExactly(1, 2)
+        upstreamCancelledOnEof.assert().isEqualTo(0)
+
+        // Upstream non-cancellation failure also completes without cancelling the reader coroutine.
+        var upstreamCancelledOnError = 0
+        val boom = IllegalStateException("broken")
+        val failingLog = object : EventLog by backing {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
+                try {
+                    throw boom
+                } catch (cancelled: CancellationException) {
+                    upstreamCancelledOnError++
+                    throw cancelled
+                }
+            }
+        }
+        val thrown = assertThrows<IllegalStateException> {
+            BoundedEventLog(failingLog, 1.seconds, testScheduler.timeSource).read(ref).toList()
+        }
+        (thrown === boom).assert().isTrue()
+        upstreamCancelledOnError.assert().isEqualTo(0)
+    }
 }

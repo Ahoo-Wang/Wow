@@ -426,16 +426,13 @@ class Kernel(
                 attempt.compensate(failure)
                 return requests.failed(failure)
             }
-            val (stream, evolved) = when (prepared) {
-                is Prepared.Done -> {
-                    attempt.compensate()
-                    return unappended(prepared, requests, loaded, cached) ?: continue
-                }
-
-                is Prepared.Append -> prepared.stream to prepared.evolved
+            if (prepared is Prepared.Done) {
+                attempt.compensate()
+                return unappended(prepared, requests, loaded, cached) ?: continue
             }
-            appending?.invoke(stream, evolved)
-            appends.appendSettled(stream, evolved, attempt, commandType, requests)?.let { return it }
+            val append = prepared as Prepared.Append
+            appending?.invoke(append.stream, append.evolved)
+            appends.appendSettled(append.stream, append.evolved, attempt, commandType, requests)?.let { return it }
             attempts++
         }
         return CommandOutcome.Contended(maxAttempts)

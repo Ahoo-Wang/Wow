@@ -595,6 +595,19 @@ class SinkSubscriptionTest {
         }
     }
 
+    @Test
+    fun `published headers without client facts and clean transport are kept without copying`(): Unit = runBlocking {
+        val sink = sink(published = true)
+        val headers = mapOf(me.ahoo.wow.api.decide.RequestFacts.APP_ID to "web")
+        val command = Command("c-h", "r-h", ref, SetPrice(BigDecimal.ONE), headers = headers)
+        val stream = (executor.execute(model, command) as CommandOutcome.Committed).stream
+        val cleanTransport = Transport(trace = mapOf("traceparent" to "tp-1"))
+        handle(sink, stream, cleanTransport)
+        val record = written.single()
+        record.headers.assert().isEqualTo(headers)
+        (record.transport === cleanTransport).assert().isTrue()
+    }
+
     private companion object {
         const val NAME = "wow.transport-sink.order"
         const val DISCOUNTED = "shop.order.Discounted"

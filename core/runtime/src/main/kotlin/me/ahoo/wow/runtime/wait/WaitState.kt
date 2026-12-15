@@ -79,9 +79,17 @@ internal const val HOLD_GRACE_MILLIS: Long = 1_000
  */
 internal class WaitState(private val hops: List<Hop>, private val rootCommandId: String) {
     private var index = 0
-    private var generation: Set<String> = setOf(rootCommandId)
-    private val reached = LinkedHashMap<String, CommandResult>()
-    private val seen = HashSet<SignalKey>()
+
+    // Null while the current generation is the root command alone: avoids allocating a singleton Set and LinkedHashMap
+    // for every non-saga command.
+    private var derivedGeneration: Set<String>? = null
+    private var reached: LinkedHashMap<String, CommandResult>? = null
+
+    // The first signal is tracked inline so single-hop waits allocate neither a SignalKey nor a HashSet.
+    private var firstSeenHop: Hop? = null
+    private var firstSeenCommandId: String? = null
+    private var firstSeenSource: FunctionInfo? = null
+    private var moreSeen: HashSet<SignalKey>? = null
 
     // Made on first use, as most waits never use them: the generations a saga left behind (a chain's alone), the
     // results that arrived early (out of order alone), and the results decide functions put (a few commands').
@@ -91,9 +99,11 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
 
     /**
      * The commands whose later hops apply ([held]): their result at COMMITTED reached the wait, or a failure of theirs
-     * came after a later hop that proves they committed.
+     * came after a later hop that proves they committed. The root command is tracked as a boolean to avoid allocating a
+     * HashSet on every non-saga command.
      */
-    private val committed = HashSet<String>()
+    private var rootCommitted = false
+    private var otherCommitted: HashSet<String>? = null
 
     /** The commands whose held later hops were [release]d: their later hops no longer wait for their commit. */
     private var released: MutableSet<String>? = null
@@ -129,15 +139,15 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
             result.status == CommandResult.Status.FAILED &&
             result.error?.code == FrameworkCodes.COMMAND_UNKNOWN &&
             holds(id)
-        val commit = result.hop.stage == Stage.COMMITTED && committed.add(id)
+        val commit = result.hop.stage == Stage.COMMITTED && markCommitted(id)
         if (result.hop.stage == Stage.COMMITTED && result.results.isNotEmpty()) {
             (committedResults ?: HashMap<String, Map<String, Any>>().also { committedResults = it })
                 .putIfAbsent(result.commandId, result.results)
         }
-        if (outcome != null || !seen.add(SignalKey.of(result))) {
+        if (outcome != null || !markSeen(result)) {
             return null
         }
-        val completed = ArrayList<CommandResult>()
+        val completed = ArrayList<CommandResult>(2)
         if (proven) {
             proveCommit(id, result.function, completed)
             reapply(true, completed)
@@ -153,8 +163,16 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
      * The commands of the current generation whose later hop is [held] for their commit: [Waiting] gives each commit
      * a grace to come. A held hop of a later generation is not counted until its generation is the current one.
      */
-    fun holders(): Set<String> =
-        buffered?.filter { it.commandId in generation && held(it) }?.mapTo(HashSet()) { it.commandId }.orEmpty()
+    fun holders(): Set<String> {
+        val pending = buffered ?: return emptySet()
+        var result: HashSet<String>? = null
+        for (item in pending) {
+            if (inGeneration(item.commandId) && held(item)) {
+                (result ?: HashSet<String>().also { result = it }).add(item.commandId)
+            }
+        }
+        return result ?: emptySet()
+    }
 
     /**
      * The grace of [commandIds], or the deadline, passed while the wait goes on: applies their later hops held for a
@@ -163,9 +181,9 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
      */
     fun release(commandIds: Set<String>): List<CommandResult> {
         (released ?: HashSet<String>().also { released = it }) += commandIds
-        val completed = ArrayList<CommandResult>()
+        val completed = ArrayList<CommandResult>(2)
         commandIds.forEach { id ->
-            if (id !in committed) {
+            if (!isCommitted(id)) {
                 proveCommit(id, null, completed)
             }
         }
@@ -192,7 +210,7 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
         if (past == null && commandId == rootCommandId && !behind(Stage.COMMITTED)) {
             lastReached = commit
         }
-        committed += commandId
+        markCommitted(commandId)
         apply(commit, completed)
     }
 
@@ -220,14 +238,14 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
      */
     private fun held(result: CommandResult): Boolean =
         result.status == CommandResult.Status.SUCCEEDED && result.hop.stage == Stage.HANDLED && result.hop in hops &&
-            result.commandId !in committed && released?.contains(result.commandId) != true
+            !isCommitted(result.commandId) && released?.contains(result.commandId) != true
 
     /**
      * Buffers [result] when it cannot apply yet: its command belongs to a generation not known yet, or it is a later
      * hop [held] for its command's commit. True when it was buffered.
      */
     private fun deferred(result: CommandResult): Boolean {
-        if (result.commandId in generation && !held(result)) {
+        if (inGeneration(result.commandId) && !held(result)) {
             return false
         }
         buffer(result)
@@ -287,19 +305,7 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
         }
         val target = hops[index]
         return when {
-            result.hop == target -> {
-                if (reached.put(id, result) == null) {
-                    completed += result
-                }
-                if (reached.keys.containsAll(generation)) {
-                    // A hop completes only with the first result of its last command, emitted just now: a chain
-                    // that ended early ends with that result marked as its end, not with one more result.
-                    complete()?.let { ended -> completed[completed.lastIndex] = ended }
-                    true
-                } else {
-                    false
-                }
-            }
+            result.hop == target -> recordTargetReached(id, result, completed)
 
             laterInGeneration(result.hop) -> {
                 buffer(result)
@@ -317,6 +323,30 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
                 false
             }
         }
+    }
+
+    private fun recordTargetReached(
+        id: String,
+        result: CommandResult,
+        completed: MutableList<CommandResult>,
+    ): Boolean {
+        val gen = derivedGeneration
+        if (gen == null) {
+            completed += result
+            completeSingle(result)?.let { ended -> completed[completed.lastIndex] = ended }
+            return true
+        }
+        val map = reached ?: LinkedHashMap<String, CommandResult>(gen.size * 2).also { reached = it }
+        if (map.put(id, result) == null) {
+            completed += result
+        }
+        if (map.size == gen.size) {
+            // A hop completes only with the first result of its last command, emitted just now: a chain
+            // that ended early ends with that result marked as its end, not with one more result.
+            completeMulti(map)?.let { ended -> completed[completed.lastIndex] = ended }
+            return true
+        }
+        return false
     }
 
     /**
@@ -356,20 +386,33 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
      * this hop, with its own status, its result marked [CommandResult.chainEnded] and naming the hops not reached
      * ([CommandResult.pending]). Returns that result; null when the chain goes on or reached its plan's last hop.
      */
-    private fun complete(): CommandResult? {
-        val results = reached.values.toList()
+    private fun completeSingle(last: CommandResult): CommandResult? {
         val saga = isSaga(index)
-        val derived = if (saga) results.flatMapTo(LinkedHashSet()) { it.derived } else emptySet()
-        val result = results.last().let { if (saga) it.copyWith(derived = derived.toList()) else it }
+        val derived = if (saga) last.derived.toCollection(LinkedHashSet()) else emptySet()
+        val result = if (saga) last.copyWith(derived = derived.toList()) else last
+        return finishHop(result, saga, derived)
+    }
+
+    private fun completeMulti(map: LinkedHashMap<String, CommandResult>): CommandResult? {
+        val saga = isSaga(index)
+        val derived = if (saga) map.values.flatMapTo(LinkedHashSet()) { it.derived } else emptySet()
+        val last = map.values.last()
+        val result = if (saga) last.copyWith(derived = derived.toList()) else last
+        map.clear()
+        return finishHop(result, saga, derived)
+    }
+
+    private fun finishHop(result: CommandResult, saga: Boolean, derived: Set<String>): CommandResult? {
         // The root command's commit stays when its ACCEPTED hop completes after it (#7895).
         if (past != null || !behind(result.hop.stage)) {
             lastReached = result
         }
-        reached.clear()
         index++
         if (saga) {
-            (past ?: HashSet<String>().also { past = it }) += generation
-            generation = derived
+            val previous = past ?: HashSet<String>().also { past = it }
+            val gen = derivedGeneration
+            if (gen == null) previous += rootCommandId else previous += gen
+            derivedGeneration = derived
         }
         if (index == hops.size) {
             outcome = result
@@ -379,6 +422,40 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
             }
         }
         return null
+    }
+
+    private fun inGeneration(commandId: String): Boolean =
+        derivedGeneration?.contains(commandId) ?: (commandId == rootCommandId)
+
+    private fun isCommitted(commandId: String): Boolean =
+        if (commandId == rootCommandId) rootCommitted else otherCommitted?.contains(commandId) == true
+
+    private fun markCommitted(commandId: String): Boolean = if (commandId == rootCommandId) {
+        if (rootCommitted) {
+            false
+        } else {
+            rootCommitted = true
+            true
+        }
+    } else {
+        (otherCommitted ?: HashSet<String>(4).also { otherCommitted = it }).add(commandId)
+    }
+
+    private fun markSeen(result: CommandResult): Boolean {
+        val firstHop = firstSeenHop
+        if (firstHop == null) {
+            firstSeenHop = result.hop
+            firstSeenCommandId = result.commandId
+            firstSeenSource = result.function
+            return true
+        }
+        if (firstHop == result.hop &&
+            firstSeenCommandId == result.commandId &&
+            firstSeenSource == result.function
+        ) {
+            return false
+        }
+        return (moreSeen ?: HashSet<SignalKey>(4).also { moreSeen = it }).add(SignalKey.of(result))
     }
 }
 

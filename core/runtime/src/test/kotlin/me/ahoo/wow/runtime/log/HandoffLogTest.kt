@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.runtime.log
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -230,4 +233,40 @@ class HandoffLogTest : HandoffLogFixtures() {
         HandoffLog(store, "bank").heads(listOf(0, 1)).assert().isEqualTo(mapOf(0 to null, 1 to null))
         asked.assert().containsExactly(listOf(0, 1))
     }
+
+    @Test
+    fun `appendAll handles empty batches and multi-partition batches from memory without store reads`(): Unit =
+        runBlocking {
+            val log = handoff()
+            log.appendAll(emptyList()).assert().isEmpty()
+
+            val p1Refs = generateSequence(0) { it + 1 }
+                .map { type.ref("tenant", "account-p1-$it") }
+                .filter { Partitioner.partitionOf(it, PARTITIONS) == 1 }
+                .take(2)
+                .toList()
+            val (seen0, job0) = collect(log)
+            val seen1 = Channel<LogEntry>(Channel.UNLIMITED)
+            val job1 = launch(Dispatchers.Default) {
+                log.tail(1, null).collect { seen1.send(it) }
+            }
+            awaitOpen(log, tails = 2)
+
+            // Batch spanning partition 0 and partition 1, with duplicate partitions to exercise deduplication.
+            val batch = listOf(
+                Append.of(next(refs[0]), transport(1)),
+                Append.of(next(p1Refs[0]), transport(2)),
+                Append.of(next(refs[1]), transport(3)),
+                Append.of(next(p1Refs[1]), transport(4)),
+            )
+            val outcomes = log.appendAll(batch)
+            outcomes.all { it is AppendOutcome.Committed }.assert().isTrue()
+
+            seen0.take(2).map { it.stream.ref }.assert().containsExactly(refs[0], refs[1])
+            seen1.take(2).map { it.stream.ref }.assert().containsExactly(p1Refs[0], p1Refs[1])
+            job0.cancelAndJoin()
+            job1.cancelAndJoin()
+            log.storeReads.assert().isEqualTo(0L)
+            log.delivered.assert().isEqualTo(4L)
+        }
 }

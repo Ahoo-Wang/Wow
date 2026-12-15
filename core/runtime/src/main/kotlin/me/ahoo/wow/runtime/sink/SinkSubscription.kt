@@ -31,7 +31,6 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
-import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.trace
 import me.ahoo.wow.spi.sink.Sink
@@ -101,6 +100,9 @@ internal class SinkSubscription(
 ) {
     private val model: AggregateModel<*> = reader.modelOf(type)
     private val codec = reader.codec
+    private val stateFingerprint: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        codec.stateSchemaFingerprint(model)
+    }
 
     init {
         require(
@@ -187,13 +189,20 @@ internal class SinkSubscription(
      * is written, and the sink moves past it.
      */
     internal suspend fun recordOf(entry: SubscribedEntry): StateEventRecord? {
-        val events = entry.stream.events.filterNot { model.isRetired(it.name) }
+        val stream = entry.stream
+        val events = liveEventsOf(stream.events)
         if (events.isEmpty() && !everyCommit) {
             return null
         }
-        val stream = entry.stream
         val view = entry.state()
-        val (access, accessVersion) = accessOf(stream, view.state)
+        val streamAccess = stream.access
+        val hasCurrentAccess = streamAccess != null && AccessValues.hasDeclaredNames(streamAccess, model.accessNames)
+        val access = if (hasCurrentAccess) {
+            streamAccess
+        } else {
+            AccessValues.ofStream(codec.accessAfter(model, stream, view.state), stream.scope)
+        }
+        val accessVersion = if (hasCurrentAccess) stream.accessVersion else stream.version
         return StateEventRecord(
             ref = stream.ref,
             version = stream.version,
@@ -201,13 +210,13 @@ internal class SinkSubscription(
             requestId = stream.requestId,
             commandType = stream.commandType,
             commitTime = stream.commitTime,
-            events = events.map { payloadOf(it, entry.imported) },
+            events = payloadsOf(events, entry.imported),
             state = if (includeState) stateOf(view.version, view.state) else null,
             scope = stream.scope,
             deleted = view.deleted,
             access = access,
             causation = stream.causation,
-            headers = if (published) stream.headers - CLIENT_FACTS else stream.headers,
+            headers = if (published) stripClientFacts(stream.headers) else stream.headers,
             operator = stream.operator,
             transport = transportOf(entry.transport, currentCoroutineContext().trace),
             imported = entry.imported,
@@ -215,28 +224,42 @@ internal class SinkSubscription(
         )
     }
 
+    private fun liveEventsOf(rawEvents: List<EventRecord>): List<EventRecord> {
+        for (event in rawEvents) {
+            if (model.isRetired(event.name)) {
+                return rawEvents.filterNot { model.isRetired(it.name) }
+            }
+        }
+        return rawEvents
+    }
+
+    private fun payloadsOf(events: List<EventRecord>, imported: Boolean): List<StateEventPayload> = when (events.size) {
+        0 -> emptyList()
+        1 -> listOf(payloadOf(events[0], imported))
+        else -> events.map { payloadOf(it, imported) }
+    }
+
     /**
      * The published state of [text] at [version]: the view's text is the codec's own, written as it is and parsed only
      * by a sink that reads the tree, unless the type's states are masked, which parses it to mask it.
      */
     private fun stateOf(version: Int, text: String): PublishedState {
-        val fingerprint = codec.stateSchemaFingerprint(model)
+        val fingerprint = stateFingerprint
         val mask = masks?.state ?: return PublishedState.ofText(version, fingerprint, text)
         val masked = mask(WowJson.mapper.readTree(text)) ?: return PublishedState.ofText(version, fingerprint, text)
         return PublishedState.of(version, fingerprint, masked)
     }
 
-    /**
-     * The access attributes after [stream], the built-in ones among them, and the version they are of: the stream's
-     * own, of the version its stamp says, when it holds the model's current ones; else those of the state [stateText]
-     * it left, with the stream's scope, of the stream's version.
-     */
-    private fun accessOf(stream: EventStreamRecord, stateText: String): Pair<Map<String, Any?>, Int?> {
-        val current = stream.access?.takeIf { AccessValues.declared(it).keys == model.accessNames }
-        if (current != null) {
-            return current to stream.accessVersion
+    private fun stripClientFacts(headers: Map<String, String>): Map<String, String> {
+        if (headers.isEmpty()) {
+            return headers
         }
-        return AccessValues.ofStream(codec.accessAfter(model, stream, stateText), stream.scope) to stream.version
+        for (fact in CLIENT_FACTS) {
+            if (headers.containsKey(fact)) {
+                return headers - CLIENT_FACTS
+            }
+        }
+        return headers
     }
 
     /**
@@ -273,8 +296,20 @@ internal class SinkSubscription(
     private fun transportOf(transport: Transport?, current: Map<String, String>): Transport? {
         val trace = current.ifEmpty { transport?.trace.orEmpty() }
         val wait = transport?.wait?.takeIf { !published || answeredByReaders(it) }
-        return if (wait == null && trace.isEmpty()) null else Transport(wait = wait, trace = trace)
+        if (wait == null && trace.isEmpty()) {
+            return null
+        }
+        if (transport != null && canReuse(transport, wait, trace)) {
+            return transport
+        }
+        return Transport(wait = wait, trace = trace)
     }
+
+    private fun canReuse(transport: Transport, wait: WaitContext?, trace: Map<String, String>): Boolean =
+        wait === transport.wait &&
+            trace === transport.trace &&
+            transport.reservations.isEmpty() &&
+            transport.releases.isEmpty()
 
     /**
      * Whether a reader of the published stream may answer [wait], as far as the wait itself and [type]'s context tell:
