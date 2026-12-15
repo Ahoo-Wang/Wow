@@ -14,7 +14,10 @@
 import { useState, type ReactNode } from 'react';
 import { cn } from 'cn';
 import type { Issue } from '../../model/index.js';
-import { isForbiddenQuery } from '../../runtime/failure/queryFailure.js';
+import {
+  isDatasetUnavailableQuery,
+  isForbiddenQuery,
+} from '../../runtime/failure/queryFailure.js';
 import { LineAlert, type AlertTone } from './alerts.js';
 import { AlertAction, AlertTitle } from '../components/alert.js';
 import { Button } from '../components/button.js';
@@ -41,6 +44,8 @@ export interface StatusStripProps {
   details?: readonly string[];
   /** What to do about it — a retry, usually — at the end of the line. */
   action?: ReactNode;
+  /** Optional `data-slot` override; defaults to `'status-strip'`. */
+  slot?: string;
   className?: string;
 }
 
@@ -62,6 +67,7 @@ export function StatusStrip({
   title,
   details,
   action,
+  slot = 'status-strip',
   className,
 }: StatusStripProps) {
   const messages = useViewMessages();
@@ -71,7 +77,7 @@ export function StatusStrip({
   const lines = details ?? [];
 
   return (
-    <LineAlert tone={tone} data-slot="status-strip" className={className}>
+    <LineAlert tone={tone} data-slot={slot} className={className}>
       <AlertTitle>{title}</AlertTitle>
       {lines.length > 0 && (
         // `display: contents`: the fold is two things in two places — a
@@ -244,9 +250,10 @@ export function QueryStrip({
   // asking again does not change — so it is said as one, in the warning
   // tone, and offers no retry to press into the same refusal.
   const forbidden = isForbiddenQuery(error);
+  const unavailable = isDatasetUnavailableQuery(error);
   return (
     <StatusStrip
-      tone={forbidden ? 'warning' : 'error'}
+      tone={unavailable ? 'info' : forbidden ? 'warning' : 'error'}
       // The rows on screen are not the answer to what was asked, and that is
       // the one sentence the reader needs beside the failure — so it is part
       // of the line itself, never folded behind a 「还有 1 项」 toggle where

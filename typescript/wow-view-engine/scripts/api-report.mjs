@@ -62,35 +62,43 @@ const ENTRIES = {
   'dist/index.d.ts': 'root',
   'dist/react/index.d.ts': 'react',
   'dist/ui/index.d.ts': 'ui',
+  'dist/ui/embed.d.ts': 'ui-embed',
+  'dist/ui/workbench.d.ts': 'ui-workbench',
+  'dist/ui/dashboard.d.ts': 'ui-dashboard',
   'dist/testing/index.d.ts': 'testing',
   'dist/react-router/index.d.ts': 'react-router',
 };
+
+const UI_FORGOTTEN = [
+  // `TokenName` and `FveToken` are read off the theme's registry, whose
+  // machine form is `dist/theme-tokens.json`; the names are in the report.
+  'TOKENS',
+  'RoleArea',
+  // What a chart hands the image export through `ChartImageSlot`: the
+  // engine's own wiring between two of its components, in the engine's
+  // own types over the chart library, never a value a host builds.
+  'ChartCapture',
+  'CaptureChart',
+  'ChartOption',
+  'ChartPicture',
+  'ChartPictureLibrary',
+  'ChartTheme',
+  'LegendEntry',
+  // The English catalogue `MessageKey` is read off: its keys are in the
+  // report, each wording a `string`, so a rewording changes no line of it
+  // (#7022 row 29).
+  'enCatalogue',
+];
 
 /**
  * The unexported symbols a signature may name, by entry, with why: data a
  * type is read off, not a type a host writes a value of.
  */
 const FORGOTTEN = {
-  ui: [
-    // `TokenName` and `FveToken` are read off the theme's registry, whose
-    // machine form is `dist/theme-tokens.json`; the names are in the report.
-    'TOKENS',
-    'RoleArea',
-    // What a chart hands the image export through `ChartImageSlot`: the
-    // engine's own wiring between two of its components, in the engine's
-    // own types over the chart library, never a value a host builds.
-    'ChartCapture',
-    'CaptureChart',
-    'ChartOption',
-    'ChartPicture',
-    'ChartPictureLibrary',
-    'ChartTheme',
-    'LegendEntry',
-    // The English catalogue `MessageKey` is read off: its keys are in the
-    // report, each wording a `string`, so a rewording changes no line of it
-    // (#7022 row 29).
-    'enCatalogue',
-  ],
+  ui: UI_FORGOTTEN,
+  'ui-embed': UI_FORGOTTEN,
+  'ui-workbench': UI_FORGOTTEN,
+  'ui-dashboard': UI_FORGOTTEN,
 };
 
 /** Every name an entry of the package exports, off `test/surface/`. */

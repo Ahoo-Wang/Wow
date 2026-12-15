@@ -38,7 +38,12 @@ import {
   type FieldKindRegistry,
 } from '../filter/index.js';
 import { describedField, type DescribedField } from './match.js';
-import { checkTemporal, numericOf } from './semantic.js';
+import {
+  checkTemporal,
+  durationOf,
+  numericOf,
+  referenceOf,
+} from './semantic.js';
 
 /** What narrowing the fields reads, and where it puts what it finds. */
 export interface FieldContext {
@@ -197,6 +202,24 @@ function narrowField(
     next = { ...next, emptyIsMissing: true };
   const numeric = numericOf(described.semantic);
   if (numeric && next.numeric === undefined) next = { ...next, numeric };
+  const duration = durationOf(described.semantic);
+  if (duration && next.duration === undefined) next = { ...next, duration };
+  const reference = referenceOf(described.semantic);
+  if (reference && next.reference === undefined) next = { ...next, reference };
+  if (described.sensitivity && next.sensitivity === undefined)
+    next = {
+      ...next,
+      sensitivity: {
+        level: described.sensitivity.level,
+        comparable: described.sensitivity.comparable,
+        ...(described.sensitivity.aggregatable === undefined
+          ? {}
+          : { aggregatable: described.sensitivity.aggregatable }),
+        ...(described.sensitivity.mask === undefined
+          ? {}
+          : { mask: described.sensitivity.mask }),
+      },
+    };
   if (described.project === false) {
     context.findings.push(
       warn(issue('capability.field.not-projectable', at, { field: path })),

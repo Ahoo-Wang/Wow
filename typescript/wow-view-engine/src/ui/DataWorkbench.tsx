@@ -39,9 +39,16 @@ import { useEngine } from '../react/engineContext.js';
 import { InReachContext, workbenchReach } from './workbench/engineInReach.js';
 import {
   useBindings,
+  useEntityBindings,
+  useHostCellRenderers,
+  useHostRolePreset,
   useRoutedNavigate,
   useViewsInAddress,
 } from './workbench/ViewEngineProvider.js';
+import { inRowCurrency } from './kit/currency.js';
+import { useSurfaceDisplay } from './kit/ViewSurface.js';
+import { cellValue } from './record/cells.js';
+import type { RecordCell } from './record/RecordTable.js';
 import type { ViewMessages } from './kit/messages.js';
 import { featuresOf, type WorkbenchFeatures } from './kit/features.js';
 import {
@@ -224,21 +231,71 @@ export interface DataWorkbenchProps {
  * (`bind` — `actions`, `slots`, `reading` as the detail), each overridden by
  * the surface's own `record` where that says it.
  */
+function FallbackCell({ cell }: { cell: RecordCell }) {
+  const messages = useViewMessages();
+  const display = useSurfaceDisplay();
+  return cellValue(
+    cell.value,
+    inRowCurrency(cell.column, cell.row),
+    messages,
+    display,
+    'table',
+  );
+}
+
 function useBoundRecord(
   definitionId: string,
   given: RecordViewOptions | undefined,
+  engine: ViewEngine,
 ): RecordViewOptions | undefined {
   const binding = useBindings()(definitionId);
+  const entities = useEntityBindings();
+  const cellRenderers = useHostCellRenderers();
+  const definition = engine.definitions.get(definitionId);
   return useMemo(() => {
-    if (!binding) return given;
-    const { actions, slots, detail } = binding;
+    const hasCellRenderers = Object.keys(cellRenderers).length > 0;
+    const hasEntities = entities.size > 0;
+    const hostRenderCell: ((cell: RecordCell) => ReactNode) | undefined =
+      hasCellRenderers || hasEntities
+        ? cell => {
+            const custom = cellRenderers[cell.column.field];
+            if (custom) return custom(cell);
+            if (
+              hasEntities &&
+              definition?.kind === 'data' &&
+              (typeof cell.value === 'string' || typeof cell.value === 'number')
+            ) {
+              const field = definition.fields.find(
+                entry => entry.name === cell.column.field,
+              );
+              if (field?.reference) {
+                const key = `${field.reference.contextName}.${field.reference.aggregateName}`;
+                const entity = entities.get(key);
+                if (entity?.renderChip) {
+                  return entity.renderChip(String(cell.value), {
+                    row: { key: cell.key, data: cell.row },
+                    field: cell.column,
+                  });
+                }
+              }
+            }
+            return <FallbackCell cell={cell} />;
+          }
+        : undefined;
+    if (!binding && !hostRenderCell) return given;
+    const { actions, slots, detail } = binding ?? {};
+    const mergedRenderCell =
+      given?.renderCell && hostRenderCell
+        ? (cell: RecordCell) => given.renderCell!(cell) ?? hostRenderCell(cell)
+        : (given?.renderCell ?? hostRenderCell);
     return {
       ...(actions ? { actions } : {}),
       ...(slots ? { slots } : {}),
       ...(detail ? { detail } : {}),
       ...given,
+      ...(mergedRenderCell ? { renderCell: mergedRenderCell } : {}),
     };
-  }, [binding, given]);
+  }, [binding, given, entities, cellRenderers, definition]);
 }
 
 /** What the workbench draws when the host names no `viewKinds`. */
@@ -305,7 +362,12 @@ function DataWorkbenchSurface({
   const engine = useEngine(own);
   const onNavigate = useRoutedNavigate(route);
   const hostViewsInAddress = useViewsInAddress();
-  const record = useBoundRecord(definitionId, given);
+  const hostRolePreset = useHostRolePreset();
+  const effectiveFeatures = useMemo<WorkbenchFeatures | undefined>(() => {
+    if (hostRolePreset !== 'viewer') return features;
+    return { manage: false, ...features };
+  }, [hostRolePreset, features]);
+  const record = useBoundRecord(definitionId, given, engine);
   const lastSavedIdRef = useRef<string | null>(null);
   const leavingViewId = useCallback(() => lastSavedIdRef.current, []);
   // Under a `ViewHost`'s router, the address's view and what the page was
@@ -355,7 +417,7 @@ function DataWorkbenchSurface({
       messages={wording}
       locale={locale}
       optionsFor={optionsFor}
-      features={features}
+      features={effectiveFeatures}
       editorOpen={editorOpen}
       onEditorOpenChange={onEditorOpenChange}
       onRenderFailure={onRenderFailure}
@@ -368,7 +430,7 @@ function DataWorkbenchSurface({
           messages={wording}
           locale={locale}
           optionsFor={optionsFor}
-          features={features}
+          features={effectiveFeatures}
           editorOpen={editorOpen}
           onEditorOpenChange={onEditorOpenChange}
         >
@@ -394,7 +456,7 @@ function DataWorkbenchSurface({
               headerBelow={headerBelow}
               expandable={expandable}
               landmark={landmark}
-              manage={featuresOf(features).manage}
+              manage={featuresOf(effectiveFeatures).manage}
               onRenderFailure={onRenderFailure}
               // At most one of the two says anything at a time: the other
               // hands back no parts, so the spread is a merge, not a fight.

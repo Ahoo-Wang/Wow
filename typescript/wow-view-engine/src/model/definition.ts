@@ -11,7 +11,11 @@
  * limitations under the License.
  */
 
-import type { WindowFunction } from '@ahoo-wang/wow-client/dsl';
+import type {
+  DatasetAccessDescriptor,
+  SemanticMetricDescriptor,
+  WindowFunction,
+} from '@ahoo-wang/wow-client/dsl';
 import type {
   AggregationDatePartName,
   AggregationDateUnitName,
@@ -87,6 +91,21 @@ export interface DataViewDefinition {
    * full by hand has none.
    */
   described?: DefinitionDescribed;
+  /**
+   * Predefined business metrics (KPIs) carried from a dataset descriptor's
+   * top-level `metrics` array (distinct from `analysis.metrics`).
+   *
+   * @experimental
+   */
+  metrics?: readonly SemanticMetricDescriptor[];
+  /**
+   * Caller-scoped row and column access summary carried from a dataset
+   * descriptor's top-level `access` object so surfaces can gently show active
+   * scoping and masking via an info strip.
+   *
+   * @experimental
+   */
+  access?: DatasetAccessDescriptor;
   /**
    * What narrowing this definition to its source's capability descriptor
    * took away, and against which version (capabilities.md): written by the

@@ -27,8 +27,11 @@ import {
   TEMPORAL_FIELD_KIND_IDS,
   QuerySemanticTypes,
   TimeUnits,
+  type EpochTimeUnit,
   type FieldDefinition,
+  type FieldDuration,
   type FieldNumeric,
+  type FieldReference,
   type FieldTemporal,
   type IssuePath,
 } from '../model/index.js';
@@ -136,4 +139,42 @@ export function numericOf(
     isFieldName(semantic.currencyField)
     ? { type: 'money', scale, currencyField: semantic.currencyField }
     : undefined;
+}
+
+/**
+ * Duration metadata read from a descriptor's `DurationSemantic`, or `undefined`
+ * when absent or not a duration.
+ */
+export function durationOf(
+  semantic: QuerySemanticType | undefined,
+): FieldDuration | undefined {
+  if (!semantic || semantic.type !== QuerySemanticTypes.DURATION)
+    return undefined;
+  return { timeUnit: semantic.timeUnit as EpochTimeUnit };
+}
+
+/**
+ * Aggregate reference metadata read from a descriptor's `ReferenceSemantic`,
+ * or `undefined` when absent or dynamic (9.x sibling-field references).
+ */
+export function referenceOf(
+  semantic: QuerySemanticType | undefined,
+): FieldReference | undefined {
+  if (
+    !semantic ||
+    semantic.type !== QuerySemanticTypes.REFERENCE ||
+    typeof semantic.contextName !== 'string' ||
+    typeof semantic.aggregateName !== 'string' ||
+    semantic.contextName.trim() === '' ||
+    semantic.aggregateName.trim() === ''
+  )
+    return undefined;
+  return {
+    contextName: semantic.contextName,
+    aggregateName: semantic.aggregateName,
+    ...(typeof semantic.tenantField === 'string' &&
+    semantic.tenantField.trim() !== ''
+      ? { tenantField: semantic.tenantField }
+      : {}),
+  };
 }

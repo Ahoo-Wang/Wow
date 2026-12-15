@@ -17,8 +17,10 @@ import type {
   FieldAggregateDescriptor,
   FieldDescriptor,
   FieldSortDescriptor,
+  QueryFieldRole,
   QueryModelDescriptor,
   QuerySemanticType,
+  SensitivityDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 
 /**
@@ -48,10 +50,18 @@ export interface DescribedField {
    */
   comparable?: boolean;
   /**
-   * Set when the value is sensitive (`sensitivity`): masked in every result,
-   * so never grouped or measured, whichever name it is asked by.
+   * Set when the value is sensitive and cannot be aggregated (`sensitivity`,
+   * unless `sensitivity.aggregatable === true`): never grouped or measured.
    */
   sensitive?: true;
+  /** Full sensitivity descriptor, when the field declares one. */
+  sensitivity?: SensitivityDescriptor;
+  /** Explicit exact-number hint carried on `FieldDescriptor.exactNumber`. */
+  exactNumber?: boolean;
+  /** Logical field group carried on `FieldDescriptor.group`. */
+  group?: string;
+  /** System field role carried on `FieldDescriptor.role`. */
+  role?: QueryFieldRole;
   /** Set when the field is deprecated: still queryable, better avoided. */
   deprecated?: { message?: string };
   enum?: readonly EnumValueDescriptor[];
@@ -99,8 +109,19 @@ export function describedField(
       sort: field.sort,
       project: field.project,
       ...(field.sensitivity
-        ? { comparable: field.sensitivity.comparable, sensitive: true as const }
+        ? {
+            comparable: field.sensitivity.comparable,
+            ...(field.sensitivity.aggregatable === true
+              ? {}
+              : { sensitive: true as const }),
+            sensitivity: field.sensitivity,
+          }
         : {}),
+      ...(field.exactNumber === undefined
+        ? {}
+        : { exactNumber: field.exactNumber }),
+      ...(field.group === undefined ? {} : { group: field.group }),
+      ...(field.role === undefined ? {} : { role: field.role }),
       ...(field.deprecated
         ? {
             deprecated:

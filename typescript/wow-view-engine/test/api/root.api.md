@@ -15,6 +15,7 @@ import { AggregationQuery } from '@ahoo-wang/wow-client/dsl';
 import { AggregationResult } from '@ahoo-wang/wow-client/dsl';
 import { CursorPage } from '@ahoo-wang/wow-client/dsl';
 import { CursorQuery } from '@ahoo-wang/wow-client/dsl';
+import { DatasetAccessDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { DateDiffUnit } from '@ahoo-wang/wow-client/dsl';
 import { DerivedExpressionType } from '@ahoo-wang/wow-client/dsl';
 import { DescriptorResult } from '@ahoo-wang/wow-client/dsl';
@@ -27,6 +28,7 @@ import { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { QueryViolation } from '@ahoo-wang/wow-client/dsl';
 import { SearchMode } from '@ahoo-wang/wow-client/dsl';
+import { SemanticMetricDescriptor } from '@ahoo-wang/wow-client/dsl';
 import { SortDirection } from '@ahoo-wang/wow-client/dsl';
 import { StringComparison } from '@ahoo-wang/wow-client/dsl';
 import { TimeUnit } from '@ahoo-wang/wow-client/dsl';
@@ -509,6 +511,28 @@ export type BuiltinFieldKindId = 'string' | 'number' | 'boolean' | 'date' | 'dat
 export const builtinFieldKindRegistry: FieldKindRegistry;
 
 // @public
+export interface CachedDatasetEntry {
+    // (undocumented)
+    readonly actionsPath?: string | null;
+    // (undocumented)
+    readonly context: string;
+    // (undocumented)
+    readonly dataset: string;
+    // (undocumented)
+    readonly description?: string | null;
+    // (undocumented)
+    readonly name: string;
+    // (undocumented)
+    readonly path: string;
+    // (undocumented)
+    readonly tags?: readonly string[];
+    // (undocumented)
+    readonly title?: string | null;
+    // (undocumented)
+    readonly version?: string | null;
+}
+
+// @public
 export interface CalendarData {
     days: CalendarDay[];
     // (undocumented)
@@ -566,6 +590,12 @@ export interface CandlestickSpec {
     low: string;
     open: string;
     x: string;
+}
+
+// @public
+export interface CapabilityAwareViewStore extends ViewStore {
+    // (undocumented)
+    capabilities?(options?: ReadOptions): Promise<ViewStoreCapabilitiesSnapshot>;
 }
 
 // @public
@@ -780,6 +810,29 @@ export interface CreateInput<C extends ViewConfig> {
     scopeFilter?: FilterTree | null;
     // (undocumented)
     title: string;
+}
+
+// @public
+export function crossDatasetDrillConditions(config: AnalysisViewConfig, sourceFields: readonly FieldDefinition[], targetFields: readonly FieldDefinition[], kinds: FieldKindRegistry, row: RecordData, context: DrillContext): CrossDatasetDrillResult | null;
+
+// @public
+export interface CrossDatasetDrillMatch {
+    // (undocumented)
+    readonly by: 'reference' | 'name';
+    // (undocumented)
+    readonly sourceField: string;
+    // (undocumented)
+    readonly targetField: string;
+}
+
+// @public
+export interface CrossDatasetDrillResult {
+    // (undocumented)
+    readonly conditions: FilterLeaf[];
+    // (undocumented)
+    readonly matched: readonly CrossDatasetDrillMatch[];
+    // (undocumented)
+    readonly unmatched: readonly string[];
 }
 
 // @public
@@ -1094,11 +1147,45 @@ export interface DashboardViewPanelBase extends DashboardPanelBase {
 export type DashboardWidth = 'fixed' | 'full';
 
 // @public
+export interface DatasetActionsSender {
+    // (undocumented)
+    send(entryOrPath: DatasetActionsSourceLike, field: string, command: string, request: {
+        readonly target: {
+            readonly id: string;
+            readonly tenantId?: string;
+        };
+        readonly body?: unknown;
+    }, options?: {
+        readonly signal?: AbortSignal;
+        readonly wait?: unknown;
+    }): Promise<unknown>;
+}
+
+// @public
+export type DatasetActionsSourceLike = string | {
+    readonly actionsPath?: string | null;
+};
+
+// @public
 export interface DatasetCatalog {
     list(options?: ReadOptions): Promise<readonly DatasetDirectoryEntry[]>;
     overrides?(entry: DatasetDirectoryEntry): DatasetOverrides | undefined;
     source(entry: DatasetDirectoryEntry): ViewSource;
     wordings?: DatasetWordingStore;
+}
+
+// @public
+export interface DatasetCommandInput {
+    // (undocumented)
+    readonly description?: string | null;
+    // (undocumented)
+    readonly name: string;
+    // (undocumented)
+    readonly options?: readonly string[] | null;
+    // (undocumented)
+    readonly required: boolean;
+    // (undocumented)
+    readonly type: string;
 }
 
 // @public
@@ -1123,7 +1210,70 @@ export interface DatasetDuplicate {
 }
 
 // @public
+export interface DatasetEntityActionGroup {
+    readonly actions: RecordActions;
+    readonly entityKey: string;
+    readonly field: string;
+    readonly label: string;
+}
+
+// @public
 export type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields'>>;
+
+// @public
+export interface DatasetReferenceActions {
+    // (undocumented)
+    readonly fields: readonly DatasetReferenceField[];
+}
+
+// @public
+export function datasetReferenceActions(options: DatasetReferenceActionsOptions): DatasetReferenceActionsResult;
+
+// @public
+export interface DatasetReferenceActionsOptions {
+    readonly client: DatasetActionsSender;
+    readonly entities?: readonly EntityActionsOverride[];
+    readonly entryOrPath: DatasetActionsSourceLike;
+    readonly overrides?: RecordActions;
+    readonly referenceActions: DatasetReferenceActions;
+    readonly wait?: unknown;
+}
+
+// @public
+export interface DatasetReferenceActionsResult {
+    // (undocumented)
+    readonly actions: RecordActions;
+    // (undocumented)
+    readonly groups: readonly DatasetEntityActionGroup[];
+}
+
+// @public
+export interface DatasetReferenceCommand {
+    // (undocumented)
+    readonly description?: string | null;
+    // (undocumented)
+    readonly inputs: readonly DatasetCommandInput[];
+    // (undocumented)
+    readonly name: string;
+}
+
+// @public
+export interface DatasetReferenceField {
+    // (undocumented)
+    readonly aggregate: string;
+    // (undocumented)
+    readonly commands: readonly DatasetReferenceCommand[];
+    // (undocumented)
+    readonly context: string;
+    // (undocumented)
+    readonly field: string;
+    // (undocumented)
+    readonly label?: string | null;
+    // (undocumented)
+    readonly statePreview?: boolean;
+    // (undocumented)
+    readonly tenantField?: string | null;
+}
 
 // @public
 export interface DatasetRefresh {
@@ -1197,6 +1347,7 @@ export interface DataViewConfigBase extends ViewConfigBase {
 
 // @public
 export interface DataViewDefinition {
+    access?: DatasetAccessDescriptor;
     // (undocumented)
     analysis?: AnalysisCapability;
     described?: DefinitionDescribed;
@@ -1206,6 +1357,7 @@ export interface DataViewDefinition {
     id: string;
     // (undocumented)
     kind: 'data';
+    metrics?: readonly SemanticMetricDescriptor[];
     narrowing?: DefinitionNarrowing;
     // (undocumented)
     record?: RecordCapability;
@@ -1253,13 +1405,16 @@ export function defineDataset(descriptor: QueryModelDescriptor, spec: DefineData
 
 // @public
 export interface DefineDatasetSpec {
+    fieldGroups?: FieldGroupDefinition[];
     fields?: Readonly<Record<string, FieldSpec | string | false>>;
     // (undocumented)
     id: string;
     // (undocumented)
     recordNoun?: string;
     source: string;
+    timeField?: string;
     title: string;
+    views?: SystemView[];
 }
 
 // @public
@@ -1355,6 +1510,12 @@ export type DestinationDashboard = ViewInstance & {
     config: DashboardViewConfig;
 };
 
+// @public (undocumented)
+export interface DrillContext {
+    labelOf?(remote: string, id: string | number): string;
+    timeZone: string;
+}
+
 // @public
 export interface Dropped {
     // (undocumented)
@@ -1418,6 +1579,20 @@ export function emptyDashboardConfig(): DashboardViewConfig;
 
 // @public
 export function emptyPreferences(): ViewPreferences;
+
+// @public
+export interface EntityActionsOverride {
+    readonly actions?: RecordActions;
+    readonly entityKey: string;
+}
+
+// @public
+export function ephemeralViewStore(options?: EphemeralViewStoreOptions): MemoryViewStore;
+
+// @public
+export interface EphemeralViewStoreOptions extends Omit<MemoryViewStoreOptions, 'snapshot'> {
+    readonly seed?: readonly ViewInstance[];
+}
 
 // @public
 export interface EpochTemporal {
@@ -1498,6 +1673,7 @@ export interface FieldDefinition {
     deprecated?: {
         message?: string;
     };
+    duration?: FieldDuration;
     elements?: FieldDefinition[];
     elementTitle?: string;
     emptyIsMissing?: boolean;
@@ -1512,14 +1688,22 @@ export interface FieldDefinition {
     operators?: FilterOperatorName[];
     options?: FieldOption[];
     projectable?: boolean;
+    reference?: FieldReference;
     remote?: string;
     searchFields?: string[];
     searchMode?: SearchModeName;
+    sensitivity?: FieldSensitivity;
     sortable?: boolean;
     stringComparison?: StringComparisonName;
     summary?: SummaryFunction[];
     temporal?: FieldTemporal;
     timePrecision?: TimePrecision;
+}
+
+// @public
+export interface FieldDuration {
+    // (undocumented)
+    readonly timeUnit: EpochTimeUnit;
 }
 
 // @public
@@ -1631,6 +1815,27 @@ export interface FieldOption {
     tone?: FieldTone;
     // (undocumented)
     value: string | number;
+}
+
+// @public
+export interface FieldReference {
+    // (undocumented)
+    readonly aggregateName: string;
+    // (undocumented)
+    readonly contextName: string;
+    readonly tenantField?: string;
+}
+
+// @public
+export interface FieldSensitivity {
+    // (undocumented)
+    readonly aggregatable?: boolean;
+    // (undocumented)
+    readonly comparable: boolean;
+    // (undocumented)
+    readonly level: string;
+    // (undocumented)
+    readonly mask?: string;
 }
 
 // @public
@@ -2038,6 +2243,26 @@ export interface HierarchySpec {
 }
 
 // @public
+export interface HttpFetcherLike {
+    // (undocumented)
+    fetch(url: string, init?: {
+        readonly method?: string;
+        readonly headers?: Record<string, string>;
+        readonly signal?: AbortSignal;
+    }): Promise<HttpResponseLike>;
+}
+
+// @public
+export interface HttpResponseLike {
+    // (undocumented)
+    json(): Promise<unknown>;
+    // (undocumented)
+    readonly ok: boolean;
+    // (undocumented)
+    readonly status: number;
+}
+
+// @public
 export function inRows(...rows: readonly (readonly SizedPanel[])[]): DashboardPanel[];
 
 // @public (undocumented)
@@ -2050,6 +2275,12 @@ export interface InstancePermissions {
     // (undocumented)
     save: boolean;
 }
+
+// @public
+export function invalidateDatasetDirectoryCache(fetcher: HttpFetcherLike, options?: {
+    basePath?: string;
+    tag?: string;
+}): void;
 
 // @public
 export function isActionInputError(error: unknown): error is ActionInputError;
@@ -2100,6 +2331,14 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | {
 };
 
 // @public
+export function listDatasetsCached(fetcher: HttpFetcherLike, options?: {
+    basePath?: string;
+    tag?: string;
+    signal?: AbortSignal;
+    force?: boolean;
+}): Promise<readonly CachedDatasetEntry[]>;
+
+// @public
 export type LiteralEnums<T> = T extends string ? `${T}` : T extends object ? {
     [K in keyof T]: LiteralEnums<T[K]>;
 } : T;
@@ -2139,6 +2378,23 @@ export interface LocalStorageSnapshotOptions {
 // @public
 export interface LocalViewSource extends ViewSource {
     invalidate(): void;
+}
+
+// @public
+export interface LocalViewStore extends ViewStore {
+    dispose(): void;
+    exportBundle(): string;
+    importBundle(json: string, options?: ViewBundleImportOptions): ViewBundleImportResult;
+    readonly namespace: string;
+}
+
+// @public
+export function localViewStore(namespace: string, options?: LocalViewStoreOptions): LocalViewStore;
+
+// @public
+export interface LocalViewStoreOptions extends Omit<MemoryViewStoreOptions, 'snapshot' | 'local'>, LocalStorageSnapshotOptions {
+    readonly portable?: boolean;
+    readonly seed?: readonly ViewInstance[];
 }
 
 // @public
@@ -2559,6 +2815,9 @@ export interface ParallelSpec {
 }
 
 // @public
+export function permissionsForRolePreset(rolePreset: ViewRolePreset): ViewPermissions;
+
+// @public
 export type Picked = ChartType | 'table';
 
 // @public
@@ -2610,6 +2869,9 @@ export type PressDestination = {
 | {
     fallback: Issue;
 };
+
+// @public
+export function probeRemoteViewStoreCapabilities(fetcher: HttpFetcherLike, basePath: string | undefined, options?: ReadOptions): Promise<ViewStoreCapabilitiesSnapshot>;
 
 // @public
 export function projectAnalysis(definition: DataViewDefinition, config: AnalysisViewConfig, result: readonly RecordData[], options?: ProjectAnalysisOptions): AnalysisProjection;
@@ -3000,6 +3262,13 @@ export type RelativeDateDirection = 'past' | 'future';
 export type RelativeDateUnit = 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 // @public
+export function resolveDatasetEntry(fetcher: HttpFetcherLike, dataset: string | Pick<CachedDatasetEntry, 'context' | 'dataset' | 'path' | 'actionsPath' | 'title' | 'version'>, options?: {
+    basePath?: string;
+    signal?: AbortSignal;
+    force?: boolean;
+}): Promise<CachedDatasetEntry | null>;
+
+// @public
 export interface RiverStream {
     // (undocumented)
     key: string;
@@ -3065,6 +3334,9 @@ export interface RuntimeLimits {
     referenceTimeout: number;
     refreshIntervals: readonly number[];
 }
+
+// @public
+export function sameEntityReference(a: FieldReference | undefined, b: FieldReference | undefined): boolean;
 
 // @public
 export interface SankeyData {
@@ -3234,6 +3506,14 @@ export interface SummaryRow {
     cells: SummaryCell[];
     over: 'page' | 'total';
 }
+
+// @public
+export interface SynthesizeDatasetViewsOptions extends DefineViewOptions {
+    definition?: DataViewDefinition;
+}
+
+// @public
+export function synthesizeDefaultDatasetViews(descriptor: QueryModelDescriptor, options?: SynthesizeDatasetViewsOptions): SystemView[];
 
 // @public
 export function systemInstanceId(definitionId: string, viewId: string): string;
@@ -3409,6 +3689,21 @@ export const VIEW_STORE_ERROR_CODES: readonly ViewStoreErrorCode[];
 
 // @public
 export type ViewAudience = 'personal' | 'shared';
+
+// @public
+export interface ViewBundleImportOptions {
+    readonly mode?: 'merge' | 'replace';
+}
+
+// @public
+export interface ViewBundleImportResult {
+    // (undocumented)
+    readonly imported: number;
+    // (undocumented)
+    readonly replaced: boolean;
+    // (undocumented)
+    readonly skipped: number;
+}
 
 // @public
 export interface ViewChange {
@@ -3673,6 +3968,9 @@ export interface ViewPermissions {
 }
 
 // @public
+export function viewPermissionsFromCapabilities(capabilities: ViewStoreCapabilitiesSnapshot, resolveScope?: (id: string) => ViewScope | undefined): ViewPermissions;
+
+// @public
 export interface ViewPreferences {
     autoRun?: boolean;
     // (undocumented)
@@ -3712,6 +4010,9 @@ export interface ViewResult<C> {
     // (undocumented)
     receivedAt: number;
 }
+
+// @public
+export type ViewRolePreset = 'viewer' | 'analyst' | 'admin';
 
 // @public
 export interface ViewRoute {
@@ -3844,6 +4145,46 @@ export interface ViewStore {
     save(id: string, config: ViewConfig, revision: string, options: WriteOptions): Promise<ViewInstance>;
     // (undocumented)
     setPreferences(definitionId: string, preferences: ViewPreferences, options: WriteOptions): Promise<ViewPreferences>;
+}
+
+// @public
+export interface ViewStoreCapabilitiesSnapshot {
+    // (undocumented)
+    readonly audiences: {
+        readonly personal: {
+            readonly create: boolean;
+            readonly save: boolean;
+            readonly rename: boolean;
+            readonly delete: boolean;
+        };
+        readonly shared: {
+            readonly create: boolean;
+            readonly save: boolean;
+            readonly rename: boolean;
+            readonly delete: boolean;
+        };
+        readonly system: {
+            readonly edit: boolean;
+        };
+    };
+    // (undocumented)
+    readonly available: boolean;
+    // (undocumented)
+    readonly changeAudience: boolean;
+    // (undocumented)
+    readonly datasetWording: {
+        readonly edit: boolean;
+    };
+    // (undocumented)
+    readonly limits: {
+        readonly maxPageSize: number | null;
+        readonly maxViewConfigBytes: number;
+    };
+    // (undocumented)
+    readonly preferences: {
+        readonly reorder: boolean;
+        readonly setDefault: boolean;
+    };
 }
 
 // @public

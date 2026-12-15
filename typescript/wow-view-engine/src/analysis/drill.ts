@@ -13,6 +13,7 @@
 
 import type { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
 import {
+  sameFilterType,
   sameJson,
   type AggregationDateUnitName,
   type AnalysisGroup,
@@ -544,6 +545,100 @@ function readsValuesOf(
  * look at it otherwise. Shaped by the one builder, `groupOfType`. The alias is the one a fresh config's dimension
  * carries (`aliasOf(field, 'group')`), so the split is savable as it stands.
  */
+/** One source-to-target field mapping used in {@link crossDatasetDrillConditions}. */
+export interface CrossDatasetDrillMatch {
+  readonly sourceField: string;
+  readonly targetField: string;
+  readonly by: 'reference' | 'name';
+}
+
+/** Result of mapping drilled analysis group conditions onto another dataset. */
+export interface CrossDatasetDrillResult {
+  readonly conditions: FilterLeaf[];
+  readonly matched: readonly CrossDatasetDrillMatch[];
+  readonly unmatched: readonly string[];
+}
+
+/**
+ * Maps drilled group conditions from a source analysis row onto a target
+ * dataset's fields (D623/D624 §6.4):
+ *
+ * 1. First matches by shared `FieldDefinition.reference` (`contextName` +
+ *    `aggregateName`), enabling cross-dataset entity drill even when column
+ *    names differ (e.g. `customer_id` → `buyer_id`).
+ * 2. Falls back to matching by identical field name and compatible filter type.
+ *
+ * Returns `null` when the source row cannot be drilled or when no group maps
+ * onto any target field.
+ */
+export function crossDatasetDrillConditions(
+  config: AnalysisViewConfig,
+  sourceFields: readonly FieldDefinition[],
+  targetFields: readonly FieldDefinition[],
+  kinds: FieldKindRegistry,
+  row: RecordData,
+  context: DrillContext,
+): CrossDatasetDrillResult | null {
+  const drilled = drillGroups(config, sourceFields, kinds, row, context);
+  if (!drilled || drilled.length === 0) return null;
+  const bySource = drilledFields(config, sourceFields);
+  if (!bySource) return null;
+
+  const conditions: FilterLeaf[] = [];
+  const matched: CrossDatasetDrillMatch[] = [];
+  const unmatched: string[] = [];
+
+  for (const entry of drilled) {
+    const sourceName = entry.group.field;
+    if (sourceName === undefined) continue;
+    const sourceField = bySource.get(sourceName);
+    if (!sourceField) {
+      unmatched.push(sourceName);
+      continue;
+    }
+    const target = matchTargetField(sourceField, targetFields);
+    if (!target) {
+      unmatched.push(sourceName);
+      continue;
+    }
+    matched.push({
+      sourceField: sourceName,
+      targetField: target.field.name,
+      by: target.by,
+    });
+    for (const condition of entry.conditions) {
+      conditions.push({
+        ...condition,
+        field: target.field.name,
+      });
+    }
+  }
+
+  return conditions.length > 0 ? { conditions, matched, unmatched } : null;
+}
+
+function matchTargetField(
+  source: FieldDefinition,
+  targetFields: readonly FieldDefinition[],
+): { field: FieldDefinition; by: 'reference' | 'name' } | null {
+  if (source.reference) {
+    const byRef = targetFields.find(
+      candidate =>
+        candidate.reference !== undefined &&
+        candidate.reference.contextName === source.reference!.contextName &&
+        candidate.reference.aggregateName === source.reference!.aggregateName &&
+        sameFilterType(source.kind, candidate.kind),
+    );
+    if (byRef) return { field: byRef, by: 'reference' };
+  }
+  const byName = targetFields.find(
+    candidate =>
+      candidate.name === source.name &&
+      sameFilterType(source.kind, candidate.kind),
+  );
+  return byName ? { field: byName, by: 'name' } : null;
+}
+
 export function groupFor(
   field: FieldDefinition,
   offered: {

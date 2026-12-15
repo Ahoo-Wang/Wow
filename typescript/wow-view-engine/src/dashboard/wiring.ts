@@ -29,6 +29,7 @@ import {
   type DashboardViewPanel,
   type FieldDefinition,
   type FieldOption,
+  type FieldReference,
   type OwnedView,
   type PanelBinding,
   without,
@@ -67,6 +68,19 @@ export type PanelFields = (
 export type FilterReach =
   | { wired: true; field: string; auto: boolean }
   | { wired: false; why: 'no-field' | 'unwired' };
+
+/** Whether two aggregate references name the exact same `contextName.aggregateName` entity. */
+export function sameEntityReference(
+  a: FieldReference | undefined,
+  b: FieldReference | undefined,
+): boolean {
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    a.contextName === b.contextName &&
+    a.aggregateName === b.aggregateName
+  );
+}
 
 /**
  * The fields of a panel a filter can be wired to: its view's fields of the
@@ -172,7 +186,12 @@ export function bindPanel(
     if (!isViewPanel(entry) || wiredTo(entry, name)) return entry;
     // A panel that reads whole is not wired to a date on its own.
     if (dated && entry.ignoresTime === true) return entry;
-    const match = autoField(filter, fieldsOf(entry) ?? [], [panelField]);
+    const match = autoField(
+      filter,
+      fieldsOf(entry) ?? [],
+      [panelField],
+      target.reference ? [target.reference] : [],
+    );
     if (!match) return entry;
     connected.push(entry.id);
     return wire(entry, name, match.name, true);
@@ -282,11 +301,17 @@ export function autoBindings(
   config: DashboardViewConfig,
   fields: readonly FieldDefinition[],
   given: readonly PanelBinding[] = [],
+  fieldsOf?: PanelFields,
 ): PanelBinding[] {
   const bindings: PanelBinding[] = [];
   for (const filter of filtersOf(config)) {
     if (given.some(entry => entry.dashboardField === filter.name)) continue;
-    const match = autoField(filter, fields, wiredNames(config, filter.name));
+    const match = autoField(
+      filter,
+      fields,
+      wiredNames(config, filter.name),
+      fieldsOf ? wiredReferences(config, filter.name, fieldsOf) : [],
+    );
     if (match)
       bindings.push({
         dashboardField: filter.name,
@@ -298,25 +323,60 @@ export function autoBindings(
 }
 
 /**
- * The field auto-connect wires a filter through on a panel: the first of
- * `names` the view has a field of the filter's type by. A search filter is
- * the exception: a search field's name is a handle, not a path, so what it
- * is called says nothing — it wires to the view's search box, whatever the
- * definition named it, and only where there is one (a record view's;
- * `boardFieldsOf`).
+ * The field auto-connect wires a filter through on a panel: prioritizes a
+ * field sharing a matching `FieldReference` (`contextName.aggregateName`,
+ * D623/D624 cross-entity wiring), then falls back to the first of `names` the
+ * view has a field of the filter's type by. A search filter is the exception:
+ * a search field's name is a handle, not a path, so it wires to the view's
+ * search box.
  */
 function autoField(
   filter: DashboardField,
   fields: readonly FieldDefinition[],
   names: readonly string[],
+  references: readonly FieldReference[] = [],
 ): FieldDefinition | undefined {
   if (filterTypeOf(filter.kind) === 'search')
     return searchFieldOf(fields) ?? undefined;
+  if (references.length > 0) {
+    const byReference = fields.find(
+      field =>
+        sameFilterType(filter.kind, field.kind) &&
+        references.some(ref => sameEntityReference(ref, field.reference)),
+    );
+    if (byReference) return byReference;
+  }
   return names
     .map(name => fields.find(field => field.name === name))
     .find(
       field => field !== undefined && sameFilterType(filter.kind, field.kind),
     );
+}
+
+/** References held by fields already wired to `name` on the board. */
+function wiredReferences(
+  config: DashboardViewConfig,
+  name: string,
+  fieldsOf: PanelFields,
+): FieldReference[] {
+  const refs: FieldReference[] = [];
+  for (const panel of config.panels) {
+    if (!isViewPanel(panel)) continue;
+    const binding = bindingsOf(panel).find(
+      entry => entry.dashboardField === name,
+    );
+    if (!binding) continue;
+    const field = fieldsOf(panel)?.find(
+      entry => entry.name === binding.panelField,
+    );
+    if (
+      field?.reference &&
+      !refs.some(existing => sameEntityReference(existing, field.reference))
+    ) {
+      refs.push(field.reference);
+    }
+  }
+  return refs;
 }
 
 /**

@@ -43,6 +43,7 @@ export {
   PagingMode as PagingModes,
   QueryConstraintTypes,
   QueryErrorCodes,
+  QueryFieldRoles,
   QuerySemanticTypes,
   QueryValueTypes,
   RunningFunction as RunningFunctions,

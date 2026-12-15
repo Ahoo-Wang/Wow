@@ -1,0 +1,244 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+import { DatasetClient, type WowClientOptions } from '@ahoo-wang/wow-client';
+import {
+  systemInstanceId,
+  type AnalysisViewConfig,
+  type Issue,
+  type RecordViewConfig,
+} from '../../model/index.js';
+import { issue } from '../../filter/index.js';
+import { defineDataset } from '../../runtime/define/defineDataset.js';
+import { ViewEngine } from '../../runtime/index.js';
+import type { DataViewDefinition } from '../../model/index.js';
+import {
+  resolveDatasetEntry,
+  type CachedDatasetEntry,
+} from '../../runtime/datasetCatalogCache.js';
+import {
+  isDatasetUnavailableFailure,
+  isForbiddenFailure,
+  sourceFailure,
+} from '../../runtime/failure/sourceReason.js';
+import { ephemeralViewStore } from '../../store/ephemeralViewStore.js';
+
+/**
+ * Dataset target accepted by `<QuickAnalysis />` and `<QuickTable />`.
+ *
+ * @experimental
+ */
+export type QuickDatasetTarget =
+  | string
+  | Pick<
+      CachedDatasetEntry,
+      'context' | 'dataset' | 'path' | 'actionsPath' | 'title' | 'version'
+    >;
+
+/** State returned by `useQuickDataset`. */
+export interface QuickDatasetState {
+  readonly status: 'loading' | 'ready' | 'error';
+  readonly engine: ViewEngine | null;
+  readonly instanceId: string | null;
+  readonly error: Issue | null;
+  readonly retry: () => void;
+}
+
+/**
+ * Self-contained dataset bootstrapper for L1 `<QuickAnalysis />` and
+ * `<QuickTable />`: resolves authoritative `entry.path` via the fetcher-scoped
+ * directory cache, opens the dataset (`describe` + `withDescriptor`), builds
+ * a `defineDataset` definition with deterministic overview/detail system views,
+ * and hosts it in an ephemeral `ViewEngine` (zero `ViewStore`, zero `instanceId`).
+ */
+export function useQuickDataset({
+  fetcher,
+  dataset,
+  basePath,
+  kind,
+  title,
+  config,
+}: {
+  fetcher: NonNullable<WowClientOptions['fetcher']>;
+  dataset: QuickDatasetTarget;
+  basePath?: string;
+  kind: 'analysis' | 'record';
+  title?: string;
+  config?: AnalysisViewConfig | RecordViewConfig;
+}): QuickDatasetState {
+  const [attempt, setAttempt] = useState(0);
+  const [resolved, setResolved] = useState<{
+    key: string;
+    engine: ViewEngine | null;
+    instanceId: string | null;
+    error: Issue | null;
+  }>({ key: '', engine: null, instanceId: null, error: null });
+
+  const datasetKey =
+    typeof dataset === 'string'
+      ? dataset
+      : `${dataset.context}.${dataset.dataset}:${dataset.path}`;
+  const runKey = `${datasetKey}\u0000${basePath ?? ''}\u0000${kind}\u0000${attempt}`;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+    let createdEngine: ViewEngine | null = null;
+
+    const load = async () => {
+      try {
+        const entry = await resolveDatasetEntry(fetcher, dataset, {
+          ...(basePath === undefined ? {} : { basePath }),
+          signal: controller.signal,
+          force: attempt > 0,
+        });
+        if (cancelled) return;
+        if (!entry) {
+          setResolved({
+            key: runKey,
+            engine: null,
+            instanceId: null,
+            error: issue('view.definition.not-found', [], {
+              id:
+                typeof dataset === 'string'
+                  ? dataset
+                  : `${dataset.context}.${dataset.dataset}`,
+            }),
+          });
+          return;
+        }
+
+        const client = new DatasetClient({
+          fetcher,
+          ...(basePath === undefined ? {} : { basePath }),
+        });
+        const opened = await client.open(entry, { signal: controller.signal });
+        if (cancelled) return;
+
+        const id = `${entry.context}.${entry.dataset}`;
+        const viewTitle = title ?? entry.title ?? entry.dataset;
+        const definition: DataViewDefinition = defineDataset(
+          opened.descriptor,
+          {
+            id,
+            source: id,
+            title: viewTitle,
+          },
+        );
+        const targetViewId = kind === 'analysis' ? 'overview' : 'detail';
+        if (config) {
+          const others = (definition.views ?? []).filter(
+            view => view.id !== targetViewId,
+          );
+          definition.views = [
+            {
+              id: targetViewId,
+              title: viewTitle,
+              config,
+            },
+            ...others,
+          ];
+        }
+        const chosen =
+          definition.views?.find(view => view.id === targetViewId) ??
+          definition.views?.find(view => view.config.kind === kind);
+        if (!chosen) {
+          setResolved({
+            key: runKey,
+            engine: null,
+            instanceId: null,
+            error: issue('runtime.kind.not-declared', [], {
+              definition: id,
+              kind,
+            }),
+          });
+          return;
+        }
+
+        const engine = new ViewEngine({
+          resources: [{ definition, source: opened.client }],
+          store: ephemeralViewStore(),
+        });
+        createdEngine = engine;
+        setResolved({
+          key: runKey,
+          engine,
+          instanceId: systemInstanceId(id, chosen.id),
+          error: null,
+        });
+      } catch (error: unknown) {
+        if (cancelled || controller.signal.aborted) return;
+        const failure = await sourceFailure(error);
+        if (cancelled) return;
+        const mapped = isForbiddenFailure(failure)
+          ? issue('runtime.query.forbidden', [], {
+              reason: failure.reason,
+              ...(failure.code ? { code: failure.code } : {}),
+            })
+          : isDatasetUnavailableFailure(failure)
+            ? issue('runtime.dataset.unavailable', [], {
+                reason: failure.reason,
+                ...(failure.code ? { code: failure.code } : {}),
+              })
+            : issue('view.open.failed.unavailable.server', [], {
+                reason: failure.reason,
+              });
+        setResolved({
+          key: runKey,
+          engine: null,
+          instanceId: null,
+          error: mapped,
+        });
+      }
+    };
+
+    void load();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      createdEngine?.dispose();
+    };
+  }, [fetcher, dataset, basePath, kind, title, config, attempt, runKey]);
+
+  const retry = useCallback(() => {
+    setAttempt(current => current + 1);
+  }, []);
+
+  if (resolved.key !== runKey) {
+    return {
+      status: 'loading',
+      engine: null,
+      instanceId: null,
+      error: null,
+      retry,
+    };
+  }
+  if (resolved.error) {
+    return {
+      status: 'error',
+      engine: null,
+      instanceId: null,
+      error: resolved.error,
+      retry,
+    };
+  }
+  return {
+    status: 'ready',
+    engine: resolved.engine,
+    instanceId: resolved.instanceId,
+    error: null,
+    retry,
+  };
+}

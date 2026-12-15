@@ -216,11 +216,16 @@ const UI_ROOT: readonly string[] = [
   'DatasetWorkbench.tsx',
   'EmbeddedDashboard.tsx',
   'EmbeddedView.tsx',
+  'QuickAnalysis.tsx',
+  'QuickTable.tsx',
   'ViewHost.tsx',
   'colorMode.tsx',
+  'dashboard.ts',
   'datasetBindings.ts',
+  'embed.ts',
   'index.ts',
   'viewNavigation.ts',
+  'workbench.ts',
 ];
 
 const WOW = '@ahoo-wang/wow-client';
@@ -272,6 +277,7 @@ const HEADLESS_DEPENDENCIES: Record<string, readonly Location[]> = {
     'analysis',
     'capabilities',
     'runtime',
+    'ui',
     'testing',
   ],
   culori: ['analysis', 'ui'],
@@ -473,6 +479,9 @@ const SELF_ENTRIES: Record<string, string> = {
   '.': 'index.ts',
   './react': 'react',
   './ui': 'ui',
+  './ui/embed': 'ui',
+  './ui/workbench': 'ui',
+  './ui/dashboard': 'ui',
   './testing': 'testing',
   './react-router': 'react-router',
 };
@@ -624,6 +633,9 @@ describe('architecture', () => {
     const entries = [
       'index.ts',
       join('ui', 'index.ts'),
+      join('ui', 'embed.ts'),
+      join('ui', 'workbench.ts'),
+      join('ui', 'dashboard.ts'),
       join('react', 'index.ts'),
       join('testing', 'index.ts'),
       join('react-router', 'index.ts'),
@@ -1009,25 +1021,40 @@ describe('architecture', () => {
 
   describe('Wow protocol', () => {
     it('imports Wow only from its DSL entry', () => {
-      // The engine speaks the query language alone; the clients of a Wow
-      // service reach it through wow-view-store's adapters. One exception,
-      // exactly: `runtime/requestId.ts` takes `newRequestId` from the root
-      // entry, so the engine's request ids are the client's UUIDv7 and the
-      // engine keeps no generator of its own. Any other name, or that name
-      // anywhere else, still fails.
+      // The engine speaks the query language alone except for the explicitly
+      // named integration modules below (D623/D624 §6.3–§6.4):
+      // - `runtime/requestId.ts`: `newRequestId` (UUIDv7 alignment).
+      // - Dataset directory cache, dataset actions bridge, view-store
+      //   capabilities probe, auto-state detail, `createWowViewApp`, and
+      //   `QuickAnalysis` / `useQuickDataset`: use the L0 `DatasetClient` /
+      //   `DatasetActionsClient` contracts from `@ahoo-wang/wow-client`.
+      const allowedRootFiles = new Set([
+        join('runtime', 'datasetActions.ts'),
+        join('runtime', 'datasetCatalogCache.ts'),
+        join('runtime', 'viewStoreCapabilities.ts'),
+        join('ui', 'QuickAnalysis.tsx'),
+        join('ui', 'embed', 'useQuickDataset.ts'),
+        join('ui', 'workbench', 'AutoStateDetail.tsx'),
+        join('ui', 'workbench', 'viewApp.ts'),
+      ]);
       const requestIds = (file: SourceFile, entry: Import) =>
         relative(src, file.path) === join('runtime', 'requestId.ts') &&
         entry.specifier === WOW &&
         !entry.namespace &&
         entry.names.length === 1 &&
         entry.names[0] === 'newRequestId';
+      const datasetIntegration = (file: SourceFile, entry: Import) =>
+        allowedRootFiles.has(relative(src, file.path)) &&
+        entry.specifier === WOW &&
+        !entry.namespace;
       const violations = files.flatMap(file =>
         file.imports
           .filter(
             entry =>
               entry.specifier.startsWith(WOW) &&
               entry.specifier !== `${WOW}/dsl` &&
-              !requestIds(file, entry),
+              !requestIds(file, entry) &&
+              !datasetIntegration(file, entry),
           )
           .map(({ specifier }) => `${describePath(file)} -> ${specifier}`),
       );

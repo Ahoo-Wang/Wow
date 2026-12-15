@@ -139,13 +139,15 @@ const reportedNames = report =>
 const packageApiReports = (root, read, pkg, dir) =>
   readdirSync(join(root, dir, 'test/api'))
     .filter(file => file.endsWith('.api.md'))
-    .sort((a, b) =>
-      a === 'root.api.md'
-        ? -1
-        : b === 'root.api.md'
-          ? 1
-          : a.localeCompare(b, 'en'),
-    )
+    .sort((a, b) => {
+      if (a === 'root.api.md') return -1;
+      if (b === 'root.api.md') return 1;
+      const aStem = a.slice(0, -'.api.md'.length);
+      const bStem = b.slice(0, -'.api.md'.length);
+      if (bStem.startsWith(`${aStem}-`)) return -1;
+      if (aStem.startsWith(`${bStem}-`)) return 1;
+      return a.localeCompare(b, 'en');
+    })
     .map(file => {
       const report = file.slice(0, -'.api.md'.length);
       const text = read(`${dir}/test/api/${file}`);
@@ -385,11 +387,21 @@ export function unmarkedExperimentalDependencies(
     names.add(name);
   }
   return packages
-    .flatMap(({ name: pkg, dir }) =>
-      packageApiReports(root, read, pkg, dir).flatMap(({ entry, text }) =>
-        unmarkedReportDependencies(text, entry, markedByEntry),
-      ),
-    )
+    .flatMap(({ name: pkg, dir }) => {
+      const reports = packageApiReports(root, read, pkg, dir);
+      const entrySet = new Set(reports.map(report => report.entry));
+      return reports.flatMap(({ entry, text }) => {
+        const sub = entry.startsWith(`${pkg}/`)
+          ? entry.slice(pkg.length + 1)
+          : '';
+        const dash = sub.indexOf('-');
+        const parentEntry =
+          dash > 0 ? `${pkg}/${sub.slice(0, dash)}` : undefined;
+        const effectiveEntry =
+          parentEntry && entrySet.has(parentEntry) ? parentEntry : entry;
+        return unmarkedReportDependencies(text, effectiveEntry, markedByEntry);
+      });
+    })
     .sort(
       (a, b) =>
         a.entry.localeCompare(b.entry, 'en') ||

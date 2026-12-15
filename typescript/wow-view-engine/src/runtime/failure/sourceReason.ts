@@ -179,6 +179,21 @@ export function isForbiddenFailure(failure: SourceFailure): boolean {
   return /[.-]forbidden$/.test(failure.code ?? '');
 }
 
+/**
+ * Whether a dataset is temporarily unavailable (HTTP 409, or Wow's
+ * `DATASET_UNAVAILABLE` / `provisional` cold-start state): neutral retryable
+ * state rather than an unexpected failure.
+ */
+export function isDatasetUnavailableFailure(failure: SourceFailure): boolean {
+  if (failure.status === 409) return true;
+  const code = (failure.code ?? '').toLowerCase();
+  return (
+    code.includes('dataset-unavailable') ||
+    code.includes('dataset_unavailable') ||
+    code.includes('provisional')
+  );
+}
+
 function violationOf(
   violations: unknown,
   reason: string,

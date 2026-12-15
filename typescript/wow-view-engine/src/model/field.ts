@@ -19,7 +19,11 @@ import type {
 } from '@ahoo-wang/wow-client/dsl';
 import type { FilterOperatorName } from './filter.js';
 import type { FieldNumeric, NumberFormat } from './fieldNumeric.js';
-import type { FieldTemporal, TimePrecision } from './fieldTemporal.js';
+import type {
+  EpochTimeUnit,
+  FieldTemporal,
+  TimePrecision,
+} from './fieldTemporal.js';
 import {
   AggregationFunctions,
   AggregationMetricTypes,
@@ -383,6 +387,38 @@ export function aggregationFunctionsOf<F extends string>(
 }
 
 /**
+ * Aggregate reference metadata carried from a descriptor's `ReferenceSemantic`,
+ * enabling cross-dataset entity linking, row actions, live state preview, and
+ * cross-entity dashboard wiring.
+ */
+export interface FieldReference {
+  readonly contextName: string;
+  readonly aggregateName: string;
+  /** Optional sibling column path holding the referenced aggregate's tenant id. */
+  readonly tenantField?: string;
+}
+
+/**
+ * Duration metadata carried from a descriptor's `DurationSemantic`.
+ *
+ * @experimental
+ */
+export interface FieldDuration {
+  readonly timeUnit: EpochTimeUnit;
+}
+
+/**
+ * Sensitivity metadata carried from a descriptor's `SensitivityDescriptor`,
+ * preserving masking and aggregation boundaries.
+ */
+export interface FieldSensitivity {
+  readonly level: string;
+  readonly comparable: boolean;
+  readonly aggregatable?: boolean;
+  readonly mask?: string;
+}
+
+/**
  * One queryable field of a definition. Declared in code, so it may use the
  * Wow operator enum directly; stored configs use the literal form instead.
  */
@@ -426,6 +462,23 @@ export interface FieldDefinition {
    * nothing (#3552).
    */
   numeric?: FieldNumeric;
+  /**
+   * Duration semantic carried from a descriptor's `DurationSemantic`, when
+   * the field measures a length of time in a declared unit.
+   *
+   * @experimental
+   */
+  duration?: FieldDuration;
+  /**
+   * Aggregate reference metadata carried from a descriptor's
+   * `ReferenceSemantic`, linking the column to an entity (`contextName.aggregateName`).
+   */
+  reference?: FieldReference;
+  /**
+   * Sensitivity policy carried from a descriptor's `SensitivityDescriptor`,
+   * preserving `comparable`, `aggregatable`, and `mask` details.
+   */
+  sensitivity?: FieldSensitivity;
   /**
    * For a `number` field, that the source reads its numbers exactly: as
    * their text where a double would round them, and a filter's operand of

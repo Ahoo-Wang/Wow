@@ -513,6 +513,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 
 | Code | Default wording |
 |---|---|
+| `runtime.dataset.unavailable` | This dataset is currently updating or initializing. Please try again in a moment. |
 | `runtime.kanban.counts-unavailable` | The lane counts could not be fetched, so each lane shows only the cards loaded. |
 | `runtime.kind.not-declared` | {definition} does not offer a {kind} view. |
 | `runtime.options.unresolved` | No candidate source is configured for {source}. |

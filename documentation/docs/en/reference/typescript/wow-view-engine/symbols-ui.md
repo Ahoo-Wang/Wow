@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/ui exports, generated from i
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/ui` exports — 143 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 21 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/ui.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/ui` exports — 164 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 21 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/ui.api.md). This index is English only.
 
 ::: v-pre
 
@@ -58,6 +58,10 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 143 — with its kind and
 | `EmbeddedView` | function | One saved record or analysis view inside a business page: the result, and what the host switched on around it. | [Workbenches and Embeds](./components#api-EmbeddedView) |
 | `EmbeddedViewProps` | interface | — | [Workbenches and Embeds](./components#api-EmbeddedView) |
 | `EmptyWayOut` | type | The one way out of a query that matched nothing, by what was asked. | — |
+| `EntityBinding` | interface | One bound entity (`context.aggregate`) registered with `createWowViewApp` or `ViewHost`. | — |
+| `EntityBindingOptions` | interface | Host-declared entity interaction options for one aggregate (`context.aggregate`), automatically applied across every dataset and dashboard referencing that entity (D623/D624 §6.3–§6.4). | — |
+| `EntityChipContext` | interface | Context handed to `EntityBindingOptions.renderChip`. | — |
+| `EntityRouteContext` | interface | Context handed to `EntityBindingOptions.route`. | — |
 | `ExportOffer` | interface | What a surface hands over to offer an export of its result — the run itself, plus the two things only the surface can say about the file. | — |
 | `ExportWindowOptions` | interface | Props of the export window: the offer, and the columns the file will hold. | — |
 | `ExportedFile` | interface | One file an export produced, as it was handed over. | — |
@@ -68,6 +72,7 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 143 — with its kind and
 | `HeadingLevel` | type | The level of a heading, from `h1` to `h6`. | — |
 | `HeadingPanel` | function | A section's title across the board: one line of plain text, cut short rather than wrapped, since a heading card is one row high. | — |
 | `HeadingPanelProps` | interface | Props of `HeadingPanel`. | — |
+| `HostCellRenderers` | type | Custom cell renderers keyed by field path (`ViewHostProps.cellRenderers`). | — |
 | `HostColorMode` | type | Who paints the mode: the engine, starting from one of the three, or the host. | — |
 | `ImagePanel` | function | A board's image panel: a picture, optionally a link. | — |
 | `ImagePanelProps` | interface | Props of `ImagePanel`. | — |
@@ -87,6 +92,12 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 143 — with its kind and
 | `OnPick` | type | Told which group of the result a mark stands for when it is pressed, and where — the mark's element, or the point pressed — so the follow-up menu opens against it. | — |
 | `PanelHeadingLevel` | type | Where a panel title may sit in a page's outline — never above a page title. | — |
 | `PickAnchor` | type | Where a menu is placed: the mark or row pressed, or the point it was pressed at. | — |
+| `QuickAnalysis` | function | Full-featured L1 direct-embed dataset analysis component (D623/D624 §6.3): requires only `fetcher` + `dataset` (zero `ViewStore`, zero `instanceId`), uses a fetcher-scoped `/wow/dataset` cache preserving federated BFF paths, synthesizes the default trend overview, and preserves full interactive charts, table switching, sorting, zoom, drill follow-ups, and boundary UI states (`access` info strip, `403` neutral lock, `409` clock + retry). | — |
+| `QuickAnalysisProps` | interface | Props of `QuickAnalysis`: full-featured L1 direct-embed dataset analysis chart/table with zero `ViewStore` and zero `instanceId`. | — |
+| `QuickDatasetProps` | interface | Shared dataset props for L1 direct-embed components (`<QuickAnalysis />`, `<QuickTable />`). | — |
+| `QuickDatasetTarget` | type | Dataset target accepted by `<QuickAnalysis />` and `<QuickTable />`. | — |
+| `QuickTable` | function | Full-featured L1 direct-embed dataset table component (D623/D624 §6.3): requires only `fetcher` + `dataset` (zero `ViewStore`, zero `instanceId`), resolves authoritative federated BFF `entry.path` via the fetcher-scoped directory cache, synthesizes the default detail table folding technical system columns, and keeps full sorting, paging, search, export, detail drawer, row actions, and boundary UI states intact. | — |
+| `QuickTableProps` | interface | Props of `QuickTable`: full-featured L1 direct-embed dataset detail table with zero `ViewStore` and zero `instanceId`. | — |
 | `RecordCards` | function | The same result as cards, drawn from the card half of the saved config. | — |
 | `RecordCardsProps` | interface | Props of `RecordCards`. | — |
 | `RecordCell` | interface | One cell a host's `renderCell` draws: its column, row, key and value. | — |
@@ -124,7 +135,8 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 143 — with its kind and
 | `ViewHeader` | function | The one line that says which view this is, and the one place it is saved from. | — |
 | `ViewHeaderProps` | interface | The bar passes the write callbacks through rather than declaring its own: they are `ViewWriteCallbacks`, and the components underneath here — the button group and the outcome line — are what call them. | — |
 | `ViewHeaderState` | type | What a title bar reads off the open view. | — |
-| `ViewHost` | function | The host's one entry (host-integration.md 4.2): a few ports the host fills — data (`engine`), router, theme, language, commands (`bindings`) — around every surface under it, each taking only what differs where it stands: `<DataWorkbench definitionId={ORDERS} />`. | [Host Wiring](./host#api-ViewHost) |
+| `ViewHost` | function | The host's one entry (host-integration.md 4.2, D623/D624 §6.3): accepts either a one-stop `app` from `createWowViewApp()` or individual ports (`engine`, `router`, `theme`, `locale`, `bindings`, `entities`, `rolePreset`, `cellRenderers`, `height`). | [Host Wiring](./host#api-ViewHost) |
+| `ViewHostHeight` | type | Height mode of workbenches under `ViewHost`: `'fill'` fills container, `'auto'` sizes to content. | — |
 | `ViewHostProps` | interface | — | [Host Wiring](./host#api-ViewHost) |
 | `ViewLocation` | interface | Where the host's router is (host-integration.md 4.2): what the engine reads the open view (`?view=`), the open record (`?id=`) and what a page was handed (`ViewRouteState`, the history entry's state) from. | — |
 | `ViewManager` | function | Managing the views rather than looking at one: rename, delete, reorder and choose which one opens first. | — |
@@ -138,12 +150,21 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports — 143 — with its kind and
 | `ViewRouter` | interface | The router port (host-integration.md 4.2): the host's router as the engine reads and moves it — the one bridge to it, whichever library it is. | [Host Wiring](./host#api-ViewRouter) |
 | `ViewSurface` | function | The boundary a view draws inside: its theme, wording, language and time zone. | — |
 | `ViewSurfaceProps` | interface | Props of `ViewSurface`. | — |
+| `ViewTokenSource` | type | Where `ViewHost` reads its theme tokens from (`'host' \| 'preset' \| 'auto'`). | — |
 | `ViewWriteCallbacks` | interface | What a host is told about the writes of one open view. | — |
 | `WorkbenchFeatures` | interface | Which of the workbench's own controls a host wants on screen. | — |
 | `WorkbenchLandmark` | type | The landmark the work column is (Q64): `main`, the page's main content, or a named `region` for a host whose own `<main>` the workbench stands in — a page has one `main`, and one inside another is no longer top level. | — |
+| `WowViewApp` | interface | Assembled L2 view application returned by `createWowViewApp`, ready to hand directly to `<ViewHost app={app} />`. | — |
+| `WowViewAppDatasetsOptions` | interface | Dataset discovery options for `createWowViewApp`. | — |
+| `WowViewAppOptions` | interface | Options for `createWowViewApp`: one-stop L2 factory wiring a `ViewEngine`, dataset directory discovery, tiered `ViewStore` with automatic `GET /view-store/capabilities` probe/fallback, and entity-level bindings (D623/D624 §6.3). | — |
+| `WowViewAppReady` | interface | Result of `WowViewApp.ready`. | — |
+| `WowViewAppStoreOption` | type | Declarative store configuration accepted by `createWowViewApp`. | — |
+| `WowViewStoreTier` | type | Storage tier resolved for a `WowViewApp`. | — |
 | `bind` | function | Binds a definition's behaviour in the host (host-integration.md 4). | [Host Wiring](./host#api-bind) |
+| `bindEntity` | function | Declares entity-level navigation, live state detail (`'auto-state'`), typed row action overrides, and chip rendering for a `{context}.{aggregate}` once, shared across all wide tables and dashboards referencing that aggregate (D623/D624 §6.4). | — |
 | `cellText` | function | One cell as text, for somewhere a React node cannot go — a CSV file, a copied selection, a title attribute. | — |
 | `cellValue` | function | One value as its field reads it. | — |
+| `createWowViewApp` | function | One-stop L2 application factory (D623/D624 §6.3): replaces manual `ViewEngine` + `DatasetClient` + `DatasetResources` + `ViewStore` + `DatasetActionsClient` glue with a single declarative call. | — |
 | `datasetBindings` | function | A binding of each dataset served: the host spreads them into the ones it hands `ViewHost`, so its navigation lists the datasets and a view of one opens at its route. | — |
 | `displayValue` | function | A value as its field shows it, or `undefined` when the field's kind has nothing to add and the caller's own rendering stands: a number keeps its format, a boolean its wording. | — |
 | `en` | const | English wording for everything this package can report, by key. | — |

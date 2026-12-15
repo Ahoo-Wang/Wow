@@ -46,6 +46,11 @@ import {
   describedField,
   type DescribedField,
 } from '../../capabilities/match.js';
+import {
+  durationOf,
+  numericOf,
+  referenceOf,
+} from '../../capabilities/semantic.js';
 import type { FieldSpec, OptionSpec } from './spec.js';
 
 /** What building the fields reads, and where it says what it found. */
@@ -183,6 +188,31 @@ function buildField(
   const temporal = temporalOf(described);
   if (temporal && TEMPORAL_FIELD_KIND_IDS.includes(kind))
     field.temporal = temporal;
+
+  const numeric = numericOf(described.semantic);
+  if (numeric) field.numeric = numeric;
+  const duration = durationOf(described.semantic);
+  if (duration) field.duration = duration;
+  const reference = referenceOf(described.semantic);
+  if (reference) field.reference = reference;
+  if (described.sensitivity)
+    field.sensitivity = {
+      level: described.sensitivity.level,
+      comparable: described.sensitivity.comparable,
+      ...(described.sensitivity.aggregatable === undefined
+        ? {}
+        : { aggregatable: described.sensitivity.aggregatable }),
+      ...(described.sensitivity.mask === undefined
+        ? {}
+        : { mask: described.sensitivity.mask }),
+    };
+  if (kind === 'number' && described.exactNumber === true) {
+    field.exactNumbers =
+      described.types.length > 0 &&
+      described.types.every(type => type === QueryValueTypes.INTEGER)
+        ? 'integer'
+        : 'decimal';
+  }
 
   if (described.deprecated) {
     if (!spec.deprecated)

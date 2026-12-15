@@ -38,6 +38,7 @@ import {
 import type { ViewKind } from '../../model/index.js';
 import { AppliedBar } from '../filter/AppliedBar.js';
 import { focusIn } from '../kit/focus.js';
+import { DatasetAccessStrip } from '../kit/DatasetAccessStrip.js';
 import { QueryStrip } from '../kit/StatusStrip.js';
 import { ConditionBlock } from './ConditionBlock.js';
 import { EditorFold } from './EditorBand.js';
@@ -495,6 +496,14 @@ function OpenViewBands({
             : errorAction
         }
       />
+
+      {workbench.runtime?.definition.kind === 'data' &&
+        workbench.runtime.definition.access && (
+          <DatasetAccessStrip
+            access={workbench.runtime.definition.access}
+            fields={workbench.runtime.definition.fields}
+          />
+        )}
 
       {editor != null && (
         <ConditionBlock

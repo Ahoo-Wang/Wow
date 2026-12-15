@@ -40,6 +40,7 @@ import {
   useBindings,
   useRoutedNavigate,
 } from './workbench/ViewEngineProvider.js';
+import { DatasetAccessStrip } from './kit/DatasetAccessStrip.js';
 import { ErrorStrip, StatusStrip, WarningStrip } from './kit/StatusStrip.js';
 import { useUnavailable } from '../react/useUnavailable.js';
 
@@ -297,6 +298,10 @@ function EmbeddedData({
   const notices = (
     <>
       {trimmedNote}
+      <DatasetAccessStrip
+        access={data.definition.access}
+        fields={data.definition.fields}
+      />
       <WarningStrip issues={warnings} />
     </>
   );
