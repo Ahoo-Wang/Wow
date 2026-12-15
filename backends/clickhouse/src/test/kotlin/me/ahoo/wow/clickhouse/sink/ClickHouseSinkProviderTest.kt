@@ -77,7 +77,13 @@ class ClickHouseSinkProviderTest {
     fun `unset settings take the Sink's defaults`() {
         val options = ClickHouseSinkProvider.options(config("endpoint" to "http://c:8123"))
         options.assert().isEqualTo(ClickHouseSinkOptions())
+        options.includeClientFacts.assert().isFalse()
         options.maxBatchBytes.assert().isEqualTo(ClickHouseSinkOptions.DEFAULT_MAX_BATCH_BYTES)
+        ClickHouseSinkProvider.options(config("sink.include-client-facts" to "true")).includeClientFacts
+            .assert().isTrue()
+        assertThrows<WowConfigurationException> {
+            ClickHouseSinkProvider.options(config("sink.include-client-facts" to "maybe"))
+        }.key.assert().isEqualTo("wow.clickhouse.sink.include-client-facts")
         ClickHouseSinkProvider.options(config("sink.max-batch-bytes" to "1048576")).maxBatchBytes
             .assert().isEqualTo(1_048_576)
         ClickHouseSinkProvider.options(config("sink.insert-interval" to "250ms")).insertInterval

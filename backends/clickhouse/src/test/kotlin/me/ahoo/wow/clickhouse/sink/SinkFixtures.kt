@@ -74,6 +74,7 @@ object SinkFixtures {
         type: AggregateType = ORDER,
         operator: Operator? = Operator("alice", "tenant-0", actedElsewhere = true),
         commitTime: Long = 1_760_000_000_123L + version,
+        headers: Map<String, String> = mapOf("app" to "web"),
     ): StateEventRecord = StateEventRecord(
         ref = type.ref(tenantId, id),
         version = version,
@@ -94,7 +95,7 @@ object SinkFixtures {
         deleted = false,
         access = mapOf("owner" to "owner-1", "space" to null, "colors" to listOf("blue", "red")),
         causation = Causation("correlation-1", "upstream@1"),
-        headers = mapOf("app" to "web"),
+        headers = headers,
         operator = operator,
     )
 }

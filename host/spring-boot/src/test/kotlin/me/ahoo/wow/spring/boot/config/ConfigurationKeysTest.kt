@@ -174,8 +174,10 @@ class ConfigurationKeysTest {
         val passed = environment(
             "wow.kafka.properties.linger.ms" to "5",
             "wow.clickhouse.query.settings.max_threads" to "2",
+            "wow.clickhouse.sink.include-client-facts" to "true",
         )
         keys.unknown(passed).assert().isEmpty()
+        keys.unknown(variables("WOW_CLICKHOUSE_SINK_INCLUDECLIENTFACTS" to "true")).assert().isEmpty()
         keys.unknown(environment("wow.kafka.propertiez.linger.ms" to "5", "wow.kafka.linger" to "5"))
             .assert().containsExactlyInAnyOrder("wow.kafka.propertiez.linger.ms", "wow.kafka.linger")
     }

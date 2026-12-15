@@ -65,6 +65,8 @@ class AggregateSinkOptions @InternalWowApi constructor(
  * - [deduplicationWindow]: the `non_replicated_deduplication_window` of the tables it creates: how many recent insert
  *   blocks each remembers, so that a retried insert (the same `ref@version` token) is dropped.
  * - [aggregates]: per aggregate type, how its commits are kept; [AggregateSinkOptions] defaults else.
+ * - [includeClientFacts]: whether the client's address and `User-Agent` (`remote_ip`, `user_agent`) are written into
+ *   the history table's `headers`; false by default so personal data stays in the service's own event log.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow. Incubating, as all of wow-clickhouse: it may change without a deprecation cycle until the dataset and
@@ -79,6 +81,7 @@ class ClickHouseSinkOptions @InternalWowApi constructor(
     val aggregates: Map<AggregateType, AggregateSinkOptions> = emptyMap(),
     val insertInterval: Duration = DEFAULT_INSERT_INTERVAL,
     val maxBatchBytes: Int = DEFAULT_MAX_BATCH_BYTES,
+    val includeClientFacts: Boolean = false,
 ) {
     init {
         require(database.isNotBlank()) { "The Sink names its database." }
@@ -99,10 +102,18 @@ class ClickHouseSinkOptions @InternalWowApi constructor(
     override fun toString(): String =
         "ClickHouseSinkOptions(database=$database, ddl=$ddl, batchSize=$batchSize, " +
             "deduplicationWindow=$deduplicationWindow, aggregates=$aggregates, insertInterval=$insertInterval, " +
-            "maxBatchBytes=$maxBatchBytes)"
+            "maxBatchBytes=$maxBatchBytes, includeClientFacts=$includeClientFacts)"
 
-    private fun valueFields(): List<Any?> =
-        listOf(database, ddl, batchSize, deduplicationWindow, aggregates, insertInterval, maxBatchBytes)
+    private fun valueFields(): List<Any?> = listOf(
+        database,
+        ddl,
+        batchSize,
+        deduplicationWindow,
+        aggregates,
+        insertInterval,
+        maxBatchBytes,
+        includeClientFacts,
+    )
 
     companion object {
         const val DEFAULT_DATABASE: String = "default"

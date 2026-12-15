@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse.sink
 import com.clickhouse.client.api.Client
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.ORDER
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
 import me.ahoo.wow.manifest.AccessAttributeManifest
@@ -432,6 +433,43 @@ class ClickHouseSinkIntegrationTest {
         statements.comment(database, "absent").assert().isNull()
         count("shop__order__state_events").assert().isEqualTo(3)
     }
+
+    @Test
+    fun `history headers should strip remote_ip and user_agent by default and keep them when includeClientFacts is true`(): Unit =
+        runTest {
+            val headers = linkedMapOf(
+                RequestFacts.APP_ID to "console",
+                RequestFacts.REMOTE_IP to "203.0.113.9",
+                RequestFacts.USER_AGENT to "shop-app/1.0",
+                "X-Trace" to "trace-1",
+            )
+            sinks().sinkOf("shop", "order").write(
+                listOf(recordOf(id = "order-default", version = 1, headers = headers)),
+            )
+            sinks(ClickHouseSinkOptions(database = database, includeClientFacts = true))
+                .sinkOf("shop", "order")
+                .write(listOf(recordOf(id = "order-audit", version = 1, headers = headers)))
+
+            val defaultRow = row(
+                "SELECT headers['app_id'] AS app_id, headers['X-Trace'] AS trace, " +
+                    "mapContains(headers, 'remote_ip') AS has_ip, mapContains(headers, 'user_agent') AS has_ua " +
+                    "FROM $database.shop__order__state_events WHERE aggregate_id = 'order-default'",
+            )
+            defaultRow.getString("app_id").assert().isEqualTo("console")
+            defaultRow.getString("trace").assert().isEqualTo("trace-1")
+            defaultRow.getInteger("has_ip").assert().isEqualTo(0)
+            defaultRow.getInteger("has_ua").assert().isEqualTo(0)
+
+            val auditRow = row(
+                "SELECT headers['app_id'] AS app_id, headers['remote_ip'] AS ip, headers['user_agent'] AS ua, " +
+                    "headers['X-Trace'] AS trace " +
+                    "FROM $database.shop__order__state_events WHERE aggregate_id = 'order-audit'",
+            )
+            auditRow.getString("app_id").assert().isEqualTo("console")
+            auditRow.getString("ip").assert().isEqualTo("203.0.113.9")
+            auditRow.getString("ua").assert().isEqualTo("shop-app/1.0")
+            auditRow.getString("trace").assert().isEqualTo("trace-1")
+        }
 
     private fun count(table: String): Long = row("SELECT count() AS n FROM $database.$table").getLong("n")
 

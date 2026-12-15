@@ -143,6 +143,7 @@ class ConfigurationMetadataTest {
             "wow.clickhouse.endpoint",
             "wow.clickhouse.sink.batch-size",
             "wow.clickhouse.sink.max-batch-bytes",
+            "wow.clickhouse.sink.include-client-facts",
             "wow.clickhouse.query.settings",
         )
     }

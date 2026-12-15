@@ -70,6 +70,7 @@ class ClickHouseSinks internal constructor(
             maxBatchBytes = options.maxBatchBytes,
             ambiguousFormer = ambiguousFormer,
             checkServerVersion = { ClickHouseServerVersion.checkOnce(versionChecked, statements::serverVersion) },
+            includeClientFacts = options.includeClientFacts,
         )
     }
 

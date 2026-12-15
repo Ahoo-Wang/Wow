@@ -123,6 +123,8 @@ class KeyNamingTest {
 
         /** The boolean keys that are neither a feature switch nor a policy, each with why. */
         val BOOLEANS: Map<String, String> = mapOf(
+            "wow.clickhouse.sink.include-client-facts" to
+                "what the Sink includes in history headers, an opt-in audit choice rather than a feature switch",
             "wow.health.topics.required" to "how strict a health check is: a missing topic makes the node not ready",
             "wow.node.standby" to "the state the node starts in, not a feature",
             "wow.query.budgets.http.unindexed-sort-expensive" to "what the budget counts as an expensive operator",
