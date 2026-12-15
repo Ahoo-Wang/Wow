@@ -275,13 +275,14 @@ test('every check of the release gates every publish', () => {
   const preflight = jobs['preflight'];
   assert.match(
     preflight.body,
-    /\.\/gradlew --no-build-cache [^\n]*publicationCheck [^\n]*:ops-server:installDist [^\n]*:view-store-server:installDist [^\n]*:analytics-catalog-server:installDist [^\n]*:migrate-data:installDist/,
-    'preflight must build publicationCheck and all four server distributions in one --no-build-cache Gradle invocation (#8444)',
+    /\.\/gradlew --no-build-cache [^\n]*publicationCheck [^\n]*:ops-server:installDist [^\n]*:view-store-server:installDist [^\n]*:analytics-catalog-server:installDist [^\n]*:analytics-insights-server:installDist [^\n]*:migrate-data:installDist/,
+    'preflight must build publicationCheck and all five server distributions in one --no-build-cache Gradle invocation (#8444)',
   );
   for (const project of [
     'ops-server',
     'view-store-server',
     'analytics-catalog-server',
+    'analytics-insights-server',
     'migrate-data',
   ]) {
     assert.match(
@@ -339,6 +340,7 @@ test('the image push reads the registries first, reuses preflight distributions,
     'ops-server',
     'view-store-server',
     'analytics-catalog-server',
+    'analytics-insights-server',
     'migrate-data',
   ]) {
     for (const suffix of ['artifact-id', 'sha256']) {
@@ -383,7 +385,11 @@ test('the image push reads the registries first, reuses preflight distributions,
       `build-consoles: ${name}`,
     );
   }
-  for (const project of ['ops-server', 'analytics-catalog-server']) {
+  for (const project of [
+    'ops-server',
+    'analytics-catalog-server',
+    'analytics-insights-server',
+  ]) {
     const upload = buildSteps.find(
       ([name]) => name === `Upload ${project} console UI`,
     )?.[1];

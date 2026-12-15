@@ -1,0 +1,45 @@
+# Values for deploying the Wow Insights consumption portal (platform/analytics/insights)
+# with the wow-service Helm chart (deploy/helm/wow-service).
+#
+#   helm upgrade --install analytics-insights deploy/helm/wow-service \
+#     -f deploy/analytics-insights/values.yaml --wait
+service:
+  name: analytics-insights-service
+image:
+  repository: ahoowang/wow-analytics-insights-server
+ports:
+  http: 8088
+  internal: 9098
+replicas: 2
+partOf: wow-platform
+config:
+  SPRING_PROFILES_ACTIVE: cosec
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  OTEL_INSTRUMENTATION_MICROMETER_ENABLED: "true"
+settings:
+  wow:
+    bff:
+      datasets:
+        prefix: /api/datasets
+        upstreams:
+          catalog: http://analytics-catalog-service:8087
+    console:
+      view-store:
+        enabled: true
+        upstream-url: http://view-store-service:8080
+podAnnotations:
+  instrumentation.opentelemetry.io/inject-java: "true"
+resources:
+  requests:
+    cpu: 150m
+    memory: 384Mi
+  limits:
+    memory: 512Mi
+networkPolicy:
+  public:
+    onlyGateway: true
+    from:
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/component: gateway

@@ -2,6 +2,7 @@ packages:
   - typescript/*
   - platform/ops/console
   - platform/analytics/catalog/console
+  - platform/analytics/insights/console
   - examples/eshop/web
   - documentation
 

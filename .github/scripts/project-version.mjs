@@ -23,6 +23,7 @@ const GRADLE_VERSION = /^version=(.*)$/m;
 const EXTRA_PACKAGES = [
   'platform/ops/console',
   'platform/analytics/catalog/console',
+  'platform/analytics/insights/console',
   'documentation',
 ];
 

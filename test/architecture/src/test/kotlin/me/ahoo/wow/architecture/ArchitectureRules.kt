@@ -138,12 +138,22 @@ object ArchitectureRules {
     val ANALYTICS_CATALOG_SERVER =
         WowProject("analytics-catalog-server", "platform/analytics/catalog/server")
 
+    /** Wow Insights: thin consumption portal hosting the SPA, federated dataset BFF, and view-store relay. */
+    val ANALYTICS_INSIGHTS_SERVER =
+        WowProject("analytics-insights-server", "platform/analytics/insights/server")
+
     /**
      * The platform's services and their shared Spring Boot server helpers (#9102): applications of the Wow
      * modules, as the eShop's servers are, not modules of the framework, so the rules of [MODULES] (Spring Boot only in
      * the host, say) do not apply to them.
      */
-    val PLATFORM_SERVERS = listOf(CONSOLE_RELAY, VIEW_STORE_SERVER, OPS_SERVER, ANALYTICS_CATALOG_SERVER)
+    val PLATFORM_SERVERS = listOf(
+        CONSOLE_RELAY,
+        VIEW_STORE_SERVER,
+        OPS_SERVER,
+        ANALYTICS_CATALOG_SERVER,
+        ANALYTICS_INSIGHTS_SERVER,
+    )
 
     val MODULES = listOf(
         ANNOTATIONS, API, MANIFEST, QUERY_API, SPI, KERNEL, RUNTIME, REACTOR, QUERY, POSTGRES, MONGO, KAFKA, CLICKHOUSE, ELASTICSEARCH,
@@ -375,6 +385,10 @@ object ArchitectureRules {
         ANALYTICS_CATALOG_SERVER to setOf(
             "analytics-catalog-domain", "console-relay", "spring-boot", "mongo", "postgres", "clickhouse", "query",
             "cosec", "observability",
+        ),
+        // Thin consumption portal: zero standalone domain database; composes BFF, console-relay, CoSec, observability.
+        ANALYTICS_INSIGHTS_SERVER to setOf(
+            "console-relay", "spring-boot", "cosec", "observability",
         ),
     ).mapValues { (_, allowed) -> allowed + SERVER_PROCESSORS }
 

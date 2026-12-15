@@ -22,7 +22,8 @@ body when none exists, replacing VERSION and NPM_DIST_TAG; edit the "What is in 
   `@ahoo-wang/wow-generator`, `@ahoo-wang/wow-view-engine`, `@ahoo-wang/wow-view-store`, `@ahoo-wang/wow-react`; the
   package roots are Wow 10.
 - **Docker**, tag `VERSION` only, never `latest`, pushed by `image-deploy.yml`: `ahoowang/wow-ops-server`,
-  `ahoowang/wow-view-store-server`, `ahoowang/wow-analytics-catalog-server`, and the data migration tool
+  `ahoowang/wow-view-store-server`, `ahoowang/wow-analytics-catalog-server`,
+  `ahoowang/wow-analytics-insights-server`, and the data migration tool
   `ahoowang/wow-migrate-data` (also on `ghcr.io/ahoo-wang/` and `registry.cn-shanghai.aliyuncs.com/ahoo/`).
 - **Helm**, the `wow-service` chart of version `VERSION`, pushed by `chart-deploy.yml`:
   `helm install <release> oci://ghcr.io/ahoo-wang/wow-service --version VERSION` (also on `registry-1.docker.io/ahoowang`).

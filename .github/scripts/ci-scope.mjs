@@ -120,6 +120,9 @@ const OPS_CONSOLE_PATH =
 const CATALOG_CONSOLE = 'catalogConsole';
 const CATALOG_CONSOLE_PATH =
   /^(?:platform\/(?:analytics\/catalog|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
+const INSIGHTS_CONSOLE = 'insightsConsole';
+const INSIGHTS_CONSOLE_PATH =
+  /^(?:platform\/(?:analytics\/insights|console-relay)\/|typescript\/wow-(?:client|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's axon-server job: the unit tests and the distribution of the
 // industry comparison's Axon Framework server (test/benchmarks/axon-server, a
 // Gradle build of its own, outside the repository's and so outside JVM_PATH).
@@ -353,6 +356,9 @@ const RULES = [
   // The analytics catalog console, the same way: the
   // catalog-console jobs check it (CATALOG_CONSOLE_PATH).
   [/^platform\/analytics\/catalog\/console\//, []],
+  // The analytics insights console, the same way: the
+  // insights-console job checks it (INSIGHTS_CONSOLE_PATH).
+  [/^platform\/analytics\/insights\/console\//, []],
   // The site's samples compile against the eShop's committed generated
   // clients (documentation/test/typescript-samples.mjs); the eshop-web jobs
   // checks the eShop web app itself.
@@ -468,6 +474,7 @@ export function scopes(paths) {
     VIEW_STORE_CONTRACT,
     OPS_CONSOLE,
     CATALOG_CONSOLE,
+    INSIGHTS_CONSOLE,
     AXON_SERVER,
     MIGRATE_DATA_IMAGE,
     IMAGE_PLATFORMS,
@@ -510,6 +517,10 @@ export function scopes(paths) {
   result[OPS_CONSOLE] = paths.some(path => OPS_CONSOLE_PATH.test(path));
   // And the analytics catalog console's.
   result[CATALOG_CONSOLE] = paths.some(path => CATALOG_CONSOLE_PATH.test(path));
+  // And the analytics insights console's.
+  result[INSIGHTS_CONSOLE] = paths.some(path =>
+    INSIGHTS_CONSOLE_PATH.test(path),
+  );
   // And the Axon server's.
   result[AXON_SERVER] = paths.some(path => AXON_SERVER_PATH.test(path));
   // And the migrate-data image's.
