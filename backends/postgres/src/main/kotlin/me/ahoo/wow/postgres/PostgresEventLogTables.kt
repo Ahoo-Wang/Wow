@@ -15,6 +15,7 @@ package me.ahoo.wow.postgres
 
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReferenceArray
 
 /**
  * The tables and statements of one context's log. Names derive from the context and the aggregate
@@ -102,6 +103,44 @@ internal class PostgresEventLogTables(val context: String) {
     /** The aggregates of the context's log. */
     val registered = "SELECT aggregate FROM $REGISTRY WHERE context = ? ORDER BY aggregate"
 
+    /** Cached SQL by shape, built once per distinct table/batch shape with no runtime `split` or `trimIndent`. */
+    private val emptyTail: String =
+        "SELECT counter.sequence AS head, entry.* FROM (SELECT sequence FROM $partitions WHERE partition = ?) " +
+            "AS counter LEFT JOIN LATERAL (SELECT NULL::integer AS branch, NULL::bigint AS sequence WHERE false) " +
+            "AS entry ON true ORDER BY entry.sequence"
+    private val singleTableTail = ConcurrentHashMap<String, String>()
+    private val tailCache = ConcurrentHashMap<List<String>, String>()
+    private val groupCache = ConcurrentHashMap<GroupKey, String>()
+    private val singleTableAcross = ConcurrentHashMap<String, AtomicReferenceArray<String>>()
+    private val acrossCache = ConcurrentHashMap<AcrossKey, String>()
+    private val singleTableAcrossArrays = ConcurrentHashMap<String, String>()
+    private val acrossArraysCache = ConcurrentHashMap<List<String>, String>()
+
+    private val acrossMiddle: String =
+        "),\n" +
+            "links AS (\n" +
+            "    SELECT input.ord, row_number() OVER (\n" +
+            "        PARTITION BY input.branch, input.tenant_id, input.aggregate_id ORDER BY input.version\n" +
+            "    ) AS link\n" +
+            "    FROM input\n" +
+            "),\n" +
+            "fits AS (\n" +
+            "    SELECT input.*, row_number() OVER (PARTITION BY input.part ORDER BY input.ord) AS rank,\n" +
+            "        count(*) OVER (PARTITION BY input.part) AS total\n" +
+            "    FROM input JOIN current ON current.ord = input.ord JOIN links ON links.ord = input.ord\n" +
+            "    WHERE input.version - current.version = links.link\n" +
+            "), counts AS (\n" +
+            "    SELECT part, count(*) AS taken FROM fits GROUP BY part\n" +
+            "), locked AS (\n" +
+            "    SELECT partition FROM $partitions WHERE partition IN (SELECT part FROM counts)\n" +
+            "    ORDER BY partition FOR UPDATE\n" +
+            "), bump AS (\n" +
+            "    UPDATE $partitions SET sequence = $partitions.sequence + counts.taken\n" +
+            "    FROM counts WHERE $partitions.partition = counts.part\n" +
+            "        AND $partitions.partition IN (SELECT partition FROM locked)\n" +
+            "    RETURNING $partitions.partition, $partitions.sequence\n" +
+            ")"
+
     /**
      * The tail of a partition across [tables], in one statement and so one snapshot: the partition's counter (`head`,
      * on every row, and on one row with no entry when there is none) and the first `limit` entries after a sequence,
@@ -111,15 +150,19 @@ internal class PostgresEventLogTables(val context: String) {
      * [tables]. Parameters: partition, then per table partition, after, limit, then limit.
      */
     fun tail(tables: List<AggregateLogTable>): String {
+        if (tables.isEmpty()) return emptyTail
+        if (tables.size == 1) {
+            return bounded(singleTableTail, tables[0].base) { buildTail(tables) }
+        }
+        return bounded(tailCache, tableBases(tables)) { buildTail(tables) }
+    }
+
+    private fun buildTail(tables: List<AggregateLogTable>): String {
         val branches = tables.withIndex().joinToString(" UNION ALL ") { (index, table) ->
             "(SELECT $index AS branch, sequence, ${AggregateLogTable.FACTS}, transport FROM ${table.log} " +
                 "WHERE partition = ? AND sequence > ? ORDER BY sequence LIMIT ?)"
         }
-        val entries = if (tables.isEmpty()) {
-            "SELECT NULL::integer AS branch, NULL::bigint AS sequence WHERE false"
-        } else {
-            "SELECT * FROM ($branches) AS merged ORDER BY sequence LIMIT ?"
-        }
+        val entries = "SELECT * FROM ($branches) AS merged ORDER BY sequence LIMIT ?"
         return "SELECT counter.sequence AS head, entry.* FROM (SELECT sequence FROM $partitions WHERE partition = ?) " +
             "AS counter LEFT JOIN LATERAL ($entries) AS entry ON true ORDER BY entry.sequence"
     }
@@ -155,45 +198,35 @@ internal class PostgresEventLogTables(val context: String) {
      * Parameters per stream: [AggregateLogTable.STREAM_PARAMETERS] of it. Returns per stream, in the group's order:
      * `ord`, the aggregate's current `version`, and the `sequence` it was committed at, null when it did not fit.
      */
-    fun appendGroup(partition: Int, tables: List<AggregateLogTable>, branches: List<Int>): String {
-        val values = branches.withIndex().joinToString(", ") { (ord, branch) ->
-            "($ord, $branch, ?::text, ?::text, ?::integer, ?::text, ?::text, ?::text, ?::bigint, ?::jsonb, ?::text, " +
-                "?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, ?::jsonb, ?::integer)"
+    fun appendGroup(partition: Int, tables: List<AggregateLogTable>, branches: List<Int>): String =
+        bounded(groupCache, GroupKey(partition, tableBases(tables), branches)) {
+            buildAppendGroup(partition, tables, branches)
         }
-        val current = tables.withIndex().joinToString(" UNION ALL ") { (branch, table) ->
-            "SELECT input.ord, coalesce((SELECT max(log.version) FROM ${table.log} AS log " +
-                "WHERE log.aggregate_id = input.aggregate_id AND log.tenant_id = input.tenant_id), 0) AS version " +
-                "FROM input WHERE input.branch = $branch"
+
+    private fun buildAppendGroup(partition: Int, tables: List<AggregateLogTable>, branches: List<Int>): String =
+        buildString(512 + branches.size * 180 + tables.size * 384) {
+            append("WITH input (ord, branch, ").append(AggregateLogTable.COLUMNS).append(") AS (VALUES ")
+            for (ord in branches.indices) {
+                if (ord > 0) append(", ")
+                append('(').append(ord).append(", ").append(branches[ord]).append(GROUP_VALUE_TAIL)
+            }
+            append("),\ncurrent AS (")
+            appendCurrentBranches(this, tables)
+            append(GROUP_MIDDLE_PREFIX)
+            append("    UPDATE ").append(partitions).append(" SET sequence = sequence + (SELECT count(*) FROM fits)\n")
+            append("    WHERE partition = ").append(partition).append(" AND EXISTS (SELECT 1 FROM fits)\n")
+            append("    RETURNING sequence\n)")
+            for (branch in tables.indices) {
+                val table = tables[branch]
+                append(", appended_").append(branch).append(" AS (INSERT INTO ").append(table.log)
+                    .append(" (partition, sequence, ").append(AggregateLogTable.COLUMNS).append(") SELECT ")
+                    .append(partition).append(", bump.sequence - fits.total + fits.rank, ")
+                    .append(AggregateLogTable.FITS_COLUMNS)
+                    .append(" FROM fits, bump WHERE fits.branch = ").append(branch)
+                    .append(" ORDER BY fits.tenant_id, fits.request_id RETURNING sequence)")
+            }
+            append(GROUP_SELECT_TAIL)
         }
-        val inserts = tables.withIndex().joinToString("") { (branch, table) ->
-            ", appended_$branch AS (INSERT INTO ${table.log} (partition, sequence, ${AggregateLogTable.COLUMNS}) " +
-                "SELECT $partition, bump.sequence - fits.total + fits.rank, " +
-                AggregateLogTable.COLUMNS.split(", ").joinToString(", ") { "fits.$it" } +
-                " FROM fits, bump WHERE fits.branch = $branch ORDER BY fits.tenant_id, fits.request_id RETURNING sequence)"
-        }
-        return """
-            WITH input (ord, branch, ${AggregateLogTable.COLUMNS}) AS (VALUES $values),
-            current AS ($current),
-            links AS (
-                SELECT input.ord, row_number() OVER (
-                    PARTITION BY input.branch, input.tenant_id, input.aggregate_id ORDER BY input.version
-                ) AS link
-                FROM input
-            ),
-            fits AS (
-                SELECT input.*, row_number() OVER (ORDER BY input.ord) AS rank, count(*) OVER () AS total
-                FROM input JOIN current ON current.ord = input.ord JOIN links ON links.ord = input.ord
-                WHERE input.version - current.version = links.link
-            ), bump AS (
-                UPDATE $partitions SET sequence = sequence + (SELECT count(*) FROM fits)
-                WHERE partition = $partition AND EXISTS (SELECT 1 FROM fits)
-                RETURNING sequence
-            )$inserts
-            SELECT current.ord, current.version, bump.sequence - fits.total + fits.rank AS sequence
-            FROM current LEFT JOIN fits ON fits.ord = current.ord LEFT JOIN bump ON true
-            ORDER BY current.ord
-        """.trimIndent()
-    }
 
     /**
      * The group commit of streams of several partitions across [tables] as one autocommitted statement
@@ -214,13 +247,31 @@ internal class PostgresEventLogTables(val context: String) {
      * `version`, and the `sequence` it was committed at in its partition, null when it did not fit.
      */
     fun appendGroupAcross(tables: List<AggregateLogTable>, branches: List<Int>): String {
-        val values = branches.withIndex().joinToString(", ") { (ord, branch) ->
-            "($ord, $branch, ?::integer, ?::text, ?::text, ?::integer, ?::text, ?::text, ?::text, ?::bigint, " +
-                "?::jsonb, ?::text, ?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, ?::jsonb, " +
-                "?::integer)"
+        val batchSize = branches.size
+        if (tables.size == 1 && batchSize in 1..DIRECT_BATCH_CACHE_LIMIT && allZero(branches)) {
+            val table = tables[0]
+            val slots = singleTableAcross.computeIfAbsent(table.base) {
+                AtomicReferenceArray(DIRECT_BATCH_CACHE_LIMIT + 1)
+            }
+            slots[batchSize]?.let { return it }
+            val built = buildAppendGroupAcross(tables, branches)
+            return if (slots.compareAndSet(batchSize, null, built)) built else slots[batchSize]
         }
-        return appendAcross(tables, "WITH input (ord, branch, part, ${AggregateLogTable.COLUMNS}) AS (VALUES $values)")
+        return bounded(acrossCache, AcrossKey(tableBases(tables), branches)) {
+            buildAppendGroupAcross(tables, branches)
+        }
     }
+
+    private fun buildAppendGroupAcross(tables: List<AggregateLogTable>, branches: List<Int>): String =
+        buildString(768 + branches.size * 192 + tables.size * 384) {
+            append("WITH input (ord, branch, part, ").append(AggregateLogTable.COLUMNS).append(") AS (VALUES ")
+            for (ord in branches.indices) {
+                if (ord > 0) append(", ")
+                append('(').append(ord).append(", ").append(branches[ord]).append(ACROSS_VALUE_TAIL)
+            }
+            append(')')
+            appendAcrossBody(this, tables)
+        }
 
     /**
      * [appendGroupAcross] with one text whatever the group's size, for groups above [PostgresBatches.ARRAYS_ABOVE]
@@ -230,60 +281,62 @@ internal class PostgresEventLogTables(val context: String) {
      * allots them.
      */
     fun appendGroupAcrossArrays(tables: List<AggregateLogTable>): String {
-        val columns = AggregateLogTable.COLUMNS.split(", ")
-        val input = "WITH input (ord, branch, part, ${AggregateLogTable.COLUMNS}) AS (" +
-            "SELECT (t.ord - 1)::integer, t.branch, t.part, " +
-            columns.joinToString(", ") { if (it == "transport") "decode(t.transport, 'hex')" else "t.$it" } + " " +
-            "FROM unnest(?::integer[], ?::integer[], ?::text[], ?::text[], ?::integer[], ?::text[], " +
-            "?::text[], ?::text[], ?::bigint[], ?::jsonb[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], " +
-            "?::text[], ?::text[], ?::text[], ?::boolean[], ?::jsonb[], ?::integer[]) " +
-            "WITH ORDINALITY AS t (branch, part, ${AggregateLogTable.COLUMNS}, ord))"
-        return appendAcross(tables, input)
+        if (tables.size == 1) {
+            return bounded(singleTableAcrossArrays, tables[0].base) { buildAppendGroupAcrossArrays(tables) }
+        }
+        return bounded(acrossArraysCache, tableBases(tables)) { buildAppendGroupAcrossArrays(tables) }
     }
 
-    private fun appendAcross(tables: List<AggregateLogTable>, input: String): String {
-        val current = tables.withIndex().joinToString(" UNION ALL ") { (branch, table) ->
-            "SELECT input.ord, coalesce((SELECT max(log.version) FROM ${table.log} AS log " +
-                "WHERE log.aggregate_id = input.aggregate_id AND log.tenant_id = input.tenant_id), 0) AS version " +
-                "FROM input WHERE input.branch = $branch"
+    private fun buildAppendGroupAcrossArrays(tables: List<AggregateLogTable>): String =
+        buildString(UNNEST_INPUT.length + 768 + tables.size * 384) {
+            append(UNNEST_INPUT)
+            appendAcrossBody(this, tables)
         }
-        val inserts = tables.withIndex().joinToString("") { (branch, table) ->
-            ", appended_$branch AS (INSERT INTO ${table.log} (partition, sequence, ${AggregateLogTable.COLUMNS}) " +
-                "SELECT fits.part, bump.sequence - fits.total + fits.rank, " +
-                AggregateLogTable.COLUMNS.split(", ").joinToString(", ") { "fits.$it" } +
-                " FROM fits JOIN bump ON bump.partition = fits.part WHERE fits.branch = $branch " +
-                "ORDER BY fits.tenant_id, fits.request_id RETURNING sequence)"
+
+    private fun appendAcrossBody(out: StringBuilder, tables: List<AggregateLogTable>) {
+        out.append(",\ncurrent AS (")
+        appendCurrentBranches(out, tables)
+        out.append(acrossMiddle)
+        for (branch in tables.indices) {
+            val table = tables[branch]
+            out.append(", appended_").append(branch).append(" AS (INSERT INTO ").append(table.log)
+                .append(" (partition, sequence, ").append(AggregateLogTable.COLUMNS)
+                .append(") SELECT fits.part, bump.sequence - fits.total + fits.rank, ")
+                .append(AggregateLogTable.FITS_COLUMNS)
+                .append(" FROM fits JOIN bump ON bump.partition = fits.part WHERE fits.branch = ").append(branch)
+                .append(" ORDER BY fits.tenant_id, fits.request_id RETURNING sequence)")
         }
-        return """
-            $input,
-            current AS ($current),
-            links AS (
-                SELECT input.ord, row_number() OVER (
-                    PARTITION BY input.branch, input.tenant_id, input.aggregate_id ORDER BY input.version
-                ) AS link
-                FROM input
-            ),
-            fits AS (
-                SELECT input.*, row_number() OVER (PARTITION BY input.part ORDER BY input.ord) AS rank,
-                    count(*) OVER (PARTITION BY input.part) AS total
-                FROM input JOIN current ON current.ord = input.ord JOIN links ON links.ord = input.ord
-                WHERE input.version - current.version = links.link
-            ), counts AS (
-                SELECT part, count(*) AS taken FROM fits GROUP BY part
-            ), locked AS (
-                SELECT partition FROM $partitions WHERE partition IN (SELECT part FROM counts)
-                ORDER BY partition FOR UPDATE
-            ), bump AS (
-                UPDATE $partitions SET sequence = $partitions.sequence + counts.taken
-                FROM counts WHERE $partitions.partition = counts.part
-                    AND $partitions.partition IN (SELECT partition FROM locked)
-                RETURNING $partitions.partition, $partitions.sequence
-            )$inserts
-            SELECT current.ord, current.version, bump.sequence - fits.total + fits.rank AS sequence
-            FROM current LEFT JOIN fits ON fits.ord = current.ord LEFT JOIN bump ON bump.partition = fits.part
-            ORDER BY current.ord
-        """.trimIndent()
+        out.append(ACROSS_SELECT_TAIL)
     }
+
+    private fun appendCurrentBranches(out: StringBuilder, tables: List<AggregateLogTable>) {
+        for (branch in tables.indices) {
+            if (branch > 0) out.append(" UNION ALL ")
+            val table = tables[branch]
+            out.append("SELECT input.ord, coalesce((SELECT max(log.version) FROM ").append(table.log)
+                .append(" AS log WHERE log.aggregate_id = input.aggregate_id AND log.tenant_id = input.tenant_id), ")
+                .append("0) AS version FROM input WHERE input.branch = ").append(branch)
+        }
+    }
+
+    private fun tableBases(tables: List<AggregateLogTable>): List<String> = List(tables.size) { tables[it].base }
+
+    private fun allZero(branches: List<Int>): Boolean {
+        for (index in branches.indices) {
+            if (branches[index] != 0) return false
+        }
+        return true
+    }
+
+    private fun <K : Any> bounded(cache: ConcurrentHashMap<K, String>, key: K, build: () -> String): String {
+        cache[key]?.let { return it }
+        val built = build()
+        return if (cache.size < MAX_CACHED_SHAPES) cache.putIfAbsent(key, built) ?: built else built
+    }
+
+    private data class GroupKey(val partition: Int, val tables: List<String>, val branches: List<Int>)
+
+    private data class AcrossKey(val tables: List<String>, val branches: List<Int>)
 
     companion object {
         /**
@@ -303,6 +356,53 @@ internal class PostgresEventLogTables(val context: String) {
 
         const val PREFIX = "wow_log"
         const val PARTITIONS_PREFIX = "wow_log_partition"
+
+        /** Direct zero-allocation cache bound for single-table cross-partition group sizes. */
+        private const val DIRECT_BATCH_CACHE_LIMIT = 64
+
+        /** Upper bound per dynamic SQL shape map so pathological multi-table permutations stay bounded. */
+        private const val MAX_CACHED_SHAPES = 512
+
+        private const val GROUP_VALUE_TAIL =
+            ", ?::text, ?::text, ?::integer, ?::text, ?::text, ?::text, ?::bigint, ?::jsonb, ?::text, " +
+                "?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, ?::jsonb, ?::integer)"
+
+        private const val ACROSS_VALUE_TAIL =
+            ", ?::integer, ?::text, ?::text, ?::integer, ?::text, ?::text, ?::text, ?::bigint, " +
+                "?::jsonb, ?::text, ?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, " +
+                "?::jsonb, ?::integer)"
+
+        private val UNNEST_INPUT =
+            "WITH input (ord, branch, part, ${AggregateLogTable.COLUMNS}) AS (" +
+                "SELECT (t.ord - 1)::integer, t.branch, t.part, ${AggregateLogTable.UNNEST_COLUMNS} " +
+                "FROM unnest(?::integer[], ?::integer[], ?::text[], ?::text[], ?::integer[], ?::text[], " +
+                "?::text[], ?::text[], ?::bigint[], ?::jsonb[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], " +
+                "?::text[], ?::text[], ?::text[], ?::boolean[], ?::jsonb[], ?::integer[]) " +
+                "WITH ORDINALITY AS t (branch, part, ${AggregateLogTable.COLUMNS}, ord))"
+
+        private const val GROUP_MIDDLE_PREFIX =
+            "),\n" +
+                "links AS (\n" +
+                "    SELECT input.ord, row_number() OVER (\n" +
+                "        PARTITION BY input.branch, input.tenant_id, input.aggregate_id ORDER BY input.version\n" +
+                "    ) AS link\n" +
+                "    FROM input\n" +
+                "),\n" +
+                "fits AS (\n" +
+                "    SELECT input.*, row_number() OVER (ORDER BY input.ord) AS rank, count(*) OVER () AS total\n" +
+                "    FROM input JOIN current ON current.ord = input.ord JOIN links ON links.ord = input.ord\n" +
+                "    WHERE input.version - current.version = links.link\n" +
+                "), bump AS (\n"
+
+        private const val GROUP_SELECT_TAIL =
+            "\nSELECT current.ord, current.version, bump.sequence - fits.total + fits.rank AS sequence\n" +
+                "FROM current LEFT JOIN fits ON fits.ord = current.ord LEFT JOIN bump ON true\n" +
+                "ORDER BY current.ord"
+
+        private const val ACROSS_SELECT_TAIL =
+            "\nSELECT current.ord, current.version, bump.sequence - fits.total + fits.rank AS sequence\n" +
+                "FROM current LEFT JOIN fits ON fits.ord = current.ord LEFT JOIN bump ON bump.partition = fits.part\n" +
+                "ORDER BY current.ord"
     }
 }
 
@@ -519,6 +619,14 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
         const val COLUMNS = "tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, " +
             "events, owner_id, space_id, correlation_id, causation_id, headers, transport, operator_id, " +
             "operator_tenant_id, operator_acted_elsewhere, access, access_version"
+
+        /** [COLUMNS] qualified with `fits.` for group-append inserts, precomputed once. */
+        val FITS_COLUMNS: String = COLUMNS.split(", ").joinToString(", ") { "fits.$it" }
+
+        /** [COLUMNS] qualified with `t.` (and `transport` hex-decoded) for array group-append inserts. */
+        val UNNEST_COLUMNS: String = COLUMNS.split(", ").joinToString(", ") {
+            if (it == "transport") "decode(t.transport, 'hex')" else "t.$it"
+        }
 
         /** The parameters of one stream in [PostgresEventLogTables.appendGroup]: one per column of [COLUMNS]. */
         const val STREAM_PARAMETERS = 19

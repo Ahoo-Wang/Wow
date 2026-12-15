@@ -13,7 +13,12 @@
 
 package me.ahoo.wow.postgres
 
+import org.postgresql.PGConnection
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
 import java.sql.Connection
+import java.sql.SQLException
+import java.util.concurrent.ConcurrentHashMap
 import javax.sql.DataSource
 
 /**
@@ -27,8 +32,9 @@ import javax.sql.DataSource
  * connection is returned, after the store reported success. Likewise, a database, role or pool configured with
  * `default_transaction_isolation` of `repeatable read` or `serializable` would fail contended writes (such as the
  * counter-row bump on appends) with SQLSTATE `40001`. So the stores do not rely on the pool's defaults: they turn
- * autocommit on and pin `READ COMMITTED` for what they borrow, which costs nothing when already set (HikariCP reads
- * cached state), and put both back as they found them, so the pool and the next borrower see the connection unchanged.
+ * autocommit on and pin `READ COMMITTED` for what they borrow, probing each underlying physical connection once (so
+ * connections already at `READ COMMITTED` pay no per-borrow `SHOW TRANSACTION ISOLATION LEVEL` round-trip) and putting
+ * both back as they found them, so the pool and the next borrower see the connection unchanged.
  *
  * The few operations that need a transaction open one on the connection this gives them and restore autocommit
  * after it ([inTransaction]); read-only queries pass `readCommitted = false` since they immediately set
@@ -63,14 +69,88 @@ internal inline fun <T> DataSource.autoCommitted(
 /**
  * Pins [connection] to [Connection.TRANSACTION_READ_COMMITTED] when its current isolation level is another concrete
  * level, returning the level to restore on release, or `null` when no change was needed (#8446).
+ *
+ * `PgConnection.getTransactionIsolation()` issues a `SHOW TRANSACTION ISOLATION LEVEL` network round-trip on every
+ * call even through HikariCP's proxy. Once an underlying physical connection is confirmed to borrow at
+ * `TRANSACTION_READ_COMMITTED` or `TRANSACTION_NONE`, it is remembered weakly by identity so subsequent borrows skip
+ * the query; connections that borrow at another level are never cached and are always pinned and restored.
  */
 internal fun pinReadCommitted(connection: Connection): Int? {
+    val identity = physicalConnection(connection)
+    if (verifiedReadCommitted.contains(identity)) {
+        return null
+    }
     val current = connection.transactionIsolation
     if (current == Connection.TRANSACTION_READ_COMMITTED || current == Connection.TRANSACTION_NONE) {
+        verifiedReadCommitted.add(identity)
         return null
     }
     connection.transactionIsolation = Connection.TRANSACTION_READ_COMMITTED
     return current
+}
+
+private fun physicalConnection(connection: Connection): Any {
+    if (connection is PGConnection) {
+        return connection
+    }
+    return try {
+        if (connection.isWrapperFor(PGConnection::class.java)) {
+            connection.unwrap(PGConnection::class.java) ?: connection
+        } else {
+            connection
+        }
+    } catch (_: SQLException) {
+        connection
+    }
+}
+
+private val verifiedReadCommitted = WeakIdentitySet()
+
+/**
+ * Lock-free-read weak identity set: holds weak references keyed by object identity (`===`) so retired physical JDBC
+ * connections are collected without leaking and hot-path lookups take no locks.
+ */
+internal class WeakIdentitySet {
+    private val entries = ConcurrentHashMap<Key, Boolean>()
+    private val queue = ReferenceQueue<Any>()
+
+    fun contains(target: Any): Boolean = entries.containsKey(Lookup(target))
+
+    fun add(target: Any) {
+        expunge()
+        entries[Entry(target, queue)] = java.lang.Boolean.TRUE
+    }
+
+    internal fun expunge() {
+        while (true) {
+            val stale = queue.poll() as? Key ?: return
+            entries.remove(stale)
+        }
+    }
+
+    private sealed interface Key {
+        val hash: Int
+        fun referent(): Any?
+    }
+
+    private class Lookup(private val target: Any) : Key {
+        override val hash: Int = System.identityHashCode(target)
+        override fun referent(): Any = target
+        override fun hashCode(): Int = hash
+        override fun equals(other: Any?): Boolean = other is Key && target === other.referent()
+    }
+
+    private class Entry(target: Any, queue: ReferenceQueue<Any>) : WeakReference<Any>(target, queue), Key {
+        override val hash: Int = System.identityHashCode(target)
+        override fun referent(): Any? = get()
+        override fun hashCode(): Int = hash
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Key) return false
+            val mine = get() ?: return false
+            return mine === other.referent()
+        }
+    }
 }
 
 /** Restores [originalIsolation] and [originalAutoCommit] on [connection], suppressing secondary failures on [primary]. */

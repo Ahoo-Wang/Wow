@@ -17,14 +17,12 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
-import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
-import tools.jackson.databind.json.JsonMapper
-import tools.jackson.databind.node.ArrayNode
+import tools.jackson.core.io.JsonStringEncoder
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -52,7 +50,7 @@ internal class PostgresLogRows(private val context: String) {
         statement.setNullableString(index++, stream.scope.spaceId)
         statement.setNullableString(index++, stream.causation?.correlationId)
         statement.setNullableString(index++, stream.causation?.causationId)
-        statement.setString(index++, json.writeValueAsString(stream.headers))
+        statement.setString(index++, encodeHeaders(stream.headers))
         statement.setBytes(index++, transport)
         val operator = stream.operator
         statement.setNullableString(index++, operator?.id)
@@ -87,7 +85,7 @@ internal class PostgresLogRows(private val context: String) {
         statement.setArray(index++, array("text", streams.map { it.scope.spaceId }))
         statement.setArray(index++, array("text", streams.map { it.causation?.correlationId }))
         statement.setArray(index++, array("text", streams.map { it.causation?.causationId }))
-        statement.setArray(index++, array("text", streams.map { json.writeValueAsString(it.headers) }))
+        statement.setArray(index++, array("text", streams.map { encodeHeaders(it.headers) }))
         // As hex text, decoded in the statement: a bytea array is not one the driver binds as the statement reads it.
         statement.setArray(index++, array("text", group.map { append -> append.transport?.let(HEX::formatHex) }))
         statement.setArray(index++, array("text", streams.map { it.operator?.id }))
@@ -121,48 +119,349 @@ internal class PostgresLogRows(private val context: String) {
         accessVersion = row.getInt("access_version").takeUnless { row.wasNull() },
     )
 
-    private companion object {
-        /** Wow's mapper: its trees keep every number exact, as `jsonb` stores them (`numeric`), so `2.50` stays. */
-        val json: JsonMapper = WowJson.mapper
-
-        /** The key an event's data is stored under in the `events` array. */
-        const val BODY: String = "body"
-
+    internal companion object {
         /**
          * Events as one JSON array of `{name, revision, body}`, `body` as the events query model and the Elasticsearch
-         * events index name an event's data; each body is stored as JSON, so the log can be queried in place.
+         * events index name an event's data; each body is already valid JSON and is streamed raw without tree parsing,
+         * preserving exact decimals (such as `2.50`) and avoiding intermediate `JsonNode` allocations.
          */
         fun encodeEvents(events: List<EventRecord>): String {
-            val array = json.createArrayNode()
-            events.forEach { event ->
-                array.addObject()
-                    .put("name", event.name)
-                    .put("revision", event.revision)
-                    .set(BODY, json.readTree(event.body))
+            if (events.isEmpty()) return "[]"
+            val encoder = JsonStringEncoder.getInstance()
+            var capacity = 2
+            for (i in events.indices) {
+                val event = events[i]
+                capacity += 36 + event.name.length + event.body.length
             }
-            return json.writeValueAsString(array)
+            val out = StringBuilder(capacity)
+            out.append('[')
+            for (i in events.indices) {
+                if (i > 0) out.append(',')
+                val event = events[i]
+                out.append("""{"name":"""")
+                encoder.quoteAsString(event.name, out)
+                out.append("""","revision":""")
+                out.append(event.revision)
+                out.append(""","body":""")
+                out.append(event.body)
+                out.append('}')
+            }
+            out.append(']')
+            return out.toString()
         }
 
-        /** A JSON object of strings, such as the headers. */
-        fun decodeStrings(text: String): Map<String, String> = buildMap {
-            for ((name, value) in json.readTree(text).properties()) {
-                put(name, value.asString())
+        /** Headers as one JSON object of strings, fast-pathing the common empty map with zero allocations. */
+        fun encodeHeaders(headers: Map<String, String>): String {
+            if (headers.isEmpty()) return "{}"
+            val encoder = JsonStringEncoder.getInstance()
+            val out = StringBuilder(2 + headers.size * 32)
+            out.append('{')
+            var first = true
+            for ((key, value) in headers) {
+                if (!first) out.append(',')
+                first = false
+                out.append('"')
+                encoder.quoteAsString(key, out)
+                out.append("""":"""")
+                encoder.quoteAsString(value, out)
+                out.append('"')
             }
+            out.append('}')
+            return out.toString()
         }
 
-        fun decodeEvents(text: String): List<EventRecord> = buildList {
-            // ArrayNode has a map member of its own, so iterate rather than map.
-            for (event in json.readTree(text) as ArrayNode) {
-                add(
-                    EventRecord(
-                        name = event.get("name").asString(),
-                        revision = event.get("revision").asInt(),
-                        body = json.writeValueAsString(event.get(BODY)),
-                    ),
-                )
+        /** A JSON object of strings, such as the headers, decoded in one pass without building a tree. */
+        fun decodeStrings(text: String): Map<String, String> {
+            if (text == "{}") return emptyMap()
+            return LogJsonScanner(text).readStringMap()
+        }
+
+        /**
+         * Decodes the `events` JSON array in one pass, slicing each event's raw `body` JSON directly out of [text]
+         * without building a `JsonNode` tree or re-serializing it; numbers keep their exact representation as stored.
+         */
+        fun decodeEvents(text: String): List<EventRecord> {
+            if (text == "[]") return emptyList()
+            return LogJsonScanner(text).readEvents()
+        }
+    }
+}
+
+/**
+ * Single-pass RFC 8259 scanner over stored `events` and `headers` JSON text: avoids `JsonNode` tree allocation,
+ * re-serialization, and Jackson `RecyclerPool` contention while preserving exact raw `body` JSON slices.
+ */
+private class LogJsonScanner(private val text: String) {
+    private val length: Int = text.length
+    private var pos: Int = 0
+
+    fun readEvents(): List<EventRecord> {
+        skipWhitespace()
+        expect('[')
+        skipWhitespace()
+        if (peek() == ']') {
+            pos++
+            expectEnd()
+            return emptyList()
+        }
+        val events = ArrayList<EventRecord>()
+        while (true) {
+            events += readEvent()
+            skipWhitespace()
+            if (peek() == ',') {
+                pos++
+                skipWhitespace()
+            } else {
+                expect(']')
+                expectEnd()
+                return events
             }
         }
     }
+
+    private fun readEvent(): EventRecord {
+        expect('{')
+        skipWhitespace()
+        var name: String? = null
+        var revision: Int? = null
+        var body: String? = null
+        if (peek() != '}') {
+            while (true) {
+                val field = readString()
+                skipWhitespace()
+                expect(':')
+                skipWhitespace()
+                when (field) {
+                    "name" -> name = readString()
+                    "revision" -> revision = readInt()
+                    "body" -> body = readRawValue()
+                    else -> skipValue()
+                }
+                skipWhitespace()
+                if (peek() == ',') {
+                    pos++
+                    skipWhitespace()
+                } else {
+                    break
+                }
+            }
+        }
+        expect('}')
+        return EventRecord(
+            name = requireNotNull(name) { "Stored event JSON is missing 'name'." },
+            revision = requireNotNull(revision) { "Stored event JSON is missing 'revision'." },
+            body = requireNotNull(body) { "Stored event JSON is missing 'body'." },
+        )
+    }
+
+    fun readStringMap(): Map<String, String> {
+        skipWhitespace()
+        expect('{')
+        skipWhitespace()
+        if (peek() == '}') {
+            pos++
+            expectEnd()
+            return emptyMap()
+        }
+        val values = LinkedHashMap<String, String>()
+        while (true) {
+            val key = readString()
+            skipWhitespace()
+            expect(':')
+            skipWhitespace()
+            values[key] = readString()
+            skipWhitespace()
+            if (peek() == ',') {
+                pos++
+                skipWhitespace()
+            } else {
+                expect('}')
+                expectEnd()
+                return values
+            }
+        }
+    }
+
+    private fun readRawValue(): String {
+        val start = pos
+        skipValue()
+        return text.substring(start, pos)
+    }
+
+    private fun skipValue() {
+        if (pos >= length) invalid("Unexpected end of JSON")
+        when (text[pos]) {
+            '{', '[' -> skipContainer()
+            '"' -> skipString()
+            't' -> expectLiteral("true")
+            'f' -> expectLiteral("false")
+            'n' -> expectLiteral("null")
+            '-', in '0'..'9' -> skipNumber()
+            else -> invalid("Unexpected JSON token '${text[pos]}'")
+        }
+    }
+
+    private fun skipContainer() {
+        var depth = 0
+        while (pos < length) {
+            when (text[pos]) {
+                '"' -> skipString()
+                '{', '[' -> {
+                    depth++
+                    pos++
+                }
+                '}', ']' -> {
+                    depth--
+                    pos++
+                    if (depth == 0) return
+                }
+                else -> pos++
+            }
+        }
+        invalid("Unterminated JSON container")
+    }
+
+    private fun skipString() {
+        pos++
+        while (pos < length) {
+            val c = text[pos++]
+            if (c == '"') return
+            if (c == '\\') {
+                if (pos >= length) invalid("Unterminated string escape")
+                pos++
+            }
+        }
+        invalid("Unterminated JSON string")
+    }
+
+    private fun skipNumber() {
+        if (pos < length && text[pos] == '-') pos++
+        consumeDigits()
+        if (pos < length && text[pos] == '.') {
+            pos++
+            consumeDigits()
+        }
+        if (pos < length && (text[pos] == 'e' || text[pos] == 'E')) {
+            pos++
+            if (pos < length && (text[pos] == '+' || text[pos] == '-')) pos++
+            consumeDigits()
+        }
+    }
+
+    private fun consumeDigits() {
+        val start = pos
+        while (pos < length && text[pos] in '0'..'9') pos++
+        if (pos == start) invalid("Expected digits in JSON number")
+    }
+
+    private fun readString(): String {
+        expect('"')
+        val start = pos
+        while (pos < length) {
+            val c = text[pos]
+            if (c == '"') {
+                val plain = text.substring(start, pos)
+                pos++
+                return plain
+            }
+            if (c == '\\') {
+                return readEscapedString(start)
+            }
+            pos++
+        }
+        invalid("Unterminated JSON string")
+    }
+
+    private fun readEscapedString(start: Int): String {
+        val out = StringBuilder(pos - start + 16)
+        out.append(text, start, pos)
+        while (pos < length) {
+            val c = text[pos++]
+            when (c) {
+                '"' -> return out.toString()
+                '\\' -> {
+                    if (pos >= length) invalid("Unterminated string escape")
+                    out.append(readEscapeChar())
+                }
+                else -> out.append(c)
+            }
+        }
+        invalid("Unterminated JSON string")
+    }
+
+    private fun readEscapeChar(): Char = when (val escaped = text[pos++]) {
+        '"', '\\', '/' -> escaped
+        'b' -> '\b'
+        'f' -> '\u000C'
+        'n' -> '\n'
+        'r' -> '\r'
+        't' -> '\t'
+        'u' -> readUnicodeEscape()
+        else -> invalid("Invalid JSON escape '\\$escaped'")
+    }
+
+    private fun readUnicodeEscape(): Char {
+        if (pos + 4 > length) invalid("Truncated unicode escape")
+        var code = 0
+        repeat(4) {
+            code = (code shl 4) or hexDigit(text[pos++])
+        }
+        return code.toChar()
+    }
+
+    private fun hexDigit(c: Char): Int = when (c) {
+        in '0'..'9' -> c - '0'
+        in 'a'..'f' -> c - 'a' + 10
+        in 'A'..'F' -> c - 'A' + 10
+        else -> invalid("Invalid hex digit '$c'")
+    }
+
+    private fun readInt(): Int {
+        val start = pos
+        val negative = pos < length && text[pos] == '-'
+        if (negative) pos++
+        val digitsStart = pos
+        var value = 0L
+        while (pos < length) {
+            val c = text[pos]
+            if (c !in '0'..'9') break
+            value = value * 10 + (c - '0')
+            if (value > Int.MAX_VALUE.toLong() + 1) invalid("Integer overflow at $start")
+            pos++
+        }
+        if (pos == digitsStart) invalid("Expected integer at $start")
+        val signed = if (negative) -value else value
+        if (signed < Int.MIN_VALUE || signed > Int.MAX_VALUE) invalid("Integer overflow at $start")
+        return signed.toInt()
+    }
+
+    private fun expectLiteral(literal: String) {
+        if (!text.regionMatches(pos, literal, 0, literal.length)) invalid("Expected '$literal'")
+        pos += literal.length
+    }
+
+    private fun expect(expected: Char) {
+        if (pos >= length || text[pos] != expected) invalid("Expected '$expected'")
+        pos++
+    }
+
+    private fun expectEnd() {
+        skipWhitespace()
+        if (pos != length) invalid("Unexpected trailing JSON content")
+    }
+
+    private fun peek(): Char = if (pos < length) text[pos] else '\u0000'
+
+    private fun skipWhitespace() {
+        while (pos < length) {
+            when (text[pos]) {
+                ' ', '\t', '\n', '\r' -> pos++
+                else -> break
+            }
+        }
+    }
+
+    private fun invalid(message: String): Nothing = throw IllegalArgumentException("$message at index $pos.")
 }
 
 internal fun PreparedStatement.setNullableString(index: Int, value: String?) {
