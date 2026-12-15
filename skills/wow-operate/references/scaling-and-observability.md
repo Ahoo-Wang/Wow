@@ -1,0 +1,67 @@
+# Scaling, Health Probes, Metrics and Alerting
+
+## Cluster, partitions and scaling
+
+- **Partitions:** `wow.log.partitions` defaults to `64` (power of two up to `4096`) and **cannot change once the log has entries**. With `N` nodes, each owns ~`partitions / N` partitions. Adding nodes beyond `partitions` adds no partition owners (extra nodes only forward commands).
+- **Forwarding & internal port:** Any node can receive a command and forwards it over the internal port to the partition owner. Restrict the internal port strictly to cluster peers via `NetworkPolicy` (never expose publicly); verify `wow.node.address` is reachable between pods (in dev profiles it defaults to `127.0.0.1` unless `wow.internal.host` is set).
+- **Failover & graceful drain:** Graceful shutdown hands off partitions cleanly before closing connections; size Kubernetes `terminationGracePeriodSeconds` to cover drain. An abrupt node crash holds leases until `wow.cluster.lease-ttl` (10 s) expires, then surviving nodes acquire the partitions and resume subscriptions from checkpoints.
+
+## Node backpressure limits
+
+| Limit key | Default | Exceeded behavior |
+|---|---|---|
+| `wow.executor.max-in-flight` | `4096` | `429 wow.command.busy` with `Retry-After` |
+| `wow.executor.lane-capacity` | `1024` | `429 wow.command.busy` for that hot aggregate (split work across aggregates; one aggregate is serial by design) |
+| `wow.cluster.max-in-flight-per-node` | `1024` | `429 wow.command.busy` on forwards to that owner (`wow.command.forward.failures`, `wow.outcome=busy`) |
+| Store concurrent queries (`wow.query.max-concurrent`) | Adaptive: 25%–50% of shared append pool (min 2), 100% of dedicated query pool, or 16 | `429 wow.query.busy`; adaptive bound halves automatically under write pressure |
+| `wow.query.dataset.max-concurrent` | `8` (fixed) | Short queue, then `429 wow.query.busy` |
+| `wow.subscription.max-in-flight` | `1024` | Partition pauses reading ahead until checkpoint advances |
+| `wow.subscription.max-catch-ups` | `2` | Partitions >512 entries behind wait their turn so live commands keep DB connections (set higher only if DB has spare connections) |
+
+`429` with `Retry-After` is intentional backpressure, not an error. Sagas throttle on backpressure and park an aggregate only after `wow.subscription.backpressure.max-attempts` (20) refusals on one entry.
+
+## Actuator health probes and fatal states
+
+Endpoints (with Spring Boot Actuator): `/actuator/health/readiness`, `/actuator/health/liveness`, and `/actuator/health/wow`. Details (`management.endpoint.health.show-details`) expose only counts, states and exception class names.
+
+| Component | `DOWN` (fails readiness unless noted) | `DEGRADED` (stays ready; alert) |
+|---|---|---|
+| `node` | Starting, draining, stopped, or met a fatal JVM error | — |
+| `stores` | Write-path store failing for `wow.health.stores.down-after` (15 s) | Failed within `wow.health.stores.window` (1 m) |
+| `secondaryStores` | Never fails readiness (read-only/search store outage degrades reads only) | Failed within `wow.health.stores.window` (1 m) |
+| `ownership` | Lease store down, or node owns none of its share past `wow.health.ownership.handover-grace` (1 m) | Unbalanced share, recent lease failure, or `steppedOut` |
+| `topics` | Peer topic still joining (when `wow.health.topics.required: true`) | Joining with `wow.health.topics.required: false` |
+| `subscriptions` | Never fails readiness | Lag >= `10,000`, parked >= `100` or rising, paused partition, or stalled attempt (`stalled-after` 1 m) |
+| `executor` | — | Running at >= 90% of `max-in-flight` |
+| `liveness` | **Fails liveness alone:** stuck for `wow.health.liveness.stall-timeout` (3 m), fatal JVM error, or an ended internal loop. Never fails for a store outage or drain | — |
+
+- **Fatal JVM errors (`OutOfMemoryError`, `InternalError`, `UnknownError`):** Never retried or parked; `node` and `liveness` go permanently `DOWN`, `wow.node.fatal.errors` increments, and the node steps out of lease groups to hand off partitions. Always run JVMs with `-XX:+ExitOnOutOfMemoryError`. (`StackOverflowError` is not fatal — it retries and parks like a handler bug.)
+- **Ended background loop (`ended` in liveness):** Uncaught error such as `LinkageError` kills a loop and fails liveness; if it is `lease renewals`, `heartbeat` or `read the members`, the node also steps out of its lease groups (`steppedOut`).
+
+## Key metrics, logging and alerts
+
+Requires `wow-observability` (`wow.observability.enabled: true` by default).
+
+### High-priority alert signals
+
+| Signal | Threshold / condition | First diagnostic action |
+|---|---|---|
+| Readiness `DOWN` | Persisting > 2–3 m | Check `/actuator/health/wow` (`stores` vs `ownership` vs `topics`) |
+| `wow.node.fatal.errors` | `> 0` | Check ERROR log for OOM/fatal error; verify heap sizing and `-XX:+ExitOnOutOfMemoryError` |
+| `wow.subscription.parked.aggregates` | `> 0` (especially `exhausted` / `unrecoverable`) | Open Ops Console or `POST /wow/ops/parked/list`; fix root cause before retry |
+| `wow.subscription.paused.partitions` | `> 0` sustained | Read subscription logs for systemic store/downstream error; check store health |
+| `wow.subscription.stalled` | `> 0` | Read WARN log naming subscription, partition and aggregate; capture thread dump / trace |
+| `wow.subscription.backlog` & `wow.subscription.lag` | Growing | Check handler latency, `throttled.partitions`, store indexes, or add nodes |
+| `wow.subscription.offset.gaps` | `> 0` | Increase Kafka topic retention; verify `wow.kafka.offset-gap` |
+| `wow.reservation.losses` | `> 0` | Inspect ERROR log naming key scope and both owners; reconcile duplicate reservation owners |
+| `wow.timer.delay` | Growing | Check node load, timers store latency, and `wow.timers.*` backlog |
+| `wow.command.refusals` (`error.type=wow.command.busy`) | Sustained | Check `wow.command.duration` and store append latency; scale nodes or store, or split hot aggregate |
+| `wow.query.limit.current` | Dropping repeatedly | Inspect store write pressure; consider dedicated query pool, read replica, or indexes |
+
+### Command timeouts & structured logs
+
+- `504 wow.wait.timeout`: wait expired; **command may have committed** — retry with the **same** `Wow-Request-Id` and inspect lagging/parked subscriptions in the wait chain.
+- `504 wow.command.decide-timeout`: decision exceeded `wow.executor.decide-timeout` (2 m default); **nothing committed** — check WARN log for slow query or call inside decide.
+- `503 wow.command.unknown`: commit outcome unknown (forward/broker/store timeout) — safe to retry with the **same** `Wow-Request-Id`.
+- Structured loggers: `wow.command.rejection` (rejections at INFO, admission refusals at DEBUG) and `wow.saga.rejection` (accepted saga rejections at INFO).
+- **OTel Collector sizing:** Always place `memory_limiter` first in every Collector pipeline and size memory for rolling-upgrade peaks (new + old node series overlap; e.g., 1.5 GiB limit for an 8-service 2-node cluster prevents OOM metric gaps).

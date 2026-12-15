@@ -1,0 +1,70 @@
+# Ops Console, Failure Ledgers and Subscriptions
+
+## Ops service and failure ledger model
+
+- **Ledgers stay with each owning service.** Every service stores its own failure ledger alongside its checkpoints and automatically retries parked entries on the partition owner every `wow.subscription.parked.scan-interval` (10 s default), with `max-retries` (10), `initial-backoff` (3 m, exponential), and `claim-ttl` (2 m). Per-subscription overrides live under `wow.subscriptions.[<context>.<processor.function>].parked.*`.
+- **Ops service aggregates views; it never mutates another service's store directly.** Services publish ledger state to `wow.ops.commands` when `wow.ops.publish.enabled` is `auto` (default, activates automatically when Kafka has `wow.ops.commands`) or `true`, plus a 30 s catch-up scan (`wow.ops.publish.interval`). Operator actions recorded in Ops are dispatched by the Ops saga as `wow.ledger.*` system commands on the owning service's command topic (`wow.<context>.commands`), handled by the owning service's `wow.ledger.commands` subscription even when `wow.kafka.command-intake.enabled` is off.
+- **Static topology sync.** Services push their `Manifest` on startup to Ops's internal port (`wow.ops.topology.enabled: auto` by default, resolved via `wow.ops.topology.url`, `wow.peers.ops.url` or DNS SRV for `wow.ops.topology.service`). The Ops Console renders L1 Context Map and L2 Context Inside; `ops.operator` can remove decommissioned contexts.
+- **Access control on Ops.** All parked entries and topologies live in the platform tenant `(platform)`. `ops.operator` reads and acts; `ops.viewer` reads only. Both are platform roles refused (`403 wow.auth.forbidden`) for non-`(platform)` tenants.
+
+## Parked entry statuses and actions
+
+| Status | Meaning | Operator action |
+|---|---|---|
+| `scheduled` | Automatic retries are still pending with exponential backoff | Inspect error type/message; wait or fix cause, then optionally retry immediately |
+| `exhausted` | Automatic retries spent; waiting for operator | Fix handler or downstream first, then **Retry** (or adjust retry spec) |
+| `unrecoverable` | Marked unrecoverable, or `skip-only` (source no longer retains parked position) | Investigate; `skip-only` entries can never be retried and can only be **Skipped** |
+| `resolved` | Retried successfully or skipped (only shown in Ops history) | No action allowed |
+
+### Direct service operator routes (without Ops Console)
+
+Enable `wow.http.ops.enabled: true` (off by default) and configure a `CommandAuthorizer` covering `wow.ledger.*` (and `wow.query.DropUnplannedIndexes` / schedule actions); without an authorizer, public ops routes return `403`.
+
+- **Read parked entries:**
+  - `POST /wow/ops/parked/list` — body `{"subscription", "after", "limit"}` (all optional).
+  - `POST /wow/ops/parked/entry` — body `{"subscription", "context", "aggregate", "tenantId", "id"}`.
+- **Act on parked entries:**
+  - `POST /wow/ops/parked/retry` — re-reads the aggregate's stream from the parked version (plus later commits) and hands it to the subscription again. `failedAt` is optional.
+  - `POST /wow/ops/parked/skip` — advances past the parked events. **`failedAt` (epoch ms from the entry read) is mandatory** (400 if omitted) so a newer parking is never silently discarded. Use skip only when the subscription's side effect is unnecessary or already compensated.
+  - `POST /wow/ops/parked/mark-recoverable` — body adds `"recoverable": "recoverable" | "unrecoverable" | "unknown"` (optional `failedAt`).
+  - `POST /wow/ops/parked/apply-retry-spec` — body adds `"maxRetries"`, `"initialBackoff"`, `"claimTtl"` (optional `failedAt`).
+- **Stale guard & partition ownership:** If the aggregate was resolved and parked again at another time, actions return `409 wow.ledger.stale` (`ops.parked.stale` via Ops): re-read the entry before acting. If the receiving node owns the partition, retry/skip runs immediately (`200`, `resolved` or `parked`); otherwise it records the request (`202`, `requested`) for the owner's next scan.
+- **Webhooks:** Configure `wow.ops.webhook.url`, `wow.ops.webhook.format` (`generic` or `wecom`), and `wow.ops.webhook.events` (`parked`, `exhausted`).
+
+### Cross-context saga rejections & receipts
+
+- An unhandled rejection receipt from another context parks the saga's source aggregate under the **deriving handler's subscription** (not `wow.receipts.<context>`), so retrying re-runs the deriving handler.
+- Only compensation rejections or receipts whose deriving handler no longer exists park under `wow.receipts.<context>` (marked `unrecoverable` until skipped or fixed by a release).
+- `wow.commands` / `wow.ledger.commands` parks a command if its receipt could not be written to a missing or unwritable receipts topic — create/grant `Write` on the receipts topic before retrying; skipping drops the receipt permanently.
+
+## Subscription inspection, failures, rename and rewind
+
+### Inspect subscriptions
+
+`GET /wow/ops/subscriptions` (requires `wow.http.ops.enabled: true` and a cross-tenant caller authorized for `wow:ops.subscriptions`) returns each subscription's group, source (`log` or `topic`), parked count, per-partition position, head, lag, `paused`, `throttled`, `stalledFor`, plus `orphans` (checkpoints whose subscription name no longer exists).
+
+### Distinguish failure modes
+
+| Symptom | Metric / signal | Meaning | Remediation |
+|---|---|---|---|
+| One aggregate stops, others proceed | `wow.subscription.parked.aggregates > 0` | Poison event, handler bug, or unhandled rejection | Fix cause, then **Retry** in Ops Console or `/wow/ops/parked/retry` |
+| Whole partition stops, nothing parks | `wow.subscription.paused.partitions > 0` | Systemic outage (store or downstream unavailable) | Restore dependency; partition probes and resumes automatically. After `wow.subscription.systemic.max-inferred-pause` (1 m) with no classified systemic error, inferred pauses end and failing aggregates park |
+| Partition slows down | `wow.subscription.throttled.partitions > 0` | Downstream/store backpressure (429 / wait timeout) | Relieve downstream pressure; do not manually restart |
+| One attempt hangs | `wow.subscription.stalled > 0` + `WARN` log naming subscription/partition/aggregate | Attempt ran past `wow.subscription.stalled-after` (1 m default); timeout (5 m default) eventually cancels and parks it unless handler swallows interrupts | Inspect the blocked call from thread dump/trace; fix or raise both timeout and `stalled-after` for legitimately long work |
+| Backlog grows | `wow.subscription.backlog` rising, `subscriptions` health `DEGRADED` | Handler slower than write rate, or catch-up gated by `wow.subscription.max-catch-ups` (default 2) | Profile handler/store indexes; add nodes to spread partitions; raise `max-catch-ups` only if store has headroom |
+
+### Rename vs rewind
+
+- **Identity is `<context>.<processor.function>`.** Renaming a processor/handler class or function creates a brand-new subscription: projections start at the beginning (rebuilding), while sagas/reactors start at the end (skipping missed events), leaving old checkpoints as `orphans` (logged at startup and shown in `GET /wow/ops/subscriptions`).
+- **Keep position across a refactor:** Pin the old name with `@Name`.
+- **Rewind:** Checkpoints only move forward. To replay from an earlier point, deploy under a new subscription name and configure `wow.subscriptions.[<context>.<processor.function>].start` (`beginning`, `end`, or an ISO-8601 instant). For sagas/reactors, verify downstream idempotency before replaying.
+
+## On-demand schedules and query index cleanup
+
+- **Immediate schedule triggers** (`wow.http.ops.enabled: true`, authorized):
+  - `POST /wow/ops/schedules/run-job` — runs an `@OnSchedule` job once immediately.
+  - `POST /wow/ops/schedules/fire-timer` — claims, fires and settles an aggregate's pending timer immediately.
+- **Drop unplanned query indexes:**
+  - `POST /wow/ops/query-indexes/drop-unplanned` with `{"aggregate": "<context>.<aggregate>"}` (authorized as `wow.query.DropUnplannedIndexes`; unavailable under `ddl: validate` or `none`).
+  - Refuses with `409 wow.query.indexes-unsettled` if any planned index is missing, invalid or still building.
+  - **Gate:** Only run after **every** node in the service runs the new version — never while older-version nodes are still live and reading the previous index set.

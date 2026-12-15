@@ -152,13 +152,14 @@ class WowSkillsValidatorTest(unittest.TestCase):
             agents.symlink_to(outside, target_is_directory=True)
             self.assert_error("agents and openai.yaml must stay inside the Skill")
 
-    def test_the_package_ships_exactly_the_six_skills(self) -> None:
+    def test_the_package_ships_exactly_the_seven_skills(self) -> None:
         self.assertEqual(
             {
                 "wow-client",
                 "wow-data-query",
                 "wow-develop",
                 "wow-migrate",
+                "wow-operate",
                 "wow-view-definition",
                 "wow-view-host",
             },

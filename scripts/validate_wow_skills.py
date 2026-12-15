@@ -15,6 +15,7 @@ EXPECTED_SKILLS = {
     "wow-data-query",
     "wow-develop",
     "wow-migrate",
+    "wow-operate",
     "wow-view-definition",
     "wow-view-host",
 }

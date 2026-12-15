@@ -1,0 +1,4 @@
+interface:
+  display_name: "Wow Operate"
+  short_description: "Operate, triage, upgrade and scale Wow V10 clusters"
+  default_prompt: "Use $wow-operate to inspect, triage, upgrade, rebuild or scale this Wow V10 deployment with verifiable evidence, making changes only where I authorize it."
