@@ -23,8 +23,12 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessStamp
+import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /**
  * A version that derives an access attribute another way, its name, kind and multiplicity unchanged, has the access
@@ -167,4 +171,53 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
         AccessSchema.hashOf(AccessSchema.of(upperCased(revision = 2)))
             .assert().isNotEqualTo(AccessSchema.hashOf(AccessSchema.of(upperCased(revision = 1))))
     }
+
+    @Test
+    fun `a raised revision pushes re-stamped records to a state-only sink target and fails closed on sink unavailability`(): Unit =
+        runBlocking {
+            val log = walkedAsWritten()
+            val raised = upperCased(revision = 2)
+            val stamped = ArrayList<AccessStamp>()
+            var failSink = true
+            val stateSink = object : AccessStamps {
+                override val stampsHistory: Boolean get() = false
+
+                override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int) =
+                    error("Batched via stampAll.")
+
+                override suspend fun stampAll(stamps: List<AccessStamp>): Int {
+                    if (failSink) {
+                        throw StorageUnavailableException("warehouse unavailable")
+                    }
+                    stamped += stamps
+                    return stamps.size
+                }
+            }
+            val walking = node(log, raised).also {
+                it.target(type, stateSink)
+            }
+            // A state-only target does not mark the type as having an external history-stamping events store.
+            walking.targeted(type).assert().isFalse()
+
+            // Sink failure must fail closed: walk does not complete or advance its cursor.
+            assertThrows<StorageUnavailableException> { walking.maintain() }
+            log.walk(type)!!.let {
+                it.completed.assert().isFalse()
+                it.walked.assert().isEqualTo(0)
+            }
+            stamped.assert().isEmpty()
+
+            // Once the sink recovers, the next run pushes all re-stamped records and completes the walk.
+            failSink = false
+            walking.maintain()
+            log.walk(type)!!.let {
+                it.schema.assert().isEqualTo("department:string;revision=2")
+                it.walked.assert().isEqualTo(2)
+                it.completed.assert().isTrue()
+            }
+            stamped.map { it.ref.id to it.access["department"] }.assert().containsExactlyInAnyOrder(
+                "d-1" to "LEGAL",
+                "d-2" to "LEGAL",
+            )
+        }
 }

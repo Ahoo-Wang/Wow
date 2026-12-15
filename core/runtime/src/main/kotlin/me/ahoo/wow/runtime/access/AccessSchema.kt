@@ -64,6 +64,9 @@ object AccessSchema {
 @InternalWowApi
 suspend fun AccessStamps.stampAllIn(stamps: List<AccessStamp>, batch: Int): Int {
     require(batch >= 1) { "A write stamps at least one stream." }
+    if (!stampsHistory) {
+        return stamps.chunked(batch).sumOf { stampAll(it) }
+    }
     val chunks = stamps.flatMap { stamp ->
         (stamp.from until stamp.until step batch).map { from ->
             stamp.copy(from = from, until = minOf(from + batch, stamp.until))

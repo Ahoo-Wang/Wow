@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
@@ -25,6 +26,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
+import tools.jackson.databind.node.ObjectNode
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 
@@ -75,6 +77,7 @@ object SinkFixtures {
         operator: Operator? = Operator("alice", "tenant-0", actedElsewhere = true),
         commitTime: Long = 1_760_000_000_123L + version,
         headers: Map<String, String> = mapOf("app" to "web"),
+        access: Map<String, Any?>? = mapOf("owner" to "owner-1", "space" to null, "colors" to listOf("blue", "red")),
     ): StateEventRecord = StateEventRecord(
         ref = type.ref(tenantId, id),
         version = version,
@@ -93,7 +96,7 @@ object SinkFixtures {
         state = state?.let { PublishedState(version, "fingerprint-1", WowJson.mapper.readTree(it)) },
         scope = Scope("owner-1", null),
         deleted = false,
-        access = mapOf("owner" to "owner-1", "space" to null, "colors" to listOf("blue", "red")),
+        access = access,
         causation = Causation("correlation-1", "upstream@1"),
         headers = headers,
         operator = operator,
@@ -129,6 +132,20 @@ internal class RecordingStatements : ClickHouseStatements {
     /** The `wow_catalog` owners [catalogOwner] answers, by `database.name`. */
     val catalogOwners = mutableMapOf<String, CatalogOwner>()
 
+    /** In-memory `_state` rows keyed by `database.name` -> `(tenant_id, aggregate_id)`. */
+    val stateTable = mutableMapOf<String, MutableMap<Pair<String, String>, ObjectNode>>()
+
+    /** Seeds a current `_state` row for [stateRows]. */
+    fun seedState(database: String, name: String, row: ObjectNode) {
+        val key = row.get("tenant_id").stringValue() to row.get("aggregate_id").stringValue()
+        stateTable.computeIfAbsent("$database.$name") { LinkedHashMap() }[key] = row.deepCopy()
+    }
+
+    override suspend fun stateRows(database: String, name: String, refs: Collection<AggregateRef>): List<ObjectNode> {
+        val table = stateTable["$database.$name"] ?: return emptyList()
+        return refs.mapNotNull { ref -> table[ref.tenantId to ref.id]?.deepCopy() }
+    }
+
     override suspend fun engine(database: String, name: String): ClickHouseEngine? = engines[name]
 
     override suspend fun view(database: String, name: String): ClickHouseMaterializedView? =
@@ -155,6 +172,23 @@ internal class RecordingStatements : ClickHouseStatements {
         }
         failInsert?.let { throw it }
         inserts += Triple(table, body, token)
+        updateStateTable(table, body)
+    }
+
+    private fun updateStateTable(table: String, body: String) {
+        val plain = table.replace("`", "")
+        if (!plain.endsWith("__state")) {
+            return
+        }
+        val rows = stateTable.computeIfAbsent(plain) { LinkedHashMap() }
+        body.lineSequence().filter(String::isNotBlank).forEach { line ->
+            val node = WowJson.mapper.readTree(line) as ObjectNode
+            val key = node.get("tenant_id").stringValue() to node.get("aggregate_id").stringValue()
+            val existing = rows[key]
+            if (existing == null || node.get("version").intValue() >= existing.get("version").intValue()) {
+                rows[key] = node
+            }
+        }
     }
 
     /** The uuids [uuid] answers instead of [uuidOf]'s, by `<database>.<name>`. */

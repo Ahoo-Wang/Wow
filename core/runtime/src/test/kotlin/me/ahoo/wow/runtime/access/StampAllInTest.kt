@@ -49,4 +49,27 @@ class StampAllInTest {
         writes.assert().hasSize(3)
         assertThrownBy<IllegalArgumentException> { runBlocking { stamps.stampAllIn(emptyList(), 0) } }
     }
+
+    @Test
+    fun `a state-only target chunks by aggregate count instead of slicing version ranges`(): Unit = runBlocking {
+        val writes = ArrayList<List<String>>()
+        val stamps = object : AccessStamps {
+            override val stampsHistory: Boolean get() = false
+
+            override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int) =
+                error("Written together.")
+
+            override suspend fun stampAll(stamps: List<AccessStamp>): Int {
+                writes += stamps.map { "${it.ref.id}:${it.from}..${it.until}" }
+                return stamps.size
+            }
+        }
+        val input = listOf(stamp("a", 1, 1_501), stamp("b", 1, 2_001), stamp("c", 1, 500))
+        stamps.stampAllIn(input, 2).assert().isEqualTo(3)
+        writes.assert().containsExactly(
+            listOf("a:1..1501", "b:1..2001"),
+            listOf("c:1..500"),
+        )
+        stamps.stampAllIn(emptyList(), 2).assert().isEqualTo(0)
+    }
 }
