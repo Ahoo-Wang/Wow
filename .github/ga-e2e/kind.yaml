@@ -1,4 +1,4 @@
-# The GA end-to-end cluster (roadmap 9.3g, decision D317): one kind node, without kindnet, which does not enforce
+# The GA end-to-end cluster (decision D317): one kind node, without kindnet, which does not enforce
 # NetworkPolicy; the workflow installs Calico, whose default pool is 192.168.0.0/16. The gateway's NodePort is the only
 # way in from the runner (the clients); PostgreSQL's is the runner's read access for the verdicts.
 kind: Cluster

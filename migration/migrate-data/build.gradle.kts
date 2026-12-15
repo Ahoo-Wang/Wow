@@ -24,7 +24,7 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test")
     testImplementation(project(":manifest"))
     integrationTestImplementation(project(":tck-containers"))
-    // The ops API's reading of the imported parked entries (roadmap 8b.4): ParkedOps over a subscription runtime.
+    // The ops API's reading of the imported parked entries: ParkedOps over a subscription runtime.
     integrationTestImplementation(project(":runtime"))
     // The imported service and a peer of it as nodes, on one loopback cluster channel (X-38).
     integrationTestImplementation(testFixtures(project(":runtime")))

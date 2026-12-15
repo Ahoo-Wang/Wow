@@ -214,7 +214,7 @@ export const DATASETS = {
 // (bench.sh --prime), untimed, so the measured window is not still filling the caches; at uniform keys and a few
 // hundred operations a second, a warm-up alone touches only a small share of 100k aggregates. A suite marked `cold`
 // is never primed. After the prime, bench.sh waits until the nodes are quiet again (`settle`): the closed-loop prime
-// leaves them a backlog that a 10 s warm-up does not absorb on a 4-core runner (roadmap §6, performance item 2).
+// leaves them a backlog that a 10 s warm-up does not absorb on a 4-core runner.
 // Unless `wow.state-cache.capacity` is set, the node's state caches hold a tenth of its heap in estimated bytes, a
 // state of few recent requests at about 1 KB (B.O-4): STATE_CACHE states at the harness's 1 GB heap, fewer as their
 // rings grow. Above that, the steady state a run reaches, primed or not, is a full cache with evictions, which the
@@ -907,8 +907,7 @@ export function jfrViews(dir) {
 // kind `capacity`: per scenario, the closed-loop saturation bounds a bisection over the open-loop rate; a probe holds
 // when at most 1% fails, at least 97% of the rate completes and p99 is within `p99_limit_ms`. The bisection stops
 // when the bracket is within 5% of its top or after `probes` probes; the capacity is the highest rate that held. Each
-// probe warms up 30 s, as a timed run does: near the limit a 10 s warm-up left a queue the measured phase began with
-// (roadmap §6 performance items 2 and 6).
+// probe warms up 30 s, as a timed run does: near the limit a 10 s warm-up left a queue the measured phase began with.
 export const CAPACITY = { warmUp: 30, measure: 30, probes: 6, tolerance: 0.05 };
 
 // kind `cluster`: three nodes (bench.sh --nodes=3), requests round-robin, each scenario at a fixed rate a minute and

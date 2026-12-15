@@ -42,7 +42,7 @@ import org.junit.jupiter.api.TestInstance
 import org.springframework.boot.autoconfigure.AutoConfiguration
 
 /**
- * The ops service in its production shape, the `cosec` profile (roadmap P.15), end to end over HTTP: behind the CoSec
+ * The ops service in its production shape, the `cosec` profile, end to end over HTTP: behind the CoSec
  * gateway, which verified each request's credential and forwards the identity it verified in `CoSec-Identity`, CoSec's
  * gateway mode reads it and the operator is its principal. A request without an identity is answered 401; a viewer
  * reads the entries and may not act on them; an operator's retry goes to the owning context under the operator's name.

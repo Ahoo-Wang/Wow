@@ -20,7 +20,7 @@ import me.ahoo.test.asserts.assert
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 
-/** Spike H4 / roadmap 2.3: annotated aggregates compile into kernel models that run. */
+/** Annotated aggregates compile into kernel models that run. */
 @OptIn(ExperimentalCompilerApi::class)
 class ModelSymbolProcessorTest {
     private fun compile(mode: String, vararg sources: SourceFile): Pair<KotlinCompilation, JvmCompilationResult> =

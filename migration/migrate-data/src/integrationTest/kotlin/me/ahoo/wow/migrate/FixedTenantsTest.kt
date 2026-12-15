@@ -27,7 +27,7 @@ import java.nio.file.Path
 
 /**
  * A V10 type whose tenant `migrate-data.json` fixes, as the host's `wow.aggregates.[<context>.<aggregate>].tenant`
- * does (roadmap §6, from #6556 and #6570), in the 9.x example's MongoDB store, whose carts are in the tenant `(0)`:
+ * does (#6556, #6570), in the 9.x example's MongoDB store, whose carts are in the tenant `(0)`:
  * `check` fails, naming each instance in another tenant, which V10 would serve to no caller.
  */
 class FixedTenantsTest {

@@ -26,8 +26,8 @@ import me.ahoo.wow.migrate.NineXExecutionFailed
 import me.ahoo.wow.spi.json.WowJson
 
 /**
- * The 9.x compensation service's executions of the 9.x example, the fixtures of the compensation import (roadmap
- * 8b.4), and their V10 port.
+ * The 9.x compensation service's executions of the 9.x example, the fixtures of the compensation import, and their
+ * V10 port.
  *
  * `ninex-compensation/exec-failed-<n>-snapshot.json` are what the 9.x compensation service stored: the 9.x
  * `ExecutionFailed` aggregate (`wow-compensation-domain`) sourced with the 9.x events its commands produce, its

@@ -22,7 +22,7 @@ import {
 } from "./ledger.ts";
 
 /*
- * The ops console end to end (roadmap 7.1b): the console as the ops server
+ * The ops console end to end: the console as the ops server
  * serves it, against the server's own routes on its memory backend. An
  * owning service's ledger is the server's ledger simulator; everything the
  * console does goes through the ops service as an operator's would.

@@ -71,7 +71,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 /**
- * Snapshot rebuild, repair and backfill (decision D172, roadmap 6.2e) end to end, on the nodes of a service over the
+ * Snapshot rebuild, repair and backfill (decision D172) end to end, on the nodes of a service over the
  * snapshot stores a backend gives ([store]: `a`, which holds the log too, and `b`): an in-place rebuild after the state
  * revision is raised; a rolling upgrade, where a node of the old revision keeps serving without overwriting the new
  * one, and its rollback; a store that replaces a type's own, and a copy for its queries, each filled from the log

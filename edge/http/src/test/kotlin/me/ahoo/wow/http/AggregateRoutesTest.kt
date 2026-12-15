@@ -29,7 +29,7 @@ import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.util.pattern.PathPattern
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** The routes of each aggregate, found by `/{context}/{aggregate}` (roadmap §6 performance item 11). */
+/** The routes of each aggregate, found by `/{context}/{aggregate}`. */
 class AggregateRoutesTest {
     /** The cart's Manifest with a copy of the cart named [name] beside it, its routes under its own path. */
     private fun withCopy(name: String, extra: RouteManifest? = null): Manifest {

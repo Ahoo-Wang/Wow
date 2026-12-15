@@ -1,6 +1,6 @@
 # Wow 存储后端：`ViewStore` 的服务端（阶段 6）
 
-**状态**：用户已确认（2026-09-29），已全部实现（V0～V3，2026-09-30）。第 4 节是隔离与路径，第 5 节是聚合根，第 6 节是客户端与端口；各节的代码是拟定的形状，名字以实现为准。第 10 节是同一端口在 Wow V10 上的客户端（路线图 7.3a，2026-10-14 实现，基线 `origin/v10` @ `1f7507ecd`）。裁定见 [D75](decisions.md#d75-首发前做-wow-存储后端用真服务端验证-viewstore2026-09-29)。
+**状态**：用户已确认（2026-09-29），已全部实现（V0～V3，2026-09-30）。第 4 节是隔离与路径，第 5 节是聚合根，第 6 节是客户端与端口；各节的代码是拟定的形状，名字以实现为准。第 10 节是同一端口在 Wow V10 上的客户端（2026-10-14 实现，基线 `origin/v10` @ `1f7507ecd`）。裁定见 [D75](decisions.md#d75-首发前做-wow-存储后端用真服务端验证-viewstore2026-09-29)。
 
 ## 1. 为什么首发前做
 
@@ -277,7 +277,7 @@ V0～V3 都已完成。
 - **一致性测试套件**放在 `wow-view-engine` 的测试目录里，由 `integration-test` 按工作区路径引用；不放进公开的 `/testing` 入口（会把测试框架带进发布的入口）。落点是 `test/conformance/viewStoreConformance.ts` 的 `describeViewStoreConformance`，接口见 [management.md](management.md)「持久化端口与一致性」；V3 从 `typescript/integration-test/test/` 以 `../../wow-view-engine/test/conformance/viewStoreConformance.js` 引入，传 **WowViewStore** 的工厂与能力声明（`integration-test` 的 `tsconfig.test.json` 要把 `rootDir` 放宽到 `..`，否则 TS6059）；拒绝改成个人时 `INVALID` 的 `ViewStoreError.boards` 是那些看板的**标题**：服务端在每个绑定错误里给看板的 id（`name`）与标题（`msg`），客户端取标题，没给标题的按 id 读一次看板；标题原样放进 `boards`，以键写的标题仍是键，句子由引擎用自己的目录说（`view.changeAudience.invalid.shared-boards`），标题在显示处说成话（D2）。**`create` 的重放**由能力 `idempotentCreate` 决定考不考：Wow 服务端不对 `create` 去重（全局 `requestId` 索引无法只作用于视图聚合，用户 2026-09-29 接受），**WowViewStore** 在同一个实例里先问重放路由再重发（第 6 节「创建的重放」），一致性用例用的正是同一个实例，于是声明 `true`；其余写入（保存、改名、删除、改受众、偏好）的重放照考。
 - **删除一个被共享看板引用的视图**保持允许，与今天的引擎一致（那块面板按 A 只坏自己）；只拒绝「改成个人」。
 
-## 10. V10：`@ahoo-wang/wow-view-store`（路线图 7.3a）
+## 10. V10：`@ahoo-wang/wow-view-store`
 
 V10 的视图存储服务在 `platform/view-store`（7.2a，#4474；配置的系统视图，#4477）。它的 REST 契约与 9.x 不同（见 #4474 的对照表），端口不变：引擎照旧只认 `ViewStore`。客户端起初以新入口 `/v10` 接上；TS-9x（D266）删除 9.x 的 store 之后，它就是包的根入口，9.x 的 store 留在 `main`。
 

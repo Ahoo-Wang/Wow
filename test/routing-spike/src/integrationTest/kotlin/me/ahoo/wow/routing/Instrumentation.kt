@@ -109,7 +109,7 @@ class CountingSnapshotStore(private val delegate: SnapshotStore, private val cou
 /**
  * A node's [LruStateCache] that counts hits, and serializes the snapshot of a committed state while the kernel still
  * holds the aggregate's lane (a state is mutable, D7: once the lane is released the next command may change it). The
- * node saves the stashed snapshot after the command, standing in for roadmap 4.6.
+ * node saves the stashed snapshot after the command, standing in for the built-in snapshot subscription.
  */
 class SnapshottingCache<S : Any>(
     capacity: Int,

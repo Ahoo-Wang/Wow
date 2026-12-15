@@ -426,7 +426,7 @@ class SubscriptionBindingsTest {
             .isEqualTo(StartFrom.BEGINNING)
         subscriptions.getValue("CartSaga.onOrderPlaced").startFrom.assert()
             .isEqualTo(StartFrom.END)
-        // Roadmap P.3: a handler's @Retry is its subscription's own budget.
+        // A handler's @Retry is its subscription's own budget.
         subscriptions.getValue("CartSaga.onOrderPlaced").retry.assert().isEqualTo(HandlerRetry(maxAttempts = 2))
         subscriptions.getValue("OrderView.onEvent").retry.assert().isNull()
         SubscriptionBindings(emptyMap()).subscriptions(node.context(SHOP)).assert().isEmpty()

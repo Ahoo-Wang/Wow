@@ -21,7 +21,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.Test
 
-/** The test DSL (roadmap 2.6) on the sample cart. */
+/** The test DSL on the sample cart. */
 class CartSpec {
     @Test
     fun `adding an item to a created cart`() = aggregateSpec(cartModel) {

@@ -57,7 +57,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * One host on the memory backend serving the test module (roadmap 5b.3): what it assembles, the routes it serves on
+ * One host on the memory backend serving the test module: what it assembles, the routes it serves on
  * the public port, and the properties it binds.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

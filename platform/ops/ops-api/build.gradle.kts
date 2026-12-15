@@ -1,4 +1,4 @@
-description = "Wow ops: the commands, events and value types of the ops context (roadmap 6.3f, 7.1a)"
+description = "Wow ops: the commands, events and value types of the ops context"
 
 plugins {
     id("me.ahoo.wow.api")

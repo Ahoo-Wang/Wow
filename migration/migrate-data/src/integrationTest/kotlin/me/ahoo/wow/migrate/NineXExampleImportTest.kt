@@ -42,7 +42,7 @@ import java.nio.file.Path
 import java.time.Instant
 
 /**
- * Roadmap 8b.1's and 8b.2's exits: the 9.x example's data, in a 9.x MongoDB store, imported by the command line into
+ * End-to-end 9.x data import and snapshot verification: the 9.x example's data, in a 9.x MongoDB store, imported by the command line into
  * the V10 log on PostgreSQL and on MongoDB, then read back through V10, where every aggregate's state equals the 9.x
  * state; `compare` finds every 9.x snapshot equal (and reports a broken state mapping), `snapshot` writes the V10
  * snapshots once; then a stream 9.x commits after the import is followed by the tail.
@@ -110,7 +110,7 @@ class NineXExampleImportTest {
         run("import", "--config", config.toString(), "--restart").assert().isEqualTo(MigrateData.OK)
         output.toString().assert().contains("example-service.order done: 1 instances, 0 streams imported, 4 skipped")
 
-        // Roadmap 8b.2: every 9.x snapshot equals the V10 state rebuilt from the imported log, and the V10 snapshots
+        // Every 9.x snapshot equals the V10 state rebuilt from the imported log, and the V10 snapshots
         // are written, once.
         run("compare", "--config", config.toString()).assert().describedAs(output.toString())
             .isEqualTo(MigrateData.OK)

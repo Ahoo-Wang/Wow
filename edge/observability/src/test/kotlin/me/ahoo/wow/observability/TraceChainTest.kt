@@ -40,7 +40,7 @@ import org.springframework.test.web.reactive.server.WebTestClient
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 /**
- * The trace of one HTTP request across two services over in-memory topics (decision D174; roadmap 6.9's exit): the
+ * The trace of one HTTP request across two services over in-memory topics (decision D174): the
  * request's span → the sales admission → its execution, decision and append → the order saga's handling of the
  * commit → the Kafka produce of the reservation to the stock context's command topic and the stock intake's
  * consumption of it → the stock execution, which rejects it → the receipt's consumption back in the sales context →

@@ -56,7 +56,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The log and the leases across a failover of a replica set of three (roadmap §6 item 18), when `wow-test.mongo.url`
+ * The log and the leases across a failover of a replica set of three, when `wow-test.mongo.url`
  * names one (`test/mongo-cluster/cluster.sh test rs`, whose members restart when stopped); skipped otherwise.
  *
  * What a failover may do to an append is make its outcome unknown, never lose a commit: every append acknowledged as

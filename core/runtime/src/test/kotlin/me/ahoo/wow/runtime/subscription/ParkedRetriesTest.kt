@@ -40,7 +40,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-/** The long-horizon retries of parked entries (roadmap P.1): by their spec's backoff, on the partition's owner. */
+/** The long-horizon retries of parked entries: by their spec's backoff, on the partition's owner. */
 class ParkedRetriesTest {
     private val log = InMemoryEventLog(partitions = 2)
     private val appender = Appender(log)

@@ -458,7 +458,7 @@ setup() {
       --concurrency="$(opt seed-concurrency 256)" --out="$OUT" | tee "$OUT/prime.log" >&2
     primed=true
     prime_seconds=$((SECONDS - prime_started))
-    # The prime leaves the nodes and the store a backlog (roadmap §6, performance item 2): wait until they are quiet
+    # The prime leaves the nodes and the store a backlog: wait until they are quiet
     # again (the bus's CPU recorded, not waited for), so the warm-up starts from the steady state, not that backlog.
     local settle_pids="" settle_started=$SECONDS
     for n in $(seq 1 "$NODES"); do settle_pids="${settle_pids}node-$n:${SERVER_PIDS[$((n - 1))]},"; done

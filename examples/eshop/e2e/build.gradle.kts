@@ -19,7 +19,7 @@ description = "Wow eShop: end-to-end tests across the eShop's services"
 //   sales dataset (work package E.6): the full chain with one Wow-Wait from the checkout to the paid order, the short
 //   stock's cancellation, the sales dataset, and an ordering node killed mid-flow and replaced.
 // - EshopLedgerOpsTest runs the ordering, inventory and payment services the same way, and the ops service
-//   (`:ops-server`, roadmap 7.1a) in a JVM of its own beside them: a payment the gateway fails parks, the ops service
+//   (`:ops-server`) in a JVM of its own beside them: a payment the gateway fails parks, the ops service
 //   shows it through its query routes, and an operator's retry there resolves it (6.3f).
 // - EshopLoad, the load script, starts the same EshopStack (the task eshopLoad below; README.md holds its baseline).
 // The platform's ops service (`ops`) runs beside them as one more server.
@@ -211,7 +211,7 @@ tasks.register<Test>("soakTest") {
     }
 }
 
-// The GA end-to-end runner (roadmap 9.3g, decision D317, work package G.3), outside every check: the scenarios and
+// The GA end-to-end runner (decision D317), outside every check: the scenarios and
 // the verdict against the eShop deployed on a kind cluster, which only .github/workflows/ga-e2e.yml creates
 // (`./gradlew :eshop-e2e:clusterTest -Pga.backend=postgres` there). It reaches the shop through the CoSec gateway's
 // node port and the cluster through kubectl, and reuses the soak's invariants and its reads of the logs

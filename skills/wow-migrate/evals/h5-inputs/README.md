@@ -1,6 +1,6 @@
 # H5 inputs: the 9.x domains, fixed
 
-The five 9.x domains the H5 evaluation (roadmap 8a.2) migrates with this Skill, copied byte for byte from the `v10`
+The five 9.x domains the H5 evaluation migrates with this Skill, copied byte for byte from the `v10`
 branch at `a67ece66ec` (side branch `v10-9x-baseline`; the domains match 9.x `v9.9.0`) before the 9.x code was deleted
 from `v10` (decision D262). Each module keeps its repository path, so `h5-inputs/<path>` is the 9.x module at `<path>`:
 

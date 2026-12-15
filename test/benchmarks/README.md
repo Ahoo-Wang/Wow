@@ -1,6 +1,6 @@
 # Benchmarks
 
-The end-to-end architecture benchmark of decision D224 (roadmap M7.5, B.0 to B.R) and the performance evidence of the project. Conclusions come only from requests that enter through HTTP and complete when the result the client waits for is visible. Services, stores and the bus are separate processes, in V10's recommended production topology. This folder holds the benchmark domain and its server, the load generator, the harness and the committed results.
+The end-to-end architecture benchmark of decision D224 and the performance evidence of the project. Conclusions come only from requests that enter through HTTP and complete when the result the client waits for is visible. Services, stores and the bus are separate processes, in V10's recommended production topology. This folder holds the benchmark domain and its server, the load generator, the harness and the committed results.
 
 V10 is measured against itself: each change against the code before it (alternating rounds locally, the head against a V10 baseline on GitHub Actions). The comparison with 9.x ended once it had settled V10's advantage; its last report, [`v10-vs-9x.md`](https://github.com/Ahoo-Wang/Wow/blob/26f1fa05030db5bcaeae70c34b6531dd1938c821/test/benchmarks/results/reports/v10-vs-9x.md), and its `vs-9x` suites were removed on 2026-10-24, and the 9.x server stays on the side branch `v10-9x-baseline` for the migration.
 

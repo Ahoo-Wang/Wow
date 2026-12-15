@@ -1090,7 +1090,7 @@ jobs:
 
   # The view store client (`@ahoo-wang/wow-view-store`) and the view engine on it
   # against the view store service (platform/view-store) built from this
-  # commit in the build scope (`pnpm test`, roadmap 7.3a). The suites'
+  # commit in the build scope (`pnpm test`). The suites'
   # global setup starts the service in a JVM on the memory backend, every port
   # bound to 0, so no container or database runs; it prints the service's log
   # when the service fails to start.
@@ -1648,8 +1648,8 @@ jobs:
           path: platform/ops/console/test-results/
           retention-days: 7
 
-  # The analytics catalog console (platform/analytics/catalog/console, roadmap
-  # 7.2c): its lint, types, unit and component tests with coverage, and build;
+  # The analytics catalog console (platform/analytics/catalog/console): its
+  # lint, types, unit and component tests with coverage, and build;
   # then its end-to-end suite in Playwright's Chromium against the real catalog
   # server (platform/analytics/catalog/server) on its memory backend, with JDK
   # 21.

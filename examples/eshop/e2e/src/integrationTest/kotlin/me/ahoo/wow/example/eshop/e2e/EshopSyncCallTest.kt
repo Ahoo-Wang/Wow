@@ -49,7 +49,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The checkout's synchronous call (roadmap P.12, decision D193): the basket's checkout saga submits the order through
+ * The checkout's synchronous call (decision D193): the basket's checkout saga submits the order through
  * the ordering service's command gateway on its internal port, naming the basket service (`Wow-Service`, decision
  * D300), for the buyer. The services run in this JVM on the memory backend, as [EshopSharedJvmTest]'s do, so the test controls when the ordering is up.
  *

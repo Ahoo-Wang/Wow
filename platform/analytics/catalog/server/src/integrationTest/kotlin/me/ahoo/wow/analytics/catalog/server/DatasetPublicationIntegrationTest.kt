@@ -32,7 +32,7 @@ import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.TimeUnit
 
 /**
- * A wide table end to end on a ClickHouse server (roadmap 9.3b): a Wow table the catalog adopts from its trusted
+ * A wide table end to end on a ClickHouse server: a Wow table the catalog adopts from its trusted
  * `wow_catalog` row and an analyst's table, joined, published into the datasets' database and queried through the
  * dataset route, each sensitive value masked as its source says, each tenant reading its own rows; then retired.
  */
@@ -94,8 +94,10 @@ class DatasetPublicationIntegrationTest {
             "SELECT toString(uuid) AS uuid FROM system.tables WHERE database = '$DATABASE' AND name = 'shop__order__state'",
         ).single().getString("uuid")
         val columns = runBlocking {
-            ClickHouseWarehouseCatalog(client, "warehouse", listOf(DATABASE))
-                .table(DATABASE, "shop__order__state")!!.columns
+            checkNotNull(
+                ClickHouseWarehouseCatalog(client, "warehouse", listOf(DATABASE))
+                    .table(DATABASE, "shop__order__state"),
+            ).columns
         }
         execute(
             "INSERT INTO $DATABASE.wow_catalog (format, `database`, `table`, table_uuid, role, service, context, " +
@@ -241,9 +243,9 @@ class DatasetPublicationIntegrationTest {
             ),
         )
         created.map { it.type }.assert().containsExactly("String", "Array(String)")
-        warehouse.describe("SELECT * FROM `$VIEWS`.`ds_shop_maps_v1`")!!.map { it.name }
+        checkNotNull(warehouse.describe("SELECT * FROM `$VIEWS`.`ds_shop_maps_v1`")).map { it.name }
             .assert().containsExactly("tenant_id", "m")
-        warehouse.describe("SELECT 1 AS one, toString(now()) AS at")!!.map { it.type }
+        checkNotNull(warehouse.describe("SELECT 1 AS one, toString(now()) AS at")).map { it.type }
             .assert().containsExactly("UInt8", "String")
         warehouse.describe("SELECT nothing FROM `$VIEWS`.`ds_shop_maps_v1`").assert().isNull()
         warehouse.drop(VIEWS, listOf("ds_shop_maps_v1", "ds_shop_none_v1"))

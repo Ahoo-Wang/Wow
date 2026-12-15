@@ -16,7 +16,7 @@ package me.ahoo.wow.ops.server
 import me.ahoo.wow.tck.containers.WowContainers
 
 /**
- * The ops service's flow on PostgreSQL (roadmap 7.1a, decision D196): the entries' log and snapshots in a container,
+ * The ops service's flow on PostgreSQL (decision D196): the entries' log and snapshots in a container,
  * and their snapshot queries served there, as a deployment runs it.
  */
 class OpsPostgresTest : OpsContract() {

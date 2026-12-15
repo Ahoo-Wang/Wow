@@ -40,7 +40,7 @@ import kotlin.time.Duration.Companion.seconds
 /** A real annotation instance for the constraint descriptor. */
 private class Constrained(@field:NotBlank val sku: String)
 
-/** The command routes of the public port (roadmap 5b.2): routes, headers, results and problems. */
+/** The command routes of the public port: routes, headers, results and problems. */
 class CommandRoutesTest {
     private val node = HttpNode()
 

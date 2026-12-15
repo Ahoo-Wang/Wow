@@ -33,7 +33,7 @@ import org.junit.jupiter.api.assertThrows
 import java.util.UUID
 
 /**
- * The view store end to end over HTTP (roadmap 7.2a): views created, updated, shared, claimed and queried per owner
+ * The view store end to end over HTTP: views created, updated, shared, claimed and queried per owner
  * and tenant (decision D189), preferences and wording by their derived ids, and the application kept apart. Each test
  * works on a definition of its own, so the tests share the server without seeing each other's views. It runs on the
  * memory backend ([ViewStoreMemoryTest]) and on PostgreSQL (`ViewStorePostgresTest`).

@@ -10,7 +10,7 @@ dependencies {
     api(project(":runtime"))
     // The query routes (decision D127) run the query engine's gateways and read its protocol with QueryJson.
     api(project(":query"))
-    // GET /wow/openapi: the OpenAPI document of the routes, from the same Manifest (roadmap 5a.2).
+    // GET /wow/openapi: the OpenAPI document of the routes, from the same Manifest.
     implementation(project(":openapi"))
     api("org.springframework:spring-webflux")
     // Spring's validation results, which a @Valid body's and a method's failures carry (#6591).

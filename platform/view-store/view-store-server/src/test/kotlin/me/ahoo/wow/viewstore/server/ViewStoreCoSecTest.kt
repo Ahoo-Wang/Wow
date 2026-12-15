@@ -27,7 +27,7 @@ import org.junit.jupiter.api.TestInstance
 import java.util.UUID
 
 /**
- * The view store in its production shape, the `cosec` profile (roadmap P.15), end to end over HTTP, as
+ * The view store in its production shape, the `cosec` profile, end to end over HTTP, as
  * `deploy/view-store` runs it behind the CoSec gateway: the gateway verified each request's credential and decided it
  * in an app, and forwards what it verified in `CoSec-Identity`, which CoSec's gateway mode reads. The user is its
  * principal, and every view is kept in the app of its scope (decisions D232, D236), never in the `CoSec-App-Id` a

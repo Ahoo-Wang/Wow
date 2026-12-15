@@ -15,7 +15,7 @@ wow:
   # The calling application, which every view, preference and wording is kept in, is the caller's authenticated one:
   # the edge records it as each command's request fact app_id (decision D232); no request-facts entry is needed.
 ---
-# CoSec (roadmap P.15) behind the CoSec gateway (decision D296): the gateway verifies each request's credential and
+# CoSec behind the CoSec gateway (decision D296): the gateway verifies each request's credential and
 # forwards the identity it verified in CoSec-Identity, which CoSec's gateway mode here reads, with no secret, no
 # documents and no Redis; the edge reads the user from it: its tenant, its id (the owner of its views), its roles
 # (view-store.shared-writer, a tenant's own; view-store.system-writer, a platform role, which counts only in the

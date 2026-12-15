@@ -12,7 +12,7 @@
 # limitations under the License.
 #
 
-# The GA end-to-end cluster (roadmap 9.3g, decision D317), driven by ga-e2e.yml, one command per step:
+# The GA end-to-end cluster (decision D317), driven by ga-e2e.yml, one command per step:
 #
 #   cluster.sh agent              the OpenTelemetry Java agent, checked against its SHA-256, where kind.yaml mounts it
 #   cluster.sh images             build every service's image from its Gradle distribution (installDist done)

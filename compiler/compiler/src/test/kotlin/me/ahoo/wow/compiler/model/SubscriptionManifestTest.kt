@@ -35,7 +35,7 @@ import java.io.File
 import java.net.URLClassLoader
 
 /**
- * Roadmap 6.0a: the subscriptions' M6 fields in the fragment, `derives` and cross-context sources (decision D138),
+ * The subscriptions' fields in the fragment: `derives` and cross-context sources (decision D138),
  * `@OnRejected` handlers (decisions D136, D153) and the start (decision D154).
  */
 @OptIn(ExperimentalCompilerApi::class)

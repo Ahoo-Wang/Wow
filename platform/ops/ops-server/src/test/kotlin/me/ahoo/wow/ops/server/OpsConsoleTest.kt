@@ -27,7 +27,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
 /**
- * The ops console (roadmap 7.1b) as the server serves it: its build's static files from
+ * The ops console as the server serves it: its build's static files from
  * `spring.web.resources.static-locations`, beside the ops context's routes, and the ledger simulator its end-to-end
  * test publishes entries through ([LedgerSimulatorRoutes]).
  */

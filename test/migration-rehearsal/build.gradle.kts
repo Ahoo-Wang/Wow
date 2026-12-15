@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-description = "Wow migration rehearsal (roadmap 8c.1): the 9.x example ported to V10, the V10 side of the blue-green cut-over"
+description = "Wow migration rehearsal: the 9.x example ported to V10, the V10 side of the blue-green cut-over"
 
 // The 9.x example (example-server on v10-9x-baseline, D262) ported to V10 for the blue-green rehearsal only: its
 // order and cart, under the names migration-map.json gives them, and the CartSaga subscription that parks the 9.x

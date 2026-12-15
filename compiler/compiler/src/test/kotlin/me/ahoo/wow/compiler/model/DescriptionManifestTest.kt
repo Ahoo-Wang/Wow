@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test
 import tools.jackson.module.kotlin.jacksonObjectMapper
 
 /**
- * Roadmap 5a.1c: the fragment describes the commands, the events and the aggregate by their `@Description`, else the
+ * The fragment describes the commands, the events and the aggregate by their `@Description`, else the
  * summary of their KDoc, else their `@Summary`.
  */
 @OptIn(ExperimentalCompilerApi::class)

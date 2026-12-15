@@ -75,11 +75,11 @@ val exampleNames = eshopProjects + "quickstart" + "java-smoke"
 val exampleProjects = includedProjects(*exampleNames.map { ":$it" }.toTypedArray())
 
 val codeCoverageReportProject = project(":code-coverage-report")
-// The end-to-end architecture benchmark (decision D224, roadmap M7.5 B.0) under test/benchmarks/: the benchmark
+// The end-to-end architecture benchmark (decision D224) under test/benchmarks/: the benchmark
 // domain and server and the load generator (the 9.x twin runs from v10-9x-baseline, D262). Applications, like the
 // examples: never published, without an ABI dump, and left out of the coverage reports (code-coverage-report reads
 // `e2eBenchmarkProjects`). The server builds and checks with the modules (`:check`) as a user of them. The Wow 10 host
-// of the blue-green migration rehearsal (roadmap 8c.1, test/migration-rehearsal/) is such an application too: the 9.x
+// of the blue-green migration rehearsal (test/migration-rehearsal/) is such an application too: the 9.x
 // example ported, which its workflow drives against the 9.x one (migration-rehearsal.yml).
 val e2eBenchmarkProjects = includedProjects(
     ":benchmark-server", ":benchmark-search-server", ":benchmark-subscriptions-server", ":benchmark-load",

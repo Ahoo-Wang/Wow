@@ -11,7 +11,7 @@
 # limitations under the License.
 #
 
-# The GA end-to-end verification (roadmap 9.3g, decision D317, work packages G.2 and G.3): the eShop, ops, the view
+# The GA end-to-end verification (decision D317): the eShop, ops, the view
 # store and the analytics catalog deployed on a kind cluster with Calico, so the NetworkPolicies hold, behind CoSec
 # Gateway, which decides each request with its documents (published before it starts) and forwards the identity it
 # verified to the services in CoSec's gateway mode, each service a release of the wow-service Helm chart

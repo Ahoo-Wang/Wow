@@ -30,7 +30,7 @@ import org.junit.jupiter.api.TestMethodOrder
 import javax.sql.DataSource
 
 /**
- * The exit of roadmap 6.0g (decision D177): one context whose vaults' log and snapshots are on PostgreSQL and whose
+ * Mixed stores per aggregate group (decision D177): one context whose vaults' log and snapshots are on PostgreSQL and whose
  * ledgers' are on MongoDB, served by two hosts. Each store holds its own aggregates' log, partition sequences,
  * snapshots, timers and checkpoints; the owner of a partition runs both groups' subscriptions and timers in it, and a
  * host that stops hands both groups over to the other.

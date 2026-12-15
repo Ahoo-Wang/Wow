@@ -3,7 +3,7 @@
   "ceilings": {
     ".": {
       "gzip": 7500,
-      "reason": "Moved 2026-10-20 from ./v10 when the V10 store became the root (TS-9x, D239). Set 2026-10-14 (roadmap 7.3a) at about 19% over the 6,322 B measured: the V10 store, its dataset wording and the ViewSource adapter, the clients generated from the V10 view store's Manifest, and the chunk shared with the root entry."
+      "reason": "Moved 2026-10-20 from ./v10 when the V10 store became the root (TS-9x, D239). Set 2026-10-14 at about 19% over the 6,322 B measured: the V10 store, its dataset wording and the ViewSource adapter, the clients generated from the V10 view store's Manifest, and the chunk shared with the root entry."
     }
   }
 }

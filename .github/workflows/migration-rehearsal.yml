@@ -11,7 +11,7 @@
 # limitations under the License.
 #
 
-# The blue-green rehearsal of roadmap 8c.1 (design 07 §3, decision D32) on a GitHub runner: the 9.x example-server
+# The blue-green migration rehearsal (design 07 §3, decision D32) on a GitHub runner: the 9.x example-server
 # built from `nine_x_ref` (v10-9x-baseline, D262), seeded at a production-shaped size, migrated by migrate-data into
 # the Wow 10 logs of the rehearsal host and of the Wow 10 view store service, cut over with a dual-run window on standby
 # hosts, and rolled back before and after Wow 10 writes; an offline cut-over of the same data (D267 ⑳) runs first

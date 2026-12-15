@@ -30,7 +30,7 @@ import java.util.concurrent.TimeoutException
 import kotlin.concurrent.thread
 
 /**
- * The GA end-to-end scenarios (roadmap 9.3g, decision D317, G.3) against the eShop that ga-e2e.yml deployed on a kind
+ * The GA end-to-end scenarios (decision D317) against the eShop that ga-e2e.yml deployed on a kind
  * cluster with Calico, behind CoSec Gateway: every client request goes through the gateway's node port, every fault
  * through kubectl. Each scenario records its checks in the report; the last test judges the run by the soak's
  * invariants and fails on any violated invariant, failed check or exceeded bound.

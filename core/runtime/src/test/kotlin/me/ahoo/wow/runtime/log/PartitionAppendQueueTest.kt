@@ -457,7 +457,7 @@ class PartitionAppendQueueTest {
     @Test
     fun `one aggregate's streams of one call go into one batch, in order, and commit as a prefix`(): Unit =
         runBlocking {
-            // Roadmap §6 item 10: a kernel's batch of an aggregate's commands reaches the log in one group commit.
+            // A kernel's batch of an aggregate's commands reaches the log in one group commit.
             val log = RecordingLog(InMemoryEventLog(PARTITIONS))
             val queue = PartitionAppendQueue(log, AppendQueueOptions())
             val (hot, other) = refsOfOnePartition(2)
