@@ -76,6 +76,7 @@ class Resources(
     private val procStat: ((Long) -> String?)? = null,
     private val remote: RemoteTargets = RemoteTargets.EMPTY,
     private val connectJmx: (Allocations.JmxTarget) -> Allocations.Reader? = Allocations::connect,
+    private val startStream: (List<String>, String?, MutableList<Process>, (String) -> Unit) -> Unit = ::launchStream,
 ) {
     /** How much a run reads beside its measurement (#8669). */
     enum class Mode(val label: String) {
@@ -195,12 +196,15 @@ class Resources(
             }
         }
         remote.mongo?.let { store ->
-            val script = SshConfig.mongoStreamScript(store, mongoPort, null, MONGO_LOOP)
+            remoteSidecars.track(store.target, "${store.container}-counters")
+            val script = SshConfig.mongoStreamScript(store, mongoPort, null, MONGO_LOOP, role = "counters")
             stream(remote.ssh.command(store.target, script), onLine = ::keepMongoSample)
         }
         remote.postgres?.let { store ->
+            remoteSidecars.track(store.target, "${store.container}-counters")
+            val script = SshConfig.postgresStreamScript(store, postgresDatabase, role = "counters")
             stream(
-                remote.ssh.command(store.target, SshConfig.postgresStreamScript(store, postgresDatabase)),
+                remote.ssh.command(store.target, script),
                 input = "${postgresQuery(postgresDatabase)}\n\\watch ${SAMPLE_MILLIS / MILLIS_PER_SECOND}\n",
                 onLine = ::keepPostgresSample,
             )
@@ -645,11 +649,10 @@ class Resources(
                 onLine = onLine,
             )
         } else if (remote.postgres != null) {
+            remoteSidecars.track(remote.postgres.target, "${remote.postgres.container}-published", isPublished = true)
+            val script = SshConfig.postgresStreamScript(remote.postgres, postgresDatabase, role = "published")
             stream(
-                remote.ssh.command(
-                    remote.postgres.target,
-                    SshConfig.postgresStreamScript(remote.postgres, postgresDatabase)
-                ),
+                remote.ssh.command(remote.postgres.target, script),
                 input = "${stream.postgresQuery()}\n\\watch ${SAMPLE_MILLIS / MILLIS_PER_SECOND}\n",
                 into = publishedSamplers,
                 onLine = onLine,
@@ -662,19 +665,21 @@ class Resources(
                 onLine = onLine,
             )
         } else if (remote.mongo != null) {
-            stream(
-                remote.ssh.command(
-                    remote.mongo.target,
-                    SshConfig.mongoStreamScript(remote.mongo, mongoPort, mongoDatabase, stream.mongoLoop()),
-                ),
-                into = publishedSamplers,
-                onLine = onLine,
+            remoteSidecars.track(remote.mongo.target, "${remote.mongo.container}-published", isPublished = true)
+            val script = SshConfig.mongoStreamScript(
+                remote.mongo,
+                mongoPort,
+                mongoDatabase,
+                stream.mongoLoop(),
+                role = "published",
             )
+            stream(remote.ssh.command(remote.mongo.target, script), into = publishedSamplers, onLine = onLine)
         }
     }
 
     /** The containers [beside] started, removed when the run completes (bench.sh's down removes any left). */
     private val readers = mutableListOf<String>()
+    private val remoteSidecars = RemoteSidecars(remote.ssh, runCommand)
 
     private fun beside(store: String, role: String, client: String): List<String>? =
         besideCommand(store, role, client, samplerCpus, readers)
@@ -683,11 +688,13 @@ class Resources(
     private fun stopPublished() {
         publishedSamplers.forEach { it.destroy() }
         publishedSamplers.forEach { it.waitFor(STOP_SECONDS, TimeUnit.SECONDS) }
+        remoteSidecars.removePublished(STOP_SECONDS)
     }
 
     /** Removes every reader's container, should a stopped client not have taken it down. */
     private fun removeReaders() {
         synchronized(readers) { readers.toList() }.forEach { execute("docker", "rm", "-f", it) }
+        remoteSidecars.removeAll(STOP_SECONDS)
     }
 
     /**
@@ -741,7 +748,7 @@ class Resources(
         input: String? = null,
         into: MutableList<Process> = samplers,
         onLine: (String) -> Unit,
-    ) = launchStream(command, input, into, onLine)
+    ) = startStream(command, input, into, onLine)
 
     private val diskStats = File("/proc/diskstats")
 

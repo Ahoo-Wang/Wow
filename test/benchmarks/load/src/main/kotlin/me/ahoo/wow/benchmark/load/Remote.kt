@@ -227,7 +227,7 @@ data class SshConfig(val options: List<String> = emptyList()) {
                 "if [ -z \"\$u\" ] && [ -r \"\$d/cpuacct.usage\" ]; then ns=\$(cat \"\$d/cpuacct.usage\" 2>/dev/null); [ -n \"\$ns\" ] && u=\$((ns / 1000)); fi; "
             )
             append("[ -n \"\$u\" ] && line=\"\$line,\$n=\$u\"; ")
-            append("done; echo \"\$line\"; sleep 1; done")
+            append("done; echo \"\$line\" || exit 0; sleep 1; done")
         }
 
         /** Builds a streaming `docker stats` command for remote containers on one host (diagnostic mode). */
@@ -237,26 +237,54 @@ data class SshConfig(val options: List<String> = emptyList()) {
             return "$DOCKER_DETECT; exec \$DKR stats --format ${shellQuote(format)} $names"
         }
 
-        /** Builds a streaming `psql` command inside a remote PostgreSQL container (stdin carries the SQL and `\watch`). */
-        fun postgresStreamScript(store: RemoteStore, database: String): String =
-            "$DOCKER_DETECT; exec \$DKR exec -i ${shellQuote(store.container)} " +
-                "sh -c 'PGPASSWORD=\"\${POSTGRES_PASSWORD:-}\" exec psql -h 127.0.0.1 -U postgres -d \"\$1\" -XqtA' _ ${shellQuote(database)}"
+        /**
+         * Builds a streaming `psql` command in a named sidecar container beside a remote PostgreSQL container
+         * (`<store>-<role>`, `--network container:<store>`) so sampler CPU stays outside the store's cgroup and
+         * [removeContainerScript] stops the session deterministically (stdin carries the SQL and `\watch`).
+         */
+        fun postgresStreamScript(store: RemoteStore, database: String, role: String = "published"): String {
+            val sidecar = "${store.container}-$role"
+            val qSidecar = shellQuote(sidecar)
+            val qStore = shellQuote(store.container)
+            return "$DOCKER_DETECT; " +
+                "\$DKR rm -f $qSidecar >/dev/null 2>&1 || true; " +
+                "img=\$(\$DKR inspect --format='{{.Config.Image}}' $qStore); " +
+                "pw=\$(\$DKR inspect --format='{{range .Config.Env}}{{println .}}{{end}}' $qStore | " +
+                "sed -n 's/^POSTGRES_PASSWORD=//p' | head -n 1); " +
+                "exec \$DKR run --rm --init -i --name $qSidecar " +
+                "--network ${shellQuote("container:${store.container}")} " +
+                "-e \"PGPASSWORD=\$pw\" --entrypoint psql \"\$img\" " +
+                "-h 127.0.0.1 -U postgres -d ${shellQuote(database)} -XqtA"
+        }
 
-        /** Builds a streaming `mongosh` command inside a remote MongoDB container. */
+        /**
+         * Builds a streaming `mongosh` command in a named sidecar container beside a remote MongoDB container
+         * (`<store>-<role>`, `--network container:<store>`) so sampler CPU stays outside the store's cgroup and
+         * [removeContainerScript] stops the session deterministically.
+         */
         fun mongoStreamScript(
             store: RemoteStore,
             port: String,
             database: String?,
-            evalScript: String
+            evalScript: String,
+            role: String = "published",
         ): String = buildString {
-            append(
-                "$DOCKER_DETECT; exec \$DKR exec ${shellQuote(
-                    store.container
-                )} mongosh --quiet --port ${shellQuote(port)}"
-            )
+            val sidecar = "${store.container}-$role"
+            val qSidecar = shellQuote(sidecar)
+            val qStore = shellQuote(store.container)
+            append("$DOCKER_DETECT; ")
+            append("\$DKR rm -f $qSidecar >/dev/null 2>&1 || true; ")
+            append("img=\$(\$DKR inspect --format='{{.Config.Image}}' $qStore); ")
+            append("exec \$DKR run --rm --init --name $qSidecar ")
+            append("--network ${shellQuote("container:${store.container}")} ")
+            append("--entrypoint mongosh \"\$img\" --quiet --port ${shellQuote(port)}")
             if (database != null) append(" ${shellQuote(database)}")
             append(" --eval ${shellQuote(evalScript)}")
         }
+
+        /** Removes a remote sidecar container if present (idempotent; ignores missing containers). */
+        fun removeContainerScript(container: String): String =
+            "$DOCKER_DETECT; \$DKR rm -f ${shellQuote(container)} >/dev/null 2>&1 || true"
 
         /** Inspects the image of a remote Kafka container. */
         fun kafkaInspectScript(store: RemoteStore): String =
@@ -289,5 +317,48 @@ data class RemoteTargets(
 
     companion object {
         val EMPTY = RemoteTargets()
+    }
+}
+
+/** Tracks remote sidecar containers (`target to containerName`) and removes them over SSH on stop/complete. */
+internal class RemoteSidecars(
+    private val ssh: SshConfig,
+    private val runCommand: (List<String>, Long) -> CommandOutcome,
+) {
+    private val all = mutableSetOf<Pair<String, String>>()
+    private val published = mutableSetOf<Pair<String, String>>()
+
+    fun track(target: String, container: String, isPublished: Boolean = false) {
+        synchronized(this) {
+            val entry = target to container
+            all += entry
+            if (isPublished) published += entry
+        }
+    }
+
+    fun removePublished(timeoutSeconds: Long) {
+        val entries = synchronized(this) {
+            published.toList().also { list ->
+                published.clear()
+                all.removeAll(list.toSet())
+            }
+        }
+        removeEntries(entries, timeoutSeconds)
+    }
+
+    fun removeAll(timeoutSeconds: Long) {
+        val entries = synchronized(this) {
+            all.toList().also {
+                all.clear()
+                published.clear()
+            }
+        }
+        removeEntries(entries, timeoutSeconds)
+    }
+
+    private fun removeEntries(entries: List<Pair<String, String>>, timeoutSeconds: Long) {
+        entries.forEach { (target, container) ->
+            runCommand(ssh.command(target, SshConfig.removeContainerScript(container)), timeoutSeconds)
+        }
     }
 }
