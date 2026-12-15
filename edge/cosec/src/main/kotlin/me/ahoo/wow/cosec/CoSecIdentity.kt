@@ -46,11 +46,12 @@ class CoSecIdentity(
     val app: String = "",
     val space: String = "",
     val ttl: Duration = Duration.ofHours(1),
+    val attributes: Map<String, List<String>> = emptyMap(),
 ) {
     /** The header's value, its token valid for [ttl] from now. */
     fun header(): String {
         val now = Instant.now()
-        val identity = linkedMapOf(
+        val identity = linkedMapOf<String, Any>(
             "v" to 1,
             "tenant" to tenant,
             "sub" to subject,
@@ -65,6 +66,9 @@ class CoSecIdentity(
             "iat" to now.epochSecond,
             "rid" to UUID.randomUUID().toString(),
         )
+        if (attributes.isNotEmpty()) {
+            identity["attributes"] = attributes
+        }
         return Base64.getUrlEncoder().withoutPadding().encodeToString(WowJson.mapper.writeValueAsBytes(identity))
     }
 

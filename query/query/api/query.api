@@ -790,6 +790,76 @@ public final class me/ahoo/wow/query/policy/AccessRuleJson {
 	public static final fun toJsonNode (Lme/ahoo/wow/api/access/AccessRule;)Ltools/jackson/databind/node/ObjectNode;
 }
 
+public final class me/ahoo/wow/query/policy/ColumnAction : java/lang/Enum {
+	public static final field ALLOW Lme/ahoo/wow/query/policy/ColumnAction;
+	public static final field DENY Lme/ahoo/wow/query/policy/ColumnAction;
+	public static final field MASK Lme/ahoo/wow/query/policy/ColumnAction;
+	public static final field REDACT Lme/ahoo/wow/query/policy/ColumnAction;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getSeverity ()I
+	public final fun stricterOf (Lme/ahoo/wow/query/policy/ColumnAction;)Lme/ahoo/wow/query/policy/ColumnAction;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/query/policy/ColumnAction;
+	public static fun values ()[Lme/ahoo/wow/query/policy/ColumnAction;
+}
+
+public final class me/ahoo/wow/query/policy/DatasetPolicyDecision {
+	public static final field ALLOW Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final field Companion Lme/ahoo/wow/query/policy/DatasetPolicyDecision$Companion;
+	public static final fun deny ()Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final fun deny (Ljava/lang/String;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAuthorized ()Z
+	public final fun getColumnActions ()Ljava/util/Map;
+	public final fun getDenyCode ()Ljava/lang/String;
+	public final fun getMinGroupCount ()Ljava/lang/Integer;
+	public final fun getRowFilter ()Lme/ahoo/wow/api/access/AccessPredicate;
+	public fun hashCode ()I
+	public static final fun of ()Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final fun of (Z)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final fun of (ZLjava/lang/String;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final fun of (ZLjava/lang/String;Lme/ahoo/wow/api/access/AccessPredicate;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final fun of (ZLjava/lang/String;Lme/ahoo/wow/api/access/AccessPredicate;Ljava/util/Map;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final fun of (ZLjava/lang/String;Lme/ahoo/wow/api/access/AccessPredicate;Ljava/util/Map;Ljava/lang/Integer;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/query/policy/DatasetPolicyDecision$Companion {
+	public final fun deny ()Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public final fun deny (Ljava/lang/String;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static synthetic fun deny$default (Lme/ahoo/wow/query/policy/DatasetPolicyDecision$Companion;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public final fun of ()Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public final fun of (Z)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public final fun of (ZLjava/lang/String;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public final fun of (ZLjava/lang/String;Lme/ahoo/wow/api/access/AccessPredicate;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public final fun of (ZLjava/lang/String;Lme/ahoo/wow/api/access/AccessPredicate;Ljava/util/Map;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public final fun of (ZLjava/lang/String;Lme/ahoo/wow/api/access/AccessPredicate;Ljava/util/Map;Ljava/lang/Integer;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static synthetic fun of$default (Lme/ahoo/wow/query/policy/DatasetPolicyDecision$Companion;ZLjava/lang/String;Lme/ahoo/wow/api/access/AccessPredicate;Ljava/util/Map;Ljava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+}
+
+public final class me/ahoo/wow/query/policy/DatasetPolicyDecisions {
+	public static final field INSTANCE Lme/ahoo/wow/query/policy/DatasetPolicyDecisions;
+	public static final fun compose (Ljava/lang/Iterable;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final fun enforceConfidentialFloor (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Ljava/util/Set;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final fun enforceConfidentialFloor (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Ljava/util/Set;Lme/ahoo/wow/query/policy/ColumnAction;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final fun enforceConfidentialFloor (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Lme/ahoo/wow/query/dataset/QueryDataset;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final fun enforceConfidentialFloor (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Lme/ahoo/wow/query/dataset/QueryDataset;Lme/ahoo/wow/query/policy/ColumnAction;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static synthetic fun enforceConfidentialFloor$default (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Ljava/util/Set;Lme/ahoo/wow/query/policy/ColumnAction;ILjava/lang/Object;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static synthetic fun enforceConfidentialFloor$default (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Lme/ahoo/wow/query/dataset/QueryDataset;Lme/ahoo/wow/query/policy/ColumnAction;ILjava/lang/Object;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final fun intersect (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Lme/ahoo/wow/query/policy/DatasetPolicyDecision;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
+	public static final fun intersectRowFilter (Lme/ahoo/wow/api/access/AccessPredicate;Lme/ahoo/wow/query/policy/DatasetPolicyDecision;)Lme/ahoo/wow/api/access/AccessPredicate;
+}
+
+public abstract interface class me/ahoo/wow/query/policy/DatasetPolicyResolver {
+	public static final field ALLOW_ALL Lme/ahoo/wow/query/policy/DatasetPolicyResolver;
+	public static final field Companion Lme/ahoo/wow/query/policy/DatasetPolicyResolver$Companion;
+	public static fun allOf (Ljava/util/List;)Lme/ahoo/wow/query/policy/DatasetPolicyResolver;
+	public abstract fun resolve (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/query/dataset/QueryDataset;Lme/ahoo/wow/query/policy/ReadAction;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class me/ahoo/wow/query/policy/DatasetPolicyResolver$Companion {
+	public final fun allOf (Ljava/util/List;)Lme/ahoo/wow/query/policy/DatasetPolicyResolver;
+}
+
 public final class me/ahoo/wow/query/policy/ReadAction {
 	public static final field Companion Lme/ahoo/wow/query/policy/ReadAction$Companion;
 	public fun equals (Ljava/lang/Object;)Z

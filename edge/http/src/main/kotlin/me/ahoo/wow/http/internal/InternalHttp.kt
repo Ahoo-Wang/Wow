@@ -46,6 +46,9 @@ object InternalHttp {
     /** Returns the live nodes of this service (`ClusterMembers`), so peer nodes resolve wait origins by node id. */
     const val MEMBERS_PATH: String = "/wow/internal/members"
 
+    /** Batch read-only partial evaluation of access policies for authenticated callers (Scheme D Layer 2). */
+    const val ACCESS_RESOLVE_PATH: String = "/wow/internal/access/resolve"
+
     /** Whether the node is on standby, and when and by whom it was activated. */
     const val STANDBY_PATH: String = "/wow/node/standby"
 

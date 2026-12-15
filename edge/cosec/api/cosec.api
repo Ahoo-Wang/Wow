@@ -42,9 +42,10 @@ public final class me/ahoo/wow/cosec/CoSecIdentity {
 	public static final field Companion Lme/ahoo/wow/cosec/CoSecIdentity$Companion;
 	public static final field DEFAULT_TENANT Ljava/lang/String;
 	public static final field HEADER Ljava/lang/String;
-	public fun <init> (Ljava/lang/String;Ljava/util/Collection;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Collection;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Collection;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Collection;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getApp ()Ljava/lang/String;
+	public final fun getAttributes ()Ljava/util/Map;
 	public final fun getRoles ()Ljava/util/Collection;
 	public final fun getSpace ()Ljava/lang/String;
 	public final fun getSubject ()Ljava/lang/String;
@@ -55,6 +56,14 @@ public final class me/ahoo/wow/cosec/CoSecIdentity {
 }
 
 public final class me/ahoo/wow/cosec/CoSecIdentity$Companion {
+}
+
+public final class me/ahoo/wow/cosec/CoSecIdentityCallerResolver : me/ahoo/wow/http/caller/CallerResolver {
+	public fun <init> ()V
+	public fun <init> (Lme/ahoo/wow/cosec/CoSecCallerOptions;Ljava/time/Clock;)V
+	public synthetic fun <init> (Lme/ahoo/wow/cosec/CoSecCallerOptions;Ljava/time/Clock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun parseHeader (Ljava/lang/String;)Lme/ahoo/wow/api/caller/Caller;
+	public fun resolve (Lorg/springframework/web/reactive/function/server/ServerRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/cosec/CoSecProblemRenderer : me/ahoo/cosec/runtime/http/ProblemRenderer {
