@@ -15,16 +15,25 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
+  ACTIVE_ENVIRONMENT,
+  GCP_CPU,
   M5MAX,
   NOT_RECORDED,
   REPORTS,
   REPORTS_DIR,
+  REPORT_SETS,
   SCHEMA,
   axonComparison,
+  cpuPerCommand,
+  haReport,
   headlineOf,
+  idleReport,
   jdkOf,
   m5maxCapacity,
   m5maxSnapshot,
+  readEnvironmentMetadata,
+  reportSet,
+  reportsIn,
   storeCountersPerCommand,
   windowVerdicts,
   recovery,
@@ -337,7 +346,10 @@ test("an Axon comparison is Wow's range over Axon's with the A/A spread's verdic
 });
 
 test('each run a report is said to come from is one its report names', () => {
-  for (const [report, { runs = {} }] of Object.entries(REPORTS)) {
+  const present = reportsIn(ROOT);
+  assert.ok(present.length > 0);
+  for (const report of present) {
+    const { runs = {} } = REPORTS[report];
     const text = readFileSync(join(ROOT, REPORTS_DIR, `${report}.md`), 'utf8');
     for (const run of Object.values(runs)) {
       assert.ok(text.includes(run), `${report}.md names no run ${run}`);
@@ -347,7 +359,9 @@ test('each run a report is said to come from is one its report names', () => {
 
 test("every headline.json in the tree is what its report's data gives", () => {
   assert.deepEqual(writeHeadlines(ROOT, { check: true }), []);
-  for (const report of Object.keys(REPORTS)) {
+  const present = reportsIn(ROOT);
+  assert.deepEqual(present, REPORT_SETS[ACTIVE_ENVIRONMENT]);
+  for (const report of present) {
     const headline = headlineOf(ROOT, report);
     assert.equal(headline.schema, SCHEMA);
     for (const figure of headline.figures) {
@@ -585,4 +599,491 @@ test("a window's verdicts are read by measurement, and the store's counters per 
     {},
   );
   rmSync(dir, { recursive: true, force: true });
+});
+
+test('GCP report descriptors and report-set helpers keep m5max default while supporting synthetic gcp-* reports', () => {
+  assert.equal(ACTIVE_ENVIRONMENT, 'm5max');
+  assert.deepEqual(reportSet('m5max'), [
+    'm5max-snapshot',
+    'm5max-axon',
+    'm5max-capacity',
+    'm5max-recovery',
+  ]);
+  assert.deepEqual(reportSet('gcp'), [
+    'gcp-snapshot',
+    'gcp-axon',
+    'gcp-capacity',
+    'gcp-recovery',
+    'gcp-idle',
+    'gcp-ha',
+  ]);
+  assert.throws(() => reportSet('unknown'), /unknown report environment/);
+});
+
+test('gcp-snapshot reads multi-VM metadata, sweeps (1-node and 3-node), and 1->2->3-node scaling with mode purity', () => {
+  const sweep = (backend, nodes, scenario, peak, sustain) => ({
+    kind: 'sweep',
+    scenario,
+    keys: 'uniform',
+    nodes,
+    backend,
+    pool: backend === 'postgres' ? 10 : undefined,
+    peak: { throughput: peak, clients: 2048, lowerBound: false, single: false },
+    sustainable: { throughput: sustain, clients: 512, p50Ms: 8.2, p99Ms: 42.5 },
+    steps: [
+      {
+        clients: 512,
+        throughput: sustain,
+        p50Ms: 8.2,
+        p99Ms: 42.5,
+        failedShare: 0,
+      },
+    ],
+    disturbed: [],
+    void: [],
+  });
+  const root = rootWith({
+    'gcp-snapshot/environment.txt':
+      'commit: a1b2c3d4e5000000000000000000000000000000\n' +
+      'cpu: Intel(R) Xeon(R) Platinum 8481C\n' +
+      'jdk: OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS)\n' +
+      'topology: multi-vm\n' +
+      'zone: us-central1-c\n' +
+      'vpcRttMs: 0.23\n' +
+      'storage: Local NVMe SSD (RAID-0, 2x375 GiB)\n' +
+      'pool: 10\n',
+    'gcp-snapshot/environment.json': {
+      machines: {
+        load: 'c3-highcpu-22',
+        app: 'c3-standard-8',
+        store: 'c3-standard-8-lssd',
+        bus: 'c3-standard-8-lssd',
+      },
+      durability: {
+        postgres: 'synchronous_commit=on',
+        mongo: 'w:majority, j:true',
+        kafka: 'acks=all',
+      },
+      replicaTopology: '1-node store + 1-broker KRaft Kafka',
+    },
+    'gcp-snapshot/summary.json': {
+      mode: 'clean',
+      measurements: {
+        '1-S-postgres/e1-sweep': sweep('postgres', 1, 'E1', 31200.4, 24800.1),
+        '3-N-postgres/e1-sweep': sweep('postgres', 3, 'E1', 54100.8, 45200.3),
+        't2-scale-postgres/1-node-e1': {
+          kind: 'scaling',
+          backend: 'postgres',
+          nodes: 1,
+          scenario: 'E1',
+          keys: 'uniform',
+          storeMachine: 'c3-standard-22-lssd',
+          pool: 32,
+          peak: { throughput: 24000, clients: 1024 },
+          sustainable: {
+            throughput: 21000,
+            clients: 512,
+            p50Ms: 9.1,
+            p99Ms: 38.4,
+          },
+          speedup: 1.0,
+        },
+        't2-scale-postgres/2-node-e1': {
+          kind: 'scaling',
+          backend: 'postgres',
+          nodes: 2,
+          scenario: 'E1',
+          keys: 'uniform',
+          storeMachine: 'c3-standard-22-lssd',
+          pool: 32,
+          peak: { throughput: 44400, clients: 2048 },
+          sustainable: {
+            throughput: 39100,
+            clients: 1024,
+            p50Ms: 11.4,
+            p99Ms: 55.2,
+          },
+          speedup: 1.85,
+        },
+        't2-scale-postgres/3-node-e1': {
+          kind: 'scaling',
+          backend: 'postgres',
+          nodes: 3,
+          scenario: 'E1',
+          keys: 'uniform',
+          storeMachine: 'c3-standard-22-lssd',
+          pool: 32,
+          peak: { throughput: 61200, clients: 4096 },
+          sustainable: {
+            throughput: 53800,
+            clients: 2048,
+            p50Ms: 14.0,
+            p99Ms: 74.1,
+          },
+          speedup: 2.55,
+        },
+      },
+    },
+    // Top-level diagnostic/ re-runs do not contaminate clean mode purity.
+    'gcp-snapshot/diagnostic/summary.json': {
+      mode: 'diagnostic',
+      measurements: {},
+    },
+  });
+  try {
+    assert.deepEqual(reportsIn(root, { environment: 'gcp' }), ['gcp-snapshot']);
+    const headline = headlineOf(root, 'gcp-snapshot');
+    assert.equal(headline.schema, SCHEMA);
+    assert.equal(headline.environment, 'gcp');
+    assert.equal(headline.mode, 'clean');
+    assert.deepEqual(headline.metadata, {
+      topology: 'multi-vm',
+      zone: 'us-central1-c',
+      vpcRttMs: 0.23,
+      storage: 'Local NVMe SSD (RAID-0, 2x375 GiB)',
+      pool: 10,
+      machines: {
+        load: 'c3-highcpu-22',
+        app: 'c3-standard-8',
+        store: 'c3-standard-8-lssd',
+        bus: 'c3-standard-8-lssd',
+      },
+      durability: {
+        postgres: 'synchronous_commit=on',
+        mongo: 'w:majority, j:true',
+        kafka: 'acks=all',
+      },
+      replicaTopology: '1-node store + 1-broker KRaft Kafka',
+    });
+    assert.equal(headline.figures.filter(f => f.kind === 'sweep').length, 2);
+    assert.equal(headline.figures.filter(f => f.kind === 'scaling').length, 3);
+    const scale3 = headline.figures.find(
+      f => f.id === 'scaling.postgres.3.3-node-e1',
+    );
+    assert.equal(scale3.cpu, GCP_CPU);
+    assert.equal(scale3.speedup, 2.55);
+    assert.equal(scale3.storeMachine, 'c3-standard-22-lssd');
+    assert.equal(scale3.pool, 32);
+    // Mixing clean and diagnostic inside a non-diagnostic directory is refused.
+    mkdirSync(join(root, REPORTS_DIR, 'gcp-snapshot', 'mixed'), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(root, REPORTS_DIR, 'gcp-snapshot', 'mixed', 'suite.json'),
+      JSON.stringify({ measurement: 'diagnostic' }),
+    );
+    assert.throws(
+      () => headlineOf(root, 'gcp-snapshot'),
+      /gcp-snapshot mixes measurement modes \(clean, diagnostic\)/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('gcp-capacity reads Hyperdisk vs Local NVMe calibration pair and multi-VM metadata', () => {
+  const env =
+    'commit: b1c2d3e4f5000000000000000000000000000000\n' +
+    'cpu: Intel(R) Xeon(R) Platinum 8481C\n' +
+    'jdk: OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS)\n';
+  const run = (name, scenario, rate, p50, p99) => ({
+    name,
+    scenario,
+    rate,
+    status: 'ok',
+    metrics: {
+      throughput: rate,
+      ok: rate * 60,
+      failed: 0,
+      p50,
+      p99,
+      serverCores: 1.2,
+      containers: { postgres: 90, kafka: 30 },
+      cpuMsPerOp: 0.48,
+    },
+  });
+  const root = rootWith({
+    'gcp-capacity/environment.json': {
+      topology: 'multi-vm',
+      vpcRttMs: 0.23,
+      machines: {
+        load: 'c3-highcpu-22',
+        app: 'c3-standard-8',
+        store: 'c3-standard-8-lssd',
+      },
+    },
+    'gcp-capacity/hyperdisk/environment.txt': env,
+    'gcp-capacity/hyperdisk/window.md':
+      '| hyperdisk-pg-nvme/r1 | 1 | ok |\n| hyperdisk-pg-balanced/r1 | 1 | ok |\n',
+    'gcp-capacity/hyperdisk/hyperdisk-pg-nvme/suite.json': {
+      kind: 'hyperdisk',
+      measurement: 'clean',
+      storage: 'local-nvme',
+      durability: 'synchronous_commit=on',
+      pool: 10,
+      arms: [{ backend: 'postgres' }],
+      runs: [run('r1', 'E1', 5000, 1.8, 5.2)],
+    },
+    'gcp-capacity/hyperdisk/hyperdisk-pg-nvme/r1/result.json': {
+      results: { ok: 300000 },
+      resources: {
+        stores: {
+          postgres: { delta: { xact_commit: 360000, wal_bytes: 375000000 } },
+        },
+      },
+    },
+    'gcp-capacity/hyperdisk/hyperdisk-pg-balanced/suite.json': {
+      kind: 'hyperdisk',
+      measurement: 'clean',
+      storage: 'hyperdisk-balanced',
+      durability: 'synchronous_commit=on',
+      pool: 10,
+      arms: [{ backend: 'postgres' }],
+      runs: [run('r1', 'E1', 5000, 3.4, 14.8)],
+    },
+  });
+  try {
+    const headline = headlineOf(root, 'gcp-capacity');
+    assert.equal(headline.environment, 'gcp');
+    assert.equal(headline.mode, 'clean');
+    assert.equal(headline.metadata.vpcRttMs, 0.23);
+    const nvme = headline.figures.find(
+      f => f.id === 'hyperdisk.postgres.local-nvme.e1.5000',
+    );
+    const hd = headline.figures.find(
+      f => f.id === 'hyperdisk.postgres.hyperdisk-balanced.e1.5000',
+    );
+    assert.ok(nvme && hd);
+    assert.equal(nvme.cpu, GCP_CPU);
+    assert.equal(nvme.walBytes, 1250);
+    assert.equal(nvme.verdict, 'ok');
+    assert.equal(hd.p99Ms, 14.8);
+    assert.equal(hd.storage, 'hyperdisk-balanced');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('gcp-ha, gcp-idle, gcp-recovery and gcp-axon produce valid wow-headline/1 figures', () => {
+  const root = rootWith({
+    'gcp-ha/environment.json': {
+      topology: 'multi-vm',
+      zone: 'us-central1-{a,b,c}',
+      vpcRttMs: { singleZone: 0.23, crossZone: 0.78 },
+    },
+    'gcp-ha/summary.json': {
+      mode: 'clean',
+      commit: 'c1d2e3f4a5000000',
+      jdk: '25.0.5+8',
+      comparisons: {
+        'bus/pg-kafka-1': {
+          dimension: 'bus',
+          backend: 'postgres',
+          nodes: 3,
+          scenario: 'E1',
+          replicaTopology: '1-broker KRaft Kafka (RF=1)',
+          durability: 'synchronous_commit=on, acks=all',
+          peak: { throughput: 45200, clients: 2048 },
+          sustainable: {
+            throughput: 38100,
+            clients: 1024,
+            p50Ms: 12.1,
+            p99Ms: 54.3,
+          },
+        },
+        'bus/pg-kafka-3': {
+          dimension: 'bus',
+          backend: 'postgres',
+          nodes: 3,
+          scenario: 'E1',
+          replicaTopology: '3-broker KRaft Kafka (RF=3, min.ISR=2)',
+          durability: 'synchronous_commit=on, acks=all',
+          peak: { throughput: 41800, clients: 2048 },
+          sustainable: {
+            throughput: 35200,
+            clients: 1024,
+            p50Ms: 14.6,
+            p99Ms: 68.9,
+          },
+        },
+        'store/mongo-rs3': {
+          dimension: 'store',
+          backend: 'mongo',
+          nodes: 3,
+          scenario: 'E1',
+          replicaTopology: '3-member MongoDB RS (w:majority)',
+          durability: 'w:majority, j:true',
+          peak: { throughput: 29400, clients: 1024 },
+          p50Ms: 16.2,
+          p99Ms: 82.4,
+        },
+      },
+    },
+    'gcp-idle/postgres-1-node/idle.json': {
+      schema: 'wow-idle/1',
+      mode: 'clean',
+      commit: 'c1d2e3f4a5000000',
+      backend: 'postgres',
+      nodes: 1,
+      accounts: 100,
+      meta: 'serverJvm=OpenJDK Runtime Environment Temurin-25.0.5+8',
+      machine: { chip: GCP_CPU },
+      storeCpu: { withNodes: 0.42, withoutNodes: 0.31, added: 0.11 },
+      logHeadReadsPerSecond: 0.25,
+      logCounterReadsPerSecond: 2.3,
+    },
+    'gcp-recovery/environment.txt':
+      'cpu: Intel(R) Xeon(R) Platinum 8481C\ntopology: multi-vm\n',
+    'gcp-recovery/summary.json': {
+      mode: 'clean',
+      lostLeases: {
+        head: {
+          commit: 'c1d2e3f4a5',
+          changed: false,
+          jdk: '25.0.5+8',
+          rounds: [
+            { lost: 64, back: 64, firstBackMs: 2100, lastBackMs: 2900 },
+            { lost: 64, back: 64, firstBackMs: 2200, lastBackMs: 3100 },
+          ],
+        },
+      },
+      handover: {
+        'postgres-head': {
+          commit: 'c1d2e3f4a5',
+          changed: false,
+          jdk: '25.0.5+8',
+          rounds: [{ sent: 4500, failedWaits: 0, p99Ms: 24.5 }],
+        },
+      },
+    },
+    'gcp-axon/environment.json': {
+      topology: 'T4',
+      machines: {
+        load: 'c3-highcpu-22',
+        app: 'c3-standard-8',
+        store: 'c3-standard-8-lssd',
+      },
+      vpcRttMs: 0.23,
+      storage: 'Local NVMe SSD',
+    },
+    'gcp-axon/gcp-axon-peak-e1/suite.json': {
+      kind: 'sessions',
+      measurement: 'clean',
+      distribution: 'uniform',
+      pool: 10,
+      arms: [{ id: 'wow' }, { id: 'axon' }],
+      refs: { headSha: 'c1d2e3f4a5000000000000000000000000000000' },
+      runner: { cpu: GCP_CPU, jdk: 'Eclipse Adoptium 25.0.5+8-LTS' },
+      sweeps: [
+        {
+          arm: 'wow',
+          label: 'E1',
+          status: 'ok',
+          peak: { throughput: 26000 },
+          sustainable: { throughput: 18000 },
+        },
+        {
+          arm: 'wow',
+          label: 'E1',
+          status: 'ok',
+          peak: { throughput: 26400 },
+          sustainable: { throughput: 18200 },
+        },
+        {
+          arm: 'axon',
+          label: 'E1',
+          status: 'ok',
+          peak: { throughput: 4200 },
+          sustainable: { throughput: 3100 },
+        },
+        {
+          arm: 'axon',
+          label: 'E1',
+          status: 'ok',
+          peak: { throughput: 4300 },
+          sustainable: { throughput: 3200 },
+        },
+      ],
+      sessions: [],
+    },
+  });
+  try {
+    const ha = headlineOf(root, 'gcp-ha');
+    assert.equal(ha.mode, 'clean');
+    assert.equal(ha.figures.length, 3);
+    assert.equal(haReport(root, 'gcp-ha').length, 3);
+    assert.equal(ha.figures[0].dimension, 'bus');
+    assert.equal(ha.figures[2].dimension, 'store');
+
+    const idle = headlineOf(root, 'gcp-idle');
+    assert.equal(idle.mode, 'clean');
+    assert.equal(idleReport(root, 'gcp-idle').length, 1);
+    assert.equal(idle.figures[0].id, 'idle.postgres.1.postgres-1-node');
+    assert.equal(idle.figures[0].jdk, '25.0.5+8');
+    assert.equal(idle.figures[0].logCounterReadsPerSecond, 2.3);
+
+    const rec = headlineOf(root, 'gcp-recovery');
+    assert.equal(rec.environment, 'gcp');
+    assert.equal(rec.mode, 'clean');
+    assert.equal(rec.figures[0].cpu, GCP_CPU);
+    assert.equal(rec.figures[0].environment, 'gcp');
+    assert.equal(rec.figures[1].id, 'handover.postgres.head');
+
+    const axon = headlineOf(root, 'gcp-axon');
+    assert.equal(axon.environment, 'gcp');
+    assert.equal(axon.mode, 'clean');
+    assert.equal(axon.metadata.topology, 'T4');
+    assert.equal(axon.figures[0].cpu, GCP_CPU);
+    assert.equal(axon.figures[0].pool, 10);
+    assert.equal(readEnvironmentMetadata(root, 'gcp-axon').vpcRttMs, 0.23);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('cpuPerCommand aggregates multi-node store and Kafka containers while keeping single-node keys identical', () => {
+  assert.deepEqual(
+    cpuPerCommand(
+      {
+        throughput: 1000,
+        serverCores: 0.5,
+        containers: { postgres: 25, kafka: 10 },
+        cpuMsPerOp: 0.85,
+      },
+      'postgres',
+    ),
+    { nodeMs: 0.5, storeMs: 0.25, kafkaMs: 0.1, cpuMsPerOp: 0.85 },
+  );
+  assert.deepEqual(
+    cpuPerCommand(
+      {
+        throughput: 2000,
+        serverCores: 1.5,
+        containers: {
+          'mongo-1': 80,
+          'mongo-2': 60,
+          'mongo-3': 60,
+          'kafka-1': 30,
+          'kafka-2': 20,
+          'kafka-3': 10,
+          elasticsearch: 99,
+        },
+        cpuMsPerOp: 2.05,
+      },
+      'mongo',
+    ),
+    { nodeMs: 0.75, storeMs: 1.0, kafkaMs: 0.3, cpuMsPerOp: 2.05 },
+  );
+  assert.deepEqual(
+    cpuPerCommand(
+      {
+        throughput: 1000,
+        serverCores: 0.4,
+        containers: { 'postgres-1': 45, 'postgres-2': 15, kafka: 20 },
+        cpuMsPerOp: 1.2,
+      },
+      'postgres',
+    ),
+    { nodeMs: 0.4, storeMs: 0.6, kafkaMs: 0.2, cpuMsPerOp: 1.2 },
+  );
 });

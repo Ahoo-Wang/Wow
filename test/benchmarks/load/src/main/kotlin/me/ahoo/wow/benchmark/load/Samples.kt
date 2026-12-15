@@ -177,4 +177,60 @@ object Samples {
         val rss = fields[RSS_PAGES].toDoubleOrNull() ?: return null
         return mapOf("cpuSeconds" to (utime + stime) / clockTicks, "rssMb" to rss * pageKb / KB_PER_MB)
     }
+
+    /** Parses `VmRSS` (in kB) from `/proc/<pid>/status`, or null when absent/unparseable. */
+    fun procStatusVmRssKb(status: String): Long? = status.lineSequence()
+        .firstNotNullOfOrNull { line ->
+            if (!line.startsWith("VmRSS:")) return@firstNotNullOfOrNull null
+            line.substringAfter(':').trim().split(Regex("\\s+")).firstOrNull()?.toLongOrNull()
+        }
+
+    /** One container's fallback snapshot from `docker stats --no-stream` (`dstats|<name>|<cpu%>|<mem>|<net>|<block>`). */
+    data class DockerStatsSnapshot(
+        val name: String,
+        val cpuPercent: Double,
+        val memoryUsage: String,
+        val memoryEndMb: Double?,
+        val netIO: String,
+        val blockIO: String,
+    )
+
+    private const val DSTATS_FIELDS = 6
+    private val MEMORY_SIZE = Regex("""^([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]+)$""")
+
+    /** Parses a `dstats|<name>|<cpu%>|<memUsage>|<netIO>|<blockIO>` fallback line, or null when it is not one. */
+    fun dockerStatsFallback(line: String): DockerStatsSnapshot? {
+        val fields = line.trim().split('|')
+        if (fields.size != DSTATS_FIELDS || fields[0] != "dstats") return null
+        val name = fields[1].trim().ifEmpty { return null }
+        val cpu = fields[2].trim().removeSuffix("%").toDoubleOrNull() ?: return null
+        val memUsage = fields[3].trim()
+        return DockerStatsSnapshot(
+            name = name,
+            cpuPercent = cpu,
+            memoryUsage = memUsage,
+            memoryEndMb = parseMemoryMb(memUsage),
+            netIO = fields[4].trim(),
+            blockIO = fields[5].trim(),
+        )
+    }
+
+    /** Parses the used memory from Docker's `MemUsage` field (e.g. `512MiB / 31.3GiB` -> `512.0`), in MiB. */
+    fun parseMemoryMb(memUsage: String): Double? {
+        val used = memUsage.substringBefore('/').trim()
+        val match = MEMORY_SIZE.matchEntire(used) ?: return null
+        val value = match.groupValues[1].toDoubleOrNull() ?: return null
+        return when (match.groupValues[2].lowercase()) {
+            "b" -> value / BYTES_PER_MB
+            "kib" -> value / KB_PER_MB
+            "kb" -> value * 1_000.0 / BYTES_PER_MB
+            "mib" -> value
+            "mb" -> value * 1_000_000.0 / BYTES_PER_MB
+            "gib" -> value * KB_PER_MB
+            "gb" -> value * 1_000_000_000.0 / BYTES_PER_MB
+            "tib" -> value * KB_PER_MB * KB_PER_MB
+            "tb" -> value * 1_000_000_000_000.0 / BYTES_PER_MB
+            else -> null
+        }
+    }
 }

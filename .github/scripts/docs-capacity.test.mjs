@@ -10,6 +10,7 @@ import {
   clusterBlock,
   coldBlock,
   costsBlock,
+  hyperdiskBlock,
   lightBlock,
   quotable,
   sustainableBlock,
@@ -249,4 +250,108 @@ test('the three-node table gives each run, steady first, with the range of its o
     ),
     /停止并重启节点 2/,
   );
+});
+
+test('GCP capacity blocks use dedicated-VM wording without single-host caveats and render Hyperdisk vs Local NVMe calibration', () => {
+  const gcpWhere = {
+    commit: 'b1c2d3e4f5',
+    cpu: 'Intel(R) Xeon(R) Platinum 8481C',
+    jdk: '25.0.5+8',
+  };
+  const gcpHeadline = [
+    {
+      report: 'gcp-capacity',
+      environment: 'gcp',
+      metadata: {
+        topology: 'multi-vm',
+        machines: {
+          load: 'c3-highcpu-22',
+          app: 'c3-standard-8',
+          store: 'c3-standard-8-lssd',
+        },
+        vpcRttMs: 0.23,
+        pool: 10,
+      },
+      figures: [
+        {
+          id: 'cluster.postgres.e1.handover',
+          kind: 'cluster',
+          store: 'postgres',
+          scenario: 'E1',
+          rate: 2000,
+          handover: true,
+          readings: [
+            {
+              verdict: 'ok',
+              failed: 0,
+              p50Ms: 4.1,
+              p99Ms: 12.4,
+              worstSecondP99Ms: 65.2,
+              weakSeconds: 0,
+            },
+          ],
+          ...gcpWhere,
+        },
+        {
+          id: 'hyperdisk.postgres.local-nvme.e1.5000',
+          kind: 'hyperdisk',
+          store: 'postgres',
+          storage: 'local-nvme',
+          scenario: 'E1',
+          rate: 5000,
+          value: 5000,
+          p50Ms: 1.8,
+          p99Ms: 5.2,
+          cpuMsPerOp: 0.42,
+          walBytes: 1250,
+          verdict: 'ok',
+          failed: 0,
+          ...gcpWhere,
+        },
+        {
+          id: 'hyperdisk.postgres.hyperdisk-balanced.e1.5000',
+          kind: 'hyperdisk',
+          store: 'postgres',
+          storage: 'hyperdisk-balanced',
+          scenario: 'E1',
+          rate: 5000,
+          value: 4980.2,
+          p50Ms: 3.4,
+          p99Ms: 14.8,
+          cpuMsPerOp: 0.45,
+          walBytes: 1250,
+          verdict: 'ok',
+          failed: 0,
+          ...gcpWhere,
+        },
+      ],
+    },
+  ];
+  const clusterEn = clusterBlock('en', gcpHeadline);
+  assert.match(clusterEn, /dedicated GCP VMs/);
+  assert.match(clusterEn, /Three nodes on dedicated VMs/);
+  assert.doesNotMatch(
+    clusterEn,
+    /not what a cluster on separate machines gains/,
+  );
+  assert.doesNotMatch(clusterEn, /one workstation/);
+
+  const clusterZh = clusterBlock('zh', gcpHeadline);
+  assert.match(clusterZh, /GCP 独立虚拟机/);
+  assert.match(clusterZh, /独立虚拟机上的三个节点/);
+  assert.doesNotMatch(clusterZh, /而不是跨多台机器的集群带来的收益/);
+
+  const hdEn = hyperdiskBlock('en', gcpHeadline);
+  assert.match(hdEn, /Local NVMe SSD vs Hyperdisk Balanced/);
+  assert.match(
+    hdEn,
+    /\| PostgreSQL \| Hyperdisk Balanced \| E1 write \| 5,000\/s \| 4,980\.2\/s \| 3\.4 ms \| 14\.8 ms \| 0\.45 ms \| 1,250 \|/,
+  );
+  assert.match(
+    hdEn,
+    /\| PostgreSQL \| Local NVMe SSD \| E1 write \| 5,000\/s \| 5,000\/s \| 1\.8 ms \| 5\.2 ms \| 0\.42 ms \| 1,250 \|/,
+  );
+  const hdZh = hyperdiskBlock('zh', gcpHeadline);
+  assert.match(hdZh, /\| 存储 \| 存储介质 \| 场景 \|/);
+  assert.match(hdZh, /本地 NVMe SSD/);
 });

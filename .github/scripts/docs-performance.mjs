@@ -6,10 +6,12 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import {
+  ACTIVE_ENVIRONMENT,
   NOT_RECORDED,
   headlineFiles,
   headlineOf,
   headlinePath,
+  reportSet,
   reportsIn,
 } from './bench-headline.mjs';
 import { cpuModel } from '../../documentation/docs/.vitepress/theme/perf-figures.mjs';
@@ -18,6 +20,7 @@ import {
   clusterBlock,
   coldBlock,
   costsBlock,
+  hyperdiskBlock,
   lightBlock,
   sustainableBlock,
 } from './docs-capacity.mjs';
@@ -42,13 +45,14 @@ import {
 // headline file is not quoted. No figure is computed across two reports, so
 // none across two builds.
 
+export { ACTIVE_ENVIRONMENT };
+
+/** The headline paths belonging to `environment` (defaults to ACTIVE_ENVIRONMENT), in the page's order. */
+export const headlinesFor = (environment = ACTIVE_ENVIRONMENT) =>
+  reportSet(environment).map(headlinePath);
+
 /** The reports the pages quote, in their order: the snapshots' tables, the Axon comparisons' spans, sizing, then recovery. */
-export const HEADLINES = [
-  'test/benchmarks/results/reports/m5max-snapshot/headline.json',
-  'test/benchmarks/results/reports/m5max-axon/headline.json',
-  'test/benchmarks/results/reports/m5max-capacity/headline.json',
-  'test/benchmarks/results/reports/m5max-recovery/headline.json',
-];
+export const HEADLINES = headlinesFor(ACTIVE_ENVIRONMENT);
 
 export const PAGES = {
   en: 'documentation/docs/en/operate/performance.md',
@@ -76,15 +80,50 @@ const WORDS = {
     none: 'No report quotes its figures here yet: the [reports](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports) hold every measurement.',
     environments: {
       m5max: 'Apple M5 Max, 18 cores, 64 GB, one host',
+      gcp: 'GCP C3 (Intel Xeon Platinum 8481C), dedicated VMs, Local NVMe SSD, single-zone VPC',
     },
     title: (headline, environment, builds) =>
       `**${environment}**: [${headline.report}](${REPORTS}${headline.report}.md), ${builds.length === 1 ? 'build' : 'builds'} ${builds.map(b => `\`${b}\``).join(', ')}.`,
     head: '| Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |',
+    scalingHead:
+      '| Store | Nodes | Scenario | Keys | Peak | Sustainable | Speedup | CPU, JDK, build |',
+    scalingNote:
+      'Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against one store VM), measuring throughput gain over a single node.',
+    haHead:
+      '| Store | Scenario | Configuration | Durability | Rate / Peak | Sustainable | p50 | p99 |',
+    haNote:
+      'Decoupled distributed HA and multi-AZ comparisons on dedicated GCP VMs: each section changes one layer at a time while holding the others fixed.',
+    haDimensions: {
+      bus: {
+        title: 'Kafka bus replication (1-broker vs 3-broker KRaft RF=3)',
+        note: 'Fixed store topology; varies only the Kafka broker count and replication factor (`RF=3, min.ISR=2, acks=all`).',
+      },
+      store: {
+        title: 'Store HA (standalone vs replicated)',
+        note: 'Fixed Kafka bus topology; compares standalone storage against 3-member MongoDB RS (`w:majority, j:true`) and PostgreSQL Primary + Sync Standby.',
+      },
+      zone: {
+        title: 'Cross-zone latency tax (single-zone vs multi-AZ)',
+        note: 'Compares collocated single-zone (`us-central1-c`) placement against cross-zone (`us-central1-{a,b,c}`) placement.',
+      },
+    },
+    metaLabels: {
+      topology: 'topology',
+      zone: 'zone',
+      machines: 'VMs',
+      vpcRttMs: 'VPC RTT',
+      storage: 'storage',
+      durability: 'durability',
+      pool: 'pool',
+      replicaTopology: 'replicas',
+    },
     remeasured:
       'Each figure is from the build, the JDK and the machine its row names. The scenarios are those of [What was measured](#what-was-measured).',
     cluster: where =>
       `Three nodes on ${where}: the nodes, the stores and the load generator divide the same cores, so these rows show what a cluster costs (forwarding between the nodes), not what it gains. Scaling across separate machines has not been measured.`,
-    where: { m5max: 'this one host' },
+    clusterMultiVm:
+      'Three nodes on dedicated VMs: each Wow node, the store, Kafka and the load generator run on separate VMs over VPC networking, measuring multi-VM cluster throughput and forwarding overhead.',
+    where: { m5max: 'this one host', gcp: 'dedicated GCP VMs' },
     models: n =>
       `These rows ran on ${n} CPU models, which each row names: two rows on different models do not compare the stores, nor the scenarios.`,
     jdk: jdk =>
@@ -105,15 +144,50 @@ const WORDS = {
     none: '尚无报告在此引用其数字：全部测量见[报告](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports)。',
     environments: {
       m5max: 'Apple M5 Max，18 核，64 GB，一台主机',
+      gcp: 'GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC',
     },
     title: (headline, environment, builds) =>
       `**${environment}**：[${headline.report}](${REPORTS}${headline.report}.md)，构建 ${builds.map(b => `\`${b}\``).join('、')}。`,
     head: '| 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |',
+    scalingHead:
+      '| 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | 加速比 | CPU、JDK、构建 |',
+    scalingNote:
+      'GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对同一台存储 VM），衡量相对单节点的吞吐加速比。',
+    haHead:
+      '| 存储 | 场景 | 配置 | 持久性 | 速率 / 峰值 | 可持续 | p50 | p99 |',
+    haNote:
+      'GCP 独立虚拟机上的解耦高可用与跨可用区对比：每节只改变一层配置，保持其余层不变。',
+    haDimensions: {
+      bus: {
+        title: 'Kafka 总线复制（单 Broker 对比 3 Broker KRaft RF=3）',
+        note: '固定存储拓扑，仅改变 Kafka Broker 数量与副本因子（`RF=3, min.ISR=2, acks=all`）。',
+      },
+      store: {
+        title: '存储高可用（单节点对比高可用复制）',
+        note: '固定 Kafka 总线拓扑，对比单机存储与 3 成员 MongoDB 副本集（`w:majority, j:true`）及 PostgreSQL 主库 + 同步备库。',
+      },
+      zone: {
+        title: '跨可用区延迟代价（单可用区对比多可用区）',
+        note: '对比同可用区同机架放置（`us-central1-c`）与跨可用区放置（`us-central1-{a,b,c}`）。',
+      },
+    },
+    metaLabels: {
+      topology: '拓扑',
+      zone: '可用区',
+      machines: '虚拟机',
+      vpcRttMs: 'VPC RTT',
+      storage: '存储',
+      durability: '持久性',
+      pool: '连接池',
+      replicaTopology: '副本拓扑',
+    },
     remeasured:
       '每个数字都来自其所在行注明的构建、JDK 与机器。各场景见[测了什么](#what-was-measured)。',
     cluster: where =>
       `三个节点在${where}上：节点、存储与负载生成器分用同一组 CPU 核，所以这几行显示的是集群的开销（节点之间的转发），不是它带来的收益。跨多台机器的扩展尚未测量。`,
-    where: { m5max: '同一台主机' },
+    clusterMultiVm:
+      '三个节点运行在独立虚拟机上：每个 Wow 节点、存储、Kafka 与压测客户端各占独立 VM，通过 VPC 网络通信，测量真实多机集群的吞吐与转发开销。',
+    where: { m5max: '同一台主机', gcp: 'GCP 独立虚拟机' },
     models: n =>
       `这些行来自 ${n} 种 CPU 型号，每行注明了自己的型号：型号不同的两行既不能用来比较存储，也不能用来比较场景。`,
     jdk: jdk =>
@@ -236,6 +310,34 @@ export function checkedHeadline(headline, path) {
   return headline;
 }
 
+/** Formats a metadata field value (scalar or key-value map) into concise readable text. */
+function formatMetaValue(key, value) {
+  if (key === 'vpcRttMs' && Number.isFinite(value)) return `${value} ms`;
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return Object.entries(value)
+      .map(
+        ([k, v]) =>
+          `${k}=${key === 'vpcRttMs' && Number.isFinite(v) ? `${v} ms` : v}`,
+      )
+      .join(', ');
+  }
+  return String(value);
+}
+
+/** One-line environment metadata summary for multi-VM headlines; empty when no metadata is recorded. */
+function metadataLine(words, metadata) {
+  if (!metadata || typeof metadata !== 'object') return '';
+  const parts = [];
+  for (const [key, label] of Object.entries(words.metaLabels)) {
+    if (metadata[key] === undefined) continue;
+    parts.push(`${label}: ${formatMetaValue(key, metadata[key])}`);
+  }
+  return parts.join(words.separator);
+}
+
+const isMultiVm = headline =>
+  headline.environment === 'gcp' || headline.metadata?.topology === 'multi-vm';
+
 /** The block between the markers, in `locale`, from the headlines: per report, its builds and its table. */
 export function performanceBlock(locale, headlines) {
   const words = WORDS[locale];
@@ -262,35 +364,181 @@ export function performanceBlock(locale, headlines) {
   const sections = quoted.map(headline => {
     const rows = rowsOf(headline);
     const builds = [...new Set(rows.map(row => row.commit))].sort();
-    // A cluster's rows go in a table of their own, led by what they show: its nodes share one machine's cores.
+    const meta = metadataLine(words, headline.metadata);
+    // A cluster's rows go in a table of their own: on a single host they show contention, on GCP dedicated VMs they show real multi-VM throughput.
     const single = rows.filter(row => row.nodes === 1);
     const cluster = rows.filter(row => row.nodes > 1);
     // Each suite may run on a machine of its own (Actions): rows on different CPU models compare nothing.
     const models = new Set(rows.map(row => cpuName(row.cpu))).size;
+    const clusterLead = isMultiVm(headline)
+      ? words.clusterMultiVm
+      : words.cluster(
+          words.where[headline.environment] ?? headline.environment,
+        );
     return [
       words.title(
         headline,
         words.environments[headline.environment] ?? headline.environment,
         builds,
       ),
+      ...(meta ? ['', meta] : []),
       ...(models > 1 ? ['', words.models(models)] : []),
       ...(single.length > 0 ? ['', ...table(single)] : []),
-      ...(cluster.length > 0
-        ? [
-            '',
-            words.cluster(
-              words.where[headline.environment] ?? headline.environment,
-            ),
-            '',
-            ...table(cluster),
-          ]
-        : []),
+      ...(cluster.length > 0 ? ['', clusterLead, '', ...table(cluster)] : []),
     ].join('\n');
   });
   return [
     words.generated,
     '',
     words.remeasured,
+    '',
+    sections.join('\n\n'),
+  ].join('\n');
+}
+
+/** Multi-VM 1→2→3-node horizontal scaling table (`kind: 'scaling'`). */
+export function scalingBlock(locale, headlines) {
+  const words = WORDS[locale];
+  const headline = headlines.find(h =>
+    h.figures.some(figure => figure.kind === 'scaling'),
+  );
+  if (!headline) return words.generated;
+  const figures = headline.figures
+    .filter(figure => figure.kind === 'scaling')
+    .sort(
+      (a, b) =>
+        a.store.localeCompare(b.store) * -1 ||
+        String(a.scenario).localeCompare(String(b.scenario)) ||
+        a.nodes - b.nodes,
+    );
+  if (figures.length === 0) return words.generated;
+  const builds = [...new Set(figures.map(f => f.commit))].sort();
+  const baseByKey = new Map();
+  for (const f of figures) {
+    if (f.nodes === 1 && Number.isFinite(f.value) && f.value > 0) {
+      baseByKey.set(`${f.store}:${f.scenario}:${f.keys ?? 'uniform'}`, f.value);
+    }
+  }
+  const rows = figures.map(f => {
+    const peak = Number.isFinite(f.value)
+      ? { value: f.value, clients: f.clients, lowerBound: f.lowerBound }
+      : undefined;
+    const base = baseByKey.get(
+      `${f.store}:${f.scenario}:${f.keys ?? 'uniform'}`,
+    );
+    const speedup = Number.isFinite(f.speedup)
+      ? `${f.speedup.toFixed(2)}×`
+      : base && Number.isFinite(f.value)
+        ? `${(f.value / base).toFixed(2)}×`
+        : '–';
+    const cells = [
+      STORES[f.store] ?? f.store,
+      words.nodes(f.nodes),
+      f.scenario,
+      words.keys[f.keys] ?? f.keys ?? 'uniform',
+      cell(words, peak),
+      cell(words, f.sustainable ?? undefined),
+      speedup,
+      [cpuName(f.cpu), words.jdk(f.jdk), `\`${f.commit}\``].join(
+        words.separator,
+      ),
+    ];
+    return `| ${cells.map(text => String(text).replaceAll('|', '\\|')).join(' | ')} |`;
+  });
+  const meta = metadataLine(words, headline.metadata);
+  return [
+    words.generated,
+    '',
+    words.title(
+      headline,
+      words.environments[headline.environment] ?? headline.environment,
+      builds,
+    ),
+    ...(meta ? ['', meta] : []),
+    '',
+    words.scalingNote,
+    '',
+    words.scalingHead,
+    '| --- | ---: | --- | --- | --- | --- | ---: | --- |',
+    ...rows,
+  ].join('\n');
+}
+
+const HA_DIMENSIONS = ['bus', 'store', 'zone'];
+
+/** Decoupled distributed HA & multi-AZ comparison tables from `gcp-ha` (`kind: 'ha'`). */
+export function haBlock(locale, headlines) {
+  const words = WORDS[locale];
+  const headline =
+    headlines.find(h => h.report === 'gcp-ha') ??
+    headlines.find(h => h.figures.some(figure => figure.kind === 'ha'));
+  if (!headline) return words.generated;
+  const figures = headline.figures.filter(figure => figure.kind === 'ha');
+  if (figures.length === 0) return words.generated;
+  const builds = [...new Set(figures.map(f => f.commit))].sort();
+  const meta = metadataLine(words, headline.metadata);
+  const msText = v =>
+    Number.isFinite(v)
+      ? `${v.toLocaleString('en-US', { maximumFractionDigits: 2 })} ms`
+      : '–';
+  const sections = [];
+  for (const dimension of HA_DIMENSIONS) {
+    const group = figures.filter(f => f.dimension === dimension);
+    if (group.length === 0) continue;
+    const desc = words.haDimensions[dimension];
+    const rows = group.map(f => {
+      const config =
+        f.replicaTopology ??
+        [f.storeTopology, f.busTopology, f.zoneTopology]
+          .filter(Boolean)
+          .join(words.separator) ??
+        f.label;
+      const peakCell = Number.isFinite(f.value)
+        ? cell(words, {
+            value: f.value,
+            clients: f.clients,
+            lowerBound: f.lowerBound,
+            loop: f.rate ? 'open' : 'closed',
+          })
+        : '–';
+      const sustainCell = f.sustainable ? cell(words, f.sustainable) : '–';
+      const p50 = f.p50Ms ?? f.sustainable?.p50Ms;
+      const p99 = f.p99Ms ?? f.sustainable?.p99Ms;
+      const cells = [
+        STORES[f.store] ?? f.store,
+        f.scenario,
+        config || f.label,
+        f.durability ?? '–',
+        peakCell,
+        sustainCell,
+        msText(p50),
+        msText(p99),
+      ];
+      return `| ${cells.map(text => String(text).replaceAll('|', '\\|')).join(' | ')} |`;
+    });
+    sections.push(
+      [
+        `**${desc.title}**`,
+        '',
+        desc.note,
+        '',
+        words.haHead,
+        '| --- | --- | --- | --- | --- | --- | ---: | ---: |',
+        ...rows,
+      ].join('\n'),
+    );
+  }
+  return [
+    words.generated,
+    '',
+    words.title(
+      headline,
+      words.environments[headline.environment] ?? headline.environment,
+      builds,
+    ),
+    ...(meta ? ['', meta] : []),
+    '',
+    words.haNote,
     '',
     sections.join('\n\n'),
   ].join('\n');
@@ -305,12 +553,16 @@ const environmentBlock = environment => (locale, headlines) =>
 
 /**
  * The blocks a page may hold, by name: each writes its table, in a locale, from the headlines. `snapshots` holds every
- * snapshot's; `m5max` the workstation's; the recovery report's (docs-recovery.mjs) and the sizing report's (docs-capacity.mjs) theirs. No page quotes an Actions
+ * snapshot's; `m5max` the workstation's; `gcp`, `gcp-scaling` and `gcp-ha` the multi-VM GCP reports'; the recovery
+ * report's (docs-recovery.mjs) and the sizing report's (docs-capacity.mjs) theirs. No page quotes an Actions
  * run: Actions is the guard run (a head's paired ratios against a baseline).
  */
 export const BLOCKS = {
   snapshots: performanceBlock,
   m5max: environmentBlock('m5max'),
+  gcp: environmentBlock('gcp'),
+  'gcp-scaling': scalingBlock,
+  'gcp-ha': haBlock,
   'recovery-leases': leasesBlock,
   'recovery-handover': handoverBlock,
   'recovery-bound': boundBlock,
@@ -319,6 +571,7 @@ export const BLOCKS = {
   'capacity-cold': coldBlock,
   'capacity-light': lightBlock,
   'capacity-cluster': clusterBlock,
+  'capacity-hyperdisk': hyperdiskBlock,
 };
 
 const BLOCK = /<!-- performance:begin ([^\s]*) -->|<!-- performance:end -->/g;
@@ -331,6 +584,10 @@ const WHERE = {
   harness: commit => `\`${commit}\``,
   cpu: cpu => cpuName(cpu),
   jdk: jdk => jdk,
+  topology: value => value,
+  storage: value => value,
+  durability: value => value,
+  replicaTopology: value => value,
 };
 
 /** How many CPUs a taskset list names: `0-2` is 3, `3` is 1, `0,2-3` is 3. */
@@ -454,11 +711,13 @@ function quotingPages(root, dir) {
 }
 
 /** The headlines of the reports present in `root`, as their data gives them, in the page's order. */
-export function headlinesOf(root) {
-  const present = new Set(reportsIn(root).map(headlinePath));
-  return HEADLINES.filter(path => present.has(path)).map(path =>
-    checkedHeadline(headlineOf(root, path.split('/').at(-2)), path),
-  );
+export function headlinesOf(root, { environment = ACTIVE_ENVIRONMENT } = {}) {
+  const present = new Set(reportsIn(root, { environment }).map(headlinePath));
+  return headlinesFor(environment)
+    .filter(path => present.has(path))
+    .map(path =>
+      checkedHeadline(headlineOf(root, path.split('/').at(-2)), path),
+    );
 }
 
 /**
@@ -467,8 +726,8 @@ export function headlinesOf(root) {
  * figures written; and each report's headline.json (bench-headline.mjs): docs-reference.mjs writes and checks them
  * together.
  */
-export function performancePages(root) {
-  const headlines = headlinesOf(root);
+export function performancePages(root, options) {
+  const headlines = headlinesOf(root, options);
   const pages = {};
   for (const [locale, dir] of Object.entries(DOCS)) {
     const paths = new Set([PAGES[locale], ...quotingPages(root, dir)]);
@@ -479,5 +738,5 @@ export function performancePages(root) {
       pages[path] = withFigures(text, locale, headlines, path);
     }
   }
-  return { ...headlineFiles(root), ...pages };
+  return { ...headlineFiles(root, options), ...pages };
 }

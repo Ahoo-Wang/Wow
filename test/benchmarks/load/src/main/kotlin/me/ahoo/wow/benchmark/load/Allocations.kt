@@ -22,33 +22,67 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import javax.management.remote.JMXConnector
 import javax.management.remote.JMXConnectorFactory
 import javax.management.remote.JMXServiceURL
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The heap allocations of another JVM on this machine, read with the JDK alone: the Attach API starts the JVM's local
- * management agent (or finds it started), and its `ThreadMXBean` answers the bytes all its threads, the finished ones
- * included, allocated since it started (JDK 21), and its collectors and heap ([Reader.readGc]: each collector's count
- * and time, the heap used and committed), so a run reads its servers' GC at the phase's edges over the same
- * connection and needs no `jstat` process (#8664). [connect] attaches once, before the measured phase (B.O-2: starting
- * the agent costs the target a moment); each read after is one call over the open connection, which waits at most
- * [READ_TIMEOUT] for the answer: a call whose answer the connection lost hung for minutes, past the run's drain
- * (#7109).
+ * The heap allocations, collectors, heap usage, and process CPU time of another JVM, read with the JDK alone:
+ * either locally via the Attach API ([connect] with a PID) or remotely over JMX RMI ([connect] with a [JmxTarget],
+ * `--jmx-targets=<name:host:port,...>`).
+ *
+ * `ThreadMXBean` answers the bytes all threads (finished ones included) allocated since the JVM started (JDK 21),
+ * `GarbageCollectorMXBean` and `MemoryMXBean` answer collector counts/times and heap used/committed ([Reader.readGc]),
+ * and `OperatingSystemMXBean.processCpuTime` answers cumulative JVM process CPU time ([Reader.readProcessCpuSeconds]).
+ *
+ * Connections open once, before the measured phase (B.O-2); each read after is one call over the open connection,
+ * waiting at most [READ_TIMEOUT] so a dropped connection never hangs a run past its drain (#7109).
  */
 object Allocations {
     /** How long a read waits for the JVM's answer before it gives the figure up. */
     val READ_TIMEOUT: Duration = 5.seconds
 
+    private const val MAX_PORT = 65_535
+    private const val NANOS_PER_SECOND = 1_000_000_000.0
+
+    /** A remote JVM's JMX RMI target (`<name>:<host>:<port>`). */
+    data class JmxTarget(val name: String, val host: String, val port: Int) {
+        init {
+            require(name.isNotBlank()) { "JMX target name must not be blank." }
+            require(host.isNotBlank()) { "JMX target host must not be blank." }
+            require(port in 1..MAX_PORT) { "JMX target port must be in 1..$MAX_PORT, got $port." }
+        }
+
+        val serviceUrl: String get() = "service:jmx:rmi:///jndi/rmi://$host:$port/jmxrmi"
+
+        companion object {
+            /** Parses `<name>:<host>:<port>`, e.g. `node-1:10.128.0.22:19999`. */
+            fun parse(spec: String): JmxTarget {
+                val firstColon = spec.indexOf(':')
+                val lastColon = spec.lastIndexOf(':')
+                require(firstColon > 0 && lastColon > firstColon && lastColon < spec.length - 1) {
+                    "Invalid JMX target '$spec': expected <name>:<host>:<port>."
+                }
+                val name = spec.substring(0, firstColon).trim()
+                val host = spec.substring(firstColon + 1, lastColon).trim()
+                val port = spec.substring(lastColon + 1).trim().toIntOrNull()
+                    ?: throw IllegalArgumentException("Invalid port in JMX target '$spec'.")
+                return JmxTarget(name, host, port)
+            }
+        }
+    }
+
     /**
-     * An open connection to one JVM's `ThreadMXBean`, whose [allocated] call each [read] makes on a thread of its own,
-     * waiting at most [timeout]. A read that fails or does not answer in time gives no figure, and [missing] says why.
+     * An open connection to one JVM's platform MXBeans, whose calls each run on a dedicated daemon thread, waiting
+     * at most [timeout]. A read that fails or does not answer in time gives no figure, and [missing] says why.
      */
     class Reader internal constructor(
         private val connector: AutoCloseable,
         private val allocated: () -> Long,
         private val collected: () -> Gc = { error("no collector beans") },
+        private val processCpuTime: () -> Long = { -1L },
         private val timeout: Duration = READ_TIMEOUT,
     ) : AutoCloseable {
         /** Why the last read gave no figure; null while every read answered. */
@@ -64,6 +98,12 @@ object Allocations {
 
         /** The collectors and the heap now, or null when the read failed or did not answer in time. */
         fun readGc(): Gc? = timed("collector", collected)
+
+        /** Cumulative JVM process CPU time in nanoseconds, or null when unavailable or the read failed/timed out. */
+        fun readProcessCpuTime(): Long? = timed("process CPU", processCpuTime)?.takeIf { it >= 0L }
+
+        /** Cumulative JVM process CPU time in seconds, or null when unavailable or the read failed/timed out. */
+        fun readProcessCpuSeconds(): Double? = readProcessCpuTime()?.let { it / NANOS_PER_SECOND }
 
         private fun <T : Any> timed(what: String, read: () -> T): T? {
             val call = calls.submit(Callable { read() })
@@ -130,25 +170,62 @@ object Allocations {
         } finally {
             vm.detach()
         }
-        val connector = JMXConnectorFactory.connect(JMXServiceURL(address))
+        connectUrl(address, "pid $pid")
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+        System.err.println("[alloc] cannot attach to pid $pid: $failure")
+        null
+    }
+
+    /** Connects to a remote JVM over JMX RMI (`service:jmx:rmi:///jndi/rmi://<host>:<port>/jmxrmi`). */
+    fun connect(target: JmxTarget): Reader? =
+        connectUrl(target.serviceUrl, "${target.name} (${target.host}:${target.port})")
+
+    /** Connects to a JVM given its full JMX service URL. */
+    fun connectUrl(url: String, label: String = url): Reader? = try {
+        val connector = JMXConnectorFactory.connect(JMXServiceURL(url))
+        try {
+            readerOf(connector)
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+            runCatching { connector.close() }
+            throw failure
+        }
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+        System.err.println("[alloc] cannot connect to $label: $failure")
+        null
+    }
+
+    private fun readerOf(connector: JMXConnector): Reader {
+        val connection = connector.mBeanServerConnection
         val bean = ManagementFactory.newPlatformMXBeanProxy(
-            connector.mBeanServerConnection,
+            connection,
             ManagementFactory.THREAD_MXBEAN_NAME,
             com.sun.management.ThreadMXBean::class.java,
         )
-        val connection = connector.mBeanServerConnection
         val collectors = ManagementFactory.getPlatformMXBeans(connection, GarbageCollectorMXBean::class.java)
         val memory = ManagementFactory.newPlatformMXBeanProxy(
             connection,
             ManagementFactory.MEMORY_MXBEAN_NAME,
             MemoryMXBean::class.java,
         )
-        Reader(connector, { bean.totalThreadAllocatedBytes }, {
-            val heap = memory.heapMemoryUsage
-            Gc(collectors.associate { it.name to (it.collectionCount to it.collectionTime) }, heap.used, heap.committed)
-        })
-    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-        System.err.println("[alloc] cannot attach to pid $pid: $failure")
-        null
+        val os = runCatching {
+            ManagementFactory.newPlatformMXBeanProxy(
+                connection,
+                ManagementFactory.OPERATING_SYSTEM_MXBEAN_NAME,
+                com.sun.management.OperatingSystemMXBean::class.java,
+            )
+        }.getOrNull()
+        return Reader(
+            connector = connector,
+            allocated = { bean.totalThreadAllocatedBytes },
+            collected = {
+                val heap = memory.heapMemoryUsage
+                Gc(
+                    collectors.associate { it.name to (it.collectionCount to it.collectionTime) },
+                    heap.used,
+                    heap.committed
+                )
+            },
+            processCpuTime = { os?.processCpuTime ?: -1L },
+        )
     }
 }

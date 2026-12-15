@@ -28,6 +28,49 @@ export const SCHEMA = 'wow-headline/1';
 export const REPORTS_DIR = 'test/benchmarks/results/reports';
 
 /**
+ * The active benchmark report environment quoted by the documentation (`m5max` or `gcp`).
+ * Flipping this single constant switches `docs-performance.mjs`, `docs-capacity.mjs` and
+ * `docs-recovery.mjs` together once GCP reports are committed.
+ */
+export const ACTIVE_ENVIRONMENT = 'm5max';
+
+/** The report names belonging to each benchmark environment, in the documentation's order. */
+export const REPORT_SETS = {
+  m5max: ['m5max-snapshot', 'm5max-axon', 'm5max-capacity', 'm5max-recovery'],
+  gcp: [
+    'gcp-snapshot',
+    'gcp-axon',
+    'gcp-capacity',
+    'gcp-recovery',
+    'gcp-idle',
+    'gcp-ha',
+  ],
+};
+
+/** The report names belonging to `environment` (defaults to ACTIVE_ENVIRONMENT). */
+export function reportSet(environment = ACTIVE_ENVIRONMENT) {
+  const reports = REPORT_SETS[environment];
+  if (!reports) {
+    throw new Error(
+      `unknown report environment ${environment} (${Object.keys(REPORT_SETS).join(', ')})`,
+    );
+  }
+  return reports;
+}
+
+/** Multi-VM environment metadata fields carried on `wow-headline/1` when a report records them. */
+export const ENVIRONMENT_METADATA_KEYS = [
+  'topology',
+  'zone',
+  'machines',
+  'vpcRttMs',
+  'storage',
+  'durability',
+  'pool',
+  'replicaTopology',
+];
+
+/**
  * The reports the documentation quotes, each with its environment and the runs its directories hold. A run id is the
  * report's own (its Setup or Data section names it); headline.test.mjs checks that the report still says it.
  */
@@ -58,10 +101,40 @@ export const REPORTS = {
     },
     read: recovery,
   },
+  'gcp-snapshot': {
+    environment: 'gcp',
+    read: m5maxSnapshot,
+  },
+  'gcp-axon': {
+    environment: 'gcp',
+    read: axonComparison,
+  },
+  'gcp-capacity': {
+    environment: 'gcp',
+    read: m5maxCapacity,
+  },
+  'gcp-recovery': {
+    environment: 'gcp',
+    read: recovery,
+  },
+  'gcp-idle': {
+    environment: 'gcp',
+    read: idleReport,
+  },
+  'gcp-ha': {
+    environment: 'gcp',
+    read: haReport,
+  },
 };
 
 /** The M5 Max's CPU, which its runs do not record (`runner.cpu` is `unknown` there): the reports' Setup tables say it. */
 export const M5MAX = 'Apple M5 Max, 18 cores, 64 GB';
+
+/** Default CPU model for GCP C3 (Sapphire Rapids) VMs when a suite does not record one. */
+export const GCP_CPU = 'Intel(R) Xeon(R) Platinum 8481C';
+
+const defaultCpuFor = report =>
+  REPORTS[report]?.environment === 'gcp' ? GCP_CPU : M5MAX;
 
 const STORES = { postgres: 'postgres', mongo: 'mongo' };
 
@@ -84,13 +157,13 @@ function suitesIn(dir) {
  * suite's `cpus`, taskset lists: `server` the node and every store or bus without CPUs of its own, `load` the load
  * generator), the run when there is one, and the file in the repository.
  */
-function provenance(suite, source, run) {
+function provenance(suite, source, run, report) {
   return {
     commit: suite.refs?.headSha?.slice(0, 10),
     cpu:
       suite.runner?.cpu && suite.runner.cpu !== 'unknown'
         ? suite.runner.cpu
-        : M5MAX,
+        : defaultCpuFor(report),
     ...(suite.cpus ? { cpus: suite.cpus } : {}),
     jdk: jdkOf(suite.runner?.jdk),
     ...(run ? { run } : {}),
@@ -115,24 +188,192 @@ export function jdkOf(text) {
 const round = (value, digits = 1) =>
   Number.isFinite(value) ? Number(value.toFixed(digits)) : undefined;
 
+/** Optional multi-VM environment metadata carried on a figure when present. */
+function optionalFigureMeta(source) {
+  const fields = [
+    'pool',
+    'storage',
+    'durability',
+    'topology',
+    'replicaTopology',
+    'machines',
+    'vpcRttMs',
+    'storeMachine',
+    'heap',
+    'transport',
+  ];
+  const out = {};
+  for (const key of fields) {
+    if (source?.[key] !== undefined) out[key] = source[key];
+  }
+  return out;
+}
+
+/** Parses a `k=v, k2=v2` or JSON value from an environment.txt line. */
+function parseStructuredValue(raw) {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return trimmed;
+    }
+  }
+  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed);
+  if (trimmed.includes('=')) {
+    const entries = trimmed
+      .split(/[,;]+/)
+      .map(part => part.trim())
+      .filter(Boolean);
+    if (entries.every(part => /^[^=\s]+=/.test(part))) {
+      return Object.fromEntries(
+        entries.map(part => {
+          const at = part.indexOf('=');
+          const value = part.slice(at + 1).trim();
+          return [
+            part.slice(0, at).trim(),
+            /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : value,
+          ];
+        }),
+      );
+    }
+  }
+  return trimmed;
+}
+
 /**
- * The M5 Max snapshot: each sweep and fixed run of its sessions (`summary.json`, summarize.py's), with every step for
- * the curve. A measurement summarize.py set aside (a void attempt) is not quoted.
+ * Multi-VM environment metadata for a report, merged from `environment.txt`, `summary.json.metadata`, and
+ * `environment.json` (in increasing priority). Returns undefined when a report records none (e.g. `m5max-*`).
+ */
+export function readEnvironmentMetadata(root, report) {
+  const dir = join(root, REPORTS_DIR, report);
+  const meta = {};
+  const txtPath = join(dir, 'environment.txt');
+  if (existsSync(txtPath)) {
+    const keyMap = {
+      topology: ['topology'],
+      zone: ['zone', 'zones'],
+      machines: ['machines'],
+      vpcRttMs: ['vpcRttMs', 'vpc rtt ms', 'vpc-rtt-ms'],
+      storage: ['storage'],
+      durability: ['durability'],
+      pool: ['pool'],
+      replicaTopology: ['replicaTopology', 'replica topology'],
+    };
+    for (const [target, aliases] of Object.entries(keyMap)) {
+      for (const alias of aliases) {
+        const value = environmentLine(txtPath, alias);
+        if (value !== undefined) {
+          meta[target] = parseStructuredValue(value);
+          break;
+        }
+      }
+    }
+    const machineRoles = {};
+    for (const role of ['load', 'app', 'store', 'bus', 'aux']) {
+      const value = environmentLine(txtPath, `machine.${role}`);
+      if (value !== undefined) machineRoles[role] = value;
+    }
+    if (
+      Object.keys(machineRoles).length > 0 &&
+      typeof meta.machines !== 'object'
+    ) {
+      meta.machines = machineRoles;
+    }
+  }
+  const summaryPath = join(dir, 'summary.json');
+  if (existsSync(summaryPath)) {
+    const summaryMeta = readJson(summaryPath).metadata;
+    if (summaryMeta && typeof summaryMeta === 'object') {
+      for (const key of ENVIRONMENT_METADATA_KEYS) {
+        if (summaryMeta[key] !== undefined) meta[key] = summaryMeta[key];
+      }
+    }
+  }
+  const jsonPath = join(dir, 'environment.json');
+  if (existsSync(jsonPath)) {
+    const envJson = readJson(jsonPath);
+    for (const key of ENVIRONMENT_METADATA_KEYS) {
+      if (envJson[key] !== undefined) meta[key] = envJson[key];
+    }
+  }
+  return Object.keys(meta).length > 0 ? meta : undefined;
+}
+
+/** Resolves the CPU model recorded for a report directory (M5MAX for `m5max`, recorded or GCP_CPU for `gcp`). */
+function environmentCpu(envPath, report, reportDir) {
+  if (REPORTS[report]?.environment === 'm5max') return M5MAX;
+  const jsonPath = reportDir ? join(reportDir, 'environment.json') : undefined;
+  if (jsonPath && existsSync(jsonPath)) {
+    const cpu = readJson(jsonPath).cpu;
+    if (cpu && cpu !== 'unknown') return cpu;
+  }
+  const recorded = environmentLine(envPath, 'cpu');
+  if (recorded && recorded !== 'unknown') return recorded;
+  return defaultCpuFor(report);
+}
+
+/**
+ * A snapshot report (`m5max-snapshot` or `gcp-snapshot`): each sweep and scaling entry of its sessions
+ * (`summary.json`, summarize.py's), with every step for the curve. A measurement summarize.py set aside
+ * (a void attempt) is not quoted.
  */
 export function m5maxSnapshot(root, report) {
-  const path = join(root, REPORTS_DIR, report, 'summary.json');
+  const reportDir = join(root, REPORTS_DIR, report);
+  const path = join(reportDir, 'summary.json');
   if (!existsSync(path)) return [];
   const summary = readJson(path);
-  const environment = join(root, REPORTS_DIR, report, 'environment.txt');
+  const environment = join(reportDir, 'environment.txt');
   // The build measured is the server's: another commit's (arm-install.sh) when the harness ran on a newer checkout.
   const commit =
     environmentLine(environment, 'server build')?.slice(0, 10) ??
-    environmentCommit(environment);
-  const jdk = jdkOf(environmentLine(environment, 'jdk'));
+    environmentCommit(environment) ??
+    summary.commit?.slice(0, 10);
+  const jdk = jdkOf(environmentLine(environment, 'jdk') ?? summary.jdk);
+  const cpu = environmentCpu(environment, report, reportDir);
   const figures = [];
-  for (const [label, m] of Object.entries(summary.measurements)) {
+  const toScalingFigure = (label, m) => {
+    const store = STORES[m.backend ?? m.store] ?? m.backend ?? m.store;
+    const nodes = Number(m.nodes) || 1;
+    const from = {
+      commit: m.commit?.slice(0, 10) ?? commit,
+      cpu: m.cpu ?? cpu,
+      jdk: m.jdk ? jdkOf(m.jdk) : jdk,
+      source: m.source ?? `${report}/${label}`,
+    };
+    return {
+      id: `scaling.${store}.${nodes}.${label.split('/').pop()}`,
+      kind: 'scaling',
+      store,
+      nodes,
+      scenario: m.scenario,
+      keys: m.keys ?? 'uniform',
+      value: round(m.peak?.throughput ?? m.throughput ?? m.value),
+      clients: m.peak?.clients ?? m.clients,
+      lowerBound: Boolean(m.peak?.lowerBound ?? m.lowerBound),
+      sustainable: m.sustainable
+        ? {
+            value: round(m.sustainable.throughput ?? m.sustainable.value),
+            clients: m.sustainable.clients,
+            p50Ms: round(m.sustainable.p50Ms, 2),
+            p99Ms: round(m.sustainable.p99Ms),
+          }
+        : null,
+      ...(m.speedup !== undefined ? { speedup: round(m.speedup, 2) } : {}),
+      ...optionalFigureMeta(m),
+      ...from,
+    };
+  };
+  for (const [label, m] of Object.entries(summary.measurements ?? {})) {
     if (m.setAside) continue;
-    const from = { commit, cpu: M5MAX, jdk, source: `${report}/${label}` };
+    const from = {
+      commit: m.commit?.slice(0, 10) ?? commit,
+      cpu: m.cpu ?? cpu,
+      jdk: m.jdk ? jdkOf(m.jdk) : jdk,
+      source: `${report}/${label}`,
+    };
     const store = STORES[m.backend] ?? m.backend;
     const nodes = Number(m.nodes) || 1;
     if (m.kind === 'sweep') {
@@ -165,12 +406,29 @@ export function m5maxSnapshot(root, report) {
         })),
         disturbed: m.disturbed,
         void: m.void,
+        ...optionalFigureMeta(m),
         ...from,
       });
+    } else if (m.kind === 'scaling') {
+      figures.push(toScalingFigure(label, m));
+    }
+  }
+  if (summary.scaling && typeof summary.scaling === 'object') {
+    const entries = Array.isArray(summary.scaling)
+      ? summary.scaling.map((m, i) => [
+          m.label ?? `${(m.scenario ?? 'run').toLowerCase()}-${i + 1}`,
+          m,
+        ])
+      : Object.entries(summary.scaling);
+    for (const [label, m] of entries) {
+      if (m.setAside) continue;
+      figures.push(toScalingFigure(label, m));
     }
   }
   return figures;
 }
+
+export const snapshotReport = m5maxSnapshot;
 
 /** The runner image of the migration rehearsal's jobs, whose CPU model the runs do not record. */
 export const REHEARSAL_IMAGE = 'GitHub Actions ubuntu-26.04';
@@ -181,17 +439,24 @@ export const REHEARSAL_IMAGE = 'GitHub Actions ubuntu-26.04';
  * orders ran on Actions runners, one figure per job.
  */
 export function recovery(root, report) {
-  const path = join(root, REPORTS_DIR, report, 'summary.json');
+  const reportDir = join(root, REPORTS_DIR, report);
+  const path = join(reportDir, 'summary.json');
   if (!existsSync(path)) return [];
   const summary = readJson(path);
+  const reportEnv = REPORTS[report]?.environment ?? 'm5max';
+  const reportCpu = environmentCpu(
+    join(reportDir, 'environment.txt'),
+    report,
+    reportDir,
+  );
   const figures = [];
   for (const [arm, a] of Object.entries(summary.lostLeases ?? {})) {
     const all = a.rounds.every(r => r.back === r.lost);
     figures.push({
       id: `lost-leases.${arm}`,
       kind: 'lost-leases',
-      store: 'mongo',
-      nodes: 1,
+      store: a.store ?? 'mongo',
+      nodes: a.nodes ?? 1,
       lost: a.rounds[0]?.lost,
       firstBackSeconds: secondsRange(a.rounds.map(r => r.firstBackMs)),
       lastBackSeconds: all
@@ -201,28 +466,31 @@ export function recovery(root, report) {
       rounds: a.rounds.length,
       commit: a.commit,
       changed: a.changed,
-      environment: 'm5max',
-      cpu: M5MAX,
+      environment: a.environment ?? reportEnv,
+      cpu: a.cpu ?? reportCpu,
       jdk: a.jdk,
+      ...optionalFigureMeta(a),
       source: `${report}/lost-leases`,
     });
   }
   for (const [arm, a] of Object.entries(summary.handover ?? {})) {
-    const [store, build] = arm.split('-');
+    const [store, ...rest] = arm.split('-');
+    const build = rest.join('-');
     figures.push({
       id: `handover.${store}.${build}`,
       kind: 'handover',
       store,
-      nodes: 3,
+      nodes: a.nodes ?? 3,
       failedWaits: a.rounds.map(r => r.failedWaits),
       sent: a.rounds.map(r => r.sent),
       p99Ms: range(a.rounds.map(r => r.p99Ms)),
       rounds: a.rounds.length,
       commit: a.commit,
       changed: a.changed,
-      environment: 'm5max',
-      cpu: M5MAX,
+      environment: a.environment ?? reportEnv,
+      cpu: a.cpu ?? reportCpu,
       jdk: a.jdk,
+      ...optionalFigureMeta(a),
       source: `${report}/handover`,
     });
   }
@@ -370,13 +638,27 @@ export function storeCountersPerCommand(result, store) {
     : { commits: per('transactions_committed'), walBytes: null };
 }
 
-/** A run's CPU per command in milliseconds, by who used it: the node, the store's container, Kafka's, and all three. */
-function cpuPerCommand(metrics, store) {
+/**
+ * A run's CPU per command in milliseconds, by who used it: the node, the store's container(s), Kafka's, and all three.
+ * Multi-node container keys (`mongo-1..3`, `postgres-1..2`, `kafka-1..3`) are summed beside single-node keys.
+ */
+export function cpuPerCommand(metrics, store) {
   const per = cores =>
     metrics.throughput > 0
       ? round((cores * 1000) / metrics.throughput, 3)
       : null;
-  const container = name => (metrics.containers?.[name] ?? 0) / 100;
+  const container = prefix => {
+    let pct = 0;
+    for (const [name, value] of Object.entries(metrics.containers ?? {})) {
+      if (
+        (name === prefix || name.startsWith(`${prefix}-`)) &&
+        Number.isFinite(value)
+      ) {
+        pct += value;
+      }
+    }
+    return pct / 100;
+  };
   return {
     nodeMs: per(metrics.serverCores ?? 0),
     storeMs: per(container(store)),
@@ -385,17 +667,22 @@ function cpuPerCommand(metrics, store) {
   };
 }
 
+/** Additional capacity items present on GCP reports (Hyperdisk vs Local NVMe calibration, horizontal scaling). */
+export const GCP_CAPACITY_ITEMS = ['hyperdisk', 'scaling'];
+
 /**
- * The M5 Max sizing report (#8744): E3 at light fixed rates (`light`), a million accounts with nothing cached
- * (`cold`), the sustainable rates found by bisection (`sustainable`), and each scenario's CPU per command and store
- * counters at stated rates, with every reading of it (`cost`, `cost-2`). Each figure carries its window's verdict,
- * so a page quotes only the measurements the window judged ok. A suite whose name marks it a trial is left out.
+ * A sizing report (`m5max-capacity` or `gcp-capacity`): E3 at light fixed rates (`light`), a million accounts with
+ * nothing cached (`cold`), the sustainable rates found by bisection (`sustainable`), each scenario's CPU per command
+ * and store counters at stated rates (`cost`, `cost-2`), 3-node steady & handover (`e5`, `e5-2`), and (when present)
+ * Hyperdisk vs Local NVMe calibration (`hyperdisk`) and 1→2→3-node horizontal scaling (`scaling`). Each figure carries
+ * its window's verdict, so a page quotes only the measurements the window judged ok. A suite whose name marks it a
+ * trial is left out.
  */
 export function m5maxCapacity(root, report) {
   const base = join(root, REPORTS_DIR, report);
   const figures = [];
   const costs = new Map();
-  for (const item of CAPACITY_ITEMS) {
+  for (const item of [...CAPACITY_ITEMS, ...GCP_CAPACITY_ITEMS]) {
     const dir = join(base, item);
     if (!existsSync(dir)) continue;
     const environment = join(dir, 'environment.txt');
@@ -403,6 +690,7 @@ export function m5maxCapacity(root, report) {
       environmentLine(environment, 'server build')?.slice(0, 10) ??
       environmentCommit(environment);
     const jdk = jdkOf(environmentLine(environment, 'jdk'));
+    const cpu = environmentCpu(environment, report, base);
     const verdicts = windowVerdicts(join(dir, 'window.md'));
     for (const name of suitesIn(dir).filter(suite => !/-trial$/.test(suite))) {
       const suite = readJson(join(dir, name, 'suite.json'));
@@ -410,13 +698,71 @@ export function m5maxCapacity(root, report) {
         STORES[suite.arms?.[0]?.backend] ?? suite.arms?.[0]?.backend;
       const from = run => ({
         commit,
-        cpu: M5MAX,
+        cpu,
         jdk,
         source: `${report}/${item}/${name}${run ? `/${run}` : ''}`,
       });
       const verdict = run => verdicts[`${name}/${run}`] ?? NOT_RECORDED;
       const ok = (suite.runs ?? []).filter(run => run.status === 'ok');
-      if (suite.kind === 'steps') {
+      const suiteMeta = optionalFigureMeta(suite);
+      if (item === 'hyperdisk' || suite.kind === 'hyperdisk') {
+        for (const run of ok) {
+          const storage = run.storage ?? suite.storage ?? name;
+          const storageSlug = String(storage)
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '');
+          const result = join(dir, name, run.dir ?? run.name, 'result.json');
+          figures.push({
+            id: `hyperdisk.${store}.${storageSlug}.${run.scenario.toLowerCase()}.${run.rate ?? run.clients ?? 'run'}`,
+            kind: 'hyperdisk',
+            store,
+            storage,
+            scenario: run.scenario,
+            ...(run.rate !== undefined ? { rate: run.rate } : {}),
+            ...(run.clients !== undefined ? { clients: run.clients } : {}),
+            value: round(run.metrics.throughput),
+            ok: run.metrics.ok,
+            failed: run.metrics.failed ?? 0,
+            lost: run.metrics.errors?.['generator-overload'] ?? 0,
+            p50Ms: round(run.metrics.p50, 2),
+            p99Ms: round(run.metrics.p99, 2),
+            ...cpuPerCommand(run.metrics, store),
+            ...storeCountersPerCommand(
+              existsSync(result) ? readJson(result) : undefined,
+              store,
+            ),
+            ...suiteMeta,
+            ...optionalFigureMeta(run),
+            verdict: verdict(run.dir ?? run.name),
+            ...from(run.dir ?? run.name),
+          });
+        }
+      } else if (item === 'scaling' || suite.kind === 'scaling') {
+        for (const run of ok) {
+          const nodes = Number(run.nodes ?? suite.nodes) || 1;
+          figures.push({
+            id: `scaling.${store}.${nodes}.${run.scenario.toLowerCase()}`,
+            kind: 'scaling',
+            store,
+            nodes,
+            scenario: run.scenario,
+            keys: run.keys ?? suite.distribution ?? 'uniform',
+            value: round(run.metrics.throughput),
+            ...(run.clients !== undefined ? { clients: run.clients } : {}),
+            lowerBound: Boolean(run.lowerBound),
+            p50Ms: round(run.metrics.p50, 2),
+            p99Ms: round(run.metrics.p99, 2),
+            ...(run.speedup !== undefined
+              ? { speedup: round(run.speedup, 2) }
+              : {}),
+            ...suiteMeta,
+            ...optionalFigureMeta(run),
+            verdict: verdict(run.dir ?? run.name),
+            ...from(run.dir ?? run.name),
+          });
+        }
+      } else if (suite.kind === 'steps') {
         for (const run of ok)
           figures.push({
             id: `light.${store}.${run.rate}`,
@@ -427,6 +773,7 @@ export function m5maxCapacity(root, report) {
             value: round(run.metrics.throughput),
             p50Ms: round(run.metrics.p50, 2),
             p99Ms: round(run.metrics.p99, 2),
+            ...suiteMeta,
             verdict: verdict(run.dir ?? run.name),
             ...from(run.dir ?? run.name),
           });
@@ -444,6 +791,7 @@ export function m5maxCapacity(root, report) {
             p50Ms: round(found.p50, 2),
             p99Ms: round(found.p99, 2),
             cpuMsPerOp: round(found.cpuMsPerOp, 3),
+            ...suiteMeta,
             verdict: verdict(found.run),
             ...from(found.run),
           });
@@ -461,6 +809,7 @@ export function m5maxCapacity(root, report) {
             p50Ms: round(run.metrics.p50, 2),
             p99Ms: round(run.metrics.p99, 2),
             ...cpuPerCommand(run.metrics, store),
+            ...suiteMeta,
             verdict: verdict(run.dir ?? run.name),
             ...from(run.dir ?? run.name),
           });
@@ -477,8 +826,9 @@ export function m5maxCapacity(root, report) {
               rate: run.rate,
               handover: run.handover === true,
               readings: [],
+              ...suiteMeta,
               commit,
-              cpu: M5MAX,
+              cpu,
               jdk,
               source: `${report}/${item}/${name}`,
             });
@@ -510,8 +860,9 @@ export function m5maxCapacity(root, report) {
               scenario: run.scenario,
               rate: run.rate,
               readings: [],
+              ...suiteMeta,
               commit,
-              cpu: M5MAX,
+              cpu,
               jdk,
               source: `${report}/${item}/${name}`,
             });
@@ -539,6 +890,180 @@ export function m5maxCapacity(root, report) {
   return [...figures, ...costs.values()];
 }
 
+export const capacityReport = m5maxCapacity;
+
+/**
+ * An idle store cost report (`gcp-idle`): each `<session>/idle.json` produced by `bench-idle.mjs`.
+ */
+export function idleReport(root, report) {
+  const reportDir = join(root, REPORTS_DIR, report);
+  if (!existsSync(reportDir)) return [];
+  const envPath = join(reportDir, 'environment.txt');
+  const fallbackCommit =
+    environmentLine(envPath, 'server build')?.slice(0, 10) ??
+    environmentCommit(envPath);
+  const fallbackJdk = jdkOf(environmentLine(envPath, 'jdk'));
+  const fallbackCpu = environmentCpu(envPath, report, reportDir);
+  const figures = [];
+  const entries = readdirSync(reportDir, { withFileTypes: true })
+    .filter(
+      entry =>
+        entry.isDirectory() &&
+        existsSync(join(reportDir, entry.name, 'idle.json')),
+    )
+    .map(entry => entry.name)
+    .sort();
+  for (const session of entries) {
+    const idle = readJson(join(reportDir, session, 'idle.json'));
+    const store = STORES[idle.backend] ?? idle.backend;
+    const nodes = Number(idle.nodes) || 1;
+    const parsedJdk = jdkOf(idle.jdk ?? idle.meta);
+    figures.push({
+      id: `idle.${store}.${nodes}.${session}`,
+      kind: 'idle',
+      session,
+      store,
+      nodes,
+      accounts: idle.accounts,
+      logHeadReadsPerSecond: round(idle.logHeadReadsPerSecond, 2),
+      logCounterReadsPerSecond: round(idle.logCounterReadsPerSecond, 2),
+      storeCpuWithNodes: round(idle.storeCpu?.withNodes, 2),
+      storeCpuWithoutNodes: round(idle.storeCpu?.withoutNodes, 2),
+      storeCpuAdded: round(idle.storeCpu?.added, 2),
+      commit: idle.commit?.slice(0, 10) ?? fallbackCommit,
+      cpu: idle.machine?.chip ?? fallbackCpu,
+      jdk: parsedJdk !== NOT_RECORDED ? parsedJdk : fallbackJdk,
+      source: `${report}/${session}/idle.json`,
+    });
+  }
+  return figures;
+}
+
+/**
+ * A distributed HA & multi-AZ report (`gcp-ha`): decoupled Kafka RF=3 bus replication (`dimension: 'bus'`),
+ * Store HA (`dimension: 'store'`), and cross-zone multi-AZ (`dimension: 'zone'`) comparisons from `summary.json`
+ * and/or `suite.json` directories.
+ */
+export function haReport(root, report) {
+  const reportDir = join(root, REPORTS_DIR, report);
+  if (!existsSync(reportDir)) return [];
+  const envPath = join(reportDir, 'environment.txt');
+  const defaultCommit =
+    environmentLine(envPath, 'server build')?.slice(0, 10) ??
+    environmentCommit(envPath);
+  const defaultJdk = jdkOf(environmentLine(envPath, 'jdk'));
+  const defaultCpu = environmentCpu(envPath, report, reportDir);
+  const figures = [];
+  const summaryPath = join(reportDir, 'summary.json');
+  if (existsSync(summaryPath)) {
+    const summary = readJson(summaryPath);
+    const entries = Object.entries(
+      summary.comparisons ?? summary.measurements ?? {},
+    );
+    for (const [label, m] of entries) {
+      if (m.setAside) continue;
+      if (m.kind && m.kind !== 'ha') continue;
+      const store = STORES[m.backend ?? m.store] ?? m.backend ?? m.store;
+      const dimension = m.dimension ?? 'store';
+      const slug = label.split('/').pop();
+      figures.push({
+        id: `ha.${dimension}.${store}.${slug}`,
+        kind: 'ha',
+        dimension,
+        label: m.label ?? slug,
+        store,
+        nodes: Number(m.nodes) || 3,
+        scenario: m.scenario,
+        keys: m.keys ?? 'uniform',
+        ...(m.storeTopology ? { storeTopology: m.storeTopology } : {}),
+        ...(m.busTopology ? { busTopology: m.busTopology } : {}),
+        ...(m.zoneTopology ? { zoneTopology: m.zoneTopology } : {}),
+        ...(m.rate !== undefined ? { rate: m.rate } : {}),
+        value: round(m.peak?.throughput ?? m.throughput ?? m.value),
+        ...(m.peak?.clients !== undefined || m.clients !== undefined
+          ? { clients: m.peak?.clients ?? m.clients }
+          : {}),
+        ...(m.peak?.lowerBound !== undefined || m.lowerBound !== undefined
+          ? { lowerBound: Boolean(m.peak?.lowerBound ?? m.lowerBound) }
+          : {}),
+        ...(m.sustainable
+          ? {
+              sustainable: {
+                value: round(m.sustainable.throughput ?? m.sustainable.value),
+                ...(m.sustainable.clients !== undefined
+                  ? { clients: m.sustainable.clients }
+                  : {}),
+                ...(m.sustainable.p50Ms !== undefined
+                  ? { p50Ms: round(m.sustainable.p50Ms, 2) }
+                  : {}),
+                ...(m.sustainable.p99Ms !== undefined
+                  ? { p99Ms: round(m.sustainable.p99Ms, 2) }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(m.p50Ms !== undefined ? { p50Ms: round(m.p50Ms, 2) } : {}),
+        ...(m.p99Ms !== undefined ? { p99Ms: round(m.p99Ms, 2) } : {}),
+        ...(m.failed !== undefined ? { failed: m.failed } : {}),
+        ...(m.verdict !== undefined ? { verdict: m.verdict } : {}),
+        ...optionalFigureMeta(m),
+        commit:
+          m.commit?.slice(0, 10) ??
+          defaultCommit ??
+          summary.commit?.slice(0, 10),
+        cpu: m.cpu ?? defaultCpu,
+        jdk: m.jdk
+          ? jdkOf(m.jdk)
+          : defaultJdk !== NOT_RECORDED
+            ? defaultJdk
+            : jdkOf(summary.jdk),
+        source: m.source ?? `${report}/${label}`,
+      });
+    }
+  }
+  const verdicts = windowVerdicts(join(reportDir, 'window.md'));
+  for (const name of suitesIn(reportDir)) {
+    const suite = readJson(join(reportDir, name, 'suite.json'));
+    if (suite.kind !== 'ha') continue;
+    const store = STORES[suite.arms?.[0]?.backend] ?? suite.arms?.[0]?.backend;
+    const dimension = suite.dimension ?? 'store';
+    const from = provenance(
+      suite,
+      `${report}/${name}/suite.json`,
+      undefined,
+      report,
+    );
+    for (const run of (suite.runs ?? []).filter(r => r.status === 'ok')) {
+      const slug = run.dir ?? run.name;
+      figures.push({
+        id: `ha.${dimension}.${store}.${name}.${slug}`,
+        kind: 'ha',
+        dimension,
+        label: run.label ?? suite.label ?? name,
+        store,
+        nodes: Number(run.nodes ?? suite.nodes) || 3,
+        scenario: run.scenario ?? suite.scenario,
+        keys: run.keys ?? suite.distribution ?? 'uniform',
+        ...(suite.storeTopology ? { storeTopology: suite.storeTopology } : {}),
+        ...(suite.busTopology ? { busTopology: suite.busTopology } : {}),
+        ...(suite.zoneTopology ? { zoneTopology: suite.zoneTopology } : {}),
+        ...(run.rate !== undefined ? { rate: run.rate } : {}),
+        value: round(run.metrics?.throughput),
+        p50Ms: round(run.metrics?.p50, 2),
+        p99Ms: round(run.metrics?.p99, 2),
+        failed: run.metrics?.failed ?? 0,
+        verdict: verdicts[`${name}/${slug}`] ?? 'ok',
+        ...optionalFigureMeta(suite),
+        ...optionalFigureMeta(run),
+        ...from,
+        commit: defaultCommit ?? from.commit,
+        source: `${report}/${name}/${slug}`,
+      });
+    }
+  }
+  return figures;
+}
+
 /**
  * An Axon comparison: per suite and sweep, Wow's peak and sustainable rate over Axon's, as the range bench.mjs gives
  * (peakRatio) with the larger arm's A/A spread (aaSpread) and the verdict a range within it is (level); and each
@@ -546,14 +1071,15 @@ export function m5maxCapacity(root, report) {
  */
 export function axonComparison(root, report) {
   const dir = join(root, REPORTS_DIR, report);
-  const run = REPORTS[report].runs?.[''];
+  const run = REPORTS[report]?.runs?.[''];
   const figures = [];
   for (const name of suitesIn(dir)) {
     const suite = readJson(join(dir, name, 'suite.json'));
     if (suite.kind !== 'sessions') continue;
     const [wow, axon] = suite.arms.map(arm => arm.id);
     if (!/wow/.test(wow) || !/axon/.test(axon)) continue;
-    const from = provenance(suite, `${report}/${name}/suite.json`, run);
+    const from = provenance(suite, `${report}/${name}/suite.json`, run, report);
+    const suiteMeta = optionalFigureMeta(suite);
     const built = serverBuild(join(dir, name), wow);
     // The servers' build names the figure; the checkout that ran them, when another commit, is its harness.
     if (built && built !== from.commit)
@@ -603,6 +1129,7 @@ export function axonComparison(root, report) {
           comparable,
           wow: arms[wow],
           axon: arms[axon],
+          ...suiteMeta,
           ...from,
         });
       }
@@ -626,6 +1153,7 @@ export function axonComparison(root, report) {
         bytesPerSnapshot: range(stored.map(s => s.bytesPerSnapshot)),
         readyMs: range(started.map(node => node.readyMs)),
         rssMbAtReady: range(started.map(node => node.rssKb / 1024)),
+        ...suiteMeta,
         ...from,
       });
     }
@@ -675,7 +1203,7 @@ export function reportModes(root, report) {
           walk(path, depth + 1);
       } else if (entry.name === 'suite.json')
         modes.add(readJson(path).measurement ?? 'diagnostic');
-      else if (entry.name === 'summary.json')
+      else if (entry.name === 'summary.json' || entry.name === 'idle.json')
         modes.add(readJson(path).mode ?? 'diagnostic');
     }
   };
@@ -684,8 +1212,9 @@ export function reportModes(root, report) {
 }
 
 /**
- * A report's headline: its name, its environment, its measurement mode, and its figures, each with its build, CPU
- * model and source. A report whose data mixes modes is refused by name: its figures would compare two (#8669).
+ * A report's headline: its name, its environment, its measurement mode, optional multi-VM environment metadata,
+ * and its figures, each with its build, CPU model and source. A report whose data mixes modes is refused by name:
+ * its figures would compare two (#8669).
  */
 export function headlineOf(root, report) {
   const { environment, read } = REPORTS[report];
@@ -695,10 +1224,12 @@ export function headlineOf(root, report) {
       `${report} mixes measurement modes (${modes.join(', ')}): a report's figures are of one mode`,
     );
   }
+  const metadata = readEnvironmentMetadata(root, report);
   return {
     schema: SCHEMA,
     report,
     environment,
+    ...(metadata ? { metadata } : {}),
     mode: modes[0],
     figures: read(root, report),
   };
@@ -711,19 +1242,26 @@ export const headlinePath = report => `${REPORTS_DIR}/${report}/headline.json`;
 export const headlineText = headline =>
   `${JSON.stringify(headline, null, 2)}\n`;
 
-/** The reports present in `root`: those the documentation quotes whose directory the tree has. */
-export const reportsIn = root =>
-  Object.keys(REPORTS).filter(report =>
+/**
+ * The reports present in `root`: those registered in REPORTS (or a specific environment set via `{ environment }`)
+ * whose directory the tree has.
+ */
+export const reportsIn = (root, { environment } = {}) => {
+  const candidates = environment
+    ? reportSet(environment)
+    : Object.keys(REPORTS);
+  return candidates.filter(report =>
     existsSync(join(root, REPORTS_DIR, report)),
   );
+};
 
 /**
  * Each report's headline.json as its data gives it, by path. docs-reference.mjs writes them with the pages
  * (`pnpm docs:reference`) and fails when one is not what its data gives.
  */
-export function headlineFiles(root) {
+export function headlineFiles(root, options) {
   return Object.fromEntries(
-    reportsIn(root).map(report => [
+    reportsIn(root, options).map(report => [
       headlinePath(report),
       headlineText(headlineOf(root, report)),
     ]),

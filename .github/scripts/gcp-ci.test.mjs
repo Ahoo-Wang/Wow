@@ -1320,23 +1320,198 @@ test('isGlobalOrRegionQuotaError distinguishes global/region-wide limits from pe
   assert.equal(isGlobalOrRegionQuotaError(''), false);
 });
 
-test('bench-cluster Terraform enforces internal-only VPC networking, compact placement, Local NVMe, and auto-delete backstop', () => {
+test('bench-cluster Terraform enforces internal-only VPC networking, compact placement, explicit NVMe/Hyperdisk layout, and 4h auto-delete backstop', () => {
   const tf = readFileSync(
     join(ROOT, '.github/gcp-ci/bench-cluster/main.tf'),
     'utf8',
   );
+  const vars = readFileSync(
+    join(ROOT, '.github/gcp-ci/bench-cluster/variables.tf'),
+    'utf8',
+  );
+  const outputs = readFileSync(
+    join(ROOT, '.github/gcp-ci/bench-cluster/outputs.tf'),
+    'utf8',
+  );
+  const readme = readFileSync(
+    join(ROOT, '.github/gcp-ci/bench-cluster/README.md'),
+    'utf8',
+  );
+
   // Zero 0.0.0.0/0 public firewall rules; SSH restricted exclusively to Google IAP.
   assert.doesNotMatch(tf, /"0\.0\.0\.0\/0"/);
   assert.match(tf, /source_ranges\s*=\s*\["35\.235\.240\.0\/20"\]/);
-  // Colocated placement for <0.2ms VPC RTT.
+  for (const port of [
+    '22',
+    '18080',
+    '19090',
+    '19999',
+    '5432',
+    '27017',
+    '27018',
+    '27019',
+    '9092',
+    '9093',
+    '29093',
+    '8123',
+    '9200',
+  ]) {
+    assert.ok(
+      tf.includes(`"${port}"`),
+      `bench_internal firewall must allow internal VPC port ${port}`,
+    );
+  }
+  assert.match(tf, /source_tags\s*=\s*\[local\.cluster_tag\]/);
+  assert.match(tf, /target_tags\s*=\s*\[local\.cluster_tag\]/);
+
+  // Single-zone colocated placement for <0.2ms VPC RTT; README matches us-central1-c.
   assert.match(tf, /collocation\s*=\s*"COLLOCATED"/);
-  // Dedicated Local NVMe SSD mounted as Docker data-root on data nodes.
+  assert.doesNotMatch(readme, /us-central1-a/);
+  assert.match(readme, /us-central1-c/);
+
+  // Explicit Local NVMe SSD lookup map covers 0 (non-lssd), 1 (c3d), 2 (c3-8), and 4 (c3-22) disks.
+  assert.match(tf, /"c3-standard-8-lssd"\s*=\s*2/);
+  assert.match(tf, /"c3-standard-22-lssd"\s*=\s*4/);
+  assert.match(tf, /"c3d-standard-8-lssd"\s*=\s*1/);
+  assert.match(tf, /endswith\(var\.store_machine_type, "-lssd"\) \? 1 : 0/);
   assert.match(tf, /scratch_disk"?\s*\{[\s\S]*interface\s*=\s*"NVME"/);
+  assert.match(tf, /mdadm --create --verbose \/dev\/md0 --level=0/);
   assert.match(tf, /"data-root": "\/mnt\/disks\/nvme0\/docker"/);
-  // Every VM carries a hard max_run_duration + DELETE backstop.
+
+  // Hyperdisk Balanced calibration mode attaches hyperdisk-balanced volume and mounts at /mnt/disks/nvme0.
+  assert.match(tf, /resource "google_compute_disk" "store_data"/);
+  assert.match(tf, /type\s*=\s*"hyperdisk-balanced"/);
+  assert.match(tf, /device_name\s*=\s*"store-data"/);
+  assert.match(tf, /\/dev\/disk\/by-id\/google-store-data/);
+
+  // Linux high-rate network & ulimit tuning + intra-VPC wowbench SSH user keeping OS Login enabled.
+  assert.match(tf, /net\.ipv4\.ip_local_port_range\s*=\s*10000 65535/);
+  assert.match(tf, /net\.ipv4\.tcp_tw_reuse\s*=\s*1/);
+  assert.match(tf, /net\.core\.somaxconn\s*=\s*65535/);
+  assert.match(tf, /nofile 131072/);
+  assert.match(tf, /Match User wowbench/);
+  assert.match(tf, /enable-oslogin\s*=\s*"TRUE"/);
+
+  // Every VM (load, app, store, bus, aux = 5 instance resources) carries boot auto_delete + max_run_duration + DELETE.
+  const bootAutoDeleteMatches = tf.match(/auto_delete\s*=\s*true/g) ?? [];
+  assert.equal(bootAutoDeleteMatches.length, 5);
   const maxRunMatches = tf.match(/max_run_duration\s*\{/g) ?? [];
-  assert.equal(maxRunMatches.length, 4);
+  assert.equal(maxRunMatches.length, 5);
   const deleteMatches =
     tf.match(/instance_termination_action\s*=\s*"DELETE"/g) ?? [];
-  assert.equal(deleteMatches.length, 4);
+  assert.equal(deleteMatches.length, 5);
+
+  // Tightened billing backstop (<= 14400s = 4h) and production topology variables.
+  assert.match(vars, /var\.max_run_seconds <= 14400/);
+  assert.doesNotMatch(vars, /28800/);
+  assert.match(
+    vars,
+    /variable "load_machine_type"[\s\S]*?default\s*=\s*"c3-highcpu-22"/,
+  );
+  for (const name of [
+    'store_node_count',
+    'store_disk_mode',
+    'bus_node_count',
+    'enable_aux',
+    'aux_machine_type',
+    'bench_phase',
+    'intra_ssh_public_key',
+  ]) {
+    assert.ok(
+      vars.includes(`variable "${name}"`),
+      `variables.tf must declare ${name}`,
+    );
+  }
+
+  // Outputs expose both plural lists and backward-compatible singular values.
+  for (const out of [
+    'store_name',
+    'store_ip',
+    'store_names',
+    'store_ips',
+    'bus_name',
+    'bus_ip',
+    'bus_names',
+    'bus_ips',
+    'aux_name',
+    'aux_ip',
+  ]) {
+    assert.ok(
+      outputs.includes(`output "${out}"`),
+      `outputs.tf must declare ${out}`,
+    );
+  }
+});
+
+test('bench-cluster shell orchestrators pass bash -n and wire Hyperdisk auto-delete, JMX, and shared VPC telemetry flags', () => {
+  const clusterPath = join(
+    ROOT,
+    '.github/gcp-ci/bench-cluster/cluster-bench.sh',
+  );
+  const remotePath = join(ROOT, '.github/gcp-ci/bench-cluster/remote-bench.sh');
+
+  for (const scriptPath of [clusterPath, remotePath]) {
+    const res = spawnSync('bash', ['-n', scriptPath], { encoding: 'utf8' });
+    assert.equal(
+      res.status,
+      0,
+      `bash -n failed for ${scriptPath}: ${res.stderr}`,
+    );
+  }
+
+  const clusterSh = readFileSync(clusterPath, 'utf8');
+  const remoteSh = readFileSync(remotePath, 'utf8');
+
+  // cluster-bench.sh enforces GCE Hyperdisk auto-delete, JMX RMI, Mongo isWritablePrimary, PG sync standby, and Kafka RF=3.
+  assert.match(clusterSh, /set-disk-auto-delete[\s\S]*--auto-delete/);
+  assert.match(clusterSh, /com\.sun\.management\.jmxremote\.port=19999/);
+  assert.match(clusterSh, /--bench\.signals\.enabled=true/);
+  assert.match(clusterSh, /db\.hello\(\)/);
+  assert.match(clusterSh, /isWritablePrimary/);
+  assert.match(clusterSh, /synchronous_standby_names/);
+  assert.match(clusterSh, /KAFKA_DEFAULT_REPLICATION_FACTOR=3/);
+  assert.match(clusterSh, /KAFKA_MIN_INSYNC_REPLICAS=2/);
+
+  // remote-bench.sh implements the full VPC command contract and passes shared benchmark-load flags.
+  for (const cmd of [
+    'run',
+    'saturate',
+    'settle',
+    'inspect',
+    'idle',
+    'handover',
+    'pause-store',
+    'unpause-store',
+    'env-info',
+  ]) {
+    assert.match(
+      remoteSh,
+      new RegExp(`\\b${cmd}\\)`),
+      `remote-bench.sh must dispatch ${cmd}`,
+    );
+  }
+  for (const flag of [
+    '--http-clients=',
+    '--in-flight-per-target=',
+    '--jmx-targets=',
+    '--remote-pids=',
+    '--remote-containers=',
+    '--remote-postgres=',
+    '--remote-mongo=',
+    '--remote-kafka=',
+    '--remote-ssh-opts=',
+    '-Xms4g -Xmx4g -XX:+UseG1GC',
+  ]) {
+    assert.ok(
+      remoteSh.includes(flag),
+      `remote-bench.sh must pass ${flag} to benchmark-load`,
+    );
+  }
+
+  // Logical container names match bench.mjs / bench-headline.mjs expectations (postgres/mongo, kafka, aux kind).
+  assert.match(remoteSh, /logical_name="\$\{BACKEND\}"/);
+  assert.match(remoteSh, /logical_name="\$\{BACKEND\}-\$\(\(i \+ 1\)\)"/);
+  assert.match(remoteSh, /logical_name="kafka"/);
+  assert.match(remoteSh, /logical_name="kafka-\$\(\(i \+ 1\)\)"/);
+  assert.match(remoteSh, /\$\{AUX_KIND\}:\$\{SSH_USER\}@\$\{AUX_IP\}/);
 });

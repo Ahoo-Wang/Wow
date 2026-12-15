@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
+  ACTIVE_ENVIRONMENT,
   BEGIN,
   END,
   HEADLINES,
@@ -17,8 +18,11 @@ import {
   checkedHeadline,
   cpuName,
   cpuCount,
+  haBlock,
+  headlinesFor,
   performanceBlock,
   performancePages,
+  scalingBlock,
   spanText,
   withFigures,
 } from './docs-performance.mjs';
@@ -229,7 +233,7 @@ test('a named block replaces what is between its markers and nothing else', () =
 test('a block of no known name, or a marker without its pair, is refused, naming the page', () => {
   assert.throws(
     () => withFigures(`${begin('curves')}\n${END}\n`, 'en', [], 'p.md'),
-    /p\.md: no block is named curves \(snapshots, m5max, recovery-leases, recovery-handover, recovery-bound, capacity-costs, capacity-sustainable, capacity-cold, capacity-light, capacity-cluster\)/,
+    /p\.md: no block is named curves \(snapshots, m5max, gcp, gcp-scaling, gcp-ha, recovery-leases, recovery-handover, recovery-bound, capacity-costs, capacity-sustainable, capacity-cold, capacity-light, capacity-cluster, capacity-hyperdisk\)/,
   );
   for (const text of [
     `${BEGIN}\nno end\n`,
@@ -542,4 +546,259 @@ test('the block links the scenarios to the page section that says what each one 
       '[测了什么](#what-was-measured)',
     ),
   );
+});
+
+test('GCP multi-VM headlines render GCP environment wording, remove single-host caveats, and format scaling and HA tables in EN and ZH', () => {
+  assert.equal(ACTIVE_ENVIRONMENT, 'm5max');
+  assert.equal(headlinesFor('gcp').length, 6);
+  const gcpFrom = {
+    commit: 'a1b2c3d4e5',
+    cpu: 'Intel(R) Xeon(R) Platinum 8481C',
+    jdk: '25.0.5+8',
+    source: 'gcp-snapshot/1-S-postgres/e1-sweep',
+  };
+  const gcpSnapshot = {
+    schema: 'wow-headline/1',
+    report: 'gcp-snapshot',
+    environment: 'gcp',
+    metadata: {
+      topology: 'multi-vm',
+      zone: 'us-central1-c',
+      machines: {
+        load: 'c3-highcpu-22',
+        app: 'c3-standard-8',
+        store: 'c3-standard-8-lssd',
+      },
+      vpcRttMs: 0.23,
+      storage: 'Local NVMe SSD',
+      pool: 10,
+    },
+    figures: [
+      {
+        id: 'sweep.postgres.1.e1-sweep',
+        kind: 'sweep',
+        store: 'postgres',
+        nodes: 1,
+        scenario: 'E1',
+        keys: 'uniform',
+        value: 31200.4,
+        clients: 2048,
+        lowerBound: false,
+        sustainable: { value: 24800.1, clients: 512, p99Ms: 42.5 },
+        ...gcpFrom,
+      },
+      {
+        id: 'sweep.postgres.3.e1-sweep',
+        kind: 'sweep',
+        store: 'postgres',
+        nodes: 3,
+        scenario: 'E1',
+        keys: 'uniform',
+        value: 54100.8,
+        clients: 4096,
+        lowerBound: false,
+        sustainable: { value: 45200.3, clients: 2048, p99Ms: 68.1 },
+        ...gcpFrom,
+      },
+      {
+        id: 'scaling.postgres.1.e1',
+        kind: 'scaling',
+        store: 'postgres',
+        nodes: 1,
+        scenario: 'E1',
+        keys: 'uniform',
+        value: 24000,
+        clients: 1024,
+        sustainable: { value: 21000, clients: 512, p99Ms: 38.4 },
+        ...gcpFrom,
+      },
+      {
+        id: 'scaling.postgres.2.e1',
+        kind: 'scaling',
+        store: 'postgres',
+        nodes: 2,
+        scenario: 'E1',
+        keys: 'uniform',
+        value: 44400,
+        clients: 2048,
+        sustainable: { value: 39100, clients: 1024, p99Ms: 55.2 },
+        ...gcpFrom,
+      },
+      {
+        id: 'scaling.postgres.3.e1',
+        kind: 'scaling',
+        store: 'postgres',
+        nodes: 3,
+        scenario: 'E1',
+        keys: 'uniform',
+        value: 61200,
+        clients: 4096,
+        sustainable: { value: 53800, clients: 2048, p99Ms: 74.1 },
+        ...gcpFrom,
+      },
+    ],
+  };
+  const gcpHa = {
+    schema: 'wow-headline/1',
+    report: 'gcp-ha',
+    environment: 'gcp',
+    metadata: { topology: 'multi-vm', vpcRttMs: 0.23 },
+    figures: [
+      {
+        id: 'ha.bus.postgres.kafka-1',
+        kind: 'ha',
+        dimension: 'bus',
+        store: 'postgres',
+        nodes: 3,
+        scenario: 'E1',
+        replicaTopology: '1-broker KRaft Kafka (RF=1)',
+        durability: 'synchronous_commit=on, acks=all',
+        value: 45200,
+        clients: 2048,
+        sustainable: { value: 38100, clients: 1024, p50Ms: 12.1, p99Ms: 54.3 },
+        ...gcpFrom,
+        source: 'gcp-ha/bus/kafka-1',
+      },
+      {
+        id: 'ha.bus.postgres.kafka-3',
+        kind: 'ha',
+        dimension: 'bus',
+        store: 'postgres',
+        nodes: 3,
+        scenario: 'E1',
+        replicaTopology: '3-broker KRaft Kafka (RF=3, min.ISR=2)',
+        durability: 'synchronous_commit=on, acks=all',
+        value: 41800,
+        clients: 2048,
+        sustainable: { value: 35200, clients: 1024, p50Ms: 14.6, p99Ms: 68.9 },
+        ...gcpFrom,
+        source: 'gcp-ha/bus/kafka-3',
+      },
+      {
+        id: 'ha.store.mongo.rs3',
+        kind: 'ha',
+        dimension: 'store',
+        store: 'mongo',
+        nodes: 3,
+        scenario: 'E1',
+        replicaTopology: '3-member MongoDB RS (w:majority)',
+        durability: 'w:majority, j:true',
+        value: 29400,
+        clients: 1024,
+        p50Ms: 16.2,
+        p99Ms: 82.4,
+        ...gcpFrom,
+        source: 'gcp-ha/store/mongo-rs3',
+      },
+    ],
+  };
+
+  const en = performanceBlock('en', [gcpSnapshot]);
+  assert.match(
+    en,
+    /\*\*GCP C3 \(Intel Xeon Platinum 8481C\), dedicated VMs, Local NVMe SSD, single-zone VPC\*\*/,
+  );
+  assert.match(en, /VPC RTT: 0\.23 ms/);
+  assert.match(en, /Three nodes on dedicated VMs:/);
+  assert.doesNotMatch(
+    en,
+    /Scaling across separate machines has not been measured/,
+  );
+  assert.ok(en.includes('Xeon 8481C, JDK 25.0.5+8, `a1b2c3d4e5`'));
+
+  const zh = performanceBlock('zh', [gcpSnapshot]);
+  assert.match(
+    zh,
+    /\*\*GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC\*\*/,
+  );
+  assert.match(zh, /三个节点运行在独立虚拟机上：/);
+  assert.doesNotMatch(zh, /跨多台机器的扩展尚未测量/);
+
+  const gcpOnly = withFigures(
+    `${begin('gcp')}\n${END}\n`,
+    'en',
+    [HEADLINE, gcpSnapshot],
+    'p.md',
+  );
+  assert.match(gcpOnly, /gcp-snapshot/);
+  assert.doesNotMatch(gcpOnly, /m5max-snapshot/);
+
+  const scaleEn = scalingBlock('en', [gcpSnapshot]);
+  assert.match(
+    scaleEn,
+    /\| PostgreSQL \| one \| E1 \| uniform \| 24,000\/s, at 1,024 clients \| .* \| 1\.00× \|/,
+  );
+  assert.match(
+    scaleEn,
+    /\| PostgreSQL \| 2 \| E1 \| uniform \| 44,400\/s, at 2,048 clients \| .* \| 1\.85× \|/,
+  );
+  assert.match(
+    scaleEn,
+    /\| PostgreSQL \| 3 \| E1 \| uniform \| 61,200\/s, at 4,096 clients \| .* \| 2\.55× \|/,
+  );
+  assert.match(scalingBlock('zh', [gcpSnapshot]), /\| 加速比 \|/);
+
+  const haEn = haBlock('en', [gcpHa]);
+  assert.match(
+    haEn,
+    /\*\*Kafka bus replication \(1-broker vs 3-broker KRaft RF=3\)\*\*/,
+  );
+  assert.match(haEn, /\*\*Store HA \(standalone vs replicated\)\*\*/);
+  assert.match(haEn, /3-broker KRaft Kafka \(RF=3, min\.ISR=2\)/);
+  assert.match(haEn, /3-member MongoDB RS \(w:majority\)/);
+  assert.match(haBlock('zh', [gcpHa]), /Kafka 总线复制/);
+  assert.match(haBlock('zh', [gcpHa]), /存储高可用/);
+});
+
+test('performancePages switches cleanly to synthetic gcp-* reports when environment is gcp', () => {
+  const root = mkdtempSync(join(tmpdir(), 'docs-performance-gcp-'));
+  for (const path of Object.values(PAGES)) {
+    mkdirSync(join(root, dirname(path)), { recursive: true });
+    writeFileSync(
+      join(root, path),
+      `# Page\n\n${BEGIN}\n${END}\n\n${begin('gcp-scaling')}\n${END}\n`,
+    );
+  }
+  const report = join(root, 'test/benchmarks/results/reports/gcp-snapshot');
+  mkdirSync(report, { recursive: true });
+  writeFileSync(
+    join(report, 'environment.txt'),
+    'commit: a1b2c3d4e5000000000000000000000000000000\ncpu: Intel(R) Xeon(R) Platinum 8481C\njdk: OpenJDK Runtime Environment Temurin-25.0.5+8\ntopology: multi-vm\nvpcRttMs: 0.23\n',
+  );
+  writeFileSync(
+    join(report, 'summary.json'),
+    JSON.stringify({
+      mode: 'clean',
+      measurements: {
+        '1-S-postgres/e1-sweep': {
+          kind: 'sweep',
+          scenario: 'E1',
+          keys: 'uniform',
+          nodes: 1,
+          backend: 'postgres',
+          peak: { throughput: 31200.4, clients: 2048, lowerBound: false },
+          sustainable: { throughput: 24800.1, clients: 512, p99Ms: 42.5 },
+          steps: [],
+        },
+        't2-scale-postgres/1-node-e1': {
+          kind: 'scaling',
+          scenario: 'E1',
+          keys: 'uniform',
+          nodes: 1,
+          backend: 'postgres',
+          peak: { throughput: 24000, clients: 1024 },
+          sustainable: null,
+        },
+      },
+    }),
+  );
+  const pages = performancePages(root, { environment: 'gcp' });
+  assert.ok(
+    pages[
+      'test/benchmarks/results/reports/gcp-snapshot/headline.json'
+    ].includes('"environment": "gcp"'),
+  );
+  assert.ok(pages[PAGES.en].includes('[gcp-snapshot]'));
+  assert.ok(pages[PAGES.en].includes('31,200.4/s'));
+  assert.ok(pages[PAGES.zh].includes('GCP C3'));
 });

@@ -220,12 +220,26 @@ class InFlightCap private constructor(val cap: Int, val boundBy: String) {
         const val PER_TARGET: Int = 2_048
         const val BY_RATE: String = "rate x request timeout"
         const val BY_CEILING: String = "per-target ceiling"
+        const val BY_OVERRIDE: String = "max-in-flight override"
 
-        /** The cap of a run at [rate] a second, of requests timing out after [timeout], over [targets] targets. */
-        fun of(rate: Double, timeout: Duration, targets: Int, perTarget: Int = PER_TARGET): InFlightCap {
+        /**
+         * The cap of a run at [rate] a second, of requests timing out after [timeout], over [targets] targets,
+         * clamped to [perTarget] per target, or overridden directly when [maxInFlight] is provided.
+         */
+        fun of(
+            rate: Double,
+            timeout: Duration,
+            targets: Int,
+            perTarget: Int = PER_TARGET,
+            maxInFlight: Int? = null,
+        ): InFlightCap {
             require(rate > 0) { "The rate is positive." }
             require(targets >= 1) { "A run has a target." }
             require(perTarget >= 1) { "A target takes at least one operation at a time." }
+            if (maxInFlight != null) {
+                require(maxInFlight >= 1) { "The max in-flight override is at least one." }
+                return InFlightCap(maxInFlight, BY_OVERRIDE)
+            }
             val derived = ceil(rate * timeout.toNanos() / OpenLoop.NANOS_PER_SECOND).toLong().coerceAtLeast(1)
             val ceiling = perTarget.toLong() * targets
             return if (derived <= ceiling) {
