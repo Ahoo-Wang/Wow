@@ -1,6 +1,6 @@
 project_id      = "wow-ci"
 region          = "us-central1"
-zone            = "us-central1-a"
+zone            = "us-central1-c"
 runner_sa_email = "wow-ci-runner-sa@wow-ci.iam.gserviceaccount.com"
 app_node_count  = 3
 enable_bus      = true

@@ -16,7 +16,7 @@ variable "region" {
 variable "zone" {
   description = "Single GCP zone for compact placement (<0.2ms inter-VM RTT)"
   type        = string
-  default     = "us-central1-a"
+  default     = "us-central1-c"
 }
 
 variable "network_name" {
@@ -65,28 +65,34 @@ variable "enable_bus" {
   default     = true
 }
 
-variable "load_machine_type" {
-  description = "On-demand machine type for the dedicated load generator VM"
+variable "boot_disk_type" {
+  description = "Boot disk type for cluster VMs (pd-balanced works on both c3 and c3d families)"
   type        = string
-  default     = "c3d-standard-8"
+  default     = "pd-balanced"
+}
+
+variable "load_machine_type" {
+  description = "On-demand machine type for the dedicated load generator VM (c3 uses separate quota from CI's c3d pool)"
+  type        = string
+  default     = "c3-standard-8"
 }
 
 variable "app_machine_type" {
   description = "On-demand machine type for each application server VM"
   type        = string
-  default     = "c3d-standard-8"
+  default     = "c3-standard-8"
 }
 
 variable "store_machine_type" {
   description = "On-demand Local NVMe SSD machine type for the dedicated database VM (PostgreSQL or MongoDB)"
   type        = string
-  default     = "c3d-standard-8-lssd"
+  default     = "c3-standard-8-lssd"
 }
 
 variable "bus_machine_type" {
   description = "On-demand Local NVMe SSD machine type for the dedicated Kafka VM"
   type        = string
-  default     = "c3d-standard-8-lssd"
+  default     = "c3-standard-8-lssd"
 }
 
 variable "max_run_seconds" {
