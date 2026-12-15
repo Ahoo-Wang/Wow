@@ -127,7 +127,7 @@ aggregateSpec(model, id = "legacy-1", start = START) {
 
 - **Projections and datasets** that should show imported orders handle `OrderImported` as well as the event of a new order.
 - **A schedule the import sets** with `after` is due that long after the import was written, not after the order was placed. One with `at` an instant already past is due at once, unless it is older than `wow.timers.expires-after`, which cancels it at its first attempt with the outcome `EXPIRED` and never sends its command.
-- **A warehouse history with a TTL** (`wow.aggregates.[<context>.<aggregate>].clickhouse.history.ttl`) counts from the commit time. An imported commit older than the TTL leaves the warehouse's history soon after it is written. The log keeps it: it never expires.
+- **A warehouse history with a TTL** (`wow.aggregates.[<context>.<aggregate>].sinks.clickhouse.history.ttl`) counts from the commit time. An imported commit older than the TTL leaves the warehouse's history soon after it is written. The log keeps it: it never expires.
 
 ## Not in 10.0
 

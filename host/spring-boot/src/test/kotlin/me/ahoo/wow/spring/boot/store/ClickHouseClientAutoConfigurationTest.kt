@@ -17,6 +17,7 @@ import com.clickhouse.client.api.Client
 import com.clickhouse.client.api.ClientConfigProperties
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings
+import me.ahoo.wow.query.dataset.RoutingDatasetBindings
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spring.boot.HostTestApp
 import me.ahoo.wow.spring.boot.query.HostDatasetBindings
@@ -56,8 +57,9 @@ class ClickHouseClientAutoConfigurationTest {
             sources = listOf(HostTestApp::class.java, HostClickHouseSinkTest.PublishingManifest::class.java),
         ).use { host ->
             host.context.getBeansOfType(Client::class.java).keys.assert().containsExactly("wowClickHouseClient")
-            val datasetBindings = host.context.getBean(HostDatasetBindings::class.java).bindings
-            datasetBindings.assert().isInstanceOf(ClickHouseDatasetBindings::class.java)
+            val datasetBindings =
+                host.context.getBean(HostDatasetBindings::class.java).bindings as RoutingDatasetBindings
+            datasetBindings.provider("clickhouse").assert().isInstanceOf(ClickHouseDatasetBindings::class.java)
             // Reusing the shared Client bean leaves closing to Spring, so the bindings are not an AutoCloseable wrapper.
             datasetBindings.assert().isNotInstanceOf(AutoCloseable::class.java)
             host.context.getBean(ProvidedSinks::class.java).sinks.assert().hasSize(1)
@@ -72,8 +74,9 @@ class ClickHouseClientAutoConfigurationTest {
         ).use { host ->
             host.context.getBeansOfType(Client::class.java).keys.assert().containsExactly("wowClickHouseClient")
             host.context.getBean(ProvidedSinks::class.java).sinks.assert().isEmpty()
-            val datasetBindings = host.context.getBean(HostDatasetBindings::class.java).bindings
-            datasetBindings.assert().isInstanceOf(ClickHouseDatasetBindings::class.java)
+            val datasetBindings =
+                host.context.getBean(HostDatasetBindings::class.java).bindings as RoutingDatasetBindings
+            datasetBindings.provider("clickhouse").assert().isInstanceOf(ClickHouseDatasetBindings::class.java)
             datasetBindings.assert().isNotInstanceOf(AutoCloseable::class.java)
         }
     }

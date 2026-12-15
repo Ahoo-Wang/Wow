@@ -153,8 +153,15 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             if (datasets === QueryDatasets.NONE) return gateways
             datasets.listen(
                 object : QueryDatasetListener {
-                    override fun validate(change: QueryDatasetChange) {
-                        if (change !is QueryDatasetChange.Removed) requireServable(change.dataset)
+                    override fun prepare(change: QueryDatasetChange): () -> Unit {
+                        val name = change.dataset.name
+                        return when (change) {
+                            is QueryDatasetChange.Removed -> ({ gateways.byName.remove(name) })
+                            else -> {
+                                requireServable(change.dataset)
+                                ({ gateways.byName[name] = served(change.dataset) })
+                            }
+                        }
                     }
 
                     override fun apply(change: QueryDatasetChange) {
@@ -188,7 +195,16 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT,
             bulkhead: (AggregateType) -> QueryBulkhead? = { null },
             authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
-        ): DatasetQueryGateways = build(datasets, requireServable = { bindings.served(it) }, authorizer) { dataset ->
+        ): DatasetQueryGateways = build(
+            datasets,
+            requireServable = { dataset ->
+                val backend = bindings.served(dataset).backend
+                require(backend.aggregateType == dataset.name) {
+                    "The backend of [${backend.aggregateType}] does not serve dataset [${dataset.name}]."
+                }
+            },
+            authorizer,
+        ) { dataset ->
             DefaultDatasetQueryGateway(
                 dataset = dataset,
                 backend = bindings.served(dataset).backend.under(bulkhead(dataset.name)),

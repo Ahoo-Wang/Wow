@@ -1,0 +1,421 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.spring.boot.query
+
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications
+import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.spi.config.configCheck
+import me.ahoo.wow.spi.json.WowJson
+import org.springframework.context.SmartLifecycle
+import java.io.IOException
+import java.net.URI
+import java.net.URLEncoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.charset.StandardCharsets
+import java.nio.file.Path
+import java.time.Clock
+import java.time.Duration
+
+/** Result of fetching `GET /analytics-catalog/publications`. */
+internal sealed interface CatalogFeedResult {
+    data object NotModified : CatalogFeedResult
+    data class Updated(val feed: CatalogDatasetPublications.Feed, val etag: String?) : CatalogFeedResult
+}
+
+/** HTTP transport abstraction for polling the analytics catalog publication feed. */
+internal fun interface CatalogFeedClient {
+    suspend fun fetch(since: Long?, ifNoneMatch: String?): CatalogFeedResult
+}
+
+/** Validated configuration of [HostDatasetCatalogSubscriber]. */
+internal data class HostDatasetCatalogOptions(
+    val endpoint: String,
+    val app: String? = null,
+    val contexts: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val channel: String = QueryProperties.DEFAULT_CATALOG_CHANNEL,
+    val pollInterval: Duration = QueryProperties.DEFAULT_CATALOG_POLL_INTERVAL,
+    val reconcileInterval: Duration = QueryProperties.DEFAULT_CATALOG_RECONCILE_INTERVAL,
+    val requestTimeout: Duration = QueryProperties.DEFAULT_CATALOG_REQUEST_TIMEOUT,
+    val lkgPath: Path? = null,
+    val precedence: DatasetPrecedence = DatasetPrecedence.FILE_FIRST,
+    val headers: Map<String, String> = emptyMap(),
+) {
+    companion object {
+        fun from(dataset: QueryProperties.Dataset): HostDatasetCatalogOptions {
+            val catalog = dataset.catalog
+            val endpoint = catalog.endpoint?.trim()?.takeIf(String::isNotEmpty)
+            configCheck(
+                endpoint != null,
+                "${QueryProperties.PREFIX}.dataset.catalog.endpoint",
+                catalog.endpoint,
+                "Set wow.query.dataset.catalog.endpoint to the analytics catalog base URL.",
+            ) { "wow.query.dataset.catalog.endpoint must not be blank when catalog subscription is enabled." }
+            configCheck(
+                !catalog.pollInterval.isZero && !catalog.pollInterval.isNegative,
+                "${QueryProperties.PREFIX}.dataset.catalog.poll-interval",
+                catalog.pollInterval,
+                "Set wow.query.dataset.catalog.poll-interval to a positive duration.",
+            ) { "wow.query.dataset.catalog.poll-interval must be positive." }
+            configCheck(
+                !catalog.requestTimeout.isZero && !catalog.requestTimeout.isNegative,
+                "${QueryProperties.PREFIX}.dataset.catalog.request-timeout",
+                catalog.requestTimeout,
+                "Set wow.query.dataset.catalog.request-timeout to a positive duration.",
+            ) { "wow.query.dataset.catalog.request-timeout must be positive." }
+            return HostDatasetCatalogOptions(
+                endpoint = endpoint!!,
+                app = catalog.app,
+                contexts = catalog.contexts.toList(),
+                tags = catalog.tags.toList(),
+                channel = catalog.channel,
+                pollInterval = catalog.pollInterval,
+                reconcileInterval = catalog.reconcileInterval,
+                requestTimeout = catalog.requestTimeout,
+                lkgPath = catalog.lkgPath?.trim()?.takeIf(String::isNotEmpty)?.let(Path::of),
+                precedence = dataset.precedence,
+                headers = LinkedHashMap(catalog.headers),
+            )
+        }
+    }
+}
+
+/** JDK [HttpClient] implementation of [CatalogFeedClient]. */
+internal class HttpCatalogFeedClient(
+    private val options: HostDatasetCatalogOptions,
+    private val httpClient: HttpClient = HttpClient.newBuilder()
+        .connectTimeout(options.requestTimeout)
+        .build(),
+) : CatalogFeedClient {
+    override suspend fun fetch(since: Long?, ifNoneMatch: String?): CatalogFeedResult = withContext(Dispatchers.IO) {
+        val uri = buildUri(since)
+        val builder = HttpRequest.newBuilder(uri)
+            .GET()
+            .timeout(options.requestTimeout)
+            .header("Accept", "application/json")
+        options.headers.forEach { (name, value) -> builder.header(name, value) }
+        ifNoneMatch?.takeIf(String::isNotBlank)?.let { builder.header("If-None-Match", it) }
+
+        val response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
+        when (val status = response.statusCode()) {
+            HTTP_NOT_MODIFIED -> CatalogFeedResult.NotModified
+            HTTP_OK -> {
+                val feed = WowJson.mapper.readValue(response.body(), CatalogDatasetPublications.Feed::class.java)
+                val etag = response.headers().firstValue("ETag").orElse(null)
+                CatalogFeedResult.Updated(feed, etag)
+            }
+            else -> throw IOException("Analytics catalog publication feed [$uri] returned HTTP $status.")
+        }
+    }
+
+    internal fun buildUri(since: Long?): URI {
+        val base = options.endpoint.trimEnd('/')
+        val params = buildList {
+            options.app?.trim()?.takeIf(String::isNotEmpty)?.let { add("app=${encode(it)}") }
+            val contexts = options.contexts.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+            if (contexts.isNotEmpty()) add("contexts=${encode(contexts.joinToString(","))}")
+            val tags = options.tags.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+            if (tags.isNotEmpty()) add("tags=${encode(tags.joinToString(","))}")
+            add("channel=${encode(options.channel)}")
+            since?.let { add("since=$it") }
+        }
+        val query = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
+        return URI.create("$base$PUBLICATIONS_PATH$query")
+    }
+
+    private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
+
+    private companion object {
+        const val PUBLICATIONS_PATH = "/analytics-catalog/publications"
+        const val HTTP_OK = 200
+        const val HTTP_NOT_MODIFIED = 304
+    }
+}
+
+/**
+ * Host subscriber for the analytics catalog's incremental publication feed (`wow.query.dataset.catalog.*`):
+ *
+ * - Polls `GET /analytics-catalog/publications` with `ETag`/`If-None-Match` (`304 Not Modified`) and incremental
+ *   `since` cursors, running a full reconciliation every `reconcileInterval`.
+ * - Persists the active dataset set atomically to `lkgPath` when configured; on cold-start outage loads the LKG
+ *   snapshot and surfaces `degraded = "catalog-unreachable"` so queries continue serving without interruption.
+ * - Enforces [DatasetPrecedence] (`FILE_FIRST`, `CATALOG_FIRST`, `REJECT_CONFLICT`) against initial file datasets.
+ */
+@InternalWowApi
+@OptIn(ExperimentalWowApi::class)
+class HostDatasetCatalogSubscriber internal constructor(
+    private val datasets: QueryDatasets,
+    private val options: HostDatasetCatalogOptions,
+    private val client: CatalogFeedClient = HttpCatalogFeedClient(options),
+    private val clock: Clock = Clock.systemUTC(),
+) : SmartLifecycle {
+    private val lkg: DatasetCatalogLkgStore? = options.lkgPath?.let(::DatasetCatalogLkgStore)
+    private val fileDatasets: Set<AggregateType> = datasets.all.map { it.name }.toSet()
+    private val applied = linkedMapOf<AggregateType, CatalogDatasetPublications.Descriptor>()
+    private val refusedByName = linkedMapOf<AggregateType, String>()
+    private var cursor: Long = 0L
+    private var lastEtag: String? = null
+    private var lastFullSync: Long = 0L
+    private var scope: CoroutineScope? = null
+    private var job: Job? = null
+
+    @Volatile
+    var synced: Boolean = false
+        private set
+
+    @Volatile
+    var servingLkg: Boolean = false
+        private set
+
+    @Volatile
+    var degraded: String? = null
+        private set
+
+    @Volatile
+    var lastSuccess: Long = 0L
+        private set
+
+    @Volatile
+    var refused: Map<AggregateType, String> = emptyMap()
+        private set
+
+    val appliedCount: Int get() = applied.size
+
+    /**
+     * Runs the initial startup sync; when the catalog endpoint is unreachable and a valid LKG snapshot exists on disk,
+     * applies the LKG snapshot and marks [degraded] as [DEGRADED_CATALOG_UNREACHABLE].
+     */
+    @Suppress("TooGenericExceptionCaught") // Cold-start outage falls back to LKG snapshot when present.
+    suspend fun initialSync() {
+        try {
+            sync()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (conflict: DatasetConflictException) {
+            logger.warn(conflict) {
+                "Analytics catalog startup sync rejected conflicting datasets; continuing with non-conflicting datasets."
+            }
+        } catch (failure: Exception) {
+            handleColdStartOutage(failure)
+        }
+    }
+
+    private fun handleColdStartOutage(failure: Exception) {
+        degraded = DEGRADED_CATALOG_UNREACHABLE
+        val snapshot = lkg?.load()
+        if (snapshot != null) {
+            applySnapshot(snapshot)
+            servingLkg = true
+            logger.warn(failure) {
+                "Analytics catalog unreachable at startup; serving ${applied.size} dataset(s) from LKG " +
+                    "[${options.lkgPath}] (degraded=$DEGRADED_CATALOG_UNREACHABLE)."
+            }
+        } else {
+            logger.warn(failure) {
+                "Analytics catalog unreachable at startup and no LKG snapshot available " +
+                    "(degraded=$DEGRADED_CATALOG_UNREACHABLE); retrying every ${options.pollInterval}."
+            }
+        }
+    }
+
+    /** Polls the catalog feed (full on first sync or every `reconcileInterval`, incremental otherwise); returns changes applied. */
+    suspend fun sync(): Int {
+        val now = clock.millis()
+        val full = lastFullSync == 0L || now - lastFullSync >= options.reconcileInterval.toMillis()
+        val since = if (full) null else cursor
+        val result = client.fetch(since = since, ifNoneMatch = lastEtag)
+        if (result is CatalogFeedResult.NotModified) {
+            lastSuccess = now
+            synced = true
+            servingLkg = false
+            degraded = null
+            return 0
+        }
+        val updated = result as CatalogFeedResult.Updated
+        val changes = applyFeed(updated.feed, full = full)
+        cursor = maxOf(cursor, updated.feed.cursor)
+        lastEtag = updated.etag
+        if (full) lastFullSync = now
+        lastSuccess = now
+        synced = true
+        servingLkg = false
+        degraded = null
+        if (changes > 0 || full) {
+            persistLkg(now)
+        }
+        return changes
+    }
+
+    private fun applySnapshot(snapshot: CatalogDatasetPublications.LkgSnapshot) {
+        snapshot.datasets.forEach { descriptor ->
+            if (descriptor.status != CatalogDatasetPublications.STATUS_RETIRED) {
+                applyDescriptor(descriptor)
+            }
+        }
+        cursor = maxOf(cursor, snapshot.cursor)
+    }
+
+    private fun applyFeed(feed: CatalogDatasetPublications.Feed, full: Boolean): Int {
+        var changes = 0
+        val seen = HashSet<AggregateType>()
+        var conflict: IllegalStateException? = null
+        for (descriptor in feed.datasets) {
+            val name = descriptor.aggregateType
+            if (descriptor.status == CatalogDatasetPublications.STATUS_RETIRED) {
+                if (removeCatalogDataset(name)) changes++
+                continue
+            }
+            seen += name
+            try {
+                if (applyDescriptor(descriptor)) changes++
+            } catch (rejected: DatasetConflictException) {
+                conflict = rejected
+            }
+        }
+        if (full) {
+            val vanished = applied.keys.filter { it !in seen }
+            vanished.forEach { name -> if (removeCatalogDataset(name)) changes++ }
+            if (refusedByName.keys.retainAll(seen + applied.keys)) publishRefused()
+        }
+        conflict?.let { throw it }
+        return changes
+    }
+
+    private fun applyDescriptor(descriptor: CatalogDatasetPublications.Descriptor): Boolean {
+        val name = descriptor.aggregateType
+        if (name in fileDatasets) {
+            when (options.precedence) {
+                DatasetPrecedence.FILE_FIRST -> {
+                    logger.warn {
+                        "Dataset [$name] is declared in dataset files (precedence=file-first); skipping catalog publication."
+                    }
+                    return false
+                }
+                DatasetPrecedence.REJECT_CONFLICT -> {
+                    val message = "Dataset [$name] is declared both in dataset files and in the analytics catalog " +
+                        "(wow.query.dataset.precedence=reject-conflict)."
+                    refusedByName[name] = message
+                    publishRefused()
+                    throw DatasetConflictException(message)
+                }
+                DatasetPrecedence.CATALOG_FIRST -> Unit
+            }
+        }
+        val previous = applied[name]
+        if (previous == descriptor && datasets[name] != null) {
+            if (refusedByName.remove(name) != null) publishRefused()
+            return false
+        }
+        val queryDataset = CatalogDatasetPublications.toQueryDataset(descriptor)
+        datasets.put(queryDataset)
+        applied[name] = descriptor
+        if (refusedByName.remove(name) != null) publishRefused()
+        return true
+    }
+
+    private fun removeCatalogDataset(name: AggregateType): Boolean {
+        if (applied.remove(name) == null) {
+            if (refusedByName.remove(name) != null) publishRefused()
+            return false
+        }
+        if (refusedByName.remove(name) != null) publishRefused()
+        return datasets.remove(name)
+    }
+
+    @Suppress("TooGenericExceptionCaught") // LKG write failure must not break live serving.
+    private fun persistLkg(now: Long) {
+        val store = lkg ?: return
+        try {
+            store.save(
+                CatalogDatasetPublications.LkgSnapshot(
+                    channel = options.channel,
+                    cursor = cursor,
+                    savedAt = now,
+                    datasets = applied.values.toList(),
+                ),
+            )
+        } catch (failure: Exception) {
+            logger.warn(failure) { "Failed to write dataset catalog LKG snapshot to [${store.path}]." }
+        }
+    }
+
+    private fun publishRefused() {
+        refused = LinkedHashMap(refusedByName)
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Poll retries on next interval without crashing host.
+    private suspend fun pollOnce() {
+        try {
+            sync()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (conflict: DatasetConflictException) {
+            logger.warn(conflict) {
+                "Analytics catalog publication sync rejected conflicting datasets; retrying in ${options.pollInterval}."
+            }
+        } catch (failure: Exception) {
+            degraded = DEGRADED_CATALOG_UNREACHABLE
+            logger.warn(failure) {
+                "Analytics catalog publication sync failed; retrying in ${options.pollInterval}."
+            }
+        }
+    }
+
+    override fun start() {
+        runBlocking { initialSync() }
+        val started = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope = started
+        job = started.launch {
+            while (isActive) {
+                delay(options.pollInterval.toMillis())
+                pollOnce()
+            }
+        }
+    }
+
+    override fun stop() {
+        scope?.cancel()
+        scope = null
+        job = null
+    }
+
+    override fun isRunning(): Boolean = job?.isActive == true
+
+    private class DatasetConflictException(message: String) : IllegalStateException(message)
+
+    @InternalWowApi
+    companion object {
+        /** Degraded reason surfaced in status/health when serving LKG or unable to reach the catalog. */
+        const val DEGRADED_CATALOG_UNREACHABLE: String = "catalog-unreachable"
+
+        private val logger = KotlinLogging.logger {}
+    }
+}

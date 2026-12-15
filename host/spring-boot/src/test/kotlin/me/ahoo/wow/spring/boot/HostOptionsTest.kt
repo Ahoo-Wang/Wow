@@ -75,14 +75,17 @@ class HostOptionsTest {
     }
 
     @Test
-    fun `an aggregate's ClickHouse history should be its per-type keys`() {
+    fun `an aggregate's per-sink settings should become its per-type keys`() {
         val wow = wow(
-            "wow.aggregates.[bank.account].clickhouse.history.ttl" to "7d",
-            "wow.aggregates.[bank.audit].clickhouse.history.enabled" to "false",
-            "wow.aggregates.[bank.ledger].clickhouse.history.enabled" to "true",
+            "wow.aggregates.[bank.account].sinks.clickhouse.history.ttl" to "7d",
+            "wow.aggregates.[bank.audit].sinks.clickhouse.history.enabled" to "false",
+            "wow.aggregates.[bank.ledger].sinks.clickhouse.history.enabled" to "true",
+            "wow.aggregates.[bank.ledger].sinks.custom.retention" to "30d",
             "wow.aggregates.[bank.card].tenant" to "t0",
         )
         SinkAutoConfiguration.aggregateOptions("kafka", wow.aggregates).assert().isEmpty()
+        SinkAutoConfiguration.aggregateOptions("custom", wow.aggregates).assert()
+            .isEqualTo(mapOf("aggregates.bank.ledger.retention" to "30d"))
         val options = mapOf("endpoint" to "http://127.0.0.1:1") +
             SinkAutoConfiguration.aggregateOptions("clickhouse", wow.aggregates)
         ClickHouseSinkProvider.options(
@@ -94,7 +97,7 @@ class HostOptionsTest {
                 AggregateType("bank", "ledger") to AggregateSinkOptions(history = true),
             ),
         )
-        val malformed = wow("wow.aggregates.[account].clickhouse.history.enabled" to "false")
+        val malformed = wow("wow.aggregates.[account].sinks.clickhouse.history.enabled" to "false")
         val refused = SinkConfig.of(
             "clickhouse",
             "clickhouse",

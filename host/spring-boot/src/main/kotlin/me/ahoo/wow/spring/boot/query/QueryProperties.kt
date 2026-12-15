@@ -366,11 +366,67 @@ class QueryProperties {
          * not set.
          */
         var maxQueued: Int? = null
+
+        /**
+         * How conflicts between file-declared dataset definitions and catalog-published datasets of the same name are
+         * resolved: `file-first` (default), `catalog-first`, or `reject-conflict`.
+         */
+        var precedence: DatasetPrecedence = DatasetPrecedence.FILE_FIRST
+
+        /** Subscription to an analytics catalog's incremental publication feed (`wow.query.dataset.catalog.*`). */
+        var catalog: Catalog = Catalog()
+
+        /** Settings for subscribing to the analytics catalog publication feed (`wow.query.dataset.catalog.*`). */
+        @InternalWowApi
+        class Catalog {
+            /** Whether this host subscribes to an analytics catalog's publication feed. */
+            var enabled: Boolean = false
+
+            /** Base URL of the analytics catalog service (for example `http://analytics-catalog:8087`). */
+            var endpoint: String? = null
+
+            /** Optional application identifier sent as the `app` selector of the publication feed. */
+            var app: String? = null
+
+            /** Bounded contexts sent as the `contexts` selector of the publication feed (OR matched). */
+            var contexts: MutableList<String> = mutableListOf()
+
+            /** Domain tags sent as the `tags` selector of the publication feed (OR matched). */
+            var tags: MutableList<String> = mutableListOf()
+
+            /** Distribution channel requested from the publication feed (`stable` by default). */
+            var channel: String = DEFAULT_CATALOG_CHANNEL
+
+            /** How often the subscriber polls the publication feed for incremental updates. */
+            var pollInterval: Duration = DEFAULT_CATALOG_POLL_INTERVAL
+
+            /** How often the subscriber runs a full reconciliation without `since` to catch removals or target changes. */
+            var reconcileInterval: Duration = DEFAULT_CATALOG_RECONCILE_INTERVAL
+
+            /** Optional disk path where the last-known-good publication snapshot is stored atomically for cold-start fallback. */
+            var lkgPath: String? = null
+
+            /** HTTP request timeout for each call to the analytics catalog publication feed. */
+            var requestTimeout: Duration = DEFAULT_CATALOG_REQUEST_TIMEOUT
+
+            /** Additional HTTP headers sent on requests to the analytics catalog publication feed. */
+            var headers: MutableMap<String, String> = LinkedHashMap()
+        }
     }
 
     @InternalWowApi
     companion object {
         const val PREFIX: String = "wow.query"
+        const val DEFAULT_CATALOG_CHANNEL: String = "stable"
+
+        @JvmField
+        val DEFAULT_CATALOG_POLL_INTERVAL: Duration = Duration.ofSeconds(30)
+
+        @JvmField
+        val DEFAULT_CATALOG_RECONCILE_INTERVAL: Duration = Duration.ofMinutes(5)
+
+        @JvmField
+        val DEFAULT_CATALOG_REQUEST_TIMEOUT: Duration = Duration.ofSeconds(10)
 
         private val ROOT: ConfigurationPropertyName = ConfigurationPropertyName.of(PREFIX)
 
@@ -425,3 +481,16 @@ internal fun QueryProperties.storeSettings(stores: Map<String, StoreProperties>)
  */
 internal fun WowProperties?.storeQueryOptions(name: String): StoreQueryOptions =
     StoreQueryOptions(this?.stores?.get(name)?.ddl ?: this?.ddl ?: Ddl.AUTO)
+
+/** How conflicts between file-declared dataset definitions and catalog-published datasets are resolved. */
+@InternalWowApi
+enum class DatasetPrecedence {
+    /** File-declared datasets win; catalog publications of the same name are skipped. */
+    FILE_FIRST,
+
+    /** Catalog-published datasets win and replace file-declared datasets of the same name. */
+    CATALOG_FIRST,
+
+    /** Duplicate dataset names between files and the catalog are refused. */
+    REJECT_CONFLICT,
+}

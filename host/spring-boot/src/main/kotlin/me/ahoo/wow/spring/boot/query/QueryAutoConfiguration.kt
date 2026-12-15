@@ -463,6 +463,27 @@ class QueryAutoConfiguration {
         }
 
         /**
+         * Subscribes this host's [QueryDatasets] to an analytics catalog's incremental publication feed when
+         * `wow.query.dataset.catalog.enabled=true`.
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        @ConditionalOnProperty(
+            prefix = "${QueryProperties.PREFIX}.dataset.catalog",
+            name = ["enabled"],
+            havingValue = "true",
+        )
+        @InternalWowApi
+        fun wowDatasetCatalogSubscriber(
+            datasets: QueryDatasets,
+            properties: QueryProperties,
+            @Suppress("UnusedParameter") engine: QueryEngine,
+        ): HostDatasetCatalogSubscriber = HostDatasetCatalogSubscriber(
+            datasets = datasets,
+            options = HostDatasetCatalogOptions.from(properties.dataset),
+        )
+
+        /**
          * The count cache of the snapshot gateways, unless `wow.query.count-cache.enabled` is off: each
          * count valid while the snapshot write checkpoint of its type on this node
          * ([me.ahoo.wow.runtime.node.ContextNode.snapshotCheckpoint]) holds.

@@ -36,17 +36,6 @@
     "description" : "The base URL of the peer's internal port (service mode), never its public port; found when not set.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.PeerTargetProperties"
   }, {
-    "name" : "wow.aggregates.[<context>.<aggregate>].clickhouse.history.enabled",
-    "type" : "me.ahoo.wow.spring.boot.WowProperties$Switch",
-    "description" : "Whether every commit of the type is kept: `auto`, the Sink's default, keeps it; `true` or `false` decide. Experimental in 10.0 with wow-clickhouse, which is incubating: it may change without a deprecation cycle until the dataset and analytics modules are released stable.",
-    "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateHistoryProperties",
-    "defaultValue" : "auto"
-  }, {
-    "name" : "wow.aggregates.[<context>.<aggregate>].clickhouse.history.ttl",
-    "type" : "java.time.Duration",
-    "description" : "How long the type's history is kept; forever when not set. Experimental in 10.0 with wow-clickhouse, which is incubating: it may change without a deprecation cycle until the dataset and analytics modules are released stable.",
-    "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateHistoryProperties"
-  }, {
     "name" : "wow.aggregates.[<context>.<aggregate>].decide-timeout",
     "type" : "java.time.Duration",
     "description" : "How long a decision of the type's commands may run, over `wow.executor.decide-timeout`; `0` for none. A decision past it is ended and its command answered `wow.command.decide-timeout`, nothing appended.",
@@ -88,6 +77,11 @@
     "description" : "How the commands of the type are routed, over `wow.routing` (CommandRouting): `topic` writes them to its context's command topic, accepted once the broker acknowledged them, which needs a topic transport; `partitioned` and `local` are the node's, so they name the routing `wow.routing` gives it.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateProperties",
     "defaultValue" : "auto"
+  }, {
+    "name" : "wow.aggregates.[<context>.<aggregate>].sinks",
+    "type" : "java.util.Map<java.lang.String,java.util.Map<java.lang.String,java.lang.String>>",
+    "description" : "Per-sink settings of the type, keyed by Sink provider type (for example `clickhouse`): `wow.aggregates.[<context>.<aggregate>].sinks.<type>.<key>`, forwarded to that Sink provider as `aggregates.<context>.<aggregate>.<key>` (for example `sinks.clickhouse.history.enabled` and `sinks.clickhouse.history.ttl`).",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateProperties"
   }, {
     "name" : "wow.aggregates.[<context>.<aggregate>].snapshot.generation",
     "type" : "java.lang.Integer",

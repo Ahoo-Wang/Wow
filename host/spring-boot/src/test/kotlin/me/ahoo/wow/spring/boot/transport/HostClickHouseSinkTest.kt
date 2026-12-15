@@ -131,7 +131,7 @@ class HostClickHouseSinkTest {
         runner.withPropertyValues(
             ENABLED,
             "wow.clickhouse.endpoint=http://127.0.0.1:1",
-            "wow.aggregates.[account].clickhouse.history.enabled=false",
+            "wow.aggregates.[account].sinks.clickhouse.history.enabled=false",
         )
             .run { context ->
                 // A setting the provider refuses fails the startup naming its key (finding R5.B-5).

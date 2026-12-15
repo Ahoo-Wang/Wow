@@ -295,7 +295,9 @@ public final class me/ahoo/wow/query/dataset/DatasetVisibility$Companion {
 
 public final class me/ahoo/wow/query/dataset/QueryDataset {
 	public static final field Companion Lme/ahoo/wow/query/dataset/QueryDataset$Companion;
+	public static final field STORAGE_BACKEND Ljava/lang/String;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBackend ()Ljava/lang/String;
 	public final fun getDeclaration ()Lme/ahoo/wow/query/schema/QuerySchemaDeclaration;
 	public final fun getEventTime ()Lme/ahoo/wow/api/query/QueryField;
 	public final fun getIdentity ()Lme/ahoo/wow/api/query/QueryField;
@@ -444,6 +446,7 @@ public final class me/ahoo/wow/query/dataset/QueryDatasetLineage : java/lang/Enu
 
 public abstract interface class me/ahoo/wow/query/dataset/QueryDatasetListener {
 	public abstract fun apply (Lme/ahoo/wow/query/dataset/QueryDatasetChange;)V
+	public fun prepare (Lme/ahoo/wow/query/dataset/QueryDatasetChange;)Lkotlin/jvm/functions/Function0;
 	public fun validate (Lme/ahoo/wow/query/dataset/QueryDatasetChange;)V
 }
 
@@ -565,7 +568,7 @@ public final class me/ahoo/wow/query/dataset/QueryDatasets {
 	public final fun add (Lme/ahoo/wow/query/dataset/QueryDataset;)V
 	public final fun get (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/query/dataset/QueryDataset;
 	public final fun getAll ()Ljava/util/Collection;
-	public final fun listen (Lme/ahoo/wow/query/dataset/QueryDatasetListener;)V
+	public final fun listen (Lme/ahoo/wow/query/dataset/QueryDatasetListener;)Ljava/lang/AutoCloseable;
 	public final fun put (Lme/ahoo/wow/query/dataset/QueryDataset;)V
 	public final fun remove (Lme/ahoo/wow/api/aggregate/AggregateType;)Z
 	public final fun replace (Lme/ahoo/wow/query/dataset/QueryDataset;)V

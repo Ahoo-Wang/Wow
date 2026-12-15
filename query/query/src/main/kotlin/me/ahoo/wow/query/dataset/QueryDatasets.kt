@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.dataset
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -23,6 +24,7 @@ import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QuerySchemaSource
 import me.ahoo.wow.query.schema.QuerySchemaSourcePriority
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One change to the [QueryDatasets]: a dataset joined, was replaced by a new declaration, or left.
@@ -91,8 +93,8 @@ sealed interface QueryDatasetChange {
 }
 
 /**
- * Follows the changes of [QueryDatasets]: every listener [validate]s a change before any [apply]s it, so a listener
- * that cannot follow a change (a gateway that cannot be built, a name an aggregate takes) refuses it for all of them.
+ * Follows the changes of [QueryDatasets]: every listener prepares a change before any commits it, so a listener that
+ * cannot follow a change (a gateway that cannot be built, a name an aggregate takes) refuses it for all of them.
  */
 @ExperimentalWowApi
 interface QueryDatasetListener {
@@ -101,19 +103,29 @@ interface QueryDatasetListener {
 
     /** Follows [change], which every listener accepted and the datasets already show. */
     fun apply(change: QueryDatasetChange)
+
+    /**
+     * Two-phase Prepare-Commit hook: validates [change] and prepares any fallible state before [QueryDatasets] commits
+     * the swap, returning an infallible commit action invoked right after the swap. Defaults to calling [validate]
+     * and returning `{ apply(change) }`.
+     */
+    fun prepare(change: QueryDatasetChange): () -> Unit {
+        validate(change)
+        return { apply(change) }
+    }
 }
 
 /**
  * The runtime catalog of the datasets this node serves: declared in code, read from files
- * ([QueryDatasetFiles]) or registered while the node runs, as dataset-registry does. The schema Catalog, the dataset
- * gateways and the storages follow it through [listen].
+ * ([QueryDatasetFiles]) or registered while the node runs. The schema Catalog, the dataset gateways and the storages
+ * follow it through [listen].
  *
- * The engine serving them gives each dataset its source's protection ([QueryDatasetLineage], [resolveLineage]): a
- * dataset is held as it is declared and served, and shown by [all], [get] and every change, as resolved.
+ * The engine serving them gives each dataset its source's protection ([QueryDatasetLineage], one-shot
+ * [resolveLineage]): lineage resolution runs outside the lock, and mutations commit via two-phase Prepare-Commit.
  */
 @ExperimentalWowApi
 class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
-    /** Each dataset as it is declared: what [resolveLineage] resolves again. */
+    /** Each dataset as it is declared. */
     @Volatile
     private var declared: Map<AggregateType, QueryDataset> = datasets.associateBy { it.name }
 
@@ -122,9 +134,11 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     private var byName: Map<AggregateType, QueryDataset> = datasets.associateBy { it.name }
     private val listeners = CopyOnWriteArrayList<QueryDatasetListener>()
 
-    /** Gives a declared dataset its source's protection: none until [resolveLineage]. */
+    /** Gives a declared dataset its source's protection: identity until [resolveLineage]. */
     @Volatile
-    private var lineage: (QueryDataset) -> QueryDataset = { it }
+    private var lineage: (QueryDataset) -> QueryDataset = IDENTITY
+
+    private val lineageResolved = AtomicBoolean(false)
 
     init {
         require(byName.size == datasets.size) { "Datasets must have unique names: ${datasets.map { it.name }}." }
@@ -135,77 +149,131 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
 
     operator fun get(name: AggregateType): QueryDataset? = byName[name]
 
-    /** Follows every later change; the datasets already here are [all]. */
-    fun listen(listener: QueryDatasetListener) {
+    /**
+     * Follows every later change; the datasets already here are [all]. Returns an [AutoCloseable] handle whose
+     * [AutoCloseable.close] unregisters this listener idempotently.
+     */
+    fun listen(listener: QueryDatasetListener): AutoCloseable {
         check(this !== NONE) { "QueryDatasets.NONE never changes." }
         listeners += listener
+        val closed = AtomicBoolean(false)
+        return AutoCloseable {
+            if (closed.compareAndSet(false, true)) {
+                listeners.remove(listener)
+            }
+        }
     }
 
     /** Adds [dataset]; refused when a dataset of that name is already here, or a listener refuses it. */
-    fun add(dataset: QueryDataset) = change {
+    fun add(dataset: QueryDataset) = mutate(dataset) { resolved ->
         require(dataset.name !in byName) { "Dataset [${dataset.name}] is already served." }
-        QueryDatasetChange.Added(dataset)
+        QueryDatasetChange.Added(resolved)
     }
 
     /** Replaces the dataset of [dataset]'s name with this declaration; refused when there is none. */
-    fun replace(dataset: QueryDataset) = change {
+    fun replace(dataset: QueryDataset) = mutate(dataset) { resolved ->
         val previous = requireNotNull(byName[dataset.name]) { "Dataset [${dataset.name}] is not served." }
-        QueryDatasetChange.Replaced(previous, dataset)
+        QueryDatasetChange.Replaced(previous, resolved)
     }
 
     /** Adds [dataset], or replaces the one of its name. */
-    fun put(dataset: QueryDataset) = change {
-        byName[dataset.name]?.let { QueryDatasetChange.Replaced(it, dataset) } ?: QueryDatasetChange.Added(dataset)
+    fun put(dataset: QueryDataset) = mutate(dataset) { resolved ->
+        byName[dataset.name]?.let { QueryDatasetChange.Replaced(it, resolved) } ?: QueryDatasetChange.Added(resolved)
     }
 
     /** Removes the dataset of [name]; `false` when there is none. */
     fun remove(name: AggregateType): Boolean {
-        var removed = false
-        change {
-            val dataset = byName[name] ?: return@change null
-            removed = true
-            QueryDatasetChange.Removed(dataset)
+        check(this !== NONE) { "QueryDatasets.NONE never changes." }
+        return synchronized(this) {
+            val dataset = byName[name] ?: return@synchronized false
+            val change = QueryDatasetChange.Removed(dataset)
+            commitPrepared(change, declared - name, byName - name)
+            true
         }
-        return removed
     }
 
     /**
-     * Serves each dataset, here now and as one joins, as [resolve] gives it its source's protection
-     * ([DatasetLineages]); a dataset it refuses is refused: here now by this call, joining by its change. Called by the
-     * engine that serves them before it follows them, and again by each engine built over them.
+     * One-shot lineage resolver: resolves every currently declared dataset outside the lock and installs [resolve] for
+     * every dataset joining afterward. A second call on the same instance is refused.
      */
     @InternalWowApi
     fun resolveLineage(resolve: (QueryDataset) -> QueryDataset) {
         if (this === NONE) return
-        synchronized(this) {
-            byName = declared.mapValues { (_, dataset) -> resolve(dataset) }
-            lineage = resolve
+        check(lineageResolved.compareAndSet(false, true)) {
+            "QueryDatasets lineage has already been resolved once."
+        }
+        var succeeded = false
+        try {
+            val resolvedCache = HashMap<AggregateType, Pair<QueryDataset, QueryDataset>>()
+            while (true) {
+                val snapshot = declared
+                val resolved = snapshot.mapValues { (name, ds) ->
+                    val cached = resolvedCache[name]
+                    if (cached != null && cached.first === ds) {
+                        cached.second
+                    } else {
+                        resolve(ds).also { resolvedCache[name] = ds to it }
+                    }
+                }
+                val committed = synchronized(this) {
+                    if (declared === snapshot) {
+                        byName = resolved
+                        lineage = resolve
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (committed) {
+                    succeeded = true
+                    return
+                }
+            }
+        } finally {
+            if (!succeeded) lineageResolved.set(false)
         }
     }
 
-    private inline fun change(propose: () -> QueryDatasetChange?) {
+    /**
+     * Resolves [dataset]'s lineage outside the lock, then validates and commits under lock via Prepare-Commit.
+     * If [lineage] changes concurrently between resolution and lock acquisition, re-resolves outside the lock.
+     */
+    private inline fun mutate(dataset: QueryDataset, buildChange: (QueryDataset) -> QueryDatasetChange) {
         check(this !== NONE) { "QueryDatasets.NONE never changes." }
-        synchronized(this) {
-            val proposed = propose() ?: return
-            // The listeners follow the dataset as it is served: its source's protection given to it.
-            val change = when (proposed) {
-                is QueryDatasetChange.Added -> QueryDatasetChange.Added(lineage(proposed.dataset))
-                is QueryDatasetChange.Replaced ->
-                    QueryDatasetChange.Replaced(proposed.previous, lineage(proposed.dataset))
+        while (true) {
+            val resolver = lineage
+            val resolved = resolver(dataset)
+            val committed = synchronized(this) {
+                if (lineage !== resolver) {
+                    false
+                } else {
+                    val change = buildChange(resolved)
+                    val name = dataset.name
+                    commitPrepared(change, declared + (name to dataset), byName + (name to resolved))
+                    true
+                }
+            }
+            if (committed) return
+        }
+    }
 
-                is QueryDatasetChange.Removed -> proposed
+    /** Two-phase Prepare-Commit: prepares every listener before mutating maps, then swaps and commits infallibly. */
+    @Suppress("TooGenericExceptionCaught") // Commit phase is infallible; one listener must not block others.
+    private fun commitPrepared(
+        change: QueryDatasetChange,
+        nextDeclared: Map<AggregateType, QueryDataset>,
+        nextByName: Map<AggregateType, QueryDataset>,
+    ) {
+        val snapshot = listeners.toList()
+        val commits = snapshot.map { it.prepare(change) }
+        byName = nextByName
+        declared = nextDeclared
+        commits.forEach { commit ->
+            try {
+                commit()
+            } catch (failure: Exception) {
+                logger.error(failure) { "A QueryDatasetListener failed during commit for ${change.dataset.name}." }
             }
-            listeners.forEach { it.validate(change) }
-            val name = change.dataset.name
-            byName = when (change) {
-                is QueryDatasetChange.Removed -> byName - name
-                else -> byName + (name to change.dataset)
-            }
-            declared = when (proposed) {
-                is QueryDatasetChange.Removed -> declared - name
-                else -> declared + (name to proposed.dataset)
-            }
-            listeners.forEach { it.apply(change) }
         }
     }
 
@@ -234,6 +302,9 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     }
 
     companion object {
+        private val logger = KotlinLogging.logger {}
+        private val IDENTITY: (QueryDataset) -> QueryDataset = { it }
+
         /** No dataset, ever: it refuses every change. */
         @JvmField
         val NONE: QueryDatasets = QueryDatasets(emptyList())
