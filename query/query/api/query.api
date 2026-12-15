@@ -416,6 +416,10 @@ public final class me/ahoo/wow/query/dataset/QueryDatasetBuilder {
 	public final fun field (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public final fun fieldGroup (Ljava/lang/String;Ljava/lang/String;)V
 	public final fun identity (Ljava/lang/String;)V
+	public final fun index (Ljava/lang/String;Ljava/util/List;)V
+	public final fun index (Ljava/lang/String;Ljava/util/List;Ljava/util/Set;)V
+	public final fun index (Ljava/lang/String;[Ljava/lang/String;)V
+	public static synthetic fun index$default (Lme/ahoo/wow/query/dataset/QueryDatasetBuilder;Ljava/lang/String;Ljava/util/List;Ljava/util/Set;ILjava/lang/Object;)V
 	public final fun lineage (Lme/ahoo/wow/query/dataset/QueryDatasetLineage;)V
 	public final fun metric (Lme/ahoo/wow/query/descriptor/SemanticMetricDescriptor;)V
 	public final fun owner (Ljava/lang/String;)V
@@ -1283,14 +1287,22 @@ public final class me/ahoo/wow/query/schema/QueryFieldDeclarationBuilder {
 	public fun <init> ()V
 	public final fun aliases ([Ljava/lang/String;)V
 	public final fun build ()Lme/ahoo/wow/query/schema/QueryFieldDeclaration;
+	public final fun decimal (I)V
 	public final fun deprecated (Ljava/lang/String;)V
 	public static synthetic fun deprecated$default (Lme/ahoo/wow/query/schema/QueryFieldDeclarationBuilder;Ljava/lang/String;ILjava/lang/Object;)V
 	public final fun description (Ljava/lang/String;)V
+	public final fun duration ()V
+	public final fun duration (Ljava/util/concurrent/TimeUnit;)V
+	public static synthetic fun duration$default (Lme/ahoo/wow/query/schema/QueryFieldDeclarationBuilder;Ljava/util/concurrent/TimeUnit;ILjava/lang/Object;)V
 	public final fun enumValue (Ljava/lang/Object;Ljava/lang/String;)V
 	public static synthetic fun enumValue$default (Lme/ahoo/wow/query/schema/QueryFieldDeclarationBuilder;Ljava/lang/Object;Ljava/lang/String;ILjava/lang/Object;)V
 	public final fun items (Lkotlin/jvm/functions/Function1;)V
 	public final fun items (Lme/ahoo/wow/query/schema/QueryFieldDeclaration;)V
 	public final fun kind (Lme/ahoo/wow/api/query/QueryValueKind;)V
+	public final fun money (Ljava/lang/String;)V
+	public final fun money (Ljava/lang/String;Ljava/lang/Integer;)V
+	public static synthetic fun money$default (Lme/ahoo/wow/query/schema/QueryFieldDeclarationBuilder;Ljava/lang/String;Ljava/lang/Integer;ILjava/lang/Object;)V
+	public final fun moneyByField (Ljava/lang/String;I)V
 	public final fun nullable (Z)V
 	public final fun property (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public final fun reference (Ljava/lang/String;Ljava/lang/String;)V

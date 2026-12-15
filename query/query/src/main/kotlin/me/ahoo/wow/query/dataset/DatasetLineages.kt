@@ -77,7 +77,7 @@ internal class DatasetLineages(
                 else -> throw unreadable(dataset, field, source, column)
             }
         }
-        return dataset.withDeclaration(QuerySchemaDeclaration(fields))
+        return dataset.withDeclaration(QuerySchemaDeclaration(fields, dataset.declaration.indexes))
     }
 
     /**
