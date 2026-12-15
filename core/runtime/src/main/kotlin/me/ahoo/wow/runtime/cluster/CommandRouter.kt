@@ -220,10 +220,12 @@ class PartitionedRouter(
                 peer,
                 "not connected by the wait's deadline",
             )
-            var stream: ClusterStream? = null
+            var stream: ClusterStream? = channel.tryReserve(peer.address)
             try {
-                // Its turn on the peer's streams, until its deadline: until it has one, it is not sent.
-                withTimeoutOrNull(left(request.deadline)) { stream = channel.reserve(peer.address) }
+                if (stream == null) {
+                    // Its turn on the peer's streams, until its deadline: until it has one, it is not sent.
+                    withTimeoutOrNull(left(request.deadline)) { stream = channel.reserve(peer.address) }
+                }
                 val reserved = stream
                 if (reserved == null || request.deadline <= clock.millis()) {
                     // Nothing left to send it in: it was not sent, so its outcome is not unknown.
@@ -253,11 +255,16 @@ class PartitionedRouter(
         command: Command<*>,
         wait: WaitContext?,
     ): ForwardCommand? {
-        withTimeoutOrNull(wait?.let { left(it.deadline) } ?: Duration.INFINITE) { channel.connect(peer.address) }
-            ?: return null
+        if (wait != null && wait.deadline <= clock.millis()) {
+            return null
+        }
+        if (!channel.isConnected(peer.address)) {
+            withTimeoutOrNull(wait?.let { left(it.deadline) } ?: Duration.INFINITE) { channel.connect(peer.address) }
+                ?: return null
+        }
         val trace = currentCoroutineContext().trace
         return ForwardCommand(
-            command = ClusterCodec.wire(model, command),
+            command = ClusterCodec.wireForForward(model, command),
             transport = if (wait == null && trace.isEmpty()) null else Transport(wait = wait, trace = trace),
             deadline = minOf(
                 clock.millis() + options.forwardTimeout.inWholeMilliseconds,

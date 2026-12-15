@@ -134,10 +134,11 @@ now_ms() {
   esac
 }
 
-# Builds TARGETS_CSV, JMX_TARGETS_CSV, REMOTE_PIDS_CSV, REMOTE_CONTAINERS_CSV,
+# Builds TARGETS_CSV, NODE_IDS_CSV, JMX_TARGETS_CSV, REMOTE_PIDS_CSV, REMOTE_CONTAINERS_CSV,
 # and TELEMETRY_FLAGS from topology.json and live app PIDs.
 build_telemetry_flags() {
   TARGETS_CSV=""
+  NODE_IDS_CSV=""
   JMX_TARGETS_CSV=""
   REMOTE_PIDS_CSV=""
   REMOTE_CONTAINERS_CSV=""
@@ -148,6 +149,7 @@ build_telemetry_flags() {
     id="${APP_IDS[$i]}"
     ip="${APP_IPS[$i]}"
     TARGETS_CSV="${TARGETS_CSV:+${TARGETS_CSV},}http://${ip}:${PUBLIC_PORT}"
+    NODE_IDS_CSV="${NODE_IDS_CSV:+${NODE_IDS_CSV},}${id}"
     JMX_TARGETS_CSV="${JMX_TARGETS_CSV:+${JMX_TARGETS_CSV},}${id}:${ip}:${JMX_PORT}"
     pid="$(vpc_ssh "$ip" "cat ${BENCH_ROOT}/node.pid 2>/dev/null || true" | tr -d '[:space:]')"
     if [ -n "$pid" ]; then
@@ -206,7 +208,7 @@ build_telemetry_flags() {
 }
 
 build_meta() {
-  local mode="$1" primed="$2" prime_s="$3" settle_s="$4" accounts="$5"
+  local mode="$1" primed="$2" prime_s="$3" settle_s="$4" accounts="$5" routing="${6:-round-robin}"
   local load_jvm server_jvm=""
   load_jvm="$("$JAVA_HOME/bin/java" -version 2>&1 | tr '\n' ' ' | sed 's/;/,/g')"
   if [ "${#APP_IPS[@]}" -gt 0 ]; then
@@ -215,10 +217,10 @@ build_meta() {
   local stores="$BACKEND"
   if [ "${#BUS_IPS[@]}" -gt 0 ]; then stores="kafka ${BACKEND}"; fi
   if [ -n "$AUX_IP" ] && [ "$AUX_KIND" != "none" ]; then stores="${stores} ${AUX_KIND}"; fi
-  printf 'topology=gcp-vpc-multi-vm;zone=%s;phase=%s;server=%s;backend=%s;nodes=%s;storeNodes=%s;busNodes=%s;aux=%s;storeDiskMode=%s;heap=%s;pool=%s;stateCacheCapacity=%s;gc=G1;serverJvm=%s;loadJvm=%s;stores=%s;primed=%s;primeSeconds=%s;settleSeconds=%s;accounts=%s;mode=%s' \
+  printf 'topology=gcp-vpc-multi-vm;zone=%s;phase=%s;server=%s;backend=%s;nodes=%s;storeNodes=%s;busNodes=%s;aux=%s;storeDiskMode=%s;heap=%s;pool=%s;stateCacheCapacity=%s;gc=G1;serverJvm=%s;loadJvm=%s;stores=%s;primed=%s;primeSeconds=%s;settleSeconds=%s;accounts=%s;mode=%s;routing=%s' \
     "$ZONE" "$PHASE" "$SERVER_KIND" "$BACKEND" "${#APP_IPS[@]}" "${#STORE_IPS[@]}" "${#BUS_IPS[@]}" \
     "$AUX_KIND" "$STORE_DISK_MODE" "$HEAP" "$POOL" "$STATE_CACHE_CAP" \
-    "$server_jvm" "$load_jvm" "$stores" "$primed" "$prime_s" "$settle_s" "$accounts" "$mode"
+    "$server_jvm" "$load_jvm" "$stores" "$primed" "$prime_s" "$settle_s" "$accounts" "$mode" "$routing"
 }
 
 write_install_txt() {
@@ -460,6 +462,7 @@ cmd_exec_load() {
   local rate="" warm_up="" measure="" max_concurrency="4096"
   local seed_concurrency="256" sweep=false prime=false skip_seed=false reuse=false
   local mode="clean" label="$subcmd" out="" jfr=false
+  local routing="round-robin" partitions=""
   local http_clients="$DEFAULT_HTTP_CLIENTS" in_flight_per_target="$DEFAULT_IN_FLIGHT_PER_TARGET"
   local pass=()
 
@@ -476,6 +479,8 @@ cmd_exec_load() {
       --seed-concurrency=*) seed_concurrency="${arg#*=}" ;;
       --http-clients=*) http_clients="${arg#*=}" ;;
       --in-flight-per-target=*) in_flight_per_target="${arg#*=}" ;;
+      --routing=*) routing="${arg#*=}" ;;
+      --partitions=*) partitions="${arg#*=}" ;;
       --sweep) sweep=true ;;
       --prime) prime=true ;;
       --skip-seed) skip_seed=true ;;
@@ -491,6 +496,10 @@ cmd_exec_load() {
 
   if [ "$mode" != "clean" ] && [ "$mode" != "diagnostic" ]; then
     log "--mode must be clean or diagnostic, not $mode"
+    exit 2
+  fi
+  if [ "$routing" != "round-robin" ] && [ "$routing" != "partition-aware" ]; then
+    log "--routing must be round-robin or partition-aware, not $routing"
     exit 2
   fi
   if [ "$mode" = "clean" ] && [ "$jfr" = true ]; then
@@ -512,14 +521,23 @@ cmd_exec_load() {
 
   build_telemetry_flags
 
+  local routing_args=(--routing="${routing}")
+  if [ -n "$NODE_IDS_CSV" ]; then
+    routing_args+=(--node-ids="${NODE_IDS_CSV}")
+  fi
+  if [ -n "$partitions" ]; then
+    routing_args+=(--partitions="${partitions}")
+  fi
+
   if [ "$skip_seed" != true ]; then
     log "Seeding ${accounts} accounts -> ${TARGETS_CSV}"
     run_load_bin seed \
       --targets="${TARGETS_CSV}" \
       --accounts="${accounts}" \
       --concurrency="${seed_concurrency}" \
-      --http-clients="${http_clients}" | tee "${out}/seed.log" >&2
-    local check_args=(--targets="${TARGETS_CSV}" --accounts="${accounts}" --http-clients="${http_clients}")
+      --http-clients="${http_clients}" \
+      "${routing_args[@]}" | tee "${out}/seed.log" >&2
+    local check_args=(--targets="${TARGETS_CSV}" --accounts="${accounts}" --http-clients="${http_clients}" "${routing_args[@]}")
     if [ -n "$scenario" ]; then check_args+=("--scenario=${scenario}"); fi
     if [ -n "$mix" ]; then check_args+=("--mix=${mix}"); fi
     run_load_bin check "${check_args[@]}" | tee "${out}/check.log" >&2
@@ -534,6 +552,7 @@ cmd_exec_load() {
       --accounts="${accounts}" \
       --concurrency="${seed_concurrency}" \
       --http-clients="${http_clients}" \
+      "${routing_args[@]}" \
       --out="${out}" | tee "${out}/prime.log" >&2
     primed="true"
     prime_s=$((SECONDS - t0))
@@ -547,13 +566,14 @@ cmd_exec_load() {
   fi
 
   local meta
-  meta="$(build_meta "$mode" "$primed" "$prime_s" "$settle_s" "$accounts")"
+  meta="$(build_meta "$mode" "$primed" "$prime_s" "$settle_s" "$accounts" "$routing")"
 
   local load_args=(
     --targets="${TARGETS_CSV}"
     --accounts="${accounts}"
     --distribution="${distribution}"
     --http-clients="${http_clients}"
+    "${routing_args[@]}"
     --out="${out}"
     --meta="${meta}"
   )

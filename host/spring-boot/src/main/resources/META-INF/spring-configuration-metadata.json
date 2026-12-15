@@ -1563,7 +1563,7 @@
     "type" : "java.lang.Integer",
     "description" : "The most shared states a context keeps.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SharedStatesProperties",
-    "defaultValue" : 4096
+    "defaultValue" : 16384
   }, {
     "name" : "wow.shared-states.max-bytes",
     "type" : "org.springframework.util.unit.DataSize",

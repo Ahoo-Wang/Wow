@@ -27,3 +27,8 @@ application {
 
 // The commit the installed distribution was built from, for bench.sh (test/benchmarks/build-stamp.gradle.kts).
 apply(from = rootProject.file("test/benchmarks/build-stamp.gradle.kts"))
+
+dependencies {
+    // Test-only: cross-checks PartitionRouter bit-for-bit against Wow's Partitioner and Hrw; production runtime stays zero-dep.
+    testImplementation(project(":runtime"))
+}

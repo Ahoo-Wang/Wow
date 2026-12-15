@@ -38,6 +38,7 @@ enum class Wait {
 /** The benchmark server's routes and wait headers (wow-http): `/transfer/account/{id}/<command>`, `Wow-Wait` plans. */
 object TransferApi {
     const val CONTEXT = "transfer"
+    const val AGGREGATE = "account"
     const val OK = 200
     private const val JSON = "application/json"
     private const val PLAN = "Wow-Wait"

@@ -13,7 +13,10 @@
 
 package me.ahoo.wow.runtime.cluster
 
+import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -86,26 +89,84 @@ import tools.jackson.databind.json.JsonMapper
  * [assigned] or [relayed] makes the record undecodable.
  */
 @InternalWowApi
-class CommandWire(
+class CommandWire private constructor(
     val type: String,
     val id: String,
     val requestId: String,
     val ref: AggregateRef,
-    val body: JsonNode,
-    val expectedVersion: Int? = null,
-    val scope: Scope = Scope.NONE,
-    val headers: Map<String, String> = emptyMap(),
-    val causation: Causation? = null,
-    val operator: Operator? = null,
-    val replyTo: ReplyTo? = null,
-    val caller: CallerWire? = null,
-    val actingTenant: String? = null,
-    val target: TargetScope? = null,
-    val relayed: Boolean = false,
-    val assigned: Boolean = false,
+    private var cachedBody: JsonNode?,
+    @get:JsonIgnore
+    internal val rawBodyBytes: ByteArray?,
+    @get:JsonIgnore
+    internal val rawBodyText: String?,
+    val expectedVersion: Int?,
+    val scope: Scope,
+    val headers: Map<String, String>,
+    val causation: Causation?,
+    val operator: Operator?,
+    val replyTo: ReplyTo?,
+    val caller: CallerWire?,
+    val actingTenant: String?,
+    val target: TargetScope?,
+    val relayed: Boolean,
+    val assigned: Boolean,
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
-    val decidedAt: Long? = null,
+    val decidedAt: Long?,
 ) {
+    @JsonCreator
+    constructor(
+        @JsonProperty("type") type: String,
+        @JsonProperty("id") id: String,
+        @JsonProperty("requestId") requestId: String,
+        @JsonProperty("ref") ref: AggregateRef,
+        @JsonProperty("body") body: JsonNode,
+        @JsonProperty("expectedVersion") expectedVersion: Int? = null,
+        @JsonProperty("scope") scope: Scope = Scope.NONE,
+        @JsonProperty("headers") headers: Map<String, String> = emptyMap(),
+        @JsonProperty("causation") causation: Causation? = null,
+        @JsonProperty("operator") operator: Operator? = null,
+        @JsonProperty("replyTo") replyTo: ReplyTo? = null,
+        @JsonProperty("caller") caller: CallerWire? = null,
+        @JsonProperty("actingTenant") actingTenant: String? = null,
+        @JsonProperty("target") target: TargetScope? = null,
+        @JsonProperty("relayed") relayed: Boolean = false,
+        @JsonProperty("assigned") assigned: Boolean = false,
+        @JsonProperty("decidedAt") decidedAt: Long? = null,
+    ) : this(
+        type = type,
+        id = id,
+        requestId = requestId,
+        ref = ref,
+        cachedBody = body,
+        rawBodyBytes = null,
+        rawBodyText = null,
+        expectedVersion = expectedVersion,
+        scope = scope,
+        headers = headers,
+        causation = causation,
+        operator = operator,
+        replyTo = replyTo,
+        caller = caller,
+        actingTenant = actingTenant,
+        target = target,
+        relayed = relayed,
+        assigned = assigned,
+        decidedAt = decidedAt,
+    )
+
+    /** The command's body as a JSON tree, materialized lazily when the wire carries raw UTF-8 JSON. */
+    val body: JsonNode
+        get() = cachedBody ?: materializeBody().also { cachedBody = it }
+
+    internal fun rawBytes(): ByteArray? = rawBodyBytes ?: rawBodyText?.toByteArray(Charsets.UTF_8)
+
+    private fun materializeBody(): JsonNode {
+        val raw = rawBodyBytes
+        if (raw != null) {
+            return ClusterCodec.mapper.readTree(raw)
+        }
+        return ClusterCodec.mapper.readTree(checkNotNull(rawBodyText))
+    }
     override fun equals(other: Any?): Boolean =
         this === other || other is CommandWire && valueFields() == other.valueFields()
 
@@ -220,6 +281,85 @@ class CommandWire(
             relayed,
             assigned,
             decidedAt,
+        )
+        internal fun fromRawBytes(
+            type: String,
+            id: String,
+            requestId: String,
+            ref: AggregateRef,
+            rawBodyBytes: ByteArray,
+            expectedVersion: Int? = null,
+            scope: Scope = Scope.NONE,
+            headers: Map<String, String> = emptyMap(),
+            causation: Causation? = null,
+            operator: Operator? = null,
+            replyTo: ReplyTo? = null,
+            caller: CallerWire? = null,
+            actingTenant: String? = null,
+            target: TargetScope? = null,
+            relayed: Boolean = false,
+            assigned: Boolean = false,
+            decidedAt: Long? = null,
+        ): CommandWire = CommandWire(
+            type = type,
+            id = id,
+            requestId = requestId,
+            ref = ref,
+            cachedBody = null,
+            rawBodyBytes = rawBodyBytes,
+            rawBodyText = null,
+            expectedVersion = expectedVersion,
+            scope = scope,
+            headers = headers,
+            causation = causation,
+            operator = operator,
+            replyTo = replyTo,
+            caller = caller,
+            actingTenant = actingTenant,
+            target = target,
+            relayed = relayed,
+            assigned = assigned,
+            decidedAt = decidedAt,
+        )
+
+        internal fun fromRawText(
+            type: String,
+            id: String,
+            requestId: String,
+            ref: AggregateRef,
+            rawBodyText: String,
+            expectedVersion: Int? = null,
+            scope: Scope = Scope.NONE,
+            headers: Map<String, String> = emptyMap(),
+            causation: Causation? = null,
+            operator: Operator? = null,
+            replyTo: ReplyTo? = null,
+            caller: CallerWire? = null,
+            actingTenant: String? = null,
+            target: TargetScope? = null,
+            relayed: Boolean = false,
+            assigned: Boolean = false,
+            decidedAt: Long? = null,
+        ): CommandWire = CommandWire(
+            type = type,
+            id = id,
+            requestId = requestId,
+            ref = ref,
+            cachedBody = null,
+            rawBodyBytes = null,
+            rawBodyText = rawBodyText,
+            expectedVersion = expectedVersion,
+            scope = scope,
+            headers = headers,
+            causation = causation,
+            operator = operator,
+            replyTo = replyTo,
+            caller = caller,
+            actingTenant = actingTenant,
+            target = target,
+            relayed = relayed,
+            assigned = assigned,
+            decidedAt = decidedAt,
         )
     }
 }
@@ -448,42 +588,52 @@ object ClusterCodec {
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
         .build()
 
-    fun encode(message: ForwardCommand): ByteArray = mapper.writeValueAsBytes(message)
+    private val forwardCodec = ForwardCodec(mapper)
+    private val replyWriter = mapper.writerFor(ForwardReply::class.java)
+    private val replyReader = mapper.readerFor(ForwardReply::class.java)
+    private val membersWriter = mapper.writerFor(ClusterMembers::class.java)
+    private val membersReader = mapper.readerFor(ClusterMembers::class.java)
+    private val parkedWriter = mapper.writerFor(ParkedNotification::class.java)
+    private val parkedReader = mapper.readerFor(ParkedNotification::class.java)
+    private val signalWriter = mapper.writerFor(WaitSignal::class.java)
+    private val signalReader = mapper.readerFor(WaitSignal::class.java)
 
-    fun encode(message: ForwardReply): ByteArray = mapper.writeValueAsBytes(message)
+    fun encode(message: ForwardCommand): ByteArray = forwardCodec.encode(message)
+
+    fun encode(message: ForwardReply): ByteArray = replyWriter.writeValueAsBytes(message)
 
     /** The forward [bytes] hold; an [UnknownFormatException] when it is of another format. */
-    fun decodeCommand(bytes: ByteArray): ForwardCommand = mapper.readValue(bytes, ForwardCommand::class.java).also {
+    fun decodeCommand(bytes: ByteArray): ForwardCommand = forwardCodec.decode(bytes).also {
         readable("A forward", it.format, ForwardCommand.FORMAT)
     }
 
     /** The reply [bytes] hold; an [UnknownFormatException] when it, or one of its results, is of another format. */
-    fun decodeReply(bytes: ByteArray): ForwardReply = mapper.readValue(bytes, ForwardReply::class.java).also { reply ->
+    fun decodeReply(bytes: ByteArray): ForwardReply = replyReader.readValue<ForwardReply>(bytes).also { reply ->
         readable("A forward's reply", reply.format, ForwardReply.FORMAT)
         reply.result?.let { readable(it) }
         reply.reached.forEach { readable(it) }
     }
 
-    fun encode(members: ClusterMembers): ByteArray = mapper.writeValueAsBytes(members)
+    fun encode(members: ClusterMembers): ByteArray = membersWriter.writeValueAsBytes(members)
 
     /** The cluster members [bytes] hold; an [UnknownFormatException] when it is of another format. */
     fun decodeMembers(bytes: ByteArray): ClusterMembers =
-        mapper.readValue(bytes, ClusterMembers::class.java).also {
+        membersReader.readValue<ClusterMembers>(bytes).also {
             readable("A cluster member list", it.format, ClusterMembers.FORMAT)
         }
 
-    fun encode(notification: ParkedNotification): ByteArray = mapper.writeValueAsBytes(notification)
+    fun encode(notification: ParkedNotification): ByteArray = parkedWriter.writeValueAsBytes(notification)
 
     /** The parked notification [bytes] hold; an [UnknownFormatException] when it is of another format. */
     fun decodeParked(bytes: ByteArray): ParkedNotification =
-        mapper.readValue(bytes, ParkedNotification::class.java).also {
+        parkedReader.readValue<ParkedNotification>(bytes).also {
             readable("A parked notification", it.format, ParkedNotification.FORMAT)
         }
 
-    fun encode(signal: WaitSignal): ByteArray = mapper.writeValueAsBytes(signal)
+    fun encode(signal: WaitSignal): ByteArray = signalWriter.writeValueAsBytes(signal)
 
     /** The signal [bytes] hold; an [UnknownFormatException] when it, or its result, is of another format. */
-    fun decodeSignal(bytes: ByteArray): WaitSignal = readable(mapper.readValue(bytes, WaitSignal::class.java))
+    fun decodeSignal(bytes: ByteArray): WaitSignal = readable(signalReader.readValue<WaitSignal>(bytes))
 
     /**
      * A batch of signals to one node, a JSON array of what [encode] writes for each, which every node of this version
@@ -522,6 +672,27 @@ object ClusterCodec {
     /** [command], a command of [model], in its wire form. */
     fun wire(model: AggregateModel<*>, command: Command<*>): CommandWire =
         wire(model.commandType(command.body.javaClass).name, command)
+
+    /**
+     * [command], a command of [model], in its wire form for inter-node forwarding: serializes the body directly to JSON
+     * text with [CommandBodyJson.text] without constructing an intermediate `JsonNode` DOM tree.
+     */
+    internal fun wireForForward(model: AggregateModel<*>, command: Command<*>): CommandWire =
+        CommandWire.fromRawText(
+            type = model.commandType(command.body.javaClass).name,
+            id = command.id,
+            requestId = command.requestId,
+            ref = command.ref,
+            rawBodyText = CommandBodyJson.text(command.body),
+            expectedVersion = command.expectedVersion,
+            scope = command.scope,
+            headers = command.headers,
+            causation = command.causation,
+            operator = command.operator,
+            caller = command.caller?.let(CallerWire::of),
+            assigned = command.assigned,
+            decidedAt = command.decidedAt,
+        )
 
     /**
      * [command], of the command type named [type], in its wire form, with the [replyTo] of a rejection, sent for the
@@ -583,7 +754,8 @@ object ClusterCodec {
      * ([me.ahoo.wow.runtime.command.CommandIntake]).
      */
     fun command(type: CommandType, wire: CommandWire): WireCommand.Read {
-        val body = CommandBody.Tree(wire.body)
+        val raw = wire.rawBytes()
+        val body = if (raw != null) CommandBody.Bytes(raw) else CommandBody.Tree(wire.body)
         bodies.bodyProblem(body)?.let { return WireCommand.Malformed(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, it)) }
         return when (val read = bodies.decode(body, type.type)) {
             is Decoded -> built(wire, read.value)

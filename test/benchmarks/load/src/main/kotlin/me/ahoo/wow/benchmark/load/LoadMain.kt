@@ -96,6 +96,7 @@ private fun usage(): Nothing {
         """
         usage: benchmark-load <seed|check|prime|settle|run|saturate> --targets=http://host:port[,…] [options]
           common:   --client-threads=<N> --http-clients=1 (pooled HttpClient instances, round-robin)
+                    --routing=round-robin|partition-aware --node-ids=node-1,… --partitions=64
           seed:     --accounts=1000 --concurrency=32 --balance=1000000000000 --unnamed=true (open without ids)
           prime:    --accounts=1000 --concurrency=256 --out=<dir>
           settle:   --pids=name:pid,… --remote-pids=name:user@host:pid,… --quiet-cores=0.25 --quiet-seconds=3 --max-seconds=180 --out=<dir>
@@ -141,12 +142,14 @@ private fun usage(): Nothing {
  */
 private fun seed(client: Client, targets: List<URI>, options: Options): Int {
     val accounts = options.int("accounts", DEFAULT_ACCOUNTS)
+    val routing = routingConfig(options, targets)
     val opening = Opening(
         client,
         targets,
         options.long("balance", DEFAULT_BALANCE),
         Semaphore(options.int("concurrency", DEFAULT_SEED_CONCURRENCY)),
         options.string("unnamed", "false") == "true",
+        routing.router,
     )
     val started = System.nanoTime()
     var missing = opening.openAll((0 until accounts).toList(), opening.latencies)
@@ -176,18 +179,24 @@ private class Opening(
     private val balance: Long,
     private val permits: Semaphore,
     val unnamed: Boolean,
+    private val router: PartitionRouter? = null,
 ) {
     val firstFailure = AtomicReference<String>()
 
     /** Each first request's latency, in microseconds. */
     val latencies = Histogram()
 
+    private fun targetFor(index: Int): URI {
+        val targetIndex = if (!unnamed && router != null) router.ownerIndex(accountId(index)) else index % targets.size
+        return targets[targetIndex]
+    }
+
     /** Opens the accounts [indices], each latency into [recorded] when given; the ones whose creation failed. */
     fun openAll(indices: List<Int>, recorded: Histogram?): List<Int> {
         val failed = ConcurrentLinkedQueue<Int>()
         val futures = indices.map { index ->
             permits.acquire()
-            val base = targets[index % targets.size]
+            val base = targetFor(index)
             val request = if (unnamed) {
                 TransferApi.openUnnamedAccount(base, "seed-$index", ownerOf(index), balance)
             } else {
@@ -209,7 +218,7 @@ private class Opening(
     }
 
     /** Whether the account [index] exists: its state reads back. */
-    fun exists(index: Int): Boolean = exists(client, targets[index % targets.size], index)
+    fun exists(index: Int): Boolean = exists(client, targetFor(index), index)
 }
 
 /** Whether the account [index] exists: its state reads back. */
@@ -227,13 +236,14 @@ private fun exists(client: Client, base: URI, index: Int): Boolean =
  */
 internal fun prime(client: Client, targets: List<URI>, options: Options): Int {
     val accounts = options.int("accounts", DEFAULT_ACCOUNTS)
+    val router = routingConfig(options, targets).router
     val permits = Semaphore(options.int("concurrency", PRIME_CONCURRENCY))
     val failures = AtomicInteger()
     val started = System.nanoTime()
     val futures = (0 until accounts).map { index ->
         permits.acquire()
-        val target = targets[index % targets.size]
         val id = accountId(index)
+        val target = targets[router?.ownerIndex(id) ?: (index % targets.size)]
         client.command(TransferApi.deposit(target, id, 1, Wait.STORED))
             .handle { error, failure ->
                 if (error != null || failure != null) failures.incrementAndGet()
@@ -358,13 +368,15 @@ private class ContainerWatch(private val resources: Resources) : AutoCloseable {
 /** Sends one operation of each scenario, as a run would, and says whether each reached its completion point. */
 private fun check(client: Client, targets: List<URI>, options: Options): Int {
     val accounts = options.int("accounts", DEFAULT_ACCOUNTS)
+    val router = routingConfig(options, targets).router
     var failed = 0
     // The run's own scenarios when it names them (--mix, or a --scenario the generator knows), else every one.
     val named = options.optional("mix")?.let(Mix::parse)?.parts?.map { it.first }
         ?: options.optional("scenario")?.let { label -> Scenario.entries.firstOrNull { it.label.equals(label, true) } }
             ?.let(::listOf)
     (named ?: Scenario.entries).forEach { scenario ->
-        val target = Target(targets.first(), 0, minOf(1, accounts - 1))
+        val base = if (router != null && scenario.keyed) targets[router.ownerIndex(accountId(0))] else targets.first()
+        val target = Target(base, 0, minOf(1, accounts - 1))
         val started = System.nanoTime()
         val error = try {
             scenario.run(client, target).join()
@@ -400,6 +412,30 @@ internal fun buildClient(options: Options, executor: Executor): Client {
     }
     return Client(clients)
 }
+
+/** Resolved routing mode and optional [PartitionRouter] for a command invocation. */
+internal data class RoutingConfig(val mode: RoutingMode, val router: PartitionRouter?)
+
+/** Parses `--routing`, `--node-ids`, and `--partitions` against [targets]. */
+internal fun routingConfig(options: Options, targets: List<URI>): RoutingConfig {
+    val mode = RoutingMode.of(options.string("routing", RoutingMode.ROUND_ROBIN.label))
+    val explicitNodeIds = options.list("node-ids")
+    if (explicitNodeIds.isNotEmpty()) {
+        require(explicitNodeIds.size == targets.size) {
+            "--node-ids count (${explicitNodeIds.size}) must match --targets count (${targets.size})."
+        }
+    }
+    val partitions = PartitionRouter.requirePartitions(options.int("partitions", PartitionRouter.DEFAULT_PARTITIONS))
+    if (mode == RoutingMode.ROUND_ROBIN) {
+        return RoutingConfig(mode, null)
+    }
+    val nodeIds = explicitNodeIds.ifEmpty { (1..targets.size).map { "node-$it" } }
+    return RoutingConfig(mode, PartitionRouter(nodeIds = nodeIds, partitions = partitions))
+}
+
+/** Merges `--meta` with the active routing mode so `result.json` and `saturation.json` always record `"routing"`. */
+internal fun routingMeta(options: Options, routing: RoutingConfig): Map<String, String> =
+    options.meta() + ("routing" to routing.mode.label)
 
 /** Resolves the open-loop [InFlightCap] from `--in-flight-per-target` (default 2048) and optional `--max-in-flight`. */
 internal fun inFlightCap(rate: Double, targets: Int, options: Options): InFlightCap = InFlightCap.of(
@@ -482,13 +518,14 @@ private class Sampling(private val resources: Resources) {
 }
 
 /** One open-loop run; its results go to `--out` as `result.json` and `summary.md`. */
-private fun run(client: Client, targets: List<URI>, options: Options): Int {
+internal fun run(client: Client, targets: List<URI>, options: Options): Int {
     val mix = mixOf(options)
     val rate = options.double("rate", null)
     val warmUp = options.int("warm-up", 30)
     val measure = options.int("measure", 60)
     val seed = options.long("seed", DEFAULT_SEED)
     val keys = keyChooser(options, seed)
+    val routing = routingConfig(options, targets)
     val out = File(options.required("out")).apply { mkdirs() }
     val resources = resources(options)
     val startedAt = Instant.now()
@@ -503,6 +540,7 @@ private fun run(client: Client, targets: List<URI>, options: Options): Int {
         warmUpSeconds = warmUp,
         measureSeconds = measure,
         inFlight = inFlight,
+        router = routing.router,
     ) { phase ->
         println("[run] ${mix.label} @ $rate/s: $phase")
         sampling.on(phase)
@@ -522,7 +560,7 @@ private fun run(client: Client, targets: List<URI>, options: Options): Int {
         inFlight = inFlight,
         resources = resources.stopped.get(),
         environment = Resources.environment(options.optional("repository")?.let(::File)),
-        meta = options.meta(),
+        meta = routingMeta(options, routing),
     )
     File(out, "result.json").writeText(Json.write(result) + "\n")
     val summary = Report.summary(result)
@@ -532,9 +570,10 @@ private fun run(client: Client, targets: List<URI>, options: Options): Int {
 }
 
 /** The closed-loop saturation finder; its steps go to `--out` as `saturation.json`. */
-private fun saturate(client: Client, targets: List<URI>, options: Options): Int {
+internal fun saturate(client: Client, targets: List<URI>, options: Options): Int {
     val mix = mixOf(options)
     val seed = options.long("seed", DEFAULT_SEED)
+    val routing = routingConfig(options, targets)
     val steps = ClosedLoop(
         client = client,
         mix = mix,
@@ -548,6 +587,7 @@ private fun saturate(client: Client, targets: List<URI>, options: Options): Int 
         growth = options.int("growth", 2),
         concurrencies = options.optional("concurrencies")?.split(',')?.map { it.trim().toInt() },
         failAfterSeconds = options.optional("fail-after")?.toInt(),
+        router = routing.router,
     ) { println("[saturate] ${mix.label}: $it") }.run()
     val best = steps.maxByOrNull { it.throughput }
     val result = mapOf(
@@ -577,7 +617,7 @@ private fun saturate(client: Client, targets: List<URI>, options: Options): Int 
                 "sentFailed" to step.sentFailed,
             )
         },
-        "meta" to options.meta(),
+        "meta" to routingMeta(options, routing),
     )
     options.optional("out")?.let {
         File(it).apply { mkdirs() }.resolve("saturation.json").writeText(Json.write(result) + "\n")

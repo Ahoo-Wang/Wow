@@ -21,6 +21,7 @@ import me.ahoo.wow.http.callRoutes
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.caller.DeclaredServices
+import me.ahoo.wow.http.internal.FastForwardHandler
 import me.ahoo.wow.http.internal.HttpClusterChannel
 import me.ahoo.wow.http.internal.HttpSignalSender
 import me.ahoo.wow.http.internal.HttpSignalSenderOptions
@@ -80,9 +81,14 @@ internal class NodeInternalPort {
     @ConditionalOnMissingBean
     @InternalWowApi
     fun wowClusterChannel(
-        @Qualifier(INTERNAL_HTTP_CLIENT) client: HttpClient,
+        properties: WowProperties,
         identity: NodeIdentity,
-    ): ClusterChannel = HttpClusterChannel(client, service = identity.service)
+    ): ClusterChannel = configured("wow.internal") {
+        HttpClusterChannel.pooled(
+            connectTimeout = properties.internal.connectTimeout.toKotlinDuration(),
+            service = identity.service,
+        )
+    }
 
     @Bean
     @ConditionalOnMissingBean
@@ -211,7 +217,11 @@ internal class NodeInternalPort {
                 options = options,
             ).and(baseRoutes)
         } ?: baseRoutes
-        return InternalPort.of(settings, allRoutes)
+        return InternalPort.of(
+            settings = settings,
+            routes = allRoutes,
+            fastForward = FastForwardHandler(node.forwardHandler, routes.scope, identity.service),
+        )
     }
 
     /** Binds the internal port, then gives a node without a configured address the one it is bound at. */

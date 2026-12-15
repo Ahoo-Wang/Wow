@@ -35,7 +35,7 @@ data class Target(val base: URI, val account: Int, val other: Int)
  * An end-to-end scenario: what one operation sends, and what makes it complete. An operation completes with
  * null when it reached its completion point, or with why not (an error kind, counted in the results).
  */
-enum class Scenario(val description: String, val transfers: Boolean = false) {
+enum class Scenario(val description: String, val transfers: Boolean = false, val keyed: Boolean = true) {
     /** E1 write: a deposit, answered once its events are stored. */
     E1("deposit, answered once stored") {
         override fun run(client: Client, target: Target): CompletableFuture<String?> =
@@ -90,7 +90,7 @@ enum class Scenario(val description: String, val transfers: Boolean = false) {
     },
 
     /** E4 list query: ten accounts from the snapshots. */
-    E4_LIST("list query of 10 snapshots") {
+    E4_LIST("list query of 10 snapshots", keyed = false) {
         override fun run(client: Client, target: Target): CompletableFuture<String?> =
             client.read(TransferApi.list(target.base, LIST_LIMIT))
     },

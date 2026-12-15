@@ -108,7 +108,7 @@ class HandoffOptions @InternalWowApi constructor(
         HandoffOptions(capacity, gapWait, probeInterval, scheduledProbes, backstopInterval)
 
     companion object {
-        private const val DEFAULT_CAPACITY = 1_024
+        private const val DEFAULT_CAPACITY = 4_096
 
         /** The backstop's interval unless the probe's is longer: the node sampler's, at which one batched read is noise. */
         private val DEFAULT_BACKSTOP = 10.seconds

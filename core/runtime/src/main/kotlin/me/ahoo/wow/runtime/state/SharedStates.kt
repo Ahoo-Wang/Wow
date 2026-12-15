@@ -96,10 +96,10 @@ class SharedStateOptions @InternalWowApi constructor(
     private fun valueFields(): List<Any?> = listOf(capacity, ttl, maxBytes)
 
     companion object {
-        const val DEFAULT_CAPACITY: Int = 4_096
+        const val DEFAULT_CAPACITY: Int = 16_384
         val DEFAULT_TTL: Duration = 1.minutes
 
-        /** 64 MiB of serialized state per context: 4096 views of 16 KiB. */
+        /** 64 MiB of serialized state per context: 16384 views of 4 KiB. */
         const val DEFAULT_MAX_BYTES: Long = 64L * 1024 * 1024
     }
 }
@@ -167,7 +167,7 @@ class SharedStates(
      * [pass] of different aggregates rarely take the same lock; age and capacity are then bounded per stripe, and the
      * bytes across them ([heldBytes]). A commit takes its aggregate's stripe several times (the executor's expectation
      * and record, each reader's read and pass), so the views are spread finer than the state cache's: shares of
-     * [STRIPE_SHARE] views, up to [STRIPES] stripes, 64 of 64 views at the default capacity.
+     * [STRIPE_SHARE] views, up to [STRIPES] stripes, 64 of 256 views at the default capacity.
      */
     private val stripes: Array<Stripe> = Stripes.of(options.capacity, STRIPE_SHARE, STRIPES).let { count ->
         Array(count) { index ->

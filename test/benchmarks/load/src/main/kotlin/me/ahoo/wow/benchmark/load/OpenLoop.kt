@@ -52,13 +52,14 @@ class OpenLoop(
     private val measureSeconds: Int,
     private val inFlight: InFlightCap = InFlightCap.of(rate, TransferApi.REQUEST_TIMEOUT, targets.size),
     private val edgeLeadSeconds: Int = EDGE_LEAD_SECONDS,
+    router: PartitionRouter? = null,
     private val onPhase: (String) -> Unit = {},
 ) {
     init {
         require(rate > 0) { "The rate is positive." }
     }
 
-    private val nodes = Targets(targets)
+    private val nodes = Targets(targets, router = router)
 
     /** What the measured phase recorded. */
     class Measured(seconds: Int) {

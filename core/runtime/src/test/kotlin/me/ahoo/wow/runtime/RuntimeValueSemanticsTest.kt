@@ -26,5 +26,9 @@ class RuntimeValueSemanticsTest : ValueSemanticsSpec() {
             "built from initialBackoff and maxBackoff, which equals compares",
         "me.ahoo.wow.runtime.cluster.ReplyTo#execution" to
             "built from context, subscription, ref and version, which equals compares",
+        "me.ahoo.wow.runtime.cluster.CommandWire#rawBodyBytes" to
+            "raw UTF-8 encoding of body, which equals compares via the materialized JsonNode",
+        "me.ahoo.wow.runtime.cluster.CommandWire#rawBodyText" to
+            "raw JSON text encoding of body, which equals compares via the materialized JsonNode",
     )
 }
