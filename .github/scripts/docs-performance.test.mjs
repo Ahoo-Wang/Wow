@@ -738,6 +738,62 @@ test('GCP multi-VM headlines render GCP environment wording, remove single-host 
   );
   assert.match(scalingBlock('zh', [gcpSnapshot]), /\| 加速比 \|/);
 
+  // Routing-aware scaling table renders both blind round-robin and partition-aware rows in EN and ZH.
+  const routedScaling = {
+    ...gcpSnapshot,
+    figures: [
+      {
+        id: 'scaling.postgres.1.1-node-e1',
+        kind: 'scaling',
+        store: 'postgres',
+        nodes: 1,
+        scenario: 'E1',
+        keys: 'uniform',
+        routing: 'local',
+        value: 23038.2,
+        clients: 1024,
+        speedup: 1,
+        ...gcpFrom,
+      },
+      {
+        id: 'scaling.postgres.3.3-node-e1-rr',
+        kind: 'scaling',
+        store: 'postgres',
+        nodes: 3,
+        scenario: 'E1',
+        keys: 'uniform',
+        routing: 'round-robin',
+        value: 34490.9,
+        clients: 2048,
+        speedup: 1.5,
+        ...gcpFrom,
+      },
+      {
+        id: 'scaling.postgres.3.3-node-e1-pa',
+        kind: 'scaling',
+        store: 'postgres',
+        nodes: 3,
+        scenario: 'E1',
+        keys: 'uniform',
+        routing: 'partition-aware',
+        value: 45931.1,
+        clients: 4096,
+        lowerBound: true,
+        speedup: 1.99,
+        ...gcpFrom,
+      },
+    ],
+  };
+  const routedEn = scalingBlock('en', [routedScaling]);
+  assert.match(routedEn, /\| Routing \|/);
+  assert.match(routedEn, /\| 1-node \(0-hop\) \| 23,038\.2\/s/);
+  assert.match(routedEn, /\| round-robin \| 34,490\.9\/s/);
+  assert.match(routedEn, /\| partition-aware \| ≥ 45,931\.1\/s/);
+  const routedZh = scalingBlock('zh', [routedScaling]);
+  assert.match(routedZh, /\| 路由 \|/);
+  assert.match(routedZh, /\| 轮询转发 \|/);
+  assert.match(routedZh, /\| 分区感知直连 \|/);
+
   const haEn = haBlock('en', [gcpHa]);
   assert.match(
     haEn,

@@ -186,23 +186,27 @@ Xeon 8481C，JDK 25.0.5.1+2，构建 `fdbd9dd709`；GCP 独立虚拟机：每个
 <!-- performance:begin gcp-scaling -->
 <!-- 由 .github/scripts/docs-performance.mjs 依据各报告的 headline.json 生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
 
-**GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC**：[gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)，构建 `fdbd9dd709`。
+**GCP C3（Intel Xeon Platinum 8481C），独立虚拟机，本地 NVMe SSD，单可用区 VPC**：[gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)，构建 `f086f37694`。
 
 拓扑: multi-vm，可用区: us-central1-a / us-central1-c (single-zone VPC)，虚拟机: load=c3-highcpu-22, app=c3-standard-8, store=c3-standard-8-lssd, bus=c3-standard-8-lssd，VPC RTT: 0.22 ms，存储: Local NVMe SSD (RAID-0, 2x375 GiB)，持久性: postgres=synchronous_commit=on, mongo=w:majority, j:true, kafka=acks=all，连接池: 10，副本拓扑: 1-node store + 1-broker KRaft Kafka
 
-GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对同一台存储 VM），衡量相对单节点的吞吐加速比。
+GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对接 22 vCPU PostgreSQL 17 存储 VM，均匀键，`pool=32`），对比盲目轮询转发与分区感知零转发直连路由。
 
-| 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | 加速比 | CPU、JDK、构建 |
+| 存储 | 节点 | 场景 | 路由 | 峰值 | 可持续 | 加速比 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | ---: | --- |
-| PostgreSQL | 一个 | E1 | 均匀 | 23,725.3/s，1,024 个客户端 | 23,725.3/s，1,024 个客户端，p99 103.4 ms | 1.00× | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 2 | E1 | 均匀 | 29,155.8/s，4,096 个客户端 | 18,768.7/s，256 个客户端，p99 55.6 ms | 1.23× | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 3 | E1 | 均匀 | 26,729.1/s，4,096 个客户端 | 26,544.7/s，512 个客户端，p99 74.2 ms | 1.13× | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 一个 | E3 | 均匀 | 7,736.3/s，512 个客户端 | 7,736.3/s，512 个客户端，p99 130.6 ms | 1.00× | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 2 | E3 | 均匀 | 7,203.2/s，256 个客户端 | 7,203.2/s，256 个客户端，p99 90.6 ms | 0.93× | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
-| PostgreSQL | 3 | E3 | 均匀 | 9,522.7/s，512 个客户端 | 9,522.7/s，512 个客户端，p99 146.4 ms | 1.23× | Xeon 8481C，JDK 25.0.5.1+2，`fdbd9dd709` |
+| PostgreSQL | 一个 | E1 | 单节点（零转发） | 23,038.2/s，1,024 个客户端 | 23,038.2/s，1,024 个客户端，p99 109.6 ms | 1.00× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 2 | E1 | 轮询转发 | 25,397.9/s，2,048 个客户端 | 24,769/s，1,024 个客户端，p99 103.9 ms | 1.10× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 2 | E1 | 分区感知直连 | 37,528.3/s，2,048 个客户端 | 37,528.3/s，2,048 个客户端，p99 135.2 ms | 1.63× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 3 | E1 | 轮询转发 | 34,490.9/s，2,048 个客户端 | 34,490.9/s，2,048 个客户端，p99 141.3 ms | 1.50× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 3 | E1 | 分区感知直连 | ≥ 45,931.1/s，4,096 个客户端 | 42,286.4/s，2,048 个客户端，p99 132.1 ms | 1.99× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 一个 | E3 | 单节点（零转发） | 7,645.5/s，512 个客户端 | 7,645.5/s，512 个客户端，p99 129.5 ms | 1.00× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 2 | E3 | 轮询转发 | 9,820.1/s，1,024 个客户端 | 8,914.7/s，512 个客户端，p99 118.8 ms | 1.28× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 2 | E3 | 分区感知直连 | 11,517.3/s，1,024 个客户端 | 10,074.9/s，512 个客户端，p99 109.6 ms | 1.51× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 3 | E3 | 轮询转发 | 13,310.5/s，1,024 个客户端 | 13,310.5/s，1,024 个客户端，p99 141.3 ms | 1.74× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
+| PostgreSQL | 3 | E3 | 分区感知直连 | 14,290.4/s，2,048 个客户端 | 13,710.1/s，1,024 个客户端，p99 159.7 ms | 1.87× | Xeon 8481C，JDK 25.0.5.1+2，`f086f37694` |
 <!-- performance:end -->
 
-- **转发瓶颈：** 在盲目轮询负载均衡下，3 节点时 66.7% 的命令命中非属主节点并支付一次集群路由 HTTP 转发，导致 24 个应用 vCPU 全部满载，而 22 vCPU 数据库 CPU 仅占 32–37%。在入口按聚合 ID 做一致性哈希路由，可释放接近线性的水平扩展能力直至数据库上界。
+- **转发瓶颈（`#9586`）：** 即使在池化 Reactor Netty 传输与零树转发编解码将 3 节点盲目轮询提升至 E1 **34,491/s**（`1.50×`）与 E3 **13,311/s**（`1.74×`）之后，仍有 `(N-1)/N`（3 节点为 66.7%）的命令支付一次跨节点 HTTP 转发（10k/s 下应用 CPU `1.137 ms/op`、分配 `121.9 KiB/op`）。在入口按聚合 ID 做分区感知一致性哈希路由可消除该跳：3 节点达到 E1 **≥ 45,931/s**（`1.99×`，`c=4,096` 内零错误），并在 **25,000/s** 开环下以 `0.559 ms/op`（CPU -52%）和 `97.6 KiB/op`（分配 -40.5%）稳定运行，此时 22 vCPU PostgreSQL 仅占 29.4% CPU（峰值 42.7%）。
 - **数据库上界：** 服务的速率 ≤ 数据库的 CPU ÷ 每条命令的数据库 CPU，由按你自己的速率运行一次得出。超过它，再加节点也没有用；下一步是更大或更少共享的数据库。
 - **然后是热点聚合**，无论节点多少，都停在它的上限（[第 4 节](#ceilings)）。
 - **然后是一种聚合的日志只在一个数据库上；** 拆分它计划在 10.x 中提供。

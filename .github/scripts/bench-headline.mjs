@@ -350,6 +350,7 @@ export function m5maxSnapshot(root, report) {
       nodes,
       scenario: m.scenario,
       keys: m.keys ?? 'uniform',
+      ...(m.routing ? { routing: m.routing } : {}),
       value: round(m.peak?.throughput ?? m.throughput ?? m.value),
       clients: m.peak?.clients ?? m.clients,
       lowerBound: Boolean(m.peak?.lowerBound ?? m.lowerBound),
