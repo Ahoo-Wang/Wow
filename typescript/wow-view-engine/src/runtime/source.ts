@@ -67,8 +67,6 @@ export interface ViewSource {
    * Wow's query TCK holds the summary row (`aggregation returns one empty
    * summary row`), and so does `/testing`'s `memorySource`
    * (`test/testingAggregationTck.test.ts`).
-   *
-   * @experimental
    */
   aggregate(
     query: AggregationQuery,
@@ -193,8 +191,6 @@ export interface ProjectedRecord extends ProjectedBase {
 
 /**
  * A source's analysis result, shaped by the kernel.
- *
- * @experimental
  */
 export interface ProjectedAnalysis extends ProjectedBase {
   kind: 'analysis';

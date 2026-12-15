@@ -94,16 +94,12 @@ export interface DataViewDefinition {
   /**
    * Predefined business metrics (KPIs) carried from a dataset descriptor's
    * top-level `metrics` array (distinct from `analysis.metrics`).
-   *
-   * @experimental
    */
   metrics?: readonly SemanticMetricDescriptor[];
   /**
    * Caller-scoped row and column access summary carried from a dataset
    * descriptor's top-level `access` object so surfaces can gently show active
    * scoping and masking via an info strip.
-   *
-   * @experimental
    */
   access?: DatasetAccessDescriptor;
   /**
@@ -160,8 +156,6 @@ export interface OpenCapabilities {
  * How one field analyses, as a host narrows it (`defineView`): each member
  * given is a subset of what the path offers, each left out is whatever the
  * source grants.
- *
- * @experimental
  */
 export interface FieldAnalysisSpec {
   groups?: AggregationGroupTypeName[];
@@ -180,8 +174,6 @@ export interface FieldAnalysisSpec {
 
 /**
  * The analyses a host offers, narrowed from what the model grants.
- *
- * @experimental
  */
 export interface AnalysisSpec {
   count?: boolean;
@@ -343,8 +335,6 @@ export interface RecordCapability {
 /**
  * What a definition lets an analysis ask for: counting, the fields and how each
  * groups and aggregates, derived expressions, having, windows and the limits.
- *
- * @experimental
  */
 export interface AnalysisCapability {
   count: boolean;
@@ -410,8 +400,6 @@ export interface AnalysisCapability {
 
 /**
  * A window function of Wow's derived expressions.
- *
- * @experimental
  */
 export type WindowFunctionName = WindowFunction;
 
@@ -451,8 +439,6 @@ export function approximateMetrics(
  * How an element's fields may be aggregated. The path names a field that
  * declares `elements`; what those elements hold is declared there, and only
  * the aggregation capability is analysis's to state.
- *
- * @experimental
  */
 export interface AnalysisElementCapability {
   path: string;
@@ -461,8 +447,6 @@ export interface AnalysisElementCapability {
 
 /**
  * How one field may be aggregated; shared by root and element fields.
- *
- * @experimental
  */
 export interface AggregationFieldCapability {
   /**
@@ -516,8 +500,6 @@ export interface AggregationFieldCapability {
 /**
  * A definition's bounds on an analysis: how many groups, metrics and elements
  * it may hold, and its row limit and default.
- *
- * @experimental
  */
 export interface AnalysisLimits {
   maxGroups?: number;

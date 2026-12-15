@@ -26,8 +26,6 @@ import { useQuickDataset } from './embed/useQuickDataset.js';
 /**
  * Props of {@link QuickTable}: full-featured L1 direct-embed dataset detail
  * table with zero `ViewStore` and zero `instanceId`.
- *
- * @experimental
  */
 export interface QuickTableProps extends QuickDatasetProps {
   /** Optional custom record view config overriding the synthesized default detail view. */
@@ -49,8 +47,6 @@ export interface QuickTableProps extends QuickDatasetProps {
  * directory cache, synthesizes the default detail table folding technical
  * system columns, and keeps full sorting, paging, search, export, detail
  * drawer, row actions, and boundary UI states intact.
- *
- * @experimental
  */
 export function QuickTable({
   fetcher,
