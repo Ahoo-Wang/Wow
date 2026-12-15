@@ -1331,7 +1331,7 @@ test('bench-cluster Terraform enforces internal-only VPC networking, compact pla
   // Colocated placement for <0.2ms VPC RTT.
   assert.match(tf, /collocation\s*=\s*"COLLOCATED"/);
   // Dedicated Local NVMe SSD mounted as Docker data-root on data nodes.
-  assert.match(tf, /scratch_disk\s*\{[\s\S]*interface\s*=\s*"NVME"/);
+  assert.match(tf, /scratch_disk"?\s*\{[\s\S]*interface\s*=\s*"NVME"/);
   assert.match(tf, /"data-root": "\/mnt\/disks\/nvme0\/docker"/);
   // Every VM carries a hard max_run_duration + DELETE backstop.
   const maxRunMatches = tf.match(/max_run_duration\s*\{/g) ?? [];

@@ -49,7 +49,10 @@ locals {
     mkdir -p /opt/wow-bench
     chmod 0777 /opt/wow-bench
     NVME_DEV="/dev/disk/by-id/google-local-nvme-ssd-0"
-    if [ -b "$NVME_DEV" ]; then
+    if [ ! -b "$NVME_DEV" ]; then
+      NVME_DEV="$(ls /dev/disk/by-id/google-local-nvme-ssd-* 2>/dev/null | head -n 1 || true)"
+    fi
+    if [ -n "$NVME_DEV" ] && [ -b "$NVME_DEV" ]; then
       systemctl stop docker || true
       mkfs.ext4 -F -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard "$NVME_DEV"
       mkdir -p /mnt/disks/nvme0
@@ -75,7 +78,7 @@ locals {
 
 # Colocate all benchmark cluster VMs on nearby physical hosts for <0.2ms VPC RTT.
 resource "google_compute_resource_policy" "compact" {
-  name   = "${var.cluster_name}-compact"
+  name   = "${var.cluster_name}-compact-${var.zone}"
   region = var.region
 
   group_placement_policy {
@@ -129,7 +132,7 @@ resource "google_compute_instance" "load" {
     auto_delete = true
     initialize_params {
       image = "projects/${var.project_id}/global/images/family/${var.runner_image_family}"
-      type  = "pd-ssd"
+      type  = var.boot_disk_type
       size  = 100
     }
   }
@@ -176,7 +179,7 @@ resource "google_compute_instance" "app" {
     auto_delete = true
     initialize_params {
       image = "projects/${var.project_id}/global/images/family/${var.runner_image_family}"
-      type  = "pd-ssd"
+      type  = var.boot_disk_type
       size  = 100
     }
   }
@@ -222,13 +225,17 @@ resource "google_compute_instance" "store" {
     auto_delete = true
     initialize_params {
       image = "projects/${var.project_id}/global/images/family/${var.runner_image_family}"
-      type  = "pd-ssd"
+      type  = var.boot_disk_type
       size  = 100
     }
   }
 
-  scratch_disk {
-    interface = "NVME"
+  # c3-*-lssd bundles 2 Local NVMe SSD partitions per 8 vCPU; c3d-*-lssd bundles 1.
+  dynamic "scratch_disk" {
+    for_each = range(startswith(var.store_machine_type, "c3-") ? 2 : 1)
+    content {
+      interface = "NVME"
+    }
   }
 
   network_interface {
@@ -273,13 +280,17 @@ resource "google_compute_instance" "bus" {
     auto_delete = true
     initialize_params {
       image = "projects/${var.project_id}/global/images/family/${var.runner_image_family}"
-      type  = "pd-ssd"
+      type  = var.boot_disk_type
       size  = 100
     }
   }
 
-  scratch_disk {
-    interface = "NVME"
+  # c3-*-lssd bundles 2 Local NVMe SSD partitions per 8 vCPU; c3d-*-lssd bundles 1.
+  dynamic "scratch_disk" {
+    for_each = range(startswith(var.bus_machine_type, "c3-") ? 2 : 1)
+    content {
+      interface = "NVME"
+    }
   }
 
   network_interface {
