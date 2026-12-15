@@ -18,9 +18,22 @@ import { ViewListOptions } from '@ahoo-wang/wow-view-engine';
 import { ViewListPage } from '@ahoo-wang/wow-view-engine';
 import { ViewPermissions } from '@ahoo-wang/wow-view-engine';
 import { ViewPreferences } from '@ahoo-wang/wow-view-engine';
+import { ViewScope } from '@ahoo-wang/wow-view-engine';
 import { ViewStore } from '@ahoo-wang/wow-view-engine';
 import { WowClientOptions } from '@ahoo-wang/wow-client';
 import { WriteOptions } from '@ahoo-wang/wow-view-engine';
+
+// @public
+export interface AudienceCapabilities {
+    // (undocumented)
+    readonly create: boolean;
+    // (undocumented)
+    readonly delete: boolean;
+    // (undocumented)
+    readonly rename: boolean;
+    // (undocumented)
+    readonly save: boolean;
+}
 
 // @public
 export function createRoleViewPermissions(readRoles: (definitionId: string) => Iterable<string> | null | undefined): (definitionId: string) => ViewPermissions;
@@ -29,10 +42,68 @@ export function createRoleViewPermissions(readRoles: (definitionId: string) => I
 export function datasetCatalogOf(client: DatasetClient): Pick<DatasetCatalog, 'list' | 'source'>;
 
 // @public
+export interface SystemAudienceCapabilities {
+    // (undocumented)
+    readonly edit: boolean;
+}
+
+// @public
+export function toViewPermissions(capabilities: ViewStoreCapabilities, resolveScope?: (id: string) => ViewScope | undefined): ViewPermissions;
+
+// @public
+export const UNAVAILABLE_VIEW_STORE_CAPABILITIES: ViewStoreCapabilities;
+
+// @public
 export const VIEW_STORE_ROLES: {
     readonly SHARED_WRITER: "view-store.shared-writer";
     readonly SYSTEM_WRITER: "view-store.system-writer";
 };
+
+// @public
+export interface ViewStoreAudienceCapabilities {
+    // (undocumented)
+    readonly personal: AudienceCapabilities;
+    // (undocumented)
+    readonly shared: AudienceCapabilities;
+    // (undocumented)
+    readonly system: SystemAudienceCapabilities;
+}
+
+// @public
+export interface ViewStoreCapabilities {
+    // (undocumented)
+    readonly audiences: ViewStoreAudienceCapabilities;
+    // (undocumented)
+    readonly available: boolean;
+    // (undocumented)
+    readonly changeAudience: boolean;
+    // (undocumented)
+    readonly datasetWording: ViewStoreDatasetWordingCapabilities;
+    // (undocumented)
+    readonly limits: ViewStoreCapabilityLimits;
+    // (undocumented)
+    readonly preferences: ViewStorePreferenceCapabilities;
+}
+
+// @public
+export interface ViewStoreCapabilityLimits {
+    readonly maxPageSize: number | null;
+    readonly maxViewConfigBytes: number;
+}
+
+// @public
+export interface ViewStoreDatasetWordingCapabilities {
+    // (undocumented)
+    readonly edit: boolean;
+}
+
+// @public
+export interface ViewStorePreferenceCapabilities {
+    // (undocumented)
+    readonly reorder: boolean;
+    // (undocumented)
+    readonly setDefault: boolean;
+}
 
 // @public
 export type ViewStoreRole = (typeof VIEW_STORE_ROLES)[keyof typeof VIEW_STORE_ROLES];
@@ -54,6 +125,7 @@ export interface WowDatasetWordingsOptions extends WowClientOptions {
 // @public
 export class WowViewStore implements ViewStore {
     constructor(options: WowViewStoreOptions);
+    capabilities(options?: ReadOptions): Promise<ViewStoreCapabilities>;
     changeAudience(id: string, audience: ViewAudience, revision: string, options: WriteOptions): Promise<ViewInstance>;
     create(input: Omit<ViewInstance, 'id' | 'revision'>, options: WriteOptions): Promise<ViewInstance>;
     delete(id: string, revision: string, options: WriteOptions): Promise<void>;
@@ -61,6 +133,7 @@ export class WowViewStore implements ViewStore {
     getPreferences(definitionId: string, options?: ReadOptions): Promise<ViewPreferences>;
     list(definitionId: string, options?: ViewListOptions): Promise<ViewListPage>;
     readonly permissions?: (definitionId: string) => ViewPermissions;
+    permissionsFrom(capabilities: ViewStoreCapabilities): ViewPermissions;
     rename(id: string, title: string, revision: string, options: WriteOptions): Promise<ViewInstance>;
     save(id: string, config: ViewConfig, revision: string, options: WriteOptions): Promise<ViewInstance>;
     setPreferences(definitionId: string, preferences: ViewPreferences, options: WriteOptions): Promise<ViewPreferences>;

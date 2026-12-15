@@ -51,6 +51,11 @@ import {
 import { ViewStoreRoutes } from './generated/view-store/routes.js';
 import type { ViewEntry, ViewState } from './generated/view-store/types.js';
 import { guard, request } from './errors.js';
+import {
+  probeCapabilities,
+  toViewPermissions,
+  type ViewStoreCapabilities,
+} from './capabilities.js';
 import { ViewWrites, type InstanceWrite } from './viewWrites.js';
 import { scopeAt, SUMMARY_FIELDS, toSummary, type ViewRecord } from './wire.js';
 
@@ -193,6 +198,8 @@ export class WowViewStore implements ViewStore {
   /** The caller's preferences; see `Preferences`. */
   private readonly preferences: Preferences;
   private readonly routes: ViewStoreRoutes;
+  private readonly fetcher: Fetcher;
+  private readonly basePath: string | undefined;
   /** Where each view was last seen, by id. */
   private readonly places = new Remembered<Place>(REMEMBERED_PLACES);
   /**
@@ -224,6 +231,8 @@ export class WowViewStore implements ViewStore {
     this.states = new ViewStateClient(client);
     this.preferences = new Preferences(client);
     this.routes = new ViewStoreRoutes(client);
+    this.fetcher = client.fetcher!;
+    this.basePath = client.basePath;
     this.writes = new ViewWrites({
       states: this.states,
       places: this.places,
@@ -236,6 +245,26 @@ export class WowViewStore implements ViewStore {
     // Left undefined when the host declared none, which the port reads as
     // "everything is allowed".
     if (options.permissions) this.permissions = options.permissions;
+  }
+
+  /**
+   * Probes `GET /view-store/capabilities` for the current caller's
+   * authoritative permissions and service limits.
+   *
+   * Returns {@link UNAVAILABLE_VIEW_STORE_CAPABILITIES} (`available: false`)
+   * without throwing when the server answers `404` or `501`.
+   */
+  capabilities(options: ReadOptions = {}): Promise<ViewStoreCapabilities> {
+    return probeCapabilities(this.fetcher, this.basePath, options);
+  }
+
+  /**
+   * Maps a {@link ViewStoreCapabilities} snapshot to {@link ViewPermissions},
+   * using this store's remembered view scopes so `instance(id)` distinguishes
+   * personal, shared, and stored system views accurately.
+   */
+  permissionsFrom(capabilities: ViewStoreCapabilities): ViewPermissions {
+    return toViewPermissions(capabilities, id => this.places.get(id));
   }
 
   /**

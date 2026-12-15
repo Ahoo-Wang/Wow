@@ -1,7 +1,15 @@
-# @ahoo-wang/wow-view-store — 10 names, from src/index.ts.
+# @ahoo-wang/wow-view-store — 19 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
+type  AudienceCapabilities
+type  SystemAudienceCapabilities
+value UNAVAILABLE_VIEW_STORE_CAPABILITIES
 value VIEW_STORE_ROLES
+type  ViewStoreAudienceCapabilities
+type  ViewStoreCapabilities
+type  ViewStoreCapabilityLimits
+type  ViewStoreDatasetWordingCapabilities
+type  ViewStorePreferenceCapabilities
 type  ViewStoreRole
 value WowDatasetWordings
 type  WowDatasetWordingsOptions
@@ -11,3 +19,4 @@ value WowViewStoreErrorCodes
 type  WowViewStoreOptions
 value createRoleViewPermissions
 value datasetCatalogOf
+value toViewPermissions
