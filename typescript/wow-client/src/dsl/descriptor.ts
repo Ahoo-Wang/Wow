@@ -351,12 +351,12 @@ export interface ConstraintDescriptor {
 export interface SemanticMetricDescriptor {
   /** Stable identifier / alias of the metric (e.g. `gmv`, `aov`). */
   readonly name: string;
+  /** The `wow-query-api` aggregation metric definition that computes this KPI. */
+  readonly metric: AggregationMetric;
   /** Human-readable display title, when declared. */
   readonly title?: string;
   /** Business wording describing how the metric is defined. */
   readonly description?: string;
-  /** The `wow-query-api` aggregation metric definition that computes this KPI. */
-  readonly metric: AggregationMetric;
   /** Optional display semantic (e.g. `money`, `decimal`, `duration`). */
   readonly semantic?: QuerySemanticType;
   /** Optional logical group name for organizing metrics in UIs. */

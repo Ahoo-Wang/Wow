@@ -102,13 +102,16 @@ describe('QueryFieldRoles', () => {
 });
 
 /**
- * Every `data class` in `QueryModelDescriptor.kt` mapped to its primary
- * constructor properties in source order.
+ * Every `*Descriptor` class (`data class` or `class ... constructor`) in
+ * `QueryModelDescriptor.kt` mapped to its primary constructor properties in
+ * source order.
  */
 function kotlinDescriptors(): Record<string, string[]> {
   const source = kotlinSource('descriptor/QueryModelDescriptor.kt');
   const descriptors: Record<string, string[]> = {};
-  for (const match of source.matchAll(/data class (\w+)\(/g)) {
+  for (const match of source.matchAll(
+    /(?:data )?class (\w+Descriptor)(?:\s+@\w+(?:\([^)]*\))?\s+constructor)?\s*\(/g,
+  )) {
     const name = match[1]!;
     const open = match.index! + match[0].length - 1;
     let depth = 0;
@@ -165,29 +168,6 @@ function typescriptDescriptors(): Record<string, string[]> {
 
 const KOTLIN_DESCRIPTORS = kotlinDescriptors();
 const TYPESCRIPT_DESCRIPTORS = typescriptDescriptors();
-
-/**
- * Cross-layer wire descriptors introduced ahead of JVM emission by D623/D624
- * §6.2 (`SemanticMetricDescriptor`, `DatasetAccessDescriptor`,
- * `DatasetJoinMaskDescriptor`). Every other `*Descriptor` interface must match
- * `QueryModelDescriptor.kt` 1:1.
- */
-const FORWARD_WIRE_DESCRIPTORS = new Set([
-  'SemanticMetricDescriptor',
-  'DatasetAccessDescriptor',
-  'DatasetJoinMaskDescriptor',
-]);
-
-/**
- * Optional forward wire members introduced by D623/D624 §6.2 on existing
- * descriptor interfaces before the JVM descriptor PR adds them. Every
- * Kotlin-declared member must still appear first in exact Kotlin source order.
- */
-const FORWARD_WIRE_MEMBERS: Record<string, readonly string[]> = {
-  QueryModelDescriptor: ['metrics', 'access'],
-  FieldDescriptor: ['exactNumber', 'group'],
-  SensitivityDescriptor: ['aggregatable', 'mask'],
-};
 
 const QUERY_MODEL_MEMBERS = [
   'model',
@@ -248,26 +228,16 @@ const DYNAMIC_FIELD_MEMBERS = [
 ] as const;
 
 describe('QueryModelDescriptor parity with Kotlin', () => {
-  it('declares the exact set of descriptor interfaces Kotlin declares plus explicit D623/D624 wire additions', () => {
-    const kotlinNames = Object.keys(KOTLIN_DESCRIPTORS);
-    const tsNames = Object.keys(TYPESCRIPT_DESCRIPTORS).filter(
-      name => !FORWARD_WIRE_DESCRIPTORS.has(name),
+  it('declares the exact set of descriptor interfaces Kotlin declares', () => {
+    expect(Object.keys(TYPESCRIPT_DESCRIPTORS).sort()).toEqual(
+      Object.keys(KOTLIN_DESCRIPTORS).sort(),
     );
-    expect(tsNames.sort()).toEqual(kotlinNames.sort());
-    for (const name of FORWARD_WIRE_DESCRIPTORS) {
-      expect(TYPESCRIPT_DESCRIPTORS[name]).toBeDefined();
-    }
   });
 
   it.each(Object.keys(KOTLIN_DESCRIPTORS))(
-    '%s has the exact members Kotlin declares (with only explicit D623/D624 optional additions)',
+    '%s has the exact members Kotlin declares',
     name => {
-      const forward = FORWARD_WIRE_MEMBERS[name] ?? [];
-      const expected = [
-        ...KOTLIN_DESCRIPTORS[name]!,
-        ...forward.filter(m => !KOTLIN_DESCRIPTORS[name]!.includes(m)),
-      ];
-      expect(TYPESCRIPT_DESCRIPTORS[name]).toEqual(expected);
+      expect(TYPESCRIPT_DESCRIPTORS[name]).toEqual(KOTLIN_DESCRIPTORS[name]);
     },
   );
 
@@ -288,19 +258,11 @@ describe('QueryModelDescriptor parity with Kotlin', () => {
     expectTypeOf<(typeof DYNAMIC_FIELD_MEMBERS)[number]>().toEqualTypeOf<
       keyof DynamicFieldDescriptor
     >();
-    expect([...QUERY_MODEL_MEMBERS]).toEqual([
-      ...KOTLIN_DESCRIPTORS['QueryModelDescriptor']!,
-      ...FORWARD_WIRE_MEMBERS['QueryModelDescriptor']!.filter(
-        m => !KOTLIN_DESCRIPTORS['QueryModelDescriptor']!.includes(m),
-      ),
-    ]);
+    expect([...QUERY_MODEL_MEMBERS]).toEqual(
+      KOTLIN_DESCRIPTORS['QueryModelDescriptor'],
+    );
     expect([...RECORD_MEMBERS]).toEqual(KOTLIN_DESCRIPTORS['RecordDescriptor']);
-    expect([...FIELD_MEMBERS]).toEqual([
-      ...KOTLIN_DESCRIPTORS['FieldDescriptor']!,
-      ...FORWARD_WIRE_MEMBERS['FieldDescriptor']!.filter(
-        m => !KOTLIN_DESCRIPTORS['FieldDescriptor']!.includes(m),
-      ),
-    ]);
+    expect([...FIELD_MEMBERS]).toEqual(KOTLIN_DESCRIPTORS['FieldDescriptor']);
     expect([...DYNAMIC_FIELD_MEMBERS]).toEqual(
       KOTLIN_DESCRIPTORS['DynamicFieldDescriptor'],
     );
