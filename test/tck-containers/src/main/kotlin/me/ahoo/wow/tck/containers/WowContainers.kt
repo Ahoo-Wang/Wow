@@ -13,14 +13,18 @@
 
 package me.ahoo.wow.tck.containers
 
+import com.github.dockerjava.api.command.InspectContainerResponse
 import org.testcontainers.clickhouse.ClickHouseContainer
 import org.testcontainers.containers.ContainerLaunchException
+import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.elasticsearch.ElasticsearchContainer
 import org.testcontainers.kafka.ConfluentKafkaContainer
 import org.testcontainers.mongodb.MongoDBContainer
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.time.Duration
 
 /**
@@ -67,6 +71,18 @@ object WowContainers {
      */
     val mongoUrl: String by lazy { System.getProperty(MONGO_URL)?.takeIf(String::isNotBlank) ?: mongo.replicaSetUrl }
 
+    /**
+     * A non-direct MongoDB replica-set connection string (`replicaSet=...`, without `directConnection=true`): uses
+     * [MONGO_URL] when it already names a non-direct replica set (such as `test/mongo-cluster/cluster.sh rs`), else
+     * starts a shared single-node replica set whose advertised member address (`localhost:<port>`) matches its mapped
+     * host port so the MongoDB driver uses replica-set discovery (`MULTIPLE` mode) and honors read preferences (#8909).
+     */
+    val mongoReplicaSetUrl: String by lazy {
+        nonDirectReplicaSetUrl(System.getProperty(MONGO_URL)) ?: mongoReplicaSet.url
+    }
+
+    private val mongoReplicaSet: MongoReplicaSet by lazy { startMongoReplicaSet() }
+
     val kafka: ConfluentKafkaContainer by lazy { newKafka().also { it.start() } }
 
     val clickHouse: ClickHouseContainer by lazy { newClickHouse().also { it.start() } }
@@ -102,7 +118,66 @@ object WowContainers {
 
     private const val ELASTICSEARCH_PORT = 9200
     private const val KAFKA_STARTUP_ATTEMPTS = 3
+    private const val MONGO_RS_STARTUP_ATTEMPTS = 3
+    private const val MONGO_RS_NAME = "rs0"
     private const val MAX_CAPTURED_LOG_CHARS = 16_384
+
+    internal fun nonDirectReplicaSetUrl(configured: String?): String? =
+        configured?.takeIf { it.isNotBlank() && "replicaSet=" in it && "directConnection=true" !in it }
+
+    internal class MongoReplicaSet(
+        @Suppress("unused") // Kept referenced so Ryuk retains the container for the JVM lifetime.
+        val container: MongoReplicaSetContainer,
+        val url: String,
+    )
+
+    internal fun startMongoReplicaSet(
+        pickPort: () -> Int = { ServerSocket(0, 0, InetAddress.getByName("127.0.0.1")).use { it.localPort } },
+        create: (Int) -> MongoReplicaSetContainer = { MongoReplicaSetContainer(MONGO_IMAGE, it) },
+    ): MongoReplicaSet {
+        var lastFailure: Throwable? = null
+        repeat(MONGO_RS_STARTUP_ATTEMPTS) {
+            val port = pickPort()
+            val container = create(port)
+            try {
+                container.start()
+                return MongoReplicaSet(container, "mongodb://localhost:$port/?replicaSet=$MONGO_RS_NAME")
+            } catch (failure: RuntimeException) {
+                lastFailure = failure
+                runCatching { container.stop() }
+            }
+        }
+        throw IllegalStateException("Failed to start non-direct MongoDB replica set container.", lastFailure)
+    }
+
+    internal class MongoReplicaSetContainer(
+        image: String,
+        private val port: Int,
+    ) : GenericContainer<MongoReplicaSetContainer>(DockerImageName.parse(image)) {
+        init {
+            addFixedExposedPort(port, port)
+            withCommand("mongod", "--replSet", MONGO_RS_NAME, "--port", port.toString(), "--bind_ip_all")
+            waitingFor(Wait.forLogMessage(".*Waiting for connections.*", 1))
+        }
+
+        public override fun containerIsStarted(containerInfo: InspectContainerResponse) {
+            val initScript = """
+                rs.initiate({_id: '$MONGO_RS_NAME', members: [{_id: 0, host: 'localhost:$port'}]});
+                for (let i = 0; i < 120; i++) {
+                    if (db.hello().isWritablePrimary) quit(0);
+                    sleep(250);
+                }
+                quit(1);
+            """.trimIndent()
+            val result = execInContainer("mongosh", "--quiet", "--port", port.toString(), "--eval", initScript)
+            if (result.exitCode != 0) {
+                throw ContainerLaunchException(
+                    "Failed to initiate MongoDB replica set on port $port (exit=${result.exitCode}): " +
+                        "${result.stdout}\n${result.stderr}",
+                )
+            }
+        }
+    }
 
     internal fun formatFailedStartupLogs(
         attemptLogs: List<String>,

@@ -111,6 +111,17 @@ internal fun JsonNode.decimalOrNull(): BigDecimal? = when {
     else -> null
 }
 
+/**
+ * This value as its decimal, when it is a finite number or a singleton array of one; `null` otherwise.
+ * Non-finite `DoubleNode`/`FloatNode` (`NaN`, `±Infinity`) return `null` without throwing, while arbitrary-precision
+ * `DecimalNode` values (which are always finite even above `Double.MAX_VALUE`) keep their exact `BigDecimal` (#8001).
+ */
+internal fun JsonNode.finiteDecimalOrNull(): BigDecimal? = when {
+    isNumber -> takeUnless { (isDouble || isFloat) && !doubleValue().isFinite() }?.decimalValue()
+    isArray && size() == 1 && get(0).isNumber -> get(0).finiteDecimalOrNull()
+    else -> null
+}
+
 /** This value as a number, when it is one or a singleton array of one; `null` otherwise. */
 internal fun JsonNode.numberOrNull(): Double? = when {
     isNumber -> doubleValue()

@@ -118,8 +118,10 @@ class AppendQueueOptions @InternalWowApi constructor(
  * queue as one unit and go into one batch together, so the log commits them as a prefix; a unit of an
  * aggregate already in the batch waits for the next one, so appends of one aggregate keep their order. A batch whose [EventLog.appendAll]
  * throws fails each of its callers with that exception, as a failing [EventLog.append] would; the lane goes on with
- * the next batch. A caller cancelled while its append is still queued takes it out of the queue: it is never
- * appended. Once taken into a batch, the append completes whatever the caller does.
+ * the next batch. A caller cancelled before its log call starts withdraws its unit, and a unit carrying an
+ * [AppendDeadline] that passes before its log call starts is answered [AppendOutcome.Unwritable] with
+ * [AppendDeadlineExceededException] without calling the log (#8524). Once its log call starts, the append completes
+ * whatever the caller does.
  *
  * When the log takes several partitions a call ([EventLog.appendsAcrossPartitions]), the lanes hand
  * their batches to [AppendQueueOptions.mergers] committers instead of calling the log themselves: a free committer
@@ -227,9 +229,9 @@ class PartitionAppendQueue(
         }
         group.forEach { it.counted?.taken(it.streams) }
         val call = counting.get()?.let { it.clock.start() }
-        commit(group.flatMap { it.batch }, call?.marks)
+        val called = commit(group.flatMap { it.batch }, call?.marks)
         group.forEach { it.done.complete(Unit) }
-        call?.done()
+        if (called) call?.done()
         return true
     }
 
@@ -287,9 +289,14 @@ class PartitionAppendQueue(
 
     /** Queues [streams], one aggregate's, as one unit on its partition's lane, waiting for room when it is full. */
     private suspend fun enqueue(streams: List<Append>): Pending {
-        val pending = Pending(streams, waiting, currentCoroutineContext()[ExecutionLease] === ExecutionLease.NOT_HELD)
-        val lane = lanes[Partitioner.partitionOf(pending.ref, log.partitions)]
         check(!closed) { "The append queue is closed." }
+        val context = currentCoroutineContext()
+        val deadline = context[AppendDeadline]
+        if (deadline != null && deadline.hasPassed()) {
+            return Pending.expired(streams, waiting)
+        }
+        val pending = Pending(streams, waiting, context[ExecutionLease] === ExecutionLease.NOT_HELD, deadline)
+        val lane = lanes[Partitioner.partitionOf(pending.ref, log.partitions)]
         waiting.incrementAndGet()
         try {
             lane.send(pending)
@@ -404,8 +411,8 @@ class PartitionAppendQueue(
                 handing.done.await()
             } else {
                 val call = counting.get()?.let { it.clock.start() }
-                commit(batch, call?.marks)
-                call?.done()
+                val called = commit(batch, call?.marks)
+                if (called) call?.done()
             }
         }
         return true
@@ -427,6 +434,10 @@ class PartitionAppendQueue(
             }
             iterator.remove()
             if (pending.take()) {
+                if (pending.expired()) {
+                    pending.expireTaken()
+                    continue
+                }
                 batch += pending
                 refs += pending.ref
                 streams += pending.streams.size
@@ -445,71 +456,122 @@ class PartitionAppendQueue(
      * aggregates are in their own partition each), and a unit is one caller's, under one mark. So an aggregate's later
      * unit, whatever its mark, waits for the next batch.
      */
-    private suspend fun commit(batch: List<Pending>, marks: StoreCallMarks?) {
+    private suspend fun commit(batch: List<Pending>, marks: StoreCallMarks?): Boolean {
         if (batch.none { it.degraded }) return commitAll(batch, marks)
         val (degraded, leased) = batch.partition { it.degraded }
-        if (leased.isNotEmpty()) commitAll(leased, marks)
-        withContext(ExecutionLease.NOT_HELD) { commitAll(degraded, marks.takeIf { leased.isEmpty() }) }
-    }
-
-    /** Not cancellable: an append taken into a batch completes. [marks], when clocked, go in the log call's context. */
-    private suspend fun commitAll(batch: List<Pending>, marks: StoreCallMarks?) = withContext(
-        if (marks == null) NonCancellable else NonCancellable + marks,
-    ) {
-        val streams = batch.flatMap { it.streams }
-        counting.get()?.called(streams.size, if (merging) options.mergeMax else options.maxBatch)
-        val outcomes = try {
-            log.appendAll(streams).also {
-                marks?.returned()
-                check(it.size == streams.size) { "The log returned ${it.size} outcomes for ${streams.size} appends." }
-            }
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Whatever the log throws, each caller of the batch gets it.
-            failure: Throwable,
-        ) {
-            marks?.returned()
-            logger.debug(failure) { "A batch of ${batch.size} appends failed." }
-            batch.forEach { it.outcome.completeExceptionally(failure) }
-            return@withContext
+        val leasedCalled = leased.isNotEmpty() && commitAll(leased, marks)
+        val degradedCalled = withContext(ExecutionLease.NOT_HELD) {
+            commitAll(degraded, marks.takeIf { !leasedCalled })
         }
-        var at = 0
-        batch.forEach { pending ->
-            pending.outcome.complete(outcomes.subList(at, at + pending.streams.size))
-            at += pending.streams.size
-        }
+        return leasedCalled || degradedCalled
     }
 
     /**
-     * One queued unit, the streams of one aggregate in version order: taken into a batch by the lane, or withdrawn by
-     * its cancelled caller, never both.
+     * Not cancellable once the log call starts: units that expired or were withdrawn before starting are skipped, and
+     * the rest complete whatever their callers do. [marks], when clocked, go in the log call's context. Returns whether
+     * any live unit remained and the log was called.
+     */
+    private suspend fun commitAll(batch: List<Pending>, marks: StoreCallMarks?): Boolean {
+        val live = batch.filter { it.startCommit() }
+        if (live.isEmpty()) return false
+        withContext(if (marks == null) NonCancellable else NonCancellable + marks) {
+            val streams = live.flatMap { it.streams }
+            counting.get()?.called(streams.size, if (merging) options.mergeMax else options.maxBatch)
+            val outcomes = try {
+                log.appendAll(streams).also {
+                    marks?.returned()
+                    check(
+                        it.size == streams.size
+                    ) { "The log returned ${it.size} outcomes for ${streams.size} appends." }
+                }
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Whatever the log throws, each caller of the batch gets it.
+                failure: Throwable,
+            ) {
+                marks?.returned()
+                logger.debug(failure) { "A batch of ${live.size} appends failed." }
+                live.forEach { it.outcome.completeExceptionally(failure) }
+                return@withContext
+            }
+            var at = 0
+            live.forEach { pending ->
+                pending.outcome.complete(outcomes.subList(at, at + pending.streams.size))
+                at += pending.streams.size
+            }
+        }
+        return true
+    }
+
+    /**
+     * One queued unit, the streams of one aggregate in version order: queued in its lane ([QUEUED]), taken into a
+     * batch ([TAKEN]), started in a log call ([COMMITTING]), or withdrawn/expired before the call starts ([WITHDRAWN]).
      */
     private class Pending(
         val streams: List<Append>,
         private val waiting: AtomicInteger,
         /** Whether its caller runs without the partition's lease ([ExecutionLease.NOT_HELD]). */
         val degraded: Boolean,
+        /** The latest instant at which this unit may start its log call, or null when unbounded. */
+        private val deadline: AppendDeadline? = null,
+        initialState: Int = QUEUED,
     ) {
         val ref: AggregateRef = streams.first().stream.ref
         val outcome = CompletableDeferred<List<AppendOutcome>>()
-        private val state = AtomicInteger(QUEUED)
+        private val state = AtomicInteger(initialState)
 
         val withdrawn: Boolean get() = state.get() == WITHDRAWN
 
-        fun take(): Boolean = leave(TAKEN)
+        fun expired(): Boolean = deadline != null && deadline.hasPassed()
 
-        fun withdraw(): Boolean = leave(WITHDRAWN)
-
-        private fun leave(to: Int): Boolean = state.compareAndSet(QUEUED, to).also {
+        fun take(): Boolean = state.compareAndSet(QUEUED, TAKEN).also {
             if (it) {
                 waiting.decrementAndGet()
             }
+        }
+
+        /** Withdraws this unit while it has not started committing; true when it is guaranteed never to call the log. */
+        fun withdraw(): Boolean {
+            if (state.compareAndSet(QUEUED, WITHDRAWN)) {
+                waiting.decrementAndGet()
+                return true
+            }
+            return state.compareAndSet(TAKEN, WITHDRAWN) || state.get() == WITHDRAWN
+        }
+
+        /** Marks a [TAKEN] unit expired before handing it to a log call and answers its caller [AppendOutcome.Unwritable]. */
+        fun expireTaken(): Boolean = state.compareAndSet(TAKEN, WITHDRAWN).also {
+            if (it) {
+                failExpired()
+            }
+        }
+
+        /** Transitions [TAKEN] -> [COMMITTING] unless expired or already withdrawn; true when this unit enters the log call. */
+        fun startCommit(): Boolean {
+            if (expired()) {
+                expireTaken()
+                return false
+            }
+            return state.compareAndSet(TAKEN, COMMITTING)
+        }
+
+        private fun failExpired() {
+            val cause = AppendDeadlineExceededException(ref)
+            outcome.complete(List(streams.size) { AppendOutcome.Unwritable.of(cause) })
+        }
+
+        companion object {
+            fun expired(streams: List<Append>, waiting: AtomicInteger): Pending =
+                Pending(streams, waiting, degraded = false, deadline = null, initialState = WITHDRAWN).apply {
+                    failExpired()
+                }
         }
     }
 
     private companion object {
         const val QUEUED = 0
         const val TAKEN = 1
-        const val WITHDRAWN = 2
+        const val COMMITTING = 2
+        const val WITHDRAWN = 3
         val logger = KotlinLogging.logger {}
     }
 }

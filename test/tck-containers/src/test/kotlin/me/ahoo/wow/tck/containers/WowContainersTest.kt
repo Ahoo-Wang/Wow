@@ -14,6 +14,7 @@
 package me.ahoo.wow.tck.containers
 
 import com.github.dockerjava.api.DockerClient
+import com.github.dockerjava.api.command.InspectContainerResponse
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -22,6 +23,8 @@ import io.mockk.unmockkStatic
 import io.mockk.verify
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.testcontainers.containers.Container
 import org.testcontainers.containers.ContainerLaunchException
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.kafka.ConfluentKafkaContainer
@@ -165,6 +168,78 @@ class WowContainersTest {
             val thrown = runCatching { kafka.start() }.exceptionOrNull()
             thrown.assert().isSameAs(subsequentFailure)
         }
+    }
+
+    @Test
+    fun `nonDirectReplicaSetUrl accepts only non-direct replica-set URLs (#8909)`() {
+        WowContainers.nonDirectReplicaSetUrl(null).assert().isNull()
+        WowContainers.nonDirectReplicaSetUrl("   ").assert().isNull()
+        WowContainers.nonDirectReplicaSetUrl("mongodb://localhost:27017/test").assert().isNull()
+        WowContainers.nonDirectReplicaSetUrl("mongodb://localhost:27017/?replicaSet=rs0&directConnection=true")
+            .assert().isNull()
+        WowContainers.nonDirectReplicaSetUrl("mongodb://localhost:27101,localhost:27102/?replicaSet=rs0")
+            .assert().isEqualTo("mongodb://localhost:27101,localhost:27102/?replicaSet=rs0")
+    }
+
+    @Test
+    fun `startMongoReplicaSet retries transient failures, stops failed containers, and fails after max attempts (#8909)`() {
+        val ports = ArrayDeque(listOf(31001, 31002))
+        val first = mockk<WowContainers.MongoReplicaSetContainer>(relaxed = true)
+        val second = mockk<WowContainers.MongoReplicaSetContainer>(relaxed = true)
+        every { first.start() } throws RuntimeException("port collision")
+        every { second.start() } returns Unit
+
+        val started = WowContainers.startMongoReplicaSet(
+            pickPort = { ports.removeFirst() },
+            create = { port -> if (port == 31001) first else second },
+        )
+        started.container.assert().isSameAs(second)
+        started.url.assert().isEqualTo("mongodb://localhost:31002/?replicaSet=rs0")
+        verify(exactly = 1) { first.stop() }
+        verify(exactly = 0) { second.stop() }
+
+        // Default port picker allocates an available local port.
+        val picked = mutableListOf<Int>()
+        val ok = mockk<WowContainers.MongoReplicaSetContainer>(relaxed = true)
+        val withDefaultPort = WowContainers.startMongoReplicaSet(
+            create = { port ->
+                picked += port
+                ok
+            },
+        )
+        picked.single().assert().isGreaterThan(0)
+        withDefaultPort.url.assert().isEqualTo("mongodb://localhost:${picked.single()}/?replicaSet=rs0")
+
+        val failing = mockk<WowContainers.MongoReplicaSetContainer>(relaxed = true)
+        val cause = RuntimeException("docker down")
+        every { failing.start() } throws cause
+        val error = assertThrows<IllegalStateException> {
+            WowContainers.startMongoReplicaSet(pickPort = { 31003 }, create = { failing })
+        }
+        error.cause.assert().isSameAs(cause)
+        verify(exactly = 3) { failing.stop() }
+    }
+
+    @Test
+    fun `MongoReplicaSetContainer initiates rs0 on startup and fails cleanly when mongosh exits non-zero (#8909)`() {
+        val container = spyk(WowContainers.MongoReplicaSetContainer(WowContainers.MONGO_IMAGE, 31004))
+        val info = mockk<InspectContainerResponse>()
+        val ok = mockk<Container.ExecResult>()
+        every { ok.exitCode } returns 0
+        every { container.execInContainer("mongosh", "--quiet", "--port", "31004", "--eval", any()) } returns ok
+
+        container.containerIsStarted(info)
+        verify(exactly = 1) { container.execInContainer("mongosh", "--quiet", "--port", "31004", "--eval", any()) }
+
+        val failed = mockk<Container.ExecResult>()
+        every { failed.exitCode } returns 1
+        every { failed.stdout } returns "out"
+        every { failed.stderr } returns "err"
+        every { container.execInContainer("mongosh", "--quiet", "--port", "31004", "--eval", any()) } returns failed
+
+        assertThrows<ContainerLaunchException> {
+            container.containerIsStarted(info)
+        }.message.assert().contains("31004").contains("exit=1").contains("out").contains("err")
     }
 
     @Suppress("DEPRECATION") // GenericContainer.stop() delegates to the deprecated two-arg ResourceReaper overload.
