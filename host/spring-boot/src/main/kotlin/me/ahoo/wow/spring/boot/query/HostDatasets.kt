@@ -45,8 +45,12 @@ internal object HostDatasets {
      */
     fun load(configDirectory: Path, classLoader: ClassLoader): QueryDatasets {
         val files = QueryDatasetFiles(configDirectory, classLoader)
-        val names = files.loadDirectory().all.map(QueryDataset::name) + classpathNames(classLoader)
-        return files.loadAll(names.distinct().sortedBy(AggregateType::toString))
+        val fromDirectory = files.loadDirectory().all.associateBy(QueryDataset::name)
+        val fromClasspath = classpathNames(classLoader)
+            .distinct()
+            .filterNot { it in fromDirectory }
+            .map(files::load)
+        return QueryDatasets((fromDirectory.values + fromClasspath).sortedBy { it.name.toString() })
     }
 
     /** The dataset names of the classpath's files, `META-INF/wow/dataset/{context}.{dataset}.json`. */

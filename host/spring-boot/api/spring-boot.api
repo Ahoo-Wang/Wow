@@ -117,6 +117,15 @@ public final class me/ahoo/wow/spring/boot/security/SignedInCallerResolver : me/
 	public fun resolve (Lorg/springframework/web/reactive/function/server/ServerRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class me/ahoo/wow/spring/boot/store/ClickHouseClientAutoConfiguration {
+	public static final field Companion Lme/ahoo/wow/spring/boot/store/ClickHouseClientAutoConfiguration$Companion;
+	public static final field PREFIX Ljava/lang/String;
+	public fun <init> ()V
+}
+
+public final class me/ahoo/wow/spring/boot/store/ClickHouseClientAutoConfiguration$Companion {
+}
+
 public final class me/ahoo/wow/spring/boot/store/DataSourceAutoConfiguration {
 	public static final field Companion Lme/ahoo/wow/spring/boot/store/DataSourceAutoConfiguration$Companion;
 	public static final field PREFIX Ljava/lang/String;

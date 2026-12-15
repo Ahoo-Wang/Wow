@@ -37,6 +37,8 @@ dependencies {
     // has wow-mongo; Spring Boot's through its settings customizer.
     compileOnly(project(":mongo"))
     compileOnly("org.springframework.boot:spring-boot-mongodb")
+    // Shared ClickHouse Client auto-configuration when the application has wow-clickhouse and sets wow.clickhouse.endpoint.
+    compileOnly(project(":clickhouse"))
     // CoSec is wired when the application has wow-cosec and CoSec's WebFlux module (review R5.C-12).
     compileOnly(project(":cosec"))
     compileOnly(libs.cosec.webflux)

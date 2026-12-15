@@ -456,9 +456,9 @@ object ArchitectureRules {
         OPENAPI to setOf("manifest"),
         // The HTTP edge is for tests alone, which follow a trace from an HTTP request.
         OBSERVABILITY to setOf("runtime", "query"),
-        // The host discovers postgres, kafka, clickhouse and elasticsearch providers via ServiceLoader and gets the
-        // query plane through http; those backends are on its test/integrationTest classpaths alone.
-        SPRING_BOOT to setOf("runtime", "http", "client", "openapi", "mongo", "cosec", "observability"),
+        // The host discovers postgres, kafka and elasticsearch providers via ServiceLoader and gets the query plane
+        // through http; mongo and clickhouse are compileOnly for their shared client / pool gauge auto-configurations.
+        SPRING_BOOT to setOf("runtime", "http", "client", "openapi", "mongo", "clickhouse", "cosec", "observability"),
         // The host is for tests alone, which generate configuration metadata and verify the host accepts its keys.
         COSID to setOf("spi"),
         // The host is for tests alone, which generate configuration metadata and verify the host accepts its keys.
