@@ -20,7 +20,7 @@ import { jvmShards, scopes, unitPackages } from './ci-scope.mjs';
 const script = new URL('./ci-scope.mjs', import.meta.url).pathname;
 // The TypeScript scopes; `package` is derived from them, `jvm` gates the JVM jobs, and `architecture`,
 // `documentedQueries`, `viewStoreContract`, `opsConsole`, `catalogConsole`, `axonServer`, `migrateDataImage`,
-// `imagePlatforms`, `imagePins`, `helm` and `deployKeys` are decided apart from the rules; each has its own tests.
+// `imagePlatforms`, `imagePins`, `helm`, `deployKeys` and `skills` are decided apart from the rules; each has its own tests.
 const KOTLIN_GATES = new Set([
   'package',
   'jvm',
@@ -35,6 +35,7 @@ const KOTLIN_GATES = new Set([
   'imagePins',
   'helm',
   'deployKeys',
+  'skills',
 ]);
 const gates = paths =>
   Object.entries(scopes(paths)).filter(([key]) => !KOTLIN_GATES.has(key));
@@ -78,6 +79,7 @@ test("a Node script under scripts/ runs the static checks, whose Quality job run
   ])
     assert.deepEqual(on([path]), ['typescript'], path);
   assert.ok(none(['scripts/validate_wow_skills.py']));
+  assert.equal(scopes(['scripts/validate_wow_skills.py']).skills, true);
 });
 
 test('lint and format rules run only the static checks and the site build', () => {
@@ -106,6 +108,7 @@ test('ci.yml runs every job it defines, and the static checks', () => {
       ci.migrateDataImage &&
       ci.imagePlatforms &&
       ci.imagePins &&
+      ci.skills &&
       ci.package,
   );
   // Scheduled and dispatched only: nothing it defines runs on a pull request.
@@ -851,6 +854,7 @@ test('the command reads the diff and runs everything without a base', () => {
       `imagePins=${value}\n` +
       `helm=${value}\n` +
       `deployKeys=${value}\n` +
+      `skills=${value}\n` +
       `unitPackages=${value ? '["wow-client","wow-react","wow-generator","wow-view-store"]' : '[]'}\n` +
       `checkShards=${value ? '["host","apps","runtime","gradle-plugin","compiler","manifest-tools","rest"]' : '[]'}\n` +
       `integrationShards=${value ? '["eshop","host","platform","kafka-elasticsearch-clickhouse","mongo-postgres"]' : '[]'}\n`;
@@ -1424,4 +1428,54 @@ test('jvmShards narrows check and integration shards by the Gradle module depend
     }),
     { checkShards: allCheck, integrationShards: allInteg },
   );
+});
+
+test('skills and validator changes turn on the skills scope, gated by ci-gate (#8444)', () => {
+  for (const path of [
+    'skills/plugins.json',
+    'skills/wow-develop/SKILL.md',
+    'skills/wow-operate/evals/a01-operate/prompt.md',
+    'scripts/validate_wow_skills.py',
+    'scripts/test_validate_wow_skills.py',
+    '.github/workflows/ci.yml',
+  ]) {
+    assert.equal(scopes([path]).skills, true, path);
+  }
+  for (const path of [
+    'README.md',
+    'scripts/eval-skills.mjs',
+    '.claude/skills/shadcn/SKILL.md',
+    'documentation/docs/en/guide/query.md',
+    'core/kernel/src/main/kotlin/me/ahoo/wow/kernel/Kernel.kt',
+  ]) {
+    assert.equal(scopes([path]).skills, false, path);
+  }
+  const ci = readFileSync(
+    new URL('../workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+  assert.match(ci, /^ {6}skills: \$\{\{ steps\.scope\.outputs\.skills \}\}$/m);
+  assert.match(
+    ci,
+    /^ {2}skills:\n[\s\S]*?^ {4}if: needs\.scope\.outputs\.skills == 'true'$/m,
+  );
+  assert.match(ci, /python3 -S scripts\/validate_wow_skills\.py/);
+  assert.match(ci, /python3 -S -m unittest scripts\.test_validate_wow_skills/);
+  const gate = ci.split(/^ {2}ci-gate:$/m)[1] ?? '';
+  assert.match(gate, /\bskills,/);
+});
+
+test('shared console-relay changes run JVM apps/platform shards and both console E2E suites (#9102)', () => {
+  const main =
+    'platform/console-relay/src/main/kotlin/me/ahoo/wow/platform/console/ConsoleViewStoreRoutes.kt';
+  const result = scopes([main]);
+  assert.equal(result.jvm, true);
+  assert.equal(result.opsConsole, true);
+  assert.equal(result.catalogConsole, true);
+  assert.equal(result.typescript, false);
+  // `:eshop-e2e` (in check shard `rest` and integration shard `eshop`) depends on `:ops-server`, which depends on `:console-relay`.
+  assert.deepEqual(jvmShards([main]), {
+    checkShards: ['apps', 'rest'],
+    integrationShards: ['eshop', 'platform'],
+  });
 });

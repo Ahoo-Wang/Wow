@@ -78,7 +78,7 @@ test('a job that can run on a pull_request event holds no secret and no write', 
 test('the workflows that run on a pull request, and how their triggers read', () => {
   assert.deepEqual(
     WORKFLOWS.filter(file => triggersOf(file).includes('pull_request')),
-    ['ci.yml', 'dependency-submission.yml', 'skills.yml'],
+    ['ci.yml', 'dependency-submission.yml'],
   );
   // pull_request_target is read apart, not taken for pull_request.
   assert.deepEqual(triggersOf('pr-labeler.yml'), ['pull_request_target']);

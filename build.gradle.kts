@@ -93,7 +93,8 @@ val moduleProjects = listOf(
     "postgres", "mongo", "kafka", "clickhouse", "elasticsearch", "openapi", "http", "client", "cosec",
     "observability", "spring-boot", "cosid", "cocache-api", "cocache", "spring-cloud",
     "models", "migrate-data", "architecture",
-    "test-dsl", "test-query", "test-spring-boot", "tck", "tck-containers", "test-matrix", "simulation", "ops-api", "ops-domain", "ops-server",
+    "test-dsl", "test-query", "test-spring-boot", "tck", "tck-containers", "test-matrix", "simulation",
+    "console-relay", "ops-api", "ops-domain", "ops-server",
     "view-store-api", "view-store-domain", "view-store-server",
     "analytics-catalog-api", "analytics-catalog-domain", "analytics-catalog-server",
     "compiler", "gradle-plugin", "manifest-tools",
@@ -127,7 +128,7 @@ val releaseProjects = publishedLibraries + bomProject
 // and :architecture. They do not opt in to `@InternalWowApi` or `@ExperimentalWowApi`, so the compiler shows where
 // they reach past the public API.
 val userProjects = exampleProjects + includedProjects(
-    ":ops-domain", ":ops-server", ":view-store-domain", ":view-store-server", ":analytics-catalog-domain",
+    ":console-relay", ":ops-domain", ":ops-server", ":view-store-domain", ":view-store-server", ":analytics-catalog-domain",
     ":analytics-catalog-server", ":architecture", ":benchmark-server", ":benchmark-search-server",
     ":benchmark-subscriptions-server", ":migration-rehearsal", ":spi-consumer",
 )
@@ -190,6 +191,7 @@ val integrationTestProjects = includedProjects(
     ":lease-spike",
     ":eshop-ordering-server",
     ":eshop-e2e",
+    ":console-relay",
     ":ops-server",
     ":view-store-server",
     ":analytics-catalog-server",
@@ -219,7 +221,7 @@ val integrationShardProjects = providers.gradleProperty("wow.integration.project
 val checkShards = mapOf(
     "host" to includedProjects(":spring-boot", ":cosec", ":http", ":client"),
     "apps" to includedProjects(
-        ":ops-server", ":view-store-server", ":analytics-catalog-server", ":analytics-catalog-domain",
+        ":console-relay", ":ops-server", ":view-store-server", ":analytics-catalog-server", ":analytics-catalog-domain",
         ":eshop-catalog-server", ":eshop-basket-server", ":eshop-ordering-server", ":eshop-inventory-server",
         ":eshop-payment-server", ":quickstart", ":java-smoke", ":query", ":query-api", ":query-tck",
         ":elasticsearch", ":migrate-data",

@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.analytics.catalog.server
+package me.ahoo.wow.platform.console
 
 import org.springframework.boot.context.properties.ConfigurationProperties
 import java.net.URI

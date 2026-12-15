@@ -111,15 +111,15 @@ const DEPLOY_KEYS_PATH = /^deploy\/.+\.yaml$/;
 // packages and files the console builds with, and the workflow itself.
 const OPS_CONSOLE = 'opsConsole';
 const OPS_CONSOLE_PATH =
-  /^(?:platform\/ops\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:platform\/(?:ops|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's catalog-console jobs: the analytics catalog console's lint, types,
 // tests and build, and its end-to-end suite against the catalog server it is
 // served by, as the ops-console jobs do the ops console's. Decided
 // apart from RULES, by CATALOG_CONSOLE_PATH: the console, the catalog service,
-// the workspace packages and files the console builds with, and the workflow.
+// the shared console relay, the workspace packages and files the console builds with, and the workflow.
 const CATALOG_CONSOLE = 'catalogConsole';
 const CATALOG_CONSOLE_PATH =
-  /^(?:platform\/analytics\/catalog\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
+  /^(?:platform\/(?:analytics\/catalog|console-relay)\/|typescript\/wow-(?:client|generator|view-engine|view-store)\/|(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json)$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's axon-server job: the unit tests and the distribution of the
 // industry comparison's Axon Framework server (test/benchmarks/axon-server, a
 // Gradle build of its own, outside the repository's and so outside JVM_PATH).
@@ -136,6 +136,12 @@ const AXON_SERVER_PATH =
 const MIGRATE_DATA_IMAGE = 'migrateDataImage';
 const MIGRATE_DATA_IMAGE_PATH =
   /^(?:migration\/migrate-data\/|deploy\/migrate-data\/|\.github\/workflows\/ci\.yml$)/;
+// ci.yml's skills job: validates the repository-owned Wow Skills under
+// skills/ (structure, plugin manifest, eval suites) and runs the validator's
+// regression tests, gated by ci-gate (#8444).
+const SKILLS = 'skills';
+const SKILLS_PATH =
+  /^(?:skills\/|scripts\/(?:test_)?validate_wow_skills\.py$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's image-platforms job: the proof that the binfmt and BuildKit images
 // image-deploy.yml's push job names build linux/amd64 and linux/arm64, with no
 // push (#8474). Decided apart from RULES, by IMAGE_PLATFORMS_PATH: what it
@@ -468,6 +474,7 @@ export function scopes(paths) {
     IMAGE_PINS,
     HELM,
     DEPLOY_KEYS,
+    SKILLS,
   ];
   const result = Object.fromEntries(keys.map(key => [key, false]));
   // Light scopes a path asks for alongside their full scope (the workflow
@@ -518,6 +525,8 @@ export function scopes(paths) {
   // And the deployment keys', unless the JVM jobs already run them.
   result[DEPLOY_KEYS] =
     !result[JVM] && paths.some(path => DEPLOY_KEYS_PATH.test(path));
+  // And the skills validator's, gated by ci-gate (#8444).
+  result[SKILLS] = paths.some(path => SKILLS_PATH.test(path));
   return result;
 }
 

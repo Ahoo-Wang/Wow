@@ -59,7 +59,7 @@
 | 迁移 | `wow-migrate-data` | 数据迁移工具（[07](07-migration.md)） | （新增） |
 | 发布 | `wow-bom`、`wow-dependencies` | BOM 与依赖版本 | 同名 |
 
-平台模块（ops、view-store、analytics 的 catalog；dataset-registry 已并入 analytics catalog，D251）保持 9.x 的 `api / domain / starter / server` 四件套；它们是 Wow 应用，只依赖公开模块，用来证明框架。M7 把它们作为新的 V10 项目建在 `platform/<名字>/`（D146）。
+平台模块（ops、view-store、analytics 的 catalog；dataset-registry 已并入 analytics catalog，D251）保持 9.x 的 `api / domain / starter / server` 形态（各上下文提供 `api / domain / server`，并由内部共享模块 `platform/console-relay`（`:console-relay`，不发布）统一承载两个控制台服务的 `/console-config.json` 与 `/view-store/**` 中继）；它们是 Wow 应用，只依赖公开模块，用来证明框架。M7 把它们作为新的 V10 项目建在 `platform/<名字>/`（D146）。
 
 示例：eShop（`examples/eshop/`，D158、D159）：五个上下文各有 `api`、`domain`、`server` 三个项目（`:eshop-<上下文>-*`）与只用于测试、不发布的 `:eshop-e2e`，都只能依赖 V10 模块（D118）；原 `:shop-*`、`:inventory-*` 与 `:example-e2e` 已由 D204 收拢进 eShop 并删除（#4432）。
 
@@ -158,7 +158,7 @@ test/           test-dsl  test-query  test-spring-boot  tck  tck-containers  mat
 extensions/     wow-models  wow-cosid  wow-cocache  wow-cocache-api  wow-spring-cloud
 migration/      wow-migrate-data
 bom/            bom/（wow-bom，项目 :bom）  dependencies/（wow-dependencies，项目 :wow-dependencies）
-platform/       ops/  view-store/  analytics/（平台服务，不发布）
+platform/       console-relay/  ops/  view-store/  analytics/（平台服务与内部共享中继，不发布）
 examples/       eshop/（D204）  quickstart/（D217）  java-smoke/
 deploy/         各服务的 Kubernetes 清单与 Helm chart（helm/wow-service 等）
 typescript/     wow-client  wow-react  wow-generator  wow-view-engine  wow-view-store  storybook  integration-test
