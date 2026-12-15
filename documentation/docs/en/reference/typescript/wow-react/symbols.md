@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-react exports, generated from its TSDoc.
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-react test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-react` exports — 26 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-react/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-react` exports — 35 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-react/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -26,10 +26,16 @@ Every name `@ahoo-wang/wow-react` exports — 26 — with its kind and the first
 | `UseCountQueryReturn` | interface | What `useCountQuery` returns: the count as `result`. | — |
 | `UseCursorQueryOptions` | interface | Options of `useCursorQuery`: a cursor query without its `cursor`, which the hook owns, and an `execute` that reads one page, as a query client's `cursor` does. | — |
 | `UseCursorQueryReturn` | interface | What `useCursorQuery` returns: the rows of every page read so far, and how to read the next one. | — |
+| `UseDatasetActionsOptions` | interface | Options for `useDatasetActions`. | — |
+| `UseDatasetActionsReturn` | interface | Return value of `useDatasetActions`. | — |
+| `UseDatasetsOptions` | interface | Options for `useDatasets`. | — |
+| `UseDatasetsReturn` | interface | Return value of `useDatasets`. | — |
 | `UseListQueryOptions` | interface | Options of `useListQuery`: a list query and an `execute` that resolves to its `ListResult`. | — |
 | `UseListQueryReturn` | interface | What `useListQuery` returns: the `ListResult` (`{ list, limited }`) as `result`. | — |
 | `UsePagedQueryOptions` | interface | Options of `usePagedQuery`: a paged query and an `execute` that resolves to one page. | — |
 | `UsePagedQueryReturn` | interface | What `usePagedQuery` returns: the page (`total` and `list`) as `result`. | — |
+| `UseQueryDescriptorOptions` | interface | Options for `useQueryDescriptor`. | — |
+| `UseQueryDescriptorReturn` | interface | Return value of `useQueryDescriptor`. | — |
 | `UseSingleQueryOptions` | interface | Options of `useSingleQuery`: a single query and an `execute` that resolves to one item, or `undefined` when nothing matches, as a query client's `single` does. | — |
 | `UseSingleQueryReturn` | interface | What `useSingleQuery` returns: the item as `result`, `undefined` before the first run and when nothing matched (tell them apart by `status`). | — |
 | `UseStreamQueryOptions` | interface | Options of `useStreamQuery`: those of every query hook, with an `execute` that opens the stream and `requestOptions` that take the stream's `resume`. | — |
@@ -37,8 +43,11 @@ Every name `@ahoo-wang/wow-react` exports — 26 — with its kind and the first
 | `useAggregateQuery` | function | Runs an aggregation through your own `execute` function and keeps its rows as state: typically a query client's `aggregate`, one row per group. | — |
 | `useCountQuery` | function | Counts what a filter matches through your own `execute` function and keeps the count as state: typically a query client's `count`. | — |
 | `useCursorQuery` | function | Reads a forward-only cursor query page by page and keeps the rows as state: typically a query client's `cursor`, for a list that grows as the reader scrolls. | — |
+| `useDatasetActions` | function | Headless hook for dataset reference row actions and live state preview. | — |
+| `useDatasets` | function | Headless hook that discovers datasets from `GET /wow/dataset` via a `DatasetClient`, supporting optional `tag` filtering and `ETag`/304 reloads. | — |
 | `useListQuery` | function | Runs a list query through your own `execute` function and keeps the rows as state: typically a query client's `list` or `listState`. | — |
 | `usePagedQuery` | function | Runs a paged query through your own `execute` function and keeps the page as state: typically a query client's `paged` or `pagedState`. | — |
+| `useQueryDescriptor` | function | Headless hook that loads a query model's capability descriptor (`GET …/query`) and exposes `readyClient` with `QueryModelClient.withDescriptor` auto-applied so subsequent queries need no extra `describe()` round-trip. | — |
 | `useSingleQuery` | function | Runs a single query through your own `execute` function and keeps the result as state: typically a query client's `single` or `singleState`. | — |
 | `useStreamQuery` | function | Streams the records of a list query as server-sent events and keeps them as state. | — |
 

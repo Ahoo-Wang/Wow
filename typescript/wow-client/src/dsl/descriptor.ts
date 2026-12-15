@@ -29,7 +29,10 @@ import type {
   AggregationDatePart,
   AggregationDateUnit,
 } from './aggregation/groups.js';
-import type { AggregationMetricType } from './aggregation/metrics.js';
+import type {
+  AggregationMetric,
+  AggregationMetricType,
+} from './aggregation/metrics.js';
 import type { DateDiffUnit } from './aggregation/types.js';
 import type { DeletionState } from './deletionState.js';
 import type {
@@ -37,6 +40,7 @@ import type {
   FieldDescriptor,
 } from './fieldDescriptor.js';
 import type { FilterOperator, SearchMode } from './filter/index.js';
+import type { QuerySemanticType } from './semanticTypes.js';
 
 /**
  * A query model's capability descriptor and its version, the `ETag` of
@@ -338,6 +342,59 @@ export interface ConstraintDescriptor {
 }
 
 /**
+ * A predefined semantic business metric (KPI) declared on a dataset, carried
+ * at the top level of {@link QueryModelDescriptor.metrics} so it never
+ * collides with `analysis.metrics` (`AggregationMetricType[]`).
+ *
+ * @experimental
+ */
+export interface SemanticMetricDescriptor {
+  /** Stable identifier / alias of the metric (e.g. `gmv`, `aov`). */
+  readonly name: string;
+  /** Human-readable display title, when declared. */
+  readonly title?: string;
+  /** Business wording describing how the metric is defined. */
+  readonly description?: string;
+  /** The `wow-query-api` aggregation metric definition that computes this KPI. */
+  readonly metric: AggregationMetric;
+  /** Optional display semantic (e.g. `money`, `decimal`, `duration`). */
+  readonly semantic?: QuerySemanticType;
+  /** Optional logical group name for organizing metrics in UIs. */
+  readonly group?: string;
+}
+
+/**
+ * Per-join conditional column masking summary reported inside
+ * {@link DatasetAccessDescriptor.joinMasks}.
+ *
+ * @experimental
+ */
+export interface DatasetJoinMaskDescriptor {
+  /** Join alias or source identifier whose columns are conditionally masked. */
+  readonly source: string;
+  /** Logical field paths masked when the caller lacks access to the joined row. */
+  readonly columns: readonly string[];
+  /** Optional masking mode identifier (such as `mask-columns`). */
+  readonly mode?: string;
+}
+
+/**
+ * Caller-scoped row and column access summary attached to a dataset's
+ * {@link QueryModelDescriptor.access} so clients can gently communicate
+ * active data scoping and column masking.
+ *
+ * @experimental
+ */
+export interface DatasetAccessDescriptor {
+  /** Whether row-level access scoping is active for the current caller. */
+  readonly scoped: boolean;
+  /** Logical field paths masked or redacted for the current caller. */
+  readonly maskedColumns?: readonly string[];
+  /** Per-join conditional column masking summaries. */
+  readonly joinMasks?: readonly DatasetJoinMaskDescriptor[];
+}
+
+/**
  * How a query model can be queried over HTTP: the answer `GET` on a query
  * route (`/{context}/{aggregate}/{snapshot|events}/query`,
  * `/wow/dataset/{context}/{dataset}/query`) gives. Read it with
@@ -372,4 +429,17 @@ export interface QueryModelDescriptor {
   dynamic: DynamicFieldDescriptor[];
   /** The rules about combinations. */
   constraints: ConstraintDescriptor[];
+  /**
+   * Predefined business metrics (KPIs) declared on the dataset; distinct from
+   * `analysis.metrics` (`AggregationMetricType[]`).
+   *
+   * @experimental
+   */
+  metrics?: readonly SemanticMetricDescriptor[];
+  /**
+   * Caller-scoped row/column access summary for the dataset, when active.
+   *
+   * @experimental
+   */
+  access?: DatasetAccessDescriptor;
 }

@@ -18,7 +18,11 @@
  */
 
 import type { Fetcher } from '@ahoo-wang/fetcher';
-import { QueryModelClient } from '@ahoo-wang/wow-client';
+import {
+  DatasetActionsClient,
+  DatasetClient,
+  QueryModelClient,
+} from '@ahoo-wang/wow-client';
 import {
   aggregation,
   filter,
@@ -30,7 +34,10 @@ import {
   useAggregateQuery,
   useCountQuery,
   useCursorQuery,
+  useDatasetActions,
+  useDatasets,
   useListQuery,
+  useQueryDescriptor,
   useStreamQuery,
   usePagedQuery,
   useSingleQuery,
@@ -47,6 +54,9 @@ export const HOOKS = [
   'useStreamQuery',
   'useCursorQuery',
   'useAggregateQuery',
+  'useDatasets',
+  'useQueryDescriptor',
+  'useDatasetActions',
 ] as const;
 
 interface Shown {
@@ -71,6 +81,19 @@ export function SsrProbe({
 }) {
   const client = new QueryModelClient<unknown>('/shop/order/snapshot/query', {
     fetcher,
+  });
+  const datasetsClient = new DatasetClient({ fetcher });
+  const actionsClient = new DatasetActionsClient({ fetcher });
+  const datasets = useDatasets(datasetsClient, { enabled: autoExecute });
+  const descriptor = useQueryDescriptor(client, { enabled: autoExecute });
+  const actions = useDatasetActions(
+    actionsClient,
+    { actionsPath: '/wow/dataset/shop/orders/actions' },
+    { enabled: autoExecute },
+  );
+  const statusOf = (loading: boolean, loaded: boolean): Shown => ({
+    status: loading ? 'loading' : loaded ? 'success' : 'idle',
+    loading,
   });
   const hooks: Shown[] = [
     useSingleQuery<unknown>({
@@ -108,6 +131,9 @@ export function SsrProbe({
       autoExecute,
       execute: (q, o) => client.aggregate(q, o),
     }),
+    statusOf(datasets.loading, datasets.version !== undefined),
+    statusOf(descriptor.loading, descriptor.descriptor !== undefined),
+    statusOf(actions.loading, actions.actions !== undefined),
   ];
   return (
     <ul>

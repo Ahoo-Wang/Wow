@@ -340,6 +340,17 @@ export class CommandFailedError extends Error {
 }
 
 // @public
+export interface CommandInput {
+    readonly description?: string | null;
+    readonly format?: string | null;
+    readonly name: string;
+    readonly nullable?: boolean;
+    readonly options?: readonly string[] | null;
+    readonly required: boolean;
+    readonly type: 'string' | 'number' | 'integer' | 'boolean' | (string & {});
+}
+
+// @public
 export interface CommandManifest {
     readonly aliases: readonly string[];
     readonly creation: 'none' | 'required' | 'allowed' | (string & {});
@@ -570,22 +581,75 @@ interface CursorQuery<FIELDS extends string = string> {
 }
 
 // @public
+interface DatasetAccessDescriptor {
+    readonly joinMasks?: readonly DatasetJoinMaskDescriptor[];
+    readonly maskedColumns?: readonly string[];
+    readonly scoped: boolean;
+}
+
+// @public
+export interface DatasetActionRequest {
+    readonly body?: Readonly<Record<string, unknown>>;
+    readonly target: DatasetActionTarget;
+}
+
+// @public
+export class DatasetActionsClient {
+    constructor(options?: WowClientOptions);
+    list(entryOrPath: DatasetActionsSource, version?: string, options?: RequestOptions): Promise<ReferenceActionsResult>;
+    readState<S = unknown, A = AccessValues>(entryOrPath: DatasetActionsSource, field: string, target: DatasetActionTarget, options?: RequestOptions): Promise<Snapshot<S, A>>;
+    send<R = Record<string, unknown>>(entryOrPath: DatasetActionsSource, field: string, command: string, request: DatasetActionRequest, options?: DatasetActionSendOptions): Promise<CommandResult<R>>;
+}
+
+// @public
+export interface DatasetActionSendOptions extends RequestOptions {
+    readonly expectedVersion?: number;
+    readonly requestId?: string;
+    readonly textNumbers?: TextNumbers;
+    readonly timeout?: number;
+    readonly wait?: WaitPlan;
+}
+
+// @public
+export type DatasetActionsSource = Pick<DatasetEntry, 'actionsPath'> | string;
+
+// @public
+export interface DatasetActionTarget {
+    readonly id: string;
+    readonly tenantId?: string;
+}
+
+// @public
 export class DatasetClient {
     constructor(options?: WowClientOptions);
     dataset<R = Record<string, unknown>, FIELDS extends string = string>(context: string, dataset: string, textNumbers?: TextNumbers): QueryModelClient<R, FIELDS>;
-    list(options?: RequestOptions): Promise<DatasetList>;
+    fromEntry<R = Record<string, unknown>, FIELDS extends string = string>(entry: Pick<DatasetEntry, 'path'>, textNumbers?: TextNumbers): QueryModelClient<R, FIELDS>;
+    list(options?: DatasetListOptions): Promise<DatasetList>;
+    listTagged(version?: string, options?: DatasetListOptions): Promise<DatasetListResult>;
+    open<R = Record<string, unknown>, FIELDS extends string = string>(target: DatasetTarget, options?: RequestOptions): Promise<DatasetOpenResult<R, FIELDS>>;
 }
 
 // @public
 export interface DatasetEntry {
+    readonly actionsPath?: string;
     // (undocumented)
     readonly context: string;
     // (undocumented)
     readonly dataset: string;
+    readonly description?: string;
     readonly name: string;
     readonly path: string;
+    readonly tags?: readonly string[];
     // (undocumented)
     readonly title?: string | null;
+    readonly version?: string;
+}
+
+// @public
+interface DatasetJoinMaskDescriptor {
+    readonly columns: readonly string[];
+    readonly mode?: string;
+    readonly source: string;
 }
 
 // @public
@@ -593,6 +657,37 @@ export interface DatasetList {
     // (undocumented)
     readonly datasets: readonly DatasetEntry[];
 }
+
+// @public
+export interface DatasetListOptions extends RequestOptions {
+    readonly tag?: string;
+}
+
+// @public
+export type DatasetListResult = {
+    readonly notModified: false;
+    readonly version?: string;
+    readonly list: DatasetList;
+} | {
+    readonly notModified: true;
+    readonly version: string;
+};
+
+// @public
+export interface DatasetOpenResult<R = Record<string, unknown>, FIELDS extends string = string> {
+    // (undocumented)
+    readonly client: QueryModelClient<R, FIELDS>;
+    // (undocumented)
+    readonly descriptor: QueryModelDescriptor;
+    // (undocumented)
+    readonly version?: string;
+}
+
+// @public
+export type DatasetTarget = Pick<DatasetEntry, 'path'> | {
+    readonly context: string;
+    readonly dataset: string;
+};
 
 // @public
 interface DateDiffAggregationExpression<FIELDS extends string = string> {
@@ -939,7 +1034,9 @@ interface FieldDescriptor {
     deprecated?: QueryDeprecation;
     description?: string;
     enum?: EnumValueDescriptor[];
+    exactNumber?: boolean;
     filter: FieldFilterDescriptor;
+    group?: string;
     kind: QueryValueKind | (string & {});
     nullable: boolean;
     path: string;
@@ -1637,16 +1734,19 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     streamRows(query: ListQuery<FIELDS>, options?: StreamOptions): Promise<ReadableStream<Positioned<R>>>;
     // (undocumented)
     readonly textNumbers?: TextNumbers | undefined;
+    withDescriptor(descriptor: QueryModelDescriptor): QueryModelClient<R, FIELDS>;
 }
 
 // @public
 interface QueryModelDescriptor {
+    access?: DatasetAccessDescriptor;
     analysis: AnalysisDescriptor;
     constraints: ConstraintDescriptor[];
     dynamic: DynamicFieldDescriptor[];
     elements: ElementDescriptor[];
     fields: FieldDescriptor[];
     limits: LimitsDescriptor;
+    metrics?: readonly SemanticMetricDescriptor[];
     model: QueryModel;
     record: RecordDescriptor;
     timeZone: string;
@@ -1727,8 +1827,43 @@ interface RecordDescriptor {
 }
 
 // @public
+export interface ReferenceActions {
+    readonly dataset: string;
+    readonly fields: readonly ReferenceField[];
+}
+
+// @public
+export type ReferenceActionsResult = {
+    readonly notModified: false;
+    readonly version?: string;
+    readonly actions: ReferenceActions;
+} | {
+    readonly notModified: true;
+    readonly version: string;
+};
+
+// @public
+export interface ReferenceCommand {
+    readonly description?: string | null;
+    readonly inputs: readonly CommandInput[];
+    readonly name: string;
+}
+
+// @public
+export interface ReferenceField {
+    readonly aggregate: string;
+    readonly commands: readonly ReferenceCommand[];
+    readonly context: string;
+    readonly field: string;
+    readonly label?: string | null;
+    readonly statePreview?: boolean;
+    readonly tenantField?: string | null;
+}
+
+// @public
 type ReferenceSemantic = {
     type: typeof QuerySemanticTypes.REFERENCE;
+    tenantField?: string;
 } & ({
     contextName: string;
     aggregateName: string;
@@ -1886,9 +2021,21 @@ const SearchMode: {
 type SearchMode = (typeof SearchMode)[keyof typeof SearchMode];
 
 // @public
+interface SemanticMetricDescriptor {
+    readonly description?: string;
+    readonly group?: string;
+    readonly metric: AggregationMetric;
+    readonly name: string;
+    readonly semantic?: QuerySemanticType;
+    readonly title?: string;
+}
+
+// @public
 interface SensitivityDescriptor {
+    aggregatable?: boolean;
     comparable: boolean;
     level: SensitivityLevel | (string & {});
+    mask?: string;
 }
 
 // @public
@@ -2239,6 +2386,9 @@ export interface TextNumbersByName {
 }
 
 // @public
+export function textNumbersFromDescriptor(descriptor: QueryModelDescriptor): TextNumbers | undefined;
+
+// @public
 export interface TextNumbersMap {
     // (undocumented)
     readonly [MAP]: TextNumbers;
@@ -2295,6 +2445,54 @@ export interface TransformedFrom {
     // (undocumented)
     readonly aggregateId?: string | null;
     readonly command: string;
+}
+
+// @public
+export interface ViewStoreAudienceCapabilities {
+    readonly personal: ViewStoreAudienceWriteCapabilities;
+    readonly shared: ViewStoreAudienceWriteCapabilities;
+    readonly system: ViewStoreSystemCapabilities;
+}
+
+// @public
+export interface ViewStoreAudienceWriteCapabilities {
+    readonly create: boolean;
+    readonly delete: boolean;
+    readonly rename: boolean;
+    readonly save: boolean;
+}
+
+// @public
+export interface ViewStoreCapabilities {
+    readonly audiences: ViewStoreAudienceCapabilities;
+    readonly available: boolean;
+    readonly changeAudience: boolean;
+    readonly datasetWording: ViewStoreDatasetWordingCapabilities;
+    readonly limits?: ViewStoreLimits;
+    readonly preferences: ViewStorePreferenceCapabilities;
+}
+
+// @public
+export interface ViewStoreDatasetWordingCapabilities {
+    readonly edit: boolean;
+}
+
+// @public
+export interface ViewStoreLimits {
+    readonly [limit: string]: number | null | undefined;
+    readonly maxPageSize?: number | null;
+    readonly maxViewConfigBytes?: number | null;
+}
+
+// @public
+export interface ViewStorePreferenceCapabilities {
+    readonly reorder: boolean;
+    readonly setDefault: boolean;
+}
+
+// @public
+export interface ViewStoreSystemCapabilities {
+    readonly edit: boolean;
 }
 
 // @public

@@ -30,6 +30,18 @@ describe('hydrating the server markup', () => {
     const server = fakeServer(request => {
       if (request.headers.get('Accept')?.includes('text/event-stream'))
         return sse();
+      if (request.method === 'GET') {
+        if (request.path === '/wow/dataset') {
+          return new Response(JSON.stringify({ datasets: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json', ETag: '"v1"' },
+          });
+        }
+        if (request.path.endsWith('/actions')) {
+          return json({ dataset: 'shop.orders', fields: [] });
+        }
+        return json({ model: 'snapshot', version: 'v1', fields: [] });
+      }
       // Each query kind answers its minimal wire shape.
       const { kind } = request.body as { kind: string };
       switch (kind) {
