@@ -87,6 +87,8 @@ class ClickHouseSink internal constructor(
     private val ambiguousFormer: Map<String, List<AggregateType>> = emptyMap(),
     /** One-shot advisory server version check run on first preparation. */
     private val checkServerVersion: suspend () -> Unit = {},
+    /** Whether `remote_ip` and `user_agent` headers are written into the history table; false strips them. */
+    private val includeClientFacts: Boolean = false,
 ) : Sink {
     private val preparation = Mutex()
     private val catalog by lazy(catalog)
@@ -137,7 +139,7 @@ class ClickHouseSink internal constructor(
         inserting.withLock {
             forEachBatch(records, history) { chunk ->
                 statements.insert(table, tokenOf(chunk)) { output ->
-                    ClickHouseRows.writeBody(chunk, output, history)
+                    ClickHouseRows.writeBody(chunk, output, history, includeClientFacts)
                 }
             }
         }
@@ -167,7 +169,7 @@ class ClickHouseSink internal constructor(
         var chunk = ArrayList<StateEventRecord>()
         var chunkBytes = 0L
         for (record in records) {
-            val rowBytes = ClickHouseRows.rowBytes(record, history)
+            val rowBytes = ClickHouseRows.rowBytes(record, history, includeClientFacts)
             if (chunk.isNotEmpty() && (chunk.size >= batchSize || chunkBytes + rowBytes > limit)) {
                 action(chunk)
                 chunk = ArrayList()

@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
@@ -182,5 +183,37 @@ class ClickHouseRowsTest {
             ClickHouseRows.writeBody(listOf(SinkFixtures.recordOf()), failing)
         }
         failure.message.assert().isEqualTo("broken pipe")
+    }
+
+    @Test
+    fun `rows should strip remote_ip and user_agent headers by default while keeping app_id and custom facts`() {
+        val record = SinkFixtures.recordOf(
+            headers = linkedMapOf(
+                RequestFacts.APP_ID to "console",
+                RequestFacts.REMOTE_IP to "203.0.113.9",
+                RequestFacts.USER_AGENT to "shop-app/1.0",
+                "X-Trace" to "trace-1",
+            ),
+        )
+        val row = ClickHouseRows.rowOf(record)
+        WowJson.mapper.writeValueAsString(row.get("headers")).assert()
+            .isEqualTo("""{"app_id":"console","X-Trace":"trace-1"}""")
+        val body = ClickHouseRows.bodyOf(listOf(record))
+        ClickHouseRows.rowBytes(record).assert().isEqualTo(body.size.toLong())
+        body.toString(Charsets.UTF_8).assert()
+            .doesNotContain("remote_ip", "203.0.113.9", "user_agent", "shop-app/1.0")
+
+        val includedRow = ClickHouseRows.rowOf(record, includeClientFacts = true)
+        WowJson.mapper.writeValueAsString(includedRow.get("headers")).assert()
+            .isEqualTo(
+                """{"app_id":"console","remote_ip":"203.0.113.9","user_agent":"shop-app/1.0","X-Trace":"trace-1"}""",
+            )
+        val includedBody = ClickHouseRows.bodyOf(listOf(record), includeClientFacts = true)
+        ClickHouseRows.rowBytes(record, includeClientFacts = true).assert().isEqualTo(includedBody.size.toLong())
+        includedBody.size.assert().isGreaterThan(body.size)
+
+        // Without history (_state), headers are never written even when includeClientFacts is true.
+        val stateRow = ClickHouseRows.rowOf(record, history = false, includeClientFacts = true)
+        stateRow.has("headers").assert().isFalse()
     }
 }

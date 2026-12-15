@@ -104,6 +104,7 @@ class HostClickHouseSinkTest {
             "wow.clickhouse.sink.max-batch-bytes=4194304",
             "wow.clickhouse.sink.deduplication-window=200",
             "wow.clickhouse.sink.insert-interval=250ms",
+            "wow.clickhouse.sink.include-client-facts=true",
         ).run { context ->
             val config = SinkConfig.of(
                 "clickhouse",
@@ -117,6 +118,15 @@ class HostClickHouseSinkTest {
             options.maxBatchBytes.assert().isEqualTo(4_194_304)
             options.deduplicationWindow.assert().isEqualTo(200)
             options.insertInterval.assert().isEqualTo(250.milliseconds)
+            options.includeClientFacts.assert().isTrue()
+        }
+        runner.withPropertyValues("wow.clickhouse.endpoint=http://127.0.0.1:1").run { context ->
+            val config = SinkConfig.of(
+                "clickhouse",
+                "clickhouse",
+                PortProviders.settingsOf(context.environment, "wow.clickhouse")
+            )
+            ClickHouseSinkProvider.options(config).includeClientFacts.assert().isFalse()
         }
         runner.withPropertyValues(
             ENABLED,

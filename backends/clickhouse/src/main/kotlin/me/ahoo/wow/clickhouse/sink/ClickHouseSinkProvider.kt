@@ -36,8 +36,8 @@ import kotlin.time.Duration
  * which it never closes, else through one of `endpoint` and the credentials, which it closes with the sinks
  * ([ClickHouseClients.clientOf]); with neither, it fails the start naming both. Its settings, relative to its configuration (`wow.clickhouse.*`), are its [options]: the
  * connection's, `ddl` ([Ddl], `auto` by default; the host gives `wow.ddl` when it is not set), `sink.batch-size`,
- * `sink.max-batch-bytes`, `sink.insert-interval`, `sink.deduplication-window`, and each aggregate type's
- * `history.enabled` and `history.ttl` under
+ * `sink.max-batch-bytes`, `sink.insert-interval`, `sink.deduplication-window`, `sink.include-client-facts`, and each
+ * aggregate type's `history.enabled` and `history.ttl` under
  * `aggregates.<context>.<aggregate>`, which the host gives from
  * `wow.aggregates.[<context>.<aggregate>].clickhouse.history.*` ([ClickHouseSinkOptions]).
  *
@@ -63,6 +63,7 @@ class ClickHouseSinkProvider : SinkProvider {
         INSERT_INTERVAL,
         DEDUPLICATION_WINDOW,
         GENERATION,
+        INCLUDE_CLIENT_FACTS,
         AGGREGATES,
     )
 
@@ -177,6 +178,19 @@ class ClickHouseSinkProvider : SinkProvider {
          */
         const val DEFAULT_GENERATION: Int = 2
 
+        /**
+         * Whether the Sink writes the client's address and `User-Agent` (`remote_ip`, `user_agent`) into the history
+         * table's `headers`: false by default, matching the published state topics; set true for audit warehouses.
+         */
+        @JvmField
+        val INCLUDE_CLIENT_FACTS: ProviderOption.Defaulted<Boolean> = ProviderOption.boolean(
+            "sink.include-client-facts",
+            "whether the Sink writes the client's address and User-Agent (remote_ip, user_agent) into the history " +
+                "table's headers; false by default so personal data stays in the service's own event log, set true " +
+                "for audit warehouses that require them.",
+            false,
+        )
+
         /** Each aggregate type's history, which the host gives the Sink; not set under `wow.clickhouse`. */
         @JvmField
         val AGGREGATES: ProviderOption<Map<String, String>> = ProviderOption.map(
@@ -212,6 +226,7 @@ class ClickHouseSinkProvider : SinkProvider {
                 },
                 deduplicationWindow = atLeast(config, DEDUPLICATION_WINDOW, 1),
                 aggregates = aggregates(config),
+                includeClientFacts = config.settings.option(INCLUDE_CLIENT_FACTS),
             )
         }
 

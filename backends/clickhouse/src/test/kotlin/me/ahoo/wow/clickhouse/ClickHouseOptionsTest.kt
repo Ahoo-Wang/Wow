@@ -33,6 +33,11 @@ class ClickHouseOptionsTest {
             ClickHouseSinkOptions(insertInterval = Duration.ZERO),
         )
         valueSemantics(
+            ClickHouseSinkOptions(),
+            ClickHouseSinkOptions(),
+            ClickHouseSinkOptions(includeClientFacts = true),
+        )
+        valueSemantics(
             ClickHouseDatasetOptions(),
             ClickHouseDatasetOptions(),
             ClickHouseDatasetOptions(database = "wow")

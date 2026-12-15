@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.PublishedState
@@ -49,7 +50,7 @@ import java.time.format.DateTimeFormatter
  * | `deleted` | as it is |
  * | `access` | the access attributes as JSON text, the built-in `owner` and `space` among them ([AccessValues]); empty when the record has none |
  * | `correlation_id`, `causation_id` | the causation, empty when none |
- * | `headers` | as they are; in the history only |
+ * | `headers` | the request facts, leaving out `remote_ip` and `user_agent` unless `includeClientFacts` is true; in the history only |
  * | `operator_id`, `operator_tenant_id`, `operator_acted_elsewhere` | the operator; empty and false when none |
  * | `events` | each event's `(name, revision, body)`, the body as JSON text; in the history only |
  * | `state`, `schema_fingerprint` | the state as JSON text and its schema's fingerprint; empty without the state |
@@ -61,6 +62,9 @@ internal object ClickHouseRows {
     private val COMMIT_TIME: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS").withZone(ZoneOffset.UTC)
 
+    /** The request facts of where a request came from, stripped from the warehouse unless opted in. */
+    private val CLIENT_FACTS: Set<String> = RequestFacts.STANDARD - RequestFacts.PROPAGATED
+
     /**
      * Streaming JSON factory for `JSONEachRow` bodies: leaves closing the underlying [OutputStream] to the HTTP client,
      * and disables Jackson's default space separator between root objects so each row ends with `\n` alone.
@@ -71,8 +75,8 @@ internal object ClickHouseRows {
         .build()
 
     /** The row of [record]: the base table's, or `_state`'s without [history]. */
-    fun rowOf(record: StateEventRecord, history: Boolean = true): ObjectNode {
-        val bytes = bodyOf(listOf(record), history)
+    fun rowOf(record: StateEventRecord, history: Boolean = true, includeClientFacts: Boolean = false): ObjectNode {
+        val bytes = bodyOf(listOf(record), history, includeClientFacts)
         return WowJson.mapper.readTree(bytes) as ObjectNode
     }
 
@@ -81,14 +85,19 @@ internal object ClickHouseRows {
      * `_state`'s without [history], without materializing intermediate [ObjectNode] trees or a full-batch buffer.
      * Leaves [output] open for the caller.
      */
-    fun writeBody(records: List<StateEventRecord>, output: OutputStream, history: Boolean = true) {
+    fun writeBody(
+        records: List<StateEventRecord>,
+        output: OutputStream,
+        history: Boolean = true,
+        includeClientFacts: Boolean = false,
+    ) {
         if (records.isEmpty()) {
             return
         }
         try {
             STREAMING_FACTORY.createGenerator(ObjectWriteContext.empty(), output).use { generator ->
                 records.forEach { record ->
-                    writeRow(generator, record, history)
+                    writeRow(generator, record, history, includeClientFacts)
                     generator.writeRaw('\n')
                 }
                 generator.flush()
@@ -104,10 +113,10 @@ internal object ClickHouseRows {
     }
 
     /** The exact UTF-8 byte length of [record]'s `JSONEachRow` line (including its trailing `\n`). */
-    fun rowBytes(record: StateEventRecord, history: Boolean = true): Long {
+    fun rowBytes(record: StateEventRecord, history: Boolean = true, includeClientFacts: Boolean = false): Long {
         val counter = CountingOutputStream()
         STREAMING_FACTORY.createGenerator(ObjectWriteContext.empty(), counter).use { generator ->
-            writeRow(generator, record, history)
+            writeRow(generator, record, history, includeClientFacts)
             generator.writeRaw('\n')
             generator.flush()
         }
@@ -115,10 +124,18 @@ internal object ClickHouseRows {
     }
 
     /** The `JSONEachRow` body of [records]: one row per line, the base table's, or `_state`'s without [history]. */
-    fun bodyOf(records: List<StateEventRecord>, history: Boolean = true): ByteArray =
-        ByteArrayOutputStream().also { writeBody(records, it, history) }.toByteArray()
+    fun bodyOf(
+        records: List<StateEventRecord>,
+        history: Boolean = true,
+        includeClientFacts: Boolean = false,
+    ): ByteArray = ByteArrayOutputStream().also { writeBody(records, it, history, includeClientFacts) }.toByteArray()
 
-    private fun writeRow(generator: JsonGenerator, record: StateEventRecord, history: Boolean) {
+    private fun writeRow(
+        generator: JsonGenerator,
+        record: StateEventRecord,
+        history: Boolean,
+        includeClientFacts: Boolean,
+    ) {
         generator.writeStartObject()
         generator.writeStringProperty("id", record.id)
         generator.writeStringProperty("tenant_id", record.ref.tenantId)
@@ -136,7 +153,11 @@ internal object ClickHouseRows {
         generator.writeStringProperty("causation_id", record.causation?.causationId.orEmpty())
         if (history) {
             generator.writeObjectPropertyStart("headers")
-            record.headers.forEach { (key, value) -> generator.writeStringProperty(key, value) }
+            record.headers.forEach { (key, value) ->
+                if (includeClientFacts || key !in CLIENT_FACTS) {
+                    generator.writeStringProperty(key, value)
+                }
+            }
             generator.writeEndObject()
         }
         generator.writeStringProperty("operator_id", record.operator?.id.orEmpty())

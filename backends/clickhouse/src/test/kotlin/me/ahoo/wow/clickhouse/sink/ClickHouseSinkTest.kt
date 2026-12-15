@@ -19,6 +19,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.ORDER
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
 import me.ahoo.wow.spi.Ddl
@@ -347,5 +348,49 @@ class ClickHouseSinkTest {
             ClickHouseSink(sinks().schemaOf(ORDER), statements, Ddl.NONE, maxBatchBytes = 0)
         }
         ClickHouseSinkOptions().aggregate(ORDER).assert().isEqualTo(AggregateSinkOptions())
+    }
+
+    @Test
+    fun `sink should strip remote_ip and user_agent headers by default and retain them when opted in`(): Unit = runTest {
+        val headers = linkedMapOf(
+            RequestFacts.APP_ID to "console",
+            RequestFacts.REMOTE_IP to "203.0.113.9",
+            RequestFacts.USER_AGENT to "shop-app/1.0",
+            "X-Trace" to "t-1",
+        )
+        val record = recordOf(headers = headers)
+        val defaultSink = sinks(ClickHouseSinkOptions(ddl = Ddl.NONE)).sinkOf("shop", "order")
+        defaultSink.write(listOf(record))
+        statements.inserts.single().second.assert()
+            .contains(""""headers":{"app_id":"console","X-Trace":"t-1"}""")
+            .doesNotContain("remote_ip", "203.0.113.9", "user_agent", "shop-app/1.0")
+
+        statements.inserts.clear()
+        val auditSink = sinks(ClickHouseSinkOptions(ddl = Ddl.NONE, includeClientFacts = true)).sinkOf("shop", "order")
+        auditSink.write(listOf(record))
+        statements.inserts.single().second.assert().contains(
+            """"headers":{"app_id":"console","remote_ip":"203.0.113.9","user_agent":"shop-app/1.0","X-Trace":"t-1"}""",
+        )
+
+        // Byte-budget batching uses the same includeClientFacts flag so retained client facts never overflow maxBatchBytes.
+        val wideFacts = linkedMapOf(
+            RequestFacts.APP_ID to "console",
+            RequestFacts.REMOTE_IP to "203.0.113.9",
+            RequestFacts.USER_AGENT to "u".repeat(300),
+        )
+        val r1 = recordOf(version = 1, headers = wideFacts)
+        val r2 = recordOf(version = 2, headers = wideFacts)
+        val strippedTwoRowsBytes = (ClickHouseRows.rowBytes(r1) + ClickHouseRows.rowBytes(r2)).toInt()
+        statements.inserts.clear()
+        sinks(ClickHouseSinkOptions(ddl = Ddl.NONE, maxBatchBytes = strippedTwoRowsBytes))
+            .sinkOf("shop", "order")
+            .write(listOf(r1, r2))
+        statements.inserts.map { it.second.trimEnd().lines().size }.assert().containsExactly(2)
+
+        statements.inserts.clear()
+        sinks(ClickHouseSinkOptions(ddl = Ddl.NONE, maxBatchBytes = strippedTwoRowsBytes, includeClientFacts = true))
+            .sinkOf("shop", "order")
+            .write(listOf(r1, r2))
+        statements.inserts.map { it.second.trimEnd().lines().size }.assert().containsExactly(1, 1)
     }
 }
