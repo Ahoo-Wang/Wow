@@ -62,7 +62,7 @@ export interface QuickAnalysisProps extends QuickDatasetProps {
 }
 
 /**
- * Full-featured L1 direct-embed dataset analysis component (D623/D624 §6.3):
+ * Full-featured L1 direct-embed dataset analysis component:
  * requires only `fetcher` + `dataset` (zero `ViewStore`, zero `instanceId`),
  * uses a fetcher-scoped `/wow/dataset` cache preserving federated BFF paths,
  * synthesizes the default trend overview, and preserves full interactive

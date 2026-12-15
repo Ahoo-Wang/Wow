@@ -43,7 +43,7 @@ export interface QuickTableProps extends QuickDatasetProps {
 }
 
 /**
- * Full-featured L1 direct-embed dataset table component (D623/D624 §6.3):
+ * Full-featured L1 direct-embed dataset table component:
  * requires only `fetcher` + `dataset` (zero `ViewStore`, zero `instanceId`),
  * resolves authoritative federated BFF `entry.path` via the fetcher-scoped
  * directory cache, synthesizes the default detail table folding technical

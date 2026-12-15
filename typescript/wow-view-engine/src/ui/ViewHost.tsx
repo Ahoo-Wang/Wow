@@ -92,7 +92,7 @@ export interface ViewHostProps {
   cellRenderers?: HostCellRenderers;
   /**
    * Role-based capability preset (`'viewer' | 'analyst' | 'admin'`), distinct
-   * from theme `preset` (D623/D624 §6.3): `'viewer'` hides write/manage
+   * from theme `preset`: `'viewer'` hides write/manage
    * affordances while keeping full interactive reading, filtering and export.
    */
   rolePreset?: ViewRolePreset;
@@ -102,7 +102,7 @@ export interface ViewHostProps {
    */
   height?: ViewHostHeight;
   /**
-   * Where the engine's colours come from (4.1, D623/D624 §6.3):
+   * Where the engine's colours come from (4.1):
    * - `'host'`: read host variables through `shadcn-bridge.css` (no preset painted).
    * - `'preset'`: apply `preset` on `<html>`.
    * - `'auto'`: automatically detect host shadcn CSS variables on `:root` and
@@ -123,7 +123,7 @@ export interface ViewHostProps {
 }
 
 /**
- * The host's one entry (host-integration.md 4.2, D623/D624 §6.3): accepts
+ * The host's one entry (host-integration.md 4.2): accepts
  * either a one-stop `app` from `createWowViewApp()` or individual ports
  * (`engine`, `router`, `theme`, `locale`, `bindings`, `entities`, `rolePreset`,
  * `cellRenderers`, `height`).

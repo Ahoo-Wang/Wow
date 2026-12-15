@@ -39,7 +39,7 @@ export interface HttpFetcherLike {
   ): Promise<HttpResponseLike>;
 }
 
-/** Role-based permission preset accepted by `ViewHostProps.rolePreset` (D623/D624 §6.3). */
+/** Role-based permission preset accepted by `ViewHostProps.rolePreset`. */
 export type ViewRolePreset = 'viewer' | 'analyst' | 'admin';
 
 /** Wire contract for per-audience write capabilities (`GET /view-store/capabilities`). */

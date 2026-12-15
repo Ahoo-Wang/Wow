@@ -129,8 +129,7 @@ export interface DatasetReferenceActionsResult {
 /**
  * Builds entity-grouped {@link RecordActions} from a dataset's discovered
  * `ReferenceActions` (`GET {actionsPath}`), seamlessly merging typed
- * `CommandClient` overrides from `entities` / `overrides` by command name
- * (D623/D624 §6.4).
+ * `CommandClient` overrides from `entities` / `overrides` by command name.
  *
  * @experimental
  */

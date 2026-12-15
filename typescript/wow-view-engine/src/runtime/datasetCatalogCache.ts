@@ -30,8 +30,7 @@ export interface CachedDatasetEntry {
 /**
  * Fetcher-scoped directory cache (`GET /wow/dataset`): multiple embedded
  * widgets on one page sharing a `Fetcher` resolve authoritative `DatasetEntry`
- * routes (including federated BFF prefixes) with a single directory request
- * (D623/D624 §6.3).
+ * routes (including federated BFF prefixes) with a single directory request.
  */
 const DIRECTORY_CACHE = new WeakMap<
   object,

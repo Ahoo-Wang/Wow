@@ -29,7 +29,7 @@ export interface EphemeralViewStoreOptions extends Omit<
 /**
  * Tier 0 client `ViewStore`: purely in-memory with zero browser storage or
  * backend requirement, ideal for embedded L1 widgets (`<QuickAnalysis />`,
- * `<QuickTable />`), SSR, and tests (D623/D624 §6.4).
+ * `<QuickTable />`), SSR, and tests.
  */
 export function ephemeralViewStore(
   options: EphemeralViewStoreOptions = {},

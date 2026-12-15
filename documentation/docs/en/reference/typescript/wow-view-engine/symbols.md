@@ -240,7 +240,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 485 — with its kind and th
 | `LocalSourceOptions` | interface | Options for `localSource`. | — |
 | `LocalStorageSnapshotOptions` | interface | Where a `localStorageSnapshot` reads and writes. | — |
 | `LocalViewSource` | interface | A production in-memory / hybrid `ViewSource` with cache invalidation. | — |
-| `LocalViewStore` | interface | Tier 1 browser-persisted `ViewStore` with optional JSON bundle import/export (`exportBundle` / `importBundle`) for zero-backend sharing (D623/D624 §6.4). | — |
+| `LocalViewStore` | interface | Tier 1 browser-persisted `ViewStore` with optional JSON bundle import/export (`exportBundle` / `importBundle`) for zero-backend sharing. | — |
 | `LocalViewStoreOptions` | interface | Options for `localViewStore` (Tier 1 `localStorage` view store). | — |
 | `MAX_VIEW_CONFIG_BYTES` | const | The largest config a saved view may store, in UTF-8 bytes of its JSON: the server's `ViewConfigs.MAX_CONFIG_BYTES`, mirrored as the title's limit is — below the 256 KB request body a WebFlux server buffers by default, so the server's refusal is the one a larger config meets. | — |
 | `MAX_VIEW_TITLE_LENGTH` | const | The longest title a saved view may have, counted in UTF-16 code units after trimming. | — |
@@ -421,7 +421,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 485 — with its kind and th
 | `ViewQueryState` | interface | Where a view's query stands, and its error when it failed. | — |
 | `ViewResource` | interface | One thing a host registers (host-integration.md 4): a definition, and where its data comes from. | [Engine and Resources](./engine#api-ViewResource) |
 | `ViewResult` | interface | A view's result: the data, and the config that produced it. | — |
-| `ViewRolePreset` | type | Role-based permission preset accepted by `ViewHostProps.rolePreset` (D623/D624 §6.3). | — |
+| `ViewRolePreset` | type | Role-based permission preset accepted by `ViewHostProps.rolePreset`. | — |
 | `ViewRoute` | interface | A way off a board or a view, resolved through its definition's `route`: the host's path, and what the page there is handed. | — |
 | `ViewRouteOf` | type | Where a view or a board of a definition lives in the host's address. | — |
 | `ViewRouteState` | interface | What the page a route opens is handed with it, as history state. | — |
@@ -452,8 +452,8 @@ Every name `@ahoo-wang/wow-view-engine` exports — 485 — with its kind and th
 | `compileFilter` | function | Compiles an admitted tree into a Wow filter expression. | — |
 | `compileRecord` | function | Compiles the applied config into the query its source understands. | — |
 | `createFieldKindRegistry` | function | — | [Definitions and Field Kinds](./definitions#api-FieldKindRegistry) |
-| `crossDatasetDrillConditions` | function | Maps drilled group conditions from a source analysis row onto a target dataset's fields (D623/D624 §6.4): | — |
-| `datasetReferenceActions` | function | Builds entity-grouped `RecordActions` from a dataset's discovered `ReferenceActions` (`GET {actionsPath}`), seamlessly merging typed `CommandClient` overrides from `entities` / `overrides` by command name (D623/D624 §6.4). | — |
+| `crossDatasetDrillConditions` | function | Maps drilled group conditions from a source analysis row onto a target dataset's fields: | — |
+| `datasetReferenceActions` | function | Builds entity-grouped `RecordActions` from a dataset's discovered `ReferenceActions` (`GET {actionsPath}`), seamlessly merging typed `CommandClient` overrides from `entities` / `overrides` by command name. | — |
 | `defaultAnalysisConfig` | function | A complete starting config. | — |
 | `defaultRecordConfig` | function | A complete starting config, because `create` takes a config rather than inventing one: a definition that `validateDefinition` accepted always has a layout and a row key to build from. | — |
 | `defaultRuntimeEnvironment` | function | The default host: the ambient clock and timers, the ambient zone, and a page that is always visible. | — |
@@ -461,7 +461,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 485 — with its kind and th
 | `defineView` | function | A data definition built from its source's descriptor (host-integration.md 3): the descriptor gives the facts — which paths there are, what each is, what it sorts and feeds — as an upper bound, and `spec` picks, names and narrows within it. | [Definitions and Field Kinds](./definitions#api-defineView) |
 | `emptyDashboardConfig` | function | A complete starting config, the dashboard counterpart of the two `default*Config` functions. | — |
 | `emptyPreferences` | function | An empty preference record, which is what an untouched definition has. | — |
-| `ephemeralViewStore` | function | Tier 0 client `ViewStore`: purely in-memory with zero browser storage or backend requirement, ideal for embedded L1 widgets (`<QuickAnalysis />`, `<QuickTable />`), SSR, and tests (D623/D624 §6.4). | — |
+| `ephemeralViewStore` | function | Tier 0 client `ViewStore`: purely in-memory with zero browser storage or backend requirement, ideal for embedded L1 widgets (`<QuickAnalysis />`, `<QuickTable />`), SSR, and tests. | — |
 | `hasAsked` | function | Whether this view has put a question to its source: a result came back, one is on its way, or the last one failed. | — |
 | `hasResult` | function | Whether this view ever got a result, even one that is now out of date. | — |
 | `inRows` | function | Panels laid out row by row, so a board written in code says only how big each panel is: each row starts under the tallest panel of the row above, and its panels go left to right from the first column, each `w` wide. | — |
@@ -478,7 +478,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 485 — with its kind and th
 | `listDatasetsCached` | function | Lists dataset directory entries through a fetcher-scoped cache so sibling `<QuickAnalysis />` / `<QuickTable />` instances share one `/wow/dataset` lookup. | — |
 | `localSource` | function | Creates a zero-dependency production `ViewSource` backed by an in-memory array or an async loader (deduplicating concurrent in-flight reads and supporting optional caching with `LocalViewSource.invalidate`). | — |
 | `localStorageSnapshot` | function | A `MemoryViewStore` snapshot kept in `localStorage` under `key`: the whole store as one JSON document, `{ instances, preferences }`. | [Persistence Port](./store#api-localStorageSnapshot) |
-| `localViewStore` | function | Creates a Tier 1 `localStorage`-backed `LocalViewStore` scoped to `namespace`, seeding initial views only when storage is empty and offering portable JSON `exportBundle()` / `importBundle()` (D623/D624 §6.4). | — |
+| `localViewStore` | function | Creates a Tier 1 `localStorage`-backed `LocalViewStore` scoped to `namespace`, seeding initial views only when storage is empty and offering portable JSON `exportBundle()` / `importBundle()`. | — |
 | `permissionsForRolePreset` | function | Maps a high-level `ViewRolePreset` (`'viewer' \| 'analyst' \| 'admin'`) onto `ViewPermissions` when no remote capabilities override them. | — |
 | `probeRemoteViewStoreCapabilities` | function | Probes `GET ${basePath ?? ''}/view-store/capabilities` with `fetcher`, returning `{ available: false, ... }` cleanly on `404` or `501` so hosts can fall back to local or ephemeral storage. | — |
 | `projectAnalysis` | function | Turns aggregation rows into table columns plus whatever the chart family needs. | — |
@@ -488,7 +488,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 485 — with its kind and th
 | `scopedSource` | function | Wraps a `ViewSource` so every `paged`, `cursor`, and `aggregate` call is constrained by an immutable mandatory filter that never enters the view's editable filter bar or saved config. | — |
 | `serializeCsv` | function | The rows as a CSV, RFC 4180 with a BOM in front. | — |
 | `snapshotSource` | function | Wraps a snapshot `ViewSource` with optional projection control (`fullRecords`, `extraFields`) and a per-record `normalizeRecord` hook. | — |
-| `synthesizeDefaultDatasetViews` | function | Deterministically synthesizes default system views for a dataset when no saved views exist yet (D623/D624 §6.4): | — |
+| `synthesizeDefaultDatasetViews` | function | Deterministically synthesizes default system views for a dataset when no saved views exist yet: | — |
 | `systemInstanceId` | function | Instance id of a code-declared system view. | — |
 | `text` | function | The key `key`, to stand where a label goes. | [Definitions and Field Kinds](./definitions#api-text) |
 | `textKeyOf` | function | The key a label stands for, or `null` for a label that is words already. | — |

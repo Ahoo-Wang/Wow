@@ -73,7 +73,7 @@ export interface SynthesizeDatasetViewsOptions extends DefineViewOptions {
 
 /**
  * Deterministically synthesizes default system views for a dataset when no
- * saved views exist yet (D623/D624 §6.4):
+ * saved views exist yet:
  *
  * 1. **Detail record table view** (`detail`): placed first so opening a dataset
  *    in `DatasetWorkbench` / `DataWorkbench` opens the business-column record

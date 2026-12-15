@@ -561,7 +561,7 @@ export interface CrossDatasetDrillResult {
 
 /**
  * Maps drilled group conditions from a source analysis row onto a target
- * dataset's fields (D623/D624 §6.4):
+ * dataset's fields:
  *
  * 1. First matches by shared `FieldDefinition.reference` (`contextName` +
  *    `aggregateName`), enabling cross-dataset entity drill even when column

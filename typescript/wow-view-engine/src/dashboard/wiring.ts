@@ -324,8 +324,8 @@ export function autoBindings(
 
 /**
  * The field auto-connect wires a filter through on a panel: prioritizes a
- * field sharing a matching `FieldReference` (`contextName.aggregateName`,
- * D623/D624 cross-entity wiring), then falls back to the first of `names` the
+ * field sharing a matching `FieldReference` (`contextName.aggregateName` for
+ * cross-entity wiring), then falls back to the first of `names` the
  * view has a field of the filter's type by. A search filter is the exception:
  * a search field's name is a handle, not a path, so it wires to the view's
  * search box.

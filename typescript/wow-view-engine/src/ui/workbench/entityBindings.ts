@@ -33,7 +33,7 @@ export interface EntityChipContext {
 /**
  * Host-declared entity interaction options for one aggregate
  * (`context.aggregate`), automatically applied across every dataset and
- * dashboard referencing that entity (D623/D624 §6.3–§6.4).
+ * dashboard referencing that entity.
  */
 export interface EntityBindingOptions {
   /** Builds a host route path for an instance of this entity. */
@@ -61,8 +61,7 @@ export interface EntityBinding extends EntityBindingOptions {
 /**
  * Declares entity-level navigation, live state detail (`'auto-state'`), typed
  * row action overrides, and chip rendering for a `{context}.{aggregate}` once,
- * shared across all wide tables and dashboards referencing that aggregate
- * (D623/D624 §6.4).
+ * shared across all wide tables and dashboards referencing that aggregate.
  */
 export function bindEntity(
   entityKey: string,

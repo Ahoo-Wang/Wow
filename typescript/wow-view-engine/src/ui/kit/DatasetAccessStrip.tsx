@@ -18,7 +18,7 @@ import { StatusStrip } from './StatusStrip.js';
 
 /**
  * Compact neutral info strip communicating active row-level access scoping or
- * column masking declared on `QueryModelDescriptor.access` (D623/D624 §6.3).
+ * column masking declared on `QueryModelDescriptor.access`.
  */
 export function DatasetAccessStrip({
   access,

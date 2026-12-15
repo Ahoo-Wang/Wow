@@ -55,7 +55,7 @@ export interface ViewBundleImportResult {
 
 /**
  * Tier 1 browser-persisted `ViewStore` with optional JSON bundle import/export
- * (`exportBundle` / `importBundle`) for zero-backend sharing (D623/D624 §6.4).
+ * (`exportBundle` / `importBundle`) for zero-backend sharing.
  */
 export interface LocalViewStore extends ViewStore {
   /** Namespace key isolating this store's `localStorage` document. */
@@ -82,7 +82,7 @@ interface ViewBundleDocument {
 /**
  * Creates a Tier 1 `localStorage`-backed {@link LocalViewStore} scoped to
  * `namespace`, seeding initial views only when storage is empty and offering
- * portable JSON `exportBundle()` / `importBundle()` (D623/D624 §6.4).
+ * portable JSON `exportBundle()` / `importBundle()`.
  */
 export function localViewStore(
   namespace: string,
