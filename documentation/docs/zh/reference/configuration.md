@@ -7,7 +7,7 @@ description: "宿主 wow.* 配置的每个键：类型、默认值与含义。"
 
 # 配置项
 
-Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 310 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
+Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 316 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
 
 ## `wow`
 
@@ -468,6 +468,12 @@ The settings of every postgres store; a store's own options override them.
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `wow.postgres.append-timeout` | `Duration` | `PT5S` | How long an append may take, all of it (its wait for a connection, its statement and the locks it waits for): below the default wait timeout, so a command appending while the database is stalled is answered before its wait ends. The server cancels the statement at the bound, so it commits nothing. |
+| `wow.postgres.dataset.data-source` | `String` |  | The name of the DataSource bean PostgreSQL datasets read through; the only DataSource when not set. |
+| `wow.postgres.dataset.enabled` | `Boolean` | `false` | Whether read-only datasets are served over PostgreSQL when a DataSource bean is available. |
+| `wow.postgres.dataset.fetch-size` | `Integer` | `256` | How many rows a streamed PostgreSQL dataset list fetches at a time. |
+| `wow.postgres.dataset.max-offset-window` | `Integer` | `10000` | The furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the query budget applies. |
+| `wow.postgres.dataset.metadata-ttl` | `Duration` | `PT1M` | How long a PostgreSQL dataset relation's columns are reused before pg_catalog is read again. |
+| `wow.postgres.dataset.schema` | `String` | `public` | The default PostgreSQL schema of a dataset table or view whose storage binding omits one. |
 | `wow.postgres.operation-timeout` | `Duration` | `PT30S` | How long each call of a PostgreSQL store may wait for a reply besides the schema's statements (5 minutes), the appends (append-timeout) and the queries (their own statement_timeout): a reply lost on the way fails the call, and its connection, instead of blocking it forever. |
 
 ## `wow.query`

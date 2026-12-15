@@ -19,6 +19,7 @@ import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.Types
+import java.time.OffsetDateTime
 
 /**
  * One value bound to a `?` of a compiled statement. Every value of a query is bound, never written into the SQL
@@ -51,6 +52,19 @@ internal sealed interface SqlParameter {
     data class Bool(val value: Boolean?) : SqlParameter {
         override fun bind(statement: PreparedStatement, index: Int) =
             if (value == null) statement.setNull(index, Types.BOOLEAN) else statement.setBoolean(index, value)
+    }
+
+    /** A UTC timestamp with time zone (`timestamptz`), preserving microsecond precision. */
+    data class TimestampTz(val value: OffsetDateTime?) : SqlParameter {
+        override fun bind(statement: PreparedStatement, index: Int) =
+            if (value == null) {
+                statement.setNull(
+                    index,
+                    Types.TIMESTAMP_WITH_TIMEZONE
+                )
+            } else {
+                statement.setObject(index, value)
+            }
     }
 
     /** A JSON text; the statement casts it (`?::jsonb`). */

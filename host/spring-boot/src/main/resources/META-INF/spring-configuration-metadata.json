@@ -1092,6 +1092,41 @@
     "sourceType" : "me.ahoo.wow.postgres.PostgresStoreProvider",
     "defaultValue" : "PT5S"
   }, {
+    "name" : "wow.postgres.dataset.data-source",
+    "type" : "java.lang.String",
+    "description" : "The name of the DataSource bean PostgreSQL datasets read through; the only DataSource when not set.",
+    "sourceType" : "me.ahoo.wow.postgres.query.PostgresDatasetProvider"
+  }, {
+    "name" : "wow.postgres.dataset.enabled",
+    "type" : "java.lang.Boolean",
+    "description" : "Whether read-only datasets are served over PostgreSQL when a DataSource bean is available.",
+    "sourceType" : "me.ahoo.wow.postgres.query.PostgresDatasetProvider",
+    "defaultValue" : false
+  }, {
+    "name" : "wow.postgres.dataset.fetch-size",
+    "type" : "java.lang.Integer",
+    "description" : "How many rows a streamed PostgreSQL dataset list fetches at a time.",
+    "sourceType" : "me.ahoo.wow.postgres.query.PostgresDatasetProvider",
+    "defaultValue" : 256
+  }, {
+    "name" : "wow.postgres.dataset.max-offset-window",
+    "type" : "java.lang.Integer",
+    "description" : "The furthest record an offset page may reach (offset + limit); 0 removes the storage bound so only the query budget applies.",
+    "sourceType" : "me.ahoo.wow.postgres.query.PostgresDatasetProvider",
+    "defaultValue" : 10000
+  }, {
+    "name" : "wow.postgres.dataset.metadata-ttl",
+    "type" : "java.time.Duration",
+    "description" : "How long a PostgreSQL dataset relation's columns are reused before pg_catalog is read again.",
+    "sourceType" : "me.ahoo.wow.postgres.query.PostgresDatasetProvider",
+    "defaultValue" : "PT1M"
+  }, {
+    "name" : "wow.postgres.dataset.schema",
+    "type" : "java.lang.String",
+    "description" : "The default PostgreSQL schema of a dataset table or view whose storage binding omits one.",
+    "sourceType" : "me.ahoo.wow.postgres.query.PostgresDatasetProvider",
+    "defaultValue" : "public"
+  }, {
     "name" : "wow.postgres.operation-timeout",
     "type" : "java.time.Duration",
     "description" : "How long each call of a PostgreSQL store may wait for a reply besides the schema's statements (5 minutes), the appends (append-timeout) and the queries (their own statement_timeout): a reply lost on the way fails the call, and its connection, instead of blocking it forever.",

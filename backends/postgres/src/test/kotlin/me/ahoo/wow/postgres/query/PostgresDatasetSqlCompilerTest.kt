@@ -1,0 +1,508 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.postgres.query
+
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.AggregationDateUnit
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.BetweenFilter
+import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.ContainsAllFilter
+import me.ahoo.wow.api.query.ContainsFilter
+import me.ahoo.wow.api.query.DateDiffUnit
+import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.EndsWithFilter
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
+import me.ahoo.wow.api.query.ExpressionFilter
+import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.GreaterThanFilter
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
+import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.IdFilter
+import me.ahoo.wow.api.query.IdsFilter
+import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.IsEmptyFilter
+import me.ahoo.wow.api.query.IsNotNullFilter
+import me.ahoo.wow.api.query.IsNullFilter
+import me.ahoo.wow.api.query.LessThanFilter
+import me.ahoo.wow.api.query.LessThanOrEqualFilter
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchNoneFilter
+import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.NotExistsFilter
+import me.ahoo.wow.api.query.NotInFilter
+import me.ahoo.wow.api.query.OrFilter
+import me.ahoo.wow.api.query.OwnerIdFilter
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.query.SpaceIdFilter
+import me.ahoo.wow.api.query.StartsWithFilter
+import me.ahoo.wow.api.query.StringComparison
+import me.ahoo.wow.query.admission.AdmittedQuery
+import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.spi.json.WowJson
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.sql.PreparedStatement
+import java.sql.Types
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+class PostgresDatasetSqlCompilerTest {
+    private val table = PostgresDatasetTable(
+        schema = "analytics",
+        name = "events",
+        columns = listOf(
+            PostgresDatasetColumn("id", "uuid", nullable = false),
+            PostgresDatasetColumn("tenant_id", "text", nullable = false),
+            PostgresDatasetColumn("owner_id", "varchar", nullable = false),
+            PostgresDatasetColumn("space_id", "text", nullable = false),
+            PostgresDatasetColumn("status", "status_enum", nullable = false, isEnum = true),
+            PostgresDatasetColumn("active", "bool", nullable = true),
+            PostgresDatasetColumn("qty", "int8", nullable = true),
+            PostgresDatasetColumn("amount", "numeric", nullable = true),
+            PostgresDatasetColumn("score", "float8", nullable = true),
+            PostgresDatasetColumn("day", "date", nullable = true),
+            PostgresDatasetColumn("local_ts", "timestamp", nullable = true),
+            PostgresDatasetColumn("utc_ts", "timestamptz", nullable = true),
+            PostgresDatasetColumn("epoch_sec", "int8", nullable = true),
+            PostgresDatasetColumn("epoch_ms", "int8", nullable = true),
+            PostgresDatasetColumn("epoch_us", "int8", nullable = true),
+            PostgresDatasetColumn("tags", "_text", nullable = true),
+        ),
+    )
+
+    private val dataset = QueryDataset.of(AggregateType("shop", "events")) {
+        tenant("tenant_id")
+        owner("owner_id")
+        space("space_id")
+        identity("id")
+        storage(WowJson.mapper.createObjectNode().put("table", "analytics.events"))
+        listOf("id", "tenant_id", "owner_id", "space_id", "status").forEach {
+            field(it) {
+                types(QueryValueType.STRING)
+                nullable(false)
+            }
+        }
+        field("active") {
+            types(QueryValueType.BOOLEAN)
+            nullable(true)
+        }
+        field("qty") {
+            types(QueryValueType.INTEGER)
+            nullable(true)
+        }
+        field("amount") {
+            types(QueryValueType.DECIMAL)
+            nullable(true)
+        }
+        field("score") {
+            types(QueryValueType.DECIMAL)
+            nullable(true)
+        }
+        listOf("day", "local_ts", "utc_ts").forEach {
+            field(it) {
+                types(QueryValueType.STRING)
+                semantic(Temporal.Date)
+                nullable(true)
+            }
+        }
+        field("epoch_sec") {
+            types(QueryValueType.INTEGER)
+            temporalEpoch(TimeUnit.SECONDS)
+            nullable(true)
+        }
+        field("epoch_ms") {
+            types(QueryValueType.INTEGER)
+            temporalEpoch(TimeUnit.MILLISECONDS)
+            nullable(true)
+        }
+        field("epoch_us") {
+            types(QueryValueType.INTEGER)
+            temporalEpoch(TimeUnit.MICROSECONDS)
+            nullable(true)
+        }
+        field("tags") {
+            kind(QueryValueKind.ARRAY)
+            nullable(true)
+            items {
+                types(QueryValueType.STRING)
+                nullable(false)
+            }
+        }
+    }
+
+    private val schema: QueryModelSchema = runBlocking {
+        val adapter = PostgresDatasetSchemaAdapter(
+            dataset,
+            PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table },
+        )
+        val compiler = QueryModelCompiler.of(datasets = QueryDatasets(listOf(dataset)))
+        compiler.compile(QuerySchemaContext(dataset.name, QueryModel.DATASET), adapter).schema()
+    }
+
+    private fun compileFilter(filter: FilterExpression): Pair<String, List<SqlParameter>> {
+        val admitted = QueryAdmission.Trusted.list(ListQuery(filter), schema)
+        val params = SqlParameters()
+        val sql = PostgresDatasetFilterCompiler(admitted, table, params).compile(admitted.query.filter)
+        return sql to params.values.toList()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `compiles system, NUL, typed IN, array, temporal, and expression filters`() {
+        compileFilter(MatchNoneFilter).first.assert().isEqualTo("FALSE")
+        compileFilter(IdFilter("id-1")).first.assert().contains("\"id\"::text COLLATE \"C\"")
+        compileFilter(IdFilter("a\u0000b")).first.assert().isEqualTo("FALSE")
+        compileFilter(IdsFilter(listOf("a\u0000b"))).first.assert().isEqualTo("FALSE")
+        compileFilter(OwnerIdFilter("owner-1")).first.assert().contains("\"owner_id\" COLLATE \"C\"")
+        compileFilter(SpaceIdFilter("space-1")).first.assert().contains("\"space_id\" COLLATE \"C\"")
+
+        // NUL operand short-circuits on STRING columns without binding NUL to PostgreSQL.
+        val status = QueryField("status")
+        compileFilter(EqualFilter(status, "a\u0000b")).first.assert().isEqualTo("FALSE")
+        compileFilter(NotEqualFilter(status, "a\u0000b")).first.assert().isEqualTo("TRUE")
+        compileFilter(InFilter(status, listOf("a\u0000b"))).first.assert().isEqualTo("FALSE")
+        compileFilter(InFilter(status, listOf("ok", "a\u0000b"))).second.assert().hasSize(1)
+        compileFilter(NotInFilter(status, listOf("a\u0000b"))).first.assert().isEqualTo("TRUE")
+        compileFilter(NotInFilter(status, listOf("ok", "a\u0000b"))).first.assert().contains("IS NOT TRUE")
+        compileFilter(GreaterThanFilter(status, "a\u0000b")).first.assert().contains(">")
+        compileFilter(GreaterThanOrEqualFilter(status, "a\u0000b")).first.assert().contains(">")
+        compileFilter(LessThanFilter(status, "a\u0000b")).first.assert().contains("<=")
+        compileFilter(LessThanOrEqualFilter(status, "a\u0000b")).first.assert().contains("<=")
+        compileFilter(BetweenFilter(status, "a\u0000b", "z")).first.assert().contains("AND")
+        compileFilter(BetweenFilter(status, "a", "z\u0000x")).first.assert().contains("AND")
+        compileFilter(ContainsFilter(status, "a\u0000b")).first.assert().isEqualTo("FALSE")
+        compileFilter(StartsWithFilter(status, "a\u0000b")).first.assert().isEqualTo("FALSE")
+        compileFilter(EndsWithFilter(status, "a\u0000b")).first.assert().isEqualTo("FALSE")
+
+        // Case-insensitive literal match exceeding MAX_PATTERN_BYTES is refused before hitting PostgreSQL.
+        val huge = "a".repeat(12_000)
+        assertThrows<QuerySchemaValidationException> {
+            compileFilter(ContainsFilter(status, huge, StringComparison.CASE_INSENSITIVE))
+        }
+
+        // Typed IN across boolean, integer (including BigInteger > Long), decimal, float, and date/timestamp.
+        compileFilter(InFilter(QueryField("active"), listOf(true, false))).first.assert().contains("= ANY(?)")
+        compileFilter(InFilter(QueryField("qty"), listOf(1L, BigInteger("99999999999999999999"))))
+            .second.single().assert().isInstanceOf(SqlParameter.Array::class.java)
+        compileFilter(InFilter(QueryField("amount"), listOf(BigDecimal("1.5"), BigDecimal("2.5"))))
+            .first.assert().contains("= ANY(?)")
+        compileFilter(InFilter(QueryField("score"), listOf(1.5, 2.5))).first.assert().contains("= ANY(?)")
+        compileFilter(InFilter(QueryField("day"), listOf("2025-01-01"))).first.assert().contains("AT TIME ZONE 'UTC'")
+        compileFilter(EqualFilter(QueryField("local_ts"), "2025-01-01T12:00:00Z")).first.assert()
+            .contains("\"local_ts\" AT TIME ZONE 'UTC'")
+
+        // Array filters including NUL, exact list equality, containment, emptiness, and presence.
+        val tags = QueryField("tags")
+        compileFilter(EqualFilter(tags, listOf("a", "b"))).first.assert().contains("::text[]")
+        compileFilter(EqualFilter(tags, listOf("a\u0000b"))).first.assert().isEqualTo("FALSE")
+        compileFilter(EqualFilter(tags, "a\u0000b")).first.assert().isEqualTo("FALSE")
+        compileFilter(NotEqualFilter(tags, "a")).first.assert().contains("IS NOT TRUE")
+        compileFilter(InFilter(tags, listOf("a\u0000b"))).first.assert().isEqualTo("FALSE")
+        compileFilter(NotInFilter(tags, listOf("a\u0000b"))).first.assert().isEqualTo("TRUE")
+        compileFilter(NotInFilter(tags, listOf("a"))).first.assert().contains("IS NOT TRUE")
+        compileFilter(ContainsAllFilter(tags, listOf("a", "b"))).first.assert().contains("@>")
+        compileFilter(ContainsAllFilter(tags, listOf("a\u0000b"))).first.assert().isEqualTo("FALSE")
+        compileFilter(IsEmptyFilter(tags)).first.assert().contains("cardinality")
+        compileFilter(IsNullFilter(tags)).first.assert().contains("IS NULL")
+        compileFilter(IsNotNullFilter(tags)).first.assert().contains("IS NOT NULL")
+        compileFilter(ExistsFilter(tags)).first.assert().contains("IS NOT NULL")
+        compileFilter(NotExistsFilter(tags)).first.assert().contains("IS NULL")
+
+        // Expressions: DateDiff across epoch units + arithmetic operators.
+        val diffSec = AggregationExpression.DateDiff(
+            QueryField("epoch_sec"),
+            QueryField("epoch_ms"),
+            DateDiffUnit.SECOND
+        )
+        val diffUs = AggregationExpression.DateDiff(
+            QueryField("epoch_us"),
+            QueryField("utc_ts"),
+            DateDiffUnit.MINUTE
+        )
+        val combo = AggregationExpression.Binary(
+            AggregationExpressionOperator.ADD,
+            AggregationExpression.Binary(AggregationExpressionOperator.SUBTRACT, diffSec, diffUs),
+            AggregationExpression.Constant(1.0),
+        )
+        compileFilter(ExpressionFilter(combo, ComparisonOperator.GTE, 0.0)).first.assert()
+            .contains("* 1000", "floor(", "extract(epoch from")
+        compileFilter(OrFilter(listOf(EqualFilter(QueryField("qty"), 1L), EqualFilter(QueryField("qty"), 2L))))
+            .first.assert().contains(" OR ")
+    }
+
+    @Test
+    fun `parseInstant and scalar binding handle LocalDate, LocalDateTime, numbers, and error cases`() {
+        val field = QueryField("utc_ts")
+        PostgresDatasetFilterCompiler.parseInstant("2025-05-01", field)
+            .assert().isEqualTo(Instant.parse("2025-05-01T00:00:00Z"))
+        PostgresDatasetFilterCompiler.parseInstant("2025-05-01T03:04:05", field)
+            .assert().isEqualTo(Instant.parse("2025-05-01T03:04:05Z"))
+        PostgresDatasetFilterCompiler.parseInstant(1_000L, field).assert().isEqualTo(Instant.ofEpochMilli(1_000L))
+        PostgresDatasetFilterCompiler.parseInstant(Instant.EPOCH, field).assert().isEqualTo(Instant.EPOCH)
+        PostgresDatasetFilterCompiler.parseInstant(OffsetDateTime.ofInstant(Instant.EPOCH, ZoneOffset.UTC), field)
+            .assert().isEqualTo(Instant.EPOCH)
+        assertThrows<QuerySchemaValidationException> {
+            PostgresDatasetFilterCompiler.parseInstant("not-a-date", field)
+        }
+        assertThrows<QuerySchemaValidationException> {
+            PostgresDatasetFilterCompiler.parseInstant(true, field)
+        }
+        PostgresDatasetFilterCompiler.toBigDecimalOrNull(1.25f).assert().isEqualTo(BigDecimal("1.25"))
+        PostgresDatasetFilterCompiler.toBigDecimalOrNull(Double.NaN).assert().isNull()
+        PostgresDatasetFilterCompiler.toBigDecimalOrNull(Float.POSITIVE_INFINITY).assert().isNull()
+
+        val admitted = QueryAdmission.Trusted.list(
+            ListQuery(AndFilter(listOf(EqualFilter(QueryField("qty"), 1L)))),
+            schema
+        )
+        val compiler = PostgresDatasetFilterCompiler(admitted, table, SqlParameters())
+        assertThrows<QueryExecutionException> { compiler.bindScalar(table.column("qty"), null) }
+        assertThrows<QuerySchemaValidationException> { compiler.bindScalar(table.column("score"), Double.NaN) }
+        assertThrows<QueryExecutionException> { compiler.bindScalar(table.column("tags"), "x") }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `compiles float histograms, fixed-offset date histograms, derived expressions, and all having clauses`() {
+        val aggQuery = AggregationQuery(
+            groupBy = listOf(
+                AggregationGroup.Terms(QueryField("status"), "st", missingKey = "unknown"),
+                AggregationGroup.Histogram(QueryField("score"), "bucket", 0.5),
+                AggregationGroup.DateHistogram(QueryField("epoch_sec"), "day", AggregationDateUnit.DAY, "+08:00"),
+            ),
+            metrics = listOf(
+                AggregationMetric.Count("n", EqualFilter(QueryField("active"), true)),
+                AggregationMetric.Numeric(
+                    AggregationFunction.SUM,
+                    AggregationExpression.Field(QueryField("amount")),
+                    "sum_amt",
+                    EqualFilter(QueryField("active"), true),
+                ),
+                AggregationMetric.DistinctCount(
+                    AggregationExpression.Binary(
+                        AggregationExpressionOperator.MULTIPLY,
+                        AggregationExpression.Field(QueryField("qty")),
+                        AggregationExpression.Constant(2.0),
+                    ),
+                    "d_qty",
+                ),
+                AggregationMetric.Any(QueryField("status"), "any_st", EqualFilter(QueryField("active"), true)),
+                AggregationMetric.Derived(
+                    "d1",
+                    DerivedExpression.Binary(
+                        AggregationExpressionOperator.ADD,
+                        DerivedExpression.MetricRef("sum_amt"),
+                        DerivedExpression.Constant(1.0),
+                    ),
+                ),
+                AggregationMetric.Derived(
+                    "d2",
+                    DerivedExpression.Binary(
+                        AggregationExpressionOperator.SUBTRACT,
+                        DerivedExpression.MetricRef("d1"),
+                        DerivedExpression.Constant(0.5),
+                    ),
+                ),
+            ),
+            having = HavingExpression.And(
+                listOf(
+                    HavingExpression.Or(
+                        listOf(
+                            HavingExpression.IsNull("d2", negated = true),
+                            HavingExpression.IsNull("d2", negated = false),
+                        ),
+                    ),
+                    HavingExpression.Between.of("sum_amt", BigDecimal.ZERO, BigDecimal.TEN),
+                    HavingExpression.In.of("n", listOf(BigDecimal.ONE)),
+                ),
+            ),
+        )
+        val admitted = QueryAdmission.Trusted.aggregate(aggQuery, schema)
+        val stmt = PostgresDatasetAggregationCompiler(dataset, table).compile(admitted, GroupWindow.First(10))
+        stmt.sql.assert()
+            .contains(
+                "coalesce(",
+                "floor(",
+                "AT TIME ZONE ?::interval",
+                "FILTER (WHERE",
+                "IS NOT NULL",
+                "IS NULL",
+                "= ANY("
+            )
+        stmt.sql.assert().contains("LIMIT ?")
+    }
+
+    @Test
+    fun `table metadata caches within ttl, coalesces waiters, handles leader cancellation and rejects invalid identifiers`() {
+        runBlocking {
+            assertThrows<IllegalArgumentException> { quotePostgresIdentifier("") }
+            assertThrows<IllegalArgumentException> { quotePostgresIdentifier("bad\u0000name") }
+            quotePostgresIdentifier("a\"b").assert().isEqualTo("\"a\"\"b\"")
+            assertThrows<QueryExecutionException> { table.column("nonexistent") }
+            table.ownName("id").assert().isEqualTo("_id")
+            table.toString().assert().contains("analytics.events")
+
+            // TimestampTz binds both non-null and null cleanly.
+            val ps = mockk<PreparedStatement>(relaxed = true)
+            val now = OffsetDateTime.ofInstant(Instant.EPOCH, ZoneOffset.UTC)
+            SqlParameter.TimestampTz(now).bind(ps, 1)
+            SqlParameter.TimestampTz(null).bind(ps, 2)
+            verify { ps.setObject(1, now) }
+            verify { ps.setNull(2, Types.TIMESTAMP_WITH_TIMEZONE) }
+
+            // TTL cache + reload after expiry + failed load not cached.
+            var clockNanos = 0L
+            val loads = AtomicInteger(0)
+            val meta = PostgresDatasetTableMetadata(Duration.ofSeconds(10), clock = { clockNanos }) {
+                val n = loads.incrementAndGet()
+                if (n == 2) error("transient failure")
+                table
+            }
+            meta.table().assert().isSameAs(table)
+            meta.table().assert().isSameAs(table)
+            loads.get().assert().isEqualTo(1)
+            clockNanos = Duration.ofSeconds(11).toNanos()
+            assertThrows<IllegalStateException> { meta.table() }
+            meta.table().assert().isSameAs(table)
+            loads.get().assert().isEqualTo(3)
+
+            // Coalescing & leader cancellation handoff.
+            val gate = CompletableDeferred<Unit>()
+            val leaderEntered = CompletableDeferred<Unit>()
+            val attempts = AtomicInteger(0)
+            val handoff = PostgresDatasetTableMetadata(Duration.ofMinutes(1)) {
+                if (attempts.incrementAndGet() == 1) {
+                    leaderEntered.complete(Unit)
+                    gate.await()
+                }
+                table
+            }
+            val leader = launch { handoff.table() }
+            leaderEntered.await()
+            val waiter = async { handoff.table() }
+            leader.cancel(CancellationException("leader cancelled"))
+            waiter.await().assert().isSameAs(table)
+            attempts.get().assert().isEqualTo(2)
+        }
+    }
+
+    @Test
+    fun `column expressions normalize string, temporal and numeric Postgres families`() {
+        val cols = listOf(
+            PostgresDatasetColumn("txt", "text", false),
+            PostgresDatasetColumn("vch", "varchar", false),
+            PostgresDatasetColumn("uid", "uuid", false),
+            PostgresDatasetColumn("day", "date", false),
+            PostgresDatasetColumn("ts_utc", "timestamptz", false),
+            PostgresDatasetColumn("ts_local", "timestamp", false),
+            PostgresDatasetColumn("cnt", "int8", false),
+            PostgresDatasetColumn("flt", "float8", false),
+            PostgresDatasetColumn("dec", "numeric", false),
+            PostgresDatasetColumn("flg", "bool", false),
+            PostgresDatasetColumn("arr", "_text", false),
+        )
+        cols[0].compared.assert().isEqualTo("(\"txt\" COLLATE \"C\")")
+        cols[1].compared.assert().isEqualTo("(\"vch\" COLLATE \"C\")")
+        cols[2].compared.assert().isEqualTo("(\"uid\"::text COLLATE \"C\")")
+        cols[3].compared.assert().isEqualTo("((\"day\"::timestamp) AT TIME ZONE 'UTC')")
+        cols[4].compared.assert().isEqualTo("\"ts_utc\"")
+        cols[5].compared.assert().isEqualTo("(\"ts_local\" AT TIME ZONE 'UTC')")
+        cols[6].compared.assert().isEqualTo("\"cnt\"")
+        cols[3].instant.assert().isEqualTo("((\"day\"::timestamp) AT TIME ZONE 'UTC')")
+        cols[4].instant.assert().isEqualTo("\"ts_utc\"")
+        cols[5].instant.assert().isEqualTo("(\"ts_local\" AT TIME ZONE 'UTC')")
+        assertThrows<QueryExecutionException> { cols[0].instant }
+        cols[6].numeric.assert().isTrue()
+        cols[7].numeric.assert().isTrue()
+        cols[8].numeric.assert().isTrue()
+        cols[0].numeric.assert().isFalse()
+        PostgresDatasetSchemaAdapter.storageSupport().paging.maxOffsetWindow
+            .assert().isEqualTo(PostgresDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW)
+    }
+
+    @Test
+    fun `in-filter edge cases and numeric scalar conversions handle mismatched and non-finite operands`() {
+        val admitted = mockk<AdmittedQuery<*>>(relaxed = true) {
+            every { physicalPath(any()) } answers { firstArg<QueryField<*>>().path }
+        }
+        val parameters = SqlParameters()
+        val compiler = PostgresDatasetFilterCompiler(admitted, table, parameters)
+        compiler.compile(InFilter(QueryField("utc_ts"), listOf("2025-01-01T00:00:00Z"))).assert().contains("IN (")
+        compiler.compile(InFilter(QueryField("status"), listOf(123))).assert().isEqualTo("FALSE")
+        compiler.compile(InFilter(QueryField("active"), listOf("not-bool"))).assert().isEqualTo("FALSE")
+        compiler.compile(InFilter(QueryField("qty"), listOf("not-int"))).assert().isEqualTo("FALSE")
+        compiler.compile(InFilter(QueryField("amount"), listOf("not-dec"))).assert().isEqualTo("FALSE")
+        compiler.compile(InFilter(QueryField("score"), listOf("not-float"))).assert().isEqualTo("FALSE")
+        compiler.compile(InFilter(QueryField("tags"), listOf("a"))).assert().contains("&&")
+
+        val unsupportedTable = PostgresDatasetTable(
+            "analytics",
+            "raw",
+            listOf(PostgresDatasetColumn("raw_json", "jsonb", false)),
+        )
+        val unsupportedCompiler = PostgresDatasetFilterCompiler(admitted, unsupportedTable, SqlParameters())
+        assertThrows<QuerySchemaValidationException> {
+            unsupportedCompiler.compile(InFilter(QueryField("raw_json"), listOf("a")))
+        }
+        assertThrows<QuerySchemaValidationException> {
+            unsupportedCompiler.compile(IsEmptyFilter(QueryField("raw_json")))
+        }
+
+        val big = BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE)
+        compiler.bindScalar(PostgresDatasetColumn("cnt", "int8", false), big).assert().isEqualTo("?")
+        val floatCol = PostgresDatasetColumn("flt", "float8", false)
+        compiler.bindScalar(floatCol, "not-a-number").assert().isEqualTo("?")
+        assertThrows<QuerySchemaValidationException> { compiler.bindScalar(floatCol, Double.NaN) }
+        assertThrows<QuerySchemaValidationException> { compiler.bindScalar(floatCol, Double.POSITIVE_INFINITY) }
+        PostgresDatasetFilterCompiler.toBigDecimalOrNull(1.5f).assert().isEqualByComparingTo(BigDecimal("1.5"))
+        PostgresDatasetFilterCompiler.toBigDecimalOrNull(Float.NaN).assert().isNull()
+        PostgresDatasetFilterCompiler.toBigDecimalOrNull(Double.NaN).assert().isNull()
+        PostgresDatasetFilterCompiler.toBigDecimalOrNull("abc").assert().isNull()
+    }
+}

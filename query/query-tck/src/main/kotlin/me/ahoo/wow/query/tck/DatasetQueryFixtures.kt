@@ -53,6 +53,7 @@ import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.ORDERS
 import org.junit.jupiter.api.BeforeEach
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
+import java.time.Duration
 
 /**
  * The fixtures and hooks of the dataset contract ([DatasetQueryBackendSpec], the class a backend's test extends): the
@@ -77,6 +78,12 @@ abstract class DatasetQueryFixtures internal constructor() {
         private set
 
     protected abstract fun createDatasetBindings(): QueryBindings<QueryDataset>
+
+    /**
+     * Bindings with a specific table-metadata cache [metadataTtl], for the metadata refresh and schema change
+     * contract tests; `null` when a backend does not cache metadata by TTL.
+     */
+    protected open fun createDatasetBindings(metadataTtl: Duration): QueryBindings<QueryDataset>? = null
 
     /** Creates [table] in the storage, replacing any earlier one, loads its rows and returns the dataset's binding. */
     protected abstract suspend fun createTable(table: DatasetTable): ObjectNode
@@ -163,7 +170,8 @@ abstract class DatasetQueryFixtures internal constructor() {
                     when (column.type) {
                         DatasetColumn.Type.STRING -> types(QueryValueType.STRING)
                         DatasetColumn.Type.INTEGER -> types(QueryValueType.INTEGER)
-                        DatasetColumn.Type.DECIMAL -> types(QueryValueType.DECIMAL)
+                        DatasetColumn.Type.FLOAT, DatasetColumn.Type.DECIMAL -> types(QueryValueType.DECIMAL)
+                        DatasetColumn.Type.BOOLEAN -> types(QueryValueType.BOOLEAN)
                         DatasetColumn.Type.DATE -> {
                             types(QueryValueType.STRING)
                             semantic(Temporal.Date)

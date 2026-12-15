@@ -1,0 +1,26 @@
+public final class me/ahoo/wow/postgres/query/PostgresDatasetBindings : me/ahoo/wow/query/backend/CachedQueryBindings, me/ahoo/wow/query/dataset/QueryDatasetSources {
+	public fun <init> (Ljavax/sql/DataSource;)V
+	public fun <init> (Ljavax/sql/DataSource;Lme/ahoo/wow/postgres/query/PostgresDatasetOptions;)V
+	public fun <init> (Ljavax/sql/DataSource;Lme/ahoo/wow/postgres/query/PostgresDatasetOptions;Lme/ahoo/wow/query/dataset/QueryDatasetSources;)V
+	public fun <init> (Ljavax/sql/DataSource;Lme/ahoo/wow/postgres/query/PostgresDatasetOptions;Lme/ahoo/wow/query/dataset/QueryDatasetSources;Lkotlinx/coroutines/CoroutineDispatcher;)V
+	public synthetic fun <init> (Ljavax/sql/DataSource;Lme/ahoo/wow/postgres/query/PostgresDatasetOptions;Lme/ahoo/wow/query/dataset/QueryDatasetSources;Lkotlinx/coroutines/CoroutineDispatcher;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun createBinding (Ljava/lang/Object;)Lme/ahoo/wow/query/backend/QueryBackendBinding;
+	public fun sourceOf (Lme/ahoo/wow/query/dataset/QueryDataset;)Lme/ahoo/wow/query/dataset/QueryDatasetSource;
+}
+
+public final class me/ahoo/wow/postgres/query/PostgresDatasetOptions {
+	public static final field Companion Lme/ahoo/wow/postgres/query/PostgresDatasetOptions$Companion;
+	public static final field DEFAULT_MAX_OFFSET_WINDOW I
+	public static final field DEFAULT_SCHEMA Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFetchSize ()I
+	public final fun getMaxOffsetWindow ()Ljava/lang/Integer;
+	public final fun getMetadataTtl ()Ljava/time/Duration;
+	public final fun getSchema ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/postgres/query/PostgresDatasetOptions$Companion {
+}
+

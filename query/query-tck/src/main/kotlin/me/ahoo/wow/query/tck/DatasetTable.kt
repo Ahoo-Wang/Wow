@@ -24,7 +24,7 @@ class DatasetColumn @InternalWowApi constructor(val name: String, val type: Type
      *
      * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
      */
-    enum class Type { STRING, INTEGER, DECIMAL, DATE, STRING_ARRAY }
+    enum class Type { STRING, INTEGER, FLOAT, DECIMAL, BOOLEAN, DATE, STRING_ARRAY }
 
     override fun equals(other: Any?): Boolean =
         this === other || other is DatasetColumn && valueFields() == other.valueFields()

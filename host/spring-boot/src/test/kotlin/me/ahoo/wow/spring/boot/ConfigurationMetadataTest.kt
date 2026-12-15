@@ -57,8 +57,8 @@ class ConfigurationMetadataTest {
                 )
             } +
             ServiceLoader.load(QueryDatasetProvider::class.java).filter {
-                it.type == CLICKHOUSE
-            }.map { ConfigurationMetadata.ProviderOptions.of(it) } +
+                it.type in WOW_DATASETS
+            }.sortedBy { it.type }.map { ConfigurationMetadata.ProviderOptions.of(it) } +
             ConfigurationMetadata.ProviderOptions.of(DnsPeerDiscovery()),
     )
 
@@ -162,6 +162,8 @@ class ConfigurationMetadataTest {
 
         /** Wow's own store types, whose options the host's metadata lists; a third party's ship their own. */
         val WOW_STORES = setOf("postgres", "mongo", "elasticsearch")
+
+        val WOW_DATASETS = setOf("clickhouse", "postgres")
 
         const val CLICKHOUSE = "clickhouse"
 

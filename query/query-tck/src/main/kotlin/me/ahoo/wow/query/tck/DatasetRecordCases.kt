@@ -18,6 +18,10 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.ComparisonOperator
@@ -30,6 +34,8 @@ import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.IsNotNullFilter
+import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -50,6 +56,8 @@ import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.backend.single
+import me.ahoo.wow.query.error.QueryError
+import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.DATES
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.ID
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.MICROS
@@ -57,6 +65,7 @@ import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.MILLIS
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.SEMANTIC
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.SEMANTIC_FIELDS
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.storedProbes
+import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.OUT_OF_RANGE_REFUSED
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
@@ -309,7 +318,13 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
             listOf(EqualFilter(TENANT_COLUMN, "t1"), ExpressionFilter(times(factor), ComparisonOperator.GT, 0.0)),
         )
         orders.count(positive(1e300)).assert().isEqualTo(5L)
-        orders.count(positive(Double.MAX_VALUE)).assert().isEqualTo(0L)
+        if (OUT_OF_RANGE_REFUSED in semanticDivergences) {
+            val refused = runCatching { orders.count(positive(Double.MAX_VALUE)) }.exceptionOrNull()
+            (refused as? QueryError)?.errorCode.assert().describedAs("$refused")
+                .isEqualTo(QueryErrors.OUT_OF_RANGE)
+        } else {
+            orders.count(positive(Double.MAX_VALUE)).assert().isEqualTo(0L)
+        }
         Unit
     }
 
@@ -332,8 +347,142 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
         Unit
     }
 
+    @Test
+    fun `boolean fields filter, project, sort, cursor-walk and group`() = blocking {
+        val flags = target(FEATURES)
+        val active = QueryField("active")
+        val verified = QueryField("verified")
+        val byId = listOf(Sort(QueryField(ID), Sort.Direction.ASC))
+        flags.list(
+            ListQuery(
+                EqualFilter(active, true),
+                projection = Projection(include = listOf(QueryField(ID), active)),
+                sort = byId
+            )
+        )
+            .also { rows ->
+                rows.map { it.path(ID).stringValue() }.assert().containsExactly("f1", "f3")
+                rows.forEach {
+                    it.propertyNames().assert().containsExactlyInAnyOrder(ID, "active")
+                    it.path("active").booleanValue().assert().isTrue()
+                }
+            }
+        flags.list(ListQuery(NotEqualFilter(verified, true), sort = byId))
+            .map { it.path(ID).stringValue() }.assert().containsExactly("f2", "f3", "f4")
+        flags.list(ListQuery(IsNullFilter(verified), sort = byId))
+            .map { it.path(ID).stringValue() }.assert().containsExactly("f3")
+        flags.list(ListQuery(IsNotNullFilter(verified), sort = byId))
+            .map { it.path(ID).stringValue() }.assert().containsExactly("f1", "f2", "f4")
+        flags.list(
+            ListQuery(
+                MatchAllFilter,
+                sort = listOf(Sort(active, Sort.Direction.ASC), Sort(QueryField(ID), Sort.Direction.ASC))
+            )
+        )
+            .map { it.path(ID).stringValue() }.assert().containsExactly("f2", "f4", "f1", "f3")
+        flags.aggregate(
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(active, "active")),
+                metrics = listOf(AggregationMetric.Count("count")),
+                sort = listOf(Sort(QueryField("active"), Sort.Direction.ASC)),
+            ),
+        ).map { it.path("active").booleanValue() to it.path("count").longValue() }
+            .assert().containsExactly(false to 2L, true to 2L)
+        assumeSupported(flags.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+        walk(Sort(active, Sort.Direction.DESC), flags, size = 1).assert().containsExactly("f3", "f1", "f4", "f2")
+        Unit
+    }
+
+    @Test
+    fun `float fields filter, project, sort, cursor-walk and aggregate`() = blocking {
+        val features = target(FEATURES)
+        val score = QueryField("score")
+        val rating = QueryField("rating")
+        val byId = listOf(Sort(QueryField(ID), Sort.Direction.ASC))
+        features.list(
+            ListQuery(
+                BetweenFilter(score, 1.5, 4.0),
+                projection = Projection(include = listOf(QueryField(ID), score)),
+                sort = listOf(Sort(score, Sort.Direction.ASC)),
+            ),
+        ).also { rows ->
+            rows.map { it.path(ID).stringValue() }.assert().containsExactly("f3", "f1")
+            rows.forEach { it.propertyNames().assert().containsExactlyInAnyOrder(ID, "score") }
+            rows.map { it.path("score").doubleValue() }.assert().containsExactly(1.5, 3.25)
+        }
+        features.list(ListQuery(GreaterThanFilter(score, 3.0), sort = byId))
+            .map { it.path(ID).stringValue() }.assert().containsExactly("f1", "f4")
+        features.list(ListQuery(IsNullFilter(rating), sort = byId))
+            .map { it.path(ID).stringValue() }.assert().containsExactly("f2")
+        features.list(ListQuery(IsNotNullFilter(rating), sort = byId))
+            .map { it.path(ID).stringValue() }.assert().containsExactly("f1", "f3", "f4")
+        val summary = features.aggregate(
+            AggregationQuery(
+                metrics = listOf(
+                    numeric(AggregationFunction.SUM, score, "sum"),
+                    numeric(AggregationFunction.AVG, score, "avg"),
+                    numeric(AggregationFunction.MIN, score, "min"),
+                    numeric(AggregationFunction.MAX, score, "max"),
+                ),
+            ),
+        ).single()
+        (summary.path("sum").doubleValue() - 10.0).assert().isBetween(-EPSILON, EPSILON)
+        (summary.path("avg").doubleValue() - 2.5).assert().isBetween(-EPSILON, EPSILON)
+        (summary.path("min").doubleValue() - 0.75).assert().isBetween(-EPSILON, EPSILON)
+        (summary.path("max").doubleValue() - 4.5).assert().isBetween(-EPSILON, EPSILON)
+        assumeSupported(features.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+        walk(Sort(score, Sort.Direction.ASC), features, size = 1).assert().containsExactly("f2", "f3", "f1", "f4")
+        Unit
+    }
+
     private companion object {
         const val TEXT_COLUMN = "city"
+
+        val FEATURES = DatasetTable(
+            name = "features",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                DatasetColumn("active", DatasetColumn.Type.BOOLEAN),
+                DatasetColumn("verified", DatasetColumn.Type.BOOLEAN, nullable = true),
+                DatasetColumn("score", DatasetColumn.Type.FLOAT),
+                DatasetColumn("rating", DatasetColumn.Type.FLOAT, nullable = true),
+            ),
+            rows = listOf(
+                mapOf(
+                    ID to "f1",
+                    TENANT_COLUMN.path to "t1",
+                    "active" to true,
+                    "verified" to true,
+                    "score" to 3.25,
+                    "rating" to 4.5
+                ),
+                mapOf(
+                    ID to "f2",
+                    TENANT_COLUMN.path to "t1",
+                    "active" to false,
+                    "verified" to false,
+                    "score" to 0.75,
+                    "rating" to null
+                ),
+                mapOf(
+                    ID to "f3",
+                    TENANT_COLUMN.path to "t1",
+                    "active" to true,
+                    "verified" to null,
+                    "score" to 1.5,
+                    "rating" to 2.0
+                ),
+                mapOf(
+                    ID to "f4",
+                    TENANT_COLUMN.path to "t1",
+                    "active" to false,
+                    "verified" to false,
+                    "score" to 4.5,
+                    "rating" to 5.0
+                ),
+            ),
+        )
 
         /** Each row's id and its text, in code point order: `Ａ` (U+FF21) before `😀` (U+1F600). */
         val TEXT_ROWS = listOf(

@@ -56,7 +56,7 @@ class HostClickHouseDatasetsTest {
 
     @Test
     fun `the dataset backend on the class path should serve the datasets over the application's client`() {
-        providers.map { it.type }.assert().containsExactly("clickhouse")
+        providers.map { it.type }.assert().containsExactly("clickhouse", "postgres")
         provided().assert().isInstanceOf(ClickHouseDatasetBindings::class.java)
     }
 

@@ -72,16 +72,21 @@ class InMemoryDatasetQueryBackendTest : DatasetQueryBackendSpec() {
     }
 
     private fun row(values: Map<String, Any?>): ObjectNode = WowJson.mapper.createObjectNode().also { row ->
-        values.forEach { (column, value) ->
-            when (value) {
-                null -> row.putNull(column)
-                is String -> row.put(column, value)
-                is Long -> row.put(column, value)
-                is BigDecimal -> row.put(column, value)
-                is Instant -> row.put(column, value.toString())
-                is List<*> -> row.putArray(column).also { array -> value.forEach { array.add(it as String) } }
-                else -> error("Unsupported TCK value [$value].")
-            }
+        values.forEach { (column, value) -> putValue(row, column, value) }
+    }
+
+    private fun putValue(row: ObjectNode, column: String, value: Any?) {
+        when (value) {
+            null -> row.putNull(column)
+            is String -> row.put(column, value)
+            is Boolean -> row.put(column, value)
+            is Long -> row.put(column, value)
+            is Double -> row.put(column, value)
+            is Float -> row.put(column, value)
+            is BigDecimal -> row.put(column, value)
+            is Instant -> row.put(column, value.toString())
+            is List<*> -> row.putArray(column).also { array -> value.forEach { array.add(it as String) } }
+            else -> error("Unsupported TCK value [$value].")
         }
     }
 }
