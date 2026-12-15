@@ -75,14 +75,16 @@ export interface SynthesizeDatasetViewsOptions extends DefineViewOptions {
  * Deterministically synthesizes default system views for a dataset when no
  * saved views exist yet (D623/D624 §6.4):
  *
- * 1. **Overview trend analysis view** (`overview`): groups by the derived
+ * 1. **Detail record table view** (`detail`): placed first so opening a dataset
+ *    in `DatasetWorkbench` / `DataWorkbench` opens the business-column record
+ *    table by default (preserving existing table-first expectations while
+ *    folding system technical columns such as `tenant_id`, `owner_id`,
+ *    `space_id`, `version`, and `deleted` as hidden columns).
+ * 2. **Overview trend analysis view** (`overview`): groups by the derived
  *    `timeField` (`DATE_HISTOGRAM`) when available — else by the first
  *    non-system categorical `TERMS` field, else a KPI summary — and measures
  *    the first valid semantic KPI from top-level `descriptor.metrics` (falling
  *    back to the first summable numeric metric or `COUNT`).
- * 2. **Detail record table view** (`detail`): a table showing business columns
- *    by default while folding system technical columns (`tenant_id`,
- *    `owner_id`, `space_id`, `version`, `deleted`, etc.) as hidden columns.
  *
  * @experimental
  */
@@ -93,20 +95,20 @@ export function synthesizeDefaultDatasetViews(
   const definition =
     options.definition ?? deriveBaseDefinition(descriptor, options);
   const views: SystemView[] = [];
-  const overview = synthesizeOverview(descriptor, definition);
-  if (overview) {
-    views.push({
-      id: 'overview',
-      title: text('label.dataset.view.overview'),
-      config: overview,
-    });
-  }
   const detail = synthesizeDetail(descriptor, definition);
   if (detail) {
     views.push({
       id: 'detail',
       title: text('label.dataset.view.detail'),
       config: detail,
+    });
+  }
+  const overview = synthesizeOverview(descriptor, definition);
+  if (overview) {
+    views.push({
+      id: 'overview',
+      title: text('label.dataset.view.overview'),
+      config: overview,
     });
   }
   return views;

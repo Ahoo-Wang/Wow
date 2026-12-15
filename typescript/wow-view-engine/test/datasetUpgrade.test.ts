@@ -299,7 +299,9 @@ describe('defineDataset first-class upgrade (D623/D624)', () => {
     const views = synthesizeDefaultDatasetViews(desc);
     expect(views).toHaveLength(2);
 
-    const [overview, detail] = views;
+    const [detail, overview] = views;
+    expect(detail?.id).toBe('detail');
+    expect(overview?.id).toBe('overview');
     expect(overview?.config.kind).toBe('analysis');
     if (overview?.config.kind === 'analysis') {
       expect(overview.config.groups[0]).toMatchObject({
