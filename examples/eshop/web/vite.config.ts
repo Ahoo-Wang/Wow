@@ -29,21 +29,34 @@ export const SERVICES = {
   payment: 8085,
 } as const;
 
-/** One proxy per context: `/eshop-<context>/…` goes to its service. */
+/** One proxy per context: `/eshop-<context>/…` goes to its service, plus optional dataset/view-store routes. */
 export function serviceProxies(
   env: Record<string, string | undefined> = process.env,
 ): Record<string, ProxyOptions> {
-  return Object.fromEntries(
-    Object.entries(SERVICES).map(([context, port]) => [
-      `/eshop-${context}/`,
-      {
-        target:
-          env[`ESHOP_${context.toUpperCase()}_URL`] ??
-          `http://127.0.0.1:${port}`,
-        changeOrigin: true,
-      },
-    ]),
-  );
+  return {
+    ...Object.fromEntries(
+      Object.entries(SERVICES).map(([context, port]) => [
+        `/eshop-${context}/`,
+        {
+          target:
+            env[`ESHOP_${context.toUpperCase()}_URL`] ??
+            `http://127.0.0.1:${port}`,
+          changeOrigin: true,
+        },
+      ]),
+    ),
+    ...(env.ESHOP_DATASETS_URL
+      ? { "/wow/": { target: env.ESHOP_DATASETS_URL, changeOrigin: true } }
+      : {}),
+    ...(env.ESHOP_VIEW_STORE_URL
+      ? {
+          "/view-store/": {
+            target: env.ESHOP_VIEW_STORE_URL,
+            changeOrigin: true,
+          },
+        }
+      : {}),
+  };
 }
 
 export default defineConfig({

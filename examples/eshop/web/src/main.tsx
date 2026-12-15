@@ -15,6 +15,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import "./index.css";
+import "@ahoo-wang/wow-view-engine/styles.css";
+import "@ahoo-wang/wow-view-engine/shadcn-bridge.css";
 import { routes } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { SessionProvider } from "./shop/session";

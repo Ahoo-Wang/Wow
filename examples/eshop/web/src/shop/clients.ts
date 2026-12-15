@@ -66,6 +66,7 @@ export function shopClients(user: User, transport?: typeof fetch) {
   fetcher.interceptors.request.use(new CallerHeaders(user));
   const options: WowClientOptions = { fetcher };
   return {
+    fetcher,
     catalog: new EshopCatalogClient(options),
     basket: new EshopBasketClient(options),
     ordering: new EshopOrderingClient(options),

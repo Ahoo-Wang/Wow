@@ -423,6 +423,12 @@ importers:
       '@ahoo-wang/wow-client':
         specifier: workspace:*
         version: link:../../../typescript/wow-client
+      '@ahoo-wang/wow-view-engine':
+        specifier: workspace:*
+        version: link:../../../typescript/wow-view-engine
+      '@ahoo-wang/wow-view-store':
+        specifier: workspace:*
+        version: link:../../../typescript/wow-view-store
       '@base-ui/react':
         specifier: 'catalog:'
         version: 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -441,6 +447,9 @@ importers:
       react-dom:
         specifier: 'catalog:'
         version: 19.3.1(react@19.3.1)
+      react-error-boundary:
+        specifier: 'catalog:'
+        version: 6.1.7(@types/react@19.3.3)(react@19.3.1)
       react-router:
         specifier: 'catalog:'
         version: 8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
