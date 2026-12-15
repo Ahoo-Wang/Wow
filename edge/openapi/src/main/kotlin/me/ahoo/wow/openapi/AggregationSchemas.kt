@@ -17,14 +17,13 @@ import me.ahoo.wow.openapi.Json.array
 import me.ahoo.wow.openapi.Json.closedObject
 import me.ahoo.wow.openapi.Json.constString
 import me.ahoo.wow.openapi.Json.enumString
-import me.ahoo.wow.openapi.Json.experimental
 import me.ahoo.wow.openapi.Json.nullable
 import me.ahoo.wow.openapi.Json.obj
 import me.ahoo.wow.openapi.Json.schemaRef
 import me.ahoo.wow.openapi.Json.type
 
 /**
- * The JSON Schemas of the experimental aggregation query protocol: elements, arithmetic expressions, groups, metrics,
+ * The JSON Schemas of the aggregation query protocol: elements, arithmetic expressions, groups, metrics,
  * derived expressions and windows, and `having` clauses, matching `AggregationJson`.
  */
 internal object AggregationSchemas {
@@ -57,44 +56,40 @@ internal object AggregationSchemas {
         HAVING_EXPRESSION to havingExpression(),
     )
 
-    private fun aggregationElement(): Map<String, Any?> = experimental(
-        closedObject(
-            linkedMapOf("path" to STRING, "filter" to schemaRef(QueryRequestSchemas.FILTER_EXPRESSION)),
-            listOf("path"),
-            "An array field whose elements an aggregation expands instead of the root records.",
-        ),
+    private fun aggregationElement(): Map<String, Any?> = closedObject(
+        linkedMapOf("path" to STRING, "filter" to schemaRef(QueryRequestSchemas.FILTER_EXPRESSION)),
+        listOf("path"),
+        "An array field whose elements an aggregation expands instead of the root records.",
     )
 
-    private fun aggregationExpression(): Map<String, Any?> = experimental(
-        obj(
-            "description" to "Per-row arithmetic over fields, constants and time differences (`type` defaults to `field`).",
-            "oneOf" to listOf(
-                closedObject(
-                    linkedMapOf("type" to constString("field"), "field" to STRING),
-                    listOf("field"),
+    private fun aggregationExpression(): Map<String, Any?> = obj(
+        "description" to "Per-row arithmetic over fields, constants and time differences (`type` defaults to `field`).",
+        "oneOf" to listOf(
+            closedObject(
+                linkedMapOf("type" to constString("field"), "field" to STRING),
+                listOf("field"),
+            ),
+            closedObject(
+                linkedMapOf("type" to constString("constant"), "value" to NUMBER),
+                listOf("type", "value"),
+            ),
+            closedObject(
+                linkedMapOf(
+                    "type" to constString("binary"),
+                    "operator" to enumString(ARITHMETIC_OPERATORS),
+                    "left" to schemaRef(AGGREGATION_EXPRESSION),
+                    "right" to schemaRef(AGGREGATION_EXPRESSION),
                 ),
-                closedObject(
-                    linkedMapOf("type" to constString("constant"), "value" to NUMBER),
-                    listOf("type", "value"),
+                listOf("type", "operator", "left", "right"),
+            ),
+            closedObject(
+                linkedMapOf(
+                    "type" to constString("date-diff"),
+                    "from" to STRING,
+                    "to" to STRING,
+                    "unit" to enumString(DATE_DIFF_UNITS),
                 ),
-                closedObject(
-                    linkedMapOf(
-                        "type" to constString("binary"),
-                        "operator" to enumString(ARITHMETIC_OPERATORS),
-                        "left" to schemaRef(AGGREGATION_EXPRESSION),
-                        "right" to schemaRef(AGGREGATION_EXPRESSION),
-                    ),
-                    listOf("type", "operator", "left", "right"),
-                ),
-                closedObject(
-                    linkedMapOf(
-                        "type" to constString("date-diff"),
-                        "from" to STRING,
-                        "to" to STRING,
-                        "unit" to enumString(DATE_DIFF_UNITS),
-                    ),
-                    listOf("type", "from", "to", "unit"),
-                ),
+                listOf("type", "from", "to", "unit"),
             ),
         ),
     )
@@ -110,11 +105,9 @@ internal object AggregationSchemas {
         ),
     )
 
-    private fun aggregationGroup(): Map<String, Any?> = experimental(
-        obj(
-            "description" to "One dimension of an aggregation's `groupBy`, discriminated by `type`.",
-            "oneOf" to listOf(termsGroup(), histogramGroup(), dateHistogramGroup(), datePartGroup()),
-        ),
+    private fun aggregationGroup(): Map<String, Any?> = obj(
+        "description" to "One dimension of an aggregation's `groupBy`, discriminated by `type`.",
+        "oneOf" to listOf(termsGroup(), histogramGroup(), dateHistogramGroup(), datePartGroup()),
     )
 
     private fun termsGroup(): Map<String, Any?> = closedObject(
@@ -167,18 +160,16 @@ internal object AggregationSchemas {
         listOf("type", "field", "part", "alias"),
     )
 
-    private fun aggregationMetric(): Map<String, Any?> = experimental(
-        obj(
-            "description" to "One column computed per group in an aggregation, discriminated by `type`.",
-            "oneOf" to listOf(
-                countMetric(),
-                numericMetric(),
-                anyMetric(),
-                distinctCountMetric(),
-                percentileMetric(),
-                derivedMetric(),
-                edgeMetric(),
-            ),
+    private fun aggregationMetric(): Map<String, Any?> = obj(
+        "description" to "One column computed per group in an aggregation, discriminated by `type`.",
+        "oneOf" to listOf(
+            countMetric(),
+            numericMetric(),
+            anyMetric(),
+            distinctCountMetric(),
+            percentileMetric(),
+            derivedMetric(),
+            edgeMetric(),
         ),
     )
 
@@ -253,32 +244,30 @@ internal object AggregationSchemas {
         listOf("type", "field", "alias"),
     )
 
-    private fun derivedExpression(): Map<String, Any?> = experimental(
-        obj(
-            "description" to "Post-aggregation arithmetic and window functions over earlier metrics, discriminated by `type`.",
-            "oneOf" to listOf(
-                closedObject(
-                    linkedMapOf("type" to constString("metric-ref"), "metric" to STRING),
-                    listOf("type", "metric"),
-                ),
-                closedObject(
-                    linkedMapOf("type" to constString("constant"), "value" to NUMBER),
-                    listOf("type", "value"),
-                ),
-                closedObject(
-                    linkedMapOf(
-                        "type" to constString("binary"),
-                        "operator" to enumString(ARITHMETIC_OPERATORS),
-                        "left" to schemaRef(DERIVED_EXPRESSION),
-                        "right" to schemaRef(DERIVED_EXPRESSION),
-                    ),
-                    listOf("type", "operator", "left", "right"),
-                ),
-                totalWindow(),
-                runningWindow(),
-                previousWindow(),
-                rankWindow(),
+    private fun derivedExpression(): Map<String, Any?> = obj(
+        "description" to "Post-aggregation arithmetic and window functions over earlier metrics, discriminated by `type`.",
+        "oneOf" to listOf(
+            closedObject(
+                linkedMapOf("type" to constString("metric-ref"), "metric" to STRING),
+                listOf("type", "metric"),
             ),
+            closedObject(
+                linkedMapOf("type" to constString("constant"), "value" to NUMBER),
+                listOf("type", "value"),
+            ),
+            closedObject(
+                linkedMapOf(
+                    "type" to constString("binary"),
+                    "operator" to enumString(ARITHMETIC_OPERATORS),
+                    "left" to schemaRef(DERIVED_EXPRESSION),
+                    "right" to schemaRef(DERIVED_EXPRESSION),
+                ),
+                listOf("type", "operator", "left", "right"),
+            ),
+            totalWindow(),
+            runningWindow(),
+            previousWindow(),
+            rankWindow(),
         ),
     )
 
@@ -320,47 +309,45 @@ internal object AggregationSchemas {
         listOf("type", "metric"),
     )
 
-    private fun havingExpression(): Map<String, Any?> = experimental(
-        obj(
-            "description" to "Filters grouped aggregation rows by their metric aliases, discriminated by `type`.",
-            "oneOf" to listOf(
-                closedObject(
-                    linkedMapOf(
-                        "type" to constString("condition"),
-                        "metric" to STRING,
-                        "operator" to enumString(QueryRequestSchemas.COMPARISON_OPERATORS),
-                        "value" to NUMBER,
-                    ),
-                    listOf("type", "metric", "operator", "value"),
+    private fun havingExpression(): Map<String, Any?> = obj(
+        "description" to "Filters grouped aggregation rows by their metric aliases, discriminated by `type`.",
+        "oneOf" to listOf(
+            closedObject(
+                linkedMapOf(
+                    "type" to constString("condition"),
+                    "metric" to STRING,
+                    "operator" to enumString(QueryRequestSchemas.COMPARISON_OPERATORS),
+                    "value" to NUMBER,
                 ),
-                closedObject(
-                    linkedMapOf(
-                        "type" to constString("between"),
-                        "metric" to STRING,
-                        "lower" to NUMBER,
-                        "upper" to NUMBER,
-                    ),
-                    listOf("type", "metric", "lower", "upper"),
+                listOf("type", "metric", "operator", "value"),
+            ),
+            closedObject(
+                linkedMapOf(
+                    "type" to constString("between"),
+                    "metric" to STRING,
+                    "lower" to NUMBER,
+                    "upper" to NUMBER,
                 ),
-                closedObject(
-                    linkedMapOf(
-                        "type" to constString("in"),
-                        "metric" to STRING,
-                        "values" to array(NUMBER) + obj("minItems" to 1),
-                    ),
-                    listOf("type", "metric", "values"),
+                listOf("type", "metric", "lower", "upper"),
+            ),
+            closedObject(
+                linkedMapOf(
+                    "type" to constString("in"),
+                    "metric" to STRING,
+                    "values" to array(NUMBER) + obj("minItems" to 1),
                 ),
-                closedObject(
-                    linkedMapOf("type" to constString("is-null"), "metric" to STRING, "negated" to BOOLEAN),
-                    listOf("type", "metric"),
+                listOf("type", "metric", "values"),
+            ),
+            closedObject(
+                linkedMapOf("type" to constString("is-null"), "metric" to STRING, "negated" to BOOLEAN),
+                listOf("type", "metric"),
+            ),
+            closedObject(
+                linkedMapOf(
+                    "type" to enumString(listOf("and", "or")),
+                    "operands" to array(schemaRef(HAVING_EXPRESSION)) + obj("minItems" to 1),
                 ),
-                closedObject(
-                    linkedMapOf(
-                        "type" to enumString(listOf("and", "or")),
-                        "operands" to array(schemaRef(HAVING_EXPRESSION)) + obj("minItems" to 1),
-                    ),
-                    listOf("type", "operands"),
-                ),
+                listOf("type", "operands"),
             ),
         ),
     )

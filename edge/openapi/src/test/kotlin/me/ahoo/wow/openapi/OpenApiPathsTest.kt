@@ -281,21 +281,25 @@ class OpenApiPathsTest {
             operation("get", "/wow/dataset/{context}/{dataset}/query"),
         )
         datasets.forEach { it["x-wow-experimental"].assert().isEqualTo(true) }
-        // A model's query is no experimental surface; only its kind `aggregate` is (its members and its answer).
+        // A model's query (including aggregate) and state read are stable public API.
         operation("post", "/shop/cart/snapshot/query").assert().doesNotContainKey("x-wow-experimental")
         operation("get", "/shop/cart/{id}/state").assert().doesNotContainKey("x-wow-experimental")
     }
 
     @Test
-    fun `a query's kind aggregate should be marked experimental, its members and its answer`() {
+    fun `a query's kind aggregate should be stable without x-wow-experimental`() {
         @Suppress("UNCHECKED_CAST")
         val schemas = document.components("schemas") as Map<String, Map<String, Any?>>
-        val exp = listOf(WowSchemas.AGGREGATION_RESULT, QueryRequestSchemas.AGGREGATION_QUERY_REQUEST)
-        exp.forEach { schemas.getValue(it)["x-wow-experimental"].assert().describedAs(it).isEqualTo(true) }
-        val stable = listOf(WowSchemas.QUERY_REQUEST, WowSchemas.LIST_RESULT, WowSchemas.COUNT_RESULT)
+        val stable = listOf(
+            WowSchemas.QUERY_REQUEST,
+            WowSchemas.LIST_RESULT,
+            WowSchemas.COUNT_RESULT,
+            WowSchemas.AGGREGATION_RESULT,
+            QueryRequestSchemas.AGGREGATION_QUERY_REQUEST,
+        )
         stable.forEach { schemas.getValue(it).assert().describedAs(it).doesNotContainKey("x-wow-experimental") }
         val req = schemas.getValue(WowSchemas.QUERY_REQUEST)
-        req["description"].toString().assert().contains("`aggregate` is experimental")
+        req["description"].toString().assert().doesNotContain("`aggregate` is experimental")
         val ok = """{"kind":"aggregate","metrics":[{"type":"count","alias":"n"}]}"""
         val bad = """{"kind":"aggregate","groupBy":[{}]}"""
         OpenApiChecks.validate(document, WowSchemas.QUERY_REQUEST, ok).assert().isEmpty()

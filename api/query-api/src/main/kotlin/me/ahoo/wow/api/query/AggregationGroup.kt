@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.api.query
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
@@ -22,7 +21,6 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 sealed interface AggregationGroup {
     /** The grouped field; `null` only for a TERMS or HISTOGRAM group whose input is an expression. */
     val field: QueryField<*>?
@@ -283,7 +281,6 @@ sealed interface AggregationGroup {
 }
 
 /** The computed input of a TERMS or HISTOGRAM group in place of its field, or `null`. */
-@ExperimentalWowApi
 val AggregationGroup.inputExpression: AggregationExpression?
     get() = when (this) {
         is AggregationGroup.Terms -> expression
@@ -296,7 +293,6 @@ val AggregationGroup.inputExpression: AggregationExpression?
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 enum class AggregationDatePart(val min: Int, val max: Int) {
     /** ISO weekday: 1 is Monday, 7 is Sunday. */
     DAY_OF_WEEK(1, 7),
@@ -321,7 +317,6 @@ enum class AggregationDatePart(val min: Int, val max: Int) {
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 enum class AggregationDateUnit {
     YEAR,
     QUARTER,
@@ -338,7 +333,6 @@ enum class AggregationDateUnit {
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 enum class AggregationGroupScope {
     /** The innermost element: the field is relative to its container. The meaning of an absent scope. */
     ELEMENT,

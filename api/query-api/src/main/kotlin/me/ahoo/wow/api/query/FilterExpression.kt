@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.api.query
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
@@ -184,8 +183,7 @@ enum class FilterOperator {
     BEFORE_NOW,
     AFTER_NOW,
 
-    /** [ExpressionFilter], experimental with it. */
-    @ExperimentalWowApi
+    /** [ExpressionFilter]. */
     EXPRESSION,
 }
 

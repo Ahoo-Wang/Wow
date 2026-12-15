@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.api.query.dsl
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationElement
@@ -45,7 +44,6 @@ import java.time.ZoneId
  * arithmetic (`+`, `-`, `*`, `/`). Used by both [AggregationQueryDsl] and [FilterDsl.expression].
  */
 @QueryDslMarker
-@ExperimentalWowApi
 open class AggregationExpressionDsl internal constructor(
     private val resolveField: (String) -> QueryField<*> = ::QueryField,
 ) {
@@ -85,7 +83,6 @@ open class AggregationExpressionDsl internal constructor(
  * operators (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`) to produce an [ExpressionFilter].
  */
 @QueryDslMarker
-@ExperimentalWowApi
 class ExpressionFilterDsl internal constructor(
     resolveField: (String) -> QueryField<*>,
 ) : AggregationExpressionDsl(resolveField) {
@@ -115,7 +112,6 @@ class ExpressionFilterDsl internal constructor(
  * [AggregationGroupScope.ROOT].
  */
 @QueryDslMarker
-@ExperimentalWowApi
 class AggregationQueryDsl internal constructor() : AggregationExpressionDsl() {
     private var filter: FilterExpression = MatchAllFilter
     private val elements = mutableListOf<AggregationElement>()
@@ -450,7 +446,6 @@ class AggregationQueryDsl internal constructor() : AggregationExpressionDsl() {
  * receiver type.
  */
 @QueryDslMarker
-@ExperimentalWowApi
 class DerivedExpressionDsl internal constructor() {
     fun ref(metric: String): DerivedExpression = DerivedExpression.MetricRef(metric)
 
@@ -529,7 +524,6 @@ class DerivedExpressionDsl internal constructor() {
  * ([HavingExpression.Condition]).
  */
 @QueryDslMarker
-@ExperimentalWowApi
 class HavingDsl internal constructor() {
     infix fun String.eq(value: Number): HavingExpression = condition(ComparisonOperator.EQ, value)
 

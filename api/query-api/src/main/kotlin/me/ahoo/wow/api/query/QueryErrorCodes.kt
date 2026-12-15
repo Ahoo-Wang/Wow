@@ -13,15 +13,10 @@
 
 package me.ahoo.wow.api.query
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
-
 /**
  * Stable, machine-readable codes of rejected query requests, carried as the `code` of each of the rejection's
  * violations (`Violation.code`). A contract: codes are added, never renamed or reused. Clients switch on them instead
  * of on the human text.
- *
- * The codes marked [ExperimentalWowApi] are given only by the experimental aggregation queries and the aggregation
- * expressions they compute (an `ExpressionFilter` included), and are experimental with them.
  */
 object QueryErrorCodes {
     // Reading and decoding the request body; Violation.path is the JSON path, or "body".
@@ -45,10 +40,8 @@ object QueryErrorCodes {
     const val EXPENSIVE_OPERATOR_DISABLED = "expensive-operator-disabled"
     const val COUNT_REQUIRES_FILTER = "count-requires-filter"
 
-    @ExperimentalWowApi
     const val RESIDUAL_GROUPS_EXCEEDED = "residual-groups-exceeded"
 
-    @ExperimentalWowApi
     const val TOO_MANY_GROUPS = "too-many-groups"
 
     // A state point read; Violation.path is the query parameter.
@@ -66,26 +59,20 @@ object QueryErrorCodes {
     const val MODEL_SEARCH_UNSUPPORTED = "model-search-unsupported"
     const val CURSOR_NOT_ALLOWED = "cursor-not-allowed"
 
-    @ExperimentalWowApi
     const val PROTECTED_AGGREGATION = "protected-aggregation"
 
     const val PROTECTED_COMPARISON = "protected-comparison"
 
-    @ExperimentalWowApi
     const val MISSING_KEY_REQUIRES_STRING = "missing-key-requires-string"
 
-    @ExperimentalWowApi
     const val ANY_REQUIRES_SINGLE_VALUE = "any-requires-single-value"
 
     const val INCOMPLETE_PROJECTION = "incomplete-projection"
 
-    @ExperimentalWowApi
     const val METRIC_FILTER_SEARCH = "metric-filter-search"
 
-    @ExperimentalWowApi
     const val METRIC_FILTER_ELEMENT_MATCH = "metric-filter-element-match"
 
-    @ExperimentalWowApi
     const val METRIC_FILTER_ARRAY_FIELD = "metric-filter-array-field"
 
     const val NOT_PROJECTABLE = "not-projectable"
@@ -93,13 +80,10 @@ object QueryErrorCodes {
     const val PARALLEL_ARRAY_SORT = "parallel-array-sort"
     const val ARRAY_EQUALITY = "array-equality"
 
-    @ExperimentalWowApi
     const val FIRST_LAST_REQUIRES_SINGLE_VALUE = "first-last-requires-single-value"
 
-    @ExperimentalWowApi
     const val FIRST_LAST_REQUIRES_ORDER_BY = "first-last-requires-order-by"
 
-    @ExperimentalWowApi
     const val TEMPORAL_AGGREGATION_UNSUPPORTED = "temporal-aggregation-unsupported"
 
     const val SORT_TOO_MANY = "sort-too-many"
@@ -107,6 +91,5 @@ object QueryErrorCodes {
     const val IDENTITY_UNDEFINED = "identity-undefined"
     const val STORAGE_UNSUPPORTED = "storage-unsupported"
 
-    @ExperimentalWowApi
     const val PREVIOUS_UNSHIFTABLE = "previous-unshiftable"
 }

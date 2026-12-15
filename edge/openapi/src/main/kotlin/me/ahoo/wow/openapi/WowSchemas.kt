@@ -20,7 +20,6 @@ import me.ahoo.wow.manifest.ManifestSchema
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.openapi.Json.array
 import me.ahoo.wow.openapi.Json.constString
-import me.ahoo.wow.openapi.Json.experimental
 import me.ahoo.wow.openapi.Json.map
 import me.ahoo.wow.openapi.Json.nullable
 import me.ahoo.wow.openapi.Json.obj
@@ -295,12 +294,10 @@ internal object WowSchemas {
             "One page of a cursor; `nextCursor` is null after the last.",
         ),
         COUNT_RESULT to objectSchema(mapOf("count" to INTEGER, "exact" to BOOLEAN), listOf("count", "exact")),
-        AGGREGATION_RESULT to experimental(
-            objectSchema(
-                mapOf("rows" to array(type("object"))),
-                listOf("rows"),
-                "The groups and metrics of an aggregation, one row per group: experimental, as `kind: aggregate` is.",
-            ),
+        AGGREGATION_RESULT to objectSchema(
+            mapOf("rows" to array(type("object"))),
+            listOf("rows"),
+            "The groups and metrics of an aggregation, one row per group.",
         ),
     ) + QueryDescriptorSchemas.all()
 

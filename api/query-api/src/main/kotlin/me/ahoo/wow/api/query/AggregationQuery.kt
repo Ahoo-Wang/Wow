@@ -13,12 +13,10 @@
 
 package me.ahoo.wow.api.query
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import java.math.BigDecimal
 import java.time.ZoneId
 
-@ExperimentalWowApi
 class AggregationQuery @InternalWowApi constructor(
     override val filter: FilterExpression = MatchAllFilter,
     elements: List<AggregationElement> = emptyList(),
@@ -111,7 +109,6 @@ class AggregationQuery @InternalWowApi constructor(
      * Fluent builder of an [AggregationQuery], for Java and Kotlin callers alike; [build] validates the query as
      * [AggregationQuery.of] does.
      */
-    @ExperimentalWowApi
     @JvmSuppressWildcards
     class Builder internal constructor() {
         private var filter: FilterExpression = MatchAllFilter
@@ -489,7 +486,6 @@ class AggregationQuery @InternalWowApi constructor(
     private fun valueFields(): List<kotlin.Any?> = listOf(filter, elements, groupBy, metrics, sort, limit, having)
 }
 
-@ExperimentalWowApi
 class AggregationElement @InternalWowApi constructor(
     val path: QueryField<*>,
     val filter: FilterExpression = MatchAllFilter,

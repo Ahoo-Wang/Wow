@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.api.query
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
@@ -24,7 +23,6 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 sealed interface AggregationExpression {
     /** `this + other`. */
     fun add(other: AggregationExpression): AggregationExpression =
@@ -178,7 +176,6 @@ sealed interface AggregationExpression {
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 enum class DateDiffUnit(val millis: Long) {
     SECOND(1_000L),
     MINUTE(60_000L),
@@ -187,7 +184,6 @@ enum class DateDiffUnit(val millis: Long) {
 }
 
 /** The fields an expression reads, in tree order. */
-@ExperimentalWowApi
 val AggregationExpression.fields: List<QueryField<*>>
     get() = when (this) {
         is AggregationExpression.Field -> listOf(field)
@@ -201,7 +197,6 @@ val AggregationExpression.fields: List<QueryField<*>>
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 enum class AggregationExpressionOperator {
     ADD,
     SUBTRACT,

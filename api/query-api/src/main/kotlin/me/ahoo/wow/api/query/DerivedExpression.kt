@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.api.query
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
@@ -21,7 +20,6 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 sealed interface DerivedExpression {
     /** `this + other`. */
     fun add(other: DerivedExpression): DerivedExpression =
@@ -320,7 +318,6 @@ sealed interface DerivedExpression {
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 enum class WindowFunction {
     TOTAL,
     RUNNING,
@@ -333,14 +330,12 @@ enum class WindowFunction {
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
-@ExperimentalWowApi
 enum class RunningFunction {
     SUM,
     AVG,
 }
 
 /** The function of this window. */
-@ExperimentalWowApi
 val DerivedExpression.Window.windowFunction: WindowFunction
     get() = when (this) {
         is DerivedExpression.Total -> WindowFunction.TOTAL

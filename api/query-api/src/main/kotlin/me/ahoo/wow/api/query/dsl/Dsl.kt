@@ -15,7 +15,6 @@
 
 package me.ahoo.wow.api.query.dsl
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
@@ -57,8 +56,7 @@ fun cursorQuery(block: CursorQueryDsl.() -> Unit): CursorQuery = CursorQueryDsl(
 /** A `count` query: the number of matches, bounded. */
 fun countQuery(block: CountQueryDsl.() -> Unit): CountQuery = CountQueryDsl().apply(block).build()
 
-/** An `aggregate` query: grouped metrics of the matches. Experimental, as the aggregation protocol is. */
-@ExperimentalWowApi
+/** An `aggregate` query: grouped metrics of the matches. */
 fun aggregationQuery(block: AggregationQueryDsl.() -> Unit): AggregationQuery =
     AggregationQueryDsl().apply(block).build()
 
