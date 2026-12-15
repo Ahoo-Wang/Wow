@@ -31,6 +31,14 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 @InternalWowApi
 interface AccessStamps {
     /**
+     * Whether this store stamps every historical stream of an aggregate (a log, or an index of its event streams).
+     * False for a store that stamps only the aggregate's current state (such as a warehouse `_state` table): an access
+     * walk still targets it and waits for its writer subscription, without counting it as a history-stamping `events`
+     * store or slicing its stamp ranges by historical stream count.
+     */
+    val stampsHistory: Boolean get() = true
+
+    /**
      * Writes [access], the attributes of [ref] as of its version [asOf], over its streams of the versions from [from]
      * until [until] (exclusive) that are not stamped or are stamped as of [asOf] or earlier; returns how many it wrote.
      * A version the store does not hold is passed over.

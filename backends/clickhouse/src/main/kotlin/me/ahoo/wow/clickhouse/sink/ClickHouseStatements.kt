@@ -16,14 +16,18 @@ package me.ahoo.wow.clickhouse.sink
 import com.clickhouse.client.api.Client
 import com.clickhouse.client.api.DataStreamWriter
 import com.clickhouse.client.api.insert.InsertSettings
+import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
 import me.ahoo.wow.spi.VirtualThreads
+import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.databind.node.ObjectNode
 import java.io.OutputStream
 
 /** The aggregate [type] and [role] (`state_events`, `state`, `events`, `state_flat`) `wow_catalog` records for a table. */
@@ -75,6 +79,13 @@ internal interface ClickHouseStatements {
 
     /** The server version string reported by ClickHouse (`SELECT version()`), or null if unavailable. */
     suspend fun serverVersion(): String? = null
+
+    /**
+     * Reads the current `FINAL` state rows of [refs] from [database]'s `_state` table [name], projecting
+     * [ClickHouseSinkSchema.STATE_COLUMNS] as `JSONEachRow` objects; refs absent from the table are omitted.
+     */
+    suspend fun stateRows(database: String, name: String, refs: Collection<AggregateRef>): List<ObjectNode> =
+        emptyList()
 }
 
 /**
@@ -166,6 +177,24 @@ internal class ClientStatements(
         client.queryAll(ClickHouseServerVersion.VERSION_QUERY).firstOrNull()?.getString("version")
     }
 
+    override suspend fun stateRows(database: String, name: String, refs: Collection<AggregateRef>): List<ObjectNode> {
+        if (refs.isEmpty()) {
+            return emptyList()
+        }
+        return dispatcher.clickhouse {
+            val rows = ArrayList<ObjectNode>(refs.size)
+            refs.chunked(STATE_READ_BATCH).forEach { chunk ->
+                val (sql, params) = stateRowsQuery(database, name, chunk)
+                client.query(sql, params, STATE_QUERY_SETTINGS).awaitResponse().use { response ->
+                    response.inputStream.bufferedReader(Charsets.UTF_8).lineSequence()
+                        .filter(String::isNotBlank)
+                        .forEach { line -> rows += parseStateRow(line) }
+                }
+            }
+            rows
+        }
+    }
+
     override suspend fun engine(database: String, name: String): ClickHouseEngine? = dispatcher.clickhouse {
         val found = tableOf(database, name) ?: return@clickhouse null
         if (found.engine != DISTRIBUTED) {
@@ -235,5 +264,49 @@ internal class ClientStatements(
 
         /** The cluster, the database and the table a `Distributed` engine names first. */
         private const val DISTRIBUTED_ARGUMENTS = 3
+
+        /** Maximum `(tenant_id, aggregate_id)` pairs queried per `SELECT ... FINAL` round-trip. */
+        internal const val STATE_READ_BATCH: Int = 64
+
+        private val STATE_COLUMNS_SQL: String =
+            ClickHouseSinkSchema.STATE_COLUMNS.joinToString(", ") { ClickHouseSql.identifier(it.name) }
+
+        private val STATE_QUERY_SETTINGS: QuerySettings = QuerySettings()
+            .setFormat(ClickHouseFormat.JSONEachRow)
+            .serverSetting("output_format_json_quote_64bit_integers", "0")
+            .serverSetting("date_time_output_format", "simple")
+            .serverSetting("http_write_exception_in_output_format", "0")
+            .serverSetting("cancel_http_readonly_queries_on_client_close", "1")
+
+        /** Parameterized `SELECT ... FINAL` statement reading [ClickHouseSinkSchema.STATE_COLUMNS] for [refs]. */
+        internal fun stateRowsQuery(
+            database: String,
+            name: String,
+            refs: List<AggregateRef>,
+        ): Pair<String, Map<String, Any>> {
+            val qualified = "${ClickHouseSql.identifier(database)}.${ClickHouseSql.identifier(name)}"
+            if (refs.size == 1) {
+                val ref = refs.single()
+                return "SELECT $STATE_COLUMNS_SQL FROM $qualified FINAL " +
+                    "WHERE tenant_id = {t0:String} AND aggregate_id = {a0:String}" to
+                    mapOf("t0" to ref.tenantId, "a0" to ref.id)
+            }
+            val params = LinkedHashMap<String, Any>(refs.size * 2)
+            val tuples = refs.indices.joinToString(", ") { index ->
+                val ref = refs[index]
+                params["t$index"] = ref.tenantId
+                params["a$index"] = ref.id
+                "({t$index:String}, {a$index:String})"
+            }
+            return "SELECT $STATE_COLUMNS_SQL FROM $qualified FINAL " +
+                "WHERE (tenant_id, aggregate_id) IN ($tuples)" to params
+        }
+
+        /** Parses one `JSONEachRow` line returned by [stateRows], rejecting mid-stream server error text. */
+        internal fun parseStateRow(line: String): ObjectNode {
+            check(line.startsWith('{')) { "Unexpected ClickHouse state row: $line" }
+            return WowJson.mapper.readTree(line) as? ObjectNode
+                ?: error("Unexpected ClickHouse state row: $line")
+        }
     }
 }

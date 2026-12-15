@@ -17,15 +17,21 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessStamp
+import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
+import java.io.OutputStream
 import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
@@ -91,9 +97,11 @@ class ClickHouseSink internal constructor(
     private val checkServerVersion: suspend () -> Unit = {},
     /** Whether `remote_ip` and `user_agent` headers are written into the history table; false strips them. */
     private val includeClientFacts: Boolean = false,
-) : Sink {
+) : Sink, AccessStamps {
     private val preparation = Mutex()
     private val catalog by lazy(catalog)
+    private val stampSeq = AtomicLong(0L)
+    private val instanceId: String = UUID.randomUUID().toString().replace("-", "").take(INSTANCE_ID_LENGTH)
 
     /** When the tables were last created or validated, by [clock]; null before the first time. */
     @Volatile
@@ -131,6 +139,9 @@ class ClickHouseSink internal constructor(
     /** The least time between the starts of two inserts: [insertInterval]. */
     override val minWriteInterval: Duration get() = insertInterval
 
+    /** Stamps only `<ctx>__<agg>__state` current state, not event history tables (`__state_events` / `__events`). */
+    override val stampsHistory: Boolean get() = false
+
     override suspend fun write(records: List<StateEventRecord>) {
         if (records.isEmpty()) {
             return
@@ -140,25 +151,62 @@ class ClickHouseSink internal constructor(
         val history = schema.aggregate.history
         inserting.withLock {
             forEachBatch(records, history) { chunk ->
-                try {
-                    statements.insert(table, tokenOf(chunk)) { output ->
-                        ClickHouseRows.writeBody(chunk, output, history, includeClientFacts)
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (unavailable: StorageUnavailableException) {
-                    throw unavailable
-                } catch (
-                    @Suppress("TooGenericExceptionCaught") // Non-transient insert errors trigger immediate DDL recheck.
-                    failure: Exception,
-                ) {
-                    if (ddl.checks && !ClickHouseFailures.isUnavailable(failure)) {
-                        checkedAt = null
-                    }
-                    throw failure
+                insertChecked(table, tokenOf(chunk)) { output ->
+                    ClickHouseRows.writeBody(chunk, output, history, includeClientFacts)
                 }
             }
         }
+    }
+
+    override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int =
+        stampAll(listOf(AccessStamp(ref, access, asOf, from, until)))
+
+    override suspend fun stampAll(stamps: List<AccessStamp>): Int {
+        if (stamps.isEmpty()) {
+            return 0
+        }
+        ClickHouseAccessStamps.validate(schema.type, stamps)
+        val active = stamps.filter { it.from < it.until }
+        if (active.isEmpty()) {
+            return 0
+        }
+        prepare()
+        val table = schema.qualified(schema.state)
+        val refs = active.mapTo(LinkedHashSet(active.size)) { it.ref }
+        return inserting.withLock {
+            val current = statements.stateRows(schema.database, schema.state, refs)
+            val updates = ClickHouseAccessStamps.prepareUpdates(schema.type, current, active)
+            if (updates.isEmpty()) {
+                return@withLock 0
+            }
+            ClickHouseAccessStamps.forEachBatch(updates, batchSize, maxBatchBytes) { chunk ->
+                val token = ClickHouseAccessStamps.tokenOf(chunk, clock(), stampSeq.incrementAndGet(), instanceId)
+                insertChecked(table, token) { output ->
+                    chunk.forEach { output.write(it.bytes) }
+                }
+            }
+            updates.size
+        }
+    }
+
+    private suspend fun insertChecked(table: String, token: String, write: (OutputStream) -> Unit) {
+        val failure = try {
+            statements.insert(table, token, write)
+            return
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (unavailable: StorageUnavailableException) {
+            unavailable
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Non-transient insert errors trigger immediate DDL recheck.
+            other: Exception,
+        ) {
+            if (ddl.checks && !ClickHouseFailures.isUnavailable(other)) {
+                checkedAt = null
+            }
+            other
+        }
+        throw failure
     }
 
     /**
@@ -486,6 +534,8 @@ class ClickHouseSink internal constructor(
 
         /** How long the Sink writes before it checks its tables again. */
         val DEFAULT_RECHECK: Duration = 15.minutes
+
+        private const val INSTANCE_ID_LENGTH = 8
 
         private val logger = KotlinLogging.logger {}
 

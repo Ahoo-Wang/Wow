@@ -103,6 +103,17 @@ class AccessCapabilitiesNodeTest {
         }
 
     @Test
+    fun `a state-only stamping sink does not satisfy an external events store capability check`() {
+        val search = EventsSources { EventsSource.Store("search") }
+        val stateOnly = SubscriptionFactory { context ->
+            context.models.forEach { model -> context.accessWalking?.target(model.type, StateOnlyStamps) }
+            emptyList()
+        }
+        assertThrows<IllegalStateException> { node(inner, search, stateOnly) }.message.assert()
+            .contains("shop.cart", "whose Sink", "no AccessStamps")
+    }
+
+    @Test
     fun `Wow's in-memory log keeps the attributes current, and is not refused`(): Unit = runBlocking {
         val node = node(inner, fromLogs)
         try {
@@ -135,6 +146,13 @@ class AccessCapabilitiesNodeTest {
 
     /** A Sink's stamps that write nothing: what the check asks is that a Sink of the type stamps. */
     private object NoStamps : AccessStamps {
+        override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int) = 0
+    }
+
+    /** A current-state-only Sink (such as ClickHouseSink) that does not stamp events history. */
+    private object StateOnlyStamps : AccessStamps {
+        override val stampsHistory: Boolean get() = false
+
         override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int) = 0
     }
 }

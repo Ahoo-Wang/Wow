@@ -192,8 +192,11 @@ class AccessWalking(
         targets[type]?.forEach { it.forget(type) }
     }
 
-    /** Whether a store besides the log stamps [type]'s history ([target]): a Sink that indexes its streams. */
-    fun targeted(type: AggregateType): Boolean = !targets[type].isNullOrEmpty()
+    /**
+     * Whether a store besides the log stamps [type]'s history ([target]): a Sink that indexes its streams, excluding
+     * targets that stamp only the current state ([AccessStamps.stampsHistory]).
+     */
+    fun targeted(type: AggregateType): Boolean = targets[type].orEmpty().any { it.stampsHistory }
 
     /** [type]'s log as its store gives it, before the hand-over wraps it: what stamps and walks its history. */
     fun logOf(type: AggregateType): EventLog? = logOf.invoke(type)
