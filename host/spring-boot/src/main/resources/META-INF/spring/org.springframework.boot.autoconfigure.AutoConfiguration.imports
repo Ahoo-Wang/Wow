@@ -1,6 +1,7 @@
 me.ahoo.wow.spring.boot.store.DataSourceAutoConfiguration
 me.ahoo.wow.spring.boot.store.MongoPoolAutoConfiguration
 me.ahoo.wow.spring.boot.store.MongoClientAutoConfiguration
+me.ahoo.wow.spring.boot.store.ClickHouseClientAutoConfiguration
 me.ahoo.wow.spring.boot.WowAutoConfiguration
 me.ahoo.wow.spring.boot.query.QueryAutoConfiguration
 me.ahoo.wow.spring.boot.transport.InMemoryTopicsAutoConfiguration
