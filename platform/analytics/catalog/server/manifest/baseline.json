@@ -13,7 +13,7 @@
       "description" : "A wide table over the catalog's sources: its definition, its versions and where each is published",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.dataset",
-        "fingerprint" : "6f366dbf4b51b9df"
+        "fingerprint" : "50a18cb67c109434"
       },
       "snapshot" : {
         "enabled" : true
@@ -29,6 +29,17 @@
           "path" : "/analytics-catalog/dataset/{id}/approve-dataset-publication"
         } ],
         "description" : "Approve the requested publication of a dataset"
+      }, {
+        "name" : "ConfigureDatasetDistribution",
+        "aliases" : [ ],
+        "schema" : "#/$defs/analytics-catalog.dataset.ConfigureDatasetDistribution",
+        "creation" : "none",
+        "produces" : [ "DatasetDistributionConfigured" ],
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/analytics-catalog/dataset/{id}/configure-dataset-distribution"
+        } ],
+        "description" : "Configure a dataset's distribution policy"
       }, {
         "name" : "DraftDataset",
         "aliases" : [ ],
@@ -55,6 +66,17 @@
         } ],
         "internal" : true,
         "description" : "Drop a retired dataset's views"
+      }, {
+        "name" : "PromoteDatasetChannel",
+        "aliases" : [ ],
+        "schema" : "#/$defs/analytics-catalog.dataset.PromoteDatasetChannel",
+        "creation" : "none",
+        "produces" : [ "DatasetChannelPromoted" ],
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/analytics-catalog/dataset/{id}/promote-dataset-channel"
+        } ],
+        "description" : "Promote a compiled dataset version to a distribution channel"
       }, {
         "name" : "PublishDataset",
         "aliases" : [ ],
@@ -134,6 +156,18 @@
         "system" : true
       } ],
       "events" : [ {
+        "name" : "DatasetChannelPromoted",
+        "aliases" : [ ],
+        "revision" : 1,
+        "schema" : "#/$defs/analytics-catalog.dataset.DatasetChannelPromoted",
+        "description" : "A dataset's distribution channel was promoted"
+      }, {
+        "name" : "DatasetDistributionConfigured",
+        "aliases" : [ ],
+        "revision" : 1,
+        "schema" : "#/$defs/analytics-catalog.dataset.DatasetDistributionConfigured",
+        "description" : "A dataset's distribution policy was configured"
+      }, {
         "name" : "DatasetDrafted",
         "aliases" : [ ],
         "revision" : 1,
@@ -1100,6 +1134,9 @@
             "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDefinition"
           } ]
         },
+        "distribution" : {
+          "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDistribution"
+        },
         "dropped" : {
           "type" : "boolean"
         },
@@ -1163,13 +1200,24 @@
           }
         }
       },
-      "required" : [ "context", "current", "dropped", "exists", "name", "problems", "requestReasons", "sources", "status", "stillServing", "versions" ],
+      "required" : [ "context", "current", "distribution", "dropped", "exists", "name", "problems", "requestReasons", "sources", "status", "stillServing", "versions" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState"
     },
     "analytics-catalog.dataset.ApproveDatasetPublication" : {
       "type" : "object",
       "title" : "Approve the requested publication of a dataset",
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication"
+    },
+    "analytics-catalog.dataset.ConfigureDatasetDistribution" : {
+      "type" : "object",
+      "properties" : {
+        "distribution" : {
+          "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDistribution"
+        }
+      },
+      "required" : [ "distribution" ],
+      "title" : "Configure a dataset's distribution policy",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.ConfigureDatasetDistribution"
     },
     "analytics-catalog.dataset.DatasetArtifact" : {
       "type" : "object",
@@ -1290,6 +1338,25 @@
       "required" : [ "context", "database", "ddl", "fields", "name", "scope", "sources", "version", "view" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact"
     },
+    "analytics-catalog.dataset.DatasetChannelPromoted" : {
+      "type" : "object",
+      "properties" : {
+        "channel" : {
+          "type" : "string"
+        },
+        "previousVersion" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int32"
+        },
+        "version" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "channel", "version" ],
+      "title" : "A dataset's distribution channel was promoted",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetChannelPromoted"
+    },
     "analytics-catalog.dataset.DatasetDefinition" : {
       "type" : "object",
       "properties" : {
@@ -1390,6 +1457,72 @@
       },
       "required" : [ "columns", "sources", "subject" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
+    },
+    "analytics-catalog.dataset.DatasetDistribution" : {
+      "type" : "object",
+      "properties" : {
+        "appOverrides" : {
+          "type" : "object",
+          "additionalProperties" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "channels" : {
+          "type" : "object",
+          "additionalProperties" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "servingMode" : {
+          "type" : "string",
+          "enum" : [ "CATALOG_HOSTED", "APP_EMBEDDED" ],
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetServingMode"
+        },
+        "targets" : {
+          "type" : "object",
+          "properties" : {
+            "apps" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              },
+              "uniqueItems" : true
+            },
+            "catalogHosted" : {
+              "type" : "boolean"
+            },
+            "contexts" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              },
+              "uniqueItems" : true
+            },
+            "tags" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              },
+              "uniqueItems" : true
+            }
+          },
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets"
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution"
+    },
+    "analytics-catalog.dataset.DatasetDistributionConfigured" : {
+      "type" : "object",
+      "properties" : {
+        "distribution" : {
+          "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDistribution"
+        }
+      },
+      "required" : [ "distribution" ],
+      "title" : "A dataset's distribution policy was configured",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured"
     },
     "analytics-catalog.dataset.DatasetDrafted" : {
       "type" : "object",
@@ -1598,6 +1731,21 @@
       "type" : "object",
       "title" : "Drop a retired dataset's views",
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DropDatasetViews"
+    },
+    "analytics-catalog.dataset.PromoteDatasetChannel" : {
+      "type" : "object",
+      "properties" : {
+        "channel" : {
+          "type" : "string"
+        },
+        "version" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "channel", "version" ],
+      "title" : "Promote a compiled dataset version to a distribution channel",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.PromoteDatasetChannel"
     },
     "analytics-catalog.dataset.PublishDataset" : {
       "type" : "object",

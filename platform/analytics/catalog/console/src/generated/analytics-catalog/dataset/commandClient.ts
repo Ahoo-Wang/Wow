@@ -2,7 +2,7 @@
 
 import { CommandClient, type CommandOptions, type CommandResult, type CommandResultStream, type CreateCommandOptions, type WowClientOptions } from '@ahoo-wang/wow-client';
 import { AnalyticsCatalogManifest } from '../manifest.js';
-import type { ApproveDatasetPublication, DraftDataset, PublishDataset, RefuseDatasetPublication, RetireDataset, ReviseDataset, RollbackDataset } from '../types.js';
+import type { ApproveDatasetPublication, ConfigureDatasetDistribution, DraftDataset, PromoteDatasetChannel, PublishDataset, RefuseDatasetPublication, RetireDataset, ReviseDataset, RollbackDataset } from '../types.js';
 
 /** Sends the commands of `analytics-catalog.dataset` by its service's routes (`AnalyticsCatalogManifest`). Each method answers the result its wait plan ends with, as `CommandClient.wait` does: the server's default plan unless the options give one, `{ wait: WaitPlan.ACCEPTED }` to answer once it is accepted. A rejected command rejects with a `CommandRejectedError`; anything else that did not succeed with a `WowProblemError`. */
 export class DatasetCommandClient {
@@ -29,6 +29,20 @@ export class DatasetCommandClient {
   }
 
   /**
+   * Configure a dataset's distribution policy
+   * `ConfigureDatasetDistribution`: `POST /analytics-catalog/dataset/{id}/configure-dataset-distribution`.
+   * Produces `DatasetDistributionConfigured`.
+   */
+  configureDatasetDistribution(id: string, body: ConfigureDatasetDistribution, options?: CommandOptions): Promise<CommandResult> {
+    return this.commands.wait({ ...options, command: 'analytics-catalog.dataset.ConfigureDatasetDistribution', body, aggregateId: id });
+  }
+
+  /** `ConfigureDatasetDistribution`, answered as one result per hop of its wait (`text/event-stream`). */
+  configureDatasetDistributionStream(id: string, body: ConfigureDatasetDistribution, options?: CommandOptions): Promise<CommandResultStream> {
+    return this.commands.stream({ ...options, command: 'analytics-catalog.dataset.ConfigureDatasetDistribution', body, aggregateId: id });
+  }
+
+  /**
    * Draft a dataset over the catalog's sources
    * `DraftDataset`: `POST /analytics-catalog/dataset/{id}/draft-dataset`, `POST /analytics-catalog/dataset/draft-dataset`.
    * Creates the aggregate.
@@ -41,6 +55,20 @@ export class DatasetCommandClient {
   /** `DraftDataset`, answered as one result per hop of its wait (`text/event-stream`). */
   draftDatasetStream(body: DraftDataset, options?: CreateCommandOptions): Promise<CommandResultStream> {
     return this.commands.stream({ ...options, command: 'analytics-catalog.dataset.DraftDataset', body });
+  }
+
+  /**
+   * Promote a compiled dataset version to a distribution channel
+   * `PromoteDatasetChannel`: `POST /analytics-catalog/dataset/{id}/promote-dataset-channel`.
+   * Produces `DatasetChannelPromoted`.
+   */
+  promoteDatasetChannel(id: string, body: PromoteDatasetChannel, options?: CommandOptions): Promise<CommandResult> {
+    return this.commands.wait({ ...options, command: 'analytics-catalog.dataset.PromoteDatasetChannel', body, aggregateId: id });
+  }
+
+  /** `PromoteDatasetChannel`, answered as one result per hop of its wait (`text/event-stream`). */
+  promoteDatasetChannelStream(id: string, body: PromoteDatasetChannel, options?: CommandOptions): Promise<CommandResultStream> {
+    return this.commands.stream({ ...options, command: 'analytics-catalog.dataset.PromoteDatasetChannel', body, aggregateId: id });
   }
 
   /**

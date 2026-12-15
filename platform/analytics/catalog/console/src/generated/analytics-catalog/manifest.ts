@@ -13,7 +13,9 @@ export const AnalyticsCatalogManifest: RoutingManifest = {
           name: 'dataset',
           commands: [
             { name: 'ApproveDatasetPublication', routes: [{ method: 'POST', path: '/analytics-catalog/dataset/{id}/approve-dataset-publication' }] },
+            { name: 'ConfigureDatasetDistribution', routes: [{ method: 'POST', path: '/analytics-catalog/dataset/{id}/configure-dataset-distribution' }] },
             { name: 'DraftDataset', routes: [{ method: 'POST', path: '/analytics-catalog/dataset/{id}/draft-dataset' }, { method: 'POST', path: '/analytics-catalog/dataset/draft-dataset' }] },
+            { name: 'PromoteDatasetChannel', routes: [{ method: 'POST', path: '/analytics-catalog/dataset/{id}/promote-dataset-channel' }] },
             { name: 'PublishDataset', routes: [{ method: 'POST', path: '/analytics-catalog/dataset/{id}/publish-dataset' }] },
             { name: 'RefuseDatasetPublication', routes: [{ method: 'POST', path: '/analytics-catalog/dataset/{id}/refuse-dataset-publication' }] },
             { name: 'RetireDataset', routes: [{ method: 'POST', path: '/analytics-catalog/dataset/{id}/retire-dataset' }] },

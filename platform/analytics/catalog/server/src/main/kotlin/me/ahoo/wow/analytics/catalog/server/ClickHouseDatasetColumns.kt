@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
+import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField
+import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
@@ -51,6 +55,52 @@ internal object ClickHouseDatasetColumns {
         field.types(value)
         field.nullable(unwrap(type, LOW_CARDINALITY).startsWith(NULLABLE))
         if (base.startsWith("Date")) field.semantic(Temporal.Date)
+    }
+
+    /** Translates a ClickHouse column [type] and catalog field metadata into a storage-neutral [PublishedDatasetField]. */
+    fun toField(
+        type: String?,
+        title: String? = null,
+        sensitivity: DatasetSensitivity? = null,
+        reference: DatasetReference? = null,
+    ): PublishedDatasetField {
+        val effectiveSensitivity = sensitivity?.takeIf { it.level != null }
+        val refSemantic = reference?.let { PublishedDatasetSemantic.reference(it.context, it.aggregate) }
+        if (type == null) {
+            return PublishedDatasetField(
+                title = title,
+                semantic = refSemantic,
+                sensitive = effectiveSensitivity,
+            )
+        }
+        val base = base(type)
+        if (TEXT_ARRAY.matches(base)) {
+            return PublishedDatasetField(
+                kind = QueryValueKind.ARRAY,
+                title = title,
+                semantic = refSemantic,
+                items = PublishedDatasetField(
+                    kind = QueryValueKind.SCALAR,
+                    types = listOf(QueryValueType.STRING.value),
+                ),
+                sensitive = effectiveSensitivity,
+            )
+        }
+        val value = valueOf(base)
+            ?: return PublishedDatasetField(
+                title = title,
+                semantic = refSemantic,
+                sensitive = effectiveSensitivity,
+            )
+        val semantic = refSemantic ?: PublishedDatasetSemantic.DATE.takeIf { base.startsWith("Date") }
+        return PublishedDatasetField(
+            kind = QueryValueKind.SCALAR,
+            types = listOf(value.value),
+            nullable = unwrap(type, LOW_CARDINALITY).startsWith(NULLABLE),
+            title = title,
+            semantic = semantic,
+            sensitive = effectiveSensitivity,
+        )
     }
 
     private fun valueOf(base: String): QueryValueType? = when {

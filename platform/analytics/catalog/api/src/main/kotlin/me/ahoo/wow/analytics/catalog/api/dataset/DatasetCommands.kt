@@ -82,3 +82,18 @@ data object ApproveDatasetPublication
 /** Refuses the requested publication of a dataset, for [reason]. */
 @Summary("Refuse the requested publication of a dataset")
 data class RefuseDatasetPublication(val reason: String)
+
+/**
+ * Configures how a dataset is distributed across subscribing applications and channels without recompiling its
+ * warehouse view. Every version referenced by [distribution]'s channels or app overrides must be an already-compiled
+ * version of the dataset.
+ */
+@Summary("Configure a dataset's distribution policy")
+data class ConfigureDatasetDistribution(val distribution: DatasetDistribution)
+
+/**
+ * Points distribution [channel] (such as `stable` or `canary`) to compiled dataset [version] without recompiling its
+ * warehouse view, enabling zero-conflict canary rollout and instant rollback.
+ */
+@Summary("Promote a compiled dataset version to a distribution channel")
+data class PromoteDatasetChannel(val channel: String, val version: Int)

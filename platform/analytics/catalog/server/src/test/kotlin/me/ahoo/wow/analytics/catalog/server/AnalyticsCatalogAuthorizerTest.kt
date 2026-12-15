@@ -17,6 +17,8 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
+import me.ahoo.wow.analytics.catalog.api.dataset.ConfigureDatasetDistribution
+import me.ahoo.wow.analytics.catalog.api.dataset.PromoteDatasetChannel
 import me.ahoo.wow.analytics.catalog.api.source.ApproveSensitivityChange
 import me.ahoo.wow.analytics.catalog.api.source.DraftSource
 import me.ahoo.wow.analytics.catalog.api.source.MarkSourceReviewed
@@ -77,6 +79,28 @@ class AnalyticsCatalogAuthorizerTest {
             .assert().isInstanceOf(Authorization.Denied::class.java)
         (authorizer.authorize(Caller.ANONYMOUS, action(DraftSource::class.java)) as Authorization.Denied)
             .message.assert().startsWith("An anonymous caller")
+
+        // Distribution commands belong to editors and admins, never viewers or approvers.
+        val datasetRef = AnalyticsCatalogContract.Dataset.TYPE.ref("t", "shop.orders")
+        fun datasetAction(type: Class<*>) = CommandAction.of(
+            CommandType.of(
+                "${AnalyticsCatalogContext.NAME}.${AnalyticsCatalogContract.Dataset.NAME}.${type.simpleName}",
+                type,
+            ),
+            datasetRef,
+            Scope.NONE,
+            Creation.NONE,
+        )
+        listOf(ConfigureDatasetDistribution::class.java, PromoteDatasetChannel::class.java).forEach { cmd ->
+            authorizer.authorize(caller(AnalyticsCatalogRoles.EDITOR), datasetAction(cmd))
+                .assert().isEqualTo(Authorization.Allowed)
+            authorizer.authorize(caller(AnalyticsCatalogRoles.ADMIN), datasetAction(cmd))
+                .assert().isEqualTo(Authorization.Allowed)
+            authorizer.authorize(caller(AnalyticsCatalogRoles.VIEWER), datasetAction(cmd))
+                .assert().isInstanceOf(Authorization.Denied::class.java)
+            authorizer.authorize(caller(AnalyticsCatalogRoles.APPROVER), datasetAction(cmd))
+                .assert().isInstanceOf(Authorization.Denied::class.java)
+        }
     }
 
     @Test

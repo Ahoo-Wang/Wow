@@ -61,6 +61,15 @@ export interface CatalogSettings {
 }
 
 
+/**
+ * Configure a dataset's distribution policy
+ * - key: `analytics-catalog.dataset.ConfigureDatasetDistribution`
+ */
+export interface ConfigureDatasetDistribution {
+  distribution: DatasetDistribution;
+}
+
+
 /** - key: `analytics-catalog.dataset.DatasetArtifact` */
 export interface DatasetArtifact {
   approvals?: string[];
@@ -81,6 +90,17 @@ export interface DatasetArtifact {
 }
 
 
+/**
+ * A dataset's distribution channel was promoted
+ * - key: `analytics-catalog.dataset.DatasetChannelPromoted`
+ */
+export interface DatasetChannelPromoted {
+  channel: string;
+  previousVersion?: number | null;
+  version: number;
+}
+
+
 /** - key: `analytics-catalog.dataset.DatasetDefinition` */
 export interface DatasetDefinition {
   columns: { expression?: string | null; from?: string | null; name: string; sensitivity?: null | DatasetSensitivity; title?: string | null; }[];
@@ -90,6 +110,24 @@ export interface DatasetDefinition {
   joins?: { alias: string; kind?: 'INNER' | 'LEFT'; on: { left: string; right: string; }[]; }[];
   sources: { alias: string; sourceId: string; }[];
   subject: string;
+}
+
+
+/** - key: `analytics-catalog.dataset.DatasetDistribution` */
+export interface DatasetDistribution {
+  appOverrides?: Record<string, number>;
+  channels?: Record<string, number>;
+  servingMode?: 'CATALOG_HOSTED' | 'APP_EMBEDDED';
+  targets?: { apps?: string[]; catalogHosted?: boolean; contexts?: string[]; tags?: string[]; };
+}
+
+
+/**
+ * A dataset's distribution policy was configured
+ * - key: `analytics-catalog.dataset.DatasetDistributionConfigured`
+ */
+export interface DatasetDistributionConfigured {
+  distribution: DatasetDistribution;
 }
 
 
@@ -198,6 +236,7 @@ export interface DatasetState {
   context: string;
   current: number;
   definition?: null | DatasetDefinition;
+  distribution: DatasetDistribution;
   dropped: boolean;
   readonly exists: boolean;
   name: string;
@@ -260,6 +299,16 @@ export interface FieldSensitivity {
  * - key: `analytics-catalog.source.MarkSourceReviewed`
  */
 export type MarkSourceReviewed = Record<string, never>;
+
+/**
+ * Promote a compiled dataset version to a distribution channel
+ * - key: `analytics-catalog.dataset.PromoteDatasetChannel`
+ */
+export interface PromoteDatasetChannel {
+  channel: string;
+  version: number;
+}
+
 
 /**
  * Publish the dataset's definition as its next version

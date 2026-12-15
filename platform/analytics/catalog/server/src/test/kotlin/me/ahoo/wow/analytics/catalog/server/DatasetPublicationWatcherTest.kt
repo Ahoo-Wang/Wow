@@ -25,6 +25,9 @@ import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
@@ -270,6 +273,22 @@ class DatasetPublicationWatcherTest {
         }
 
     @Test
+    fun `a dataset with catalogHosted false should not be served on the catalog node and should be removed if previously served`(): Unit =
+        runBlocking {
+            rows = listOf(row("orders", 1, at = now))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[AggregateType("shop", "orders")].assert().isNotNull()
+
+            now += 1_000
+            rows = listOf(row("orders", 1, at = now, catalogHosted = false))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[AggregateType("shop", "orders")].assert().isNull()
+
+            // Already removed: syncing again is a no-op.
+            watcher.sync().assert().isEqualTo(0)
+        }
+
+    @Test
     fun `the watcher should start and stop`() {
         rows = emptyList()
         watcher.start()
@@ -303,12 +322,20 @@ class DatasetPublicationWatcherTest {
         retired: Boolean = false,
         revision: Boolean? = null,
         context: String = "shop",
+        catalogHosted: Boolean = true,
     ): Snapshot<DatasetState> {
         val definition =
             DatasetDefinition(listOf(DatasetSource("o", "s")), "o", listOf(DatasetColumn("phone", from = "o.p")))
         val state = DatasetState().apply {
             onSourcing(DatasetDrafted(context, name, definition, listOf("s")))
             (1..version).forEach { onSourcing(DatasetPublished(artifact(name, it, context), definition)) }
+            if (!catalogHosted) {
+                onSourcing(
+                    DatasetDistributionConfigured(
+                        DatasetDistribution(targets = DatasetDistributionTargets(catalogHosted = false)),
+                    ),
+                )
+            }
             if (retired) onSourcing(DatasetRetired(version))
             revision?.let { onSourcing(DatasetNeedsRevision(listOf("a source changed"), serving = it)) }
         }

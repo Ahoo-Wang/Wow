@@ -3,19 +3,19 @@
   "files": {
     "analytics-catalog/client.ts": "15939c3e58596ddd988cba6304648603b7830ef6e0e758e415dad0a2b66ae084",
     "analytics-catalog/contract.ts": "7ec110ff31fbec5fb8f8c7a01c1bb0076b57ad77ee22bd2eb1ce165679455c61",
-    "analytics-catalog/dataset/aggregate.ts": "db487f863e05ecbc8ef982d163ba2ada6e9148eeb80b2d42e8507c9b1c40888f",
-    "analytics-catalog/dataset/commandClient.ts": "60b196cdba54a5fd2daccc78e133b5de654694de629732b9ed968b353ce984cb",
+    "analytics-catalog/dataset/aggregate.ts": "ccd09a59f0b71e282a1dad50b73caf02d69ac57f6a9e4f9fe2a6eb046c679b2a",
+    "analytics-catalog/dataset/commandClient.ts": "8c0d7f8c9b4743e7fc1ecb1f9de7a9b624f1646a805f3735dfbd017fe725cecf",
     "analytics-catalog/dataset/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/dataset/queryClient.ts": "67c0cd91be5c0c5417e7f86e2de3f8c66d041cf5f7aa55e2d6b4df9c6069a2f9",
-    "analytics-catalog/enums.ts": "6359c5eb1ae9b58137a4d8b287942f893ecf086ced3a3701d872cbbe240f0427",
+    "analytics-catalog/enums.ts": "c04fcd03ac6f7490f29c42e09c69d764a681e386b78be3777f824dc447910ca9",
     "analytics-catalog/index.ts": "56d341ecd040265db434cc088428d58ba3f69cd12b6bc0d8c1521588bb4738d2",
-    "analytics-catalog/manifest.ts": "e03f66e6f35dc657b7380ea93897d745efe13f28a4a3f41271e9cccefcc3a238",
+    "analytics-catalog/manifest.ts": "a67f532943d225b538c3eb580123806ab7270785dd3648d8ad5962812869d402",
     "analytics-catalog/routes.ts": "e04965d4d6a2ab75b06e8137f0484a079ee4770b03d66de4660f7f79895be79b",
     "analytics-catalog/source/aggregate.ts": "f534e58f561d2e48bccfe8c54054754f1c6a89126d3a8674bfd9c612a5c5b2b2",
     "analytics-catalog/source/commandClient.ts": "3830f0cf750db93542165250883304c4fdb8c31e3710df3e4e7207ed3c809afd",
     "analytics-catalog/source/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/source/queryClient.ts": "572c9ef845f40a5bc7ebaa5b0aea7dbb52557d614829efeac935cccc0192dfd7",
-    "analytics-catalog/types.ts": "ceb59a490de17817c2d16cb78416218c2d41760a3f0d44a5b9f798286dc93fe6",
+    "analytics-catalog/types.ts": "18b2c670fb0be1b728f7ead9cd0d88a376ce4a2dbabe5446ca782d7036b513cc",
     "index.ts": "8967377c1d9185ff9a38139bfec65c29425ee5689daeeb06d46ab12bfbbce0f0"
   }
 }

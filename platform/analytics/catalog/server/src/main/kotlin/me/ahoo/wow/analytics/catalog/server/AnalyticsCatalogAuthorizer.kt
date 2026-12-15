@@ -73,6 +73,8 @@ class AnalyticsCatalogAuthorizer : CommandAuthorizer {
             AnalyticsCatalogContract.Dataset.Commands.PUBLISH_DATASET to EDITORS,
             AnalyticsCatalogContract.Dataset.Commands.ROLLBACK_DATASET to EDITORS,
             AnalyticsCatalogContract.Dataset.Commands.RETIRE_DATASET to EDITORS,
+            AnalyticsCatalogContract.Dataset.Commands.CONFIGURE_DATASET_DISTRIBUTION to EDITORS,
+            AnalyticsCatalogContract.Dataset.Commands.PROMOTE_DATASET_CHANNEL to EDITORS,
             AnalyticsCatalogContract.Dataset.Commands.APPROVE_DATASET_PUBLICATION to
                 setOf(AnalyticsCatalogRoles.APPROVER),
             AnalyticsCatalogContract.Dataset.Commands.REFUSE_DATASET_PUBLICATION to
