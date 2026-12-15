@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { ROOT, compareVersions, parseVersion } from './project-version.mjs';
-import { distTag } from './publish-npm.mjs';
+import { distTag, newestOfLine } from './publish-npm.mjs';
 
 // What a release of a v* tag publishes, decided once from the tag and every
 // v* tag of the repository, for package-deploy.yml and image-deploy.yml:
@@ -22,14 +22,17 @@ import { distTag } from './publish-npm.mjs';
 // - A pre-release (`-alpha.n`, `-beta.n`, `-rc.n`) keeps its own npm
 //   dist-tag, pushes its images under the version alone and is a GitHub
 //   pre-release, never the latest release.
-// - A floating image tag only ever moves to the highest stable version of its
-//   line among all v* tags, whichever tag the workflow runs on, so a re-run of
-//   an older patch moves none. A stable release also pushes the images under
-//   `<major>.<minor>` when it is the highest stable version of that minor
-//   line. When it is the latest line (the highest stable v* tag, publish-npm.mjs
-//   distTag), npm publishes it under `latest`, the images get `latest` and its
-//   GitHub release is marked latest; a patch to an older line moves none of
-//   them.
+// - A floating image tag or npm dist-tag only ever moves to the highest stable
+//   version of its line among all v* tags, whichever tag the workflow runs on,
+//   so a re-run or late publication of an older patch moves none. A stable
+//   release pushes the images under `<major>.<minor>` when it is the highest
+//   stable version of that minor line. When it is the latest line (the highest
+//   stable v* tag, publish-npm.mjs distTag), npm publishes it under `latest`,
+//   the images get `latest` and its GitHub release is marked latest; the
+//   highest patch of an older line gets `release-<major>.<minor>` and moves
+//   neither `latest`; a superseded older patch gets
+//   `release-<major>.<minor>.<patch>` and moves neither `latest` nor
+//   `release-<major>.<minor>`.
 
 /** The GitHub release notes template of each kind of release. */
 export const NOTES = {
@@ -83,21 +86,6 @@ export function releasePlan(ref, tags) {
     ],
     notes: prerelease ? NOTES.prerelease : NOTES.stable,
   };
-}
-
-/** Whether no stable v* tag of [release]'s minor line is higher than it. */
-function newestOfLine(release, tags) {
-  return tags
-    .filter(tag => tag.startsWith('v'))
-    .map(parseVersion)
-    .filter(
-      other =>
-        other &&
-        other.prerelease === undefined &&
-        other.major === release.major &&
-        other.minor === release.minor,
-    )
-    .every(other => compareVersions(release, other) >= 0);
 }
 
 /** The plan as the `key=value` lines of a step's outputs. */

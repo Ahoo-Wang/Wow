@@ -125,37 +125,51 @@ test('both release workflows take their decisions from the plan', () => {
 
 test('a floating tag moves only to the highest stable version of its line', () => {
   const tags = [...TAGS, 'v10.0.0', 'v10.0.1', 'v10.0.2', 'v10.1.0', 'v10.1.1'];
-  // A re-run of an older patch of the latest line: its version alone.
+  // A re-run or late publication of an older patch of the latest line: its
+  // version alone, and a version-pinned npm dist-tag that moves neither latest
+  // nor release-10.1.
   const older = releasePlan('refs/tags/v10.1.0', tags);
   assert.equal(older.lineTag, false);
   assert.equal(older.latest, false);
+  assert.equal(older.npmDistTag, 'release-10.1.0');
   assert.deepEqual(older.imageTags, ['10.1.0']);
-  // A re-run of an older patch of an older line: its version alone.
-  assert.deepEqual(releasePlan('refs/tags/v10.0.1', tags).imageTags, [
-    '10.0.1',
-  ]);
-  // The highest patch of an older line moves that line's tag, not latest.
+  // A re-run or late publication of an older patch of an older line: its
+  // version alone, and release-10.0.1 rather than release-10.0.
+  const olderLinePatch = releasePlan('refs/tags/v10.0.1', tags);
+  assert.equal(olderLinePatch.lineTag, false);
+  assert.equal(olderLinePatch.latest, false);
+  assert.equal(olderLinePatch.npmDistTag, 'release-10.0.1');
+  assert.deepEqual(olderLinePatch.imageTags, ['10.0.1']);
+  // The highest patch of an older line moves that line's tag and release-10.0,
+  // not latest.
   const patch = releasePlan('refs/tags/v10.0.2', tags);
   assert.equal(patch.lineTag, true);
+  assert.equal(patch.latest, false);
+  assert.equal(patch.npmDistTag, 'release-10.0');
   assert.deepEqual(patch.imageTags, ['10.0.2', '10.0']);
   // The highest patch of the latest line moves both, re-run or not.
-  assert.deepEqual(releasePlan('refs/tags/v10.1.1', tags).imageTags, [
-    '10.1.1',
-    '10.1',
-    'latest',
-  ]);
+  const newest = releasePlan('refs/tags/v10.1.1', tags);
+  assert.equal(newest.lineTag, true);
+  assert.equal(newest.latest, true);
+  assert.equal(newest.npmDistTag, 'latest');
+  assert.deepEqual(newest.imageTags, ['10.1.1', '10.1', 'latest']);
   // A pre-release of a line moves none, nor holds its stable versions back.
-  const rc = [...tags, 'v10.1.2-rc.1'];
+  const rc = [...tags, 'v10.1.2-rc.1', 'v10.0.3-rc.1'];
   assert.deepEqual(releasePlan('refs/tags/v10.1.2-rc.1', rc).imageTags, [
     '10.1.2-rc.1',
   ]);
+  assert.equal(releasePlan('refs/tags/v10.1.2-rc.1', rc).npmDistTag, 'next');
   assert.deepEqual(releasePlan('refs/tags/v10.1.1', rc).imageTags, [
     '10.1.1',
     '10.1',
     'latest',
   ]);
+  assert.equal(releasePlan('refs/tags/v10.1.1', rc).npmDistTag, 'latest');
+  assert.equal(releasePlan('refs/tags/v10.0.2', rc).npmDistTag, 'release-10.0');
   assert.deepEqual(
-    outputLines(older).filter(line => /^(line-tag|image-tags)=/.test(line)),
-    ['line-tag=false', 'image-tags=10.1.0'],
+    outputLines(older).filter(line =>
+      /^(line-tag|npm-dist-tag|image-tags)=/.test(line),
+    ),
+    ['line-tag=false', 'npm-dist-tag=release-10.1.0', 'image-tags=10.1.0'],
   );
 });

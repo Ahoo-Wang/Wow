@@ -44,11 +44,14 @@ import {
 // - Only PUBLISHED packages go out; private packages never do.
 // - A package whose version is already on npm is skipped, so a failed run can
 //   be re-run after Maven succeeded.
-// - The latest release line gets the `latest` dist-tag; a patch to an older
-//   line gets `release-<major>.<minor>` so it does not move `latest`. A
-//   pre-release never gets `latest`: `x.y.z-alpha.n` goes out under `alpha`,
-//   `-beta.n` under `beta`, anything else (`-rc.n`) under `next` (D217), and
-//   publishArgs refuses `latest` for a version with a pre-release suffix.
+// - The latest release line gets the `latest` dist-tag; the highest stable
+//   patch of an older minor line gets `release-<major>.<minor>` so it does not
+//   move `latest`; an older patch superseded by a higher stable patch on its
+//   own line gets `release-<major>.<minor>.<patch>` so it moves neither
+//   `latest` nor `release-<major>.<minor>`. A pre-release never gets `latest`:
+//   `x.y.z-alpha.n` goes out under `alpha`, `-beta.n` under `beta`, anything
+//   else (`-rc.n`) under `next` (D217), and publishArgs refuses `latest` for a
+//   version with a pre-release suffix.
 // - In CI, npm authenticates through OIDC trusted publishing and attaches
 //   provenance; no token is involved.
 
@@ -144,10 +147,30 @@ export function requireDistTag(version, tag) {
   return tag;
 }
 
+/** Whether no stable v* tag of `release`'s minor line is higher than it. */
+export function newestOfLine(release, tags) {
+  return tags
+    .filter(tag => tag.startsWith('v'))
+    .map(parseVersion)
+    .filter(
+      other =>
+        other &&
+        other.prerelease === undefined &&
+        other.major === release.major &&
+        other.minor === release.minor,
+    )
+    .every(other => compareVersions(release, other) >= 0);
+}
+
 /**
- * The dist-tag for a version, given the repository's tags. The highest x.y.z
- * `v*` tag is the latest line; releasing below it is a patch to an older line.
- * npm refuses dist-tags that parse as semver ranges (`v9.0` does), hence the
+ * The dist-tag for a version, given the repository's tags. A floating dist-tag
+ * (`latest`, `release-X.Y`) only ever moves to the highest stable version of
+ * its line among all `v*` tags: the highest stable `v*` tag overall gets
+ * `latest`, the highest stable tag of an older minor line gets
+ * `release-<major>.<minor>`, and an older patch superseded by a higher stable
+ * tag of its own line gets `release-<major>.<minor>.<patch>` so publishing it
+ * late moves neither `latest` nor `release-<major>.<minor>`. npm refuses
+ * dist-tags that parse as semver ranges (`v9.0` or `9.0.1` do), hence the
  * `release-` prefix.
  */
 export function distTag(version, tags) {
@@ -161,9 +184,10 @@ export function distTag(version, tags) {
     .filter(parsed => parsed && parsed.prerelease === undefined)
     .sort(compareVersions)
     .at(-1);
-  return !highest || compareVersions(release, highest) >= 0
-    ? 'latest'
-    : `release-${release.major}.${release.minor}`;
+  if (!highest || compareVersions(release, highest) >= 0) return 'latest';
+  return newestOfLine(release, tags)
+    ? `release-${release.major}.${release.minor}`
+    : `release-${release.major}.${release.minor}.${release.patch}`;
 }
 
 /** Runs npm and returns stdout; a failure carries npm's stderr. */
