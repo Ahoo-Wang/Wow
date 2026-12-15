@@ -181,25 +181,26 @@ class MongoTailReadsBatchUnionTest {
     }
 
     @Test
-    fun `headOf and headsOf merge maximum sequences across multiple collections and partition chunks`() {
+    fun `headOf and headsOf merge maximum sequences across multiple collections with zero aggregates`() {
         val harness = Harness(count = 5, maxUnions = 2)
-        // headOf(0): counter reserved = 20, active in collections 0, 2, 4 -> single-partition hinted finds merge max 14.
+        // headOf(0): counter reserved = 20, active in collections 0, 2, 4 -> Step A misses exact 20,
+        // Step B single-partition hinted finds merge max 14.
         harness.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 20L))
         harness.registryResponses.add(emptyList())
         harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0))
         harness.distinctResponses[harness.names[2]] = mutableListOf(listOf(0))
         harness.distinctResponses[harness.names[4]] = mutableListOf(listOf(0))
-        harness.collectionFindResponses[harness.names[0]] = mutableListOf(Document(SEQUENCE, 3L))
-        harness.collectionFindResponses[harness.names[2]] = mutableListOf(Document(SEQUENCE, 9L))
-        harness.collectionFindResponses[harness.names[4]] = mutableListOf(Document(SEQUENCE, 14L))
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(emptyList(), listOf(Document(SEQUENCE, 3L)))
+        harness.collectionFindResponses[harness.names[2]] = mutableListOf(emptyList(), listOf(Document(SEQUENCE, 9L)))
+        harness.collectionFindResponses[harness.names[4]] = mutableListOf(emptyList(), listOf(Document(SEQUENCE, 14L)))
 
         harness.reads.headOf(0).assert().isEqualTo(14L)
         harness.counterPipelines.assert().isEmpty()
+        harness.collectionPipelines.assert().isEmpty()
 
-        // headsOf(listOf(0, 1, 2)) with maxUnions = 2:
-        // Collection 0 has active partitions [0, 1, 2] -> chunk [0, 1] (aggregate with 1 $unionWith) + chunk [2] (find).
-        // Collection 2 has active partitions [0, 1] -> chunk [0, 1] (aggregate with 1 $unionWith).
-        // Collection 4 has active partition [0] -> single-partition find.
+        // headsOf(listOf(0, 1, 2)):
+        // Step A exact probe on coll0 hits p2 = 20 immediately; p0 and p1 miss Step A across active collections
+        // and fall back to Step B single-partition hinted finds (zero $unionWith / aggregate calls).
         harness.counterFindResponses += listOf(
             Document(ID, 0).append(SEQUENCE, 20L),
             Document(ID, 1).append(SEQUENCE, 20L),
@@ -209,25 +210,24 @@ class MongoTailReadsBatchUnionTest {
         harness.distinctResponses[harness.names[0]] = mutableListOf(listOf(0, 1, 2))
         harness.distinctResponses[harness.names[2]] = mutableListOf(listOf(0, 1))
         harness.distinctResponses[harness.names[4]] = mutableListOf(listOf(0))
-        harness.collectionResponses[harness.names[0]] = mutableListOf(
-            listOf(
-                Document(PARTITION, 0).append(SEQUENCE, 4L),
-                Document(PARTITION, 1).append(SEQUENCE, 10L),
-            ),
+        harness.collectionFindResponses[harness.names[0]] = mutableListOf(
+            listOf(Document(PARTITION, 2).append(SEQUENCE, 20L)),
+            listOf(Document(SEQUENCE, 4L)),
+            listOf(Document(SEQUENCE, 10L)),
         )
-        harness.collectionFindResponses[harness.names[0]] = mutableListOf(Document(SEQUENCE, 5L))
-        harness.collectionResponses[harness.names[2]] = mutableListOf(
-            listOf(
-                Document(PARTITION, 0).append(SEQUENCE, 7L),
-                Document(PARTITION, 1).append(SEQUENCE, 6L),
-            ),
+        harness.collectionFindResponses[harness.names[2]] = mutableListOf(
+            emptyList(),
+            listOf(Document(SEQUENCE, 7L)),
+            listOf(Document(SEQUENCE, 6L)),
         )
-        harness.collectionFindResponses[harness.names[4]] = mutableListOf(Document(SEQUENCE, 12L))
+        harness.collectionFindResponses[harness.names[4]] = mutableListOf(
+            emptyList(),
+            listOf(Document(SEQUENCE, 12L)),
+        )
 
-        harness.reads.headsOf(listOf(0, 1, 2)).assert().isEqualTo(mapOf(0 to 12L, 1 to 10L, 2 to 5L))
+        harness.reads.headsOf(listOf(0, 1, 2)).assert().isEqualTo(mapOf(0 to 12L, 1 to 10L, 2 to 20L))
         harness.counterPipelines.assert().isEmpty()
-        // Per-collection aggregation stays within 4 base stages + (maxUnions - 1) $unionWith stages = 5.
-        harness.collectionPipelines.values.flatten().forEach { it.size.assert().isLessThanOrEqualTo(5) }
+        harness.collectionPipelines.assert().isEmpty()
     }
 
     @Test
@@ -314,7 +314,7 @@ class MongoTailReadsBatchUnionTest {
         val registryResponses = ArrayDeque<List<Document>>()
         val counterPipelines = ArrayList<List<Bson>>()
         val collectionResponses = HashMap<String, MutableList<List<Document>>>()
-        val collectionFindResponses = HashMap<String, MutableList<Document?>>()
+        val collectionFindResponses = HashMap<String, MutableList<List<Document>>>()
         val distinctResponses = HashMap<String, MutableList<List<Int>>>()
         val collectionPipelines = HashMap<String, MutableList<List<Bson>>>()
 
@@ -349,8 +349,8 @@ class MongoTailReadsBatchUnionTest {
                         distinctIterableOf(distinctResponses[colName]?.removeFirstOrNull().orEmpty())
                     }
                     every { find(any<Bson>()) } answers {
-                        val doc = collectionFindResponses[colName]?.removeFirstOrNull()
-                        findIterableOf(listOfNotNull(doc))
+                        val docs = collectionFindResponses[colName]?.removeFirstOrNull().orEmpty()
+                        findIterableOf(docs)
                     }
                     every { aggregate(any<List<Bson>>()) } answers {
                         collectionPipelines.getOrPut(colName) { ArrayList() } += firstArg<List<Bson>>()

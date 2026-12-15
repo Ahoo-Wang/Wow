@@ -262,7 +262,7 @@ class ClickHouseWarehouseCatalog(
         const val FORMAT: Int = 1
 
         /** How long a database's `wow_catalog` existence and trustworthiness check stays cached. */
-        val DEFAULT_METADATA_TTL: Duration = Duration.ofSeconds(60)
+        val DEFAULT_METADATA_TTL: Duration = Duration.ofMinutes(5)
         private const val WRITER = "writer"
         private const val DECLARED_PATHS = "declared_paths"
         private const val ACCESS_ATTRIBUTES = "access_attributes"
