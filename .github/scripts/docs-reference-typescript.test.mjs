@@ -354,10 +354,14 @@ test('the compatibility page lists the packages’ experimental declarations by 
       ),
     ),
   );
+  const datasetClient = experimental.filter(
+    ({ entry, name }) =>
+      entry === '@ahoo-wang/wow-client' && name === 'DatasetClient',
+  );
   const page = withExperimental(
     `# Page\n\n${BEGIN}\nstale\n${END}\n\nAfter.\n`,
     'en',
-    experimental.slice(0, 1),
+    datasetClient,
     'page.md',
   );
   assert.match(
