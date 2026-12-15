@@ -54,6 +54,8 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.schema.QueryValueType` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.QuerySemanticType` | interface | `wow-query` |
 | `me.ahoo.wow.query.schema.Temporal` | interface | `wow-query` |
+| `me.ahoo.wow.postgres.query.PostgresDatasetOptions` | class | `wow-postgres` |
+| `me.ahoo.wow.postgres.query.PostgresDatasetBindings` | class | `wow-postgres` |
 | `me.ahoo.wow.clickhouse.ClickHouseClients` | object | `wow-clickhouse` |
 | `me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings` | class | `wow-clickhouse` |
 | `me.ahoo.wow.clickhouse.query.ClickHouseDatasetOptions` | class | `wow-clickhouse` |

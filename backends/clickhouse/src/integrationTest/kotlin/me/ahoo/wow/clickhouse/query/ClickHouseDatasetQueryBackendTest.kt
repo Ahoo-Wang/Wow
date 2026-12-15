@@ -43,6 +43,7 @@ import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.LONG_LIST_REFUSED
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
+import java.time.Duration
 
 /** The dataset TCK on ClickHouse. */
 class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
@@ -50,6 +51,12 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
 
     override fun createDatasetBindings(): QueryBindings<QueryDataset> =
         ClickHouseDatasetBindings(ClickHouseContainers.client)
+
+    override fun createDatasetBindings(metadataTtl: Duration): QueryBindings<QueryDataset> =
+        ClickHouseDatasetBindings(
+            ClickHouseContainers.client,
+            ClickHouseDatasetOptions(database = ClickHouseContainers.DATABASE, metadataTtl = metadataTtl),
+        )
 
     override suspend fun createTable(table: DatasetTable): ObjectNode {
         ClickHouseContainers.load(table)

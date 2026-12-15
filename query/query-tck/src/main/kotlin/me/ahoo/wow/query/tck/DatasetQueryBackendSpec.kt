@@ -13,29 +13,68 @@
 
 package me.ahoo.wow.query.tck
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.toList
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.PagedQuery
+import me.ahoo.wow.api.query.QueryErrorCodes
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.QueryBindings
+import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.backend.list
+import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetLineage
+import me.ahoo.wow.query.dataset.QueryDatasetSource
+import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
+import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
+import me.ahoo.wow.query.schema.QueryMask
+import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QuerySchemaCatalog
+import me.ahoo.wow.query.schema.QuerySchemaException
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QuerySensitivityPolicy
+import me.ahoo.wow.query.schema.QueryValueType
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
+import java.time.Duration
 import java.time.Instant
+import kotlin.math.sqrt
 
 /**
  * The dataset backend contract (the 9.x `DatasetQueryBackendSpec` of wow-tck): every dataset query
@@ -72,6 +111,256 @@ abstract class DatasetQueryBackendSpec : DatasetMatrixCases() {
             CountQuery(MatchAllFilter),
             QueryCaller.IN_PROCESS
         ).assert().isEqualTo(CountResult(6, exact = true))
+        Unit
+    }
+
+    @Test
+    fun `variance, stddev and percentile aggregate values and return null on empty input`() = blocking {
+        val spread = target(SPREAD)
+        val value = QueryField("value")
+        val summary = spread.aggregate(
+            AggregationQuery(
+                metrics = listOf(
+                    numeric(AggregationFunction.VARIANCE, value, "variance"),
+                    numeric(AggregationFunction.STDDEV, value, "stddev"),
+                    AggregationMetric.Percentile(AggregationExpression.Field(value), 50.0, "p50"),
+                    AggregationMetric.Percentile(AggregationExpression.Field(value), 90.0, "p90"),
+                ),
+            ),
+        ).single()
+        // Values: 10, 20, 30, 40, 50 -> mean=30, population variance=200, population stddev=sqrt(200).
+        (summary.path("variance").doubleValue() - 200.0).assert().isBetween(-EPSILON, EPSILON)
+        (summary.path("stddev").doubleValue() - sqrt(200.0)).assert().isBetween(-EPSILON, EPSILON)
+        summary.path("p50").doubleValue().assert().isBetween(25.0, 35.0)
+        summary.path("p90").doubleValue().assert().isBetween(40.0, 50.0)
+        val empty = spread.aggregate(
+            AggregationQuery(
+                filter = EqualFilter(TENANT_COLUMN, "missing"),
+                metrics = listOf(
+                    numeric(AggregationFunction.VARIANCE, value, "variance"),
+                    numeric(AggregationFunction.STDDEV, value, "stddev"),
+                    AggregationMetric.Percentile(AggregationExpression.Field(value), 50.0, "p50"),
+                ),
+            ),
+        ).single()
+        empty.path("variance").isNull.assert().isTrue()
+        empty.path("stddev").isNull.assert().isTrue()
+        empty.path("p50").isNull.assert().isTrue()
+        Unit
+    }
+
+    @Test
+    fun `masking protects display and confidential fields and refuses confidential comparisons and aggregations`() =
+        blocking {
+            val storage = createTable(CONTACTS)
+            val dataset = QueryDataset.of(AggregateType(CONTEXT, "contacts_masked")) {
+                tenant(TENANT_COLUMN.path)
+                identity(ID)
+                storage(storage)
+                listOf(ID, TENANT_COLUMN.path, "phone", "secret").forEach { field(it) { types(QueryValueType.STRING) } }
+                sensitive("phone", SensitivityLevel.DISPLAY, QueryMask.Keep.of(suffix = 4))
+                sensitive("secret", SensitivityLevel.CONFIDENTIAL, QueryMask.FULL)
+            }
+            val datasets = QueryDatasets(listOf(dataset))
+            val gateways = DatasetQueryGateways.of(datasets, catalog(datasets), bindings)
+            val gateway = checkNotNull(gateways[dataset.name])
+            val rows = gateway.list(ListQuery(MatchAllFilter, limit = 10), QueryCaller.IN_PROCESS).toList()
+            rows.assert().hasSize(1)
+            rows.single().path("phone").stringValue().assert().isEqualTo("*******8000")
+            rows.single().path("secret").stringValue().assert().isEqualTo("**********")
+            // Under displayComparable = true, DISPLAY fields can be filtered (still masked in responses),
+            // while CONFIDENTIAL fields remain refused for comparisons and aggregations.
+            val displayComparableCatalog = QuerySchemaCatalog(
+                storages = me.ahoo.wow.query.backend.QueryBackendStorages(
+                    datasetBindings = bindings,
+                    datasets = datasets,
+                ),
+                compiler = QueryModelCompiler.of(
+                    datasets = datasets,
+                    sensitivity = QuerySensitivityPolicy.of(displayComparable = true),
+                ),
+                datasets = datasets,
+            )
+            val displayComparableGateways = DatasetQueryGateways.of(datasets, displayComparableCatalog, bindings)
+            val displayComparableGateway = checkNotNull(displayComparableGateways[dataset.name])
+            val matched = displayComparableGateway.list(
+                ListQuery(EqualFilter(QueryField("phone"), "13800138000"), limit = 10),
+                QueryCaller.IN_PROCESS,
+            ).toList()
+            matched.assert().hasSize(1)
+            matched.single().path("phone").stringValue().assert().isEqualTo("*******8000")
+            val compared = runCatching {
+                displayComparableGateway.count(
+                    CountQuery(EqualFilter(QueryField("secret"), "top-secret")),
+                    QueryCaller.IN_PROCESS,
+                )
+            }.exceptionOrNull()
+            (compared as? QuerySchemaValidationException)?.violation?.code.assert()
+                .describedAs("$compared").isEqualTo(QueryErrorCodes.PROTECTED_COMPARISON)
+            val aggregated = runCatching {
+                displayComparableGateway.aggregate(
+                    AggregationQuery(
+                        groupBy = listOf(AggregationGroup.Terms(QueryField("secret"), "secret")),
+                        metrics = listOf(AggregationMetric.Count("n")),
+                    ),
+                    QueryCaller.IN_PROCESS,
+                ).toList()
+            }.exceptionOrNull()
+            (aggregated as? QuerySchemaValidationException)?.violation?.code.assert()
+                .describedAs("$aggregated").isEqualTo(QueryErrorCodes.PROTECTED_AGGREGATION)
+            Unit
+        }
+
+    @Test
+    fun `lineage inherits source masks and refuses loosening, opaque columns, none over protected sources and unknown sources`() =
+        blocking {
+            val storage = createTable(CONTACTS)
+            fun dataset(
+                name: String,
+                lineage: QueryDatasetLineage = QueryDatasetLineage.SOURCE,
+                fields: List<String> = listOf(ID, TENANT_COLUMN.path, "phone", "secret"),
+                block: me.ahoo.wow.query.dataset.QueryDatasetBuilder.() -> Unit = {},
+            ) = QueryDataset.of(AggregateType(CONTEXT, name)) {
+                tenant(TENANT_COLUMN.path)
+                identity(ID)
+                storage(storage)
+                lineage(lineage)
+                fields.forEach { field(it) { types(QueryValueType.STRING) } }
+                block()
+            }
+            fun engine(ds: QueryDataset, source: QueryDatasetSource?) = QueryEngine.Builder(Manifest())
+                .datasets(
+                    QueryDatasets(listOf(ds)),
+                    object : QueryBindings<QueryDataset> by bindings, QueryDatasetSources {
+                        override fun sourceOf(dataset: QueryDataset): QueryDatasetSource? = source
+                    },
+                ).build()
+            val protectedSource = QueryDatasetSource.of(
+                description = "tck contacts source",
+                columns = mapOf(
+                    "phone" to QueryDatasetSource.Masked.of(
+                        "state.phone",
+                        SensitivityLevel.CONFIDENTIAL,
+                        QueryMask.Keep.of(suffix = 4),
+                    ),
+                    "secret" to QueryDatasetSource.Opaque.of(listOf("state.secret")),
+                ),
+                tenant = TENANT_COLUMN.path,
+            )
+            val safeFields = listOf(ID, TENANT_COLUMN.path, "phone")
+            val inherited = dataset("contacts_inherited", fields = safeFields)
+            val row = checkNotNull(engine(inherited, protectedSource).datasets[inherited.name])
+                .list(ListQuery(MatchAllFilter, limit = 10), QueryCaller.IN_PROCESS).toList().single()
+            row.path("phone").stringValue().assert().isEqualTo("*******8000")
+
+            val looser = dataset("contacts_looser", fields = safeFields) {
+                sensitive("phone", SensitivityLevel.DISPLAY, QueryMask.Keep.of(suffix = 4))
+            }
+            runCatching { engine(looser, protectedSource) }
+                .exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
+            runCatching { engine(dataset("contacts_opaque"), protectedSource) }
+                .exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
+            runCatching { engine(dataset("contacts_none", QueryDatasetLineage.NONE), protectedSource) }
+                .exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
+            val unknown = dataset("contacts_unknown")
+            runCatching {
+                checkNotNull(engine(unknown, null).datasets[unknown.name])
+                    .count(CountQuery(MatchAllFilter), QueryCaller.IN_PROCESS)
+            }.exceptionOrNull().assert().isInstanceOf(QueryDatasetUnavailableException::class.java)
+            Unit
+        }
+
+    @Test
+    fun `an expired timeout fails every primitive with the timeout error`() = blocking {
+        val expired = Duration.ZERO
+        suspend fun fails(block: suspend () -> Any?) {
+            val error = runCatching { block() }.exceptionOrNull()
+            (error is QueryTimeoutException).assert().describedAs("$error").isTrue()
+            (error as QueryTimeoutException).errorCode.assert().isEqualTo(QueryErrors.TIMEOUT)
+        }
+        fails {
+            orders.backend.list(
+                QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), orders.schema).withTimeout(expired)
+            ).toList()
+        }
+        fails {
+            orders.backend.paged(
+                QueryAdmission.Trusted.paged(PagedQuery(MatchAllFilter), orders.schema).withTimeout(expired)
+            )
+        }
+        fails {
+            orders.backend.countBounded(
+                QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), orders.schema).withTimeout(expired)
+            )
+        }
+        fails {
+            val aggregation = AggregationQuery(MatchAllFilter, metrics = listOf(AggregationMetric.Count("count")))
+            orders.backend.aggregate(
+                QueryAdmission.Trusted.aggregate(aggregation, orders.schema).withTimeout(expired)
+            ).toList()
+        }
+        val generous = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), orders.schema)
+            .withTimeout(Duration.ofSeconds(30))
+        orders.backend.countBounded(generous).assert().isEqualTo(CountResult(6, exact = true))
+        Unit
+    }
+
+    @Test
+    fun `cancelling a dataset stream propagates CancellationException`() = blocking {
+        val job = Job().apply { cancel(CancellationException("caller cancelled")) }
+        val error = runCatching {
+            kotlinx.coroutines.withContext(job) {
+                orders.backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), orders.schema)).toList()
+            }
+        }.exceptionOrNull()
+        error.assert().isInstanceOf(CancellationException::class.java)
+        Unit
+    }
+
+    @Test
+    fun `metadataTtl refreshes schema changes when expired`() = blocking {
+        val rereading = createDatasetBindings(Duration.ZERO)
+        Assumptions.assumeTrue(rereading != null, "Backend does not expose metadataTtl bindings.")
+        val bindingsWithZeroTtl = checkNotNull(rereading)
+        val tableName = "evolving_schema"
+        val initial = DatasetTable(
+            name = tableName,
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+            ),
+            rows = listOf(mapOf(ID to "e1", TENANT_COLUMN.path to "t1")),
+        )
+        val storage = createTable(initial)
+        val declared = QueryDataset.of(AggregateType(CONTEXT, tableName)) {
+            tenant(TENANT_COLUMN.path)
+            identity(ID)
+            storage(storage)
+            listOf(ID, TENANT_COLUMN.path, "extra").forEach { field(it) { types(QueryValueType.STRING) } }
+        }
+        val datasets = QueryDatasets(listOf(declared))
+        val schemaCatalog = QuerySchemaCatalog(
+            storages = me.ahoo.wow.query.backend.QueryBackendStorages(
+                datasetBindings = bindingsWithZeroTtl,
+                datasets = datasets,
+            ),
+            compiler = QueryModelCompiler.of(datasets = datasets),
+            datasets = datasets,
+        )
+        runCatching { schemaCatalog.schema(declared.name, QueryModel.DATASET) }
+            .exceptionOrNull().assert().isInstanceOf(QuerySchemaException::class.java)
+
+        val evolved = DatasetTable(
+            name = tableName,
+            columns = initial.columns + DatasetColumn("extra", DatasetColumn.Type.STRING),
+            rows = listOf(mapOf(ID to "e1", TENANT_COLUMN.path to "t1", "extra" to "added")),
+        )
+        createTable(evolved)
+        val schema = schemaCatalog.schema(declared.name, QueryModel.DATASET)
+        schema.field(QueryField("extra")).assert().isNotNull()
+        val backend = checkNotNull(bindingsWithZeroTtl.binding(declared)).backend
+        val rows = backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema)).toList()
+        rows.map { it.path("extra").stringValue() }.assert().containsExactly("added")
         Unit
     }
 
@@ -212,6 +501,33 @@ abstract class DatasetQueryBackendSpec : DatasetMatrixCases() {
                 "d2" to "2025-03-01T00:00:00Z",
                 "d3" to "2025-03-01T00:00:00.010Z",
             ).map { (id, at) -> mapOf(ID to id, TENANT_COLUMN.path to "t1", "created_at" to Instant.parse(at)) },
+        )
+
+        /** Five evenly spaced integers for variance, stddev and percentile checks. */
+        private val SPREAD = DatasetTable(
+            name = "spread",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                DatasetColumn("value", DatasetColumn.Type.INTEGER),
+            ),
+            rows = listOf(10L, 20L, 30L, 40L, 50L).mapIndexed { index, value ->
+                mapOf(ID to "s${index + 1}", TENANT_COLUMN.path to "t1", "value" to value)
+            },
+        )
+
+        /** One contact row for masking and lineage checks. */
+        private val CONTACTS = DatasetTable(
+            name = "contacts",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                DatasetColumn("phone", DatasetColumn.Type.STRING),
+                DatasetColumn("secret", DatasetColumn.Type.STRING),
+            ),
+            rows = listOf(
+                mapOf(ID to "c1", TENANT_COLUMN.path to "t1", "phone" to "13800138000", "secret" to "top-secret"),
+            ),
         )
 
         private fun order(

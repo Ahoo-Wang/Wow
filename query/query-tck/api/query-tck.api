@@ -104,8 +104,10 @@ public final class me/ahoo/wow/query/tck/DatasetColumn$Companion {
 }
 
 public final class me/ahoo/wow/query/tck/DatasetColumn$Type : java/lang/Enum {
+	public static final field BOOLEAN Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field DATE Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field DECIMAL Lme/ahoo/wow/query/tck/DatasetColumn$Type;
+	public static final field FLOAT Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field INTEGER Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field STRING Lme/ahoo/wow/query/tck/DatasetColumn$Type;
 	public static final field STRING_ARRAY Lme/ahoo/wow/query/tck/DatasetColumn$Type;
@@ -125,6 +127,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetDateBucketCases : me/ahoo/wow
 	public final fun an hour whose local start a change skipped begins at the transition ()V
 	public final fun an hourly bucket on the day of an offset change before 1970 starts at its local hour ()V
 	public final fun an hourly bucket starts where its local hour does, a repeated hour twice and a half-hour zone at its own ()V
+	public final fun date part groups extract day of week, day of month, hour of day and month of year in the requested zone ()V
 }
 
 public final class me/ahoo/wow/query/tck/DatasetDateBucketCases$Companion {
@@ -147,7 +150,13 @@ public abstract class me/ahoo/wow/query/tck/DatasetQueryBackendSpec : me/ahoo/wo
 	public static final field Companion Lme/ahoo/wow/query/tck/DatasetQueryBackendSpec$Companion;
 	public static final field ID Ljava/lang/String;
 	public fun <init> ()V
+	public final fun an expired timeout fails every primitive with the timeout error ()V
+	public final fun cancelling a dataset stream propagates CancellationException ()V
+	public final fun lineage inherits source masks and refuses loosening, opaque columns, none over protected sources and unknown sources ()V
+	public final fun masking protects display and confidential fields and refuses confidential comparisons and aggregations ()V
+	public final fun metadataTtl refreshes schema changes when expired ()V
 	public final fun the gateway restricts every query to the caller's tenant column ()V
+	public final fun variance, stddev and percentile aggregate values and return null on empty input ()V
 }
 
 public final class me/ahoo/wow/query/tck/DatasetQueryBackendSpec$Companion {
@@ -162,6 +171,7 @@ public final class me/ahoo/wow/query/tck/DatasetQueryBackendSpec$Companion {
 
 public abstract class me/ahoo/wow/query/tck/DatasetQueryFixtures {
 	protected abstract fun createDatasetBindings ()Lme/ahoo/wow/query/backend/QueryBindings;
+	protected fun createDatasetBindings (Ljava/time/Duration;)Lme/ahoo/wow/query/backend/QueryBindings;
 	protected abstract fun createTable (Lme/ahoo/wow/query/tck/DatasetTable;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected fun getMatrixColumn ()Ljava/lang/String;
 	protected final fun getOrders ()Lme/ahoo/wow/query/tck/DatasetQueryFixtures$Target;
@@ -190,8 +200,10 @@ public abstract class me/ahoo/wow/query/tck/DatasetRecordCases : me/ahoo/wow/que
 	public final fun a stream reads keyset chunks with positions and resumes strictly after one ()V
 	public final fun a text sorts and compares by code point ()V
 	public final fun an expression past the double range has no value, so no comparison matches it ()V
+	public final fun boolean fields filter, project, sort, cursor-walk and group ()V
 	public final fun counts are bounded by their limit ()V
 	public final fun filter semantics matrix ()Ljava/util/List;
+	public final fun float fields filter, project, sort, cursor-walk and aggregate ()V
 	public final fun keyset pages walk every record once in sort order ()V
 	public final fun offset pages carry the total ()V
 	public final fun offset pages over a sort with ties page every record once, ties in identity order ()V

@@ -16,10 +16,12 @@ package me.ahoo.wow.query.tck
 import kotlinx.coroutines.flow.toList
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
@@ -161,6 +163,35 @@ abstract class DatasetDateBucketCases internal constructor() : DatasetAggregatio
             )
         }
     }
+
+    @Test
+    fun `date part groups extract day of week, day of month, hour of day and month of year in the requested zone`() =
+        blocking {
+            suspend fun parts(part: AggregationDatePart, zone: String) = orders.aggregate(
+                AggregationQuery(
+                    filter = EqualFilter(TENANT_COLUMN, "t1"),
+                    groupBy = listOf(AggregationGroup.DatePart(CREATED_AT, "part", part, zone)),
+                    metrics = listOf(AggregationMetric.Count("count")),
+                    sort = listOf(Sort(QueryField("part"), Sort.Direction.ASC)),
+                ),
+            ).map { it.path("part").intValue() to it.path("count").longValue() }
+
+            // Tenant t1 orders in UTC:
+            // o1: 2025-01-01 (Wed=3, day=1, hour=1, month=1)
+            // o2: 2025-01-01 (Wed=3, day=1, hour=23, month=1) -> Asia/Shanghai (+08:00): 2025-01-02 07:30 (Thu=4, day=2, hour=7)
+            // o3: 2025-01-02 (Thu=4, day=2, hour=10, month=1)
+            // o4: 2025-02-01 (Sat=6, day=1, hour=0, month=2)
+            // o5: 2025-02-15 (Sat=6, day=15, hour=12, month=2)
+            parts(AggregationDatePart.DAY_OF_WEEK, "UTC").assert().containsExactly(3 to 2L, 4 to 1L, 6 to 2L)
+            parts(AggregationDatePart.DAY_OF_MONTH, "UTC").assert().containsExactly(1 to 3L, 2 to 1L, 15 to 1L)
+            parts(AggregationDatePart.HOUR_OF_DAY, "UTC").assert()
+                .containsExactly(0 to 1L, 1 to 1L, 10 to 1L, 12 to 1L, 23 to 1L)
+            parts(AggregationDatePart.MONTH_OF_YEAR, "UTC").assert().containsExactly(1 to 3L, 2 to 2L)
+            parts(AggregationDatePart.DAY_OF_WEEK, "Asia/Shanghai").assert().containsExactly(3 to 1L, 4 to 2L, 6 to 2L)
+            parts(AggregationDatePart.HOUR_OF_DAY, "Asia/Shanghai").assert()
+                .containsExactly(7 to 1L, 8 to 1L, 9 to 1L, 18 to 1L, 20 to 1L)
+            Unit
+        }
 
     companion object {
         private val CREATED_AT = QueryField("created_at")

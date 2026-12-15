@@ -56,7 +56,9 @@ object ClickHouseContainers {
         val base = when (type) {
             DatasetColumn.Type.STRING -> "String"
             DatasetColumn.Type.INTEGER -> "Int64"
+            DatasetColumn.Type.FLOAT -> "Float64"
             DatasetColumn.Type.DECIMAL -> "Decimal(18, 2)"
+            DatasetColumn.Type.BOOLEAN -> "Bool"
             // Microseconds, so a position finer than a millisecond is tested.
             DatasetColumn.Type.DATE -> "DateTime64(6, 'UTC')"
             // An array cannot be Nullable: a missing or null one is empty.
@@ -68,7 +70,8 @@ object ClickHouseContainers {
     private fun literal(value: Any?): String = when (value) {
         null -> "NULL"
         is String -> "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
-        is Long, is Int -> value.toString()
+        is Boolean -> value.toString()
+        is Long, is Int, is Double, is Float -> value.toString()
         is BigDecimal -> value.toPlainString()
         is Instant -> {
             val seconds = Math.multiplyExact(value.epochSecond, MICROS)
