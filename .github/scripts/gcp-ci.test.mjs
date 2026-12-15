@@ -109,6 +109,7 @@ test('buildInstanceDisks and buildStartupScript configure Local NVMe SSD Docker 
   assert.match(lssdScript, /google-local-nvme-ssd-0/);
   assert.match(lssdScript, /"data-root": "\/mnt\/disks\/nvme0\/docker"/);
   assert.match(lssdScript, /apt-daily\.timer/);
+  assert.match(lssdScript, /docker-compose-v2/);
 
   const nonLssdScript = buildStartupScript({
     jitConfig: 'ENCODED_JIT',
@@ -1317,4 +1318,25 @@ test('isGlobalOrRegionQuotaError distinguishes global/region-wide limits from pe
     false,
   );
   assert.equal(isGlobalOrRegionQuotaError(''), false);
+});
+
+test('bench-cluster Terraform enforces internal-only VPC networking, compact placement, Local NVMe, and auto-delete backstop', () => {
+  const tf = readFileSync(
+    join(ROOT, '.github/gcp-ci/bench-cluster/main.tf'),
+    'utf8',
+  );
+  // Zero 0.0.0.0/0 public firewall rules; SSH restricted exclusively to Google IAP.
+  assert.doesNotMatch(tf, /"0\.0\.0\.0\/0"/);
+  assert.match(tf, /source_ranges\s*=\s*\["35\.235\.240\.0\/20"\]/);
+  // Colocated placement for <0.2ms VPC RTT.
+  assert.match(tf, /collocation\s*=\s*"COLLOCATED"/);
+  // Dedicated Local NVMe SSD mounted as Docker data-root on data nodes.
+  assert.match(tf, /scratch_disk\s*\{[\s\S]*interface\s*=\s*"NVME"/);
+  assert.match(tf, /"data-root": "\/mnt\/disks\/nvme0\/docker"/);
+  // Every VM carries a hard max_run_duration + DELETE backstop.
+  const maxRunMatches = tf.match(/max_run_duration\s*\{/g) ?? [];
+  assert.equal(maxRunMatches.length, 4);
+  const deleteMatches =
+    tf.match(/instance_termination_action\s*=\s*"DELETE"/g) ?? [];
+  assert.equal(deleteMatches.length, 4);
 });

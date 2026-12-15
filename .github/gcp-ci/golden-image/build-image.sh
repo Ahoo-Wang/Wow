@@ -78,7 +78,7 @@ cat <<'EOF' >> "${PROVISION_SCRIPT}"
 apt-get update -qq
 apt-get install -y -qq \
   ca-certificates curl git gnupg jq unzip xz-utils zip \
-  build-essential docker.io tar zstd \
+  build-essential docker.io docker-compose-v2 tar zstd \
   libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 \
   libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
   libgbm1 libasound2t64 libpango-1.0-0 libcairo2

@@ -62,3 +62,7 @@ test/benchmarks/results/e2e/
 .github/gcp-ci/terraform/terraform.tfvars
 .github/gcp-ci/terraform/*.tfstate
 .github/gcp-ci/terraform/*.tfstate.backup
+.github/gcp-ci/bench-cluster/.terraform/
+.github/gcp-ci/bench-cluster/terraform.tfvars
+.github/gcp-ci/bench-cluster/*.tfstate
+.github/gcp-ci/bench-cluster/*.tfstate.backup

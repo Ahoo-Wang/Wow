@@ -379,6 +379,11 @@ export function buildStartupScript({
   const localSsdSetup = hasLocalSsd
     ? `# Quiesce background OS update timers so timed benchmarks see zero apt/unattended-upgrade CPU spikes.
 systemctl stop apt-daily.timer apt-daily-upgrade.timer unattended-upgrades || true
+# Ensure the Docker Compose v2 CLI plugin is available for test/benchmarks/harness/bench.sh.
+if ! docker compose version >/dev/null 2>&1; then
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker-compose-v2
+fi
 # Format & mount GCP PCIe Local NVMe SSD as Docker data-root for low-jitter database WAL/journal fsyncs.
 NVME_DEV="/dev/disk/by-id/google-local-nvme-ssd-0"
 if [ -b "$NVME_DEV" ]; then
