@@ -309,4 +309,33 @@ class ClickHouseWarehouseCatalogCacheTest {
         uncached.catalogRows("db", "t2").single().table.assert().isEqualTo("t2")
         queries.count { (sql, _) -> "system.tables" in sql || "system.columns" in sql }.assert().isEqualTo(4)
     }
+
+    @Test
+    fun `default metadata TTL is five minutes`(): Unit = runBlocking {
+        ClickHouseWarehouseCatalog.DEFAULT_METADATA_TTL.assert().isEqualTo(Duration.ofMinutes(5))
+        var nowNanos = 0L
+        val client = clientOf { sql, params ->
+            when {
+                "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""" + "\n")
+                "max(written_at)" in sql ->
+                    responseOf("""{"table":"t1","written_at":"2026-01-01 00:00:00.000"}""" + "\n")
+                else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
+            }
+        }
+        val catalog = ClickHouseWarehouseCatalog(
+            client = client,
+            connection = "ch",
+            databases = listOf("db"),
+            clock = { nowNanos },
+        )
+
+        catalog.catalogChanges("db").assert().containsKey("t1")
+        nowNanos += Duration.ofMinutes(4).plusSeconds(59).toNanos()
+        catalog.catalogChanges("db").assert().containsKey("t1")
+        queries.count { (sql, _) -> "system.tables" in sql }.assert().isEqualTo(1)
+
+        nowNanos += Duration.ofSeconds(1).toNanos()
+        catalog.catalogChanges("db").assert().containsKey("t1")
+        queries.count { (sql, _) -> "system.tables" in sql }.assert().isEqualTo(2)
+    }
 }

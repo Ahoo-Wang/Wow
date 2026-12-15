@@ -476,7 +476,7 @@ internal class MongoTailReads(
     fun headOf(partition: Int): Long? = headsOf(listOf(partition))[partition]
 
     /**
-     * The head of each of [partitions] (#9550):
+     * The head of each of [partitions] (#9550, #9591):
      * 1. Reads the partition counters first (`_id`, `sequence`) and refuses any partition without its counter.
      *    Partitions with `sequence <= 0` have head `null` immediately without touching the registry or any log
      *    collection.
@@ -484,10 +484,14 @@ internal class MongoTailReads(
      *    querying aggregate collections.
      * 3. Uses a covered `DISTINCT_SCAN` on each collection's partial `version_key` index (`version >= 1`) to skip
      *    collections and partitions with no committed streams (even when packed with seal placeholders).
-     * 4. Probes each active collection's recent tail window `(max(head, reserved - BLOCK), reserved]` using descending
-     *    `_id` index seeks (never a Cartesian `partitions × collections` aggregation on the counters, and never a
-     *    blocking sort on `version_key`), falling back below `reserved - BLOCK` only for partitions whose entire
-     *    trailing block holds no committed stream.
+     * 4. Step A (exact reserved-ID batch point lookup): for each active collection, batch-probes the exact reserved
+     *    `_id` (`positionId(p, reserved[p])`) of unresolved partitions with `reserved[p] > 0`, carrying `partition` for
+     *    shard targeting and hinting `_id` (zero `$unionWith`, zero `$mergeCursors`, zero `SORT`). Every partition
+     *    matched at its exact reserved ceiling is immediately resolved and skipped by all later collections.
+     * 5. Step B (single-partition fallback): only for partitions not resolved by Step A (open/uncommitted tail,
+     *    trailing gap/seal, or a counter missing `sequence`), probes each active collection with a shard-targeted
+     *    (`partition: p`), `_id`-hinted descending `find` over `(max(head, reserved - BLOCK), reserved]`, falling back
+     *    below `reserved - BLOCK` only when the entire trailing block holds no committed stream.
      */
     fun headsOf(partitions: Collection<Int>): Map<Int, Long?> {
         val uniquePartitions = partitions.distinct()
@@ -518,6 +522,7 @@ internal class MongoTailReads(
             return heads
         }
 
+        probeExactReserved(activeByCollection, nonEmpty, heads)
         probeCollections(activeByCollection, nonEmpty, heads, tailWindowOnly = true)
         probeFallbackBelowTailWindow(activeByCollection, nonEmpty, heads)
         return heads
@@ -589,8 +594,63 @@ internal class MongoTailReads(
     }
 
     /**
-     * Probes each collection in [activeByCollection] for the highest committed stream per active partition up to
-     * [upperByPartition], advancing each partition's lower bound as higher sequences are discovered.
+     * Step A: for each active collection, batch-probes the exact reserved `_id` (`positionId(p, reserved[p])`) of
+     * unresolved partitions with a known `reserved[p] > 0`, carrying `partition` for shard targeting and hinting `_id`
+     * so MongoDB answers with primary-key index lookups (zero `$unionWith`, zero `$mergeCursors`, zero `SORT`).
+     */
+    private fun probeExactReserved(
+        activeByCollection: List<Pair<AggregateCollection, List<Int>>>,
+        reservedByPartition: Map<Int, Long?>,
+        heads: MutableMap<Int, Long?>,
+    ) {
+        for ((collection, activePartitions) in activeByCollection) {
+            val exactTargets = buildExactTargets(activePartitions, reservedByPartition, heads)
+            if (exactTargets.isEmpty()) {
+                continue
+            }
+            val matched = collection.committed.find(exactProbeFilter(exactTargets))
+                .projection(PARTITION_AND_SEQUENCE)
+                .hint(ID_HINT)
+            for (document in matched) {
+                val partition = document.getInteger(PARTITION)
+                val sequence = document.getLong(SEQUENCE)
+                heads[partition] = sequence
+            }
+        }
+    }
+
+    private fun buildExactTargets(
+        activePartitions: List<Int>,
+        reservedByPartition: Map<Int, Long?>,
+        heads: Map<Int, Long?>,
+    ): List<Pair<Int, Long>> = buildList(activePartitions.size) {
+        for (partition in activePartitions) {
+            val reserved = reservedByPartition[partition] ?: continue
+            if (heads[partition] != null) {
+                continue
+            }
+            add(partition to reserved)
+        }
+    }
+
+    private fun exactProbeFilter(targets: List<Pair<Int, Long>>): Bson = if (targets.size == 1) {
+        val (partition, sequence) = targets.single()
+        Filters.and(
+            Filters.eq(PARTITION, partition),
+            Filters.eq(ID, positionId(partition, sequence)),
+            Filters.exists(VERSION),
+        )
+    } else {
+        Filters.and(
+            Filters.`in`(PARTITION, targets.map { it.first }),
+            Filters.`in`(ID, targets.map { (partition, sequence) -> positionId(partition, sequence) }),
+            Filters.exists(VERSION),
+        )
+    }
+
+    /**
+     * Step B: probes each collection in [activeByCollection] for the highest committed stream per unresolved partition
+     * up to [upperByPartition], advancing each partition's lower bound as higher sequences are discovered.
      */
     private fun probeCollections(
         activeByCollection: List<Pair<AggregateCollection, List<Int>>>,
@@ -649,53 +709,28 @@ internal class MongoTailReads(
     }
 
     /**
-     * Reads the highest committed stream of each window in [targets] from [collection]: a single hinted `_id` find for
-     * one partition, or a per-collection `$unionWith` chunked to [maxUnions] using `_id`-only range filters so MongoDB
-     * always scans `_id` descending without a blocking sort on `version_key`.
+     * Reads the highest committed stream of each window in [targets] from [collection]: one shard-targeted
+     * (`partition`), `_id`-hinted descending `find` per unresolved partition (zero `$unionWith`, zero `$mergeCursors`,
+     * zero `SORT`).
      */
     private fun maxInCollection(
         collection: AggregateCollection,
         targets: List<PartitionWindow>,
         heads: MutableMap<Int, Long?>,
     ) {
-        if (targets.isEmpty()) return
-        for (chunk in targets.chunked(maxUnions)) {
-            if (chunk.size == 1) {
-                val target = chunk.single()
-                val found = collection.committed.find(target.filter(includePartition = mongos))
-                    .sort(Sorts.descending(ID))
-                    .limit(1)
-                    .projection(SEQUENCE_ONLY)
-                    .hint(ID_HINT)
-                    .first()
-                found?.getLong(SEQUENCE)?.let { sequence ->
-                    heads[target.partition] = maxOf(heads[target.partition] ?: sequence, sequence)
-                }
-            } else {
-                val first = chunk.first()
-                val pipeline = highestBranch(first) + chunk.drop(1).map { target ->
-                    Aggregates.unionWith(collection.name, highestBranch(target))
-                }
-                for (document in collection.committed.aggregate(pipeline)) {
-                    val sequence = document.getLong(SEQUENCE) ?: continue
-                    val partition = document.getInteger(PARTITION)
-                    heads[partition] = maxOf(heads[partition] ?: sequence, sequence)
-                }
+        for (target in targets) {
+            val found = collection.committed.find(target.filter())
+                .sort(Sorts.descending(ID))
+                .limit(1)
+                .projection(SEQUENCE_ONLY)
+                .hint(ID_HINT)
+                .first()
+            if (found != null) {
+                val sequence = found.getLong(SEQUENCE)
+                heads[target.partition] = maxOf(heads[target.partition] ?: sequence, sequence)
             }
         }
     }
-
-    /**
-     * One branch of a per-collection head aggregation: filters by `_id` range and `version` presence (omitting
-     * `partition` so the planner cannot choose `version_key` + blocking `SORT`), scans `_id` descending, and keeps at
-     * most one document.
-     */
-    private fun highestBranch(target: PartitionWindow): List<Bson> = listOf(
-        Aggregates.match(target.filter(includePartition = false)),
-        Aggregates.sort(Sorts.descending(ID)),
-        Aggregates.limit(1),
-        Aggregates.project(PARTITION_AND_SEQUENCE),
-    )
 
     internal companion object {
         /**
@@ -761,7 +796,7 @@ private data class PartitionWindow(
     val lowerExclusive: Long?,
     val upperInclusive: Long?,
 ) {
-    fun filter(includePartition: Boolean): Bson {
+    fun filter(): Bson {
         val lower = if (lowerExclusive == null) {
             Filters.gte(ID, positionId(partition, 0))
         } else {
@@ -771,11 +806,7 @@ private data class PartitionWindow(
             ID,
             if (upperInclusive == null) lastPositionId(partition) else positionId(partition, upperInclusive),
         )
-        return if (includePartition) {
-            Filters.and(Filters.eq(PARTITION, partition), lower, upper, Filters.exists(VERSION))
-        } else {
-            Filters.and(lower, upper, Filters.exists(VERSION))
-        }
+        return Filters.and(Filters.eq(PARTITION, partition), lower, upper, Filters.exists(VERSION))
     }
 }
 
@@ -807,5 +838,5 @@ private val SEQUENCE_ONLY: Bson = Projections.fields(Projections.include(SEQUENC
 private val PARTITION_AND_SEQUENCE: Bson =
     Projections.fields(Projections.include(PARTITION, SEQUENCE), Projections.excludeId())
 
-/** Explicit `_id` index hint preventing MongoDB from choosing `version_key` + blocking `SORT` on single-partition finds. */
+/** Explicit `_id` index hint preventing MongoDB from choosing `version_key` + blocking `SORT` on head probes. */
 private val ID_HINT: Bson = Document(ID, 1)
