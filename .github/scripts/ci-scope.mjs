@@ -136,6 +136,12 @@ const AXON_SERVER_PATH =
 const MIGRATE_DATA_IMAGE = 'migrateDataImage';
 const MIGRATE_DATA_IMAGE_PATH =
   /^(?:migration\/migrate-data\/|deploy\/migrate-data\/|\.github\/workflows\/ci\.yml$)/;
+// ci.yml's skills job: validates the repository-owned Wow Skills under
+// skills/ (structure, plugin manifest, eval suites) and runs the validator's
+// regression tests, gated by ci-gate (#8444).
+const SKILLS = 'skills';
+const SKILLS_PATH =
+  /^(?:skills\/|scripts\/(?:test_)?validate_wow_skills\.py$|\.github\/workflows\/ci\.yml$)/;
 // ci.yml's image-platforms job: the proof that the binfmt and BuildKit images
 // image-deploy.yml's push job names build linux/amd64 and linux/arm64, with no
 // push (#8474). Decided apart from RULES, by IMAGE_PLATFORMS_PATH: what it
@@ -468,6 +474,7 @@ export function scopes(paths) {
     IMAGE_PINS,
     HELM,
     DEPLOY_KEYS,
+    SKILLS,
   ];
   const result = Object.fromEntries(keys.map(key => [key, false]));
   // Light scopes a path asks for alongside their full scope (the workflow
@@ -518,6 +525,8 @@ export function scopes(paths) {
   // And the deployment keys', unless the JVM jobs already run them.
   result[DEPLOY_KEYS] =
     !result[JVM] && paths.some(path => DEPLOY_KEYS_PATH.test(path));
+  // And the skills validator's, gated by ci-gate (#8444).
+  result[SKILLS] = paths.some(path => SKILLS_PATH.test(path));
   return result;
 }
 

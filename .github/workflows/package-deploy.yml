@@ -243,19 +243,21 @@ jobs:
             --env NPM_TARBALL_SHA256 \
             -- node .github/scripts/package-check.mjs --tarballs /tarballs --only consumer
 
-  # Builds, signs and checks what the Maven deploy jobs publish. It runs no
-  # Node.js, installs nothing from npm and restores no cache, so no code a
-  # release resolves from the npm registry, or writes into a cache, runs
-  # beside the signing key. It runs no tests: admission's full
-  # ci.yml run on this very commit is the release's test gate (`:check
-  # :integrationTest` over its shards, on JDK 25 and 21). Run here again, on
-  # one runner, the container-backed tests overloaded it (10.0.0-beta.13's run
-  # 44970598998 lost its runner after 70 minutes). publicationCheck takes
-  # about 1.5 minutes in ci.yml with the build cache. This build is cold (no
-  # cache: the Gradle home, the dependencies, every published module with its
-  # sources and javadoc jars, signing, two publishes), and its time on a
-  # hosted runner is unmeasured until the first release run: the timeout is a
-  # bound, as central-deploy's.
+  # Builds, signs and checks what the Maven deploy jobs publish, and builds the
+  # four server distributions image-deploy.yml packages, in one clean Gradle
+  # build (--no-build-cache, #8444). It runs no Node.js, installs nothing from
+  # npm and restores no cache, so no code a release resolves from the npm
+  # registry, or writes into a cache, runs beside the signing key. It runs no
+  # tests: admission's full ci.yml run on this very commit is the release's test
+  # gate (`:check :integrationTest` over its shards, on JDK 25 and 21). Run here
+  # again, on one runner, the container-backed tests overloaded it
+  # (10.0.0-beta.13's run 44970598998 lost its runner after 70 minutes).
+  # publicationCheck takes about 1.5 minutes in ci.yml with the build cache.
+  # This build is cold (no cache: the Gradle home, the dependencies, every
+  # published module with its sources and javadoc jars, signing, two publishes,
+  # and the four server distributions), and its time on a hosted runner is
+  # unmeasured until the first release run: the timeout is a bound, as
+  # central-deploy's.
   preflight:
     needs: admission
     runs-on: ubuntu-latest
@@ -264,6 +266,14 @@ jobs:
       contents: read
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      ops-server-artifact-id: ${{ steps.upload-ops-server.outputs.artifact-id }}
+      view-store-server-artifact-id: ${{ steps.upload-view-store-server.outputs.artifact-id }}
+      analytics-catalog-server-artifact-id: ${{ steps.upload-analytics-catalog-server.outputs.artifact-id }}
+      migrate-data-artifact-id: ${{ steps.upload-migrate-data.outputs.artifact-id }}
+      ops-server-sha256: ${{ steps.pack-dists.outputs.ops-server-sha256 }}
+      view-store-server-sha256: ${{ steps.pack-dists.outputs.view-store-server-sha256 }}
+      analytics-catalog-server-sha256: ${{ steps.pack-dists.outputs.analytics-catalog-server-sha256 }}
+      migrate-data-sha256: ${{ steps.pack-dists.outputs.migrate-data-sha256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -298,9 +308,11 @@ jobs:
       # javadoc, POMs, module metadata and signatures, the BOM against the
       # published modules, and no 9.x module. Then runs the deploy jobs'
       # prebuilt publish without the key and requires the same files, every
-      # signature verifying (publicationCheck).
+      # signature verifying (publicationCheck). In the same clean Gradle build
+      # (--no-build-cache), assembles the four server distributions so the
+      # images ship the exact jars built here (#8444).
       - name: Verify release artifacts
-        run: ./gradlew -Pwow.publication.signed=true publicationCheck
+        run: ./gradlew --no-build-cache --stacktrace -Pwow.publication.signed=true publicationCheck :ops-server:installDist :view-store-server:installDist :analytics-catalog-server:installDist :migrate-data:installDist
         env:
           SIGNING_KEYID: ${{ secrets.SIGNING_KEYID }}
           SIGNING_SECRETKEY: ${{ secrets.SIGNING_SECRETKEY }}
@@ -314,6 +326,64 @@ jobs:
           path: |
             **/build/libs/**
             **/build/publications/**
+          if-no-files-found: error
+          overwrite: true
+
+      # Pack each server distribution as a tarball so bin/<app> keeps its
+      # executable mode across upload-artifact/download-artifact, and record its
+      # SHA-256 in an immutable job output that image-deploy.yml checks before
+      # unpacking (#8444). Console static assets are built separately in
+      # image-deploy.yml so this signing job runs no npm tooling (#8452).
+      - name: Pack server distributions
+        id: pack-dists
+        run: |
+          mkdir -p "${RUNNER_TEMP}/dists"
+          pack() {
+            local project=$1 context=$2
+            local tarball="${RUNNER_TEMP}/dists/${project}.tar"
+            tar -C "${context}/build/install" -cf "$tarball" "$project"
+            local digest
+            digest=$(sha256sum "$tarball" | awk '{print $1}')
+            echo "${project}-sha256=${digest}" >> "$GITHUB_OUTPUT"
+          }
+          pack ops-server platform/ops/ops-server
+          pack view-store-server platform/view-store/view-store-server
+          pack analytics-catalog-server platform/analytics/catalog/server
+          pack migrate-data migration/migrate-data
+
+      - name: Upload ops-server dist
+        id: upload-ops-server
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-ops-server
+          path: ${{ runner.temp }}/dists/ops-server.tar
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload view-store-server dist
+        id: upload-view-store-server
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-view-store-server
+          path: ${{ runner.temp }}/dists/view-store-server.tar
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload analytics-catalog-server dist
+        id: upload-analytics-catalog-server
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-analytics-catalog-server
+          path: ${{ runner.temp }}/dists/analytics-catalog-server.tar
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload migrate-data dist
+        id: upload-migrate-data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-migrate-data
+          path: ${{ runner.temp }}/dists/migrate-data.tar
           if-no-files-found: error
           overwrite: true
 
@@ -374,7 +444,7 @@ jobs:
       # publicationCheck ran this publish and checked what it uploads.
       - name: Publish package
         run: |
-          ./gradlew -Pwow.publication.prebuilt=true \
+          ./gradlew --no-build-cache -Pwow.publication.prebuilt=true \
             publishAllPublicationsToGitHubPackagesRepository
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -427,7 +497,7 @@ jobs:
       # publicationCheck ran this publish and checked what it uploads.
       - name: Publish package
         run: |
-          ./gradlew -Pwow.publication.prebuilt=true \
+          ./gradlew --no-build-cache -Pwow.publication.prebuilt=true \
             publishToSonatype closeAndReleaseSonatypeStagingRepository
         env:
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
@@ -553,14 +623,24 @@ jobs:
       - name: Smoke-test the published packages
         run: node .github/scripts/package-check.mjs --registry
 
-  # The server images, under the tags release-plan.mjs gives them, once the
-  # release is on Maven Central and npm; its image-check reads them back.
+  # The server images, built from preflight's server distributions under the
+  # tags release-plan.mjs gives them, once the release is on Maven Central and
+  # npm; its image-check reads them back (#8444).
   images:
-    needs: npm-deploy
+    needs: [preflight, npm-deploy]
     permissions:
       contents: read
       packages: write
     uses: ./.github/workflows/image-deploy.yml
+    with:
+      ops-server-artifact-id: ${{ needs.preflight.outputs.ops-server-artifact-id }}
+      ops-server-sha256: ${{ needs.preflight.outputs.ops-server-sha256 }}
+      view-store-server-artifact-id: ${{ needs.preflight.outputs.view-store-server-artifact-id }}
+      view-store-server-sha256: ${{ needs.preflight.outputs.view-store-server-sha256 }}
+      analytics-catalog-server-artifact-id: ${{ needs.preflight.outputs.analytics-catalog-server-artifact-id }}
+      analytics-catalog-server-sha256: ${{ needs.preflight.outputs.analytics-catalog-server-sha256 }}
+      migrate-data-artifact-id: ${{ needs.preflight.outputs.migrate-data-artifact-id }}
+      migrate-data-sha256: ${{ needs.preflight.outputs.migrate-data-sha256 }}
     secrets: inherit
 
   # The wow-service Helm chart at the release's version, as an OCI chart where
