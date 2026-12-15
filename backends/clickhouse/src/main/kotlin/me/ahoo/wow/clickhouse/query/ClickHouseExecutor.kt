@@ -43,6 +43,12 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Thrown when `system.tables` has no entry for [database].[table], distinguishing a missing table from a store failure. */
+internal class ClickHouseTableMissingException(database: String, table: String) :
+    RuntimeException("ClickHouse table [$database.$table] does not exist.") {
+    fun unavailable(): QuerySchemaUnavailableException = QuerySchemaUnavailableException(checkNotNull(message))
+}
+
 /**
  * Runs statements over the client-v2 HTTP [client] and decodes `JSONEachRow`, one record per line, with the Wow
  * mapper, so a `Decimal` is read as its exact [java.math.BigDecimal].
@@ -131,7 +137,7 @@ internal class ClickHouseExecutor(
                 parameters,
             ),
         ).firstOrNull()
-            ?: throw QuerySchemaUnavailableException("ClickHouse table [$database.$name] does not exist.")
+            ?: throw ClickHouseTableMissingException(database, name)
         val engine = tableRow.get("engine").stringValue()
         val engineFull = tableRow.get("engine_full")?.stringValue().orEmpty()
         val localEngine = localEngineOf(database, engine, engineFull)

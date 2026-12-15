@@ -73,6 +73,7 @@ class ClickHouseDatasetBindings @JvmOverloads constructor(
 
     override fun createBinding(key: QueryDataset): QueryBackendBinding<QueryBackend> {
         val storage = ClickHouseDatasetStorage.of(key, options.database)
+        val provisionalTable = (sources as? ClickHouseDatasetSources)?.provisionalTable(storage)
         val metadata = ClickHouseTableMetadata(options.metadataTtl) {
             checkServerVersionOnce()
             executor.table(storage.database, storage.table)
@@ -84,7 +85,7 @@ class ClickHouseDatasetBindings @JvmOverloads constructor(
         }
         return QueryBackendBinding(
             ClickHouseDatasetQueryBackend(key, storage, executor, metadata, access, options.maxOffsetWindow),
-            ClickHouseQuerySchemaAdapter(key, storage, metadata, options.maxOffsetWindow),
+            ClickHouseQuerySchemaAdapter(key, storage, metadata, options.maxOffsetWindow, provisionalTable),
         )
     }
 }
@@ -123,14 +124,27 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
         return metadata.table()
     }
 
+    /** The dataset's table, or `null` when a provisional query finds the cold-start Sink table not created yet. */
+    private suspend fun tableOrMissing(query: AdmittedQuery<*>): ClickHouseTable? = try {
+        table()
+    } catch (missing: ClickHouseTableMissingException) {
+        if (query.provisional) null else throw missing.unavailable()
+    }
+
+    private fun emptyPage(window: PageWindow): BackendPage = when (window) {
+        is PageWindow.Offset -> BackendPage(emptyList(), total = if (window.withTotal) 0L else null)
+        is PageWindow.Keyset -> BackendPage(emptyList(), positions = emptyList())
+    }
+
     override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> = flow {
-        val select = Select(query, table())
+        val table = tableOrMissing(query) ?: return@flow
+        val select = Select(query, table)
         emitAll(executor.rows(select.records(query.query.limit, 0), query.timeout).map(select::record))
     }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage {
         if (window is PageWindow.Offset) requireOffsetWindow(window)
-        val table = table()
+        val table = tableOrMissing(query) ?: return emptyPage(window)
         val select = Select(query, table)
         return when (window) {
             is PageWindow.Offset -> offsetPage(query, window, table, select)
@@ -180,11 +194,13 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
         }
     }
 
-    override suspend fun count(query: AdmittedQuery<CountQuery>): Long =
-        count(query, query.query.filter, query.query.limit, table())
+    override suspend fun count(query: AdmittedQuery<CountQuery>): Long {
+        val table = tableOrMissing(query) ?: return 0L
+        return count(query, query.query.filter, query.query.limit, table)
+    }
 
     override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> = flow {
-        val table = table()
+        val table = tableOrMissing(query) ?: return@flow
         emitAll(
             executor.rows(
                 ClickHouseAggregationCompiler(query, table, source(table), access).compile(window),
