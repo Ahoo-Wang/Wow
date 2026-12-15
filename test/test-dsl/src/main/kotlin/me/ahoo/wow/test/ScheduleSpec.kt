@@ -74,6 +74,19 @@ fun scheduleSpec(
 }
 
 /**
+ * Specifies a saga's `@OnSchedule` handlers with default start time and one partition.
+ *
+ * Explicit 2-parameter overload so both `scheduleSpec(handlers) { ... }` and positional
+ * `scheduleSpec(handlers, block)` resolve unambiguously in Kotlin and Java.
+ */
+fun scheduleSpec(
+    handlers: List<ProcessorBinding<*>>,
+    block: ScheduleSpec.() -> Unit,
+) {
+    scheduleSpec(handlers, start = DEFAULT_START, block = block)
+}
+
+/**
  * The specification [scheduleSpec] runs, as a tree of tests for a JUnit `@TestFactory`: each [ScheduleSpec.advanceTime]
  * that checks what the handlers did, and each [ScheduleSpec.whenTick], is a test of its own, as [sagaSpecTests] does.
  */
@@ -87,6 +100,18 @@ fun scheduleSpecTests(
     tree.run { ScheduleSpec(handlers, start, partitions, tree).block() }
     return tree.nodes.stream()
 }
+
+/**
+ * The specification [scheduleSpec] runs with default options, as a tree of tests for a JUnit `@TestFactory`.
+ *
+ * Explicit 2-parameter overload so both `scheduleSpecTests(handlers) { ... }` and positional
+ * `scheduleSpecTests(handlers, block)` resolve unambiguously in Kotlin and Java.
+ */
+fun scheduleSpecTests(
+    handlers: List<ProcessorBinding<*>>,
+    block: ScheduleSpec.() -> Unit,
+): Stream<DynamicNode> =
+    scheduleSpecTests(handlers, start = DEFAULT_START, block = block)
 
 /** The job instances of a [scheduleSpec] and the handlers of their jobs. */
 @WowTestDsl

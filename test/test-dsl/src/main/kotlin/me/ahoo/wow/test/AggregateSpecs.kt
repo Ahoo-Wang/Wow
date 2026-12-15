@@ -95,6 +95,19 @@ fun <S : Any> aggregateSpec(
 }
 
 /**
+ * Specifies an aggregate's behaviour with default id, caller, tenant, start time and no access policy.
+ *
+ * Explicit 2-parameter overload so both `aggregateSpec(model) { ... }` and positional `aggregateSpec(model, block)`
+ * resolve unambiguously in Kotlin and Java.
+ */
+fun <S : Any> aggregateSpec(
+    model: AggregateModel<S>,
+    block: AggregateSpec<S>.() -> Unit,
+) {
+    aggregateSpec(model, id = "aggregate-1", block = block)
+}
+
+/**
  * The specification [aggregateSpec] runs, as a tree of tests for a JUnit `@TestFactory`: each
  * [AggregateSpec.whenCommand], [AggregateSpec.advanceTime] and [AggregateSpec.expectNothingDue] is a test of its own,
  * and each [AggregateSpec.fork] a container of the tests it runs, named by the fork. A failing check fails its own
@@ -131,6 +144,18 @@ fun <S : Any> aggregateSpecTests(
     tree.run { spec.block() }
     return tree.nodes.stream()
 }
+
+/**
+ * The specification [aggregateSpec] runs with default options, as a tree of tests for a JUnit `@TestFactory`.
+ *
+ * Explicit 2-parameter overload so both `aggregateSpecTests(model) { ... }` and positional
+ * `aggregateSpecTests(model, block)` resolve unambiguously in Kotlin and Java.
+ */
+fun <S : Any> aggregateSpecTests(
+    model: AggregateModel<S>,
+    block: AggregateSpec<S>.() -> Unit,
+): Stream<DynamicNode> =
+    aggregateSpecTests(model, id = "aggregate-1", block = block)
 
 /**
  * Sends the specification's commands by [caller], with the type's [fixedTenant] when it has one: its aggregate must be
