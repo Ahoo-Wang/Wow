@@ -109,6 +109,7 @@ test('buildInstanceDisks and buildStartupScript configure Local NVMe SSD Docker 
   assert.match(lssdScript, /google-local-nvme-ssd-0/);
   assert.match(lssdScript, /"data-root": "\/mnt\/disks\/nvme0\/docker"/);
   assert.match(lssdScript, /apt-daily\.timer/);
+  assert.match(lssdScript, /docker-compose-v2/);
 
   const nonLssdScript = buildStartupScript({
     jitConfig: 'ENCODED_JIT',
