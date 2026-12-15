@@ -51,9 +51,17 @@ internal class ClickHouseQuerySchemaAdapter(
     private val storage: ClickHouseDatasetStorage,
     private val metadata: ClickHouseTableMetadata,
     private val maxOffsetWindow: Int? = ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
+    /** Expected Sink table used as provisional facts on cold start before the Sink creates it; null for other tables. */
+    private val provisionalTable: ClickHouseTable? = null,
 ) : QueryStorageAdapter {
-    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
-        resolved { facts(logicalSchema, metadata.table()) }
+    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = resolved {
+        val (table, provisional) = try {
+            metadata.table() to false
+        } catch (missing: ClickHouseTableMissingException) {
+            (provisionalTable ?: throw missing.unavailable()) to true
+        }
+        facts(logicalSchema, table, provisional)
+    }
 
     @Suppress("TooGenericExceptionCaught") // Any failure to read the table leaves the dataset unavailable.
     private suspend fun resolved(block: suspend () -> QueryStorageFacts): QueryStorageFacts = try {
@@ -67,7 +75,11 @@ internal class ClickHouseQuerySchemaAdapter(
     }
 
     @Suppress("ThrowsCount") // Each check states one way the table can contradict the declaration.
-    private fun facts(logicalSchema: LogicalQuerySchema, table: ClickHouseTable): QueryStorageFacts {
+    private fun facts(
+        logicalSchema: LogicalQuerySchema,
+        table: ClickHouseTable,
+        provisional: Boolean = false,
+    ): QueryStorageFacts {
         if (storage.deduplicate == ClickHouseDatasetStorage.Deduplicate.FINAL && !table.supportsFinal) {
             throw invalid("deduplicates with FINAL, but table [${table.name}] has engine [${table.engine}]")
         }
@@ -96,6 +108,7 @@ internal class ClickHouseQuerySchemaAdapter(
             bindings = bindings,
             approximateMetrics = setOf("PERCENTILE"),
             storage = storageSupport(maxOffsetWindow),
+            provisional = provisional,
         )
     }
 

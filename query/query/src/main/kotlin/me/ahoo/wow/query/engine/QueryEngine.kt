@@ -147,12 +147,13 @@ class QueryEngine private constructor(
 
     /**
      * Compiles, as a host with reads on starts, the models its query gateways compile (#7725): the snapshot model of
-     * each type with a snapshot or a policy gateway, the `events` model of each with an `events` gateway, over the
-     * in-memory storage's facts ([QuerySchemaCatalog.declaredSchema]); no other, so a declaration no query reads is not
-     * compiled. Of what a start compiles (the floor, `ManifestLoader`; every host, the payloads' masks,
-     * [PayloadMasks.requireCompiled]; a host with reads on, this), this is what a model adds from the Manifest and the
-     * application's sources (an alias, a deprecation, an `x-wow-index`, a root of several kinds). A refusal fails the
-     * start, an [IllegalStateException] listing each, naming the model, the aggregate and the read side's reason; a
+     * each type with a snapshot or a policy gateway, the `events` model of each with an `events` gateway, and the
+     * `dataset` model of each available dataset gateway, over the in-memory storage's facts
+     * ([QuerySchemaCatalog.declaredSchema]); no other, so a declaration no query reads is not compiled. Of what a start
+     * compiles (the floor, `ManifestLoader`; every host, the payloads' masks, [PayloadMasks.requireCompiled]; a host
+     * with reads on, this), this is what a model adds from the Manifest, dataset declarations and the application's
+     * sources (an alias, a deprecation, an `x-wow-index`, a root of several kinds). A refusal fails the start, an
+     * [IllegalStateException] listing each, naming the model, the aggregate or dataset and the read side's reason; a
      * failure that is no refusal (a source that throws) fails it as itself, the refusals met beside it listed. Still
      * met after the start: a real storage's own facts, at the first query, or at the start where the backend manages
      * its indexes.
@@ -161,7 +162,8 @@ class QueryEngine private constructor(
     suspend fun requireModels() {
         val refusals = StartRefusals("The read side refuses query models of the node's Manifest:")
         val models = (snapshotGateways.keys + policyGateways.keys).map { it to QueryModel.SNAPSHOT } +
-            eventGateways.keys.map { it to QueryModel.EVENTS }
+            eventGateways.keys.map { it to QueryModel.EVENTS } +
+            datasets.all.filter { it.dataset.unavailable == null }.map { it.dataset.name to QueryModel.DATASET }
         models.forEach { (type, model) ->
             try {
                 catalog.declaredSchema(type, model)

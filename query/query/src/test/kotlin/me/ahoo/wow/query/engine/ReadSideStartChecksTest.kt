@@ -15,6 +15,9 @@ package me.ahoo.wow.query.engine
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -22,14 +25,32 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.backend.QueryBindings
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetBuilder
+import me.ahoo.wow.query.dataset.QueryDatasetLineage
+import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.mask.PayloadMasks
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.schema.DeclarationValue
+import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.MaskRule
 import me.ahoo.wow.query.schema.MaskStrategyResolver
+import me.ahoo.wow.query.schema.QueryFieldDeclaration
+import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
+import me.ahoo.wow.query.schema.QuerySchemaDeclarationBuilder
 import me.ahoo.wow.query.schema.QuerySchemaSource
+import me.ahoo.wow.query.schema.QueryStorageAdapter
+import me.ahoo.wow.query.schema.QueryStorageFacts
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The checks a host runs as the node starts (#7725): each own payload's masks with the application's strategies
@@ -119,5 +140,97 @@ class ReadSideStartChecksTest {
         val failure = assertThrows<IllegalStateException> { runBlocking { engine.requireModels() } }
         failure.message.assert().startsWith("The read side failed on the snapshot model of v.b: ")
             .contains("the source is down", "- the snapshot model of v.a: Invalid x-wow-alias on [state.note]")
+    }
+
+    @Test
+    fun `the engine pre-checks served dataset declarations without calling the dataset backend`() {
+        val backendCalls = AtomicInteger(0)
+        val memory = InMemoryDatasetStorage()
+        val noIoBackend = QueryBindings<QueryDataset> { dataset ->
+            val real = checkNotNull(memory.binding(dataset))
+            QueryBackendBinding(
+                real.backend,
+                object : QueryStorageAdapter {
+                    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
+                        backendCalls.incrementAndGet()
+                        error("requireModels must not invoke dataset backend storage I/O")
+                    }
+                },
+            )
+        }
+        fun dataset(name: String, block: QueryDatasetBuilder.() -> Unit = {}) =
+            QueryDataset.of(AggregateType("bi", name)) {
+                tenant("tenant_id")
+                identity("id")
+                lineage(QueryDatasetLineage.NONE)
+                storage(WowJson.mapper.createObjectNode().put("table", name))
+                field("tenant_id") {
+                    types(QueryValueType.STRING)
+                    nullable(false)
+                }
+                field("id") {
+                    types(QueryValueType.STRING)
+                    nullable(false)
+                }
+                field("amount") { types(QueryValueType.DECIMAL) }
+                block()
+            }
+
+        val valid = dataset("orders")
+        val validEngine = QueryEngine.Builder(Manifest())
+            .datasets(QueryDatasets(listOf(valid)), noIoBackend)
+            .build()
+        runBlocking { validEngine.requireModels() }
+        backendCalls.get().assert().isEqualTo(0)
+
+        // A served dataset with an invalid alias or protected identity from a schema source fails startup without I/O.
+        val badAliasSource = object : QuerySchemaSource {
+            override val priority: Int = 300
+
+            override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> =
+                if (context.model == QueryModel.DATASET && context.aggregateType.name == "broken") {
+                    listOf(
+                        QuerySchemaDeclarationBuilder().apply {
+                            field("amount") { aliases("id") }
+                        }.build(),
+                    )
+                } else if (context.model == QueryModel.DATASET && context.aggregateType.name == "protected_id") {
+                    listOf(
+                        QuerySchemaDeclaration(
+                            mapOf(
+                                QueryField("id") to QueryFieldDeclaration(
+                                    maskRule = DeclarationValue.Set(MaskRule(SensitivityLevel.CONFIDENTIAL)),
+                                ),
+                            ),
+                        ),
+                    )
+                } else {
+                    emptyList()
+                }
+        }
+        val unavailable = dataset("broken").withUnavailable("needs revision")
+        val unavailableEngine = QueryEngine.Builder(Manifest())
+            .datasets(QueryDatasets(listOf(unavailable)), noIoBackend)
+            .schemaSources(listOf(badAliasSource))
+            .build()
+        runBlocking { unavailableEngine.requireModels() }
+        backendCalls.get().assert().isEqualTo(0)
+
+        // Unserved datasets (no dataset backend wired) are not compiled at startup either.
+        val unservedEngine = QueryEngine.Builder(Manifest())
+            .datasets(QueryDatasets(listOf(dataset("broken"))), null)
+            .schemaSources(listOf(badAliasSource))
+            .build()
+        runBlocking { unservedEngine.requireModels() }
+
+        val failingEngine = QueryEngine.Builder(Manifest())
+            .datasets(QueryDatasets(listOf(dataset("broken"), dataset("protected_id"))), noIoBackend)
+            .schemaSources(listOf(badAliasSource))
+            .build()
+        val failure = assertThrows<IllegalStateException> { runBlocking { failingEngine.requireModels() } }
+        failure.message.assert()
+            .contains("- the dataset model of bi.broken:")
+            .contains("- the dataset model of bi.protected_id:")
+        backendCalls.get().assert().isEqualTo(0)
     }
 }

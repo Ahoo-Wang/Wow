@@ -20,6 +20,7 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.clickhouse.sink.CatalogEntries
 import me.ahoo.wow.clickhouse.sink.CatalogEntry
+import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.clickhouse.sink.SinkTables
@@ -67,7 +68,9 @@ class ClickHouseDatasetSources(
         context.aggregates.filter { it.access.isNotEmpty() }.map { AggregateType(context.name, it.name) }
     }.toSet()
 
-    private val tables: Map<String, QueryDatasetSource> = SinkTables(manifest, ClickHouseSinkOptions(database))
+    private val sinkTables: SinkTables = SinkTables(manifest, ClickHouseSinkOptions(database))
+
+    private val tables: Map<String, QueryDatasetSource> = sinkTables
         .let { sink ->
             val current = sink.types.flatMapTo(HashSet()) { ClickHouseSinkSchema.namesOf(it) }
             sink.types.flatMap { sourcesOf(sink, it, current) }
@@ -76,9 +79,56 @@ class ClickHouseDatasetSources(
         .filterValues { it.size == 1 }
         .mapValues { it.value.single() }
 
+    /**
+     * The tables and views the Sink creates for each aggregate of [manifest] in [database], under their current names:
+     * used as provisional schema facts on cold start before the Sink creates them.
+     */
+    private val provisionalTables: Map<String, ClickHouseTable> = sinkTables.types
+        .flatMap { provisionalTablesOf(sinkTables.schemaOf(it)) }
+        .groupBy({ it.first }, { it.second })
+        .filterValues { it.size == 1 }
+        .mapValues { it.value.single() }
+
     override fun sourceOf(dataset: QueryDataset): QueryDatasetSource? {
         val storage = ClickHouseDatasetStorage.of(dataset, database)
         return if (storage.database == database) tables[storage.table] else null
+    }
+
+    /**
+     * The ClickHouse table or view the Sink creates for [storage], or `null` when [storage] does not name a current
+     * Sink table of [manifest] in [database].
+     */
+    internal fun provisionalTable(storage: ClickHouseDatasetStorage): ClickHouseTable? =
+        if (storage.database == database) provisionalTables[storage.table] else null
+
+    private fun provisionalTablesOf(schema: ClickHouseSinkSchema): List<Pair<String, ClickHouseTable>> {
+        val stateColumns =
+            ClickHouseSinkSchema.STATE_COLUMNS + schema.computed.map { ClickHouseColumn(it.name, it.type) }
+        val flatColumns =
+            ClickHouseSinkSchema.FLAT_SYSTEM_COLUMNS + schema.flatColumns.map { ClickHouseColumn(it.name, it.type) }
+        return listOf(
+            schema.stateFlat to ClickHouseTable(database, schema.stateFlat, VIEW_ENGINE, flatColumns),
+            schema.state to ClickHouseTable(database, schema.state, REPLACING_ENGINE, stateColumns),
+            schema.stateEvents to ClickHouseTable(
+                database,
+                schema.stateEvents,
+                REPLACING_ENGINE,
+                ClickHouseSinkSchema.BASE_COLUMNS,
+            ),
+            schema.events to ClickHouseTable(
+                database,
+                schema.events,
+                REPLACING_ENGINE,
+                ClickHouseSinkSchema.EVENT_COLUMNS,
+            ),
+            schema.stateView to ClickHouseTable(database, schema.stateView, MATERIALIZED_VIEW_ENGINE, stateColumns),
+            schema.eventsView to ClickHouseTable(
+                database,
+                schema.eventsView,
+                MATERIALIZED_VIEW_ENGINE,
+                ClickHouseSinkSchema.EVENT_COLUMNS,
+            ),
+        )
     }
 
     /**
@@ -181,6 +231,9 @@ class ClickHouseDatasetSources(
 
         /** The column of each row's tenant in every table of the Sink ([ClickHouseSinkSchema.BASE_COLUMNS]). */
         const val TENANT_ID = "tenant_id"
+        private const val VIEW_ENGINE = "View"
+        private const val MATERIALIZED_VIEW_ENGINE = "MaterializedView"
+        private const val REPLACING_ENGINE = "ReplacingMergeTree"
         private val logger = KotlinLogging.logger {}
 
         /** The levels this JVM's sources read that this version does not know, each warned of once. */
