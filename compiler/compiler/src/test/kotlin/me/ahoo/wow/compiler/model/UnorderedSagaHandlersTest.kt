@@ -39,7 +39,7 @@ import java.util.jar.JarOutputStream
  */
 @OptIn(ExperimentalCompilerApi::class)
 class UnorderedSagaHandlersTest {
-    private val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop")
+    private val options = modelOptions(module = null)
 
     private val aggregates = SourceFile.kotlin(
         "Aggregates.kt",

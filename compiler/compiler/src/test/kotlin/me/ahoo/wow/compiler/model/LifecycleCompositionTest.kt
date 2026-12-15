@@ -116,7 +116,7 @@ class LifecycleCompositionTest {
             // The lifecycle commands are disabled: a command still composes their events.
             "@AggregateRoot(lifecycle = [])",
         )
-        val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "desk")
+        val options = modelOptions("desk", module = null)
         val (compilation, result) = compileModel("generate", options, source, scenario)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         result.classLoader.loadClass("sample.ScenarioKt").getMethod("run").invoke(null).assert()
@@ -203,7 +203,7 @@ class LifecycleCompositionTest {
 
     @Test
     fun `a state sourcing a lifecycle or schedule system event builds, evolves and omits system events from the Manifest (#7861)`() {
-        val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "desk")
+        val options = modelOptions("desk", module = null)
         val (compilation, result) = compileModel("generate", options, systemSourcingSource(), systemSourcingScenario())
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         result.classLoader.loadClass("sample.SystemSourcingScenarioKt").getMethod("run").invoke(null).assert()
@@ -334,7 +334,7 @@ class LifecycleCompositionTest {
 
     @Test
     fun `a sourcing function taking a non-system framework type is a compile error (#7861)`() {
-        val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "desk")
+        val options = modelOptions("desk", module = null)
         listOf(
             "me.ahoo.wow.api.lifecycle.DeleteAggregate",
             "me.ahoo.wow.api.schedule.JobEnabled",

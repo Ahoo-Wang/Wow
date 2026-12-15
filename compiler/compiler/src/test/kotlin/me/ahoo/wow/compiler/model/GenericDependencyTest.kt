@@ -29,10 +29,7 @@ import java.net.URLClassLoader
  */
 @OptIn(ExperimentalCompilerApi::class)
 class GenericDependencyTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     private val sources = SourceFile.kotlin(
         "Shop.kt",

@@ -238,12 +238,30 @@ class RecurringTimerRunnerTest {
         runner.loaded(0).assert().isEqualTo(0)
         runner.loaded(1).assert().isEqualTo(0)
         val due = timer(EVERY_SECOND, key = "due")
+        val sentinel = Timer(
+            id = "${order("o-1")}#now@1",
+            owner = order("o-1"),
+            key = "now",
+            version = 1,
+            partition = 0,
+            rule = ScheduleRule.At(clock.millis()),
+            dueAt = clock.millis(),
+            target = order("o-1"),
+            commandType = "shop.order.CancelOrder",
+            body = """{"reason":"sentinel"}""",
+        )
+        store.put(due)
+        store.put(sentinel)
         runner.offer(due)
         runner.offer(due)
-        // Not due: it stays in the wheel, which a timer leaves only to be sent. Checked at once: the loop's rounds
-        // after an offer read no store, so nothing counts them.
         runner.loaded(0).assert().isEqualTo(1)
-        sent.assert().isEmpty()
+        runner.offer(sentinel)
+        // Waiting for a timer due now to fire and flush proves a dispatch round ran after the offers without taking
+        // `due`, which stays in the wheel and remains pending.
+        eventually { held("now").status == TimerStatus.FIRED }
+        runner.loaded(0).assert().isEqualTo(1)
+        sent.map { it.key }.assert().containsExactly("now")
+        held("due").status.assert().isEqualTo(TimerStatus.PENDING)
     }
 
     private fun TimerRunner.loopRounds(): Long = runners.indexOf(this).let { loops[it].rounds }

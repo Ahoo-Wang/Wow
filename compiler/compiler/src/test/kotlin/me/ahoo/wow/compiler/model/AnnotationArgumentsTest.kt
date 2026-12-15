@@ -45,10 +45,7 @@ import java.io.File
  */
 @OptIn(ExperimentalCompilerApi::class)
 class AnnotationArgumentsTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     /** What each argument the domain writes is, by its slot: a constant of the library [NAMES], by default. */
     private val constants = mapOf(

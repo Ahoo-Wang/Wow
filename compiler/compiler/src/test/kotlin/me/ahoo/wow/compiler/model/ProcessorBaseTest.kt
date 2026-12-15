@@ -31,10 +31,7 @@ import java.net.URLClassLoader
  */
 @OptIn(ExperimentalCompilerApi::class)
 class ProcessorBaseTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     private fun kindless(name: String): String =
         "processor $name is none of @Projection, @Reactor, @Saga: its class says which kind its handlers are"

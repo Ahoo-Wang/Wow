@@ -31,7 +31,7 @@ import tools.jackson.module.kotlin.KotlinModule
  */
 @OptIn(ExperimentalCompilerApi::class)
 class InternalSerializedPropertiesTest {
-    private val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "finance")
+    private val options = modelOptions("finance", module = null)
 
     private fun compile(body: String): JvmCompilationResult {
         val source = SourceFile.kotlin(

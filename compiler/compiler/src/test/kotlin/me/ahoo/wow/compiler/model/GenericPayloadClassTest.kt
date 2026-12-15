@@ -46,10 +46,7 @@ class GenericPayloadClassTest {
     }
 
     companion object {
-        private val OPTIONS = mapOf(
-            ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-            ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-        )
+        private val OPTIONS = modelOptions()
 
         private const val EVENT_REASON = "an event is stored and read back by its class alone, so a type argument " +
             "is lost on replay: give each payload type an event class of its own, with no type parameters (a " +

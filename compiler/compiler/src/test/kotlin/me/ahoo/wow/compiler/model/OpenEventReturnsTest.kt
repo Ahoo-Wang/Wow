@@ -154,7 +154,7 @@ class OpenEventReturnsTest {
             fun <T : Any> onCommand(command: Ship): T = Shipped(command.to) as T
             """.trimIndent(),
         )
-        val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop")
+        val options = modelOptions(module = null)
         val (compilation, result) = compileModel("generate", options, source)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         result.messages.assert().doesNotContain("not sealed")
@@ -180,7 +180,7 @@ class OpenEventReturnsTest {
             fun onCommand(command: Ship): Decision = Decision.events(Shipped(command.to))
             """.trimIndent(),
         )
-        val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop")
+        val options = modelOptions(module = null)
         val (compilation, result) = compileModel("generate", options, source)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         val fragment = compilation.workingDir.walkTopDown()

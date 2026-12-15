@@ -47,10 +47,7 @@ import java.net.URLClassLoader
 /** Decision D192: a saga's `@OnCommitted` handlers in the fragment, their bindings and their problems. */
 @OptIn(ExperimentalCompilerApi::class)
 class CommittedManifestTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     private val model = SourceFile.kotlin(
         "Model.kt",

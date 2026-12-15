@@ -28,10 +28,7 @@ import tools.jackson.module.kotlin.jacksonObjectMapper
  */
 @OptIn(ExperimentalCompilerApi::class)
 class MountedAliasTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     private fun model(mounted: String): SourceFile = SourceFile.kotlin(
         "Model.kt",

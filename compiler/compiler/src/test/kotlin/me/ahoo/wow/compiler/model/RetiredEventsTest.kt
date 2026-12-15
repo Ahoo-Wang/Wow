@@ -58,7 +58,7 @@ class RetiredEventsTest {
         """.trimIndent(),
     )
 
-    private val context = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "bank")
+    private val context = modelOptions("bank", module = null)
 
     @Test
     fun `retired events are passed to the generated model`() {

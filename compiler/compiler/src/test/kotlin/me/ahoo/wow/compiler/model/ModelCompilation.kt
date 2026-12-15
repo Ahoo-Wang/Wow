@@ -20,6 +20,15 @@ import com.tschuchort.compiletesting.configureKsp
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import java.io.File
 
+/** KSP processor options naming [context] and, when given, the [module] fragment. */
+fun modelOptions(context: String = "shop", module: String? = "$context-domain"): Map<String, String> =
+    buildMap {
+        put(ModelSymbolProcessorProvider.CONTEXT_OPTION, context)
+        if (module != null) {
+            put(ModelSymbolProcessorProvider.MODULE_OPTION, module)
+        }
+    }
+
 /** Compiles [sources] with the model processor in [mode] (`generate`, `report` or `off`). */
 @OptIn(ExperimentalCompilerApi::class)
 fun compileModel(mode: String, vararg sources: SourceFile): Pair<KotlinCompilation, JvmCompilationResult> =

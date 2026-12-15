@@ -34,10 +34,7 @@ import java.net.URLClassLoader
  */
 @OptIn(ExperimentalCompilerApi::class)
 class DerivedCommandsTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     /** A peer context's api: its commands, read by the processor from the class path. */
     private val peerApi by lazy {

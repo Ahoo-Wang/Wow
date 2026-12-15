@@ -88,10 +88,7 @@ class GeneratedMarksTest {
 
     @Test
     fun `every class the processor declares should carry WowGenerated, and only synthetic classes of its facades none`() {
-        val options = mapOf(
-            ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-            ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-        )
+        val options = modelOptions()
         val (_, result) = compileModel("generate", options, shop)
         result.exitCode.assert().describedAs(result.messages).isEqualTo(KotlinCompilation.ExitCode.OK)
         // The fixture's package holds its own classes, compiled from Shop.kt, and those the processor generated.

@@ -26,10 +26,7 @@ import java.io.File
  */
 @OptIn(ExperimentalCompilerApi::class)
 class PublisherReturnsTest {
-    private val options = mapOf(
-        ModelSymbolProcessorProvider.CONTEXT_OPTION to "shop",
-        ModelSymbolProcessorProvider.MODULE_OPTION to "shop-domain",
-    )
+    private val options = modelOptions()
 
     private val model = SourceFile.kotlin(
         "Model.kt",

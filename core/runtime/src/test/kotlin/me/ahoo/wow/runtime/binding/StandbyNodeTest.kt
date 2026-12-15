@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.binding
 
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -151,17 +150,25 @@ class StandbyNodeTest {
             node.start(standby = true)
             node.standby.assert().isTrue()
             node.activation.assert().isNull()
+            val context = node.context(SHOP)
+            context.ownership.isRunning.assert().isFalse()
+            context.ownership.owned.assert().isEmpty()
+            context.subscriptions.isRunning.assert().isFalse()
+            context.subscriptions.positions().assert().isEmpty()
+            store.members(SHOP_SERVICE).assert().isEmpty()
 
             val refused = node.gateway.send(place("o-standby", "cart-x", "pear")).toList().last()
             refused.status.assert().isEqualTo(CommandResult.Status.FAILED)
             refused.error!!.code.assert().isEqualTo(FrameworkCodes.NODE_STANDBY)
 
-            // The tail imports 9.x's orders meanwhile; nothing handles them on standby.
+            // The tail imports 9.x's orders meanwhile; nothing joined, owns a partition, or runs a subscription on standby.
             imported("o-9x-1")
             imported("o-9x-2")
-            // A time, not an event: nothing runs on standby, so nothing comes before a read that should not have
-            // started. A check at once passes without the hold.
-            delay(SETTLE_MILLIS)
+            context.ownership.isRunning.assert().isFalse()
+            context.ownership.owned.assert().isEmpty()
+            context.subscriptions.isRunning.assert().isFalse()
+            context.subscriptions.positions().assert().isEmpty()
+            store.members(SHOP_SERVICE).assert().isEmpty()
             handled.assert().isEmpty()
 
             val activated = node.activate("operator-1", "cut-over")
@@ -171,6 +178,9 @@ class StandbyNodeTest {
             activated.at.assert().isNotNull()
             node.standby.assert().isFalse()
             node.activation.assert().isEqualTo(activated)
+            context.ownership.isRunning.assert().isTrue()
+            context.ownership.owned.assert().containsExactlyInAnyOrder(0, 1, 2, 3)
+            context.subscriptions.isRunning.assert().isTrue()
             // Activating again changes nothing, and says when it was.
             node.activate("operator-2").assert().isEqualTo(activated)
 
@@ -178,11 +188,13 @@ class StandbyNodeTest {
                 .assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             eventually { "o-v10" in handled }
             // Every subscription is past every entry of the log: an imported one handled again would have been by now.
-            val subscriptions = node.context(SHOP).subscriptions
+            val subscriptions = context.subscriptions
             eventually { subscriptions.positions().all { it.watermark == (log.head(it.partition) ?: 0L) } }
+            eventually { log.read(CART.ref(TENANT, "cart-v10")).toList().isNotEmpty() }
             // The saga's end of the stream was taken at the activation: the imported history is never handled again.
             handled.assert().containsExactly("o-v10")
             log.read(CART.ref(TENANT, "cart-o-9x-1")).toList().assert().isEmpty()
+            log.read(CART.ref(TENANT, "cart-o-9x-2")).toList().assert().isEmpty()
         }
 
     @Test
@@ -220,6 +232,9 @@ class StandbyNodeTest {
         assertThrows<IllegalStateException> { node.activate("operator", "cut-over") }
             .message.assert().isEqualTo("The lease store is down.")
         node.activation.assert().isNull()
+        node.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+        node.context(SHOP).ownership.isRunning.assert().isFalse()
+        node.context(SHOP).subscriptions.isRunning.assert().isFalse()
         // Stopped: it refuses another activation, as any node that is not running.
         assertThrows<IllegalStateException> { node.activate("operator") }
             .message.assert().contains("only a running node is activated")
@@ -227,6 +242,5 @@ class StandbyNodeTest {
 
     private companion object {
         const val PARTITIONS = 4
-        const val SETTLE_MILLIS = 500L
     }
 }
