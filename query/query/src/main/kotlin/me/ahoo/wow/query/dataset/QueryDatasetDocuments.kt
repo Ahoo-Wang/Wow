@@ -20,6 +20,9 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.ALIASES
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.DEPRECATED
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.DESCENDING
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.DESCRIPTION
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.ENUM
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.ENUM_DESCRIPTION
@@ -27,8 +30,11 @@ import me.ahoo.wow.query.dataset.QueryDatasetProperties.ENUM_VALUE
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.EXACT_NUMBER
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.FIELDS
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.GROUP
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.INDEXES
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.ITEMS
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.KEYS
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.KIND
+import me.ahoo.wow.query.dataset.QueryDatasetProperties.MESSAGE
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.METRIC
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.METRICS
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.NAME
@@ -40,9 +46,11 @@ import me.ahoo.wow.query.dataset.QueryDatasetProperties.TITLE
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.TYPES
 import me.ahoo.wow.query.dataset.QueryDatasetProperties.VALUES
 import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
+import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.MaskRule
+import me.ahoo.wow.query.schema.QueryDeprecation
 import me.ahoo.wow.query.schema.QueryFieldDeclaration
 import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
@@ -122,17 +130,49 @@ internal object QueryDatasetProperties {
     const val METRIC = "metric"
     const val GROUP = "group"
     const val EXACT_NUMBER = "exactNumber"
+    const val ALIASES = "aliases"
+    const val DEPRECATED = "deprecated"
+    const val MESSAGE = "message"
+    const val INDEXES = "indexes"
+    const val KEYS = "keys"
+    const val DESCENDING = "descending"
 
-    internal val ROOT = setOf(TITLE, DESCRIPTION, TAGS, METRICS, IDENTITY, EVENT_TIME, SCOPE, STORAGE, LINEAGE, FIELDS)
+    internal val ROOT = setOf(
+        TITLE,
+        DESCRIPTION,
+        TAGS,
+        METRICS,
+        IDENTITY,
+        EVENT_TIME,
+        SCOPE,
+        STORAGE,
+        LINEAGE,
+        INDEXES,
+        FIELDS,
+    )
     internal val METRIC_PROPERTIES = setOf(NAME, TITLE, DESCRIPTION, METRIC, SEMANTIC, GROUP)
+    internal val DEPRECATED_PROPERTIES = setOf(MESSAGE)
+    internal val INDEX_PROPERTIES = setOf(NAME, KEYS, DESCENDING)
 
     /** The lineages a file may state: [QueryDatasetLineage.DECLARED] is the analytics catalog's alone. */
     internal val FILE_LINEAGES = listOf(QueryDatasetLineage.SOURCE, QueryDatasetLineage.NONE)
     internal val SCOPE_PROPERTIES = setOf(TENANT, OWNER, SPACE, TENANTLESS, ACCESS)
     internal val ACCESS_PROPERTIES = setOf(AGGREGATE, ID)
     internal val SENSITIVE_PROPERTIES = setOf(LEVEL, KEEP_PREFIX, KEEP_SUFFIX, REDACT)
-    internal val FIELD_PROPERTIES =
-        setOf(KIND, TYPES, NULLABLE, ENUM, SEMANTIC, DESCRIPTION, PROPERTIES, ITEMS, VALUES)
+    internal val FIELD_PROPERTIES = setOf(
+        KIND,
+        TYPES,
+        NULLABLE,
+        ENUM,
+        SEMANTIC,
+        TITLE,
+        DESCRIPTION,
+        ALIASES,
+        DEPRECATED,
+        PROPERTIES,
+        ITEMS,
+        VALUES,
+    )
     internal val ENUM_PROPERTIES = setOf(ENUM_VALUE, ENUM_DESCRIPTION)
 }
 
@@ -170,6 +210,7 @@ internal fun parseDatasetDocument(name: AggregateType, json: String): QueryDatas
             "[${QueryDatasetProperties.TENANT}] (its tenant column) and [${QueryDatasetProperties.TENANTLESS}]."
     }
     val parsedFields = parseDatasetFields(fields)
+    val indexes = root.get(INDEXES)?.let(::indexesOf).orEmpty()
     return QueryDataset(
         name = name,
         scope = QueryDatasetScope(
@@ -179,7 +220,7 @@ internal fun parseDatasetDocument(name: AggregateType, json: String): QueryDatas
             space = scope.fieldOf(QueryDatasetProperties.SPACE),
             access = scope.get(QueryDatasetProperties.ACCESS)?.let(::accessOf),
         ),
-        declaration = QuerySchemaDeclaration(parsedFields.declarations),
+        declaration = QuerySchemaDeclaration(parsedFields.declarations, indexes),
         identity = root.fieldOf(QueryDatasetProperties.IDENTITY),
         eventTime = root.fieldOf(QueryDatasetProperties.EVENT_TIME),
         title = root.optionalString(TITLE),
@@ -367,7 +408,10 @@ private fun ObjectNode.toDeclaration(field: String): QueryFieldDeclaration {
             DeclarationValue.Set(values.mapNotNull { (value, description) -> description?.let { value to it } }.toMap())
         } ?: DeclarationValue.Unset,
         semanticType = semantic(field),
+        title = text(TITLE, field),
         description = text(DESCRIPTION, field),
+        aliases = aliases(field),
+        deprecated = deprecated(field),
         properties = properties(field),
         items = child(ITEMS, field),
         additionalProperties = child(VALUES, field),
@@ -408,6 +452,72 @@ private fun ObjectNode.text(name: String, field: String): DeclarationValue<Strin
     val value = get(name) ?: return DeclarationValue.Unset
     require(value.isString) { "Query schema [$field.$name] must be a string." }
     return DeclarationValue.Set(value.stringValue())
+}
+
+private fun ObjectNode.aliases(field: String): DeclarationValue<Set<QueryField<*>>> {
+    val value = get(ALIASES) ?: return DeclarationValue.Unset
+    require(value.isArray && !value.isEmpty) { "Query schema [$field.$ALIASES] must be a non-empty array." }
+    val parsed = linkedSetOf<QueryField<*>>()
+    value.forEach { entry ->
+        require(entry.isString && entry.stringValue().isNotBlank()) {
+            "Query schema [$field.$ALIASES] entries must be non-blank strings."
+        }
+        val alias = QueryField(entry.stringValue())
+        require(parsed.add(alias)) { "Query schema [$field.$ALIASES] repeats alias [$alias]." }
+    }
+    return DeclarationValue.Set(parsed)
+}
+
+private fun ObjectNode.deprecated(field: String): DeclarationValue<QueryDeprecation?> {
+    val value = get(DEPRECATED) ?: return DeclarationValue.Unset
+    if (value.isBoolean) {
+        require(value.booleanValue()) { "Query schema [$field.$DEPRECATED] must be true or an object when present." }
+        return DeclarationValue.Set(QueryDeprecation())
+    }
+    require(value is ObjectNode) { "Query schema [$field.$DEPRECATED] must be true or an object when present." }
+    value.requireOnly(QueryDatasetProperties.DEPRECATED_PROPERTIES, "query schema deprecation")
+    val message = value.get(MESSAGE)?.let {
+        require(it.isString && it.stringValue().isNotBlank()) {
+            "Query schema [$field.$DEPRECATED.$MESSAGE] must be a non-blank string."
+        }
+        it.stringValue()
+    }
+    return DeclarationValue.Set(QueryDeprecation(message))
+}
+
+private fun indexesOf(node: JsonNode): List<QueryIndexDeclaration> {
+    require(node.isArray) { "Dataset [$INDEXES] must be an array of index objects." }
+    return node.mapIndexed { index, entry ->
+        val path = "$INDEXES[$index]"
+        require(entry is ObjectNode) { "Dataset [$path] must be an object." }
+        entry.requireOnly(QueryDatasetProperties.INDEX_PROPERTIES, "dataset index")
+        val indexName = entry.get(NAME)?.takeIf(JsonNode::isString)?.stringValue()
+        require(!indexName.isNullOrBlank()) { "Dataset [$path.$NAME] must be a non-blank string." }
+        val keysNode = entry.get(KEYS)
+        require(keysNode != null && keysNode.isArray && !keysNode.isEmpty) {
+            "Dataset [$path.$KEYS] must be a non-empty array of field names."
+        }
+        val keys = keysNode.toList().map { key ->
+            require(key.isString && key.stringValue().isNotBlank()) {
+                "Dataset [$path.$KEYS] entries must be non-blank strings."
+            }
+            key.stringValue()
+        }
+        val descending = entry.get(DESCENDING)?.let { descNode ->
+            require(descNode.isArray) { "Dataset [$path.$DESCENDING] must be an array of field names." }
+            val unique = linkedSetOf<String>()
+            descNode.forEach { key ->
+                require(key.isString && key.stringValue().isNotBlank()) {
+                    "Dataset [$path.$DESCENDING] entries must be non-blank strings."
+                }
+                require(
+                    unique.add(key.stringValue())
+                ) { "Dataset [$path.$DESCENDING] repeats key [${key.stringValue()}]." }
+            }
+            unique
+        }.orEmpty()
+        QueryIndexDeclaration(indexName, keys, descending)
+    }
 }
 
 /** The declared values, each with its description; `null` when the field declares no enum. */

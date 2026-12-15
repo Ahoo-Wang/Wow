@@ -98,6 +98,34 @@ class QueryFieldDeclarationBuilder {
         semantic(Temporal.Formatted(pattern))
     }
 
+    /** A fixed-point decimal with [scale] fraction digits (`DECIMAL`); sets `exactNumber = true` in descriptors. */
+    fun decimal(scale: Int) {
+        semantic(NumericFormat.Decimal(scale))
+    }
+
+    /**
+     * A monetary amount in fixed ISO 4217 [currency], defaulting [scale] to the currency's standard fraction digits
+     * (`MONEY`); sets `exactNumber = true` in descriptors.
+     */
+    @JvmOverloads
+    fun money(currency: String, scale: Int? = null) {
+        semantic(NumericFormat.Money.of(currency = currency, scale = scale))
+    }
+
+    /**
+     * A monetary amount whose ISO 4217 currency is held in sibling string field [currencyField] with [scale]
+     * fraction digits (`MONEY`); sets `exactNumber = true` in descriptors.
+     */
+    fun moneyByField(currencyField: String, scale: Int) {
+        semantic(NumericFormat.Money.of(currencyField = currencyField, scale = scale))
+    }
+
+    /** A numeric length of time counted in [unit] (`DURATION`). */
+    @JvmOverloads
+    fun duration(unit: TimeUnit = TimeUnit.MILLISECONDS) {
+        semantic(TimeSpan(unit))
+    }
+
     /** The value is the id of an aggregate: [aggregateName] of the bounded context [contextName] (`REFERENCE`). */
     @JvmOverloads
     fun reference(contextName: String, aggregateName: String, tenantField: String? = null) {

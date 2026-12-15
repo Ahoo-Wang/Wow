@@ -21,6 +21,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
+import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.MaskRule
 import me.ahoo.wow.query.schema.MaskStrategyResolver
@@ -275,6 +276,27 @@ class QueryDataset @InternalWowApi constructor(
         this.fieldGroups.forEach { (field, group) ->
             require(group.isNotBlank()) { "Dataset [$name] declares a blank group for field [$field]." }
         }
+        require(declaration.indexes.map { it.name }.distinct().size == declaration.indexes.size) {
+            "Dataset [$name] repeats an index name."
+        }
+        declaration.indexes.forEach { index ->
+            index.keys.forEach { key ->
+                require(QueryField(key) in declared) {
+                    "Dataset [$name] index [${index.name}] names undeclared field [$key]."
+                }
+            }
+        }
+        val seenAliases = mutableSetOf<QueryField<*>>()
+        declaration.fields.forEach { (field, value) ->
+            value.aliases.valueOr(emptySet()).forEach { alias ->
+                require(alias !in declared) {
+                    "Dataset [$name] field [$field] alias [$alias] names another declared field."
+                }
+                require(seenAliases.add(alias)) {
+                    "Dataset [$name] field [$field] repeats alias [$alias]."
+                }
+            }
+        }
         // Checked again on the declaration its lineage gives it ([withDeclaration]): what its source protects counts.
         requireUnprotected(
             QueryDatasetProperties.IDENTITY,
@@ -414,6 +436,7 @@ class QueryDatasetBuilder(private val name: AggregateType) {
     private var storage: ObjectNode = WowJson.mapper.createObjectNode()
     private var lineage: QueryDatasetLineage = QueryDatasetLineage.SOURCE
     private val fields = QuerySchemaDeclarationBuilder()
+    private val indexes = mutableListOf<QueryIndexDeclaration>()
     private val sensitive = linkedMapOf<QueryField<*>, MaskRule>()
 
     fun tenant(field: String) {
@@ -498,6 +521,17 @@ class QueryDatasetBuilder(private val name: AggregateType) {
 
     fun field(field: String, block: QueryFieldDeclarationBuilder.() -> Unit) = fields.field(field, block)
 
+    /** Declares an index over [keys] (all ascending) on this dataset. */
+    fun index(name: String, vararg keys: String) {
+        index(name, keys.toList())
+    }
+
+    /** Declares an index over [keys], with optional [descending] tail keys, on this dataset. */
+    @JvmOverloads
+    fun index(name: String, keys: List<String>, descending: Set<String> = emptySet()) {
+        indexes += QueryIndexDeclaration(name, keys, descending)
+    }
+
     /**
      * Masks [field] in results and restricts how it is compared, as `x-wow-sensitive` does on a Manifest state field;
      * a custom [QueryMask.Strategy] is resolved by [resolver].
@@ -530,7 +564,7 @@ class QueryDatasetBuilder(private val name: AggregateType) {
                 access = access,
                 accessSources = accessSources.toList(),
             ),
-            declaration = QuerySchemaDeclaration(masked),
+            declaration = QuerySchemaDeclaration(masked, indexes.toList()),
             identity = identity,
             eventTime = eventTime,
             title = title,
