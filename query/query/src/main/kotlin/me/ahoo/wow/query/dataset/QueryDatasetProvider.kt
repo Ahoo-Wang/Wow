@@ -22,9 +22,9 @@ import me.ahoo.wow.spi.store.StoreResources
 
 /**
  * A dataset backend (the ClickHouse one, say): the [QueryBindings] of the datasets it serves, opened from its settings
- * and the application's resources. The host finds it with `ServiceLoader` (`META-INF/services`) and opens the one
- * that is [available]; with several it refuses the start, naming them, and an application's own
- * `QueryBindings<QueryDataset>` bean takes the place of any.
+ * and the application's resources. The host finds providers with `ServiceLoader` (`META-INF/services`), opens every
+ * [available] provider by its [type], and routes each dataset by `storage.backend` (defaulting to the sole available
+ * provider when omitted); an application's own `QueryBindings<QueryDataset>` bean takes the place of any.
  */
 @WowSpi
 interface QueryDatasetProvider {

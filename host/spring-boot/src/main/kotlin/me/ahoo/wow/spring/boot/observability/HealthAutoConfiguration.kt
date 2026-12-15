@@ -23,6 +23,7 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.query.HostDatasetCatalogSubscriber
 import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.EnvironmentPostProcessor
@@ -112,12 +113,19 @@ class HealthAutoConfiguration {
      */
     @Bean(WOW_CONTRIBUTOR)
     @InternalWowApi
-    fun wowHealthContributor(health: NodeHealth, queries: ObjectProvider<QueryStores>): HealthContributor {
+    fun wowHealthContributor(
+        health: NodeHealth,
+        queries: ObjectProvider<QueryStores>,
+        datasetCatalog: ObjectProvider<HostDatasetCatalogSubscriber>,
+    ): HealthContributor {
         val components: MutableMap<String, HealthContributor> = COMPONENTS.associateWithTo(LinkedHashMap()) { name ->
             HealthIndicator { toHealth(health.health().components.first { it.name == name }) }
         }
         queries.ifAvailable?.takeIf { it.all.isNotEmpty() }?.let { stores ->
             components[QUERIES] = HealthIndicator { queriesHealth(stores) }
+        }
+        datasetCatalog.ifAvailable?.let { subscriber ->
+            components[DATASET_CATALOG] = HealthIndicator { datasetCatalogHealth(subscriber) }
         }
         return CompositeHealthContributor.fromMap(components)
     }
@@ -156,6 +164,31 @@ class HealthAutoConfiguration {
 
         /** The `queries` component of `wow`; informative, so it never takes a group down. */
         const val QUERIES: String = "queries"
+
+        /** The `datasetCatalog` component of `wow` when `wow.query.dataset.catalog.enabled=true`. */
+        const val DATASET_CATALOG: String = "datasetCatalog"
+
+        /** Health of the host dataset catalog subscriber, surfacing `degraded=catalog-unreachable` during LKG serving. */
+        fun datasetCatalogHealth(subscriber: HostDatasetCatalogSubscriber): Health {
+            val degraded = subscriber.degraded
+            if (degraded != null) {
+                val status = if (subscriber.servingLkg) DEGRADED else Status.DOWN
+                return Health.status(status)
+                    .withDetail("degraded", degraded)
+                    .withDetail("servingLkg", subscriber.servingLkg)
+                    .withDetail("datasets", subscriber.appliedCount)
+                    .build()
+            }
+            if (!subscriber.synced) {
+                return Health.outOfService().withDetail("reason", "initial catalog sync pending").build()
+            }
+            val builder = Health.up().withDetail("datasets", subscriber.appliedCount)
+            val refused = subscriber.refused
+            if (refused.isNotEmpty()) {
+                builder.withDetail("refused", refused.mapKeys { (name, _) -> name.toString() })
+            }
+            return builder.build()
+        }
 
         /** Each store's query bulkhead: its limit, what runs and waits, and, when it adapts, its write pressure. */
         fun queriesHealth(stores: QueryStores): Health {

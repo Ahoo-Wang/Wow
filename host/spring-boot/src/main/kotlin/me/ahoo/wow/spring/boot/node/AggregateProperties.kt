@@ -18,7 +18,6 @@ import me.ahoo.wow.query.events.UnpinnedEvents
 import me.ahoo.wow.spi.id.AggregateIdGenerator
 import me.ahoo.wow.spi.id.AggregateIdGeneratorSource
 import me.ahoo.wow.spring.boot.WowProperties.CommandRouting
-import me.ahoo.wow.spring.boot.WowProperties.Switch
 import java.time.Duration
 
 /**
@@ -51,11 +50,12 @@ class AggregateProperties {
     var snapshot: AggregateSnapshotProperties = AggregateSnapshotProperties()
 
     /**
-     * How the ClickHouse Sink keeps the type's commits, in the same style as the other per-aggregate keys; it replaces
-     * the removed `wow.clickhouse.sink.aggregates`. Experimental in 10.0 with wow-clickhouse, which is incubating: they
-     * may change without a deprecation cycle until the dataset and analytics modules are released stable.
+     * Per-sink settings of the type, keyed by Sink provider type (for example `clickhouse`):
+     * `wow.aggregates.[<context>.<aggregate>].sinks.<type>.<key>`, forwarded to that Sink provider as
+     * `aggregates.<context>.<aggregate>.<key>` (for example `sinks.clickhouse.history.enabled` and
+     * `sinks.clickhouse.history.ttl`).
      */
-    var clickhouse: AggregateClickHouseProperties = AggregateClickHouseProperties()
+    var sinks: MutableMap<String, MutableMap<String, String>> = LinkedHashMap()
 
     /** The type's queries: whether its `events` queries that name no aggregate run, and the store they read. */
     var query: AggregateQueryProperties = AggregateQueryProperties()
@@ -65,32 +65,6 @@ class AggregateProperties {
      * past it is ended and its command answered `wow.command.decide-timeout`, nothing appended.
      */
     var decideTimeout: Duration? = null
-}
-
-/** An aggregate type's ClickHouse settings: `wow.aggregates.[<context>.<aggregate>].clickhouse.*`. */
-@InternalWowApi
-class AggregateClickHouseProperties {
-    var history: AggregateHistoryProperties = AggregateHistoryProperties()
-}
-
-/**
- * Whether every commit of the type is kept ([enabled]: `auto`, the Sink's default, keeps it; `true` or `false`
- * decide it), and how long ([ttl], forever by default).
- */
-@InternalWowApi
-class AggregateHistoryProperties {
-    /**
-     * Whether every commit of the type is kept: `auto`, the Sink's default, keeps it; `true` or `false` decide.
-     * Experimental in 10.0 with wow-clickhouse, which is incubating: it may change without a deprecation cycle until
-     * the dataset and analytics modules are released stable.
-     */
-    var enabled: Switch = Switch.AUTO
-
-    /**
-     * How long the type's history is kept; forever when not set. Experimental in 10.0 with wow-clickhouse, which is
-     * incubating: it may change without a deprecation cycle until the dataset and analytics modules are released stable.
-     */
-    var ttl: Duration? = null
 }
 
 /** An aggregate type's queries (`wow.aggregates.[<context>.<aggregate>].query.*`). */

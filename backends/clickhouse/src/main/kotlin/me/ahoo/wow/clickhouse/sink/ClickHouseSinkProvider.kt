@@ -39,7 +39,7 @@ import kotlin.time.Duration
  * `sink.max-batch-bytes`, `sink.insert-interval`, `sink.deduplication-window`, `sink.include-client-facts`, and each
  * aggregate type's `history.enabled` and `history.ttl` under
  * `aggregates.<context>.<aggregate>`, which the host gives from
- * `wow.aggregates.[<context>.<aggregate>].clickhouse.history.*` ([ClickHouseSinkOptions]).
+ * `wow.aggregates.[<context>.<aggregate>].sinks.clickhouse.history.*` ([ClickHouseSinkOptions]).
  *
  * Incubating, as all of wow-clickhouse: it may change without a deprecation cycle until the dataset and analytics
  * modules are released stable.
@@ -196,7 +196,7 @@ class ClickHouseSinkProvider : SinkProvider {
         val AGGREGATES: ProviderOption<Map<String, String>> = ProviderOption.map(
             "aggregates",
             "each aggregate type's history settings, <context>.<aggregate>.history.enabled and .ttl, given by the " +
-                "host from wow.aggregates.[<context>.<aggregate>].clickhouse.history.",
+                "host from wow.aggregates.[<context>.<aggregate>].sinks.clickhouse.history.",
         ).perInstance()
 
         private const val HISTORY = ".history."

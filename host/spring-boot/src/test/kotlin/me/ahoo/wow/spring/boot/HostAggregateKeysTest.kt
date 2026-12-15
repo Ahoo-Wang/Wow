@@ -40,8 +40,8 @@ class HostAggregateKeysTest {
     }
 
     @Test
-    fun `a ClickHouse history under an aggregate type the node does not serve should refuse the start`() {
-        refused("wow.aggregates.[bank.acount].clickhouse.history.enabled" to "false").key.assert()
+    fun `a sink setting under an aggregate type the node does not serve should refuse the start`() {
+        refused("wow.aggregates.[bank.acount].sinks.clickhouse.history.enabled" to "false").key.assert()
             .isEqualTo("wow.aggregates.[bank.acount]")
     }
 

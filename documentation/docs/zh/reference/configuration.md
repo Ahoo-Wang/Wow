@@ -7,7 +7,7 @@ description: "宿主 wow.* 配置的每个键：类型、默认值与含义。"
 
 # 配置项
 
-Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 316 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
+Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 327 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
 
 ## `wow`
 
@@ -44,8 +44,6 @@ Per aggregate type, by `<context>.<aggregate>` (bracketed in a property name: `w
 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `wow.aggregates.[<context>.<aggregate>].clickhouse.history.enabled` | `Switch` | `auto` | Whether every commit of the type is kept: `auto`, the Sink's default, keeps it; `true` or `false` decide. Experimental in 10.0 with wow-clickhouse, which is incubating: it may change without a deprecation cycle until the dataset and analytics modules are released stable. |
-| `wow.aggregates.[<context>.<aggregate>].clickhouse.history.ttl` | `Duration` |  | How long the type's history is kept; forever when not set. Experimental in 10.0 with wow-clickhouse, which is incubating: it may change without a deprecation cycle until the dataset and analytics modules are released stable. |
 | `wow.aggregates.[<context>.<aggregate>].decide-timeout` | `Duration` |  | How long a decision of the type's commands may run, over `wow.executor.decide-timeout`; `0` for none. A decision past it is ended and its command answered `wow.command.decide-timeout`, nothing appended. |
 | `wow.aggregates.[<context>.<aggregate>].id-generator` | `String` |  | The id generator that gives the type's new ids, by name. |
 | `wow.aggregates.[<context>.<aggregate>].log.store` | `String` |  | The store of `wow.stores` the type's log is on, over `wow.log.store`. |
@@ -54,6 +52,7 @@ Per aggregate type, by `<context>.<aggregate>` (bracketed in a property name: `w
 | `wow.aggregates.[<context>.<aggregate>].query.snapshot.generation` | `Integer` | `1` | The generation of the copy's snapshot table, 1 by default, only raised: raised above its record's, the next start fills the copy again from the beginning of the log, as a new backfill (`wow.snapshot:<store>#<aggregate>@<n>`), the step for a copy removed under its record. A lowered one leaves the record's generation as it is. |
 | `wow.aggregates.[<context>.<aggregate>].query.snapshot.store` | `String` |  | The store of `wow.stores` the type's `snapshot` queries read, which then keeps a copy of its snapshots; its `snapshot.store` when not set. |
 | `wow.aggregates.[<context>.<aggregate>].routing` | `CommandRouting` | `auto` | How the commands of the type are routed, over `wow.routing` (CommandRouting): `topic` writes them to its context's command topic, accepted once the broker acknowledged them, which needs a topic transport; `partitioned` and `local` are the node's, so they name the routing `wow.routing` gives it. |
+| `wow.aggregates.[<context>.<aggregate>].sinks` | `Map<String,Map<String,String>>` |  | Per-sink settings of the type, keyed by Sink provider type (for example `clickhouse`): `wow.aggregates.[<context>.<aggregate>].sinks.<type>.<key>`, forwarded to that Sink provider as `aggregates.<context>.<aggregate>.<key>` (for example `sinks.clickhouse.history.enabled` and `sinks.clickhouse.history.ttl`). |
 | `wow.aggregates.[<context>.<aggregate>].snapshot.generation` | `Integer` | `1` | The generation of the type's own snapshot table, 1 by default, only raised: raised above its record's, the next start fills the table again from the beginning of the log, as a new backfill (`<subscription>#<aggregate>@<n>`), the step for a table removed under its record. A lowered one leaves the record's generation as it is. |
 | `wow.aggregates.[<context>.<aggregate>].snapshot.store` | `String` |  | The store of `wow.stores` the type's snapshots are kept on, over `wow.snapshot.store`. |
 | `wow.aggregates.[<context>.<aggregate>].tenant` | `String` |  | The tenant every aggregate of the type is in, whoever the caller is. |
@@ -565,6 +564,25 @@ The datasets, and the bound of their queries.
 | `wow.query.dataset.max-concurrent` | `Integer` | `8` | How many dataset queries the node runs at once, so analytics queries do not overload a warehouse the Sink writes to; `0` for no bound. The bound is fixed: the warehouse's writes give the node no pressure to adapt to. |
 | `wow.query.dataset.max-queued` | `Integer` |  | How many dataset queries may wait for a permit before the next one is refused; `wow.query.max-queued` when not set. |
 | `wow.query.dataset.max-wait` | `Duration` |  | How long a dataset query beyond `max-concurrent` waits for a permit; `wow.query.max-wait` when not set. |
+| `wow.query.dataset.precedence` | `DatasetPrecedence` | `file-first` | How conflicts between file-declared dataset definitions and catalog-published datasets of the same name are resolved: `file-first` (default), `catalog-first`, or `reject-conflict`. |
+
+## `wow.query.dataset.catalog`
+
+Subscription to an analytics catalog's incremental publication feed (`wow.query.dataset.catalog.*`).
+
+| 键 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `wow.query.dataset.catalog.app` | `String` |  | Optional application identifier sent as the `app` selector of the publication feed. |
+| `wow.query.dataset.catalog.channel` | `String` | `stable` | Distribution channel requested from the publication feed (`stable` by default). |
+| `wow.query.dataset.catalog.contexts` | `List<String>` |  | Bounded contexts sent as the `contexts` selector of the publication feed (OR matched). |
+| `wow.query.dataset.catalog.enabled` | `Boolean` | `false` | Whether this host subscribes to an analytics catalog's publication feed. |
+| `wow.query.dataset.catalog.endpoint` | `String` |  | Base URL of the analytics catalog service (for example `http://analytics-catalog:8087`). |
+| `wow.query.dataset.catalog.headers` | `Map<String,String>` |  | Additional HTTP headers sent on requests to the analytics catalog publication feed. |
+| `wow.query.dataset.catalog.lkg-path` | `String` |  | Optional disk path where the last-known-good publication snapshot is stored atomically for cold-start fallback. |
+| `wow.query.dataset.catalog.poll-interval` | `Duration` | `PT30S` | How often the subscriber polls the publication feed for incremental updates. |
+| `wow.query.dataset.catalog.reconcile-interval` | `Duration` | `PT5M` | How often the subscriber runs a full reconciliation without `since` to catch removals or target changes. |
+| `wow.query.dataset.catalog.request-timeout` | `Duration` | `PT10S` | HTTP request timeout for each call to the analytics catalog publication feed. |
+| `wow.query.dataset.catalog.tags` | `List<String>` |  | Domain tags sent as the `tags` selector of the publication feed (OR matched). |
 
 ## `wow.query.events`
 

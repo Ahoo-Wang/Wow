@@ -153,8 +153,16 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             if (datasets === QueryDatasets.NONE) return gateways
             datasets.listen(
                 object : QueryDatasetListener {
-                    override fun validate(change: QueryDatasetChange) {
-                        if (change !is QueryDatasetChange.Removed) requireServable(change.dataset)
+                    override fun prepare(change: QueryDatasetChange): () -> Unit {
+                        val name = change.dataset.name
+                        return when (change) {
+                            is QueryDatasetChange.Removed -> ({ gateways.byName.remove(name) })
+                            else -> {
+                                requireServable(change.dataset)
+                                val gateway = served(change.dataset)
+                                ({ gateways.byName[name] = gateway })
+                            }
+                        }
                     }
 
                     override fun apply(change: QueryDatasetChange) {

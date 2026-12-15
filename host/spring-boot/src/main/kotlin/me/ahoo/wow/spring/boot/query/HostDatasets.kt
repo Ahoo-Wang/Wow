@@ -23,6 +23,8 @@ import me.ahoo.wow.query.dataset.QueryDatasetFiles
 import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasetProvider
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.dataset.RoutingDatasetBindings
+import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.store.StoreResources
 import me.ahoo.wow.spring.boot.transport.ProviderSettingsSource
@@ -66,9 +68,9 @@ internal object HostDatasets {
             .sortedBy { it.type }
 
     /**
-     * The bindings of the one of [providers] that is available over [resources] and the settings it declares of
-     * [settings] (`wow.<type>.*`); null when none is. Several available ones refuse the start, naming them: an application with
-     * more than one dataset backend gives the node its own `QueryBindings<QueryDataset>` bean.
+     * The bindings of all [providers] that are available over [resources] and the settings each declares of
+     * [settings] (`wow.<type>.*`), mapped by `provider.type` via [RoutingDatasetBindings]; null when none is
+     * available. A dataset's `storage.backend` selects its provider, or the sole available provider when omitted.
      */
     fun provided(
         providers: List<QueryDatasetProvider>,
@@ -78,22 +80,33 @@ internal object HostDatasets {
         val available = providers
             .map { it to QueryDatasetConfig(it.type, settings.options("wow.${it.type}", it.options), resources) }
             .filter { (provider, config) -> provider.available(config) }
+        if (available.isEmpty()) return null
+        val duplicates = available.groupBy { it.first.type }.filterValues { it.size > 1 }.keys
         configCheck(
-            available.size <= 1,
+            duplicates.isEmpty(),
             "wow.query.dataset",
-            available.map { it.first.type },
-            "Keep one dataset backend on the class path, or give the node a QueryBindings<QueryDataset> bean.",
-        ) { "Several dataset backends are available: ${available.map { it.first.type }}." }
-        return available.singleOrNull()?.let { (provider, config) -> provider.open(config) }
+            duplicates.sorted(),
+            "Keep at most one QueryDatasetProvider per backend type on the class path.",
+        ) { "Duplicate dataset backends for types: ${duplicates.sorted()}." }
+        val opened = ArrayList<AutoCloseable>()
+        return Closing.onFailure(opened) {
+            val byType = linkedMapOf<String, QueryBindings<QueryDataset>>()
+            available.forEach { (provider, config) ->
+                val bindings = provider.open(config)
+                if (bindings is AutoCloseable) opened += bindings
+                byType[provider.type] = bindings
+            }
+            RoutingDatasetBindings.of(byType)
+        }
     }
 
     /**
      * Makes [bindings] forget each dataset that leaves [datasets] (a replaced one is bound again on its own), so its
-     * table metadata and statements are not kept for a dataset no longer served.
+     * table metadata and statements are not kept for a dataset no longer served. Returns an [AutoCloseable] handle.
      */
-    fun forgetOnRemoval(datasets: QueryDatasets, bindings: QueryBindings<QueryDataset>) {
-        if (datasets === QueryDatasets.NONE) return
-        datasets.listen(
+    fun forgetOnRemoval(datasets: QueryDatasets, bindings: QueryBindings<QueryDataset>): AutoCloseable {
+        if (datasets === QueryDatasets.NONE) return AutoCloseable {}
+        return datasets.listen(
             object : QueryDatasetListener {
                 override fun apply(change: QueryDatasetChange) {
                     if (change is QueryDatasetChange.Removed) bindings.forget(change.dataset)

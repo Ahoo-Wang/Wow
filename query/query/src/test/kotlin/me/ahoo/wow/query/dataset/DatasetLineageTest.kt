@@ -211,14 +211,16 @@ class DatasetLineageTest {
     }
 
     @Test
-    fun `each engine should resolve the datasets as they are declared, not as another engine served them`() {
+    fun `resolveLineage should be one-shot per QueryDatasets while a fresh instance resolves independently`() {
         val datasets = QueryDatasets(listOf(dataset()))
         engine(datasets, QueryBindings { storage.binding(it) })
         datasets[ORDERS]!!.unavailable.assert().isEqualTo(DatasetLineages.UNRESOLVED)
         protect(CONFIDENTIAL)
-        engine(datasets)
-        datasets[ORDERS]!!.unavailable.assert().isNull()
-        datasets.ruleOf().assert().isEqualTo(INHERITED)
+        assertThrows<IllegalStateException> { engine(datasets) }
+        val fresh = QueryDatasets(listOf(dataset()))
+        engine(fresh)
+        fresh[ORDERS]!!.unavailable.assert().isNull()
+        fresh.ruleOf().assert().isEqualTo(INHERITED)
     }
 
     @Test

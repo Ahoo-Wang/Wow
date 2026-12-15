@@ -49,7 +49,7 @@ import org.springframework.core.env.Environment
  * that an aggregate type's `wow.aggregates.[<context>.<aggregate>].query.events.store` names, a provider of the
  * store's type (Wow's Elasticsearch event search Sink) writes exactly those types' streams into it, so that store
  * serves their `events` queries ([storeSinkConfigs]).
- * Wow's ClickHouse Sink also reads each aggregate type's `wow.aggregates.[<context>.<aggregate>].clickhouse.history.*`.
+ * Any Sink also reads each aggregate type's `wow.aggregates.[<context>.<aggregate>].sinks.<type>.*`.
  *
  * A Sink that fails to open fails the startup, and the Sinks opened before it are closed, as the stores are.
  */
@@ -126,28 +126,19 @@ class SinkAutoConfiguration {
             }
 
         /**
-         * The per-aggregate settings of the Sinks of [type] under `wow.aggregates.[<context>.<aggregate>].<type>.*`, as
-         * options `aggregates.<context>.<aggregate>.*`: the ClickHouse Sink's history today.
+         * The per-aggregate settings of the Sinks of [type] under `wow.aggregates.[<context>.<aggregate>].sinks.<type>.*`,
+         * forwarded to that Sink provider as `aggregates.<context>.<aggregate>.<option>`.
          */
         fun aggregateOptions(type: String, aggregates: Map<String, AggregateProperties>): Map<String, String> =
-            if (type != CLICKHOUSE) {
-                emptyMap()
-            } else {
-                buildMap {
-                    aggregates.forEach { (key, aggregate) ->
-                        val history = aggregate.clickhouse.history
-                        if (history.enabled != WowProperties.Switch.AUTO) {
-                            put(
-                                "aggregates.$key.history.enabled",
-                                (history.enabled == WowProperties.Switch.TRUE).toString()
-                            )
+            buildMap {
+                aggregates.forEach { (key, aggregate) ->
+                    aggregate.sinks[type].orEmpty().forEach { (option, value) ->
+                        if (option.isNotBlank() && value.isNotBlank()) {
+                            put("aggregates.$key.$option", value)
                         }
-                        history.ttl?.let { put("aggregates.$key.history.ttl", it.toString()) }
                     }
                 }
             }
-
-        private const val CLICKHOUSE = "clickhouse"
 
         /** The option of a Sink's DDL, `wow.ddl` unless `wow.<type>.ddl` sets its own. */
         private const val DDL = "ddl"

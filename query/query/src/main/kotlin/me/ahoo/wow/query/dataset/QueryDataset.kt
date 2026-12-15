@@ -145,6 +145,10 @@ class QueryDataset @InternalWowApi constructor(
     /** Where its protection comes from: its table's source by default. */
     val lineage: QueryDatasetLineage = QueryDatasetLineage.SOURCE,
 ) {
+    /** The dataset backend provider type declared in `storage.backend`, or `null` when omitted. */
+    val backend: String?
+        get() = storage.get(STORAGE_BACKEND)?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
+
     /** This dataset, [unavailable] for [reason] now, or available again with null. */
     fun withUnavailable(reason: String?): QueryDataset =
         QueryDataset(name, scope, declaration, identity, eventTime, title, storage, reason, lineage)
@@ -153,8 +157,21 @@ class QueryDataset @InternalWowApi constructor(
     internal fun withDeclaration(declaration: QuerySchemaDeclaration): QueryDataset =
         QueryDataset(name, scope, declaration, identity, eventTime, title, storage, unavailable, lineage)
 
+    /** This dataset with the reserved [STORAGE_BACKEND] key removed from [storage], for backend delegation. */
+    internal fun withoutStorageBackend(): QueryDataset {
+        if (!storage.has(STORAGE_BACKEND)) return this
+        val stripped = storage.deepCopy().apply { remove(STORAGE_BACKEND) }
+        return QueryDataset(name, scope, declaration, identity, eventTime, title, stripped, unavailable, lineage)
+    }
+
     init {
         require(unavailable == null || unavailable.isNotBlank()) { "Dataset [$name] names why it is unavailable." }
+        if (storage.has(STORAGE_BACKEND)) {
+            val backendNode = storage.get(STORAGE_BACKEND)
+            require(backendNode.isString && backendNode.stringValue().isNotBlank()) {
+                "Dataset [$name] storage [$STORAGE_BACKEND] must be a non-blank string."
+            }
+        }
         val declared = declaration.fields.keys
         require(declared.isNotEmpty()) { "Dataset [$name] declares no field." }
         require(DatasetAccess.FIELD !in declared) {
@@ -195,6 +212,9 @@ class QueryDataset @InternalWowApi constructor(
     val profile: DatasetQueryModelProfile by lazy { DatasetQueryModelProfile(this) }
 
     companion object {
+        /** Optional reserved key in [storage] selecting a [QueryDatasetProvider] by its `type`. */
+        const val STORAGE_BACKEND: String = "backend"
+
         /** The dataset [block] declares under [name]. */
         @JvmStatic
         fun of(name: AggregateType, block: QueryDatasetBuilder.() -> Unit): QueryDataset =
