@@ -26,14 +26,14 @@ import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 
-/** The order of an ANY, FIRST or LAST tie: the dataset's identity, its unique key, or none without one. */
+/** The order of an ANY, FIRST or LAST tie: the dataset's unique key (`id`, then `tenant_id`), or none without one. */
 class ClickHouseTieOrderSqlTest {
     @Test
     fun `a tie should be ordered by the identity, the dataset's unique key`() {
         compile(identity = true).assert().contains(
-            "argMinIfOrNull(`name`, `id`, isNotNull(`name`)) AS __m0",
-            "argMinIfOrNull(`name`, tuple(`rank`, `id`), isNotNull(`name`) AND isNotNull(`rank`)) AS __m1",
-            "argMaxIfOrNull(`name`, tuple(`rank`, `id`), isNotNull(`name`) AND isNotNull(`rank`)) AS __m2",
+            "argMinIfOrNull(`name`, tuple(`id`, `tenant_id`), isNotNull(`name`)) AS __m0",
+            "argMinIfOrNull(`name`, tuple(`rank`, `id`, `tenant_id`), isNotNull(`name`) AND isNotNull(`rank`)) AS __m1",
+            "argMaxIfOrNull(`name`, tuple(`rank`, `id`, `tenant_id`), isNotNull(`name`) AND isNotNull(`rank`)) AS __m2",
         )
     }
 
@@ -50,9 +50,9 @@ class ClickHouseTieOrderSqlTest {
     fun `a UUID identity should order a tie by its text, as its field compares it`() {
         // ClickHouse orders a UUID by its second half; the field, a STRING, by its characters.
         compile(identity = true, table = table("UUID")).assert().contains(
-            "argMinIfOrNull(`name`, toString(`id`), isNotNull(`name`)) AS __m0",
-            "argMinIfOrNull(`name`, tuple(`rank`, toString(`id`)), isNotNull(`name`) AND isNotNull(`rank`)) AS __m1",
-            "argMaxIfOrNull(`name`, tuple(`rank`, toString(`id`)), isNotNull(`name`) AND isNotNull(`rank`)) AS __m2",
+            "argMinIfOrNull(`name`, tuple(toString(`id`), `tenant_id`), isNotNull(`name`)) AS __m0",
+            "argMinIfOrNull(`name`, tuple(`rank`, toString(`id`), `tenant_id`), isNotNull(`name`) AND isNotNull(`rank`)) AS __m1",
+            "argMaxIfOrNull(`name`, tuple(`rank`, toString(`id`), `tenant_id`), isNotNull(`name`) AND isNotNull(`rank`)) AS __m2",
         )
     }
 
@@ -61,8 +61,8 @@ class ClickHouseTieOrderSqlTest {
         // ClickHouse orders an Enum by its number; the field, a STRING, by its label.
         val table = table("String", rankType = "Enum8('Zebra' = 1, 'Alpha' = 2)")
         compile(identity = true, table = table, rankType = QueryValueType.STRING).assert().contains(
-            "argMinIfOrNull(`name`, tuple(toString(`rank`), `id`), isNotNull(`name`) AND isNotNull(`rank`)) AS __m1",
-            "argMaxIfOrNull(`name`, tuple(toString(`rank`), `id`), isNotNull(`name`) AND isNotNull(`rank`)) AS __m2",
+            "argMinIfOrNull(`name`, tuple(toString(`rank`), `id`, `tenant_id`), isNotNull(`name`) AND isNotNull(`rank`)) AS __m1",
+            "argMaxIfOrNull(`name`, tuple(toString(`rank`), `id`, `tenant_id`), isNotNull(`name`) AND isNotNull(`rank`)) AS __m2",
         )
     }
 

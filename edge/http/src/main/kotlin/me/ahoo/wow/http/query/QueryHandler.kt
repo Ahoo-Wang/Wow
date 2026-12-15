@@ -184,18 +184,22 @@ internal class QueryHandler(
         }
 
     /**
-     * `GET /wow/dataset`: the datasets this node serves that the caller sees ([HttpQueries.datasetVisibility]), by
-     * name, each with its title and the path of its query route.
+     * `GET /wow/dataset`: the datasets this node serves that the caller sees ([HttpQueries.datasetVisibility]) and is
+     * authorized to describe ([me.ahoo.wow.query.policy.ReadAuthorizer] with [me.ahoo.wow.query.filter.QueryType.DESCRIBE]),
+     * by name, each with its title and the path of its query route.
      */
     suspend fun listDatasets(request: ServerRequest): ServerResponse = answering(null) {
         val caller = authenticator.authenticate(request)
         val named = named(request)
         targets.admit(caller, named?.targetScope, named?.crossTenant)
         Negotiation.checkAcceptable(request, alsoEventStream = false)
-        val listed = queries.datasets.all.map { it.dataset }.sortedBy { it.name.toString() }.filter { dataset ->
-            val queryCaller = queryCaller(dataset.name, caller, named)
-            queryCaller != null && queries.datasetVisibility.visible(dataset, queryCaller)
-        }.map { dataset ->
+        val listed = queries.datasets.all.sortedBy { it.dataset.name.toString() }.filter { gateway ->
+            val queryCaller = queryCaller(gateway.dataset.name, caller, named)?.vouchedFor(request)
+            queryCaller != null &&
+                queries.datasetVisibility.visible(gateway.dataset, queryCaller) &&
+                gateway.allowsDescribe(queryCaller)
+        }.map { gateway ->
+            val dataset = gateway.dataset
             DatasetEntry(
                 name = dataset.name.toString(),
                 context = dataset.name.context,

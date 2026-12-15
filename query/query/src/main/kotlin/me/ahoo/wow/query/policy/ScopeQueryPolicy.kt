@@ -122,14 +122,12 @@ class ScopeQueryPolicy(
         // so is one of the aggregate a dataset's rows are bound to.
         access.requireReadable(type)
         val dataset = (context.schema.profile as? DatasetQueryModelProfile)?.dataset
-        dataset?.scope?.access?.aggregate?.let(access::requireReadable)
+        val bound = dataset?.scope?.access?.aggregate
+        bound?.let(access::requireReadable)
         // An access policy of the aggregate's own decides its owner and space instead; so it does for a dataset of
-        // the rows of an aggregate it governs.
-        val scope = if (dataset != null && access.governs(dataset)) {
-            Scope.NONE
-        } else {
-            access.scopeOf(type, ownerships.ownershipOf(type), caller.principal)
-        }
+        // the rows of an aggregate it governs. Without a policy, a bound dataset follows its aggregate's ownership.
+        val ownerType = bound ?: type
+        val scope = access.scopeOf(ownerType, ownerships.ownershipOf(ownerType), caller.principal)
         val restrictions = buildList {
             (tenants.queryTenantOf(type, caller)?.let(::TenantIdFilter) ?: caller.crossTenant?.filter())?.let(::add)
             addAll(defaultRule(context, scope).parts())

@@ -87,7 +87,7 @@ class QueryDatasetTest {
         profile.systemField(SystemField.AGGREGATE_ID).assert().isNull()
         profile.systemField(SystemField.DELETED).assert().isNull()
         profile.eventTimeField.assert().isEqualTo(QueryField("updated_at"))
-        profile.cursorUniqueKey.assert().containsExactly(QueryField("order_id"))
+        profile.cursorUniqueKey.assert().containsExactly(QueryField("tenant_id"), QueryField("order_id"))
         profile.defaultScope(MatchAllFilter).assert().isEqualTo(MatchAllFilter)
         profile.assert().isEqualTo(orders().profile)
     }

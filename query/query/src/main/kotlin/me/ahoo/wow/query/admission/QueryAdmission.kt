@@ -46,6 +46,7 @@ import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.query.policy.allows
 import me.ahoo.wow.query.policy.authorizeOrThrow
 import me.ahoo.wow.query.resolve.AggregationResolution
 import me.ahoo.wow.query.resolve.QueryResolver
@@ -110,6 +111,17 @@ class QueryAdmission @InternalWowApi constructor(
      */
     internal suspend fun authorizeDescribe(caller: QueryCaller) {
         authorize(QueryType.DESCRIBE, caller)
+    }
+
+    /**
+     * Whether [authorizer] allows [caller] to read the model's descriptor ([QueryType.DESCRIBE]), from its entry,
+     * after refusing a caller with a reserved subject.
+     */
+    internal suspend fun allowsDescribe(caller: QueryCaller): Boolean {
+        QueryTargets.checkSubject(caller)
+        return authorizer.allows(caller) {
+            ReadAction(aggregateType, model, QueryType.DESCRIBE, caller.entry, caller.vouched)
+        }
     }
 
     /**

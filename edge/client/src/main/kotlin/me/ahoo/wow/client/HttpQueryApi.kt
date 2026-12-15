@@ -151,7 +151,7 @@ internal class HttpQueryApi(
 
         @ExperimentalWowApi
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> =
-            Rows(name.context, "/wow/dataset/${name.context}/${name.name}/${QueryRoutes.SEGMENT}", this) {
+            Rows(name.context, datasetPath(name.context, name.name), this) {
                 decode(it, rowType)
             }
 
@@ -491,7 +491,7 @@ internal class HttpQueryApi(
         private suspend fun read(ref: AggregateRef, tenantId: String?, minVersion: Int? = null): Snapshot<S>? {
             minVersion?.let { requireUse(it >= 1) { "A committed state has a version from 1." } }
             val query = minVersion?.let { "?$MIN_VERSION=$it" }.orEmpty()
-            val path = "/${type.context}/${type.name}/${HttpTransport.encode(ref.id)}/state$query"
+            val path = statePath(type, ref.id, query)
             val request = PeerRequest(type.context, path, scoped.caller, scoped.root(), scoped.headers())
             val view = when (val answer = transport.exchange(request, Exchange.QUERY)) {
                 is Answer.Ok -> tree(answer.value)
@@ -555,8 +555,16 @@ internal class HttpQueryApi(
         private const val NEXT_CURSOR = "nextCursor"
         private const val MIN_VERSION = "minVersion"
 
+        private fun encode(segment: String): String = HttpTransport.encode(segment)
+
         private fun queryPath(type: AggregateType, model: String) =
-            "/${type.context}/${type.name}/$model/${QueryRoutes.SEGMENT}"
+            "/${encode(type.context)}/${encode(type.name)}/$model/${QueryRoutes.SEGMENT}"
+
+        private fun statePath(type: AggregateType, id: String, query: String) =
+            "/${encode(type.context)}/${encode(type.name)}/${encode(id)}/state$query"
+
+        internal fun datasetPath(context: String, dataset: String): String =
+            "/wow/dataset/${encode(context)}/${encode(dataset)}/${QueryRoutes.SEGMENT}"
 
         private fun tree(body: ByteArray): JsonNode = ClientJson.mapper.readTree(body)
 

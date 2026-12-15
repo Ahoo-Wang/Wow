@@ -91,7 +91,12 @@ class AccessPolicies private constructor(
             override fun governedOwnership(type: AggregateType): Ownership? = governedOf(type)?.let(access::ownershipOf)
 
             override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String): Boolean {
-                val governed = governedOf(type) ?: return TenantPolicy.restrictsTo(ownerId, ownership, null)
+                val governed = governedOf(type)
+                if (governed == null) {
+                    val bound = datasetOf(type)?.scope?.access?.aggregate
+                    val effective = bound?.let { access.aggregates[it]?.ownership } ?: ownership
+                    return TenantPolicy.restrictsTo(ownerId, effective, null)
+                }
                 val owned = access.ownershipOf(governed)
                 return TenantPolicy.restrictsTo(ownerId, owned, access.policies.getValue(governed).read(acting, owned))
             }

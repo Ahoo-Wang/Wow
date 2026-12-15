@@ -163,6 +163,12 @@ interface QueryGateway {
     suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int? = null): QueryModelDescriptor
 
     /**
+     * Whether [caller] is authorized to read this model's descriptor ([QueryType.DESCRIBE]): checks the caller's
+     * subject and asks the [ReadAuthorizer], without loading the schema.
+     */
+    suspend fun allowsDescribe(caller: QueryCaller): Boolean = true
+
+    /**
      * The single-aggregate visibility check of the policy chain: [record], the snapshot-shaped record of
      * one aggregate a point read chose by [selection] (a state read by id, its version or its trace, or the aggregate
      * of an events query), as [caller] may read it: admitted by the same caller scope and [QueryPolicy] restrictions
@@ -319,6 +325,8 @@ class DefaultQueryGateway(
         return schemaProvider.schema().describe(entryPolicy.budget(entry), defaultListSize)
             .withConstraints(constraints)
     }
+
+    override suspend fun allowsDescribe(caller: QueryCaller): Boolean = admission.allowsDescribe(caller)
 
     /**
      * Reads each backend record by [records], else masks it by the schema's response masks: every caller sees masked
