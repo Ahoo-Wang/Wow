@@ -68,10 +68,16 @@ class QueryDatasetScope @InternalWowApi constructor(
     val tenantless: Boolean = false,
     /** The aggregate whose access policy decides the rows a caller reads; null for none. */
     val access: QueryDatasetAccess? = null,
+    /** Governed aggregate sources participating in a compiled wide-table dataset; empty for none. */
+    val accessSources: List<QueryDatasetAccessSource> = emptyList(),
 ) {
     init {
         require((tenant != null) != tenantless) {
             "A dataset declares either its tenant column or that it is tenantless, and not both."
+        }
+        val aliases = accessSources.map { it.alias }
+        require(aliases.size == aliases.toSet().size) {
+            "Dataset access sources must have unique aliases, not $aliases."
         }
     }
 
@@ -93,7 +99,8 @@ class QueryDatasetScope @InternalWowApi constructor(
             space: QueryField<*>? = null,
             tenantless: Boolean = false,
             access: QueryDatasetAccess? = null,
-        ): QueryDatasetScope = QueryDatasetScope(tenant, owner, space, tenantless, access)
+            accessSources: List<QueryDatasetAccessSource> = emptyList(),
+        ): QueryDatasetScope = QueryDatasetScope(tenant, owner, space, tenantless, access, accessSources.toList())
     }
 
     override fun equals(other: Any?): Boolean =
@@ -102,9 +109,10 @@ class QueryDatasetScope @InternalWowApi constructor(
     override fun hashCode(): Int = valueFields().hashCode()
 
     override fun toString(): String =
-        "QueryDatasetScope(tenant=$tenant, owner=$owner, space=$space, tenantless=$tenantless, access=$access)"
+        "QueryDatasetScope(tenant=$tenant, owner=$owner, space=$space, tenantless=$tenantless, access=$access, " +
+            "accessSources=$accessSources)"
 
-    private fun valueFields(): List<Any?> = listOf(tenant, owner, space, tenantless, access)
+    private fun valueFields(): List<Any?> = listOf(tenant, owner, space, tenantless, access, accessSources)
 }
 
 /**
@@ -177,6 +185,16 @@ class QueryDataset @InternalWowApi constructor(
         require(declared.isNotEmpty()) { "Dataset [$name] declares no field." }
         require(DatasetAccess.FIELD !in declared) {
             "Dataset [$name] declares [${DatasetAccess.FIELD}], the name of its aggregate's access attributes."
+        }
+        declared.firstOrNull {
+            it.path.startsWith(DatasetAccess.HIDDEN_COLUMN_PREFIX) ||
+                it.path.startsWith(DatasetAccess.ALIAS_FIELD_PREFIX)
+        }?.let { forbidden ->
+            throw IllegalArgumentException(
+                "Dataset [$name] declares reserved hidden access column [$forbidden]: " +
+                    "columns starting with [${DatasetAccess.HIDDEN_COLUMN_PREFIX}] or " +
+                    "[${DatasetAccess.ALIAS_FIELD_PREFIX}] must never be exposed.",
+            )
         }
         (scope.fields + listOfNotNull(identity, eventTime)).forEach { field ->
             require(field in declared) { "Dataset [$name] names undeclared field [$field]." }
@@ -286,6 +304,7 @@ class QueryDatasetBuilder(private val name: AggregateType) {
     private var owner: QueryField<*>? = null
     private var space: QueryField<*>? = null
     private var access: QueryDatasetAccess? = null
+    private val accessSources = mutableListOf<QueryDatasetAccessSource>()
     private var identity: QueryField<*>? = null
     private var eventTime: QueryField<*>? = null
     private var title: String? = null
@@ -314,6 +333,11 @@ class QueryDatasetBuilder(private val name: AggregateType) {
     /** The rows are of the aggregate [aggregate] (`context.aggregate`), whose id column [id] holds: its policy decides. */
     fun access(aggregate: String, id: String) {
         access = QueryDatasetAccess(QueryDataset.nameOf(aggregate), QueryField(id))
+    }
+
+    /** Adds a governed aggregate source binding ([QueryDatasetAccessSource]) to this dataset's scope. */
+    fun accessSource(source: QueryDatasetAccessSource) {
+        accessSources += source
     }
 
     fun identity(field: String) {
@@ -370,6 +394,7 @@ class QueryDatasetBuilder(private val name: AggregateType) {
                 space = space,
                 tenantless = tenantless,
                 access = access,
+                accessSources = accessSources.toList(),
             ),
             declaration = QuerySchemaDeclaration(masked),
             identity = identity,

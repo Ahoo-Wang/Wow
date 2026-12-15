@@ -35,6 +35,8 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.backend.single
+import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
 import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.schema.QueryModel
@@ -124,10 +126,17 @@ class ScopeQueryPolicy(
         val dataset = (context.schema.profile as? DatasetQueryModelProfile)?.dataset
         val bound = dataset?.scope?.access?.aggregate
         bound?.let(access::requireReadable)
+        val primaryGoverned = dataset?.scope?.accessSources?.any {
+            it.role == DatasetAccessSourceRole.PRIMARY && it.mode != DatasetJoinAccessMode.REFERENCE_ONLY
+        } == true
         // An access policy of the aggregate's own decides its owner and space instead; so it does for a dataset of
         // the rows of an aggregate it governs. Without a policy, a bound dataset follows its aggregate's ownership.
         val ownerType = bound ?: type
-        val scope = access.scopeOf(ownerType, ownerships.ownershipOf(ownerType), caller.principal)
+        val scope = if (primaryGoverned) {
+            Scope.NONE
+        } else {
+            access.scopeOf(ownerType, ownerships.ownershipOf(ownerType), caller.principal)
+        }
         val restrictions = buildList {
             (tenants.queryTenantOf(type, caller)?.let(::TenantIdFilter) ?: caller.crossTenant?.filter())?.let(::add)
             addAll(defaultRule(context, scope).parts())

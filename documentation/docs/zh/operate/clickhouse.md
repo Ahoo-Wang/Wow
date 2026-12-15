@@ -98,6 +98,10 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `columns_hash` String,
     `access` LowCardinality(String),
     `declared_paths` Array(String),
+    `access_attributes` Array(Tuple(name String, type String, multiple Bool)),
+    `access_policy_mode` LowCardinality(String),
+    `access_policy_digest` String,
+    `access_policy_rule` String,
     `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
     `writer` String MATERIALIZED currentUser()
 )
@@ -211,9 +215,9 @@ ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` AS
-SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
+SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `access_owner`, `access_space`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
 FROM `default`.`shop__order__state` FINAL
-COMMENT 'wow-sink-format:1 wow-sink-flat:efb4cace2ef9b18d';
+COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 ```
 
 排序键就是一行的身份：键与先前某行相同的行，在 ClickHouse 合并时替换它。
@@ -480,9 +484,9 @@ ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` ON CLUSTER '{cluster}' AS
-SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
+SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `access_owner`, `access_space`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
 FROM `default`.`shop__order__state` FINAL
-COMMENT 'wow-sink-format:1 wow-sink-flat:efb4cace2ef9b18d';
+COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 ```
 
 - **设置 `wow.clickhouse.ddl: validate`。** 此时 Sink 不创建任何东西，期望的表或视图缺失、缺少格式中的列或列类型不同、以另一种引擎、排序或分区保存行、物化视图的引擎、目标或 `SELECT` 不符，或没有写明 Sink 的格式时拒绝写入，并指出是哪一个。`Distributed` 表按它的本地表检查，物化视图也按这些本地表检查；历史 TTL 不同时，给出的语句作用于本地表并带 `ON CLUSTER`。分布式表能通过，因为 ClickHouse 报告它们的列与本地表相同。Sink 从分布式表自己的注释读取格式，`AS` 不会复制注释，所以示例给每一张都写了 `COMMENT`。`auto` 会在端点所连的那一个节点上把缺失的表建成单机表；`none` 什么也不检查。

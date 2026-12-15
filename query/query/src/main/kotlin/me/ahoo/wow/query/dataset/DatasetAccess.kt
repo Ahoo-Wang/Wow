@@ -62,6 +62,38 @@ object DatasetAccess {
     @JvmField
     val FIELD: QueryField<*> = QueryField("@access")
 
+    /** Reserved column prefix for hidden access columns inlined in compiled wide-table views; never exposed. */
+    const val HIDDEN_COLUMN_PREFIX: String = "__access_"
+
+    /** Prefix of per-alias synthetic access containers (`@access.<alias>`) appended by policy admission. */
+    const val ALIAS_FIELD_PREFIX: String = "@access."
+
+    /** Synthetic container field carrying the compiled access restriction for governed source [alias]. */
+    @JvmStatic
+    fun fieldForAlias(alias: String): QueryField<*> {
+        require(alias.isNotBlank()) { "Access source alias must not be blank." }
+        return QueryField("$ALIAS_FIELD_PREFIX$alias")
+    }
+
+    /** Source alias named by [field] when it is a per-alias access container (`@access.<alias>`), or `null`. */
+    @JvmStatic
+    fun aliasOf(field: QueryField<*>): String? =
+        field.path.takeIf { it.startsWith(ALIAS_FIELD_PREFIX) && it.length > ALIAS_FIELD_PREFIX.length }
+            ?.removePrefix(ALIAS_FIELD_PREFIX)
+
+    /** Per-alias access restriction carrying [predicate] (including `MatchAllFilter`/`MatchNoneFilter`) for [alias]. */
+    @JvmStatic
+    fun sourceRestriction(alias: String, predicate: FilterExpression): ElementMatchFilter =
+        ElementMatchFilter(fieldForAlias(alias), requireComparisons(predicate))
+
+    /** `(alias, predicate)` if [filter] is a per-alias dataset access restriction; `null` otherwise. */
+    @JvmStatic
+    fun sourcePredicateOf(filter: FilterExpression): Pair<String, FilterExpression>? {
+        val match = filter as? ElementMatchFilter ?: return null
+        val alias = aliasOf(match.field) ?: return null
+        return alias to match.predicate
+    }
+
     /** The field [attribute] is compared on inside [FIELD]: its name in the access record. */
     @JvmStatic
     fun fieldOf(attribute: AccessAttribute<*, *>): QueryField<*> = when (attribute) {

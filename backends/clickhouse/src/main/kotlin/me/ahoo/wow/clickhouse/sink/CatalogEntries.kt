@@ -17,8 +17,10 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.query.policy.GovernedAccessPolicy
 import me.ahoo.wow.spi.json.WowJson
 
 /**
@@ -71,6 +73,7 @@ internal object CatalogEntries {
         aggregate: AggregateManifest,
         schema: ClickHouseSinkSchema,
         access: String = "",
+        policy: GovernedAccessPolicy? = null,
     ): List<CatalogEntry> {
         val marks = SchemaMarks(manifest.defs, schema.type.context)
         val stateWalk = marks.walkOf(aggregate.state.schema, STATE, event = "", revision = 0)
@@ -84,24 +87,34 @@ internal object CatalogEntries {
         fun declaredWithPrefix(prefix: String): List<String> =
             eventDeclared.map { "$prefix.$it" }
         val columns = schema.expected.associate { it.name to it.all }
-        fun entry(table: String, role: String, marked: List<Mark>, declaredPaths: List<String>): CatalogEntry =
-            CatalogEntry(
-                table = table,
-                role = role,
-                service = manifest.service?.name.orEmpty(),
-                context = schema.type.context,
-                aggregate = schema.type.name,
-                ownership = WireNames.of(aggregate.ownership),
-                tenantColumn = TENANT_COLUMN,
-                ownerColumn = if (aggregate.ownership == Ownership.OWNER) OWNER_COLUMN else "",
-                spaceColumn = SPACE_COLUMN,
-                sensitive = marked.mapNotNull { it.sensitive },
-                references = marked.mapNotNull { it.reference }.distinct(),
-                eventRevisions = aggregate.events.associate { it.name to it.revision },
-                columnsHash = ClickHouseCatalog.columnsHash(columns.getValue(table)),
-                access = access,
-                declaredPaths = declaredPaths.distinct().sorted(),
-            )
+        val stateAccessAttributes = accessAttributesOf(aggregate.access)
+        fun entry(
+            table: String,
+            role: String,
+            marked: List<Mark>,
+            declaredPaths: List<String>,
+            accessAttributes: List<CatalogAccessAttribute> = emptyList(),
+        ): CatalogEntry = CatalogEntry(
+            table = table,
+            role = role,
+            service = manifest.service?.name.orEmpty(),
+            context = schema.type.context,
+            aggregate = schema.type.name,
+            ownership = WireNames.of(aggregate.ownership),
+            tenantColumn = TENANT_COLUMN,
+            ownerColumn = if (aggregate.ownership == Ownership.OWNER) OWNER_COLUMN else "",
+            spaceColumn = SPACE_COLUMN,
+            sensitive = marked.mapNotNull { it.sensitive },
+            references = marked.mapNotNull { it.reference }.distinct(),
+            eventRevisions = aggregate.events.associate { it.name to it.revision },
+            columnsHash = ClickHouseCatalog.columnsHash(columns.getValue(table)),
+            access = access,
+            declaredPaths = declaredPaths.distinct().sorted(),
+            accessAttributes = accessAttributes,
+            accessPolicyMode = policy?.mode.orEmpty(),
+            accessPolicyDigest = policy?.digest.orEmpty(),
+            accessPolicyRule = policy?.ruleJson.orEmpty(),
+        )
         val flat = flat(state, schema.flatColumns)
         val numbers = stateNumbers(state)
         return buildList {
@@ -115,13 +128,23 @@ internal object CatalogEntries {
                     ),
                 )
             }
-            add(entry(schema.state, STATE, state + flat + numbers, stateWalk.declaredPaths))
+            add(entry(schema.state, STATE, state + flat + numbers, stateWalk.declaredPaths, stateAccessAttributes))
             if (schema.aggregate.history) {
                 add(entry(schema.events, EVENTS, withPrefix("body"), declaredWithPrefix("body")))
             }
-            add(entry(schema.stateFlat, STATE_FLAT, flat, emptyList()))
+            add(entry(schema.stateFlat, STATE_FLAT, flat, emptyList(), stateAccessAttributes))
         }
     }
+
+    private fun accessAttributesOf(declared: List<AccessAttributeManifest>): List<CatalogAccessAttribute> =
+        (AccessColumns.BUILT_IN + declared).map { attr ->
+            val type = when (attr.type) {
+                AccessAttributeManifest.Type.STRING -> "string"
+                AccessAttributeManifest.Type.INTEGER -> "integer"
+                AccessAttributeManifest.Type.BOOLEAN -> "boolean"
+            }
+            CatalogAccessAttribute(attr.name, type, attr.multiple)
+        }
 
     /** The marks of the top-level properties that are flat columns, by the column's name. */
     private fun flat(state: List<Mark>, columns: List<FlatColumn>): List<Mark> {

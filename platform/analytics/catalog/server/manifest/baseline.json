@@ -13,7 +13,7 @@
       "description" : "A wide table over the catalog's sources: its definition, its versions and where each is published",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.dataset",
-        "fingerprint" : "50a18cb67c109434"
+        "fingerprint" : "3cd9edea8e7681c1"
       },
       "snapshot" : {
         "enabled" : true
@@ -254,7 +254,7 @@
       "description" : "A data source of the warehouse: a Wow table or an analyst's table, its scope and its sensitivity",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.source",
-        "fingerprint" : "2dddda9128ac5198"
+        "fingerprint" : "a0b65fefed040db6"
       },
       "snapshot" : {
         "enabled" : true
@@ -1104,6 +1104,22 @@
       "enum" : [ "display", "confidential" ],
       "x-wow-class" : "me.ahoo.wow.api.query.annotation.SensitivityLevel"
     },
+    "analytics-catalog.SourceAccessAttribute" : {
+      "type" : "object",
+      "properties" : {
+        "multiple" : {
+          "type" : "boolean"
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "type" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "name", "type" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute"
+    },
     "analytics-catalog.SourceColumn" : {
       "type" : "object",
       "properties" : {
@@ -1222,6 +1238,69 @@
     "analytics-catalog.dataset.DatasetArtifact" : {
       "type" : "object",
       "properties" : {
+        "accessSources" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "accessColumnPrefix" : {
+                "type" : [ "string", "null" ]
+              },
+              "accessMode" : {
+                "$ref" : "#/$defs/analytics-catalog.dataset.JoinAccessMode"
+              },
+              "aggregate" : {
+                "type" : "string"
+              },
+              "alias" : {
+                "type" : "string"
+              },
+              "allowUnmatched" : {
+                "type" : "boolean"
+              },
+              "attributes" : {
+                "type" : "array",
+                "items" : {
+                  "$ref" : "#/$defs/analytics-catalog.SourceAccessAttribute"
+                }
+              },
+              "context" : {
+                "type" : "string"
+              },
+              "dependentColumns" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "string"
+                }
+              },
+              "joinKind" : {
+                "$ref" : "#/$defs/analytics-catalog.dataset.DatasetJoinKind"
+              },
+              "ownership" : {
+                "type" : "string"
+              },
+              "policyDigest" : {
+                "type" : "string"
+              },
+              "policyMode" : {
+                "type" : "string"
+              },
+              "policyRule" : {
+                "type" : "string"
+              },
+              "rawAccessColumn" : {
+                "type" : [ "string", "null" ]
+              },
+              "role" : {
+                "type" : "string",
+                "enum" : [ "PRIMARY", "INNER", "LEFT" ],
+                "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole"
+              }
+            },
+            "required" : [ "aggregate", "alias", "context" ],
+            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource"
+          }
+        },
         "approvals" : {
           "type" : "array",
           "items" : {
@@ -1406,13 +1485,21 @@
           "items" : {
             "type" : "object",
             "properties" : {
+              "accessMode" : {
+                "anyOf" : [ {
+                  "type" : "null"
+                }, {
+                  "$ref" : "#/$defs/analytics-catalog.dataset.JoinAccessMode"
+                } ]
+              },
               "alias" : {
                 "type" : "string"
               },
+              "allowUnmatched" : {
+                "type" : "boolean"
+              },
               "kind" : {
-                "type" : "string",
-                "enum" : [ "INNER", "LEFT" ],
-                "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind"
+                "$ref" : "#/$defs/analytics-catalog.dataset.DatasetJoinKind"
               },
               "on" : {
                 "type" : "array",
@@ -1549,6 +1636,11 @@
       "required" : [ "context", "definition", "name", "sources" ],
       "title" : "A dataset was drafted",
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted"
+    },
+    "analytics-catalog.dataset.DatasetJoinKind" : {
+      "type" : "string",
+      "enum" : [ "INNER", "LEFT" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind"
     },
     "analytics-catalog.dataset.DatasetNeedsRevision" : {
       "type" : "object",
@@ -1731,6 +1823,11 @@
       "type" : "object",
       "title" : "Drop a retired dataset's views",
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DropDatasetViews"
+    },
+    "analytics-catalog.dataset.JoinAccessMode" : {
+      "type" : "string",
+      "enum" : [ "MASK_COLUMNS", "RESTRICT", "REFERENCE_ONLY" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode"
     },
     "analytics-catalog.dataset.PromoteDatasetChannel" : {
       "type" : "object",
@@ -2194,6 +2291,21 @@
       "type" : "object",
       "properties" : {
         "access" : {
+          "type" : "string"
+        },
+        "accessAttributes" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.SourceAccessAttribute"
+          }
+        },
+        "accessPolicyDigest" : {
+          "type" : "string"
+        },
+        "accessPolicyMode" : {
+          "type" : "string"
+        },
+        "accessPolicyRule" : {
           "type" : "string"
         },
         "aggregate" : {

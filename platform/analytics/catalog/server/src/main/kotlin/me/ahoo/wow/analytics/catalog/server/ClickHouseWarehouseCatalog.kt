@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
+import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
@@ -65,7 +66,11 @@ class ClickHouseWarehouseCatalog(
         TRUSTWORTHY,
     }
 
-    private data class CachedCatalogState(val state: CatalogState, val checkedAtNanos: Long)
+    private data class CachedCatalogState(
+        val state: CatalogState,
+        val checkedAtNanos: Long,
+        val columns: Set<String> = emptySet(),
+    )
 
     private val catalogStates = ConcurrentHashMap<String, CachedCatalogState>()
 
@@ -103,14 +108,19 @@ class ClickHouseWarehouseCatalog(
     }
 
     override suspend fun catalogRows(database: String, table: String): List<CatalogRow> {
-        if (!ensureTrustworthyCatalog(database)) {
-            return emptyList()
-        }
+        val columns = ensureTrustworthyCatalog(database) ?: return emptyList()
+        val accessSelect = listOf(
+            ACCESS_ATTRIBUTES,
+            ACCESS_POLICY_MODE,
+            ACCESS_POLICY_DIGEST,
+            ACCESS_POLICY_RULE,
+        ).filter { it in columns }.joinToString(separator = ", ", prefix = ", ").takeIf { it != ", " }.orEmpty()
         return try {
             rows(
                 "SELECT `database`, `table`, toString(table_uuid) AS table_uuid, role, service, context, aggregate, " +
                     "ownership, tenant_column, owner_column, space_column, sensitive, `references`, event_revisions, " +
-                    "fingerprint, columns_hash, toString(written_at) AS written_at, writer, access, $DECLARED_PATHS " +
+                    "fingerprint, columns_hash, toString(written_at) AS written_at, writer, access, " +
+                    "$DECLARED_PATHS$accessSelect " +
                     "FROM ${identifier(database)}.$CATALOG FINAL " +
                     "WHERE format = $FORMAT AND `database` = {database:String} AND `table` = {table:String}",
                 mapOf("database" to database, "table" to table),
@@ -152,10 +162,11 @@ class ClickHouseWarehouseCatalog(
      * [metadataTtl]: refuses one whose `writer` is not `MATERIALIZED currentUser()` on a `ReplacingMergeTree` (a
      * replicated or shared one included), as the ClickHouse sink creates it, and never caches an untrustworthy one.
      */
-    private suspend fun ensureTrustworthyCatalog(database: String): Boolean {
-        when (freshState(database)) {
-            CatalogState.ABSENT -> return false
-            CatalogState.TRUSTWORTHY -> return true
+    private suspend fun ensureTrustworthyCatalog(database: String): Set<String>? {
+        val cached = freshEntry(database)
+        when (cached?.state) {
+            CatalogState.ABSENT -> return null
+            CatalogState.TRUSTWORTHY -> return cached.columns
             CatalogState.PRESENT, null -> Unit
         }
         return try {
@@ -165,14 +176,16 @@ class ClickHouseWarehouseCatalog(
             ).firstOrNull()
             if (engineRow == null) {
                 cacheState(database, CatalogState.ABSENT)
-                return false
+                return null
             }
             val engine = engineRow.text("engine")
-            val writer = rows(
-                "SELECT default_kind, default_expression FROM system.columns " +
-                    "WHERE database = {database:String} AND table = '$CATALOG' AND name = '$WRITER'",
+            val columnRows = rows(
+                "SELECT name, default_kind, default_expression FROM system.columns " +
+                    "WHERE database = {database:String} AND table = '$CATALOG'",
                 mapOf("database" to database),
-            ).singleOrNull()
+            )
+            val writer = columnRows.singleOrNull { it.text("name") == WRITER }
+                ?: columnRows.singleOrNull { it.text("name").isEmpty() }
             val kind = writer?.text("default_kind").orEmpty()
             val expression = writer?.text("default_expression").orEmpty()
             check(engine.endsWith(REPLACING_ENGINE) && kind == MATERIALIZED && expression == WRITER_EXPRESSION) {
@@ -185,8 +198,9 @@ class ClickHouseWarehouseCatalog(
                     "`$MATERIALIZED $WRITER_EXPRESSION` on a $REPLACING_ENGINE, as the ClickHouse sink creates it, and " +
                     "this one has $found on $engine."
             }
-            cacheState(database, CatalogState.TRUSTWORTHY)
-            true
+            val columns = columnRows.mapTo(linkedSetOf()) { it.text("name") }
+            cacheState(database, CatalogState.TRUSTWORTHY, columns)
+            columns
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
@@ -199,7 +213,7 @@ class ClickHouseWarehouseCatalog(
     }
 
     private suspend fun hasCatalog(database: String): Boolean {
-        freshState(database)?.let { return it != CatalogState.ABSENT }
+        freshEntry(database)?.let { return it.state != CatalogState.ABSENT }
         return try {
             val present = rows(
                 "SELECT name FROM system.tables WHERE database = {database:String} AND name = '$CATALOG'",
@@ -218,17 +232,17 @@ class ClickHouseWarehouseCatalog(
         }
     }
 
-    private fun freshState(database: String): CatalogState? {
+    private fun freshEntry(database: String): CachedCatalogState? {
         if (metadataTtl.isZero) {
             return null
         }
         val entry = catalogStates[database] ?: return null
-        return if (clock() - entry.checkedAtNanos < metadataTtl.toNanos()) entry.state else null
+        return if (clock() - entry.checkedAtNanos < metadataTtl.toNanos()) entry else null
     }
 
-    private fun cacheState(database: String, state: CatalogState) {
+    private fun cacheState(database: String, state: CatalogState, columns: Set<String> = emptySet()) {
         if (!metadataTtl.isZero) {
-            catalogStates[database] = CachedCatalogState(state, clock())
+            catalogStates[database] = CachedCatalogState(state, clock(), columns)
         }
     }
 
@@ -251,6 +265,10 @@ class ClickHouseWarehouseCatalog(
         val DEFAULT_METADATA_TTL: Duration = Duration.ofSeconds(60)
         private const val WRITER = "writer"
         private const val DECLARED_PATHS = "declared_paths"
+        private const val ACCESS_ATTRIBUTES = "access_attributes"
+        private const val ACCESS_POLICY_MODE = "access_policy_mode"
+        private const val ACCESS_POLICY_DIGEST = "access_policy_digest"
+        private const val ACCESS_POLICY_RULE = "access_policy_rule"
         private const val MATERIALIZED = "MATERIALIZED"
         private const val WRITER_EXPRESSION = "currentUser()"
         private const val REPLACING_ENGINE = "ReplacingMergeTree"
@@ -302,6 +320,16 @@ class ClickHouseWarehouseCatalog(
             writer = row.text("writer"),
             access = row.text("access"),
             declaredPaths = row.required(DECLARED_PATHS).values().map { it.asString() },
+            accessAttributes = row[ACCESS_ATTRIBUTES]?.values()?.map {
+                SourceAccessAttribute(
+                    name = it.text("name"),
+                    type = it.text("type"),
+                    multiple = it["multiple"]?.booleanValue() == true,
+                )
+            }.orEmpty(),
+            accessPolicyMode = row.text(ACCESS_POLICY_MODE),
+            accessPolicyDigest = row.text(ACCESS_POLICY_DIGEST),
+            accessPolicyRule = row.text(ACCESS_POLICY_RULE),
         )
 
         /**

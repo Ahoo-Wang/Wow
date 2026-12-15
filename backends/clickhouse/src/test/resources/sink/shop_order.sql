@@ -19,6 +19,10 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `columns_hash` String,
     `access` LowCardinality(String),
     `declared_paths` Array(String),
+    `access_attributes` Array(Tuple(name String, type String, multiple Bool)),
+    `access_policy_mode` LowCardinality(String),
+    `access_policy_digest` String,
+    `access_policy_rule` String,
     `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
     `writer` String MATERIALIZED currentUser()
 )
@@ -132,6 +136,6 @@ ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` AS
-SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
+SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `access_owner`, `access_space`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
 FROM `default`.`shop__order__state` FINAL
-COMMENT 'wow-sink-format:1 wow-sink-flat:efb4cace2ef9b18d';
+COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';

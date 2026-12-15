@@ -18,6 +18,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.query.policy.GovernedAccessPolicy
 import me.ahoo.wow.query.policy.GovernedAggregates
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -78,7 +79,7 @@ class ClickHouseSinks internal constructor(
     fun catalogOf(type: AggregateType): List<CatalogEntry> = catalogOf(schemaOf(type))
 
     private fun catalogOf(schema: ClickHouseSinkSchema): List<CatalogEntry> =
-        tables.catalogOf(schema, accessOf(schema.type))
+        tables.catalogOf(schema, accessOf(schema.type), governed?.policyOf(schema.type))
 
     /** [type]'s [CatalogEntry.access]: whether its policy decides its rows, empty when [governed] is unknown. */
     private fun accessOf(type: AggregateType): String = when {
@@ -123,8 +124,11 @@ internal class SinkTables(private val manifest: Manifest, private val options: C
     }
 
     /** The `wow_catalog` entries of [schema]'s tables, their rows read as [access] says ([CatalogEntry.access]). */
-    fun catalogOf(schema: ClickHouseSinkSchema, access: String = ""): List<CatalogEntry> =
-        CatalogEntries.of(manifest, aggregateOf(schema.type), schema, access)
+    fun catalogOf(
+        schema: ClickHouseSinkSchema,
+        access: String = "",
+        policy: GovernedAccessPolicy? = null,
+    ): List<CatalogEntry> = CatalogEntries.of(manifest, aggregateOf(schema.type), schema, access, policy)
 
     fun aggregateOf(type: AggregateType): AggregateManifest {
         val aggregate = manifest.contexts.firstOrNull { it.name == type.context }

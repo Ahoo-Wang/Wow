@@ -14,11 +14,14 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
+import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
+import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.CaseFolding
@@ -101,12 +104,15 @@ object DatasetCompiler {
         require(version > 0) { "A version is 1 or more." }
         val view = viewOf(context, name, version)
         val scope = scopeOf(dataset)
-        val read = readOf(dataset, scope)
+        val accessSources = accessSourcesOf(dataset)
+        val hiddenAccess = hiddenAccessColumnsOf(accessSources)
+        val read = readOf(dataset, scope, accessSources)
         val source = { bound: BoundSource -> source(bound, read[bound.alias].orEmpty()) }
         val select = buildString {
             append("SELECT\n")
             val columns = scope.columns.map { (column, ref) -> "${expression(ref, dataset)} AS ${quote(column)}" } +
-                dataset.columns.map { "${column(it, dataset)} AS ${quote(it.name)}" }
+                dataset.columns.map { "${column(it, dataset)} AS ${quote(it.name)}" } +
+                hiddenAccess
             append(columns.joinToString(",\n") { "    $it" })
             append("\nFROM ").append(source(dataset.subject))
             dataset.joins.forEach { join ->
@@ -145,6 +151,7 @@ object DatasetCompiler {
             eventTime = dataset.eventTime,
             sources = dataset.sources.map { it.id },
             approvals = dataset.approvals,
+            accessSources = accessSources,
         )
     }
 
@@ -178,16 +185,103 @@ object DatasetCompiler {
     }
 
     /**
-     * The columns the dataset reads of each source, by its alias: the scope's, the columns', the filters' and the join
-     * keys', in the order of the source's own columns.
+     * Governed source bindings compiled from [dataset]'s subject and joins, capturing each governed alias's join mode,
+     * hidden `__access_<a>_` column prefix, attributes, dependent exposed columns, and Layer 1 policy metadata.
      */
-    private fun readOf(dataset: BoundDataset, scope: Scope): Map<String, List<String>> {
+    private fun accessSourcesOf(dataset: BoundDataset): List<PublishedDatasetAccessSource> {
+        fun dependentColumns(alias: String): List<String> = dataset.columns
+            .filter { col -> col.expression.refs().any { it.alias == alias } }
+            .map { it.name }
+
+        fun entryOf(
+            bound: BoundSource,
+            role: DatasetAccessRole,
+            joinKind: DatasetJoinKind,
+            mode: JoinAccessMode,
+            allowUnmatched: Boolean,
+        ): PublishedDatasetAccessSource? {
+            if (!DatasetBinder.governs(bound.state)) return null
+            val enrichment = bound.state.enrichment ?: return null
+            val exempt = mode == JoinAccessMode.REFERENCE_ONLY
+            val prefix = if (exempt) null else "${DatasetBinder.HIDDEN_ACCESS_PREFIX}${bound.alias}_"
+            val raw = if (exempt) null else "${DatasetBinder.HIDDEN_ACCESS_PREFIX}${bound.alias}__raw"
+            return PublishedDatasetAccessSource(
+                alias = bound.alias,
+                context = enrichment.context,
+                aggregate = enrichment.aggregate,
+                joinKind = joinKind,
+                role = role,
+                accessMode = mode,
+                allowUnmatched = allowUnmatched,
+                accessColumnPrefix = prefix,
+                rawAccessColumn = raw,
+                attributes = if (exempt) emptyList() else enrichment.accessAttributes,
+                dependentColumns = dependentColumns(bound.alias),
+                ownership = enrichment.ownership,
+                policyMode = enrichment.accessPolicyMode,
+                policyDigest = enrichment.accessPolicyDigest,
+                policyRule = enrichment.accessPolicyRule,
+            )
+        }
+
+        return buildList {
+            entryOf(
+                dataset.subject,
+                role = DatasetAccessRole.PRIMARY,
+                joinKind = DatasetJoinKind.INNER,
+                mode = JoinAccessMode.RESTRICT,
+                allowUnmatched = false,
+            )?.let(::add)
+            dataset.joins.forEach { join ->
+                val role = if (join.kind == DatasetJoinKind.LEFT) DatasetAccessRole.LEFT else DatasetAccessRole.INNER
+                entryOf(
+                    join.source,
+                    role = role,
+                    joinKind = join.kind,
+                    mode = join.accessMode,
+                    allowUnmatched = join.allowUnmatched,
+                )?.let(::add)
+            }
+        }
+    }
+
+    /** Hidden `__access_<a>__raw` and `__access_<a>_<attr>` projections appended to the compiled view `SELECT`. */
+    private fun hiddenAccessColumnsOf(accessSources: List<PublishedDatasetAccessSource>): List<String> =
+        accessSources.flatMap { source ->
+            val raw = source.rawAccessColumn ?: return@flatMap emptyList()
+            val prefix = source.accessColumnPrefix ?: return@flatMap emptyList()
+            val alias = quote(source.alias)
+            buildList {
+                add("$alias.${quote("access")} AS ${quote(raw)}")
+                source.attributes.forEach { attr ->
+                    add("$alias.${quote("access_${attr.name}")} AS ${quote("$prefix${attr.name}")}")
+                }
+            }
+        }
+
+    /**
+     * The columns the dataset reads of each source, by its alias: the scope's, the columns', the filters', the join
+     * keys', and the inlined access columns of governed sources, in the order of the source's own columns.
+     */
+    private fun readOf(
+        dataset: BoundDataset,
+        scope: Scope,
+        accessSources: List<PublishedDatasetAccessSource>,
+    ): Map<String, List<String>> {
         val refs = scope.columns.map { it.second } +
             (dataset.columns.map { it.expression } + dataset.filters).flatMap { it.refs() } +
             dataset.joins.flatMap { join -> join.on.flatMap { listOf(it.first, it.second) } }
         val byAlias = refs.groupBy({ it.alias }, { it.column })
+        val accessByAlias = accessSources.associate { source ->
+            val cols = if (source.rawAccessColumn == null) {
+                emptyList()
+            } else {
+                listOf("access") + source.attributes.map { "access_${it.name}" }
+            }
+            source.alias to cols
+        }
         return dataset.sources.associate { source ->
-            val names = byAlias[source.alias].orEmpty().toSet()
+            val names = byAlias[source.alias].orEmpty().toSet() + accessByAlias[source.alias].orEmpty()
             source.alias to source.state.columns.map { it.name }.filter { it in names }
         }
     }

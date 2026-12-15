@@ -68,9 +68,11 @@ import me.ahoo.wow.query.schema.QueryViolation
  */
 internal class ClickHouseDatasetAccess(
     private val dataset: QueryDataset,
-    database: String,
+    private val database: String,
     /** The columns of the aggregate's `_state`, read as the dataset's table's are, and [load]ed before a query. */
     private val state: ClickHouseTableMetadata,
+    /** The dataset's own storage binding, used to detect direct pushdown onto `_state` / `_state_flat`. */
+    private val storage: ClickHouseDatasetStorage? = null,
 ) {
     private val bound = requireNotNull(dataset.scope.access) { "Dataset [${dataset.name}] is bound to no aggregate." }
     private val source =
@@ -81,13 +83,34 @@ internal class ClickHouseDatasetAccess(
         state.table()
     }
 
-    /** The semi-join of [predicate], an access restriction's, over the rows of [table] that [admitted] reads. */
+    /**
+     * Whether [table] is the bound aggregate's own current `_state` (`FINAL`) or `_state_flat` view carrying an
+     * inlined `access` column and `access_*` columns directly (allowing direct pushdown without a semi-join).
+     */
+    fun hasInlinedAccess(table: ClickHouseTable): Boolean {
+        val binding = storage ?: return false
+        if (binding.database != database) return false
+        val isCurrentState = binding.table == ClickHouseSinkSchema.stateFlatOf(bound.aggregate) ||
+            (
+                binding.table == ClickHouseSinkSchema.stateOf(bound.aggregate) &&
+                    binding.deduplicate == ClickHouseDatasetStorage.Deduplicate.FINAL
+                )
+        return isCurrentState &&
+            table.columns.containsKey(RAW_COLUMN) &&
+            table.columns.keys.any { it.startsWith(AccessColumns.PREFIX) }
+    }
+
+    /** The restriction of [predicate] on [table]: direct pushdown when [hasInlinedAccess], else one semi-join. */
     fun compile(
         predicate: FilterExpression,
         admitted: AdmittedQuery<*>,
         table: ClickHouseTable,
         parameters: SqlParameters,
     ): String {
+        if (hasInlinedAccess(table) && AccessPredicates.hasColumns(predicate, table, AccessColumns.PREFIX)) {
+            val compiled = AccessPredicates(parameters, table, AccessColumns.PREFIX, RAW_COLUMN).compile(predicate)
+            return "(`${RAW_COLUMN}` != '' AND ($compiled))"
+        }
         // A String column, as the adapter checks: compared with `aggregate_id` as it is.
         val key = quoteIdentifier(table.column(bound.id.path).name)
         val tenant = dataset.scope.tenant
@@ -100,7 +123,7 @@ internal class ClickHouseDatasetAccess(
                 }
             }
             add("access != ''")
-            add(Predicates(parameters, state.current()).compile(predicate))
+            add(AccessPredicates(parameters, state.current(), AccessColumns.PREFIX, RAW_COLUMN).compile(predicate))
         }
         val where = conditions.joinToString(" AND ")
         return if (tenant == null) {
@@ -128,95 +151,115 @@ internal class ClickHouseDatasetAccess(
         }
     }
 
-    /** What an attribute is read from: its access column, single or multiple. */
+    private companion object {
+        const val STRING = "String"
+        const val RAW_COLUMN = "access"
+    }
+}
+
+/**
+ * Compiles an access restriction predicate (`DatasetAccess` vocabulary) against a ClickHouse table's access columns:
+ * either `_state` / `_state_flat` (`access_<attr>` + `access`) or an inlined wide-table view's hidden columns
+ * (`__access_<a>_<attr>` + `__access_<a>__raw`).
+ */
+internal class AccessPredicates(
+    private val parameters: SqlParameters,
+    private val table: ClickHouseTable,
+    private val columnPrefix: String,
+    private val rawColumn: String,
+) {
+    private val rawExpr: String by lazy {
+        val raw = table.columns[rawColumn] ?: throw QueryViolation.StorageUnsupported(
+            "the raw access column [$rawColumn], which ${table.qualifiedName} lacks",
+        ).rejection()
+        val quoted = if (rawColumn == "access") rawColumn else quoteIdentifier(rawColumn)
+        if (raw.nullable) "ifNull($quoted, '')" else quoted
+    }
+
     private class Attribute(val column: String, val element: TypeOf, val multiple: Boolean, val key: String)
 
-    /** An access restriction's predicate on `_state`'s columns ([state]), every operand bound as a typed parameter. */
-    private class Predicates(private val parameters: SqlParameters, private val state: ClickHouseTable) {
-        @Suppress("CyclomaticComplexMethod") // One branch per node of the restriction's vocabulary.
-        fun compile(filter: FilterExpression): String = when (filter) {
-            MatchAllFilter -> "1"
-            MatchNoneFilter -> "0"
-            is AndFilter -> filter.operands.joinToString(" AND ", "(", ")") { compile(it) }
-            is OrFilter -> filter.operands.joinToString(" OR ", "(", ")") { compile(it) }
-            is NorFilter -> ClickHouseFilterCompiler.nor(filter.operands.map(::compile))
-            is EqualFilter -> holds(attributeOf(filter.field), listOf(filter.value))
-            is InFilter -> holds(attributeOf(filter.field), filter.values)
-            is ContainsAllFilter -> holdsAll(attributeOf(filter.field), filter.values)
-            is StartsWithFilter -> startsWith(attributeOf(filter.field), filter.value)
-            is IsEmptyFilter -> attributeOf(filter.field).let { attribute ->
-                if (attribute.multiple) "(${jsonType(attribute)} = 'Array' AND empty(${attribute.column}))" else "0"
-            }
-            is IsNullFilter -> isNull(attributeOf(filter.field), true)
-            is IsNotNullFilter -> isNull(attributeOf(filter.field), false)
-            // Whether the row's stamp holds the attribute, a null included: its key in `access` (#7370).
-            is ExistsFilter -> "JSONHas(access, ${attributeOf(filter.field).key})"
-            else -> throw QueryViolation.StorageUnsupported("an access restriction's [${filter.operator}]").rejection()
+    @Suppress("CyclomaticComplexMethod") // One branch per node of the restriction's vocabulary.
+    fun compile(filter: FilterExpression): String = when (filter) {
+        MatchAllFilter -> "1"
+        MatchNoneFilter -> "0"
+        is AndFilter -> filter.operands.joinToString(" AND ", "(", ")") { compile(it) }
+        is OrFilter -> filter.operands.joinToString(" OR ", "(", ")") { compile(it) }
+        is NorFilter -> ClickHouseFilterCompiler.nor(filter.operands.map(::compile))
+        is EqualFilter -> holds(attributeOf(filter.field), listOf(filter.value))
+        is InFilter -> holds(attributeOf(filter.field), filter.values)
+        is ContainsAllFilter -> holdsAll(attributeOf(filter.field), filter.values)
+        is StartsWithFilter -> startsWith(attributeOf(filter.field), filter.value)
+        is IsEmptyFilter -> attributeOf(filter.field).let { attribute ->
+            if (attribute.multiple) "(${jsonType(attribute)} = 'Array' AND empty(${attribute.column}))" else "0"
         }
+        is IsNullFilter -> isNull(attributeOf(filter.field), true)
+        is IsNotNullFilter -> isNull(attributeOf(filter.field), false)
+        // Whether the row's stamp holds the attribute, a null included: its key in `access` (#7370).
+        is ExistsFilter -> "JSONHas($rawExpr, ${attributeOf(filter.field).key})"
+        else -> throw QueryViolation.StorageUnsupported("an access restriction's [${filter.operator}]").rejection()
+    }
 
-        /** Whether [attribute] holds one of [values], an element of it for a multiple one; of its type only. */
-        private fun holds(attribute: Attribute, values: List<Any?>): String {
-            val bound = operands(attribute, values).ifEmpty { return "0" }
-            return if (attribute.multiple) {
-                "hasAny(${attribute.column}, [${bound.joinToString(", ")}])"
-            } else {
-                "${attribute.column} IN (${bound.joinToString(", ")})"
-            }
-        }
-
-        /** Whether [attribute] holds every one of [values]: a single one only if they are one value. */
-        private fun holdsAll(attribute: Attribute, values: List<Any?>): String {
-            val bound = operands(attribute, values)
-            return when {
-                bound.size < values.size -> "0"
-                bound.isEmpty() -> "1"
-                attribute.multiple -> "hasAll(${attribute.column}, [${bound.joinToString(", ")}])"
-                else -> bound.joinToString(" AND ", "(", ")") { "${attribute.column} = $it" }
-            }
-        }
-
-        private fun startsWith(attribute: Attribute, prefix: String): String {
-            if (attribute.element != TypeOf.STRING) {
-                return "0"
-            }
-            val bound = parameters.bind(prefix, STRING)
-            return if (attribute.multiple) {
-                "arrayExists(x -> startsWith(x, $bound), ${attribute.column})"
-            } else {
-                "startsWith(${attribute.column}, $bound)"
-            }
-        }
-
-        private fun isNull(attribute: Attribute, none: Boolean): String = if (attribute.multiple) {
-            "${jsonType(attribute)} ${if (none) "=" else "!="} 'Null'"
+    /** Whether [attribute] holds one of [values], an element of it for a multiple one; of its type only. */
+    private fun holds(attribute: Attribute, values: List<Any?>): String {
+        val bound = operands(attribute, values).ifEmpty { return "0" }
+        return if (attribute.multiple) {
+            "hasAny(${attribute.column}, [${bound.joinToString(", ")}])"
         } else {
-            "${attribute.column} ${if (none) "IS NULL" else "IS NOT NULL"}"
-        }
-
-        /** [values] of [attribute]'s type, bound; one of another type holds of no value of it. */
-        private fun operands(attribute: Attribute, values: List<Any?>): List<String> = values
-            .filter { TypeOf.of(it) == attribute.element }
-            .map { parameters.bind(it.toString(), attribute.element.parameter) }
-
-        private fun jsonType(attribute: Attribute): String = "JSONType(access, ${attribute.key})"
-
-        private fun attributeOf(field: QueryField<*>): Attribute {
-            val name = AccessColumns.PREFIX + field.path
-            val column = state.columns[name] ?: throw QueryViolation.StorageUnsupported(
-                "the access attribute [${field.path}], which ${state.qualifiedName} has no column $name of yet",
-            ).rejection()
-            val multiple = column.type.startsWith(ARRAY)
-            val element = if (multiple) column.type.removePrefix(ARRAY).removeSuffix(")") else column.baseType
-            return Attribute(
-                quoteIdentifier(name),
-                TypeOf.ofColumn(element, column.type),
-                multiple,
-                parameters.bind(field.path, STRING),
-            )
+            "${attribute.column} IN (${bound.joinToString(", ")})"
         }
     }
 
-    /** The types of an attribute's values: the parameter type of an operand of it. */
+    /** Whether [attribute] holds every one of [values]: a single one only if they are one value. */
+    private fun holdsAll(attribute: Attribute, values: List<Any?>): String {
+        val bound = operands(attribute, values)
+        return when {
+            bound.size < values.size -> "0"
+            bound.isEmpty() -> "1"
+            attribute.multiple -> "hasAll(${attribute.column}, [${bound.joinToString(", ")}])"
+            else -> bound.joinToString(" AND ", "(", ")") { "${attribute.column} = $it" }
+        }
+    }
+
+    private fun startsWith(attribute: Attribute, prefix: String): String {
+        if (attribute.element != TypeOf.STRING) {
+            return "0"
+        }
+        val bound = parameters.bind(prefix, STRING)
+        return if (attribute.multiple) {
+            "arrayExists(x -> startsWith(x, $bound), ${attribute.column})"
+        } else {
+            "startsWith(${attribute.column}, $bound)"
+        }
+    }
+
+    private fun isNull(attribute: Attribute, none: Boolean): String = if (attribute.multiple) {
+        "${jsonType(attribute)} ${if (none) "=" else "!="} 'Null'"
+    } else {
+        "${attribute.column} ${if (none) "IS NULL" else "IS NOT NULL"}"
+    }
+
+    /** [values] of [attribute]'s type, bound; one of another type holds of no value of it. */
+    private fun operands(attribute: Attribute, values: List<Any?>): List<String> = values
+        .filter { TypeOf.of(it) == attribute.element }
+        .map { parameters.bind(it.toString(), attribute.element.parameter) }
+
+    private fun jsonType(attribute: Attribute): String = "JSONType($rawExpr, ${attribute.key})"
+
+    private fun attributeOf(field: QueryField<*>): Attribute {
+        val name = columnPrefix + field.path
+        val column = table.columns[name] ?: throw QueryViolation.StorageUnsupported(
+            "the access attribute [${field.path}], which ${table.qualifiedName} has no column $name of yet",
+        ).rejection()
+        val multiple = column.type.startsWith(ARRAY)
+        val element = if (multiple) column.type.removePrefix(ARRAY).removeSuffix(")") else column.baseType
+        return Attribute(
+            quoteIdentifier(name),
+            TypeOf.ofColumn(element, column.type),
+            multiple,
+            parameters.bind(field.path, STRING),
+        )
+    }
+
     private enum class TypeOf(val parameter: String) {
         STRING("String"),
         INTEGER("Int64"),
@@ -233,14 +276,34 @@ internal class ClickHouseDatasetAccess(
                 ).rejection()
             }
 
-            /** The type of an access column's [element]s, of the column's [type]. */
             fun ofColumn(element: String, type: String): TypeOf = entries.firstOrNull { it.parameter == element }
                 ?: throw QueryViolation.StorageUnsupported("an access column of type [$type]").rejection()
         }
     }
 
-    private companion object {
-        const val STRING = "String"
-        const val ARRAY = "Array("
+    companion object {
+        private const val STRING = "String"
+        private const val ARRAY = "Array("
+
+        /** Whether [table] has a column `[columnPrefix]<attr>` for every attribute referenced in [filter]. */
+        fun hasColumns(
+            filter: FilterExpression,
+            table: ClickHouseTable,
+            columnPrefix: String
+        ): Boolean = when (filter) {
+            MatchAllFilter, MatchNoneFilter -> true
+            is AndFilter -> filter.operands.all { hasColumns(it, table, columnPrefix) }
+            is OrFilter -> filter.operands.all { hasColumns(it, table, columnPrefix) }
+            is NorFilter -> filter.operands.all { hasColumns(it, table, columnPrefix) }
+            is EqualFilter -> (columnPrefix + filter.field.path) in table.columns
+            is InFilter -> (columnPrefix + filter.field.path) in table.columns
+            is ContainsAllFilter -> (columnPrefix + filter.field.path) in table.columns
+            is StartsWithFilter -> (columnPrefix + filter.field.path) in table.columns
+            is IsEmptyFilter -> (columnPrefix + filter.field.path) in table.columns
+            is IsNullFilter -> (columnPrefix + filter.field.path) in table.columns
+            is IsNotNullFilter -> (columnPrefix + filter.field.path) in table.columns
+            is ExistsFilter -> (columnPrefix + filter.field.path) in table.columns
+            else -> false
+        }
     }
 }

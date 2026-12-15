@@ -81,7 +81,7 @@ class ClickHouseDatasetBindings @JvmOverloads constructor(
         val access = key.scope.access?.let { bound ->
             val state = ClickHouseSinkSchema.stateOf(bound.aggregate)
             val columns = ClickHouseTableMetadata(options.metadataTtl) { executor.table(options.database, state) }
-            ClickHouseDatasetAccess(key, options.database, columns)
+            ClickHouseDatasetAccess(key, options.database, columns, storage)
         }
         return QueryBackendBinding(
             ClickHouseDatasetQueryBackend(key, storage, executor, metadata, access, options.maxOffsetWindow),
@@ -118,10 +118,13 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
     private val fields: List<String> = dataset.declaration.fields.keys.map(QueryField<*>::path)
 
-    /** The dataset's table, `_state`'s columns read too when the dataset is bound to an aggregate. */
+    /** The dataset's table, `_state`'s columns read too when the dataset needs a semi-join access check. */
     private suspend fun table(): ClickHouseTable {
-        access?.load()
-        return metadata.table()
+        val resolved = metadata.table()
+        if (access != null && !access.hasInlinedAccess(resolved)) {
+            access.load()
+        }
+        return resolved
     }
 
     /** The dataset's table, or `null` when a provisional query finds the cold-start Sink table not created yet. */
@@ -203,7 +206,7 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
         val table = tableOrMissing(query) ?: return@flow
         emitAll(
             executor.rows(
-                ClickHouseAggregationCompiler(query, table, source(table), access).compile(window),
+                ClickHouseAggregationCompiler(query, table, source(table), access, dataset).compile(window),
                 query.timeout
             )
         )
@@ -217,10 +220,10 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
         table: ClickHouseTable
     ): Long {
         val parameters = SqlParameters()
-        val where = ClickHouseFilterCompiler(admitted, table, parameters, access).compile(filter)
-        val matches = "SELECT 1 FROM ${source(table)} WHERE $where"
+        val plan = ClickHouseAccessPlan.of(dataset, admitted, table, source(table), parameters, access, filter)
+        val matches = "SELECT 1 FROM ${plan.fromSource} WHERE ${plan.where}"
         val sql = if (limit == null) {
-            "SELECT count() AS total FROM ${source(table)} WHERE $where"
+            "SELECT count() AS total FROM ${plan.fromSource} WHERE ${plan.where}"
         } else {
             "SELECT count() AS total FROM ($matches LIMIT ${limit.toLong() + 1})"
         }
@@ -243,7 +246,16 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     private inner class Select(private val admitted: AdmittedQuery<Queryable<*>>, private val table: ClickHouseTable) {
         private val query = admitted.query
         private val parameters = SqlParameters()
-        private val filters = ClickHouseFilterCompiler(admitted, table, parameters, access)
+        private val plan = ClickHouseAccessPlan.of(
+            dataset,
+            admitted,
+            table,
+            source(table),
+            parameters,
+            access,
+            query.filter
+        )
+        private val filters = ClickHouseFilterCompiler(admitted, plan.effectiveTable, parameters, access)
         private val columns = columns(query.projection)
         private val sort: List<Pair<TypedColumn, Sort.Direction>> = query.sort.map {
             filters.columnOf(it.field) to it.direction
@@ -260,10 +272,10 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
          * key to end it with.
          */
         fun records(limit: Int?, offset: Long, withTotal: Boolean = false): ClickHouseStatement =
-            statement(filters.compile(query.filter), limit, offset, withTotal = withTotal, order = sort + tieBreaker())
+            statement(plan.where, limit, offset, withTotal = withTotal, order = sort + tieBreaker())
 
         private fun tieBreaker(): List<Pair<TypedColumn, Sort.Direction>> {
-            val identity = dataset.identity?.let { table.column(it.path) } ?: return emptyList()
+            val identity = dataset.identity?.let { plan.effectiveTable.column(it.path) } ?: return emptyList()
             return if (sort.any { (column, _) -> column.name == identity.name }) {
                 emptyList()
             } else {
@@ -276,7 +288,7 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
                 if (position.values.size != sort.size) throw QueryExecutionException("Cursor does not match its sort.")
                 after(position.values)
             }
-            val where = listOfNotNull(filters.compile(query.filter), after).joinToString(" AND ") { "($it)" }
+            val where = listOfNotNull(plan.where, after).joinToString(" AND ") { "($it)" }
             return statement(where, window.limit, 0, positions = true)
         }
 
@@ -316,7 +328,7 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
             )
             val sql = buildString {
                 append("SELECT ").append(selected.joinToString(", "))
-                append(" FROM ").append(source(table))
+                append(" FROM ").append(plan.fromSource)
                 append(" WHERE ").append(where)
                 if (order.isNotEmpty()) {
                     val terms = order.map { (column, direction) -> ordered(column.compared, direction) }

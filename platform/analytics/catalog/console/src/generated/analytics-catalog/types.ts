@@ -72,6 +72,7 @@ export interface ConfigureDatasetDistribution {
 
 /** - key: `analytics-catalog.dataset.DatasetArtifact` */
 export interface DatasetArtifact {
+  accessSources?: { accessColumnPrefix?: string | null; accessMode?: JoinAccessMode; aggregate: string; alias: string; allowUnmatched?: boolean; attributes?: SourceAccessAttribute[]; context: string; dependentColumns?: string[]; joinKind?: DatasetJoinKind; ownership?: string; policyDigest?: string; policyMode?: string; policyRule?: string; rawAccessColumn?: string | null; role?: 'PRIMARY' | 'INNER' | 'LEFT'; }[];
   approvals?: string[];
   columns?: SourceColumn[];
   context: string;
@@ -107,7 +108,7 @@ export interface DatasetDefinition {
   eventTime?: string | null;
   filters?: string[];
   identity?: string | null;
-  joins?: { alias: string; kind?: 'INNER' | 'LEFT'; on: { left: string; right: string; }[]; }[];
+  joins?: { accessMode?: null | JoinAccessMode; alias: string; allowUnmatched?: boolean; kind?: DatasetJoinKind; on: { left: string; right: string; }[]; }[];
   sources: { alias: string; sourceId: string; }[];
   subject: string;
 }
@@ -143,6 +144,9 @@ export interface DatasetDrafted {
   title?: string | null;
 }
 
+
+/** - key: `analytics-catalog.dataset.DatasetJoinKind` */
+export type DatasetJoinKind = 'INNER' | 'LEFT';
 
 /**
  * A dataset needs revision
@@ -294,6 +298,9 @@ export interface FieldSensitivity {
 }
 
 
+/** - key: `analytics-catalog.dataset.JoinAccessMode` */
+export type JoinAccessMode = 'MASK_COLUMNS' | 'RESTRICT' | 'REFERENCE_ONLY';
+
 /**
  * Mark an analyst's source reviewed
  * - key: `analytics-catalog.source.MarkSourceReviewed`
@@ -391,6 +398,14 @@ export interface SensitivityChangeApproved {
 
 /** - key: `analytics-catalog.SensitivityLevel` */
 export type SensitivityLevel = 'display' | 'confidential';
+
+/** - key: `analytics-catalog.SourceAccessAttribute` */
+export interface SourceAccessAttribute {
+  multiple?: boolean;
+  name: string;
+  type: string;
+}
+
 
 /**
  * A source was approved for the datasets
@@ -509,6 +524,10 @@ export type SourceTableMissing = Record<string, unknown>;
 /** - key: `analytics-catalog.source.WowEnrichment` */
 export interface WowEnrichment {
   access?: string;
+  accessAttributes?: SourceAccessAttribute[];
+  accessPolicyDigest?: string;
+  accessPolicyMode?: string;
+  accessPolicyRule?: string;
   aggregate: string;
   context: string;
   eventRevisions?: Record<string, number>;

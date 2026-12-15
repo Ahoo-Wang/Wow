@@ -40,6 +40,7 @@ data class DatasetArtifact(
     val approvals: List<String> = emptyList(),
     val columns: List<SourceColumn> = emptyList(),
     val select: String = "",
+    val accessSources: List<PublishedDatasetAccessSource> = emptyList(),
 )
 
 /**

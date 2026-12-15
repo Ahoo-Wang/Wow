@@ -64,12 +64,15 @@ fun FieldSensitivity.keyOf(): String = if (event.isEmpty()) path else "$path@$ev
 /** A value of a source at [path] that refers to an aggregate: [aggregate] of [context]. */
 data class SourceReference(val path: String, val context: String, val aggregate: String)
 
+/** An access attribute whose computed `access_<name>` column exists on a Wow source table. */
+data class SourceAccessAttribute(val name: String, val type: String, val multiple: Boolean = false)
+
 /**
  * The trusted `wow_catalog` row a Wow source adopted: the aggregate the table is of ([service],
  * [context], [aggregate], [role] such as `state_flat`, [ownership]), the row's [fingerprint], the account that wrote it
  * ([writer]) and when ([writtenAt]), and each event's revision. [access] is whether the aggregate's rows are read by
- * an access policy of its own (`POLICY`) or by its scope's columns (`DEFAULT`), as its service says; empty in a row
- * of a Sink whose node has no query engine to say (`wow.query.enabled=false`), which the catalog reads as `POLICY`.
+ * an access policy of its own (`policy`) or by its scope's columns (`default`), as its service says; empty in a row
+ * of a Sink whose node has no query engine to say (`wow.query.enabled=false`), which the catalog reads as `policy`.
  */
 data class WowEnrichment(
     val service: String,
@@ -82,4 +85,8 @@ data class WowEnrichment(
     val writtenAt: String,
     val eventRevisions: Map<String, Int> = emptyMap(),
     val access: String = "",
+    val accessAttributes: List<SourceAccessAttribute> = emptyList(),
+    val accessPolicyMode: String = "",
+    val accessPolicyDigest: String = "",
+    val accessPolicyRule: String = "",
 )

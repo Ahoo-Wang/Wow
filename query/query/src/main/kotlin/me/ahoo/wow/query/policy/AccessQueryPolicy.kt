@@ -30,15 +30,20 @@ import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.accessAttributeTypeOf
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.dataset.DatasetAccess
+import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.filter.QueryContext
+import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
@@ -74,6 +79,29 @@ class AccessPolicies private constructor(
 
     /** Whether [type] reads by a policy of its own rather than by the default rule. */
     fun governs(type: AggregateType): Boolean = type in policies
+
+    /**
+     * Exposes [governs] and exported read-policy metadata ([GovernedAccessPolicy]) for `wow_catalog` publication:
+     * `"declarative"` with canonical JSON IR and SHA-256 digest when `readRule` is present, or `"delegated"` when
+     * `read` uses a Kotlin closure.
+     */
+    fun governedAggregates(): GovernedAggregates = object : GovernedAggregates {
+        override fun governs(type: AggregateType): Boolean = this@AccessPolicies.governs(type)
+
+        override fun policyOf(type: AggregateType): GovernedAccessPolicy? {
+            val policy = this@AccessPolicies.of(type) ?: return null
+            val readRule = policy.readRule
+            return if (readRule != null) {
+                GovernedAccessPolicy(
+                    mode = "declarative",
+                    digest = AccessRuleJson.digest(readRule),
+                    ruleJson = AccessRuleJson.toCanonicalJson(readRule),
+                )
+            } else {
+                GovernedAccessPolicy(mode = "delegated")
+            }
+        }
+    }
 
     /** Whether [dataset]'s rows are those of an aggregate that reads by a policy of its own, which its scope binds. */
     fun governs(dataset: QueryDataset): Boolean = dataset.scope.access?.let { governs(it.aggregate) } == true
@@ -241,8 +269,43 @@ class AccessPolicies private constructor(
  * fails closed. Between a change of an aggregate's attributes and the stamp of its earlier streams, an events query
  * reads those streams by the attributes they were stamped with; its state reads are never behind.
  */
+/**
+ * Result of resolving access for one governed source of a wide-table dataset: whether the caller is [authorized]
+ * (source `ReadAuthorizer`) and the row-level [predicate] when authorized.
+ */
 @InternalWowApi
-class AccessQueryPolicy(private val access: AccessPolicies) : QueryPolicy {
+data class SourceAccessDecision(
+    val authorized: Boolean,
+    val predicate: AccessPredicate = AccessPredicate.Allowed,
+    val denyCode: String = FrameworkCodes.AUTH_FORBIDDEN,
+)
+
+/**
+ * Fallback resolver for governed dataset sources whose policy is neither hosted locally in [AccessPolicies] nor
+ * carried as declarative Layer 1 IR ([QueryDatasetAccessSource.accessRule]); defaults to [FAIL_CLOSED].
+ */
+@InternalWowApi
+fun interface DatasetAccessSourceResolver {
+    suspend fun resolve(
+        caller: Caller,
+        source: QueryDatasetAccessSource,
+        operation: QueryType,
+    ): SourceAccessDecision
+
+    @InternalWowApi
+    companion object {
+        @JvmField
+        val FAIL_CLOSED: DatasetAccessSourceResolver = DatasetAccessSourceResolver { _, _, _ ->
+            SourceAccessDecision(authorized = false, predicate = AccessPredicate.Denied)
+        }
+    }
+}
+
+@InternalWowApi
+class AccessQueryPolicy @JvmOverloads constructor(
+    private val access: AccessPolicies,
+    private val sourceResolver: DatasetAccessSourceResolver = DatasetAccessSourceResolver.FAIL_CLOSED,
+) : QueryPolicy {
     private val undeclared = ConcurrentHashMap.newKeySet<Pair<AggregateType, String>>()
     private val unrestricted = ConcurrentHashMap.newKeySet<AggregateType>()
 
@@ -256,6 +319,9 @@ class AccessQueryPolicy(private val access: AccessPolicies) : QueryPolicy {
         }
         val profile = context.schema.profile
         if (profile is DatasetQueryModelProfile) {
+            if (profile.dataset.scope.accessSources.isNotEmpty()) {
+                return datasetSources(profile.dataset, acting, context.queryType, context.schema.storage)
+            }
             val bound = profile.dataset.scope.access?.aggregate ?: return MatchAllFilter
             val policy = access.of(bound) ?: return MatchAllFilter
             return dataset(
@@ -310,6 +376,69 @@ class AccessQueryPolicy(private val access: AccessPolicies) : QueryPolicy {
             return MatchNoneFilter
         }
         return DatasetAccess.restriction(filter)
+    }
+
+    /**
+     * Evaluates every governed source of a wide-table [dataset]: skips `REFERENCE_ONLY`, resolves local policy ->
+     * Layer 1 declarative IR -> [sourceResolver] (fail-closed), throws [ReadDeniedException] on `PRIMARY`/`INNER`/
+     * `RESTRICT` denial, and masks to `MatchNoneFilter` on `LEFT + MASK_COLUMNS` denial.
+     */
+    private suspend fun datasetSources(
+        dataset: QueryDataset,
+        caller: Caller,
+        operation: QueryType,
+        storage: StorageSupport,
+    ): FilterExpression {
+        val active = dataset.scope.accessSources.filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
+        if (active.isEmpty()) return MatchAllFilter
+        if (storage.datasetAccess == SupportMode.NONE) {
+            if (unrestricted.add(dataset.name)) {
+                logger.warn {
+                    "The storage of dataset ${dataset.name} cannot read inlined access attributes of its governed " +
+                        "sources: failing closed."
+                }
+            }
+            return MatchNoneFilter
+        }
+        val restrictions = active.map { source ->
+            val decision = resolveSource(caller, source, operation)
+            if (!decision.authorized) {
+                if (source.role == DatasetAccessSourceRole.LEFT && source.mode == DatasetJoinAccessMode.MASK_COLUMNS) {
+                    DatasetAccess.sourceRestriction(source.alias, MatchNoneFilter)
+                } else {
+                    throw ReadDeniedException(
+                        decision.denyCode,
+                        "Access denied to governed source [${source.aggregate}] of dataset [${dataset.name}].",
+                    )
+                }
+            } else {
+                val filter = AccessFilters.compile(decision.predicate) { attribute ->
+                    DatasetAccess.fieldOf(attribute).takeIf {
+                        !access.has(source.aggregate) || declares(source.aggregate, attribute)
+                    }
+                }
+                DatasetAccess.sourceRestriction(source.alias, filter)
+            }
+        }
+        return when (restrictions.size) {
+            0 -> MatchAllFilter
+            1 -> restrictions.single()
+            else -> AndFilter(restrictions)
+        }
+    }
+
+    private suspend fun resolveSource(
+        caller: Caller,
+        source: QueryDatasetAccessSource,
+        operation: QueryType,
+    ): SourceAccessDecision {
+        access.of(source.aggregate)?.let { local ->
+            return SourceAccessDecision(true, local.read(caller, access.ownershipOf(source.aggregate)))
+        }
+        source.accessRule?.let { rule ->
+            return SourceAccessDecision(true, AccessRuleEvaluator.evaluate(rule, caller, source.ownership))
+        }
+        return sourceResolver.resolve(caller, source, operation)
     }
 
     /** Whether [type] has [attribute], logging once a comparison of one it does not have. */

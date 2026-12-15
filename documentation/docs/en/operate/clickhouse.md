@@ -98,6 +98,10 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `columns_hash` String,
     `access` LowCardinality(String),
     `declared_paths` Array(String),
+    `access_attributes` Array(Tuple(name String, type String, multiple Bool)),
+    `access_policy_mode` LowCardinality(String),
+    `access_policy_digest` String,
+    `access_policy_rule` String,
     `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
     `writer` String MATERIALIZED currentUser()
 )
@@ -211,9 +215,9 @@ ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` AS
-SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
+SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `access_owner`, `access_space`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
 FROM `default`.`shop__order__state` FINAL
-COMMENT 'wow-sink-format:1 wow-sink-flat:efb4cace2ef9b18d';
+COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 ```
 
 The sorting key is a row's identity: a row with the same key as an earlier one replaces it when ClickHouse merges them.
@@ -480,9 +484,9 @@ ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index)
 COMMENT 'wow-sink-format:1';
 
 CREATE OR REPLACE VIEW `default`.`shop__order__state_flat` ON CLUSTER '{cluster}' AS
-SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
+SELECT `id`, `tenant_id`, `aggregate_id`, `version`, `commit_time`, `owner_id`, `space_id`, `deleted`, `access`, `access_owner`, `access_space`, `status`, `note`, `quantity`, `total`, `price`, `discount`, `rate`, `paid`, `state_version`
 FROM `default`.`shop__order__state` FINAL
-COMMENT 'wow-sink-format:1 wow-sink-flat:efb4cace2ef9b18d';
+COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 ```
 
 - **Set `wow.clickhouse.ddl: validate`.** The sink then creates nothing, and refuses to write while a table or view it expects is missing, lacks a column of the format or has one of another type, keeps its rows by another engine, order or partition, defines a materialized view with another engine, target or `SELECT`, or does not say the sink's format, naming it. A `Distributed` table is checked by its local table, and the materialized views are checked against those local tables; a history TTL that differs is named with the statement on the local table `ON CLUSTER`. The Distributed tables pass, since ClickHouse reports their columns as their local tables'. The sink reads the format from their own comments, which `AS` does not copy, so the example gives each one its `COMMENT`. `auto` would create what is missing on the one node its endpoint reaches, as a single-node table; `none` checks nothing.
