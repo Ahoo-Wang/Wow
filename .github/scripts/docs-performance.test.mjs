@@ -374,7 +374,7 @@ test("the pages take the headlines of the reports present in the tree, from thei
   mkdirSync(join(root, dirname(guide)), { recursive: true });
   writeFileSync(
     join(root, guide),
-    'One node: <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:value --><!-- /perf -->.\n',
+    'One node: <!-- perf:gcp-snapshot/sweep.postgres.1.e1-sweep:value --><!-- /perf -->.\n',
   );
   writeFileSync(join(root, dirname(guide), 'plain.md'), '# Plain\n');
   const pages = performancePages(root);
@@ -386,10 +386,10 @@ test("the pages take the headlines of the reports present in the tree, from thei
   ]);
   assert.equal(
     pages[guide],
-    'One node: <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:value -->≥ 37,713.6/s<!-- /perf -->.\n',
+    'One node: <!-- perf:gcp-snapshot/sweep.postgres.1.e1-sweep:value -->≥ 37,713.6/s<!-- /perf -->.\n',
   );
   assert.match(pages[HEADLINES[0]], /"schema": "wow-headline\/1"/);
-  assert.ok(pages[PAGES.en].includes('[m5max-snapshot]'));
+  assert.ok(pages[PAGES.en].includes('[gcp-snapshot]'));
   assert.ok(pages[PAGES.en].includes('≥ 37,713.6/s, at 4,096 clients'));
   assert.ok(!pages[PAGES.en].includes('GitHub Actions'));
 });
@@ -549,7 +549,7 @@ test('the block links the scenarios to the page section that says what each one 
 });
 
 test('GCP multi-VM headlines render GCP environment wording, remove single-host caveats, and format scaling and HA tables in EN and ZH', () => {
-  assert.equal(ACTIVE_ENVIRONMENT, 'm5max');
+  assert.equal(ACTIVE_ENVIRONMENT, 'gcp');
   assert.equal(headlinesFor('gcp').length, 6);
   const gcpFrom = {
     commit: 'a1b2c3d4e5',

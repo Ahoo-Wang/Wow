@@ -1,0 +1,69 @@
+{
+  "name": "gcp-capacity-cold-pg",
+  "kind": "fixed",
+  "cold": true,
+  "accounts": 1000000,
+  "measurement": "clean",
+  "arms": [
+    {
+      "id": "head",
+      "backend": "postgres"
+    }
+  ],
+  "runs": [
+    {
+      "name": "e1-200",
+      "dir": "e1-200",
+      "status": "ok",
+      "scenario": "E1",
+      "rate": 200,
+      "measurement": "clean",
+      "metrics": {
+        "rate": 200,
+        "throughput": 200,
+        "ok": 9000,
+        "failed": 0,
+        "errors": {},
+        "p50": 1.551,
+        "p95": 1.671,
+        "p99": 1.743,
+        "worstSecondP99": 15.551,
+        "weakSeconds": 0,
+        "serverCores": 0.40995724617413154,
+        "containers": {
+          "kafka": 2.9388357288705613,
+          "postgres": 12.228872562757738
+        },
+        "containerCores": 0.15167708291628298,
+        "cpuMsPerOp": 2.808171645452073
+      }
+    },
+    {
+      "name": "e4-state-500",
+      "dir": "e4-state-500",
+      "status": "ok",
+      "scenario": "E4-state",
+      "rate": 500,
+      "measurement": "clean",
+      "metrics": {
+        "rate": 500,
+        "throughput": 500,
+        "ok": 22500,
+        "failed": 0,
+        "errors": {},
+        "p50": 0.543,
+        "p95": 0.615,
+        "p99": 0.659,
+        "worstSecondP99": 5.631,
+        "weakSeconds": 0,
+        "serverCores": 0.1502047338460021,
+        "containers": {
+          "kafka": 0.7723644442665278,
+          "postgres": 3.019038850303237
+        },
+        "containerCores": 0.037914032945697645,
+        "cpuMsPerOp": 0.3762375335833995
+      }
+    }
+  ]
+}

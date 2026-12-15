@@ -1,2 +1,0 @@
-before enabled=madvise defrag=madvise max_ptes_none=511
-after enabled=madvise defrag=madvise max_ptes_none=511

@@ -1,0 +1,87 @@
+{
+  "schema": "wow-headline/1",
+  "report": "gcp-idle",
+  "environment": "gcp",
+  "metadata": {
+    "topology": "multi-vm",
+    "zone": "us-central1-a / us-central1-c (single-zone VPC)",
+    "vpcRttMs": 0.22,
+    "storage": "Local NVMe SSD (RAID-0, 2x375 GiB)",
+    "machines": {
+      "app": "c3-standard-8 (1 or 3 VMs)",
+      "store": "c3-standard-8-lssd",
+      "bus": "c3-standard-8-lssd"
+    }
+  },
+  "mode": "clean",
+  "figures": [
+    {
+      "id": "idle.mongo.1.mongo-1-node",
+      "kind": "idle",
+      "session": "mongo-1-node",
+      "store": "mongo",
+      "nodes": 1,
+      "accounts": 100,
+      "logHeadReadsPerSecond": 0.3,
+      "logCounterReadsPerSecond": 2.3,
+      "storeCpuWithNodes": 1.42,
+      "storeCpuWithoutNodes": 1.24,
+      "storeCpuAdded": 0.18,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-idle/mongo-1-node/idle.json"
+    },
+    {
+      "id": "idle.mongo.3.mongo-3-nodes",
+      "kind": "idle",
+      "session": "mongo-3-nodes",
+      "store": "mongo",
+      "nodes": 3,
+      "accounts": 100,
+      "logHeadReadsPerSecond": 0.88,
+      "logCounterReadsPerSecond": 6.9,
+      "storeCpuWithNodes": 1.88,
+      "storeCpuWithoutNodes": 0.69,
+      "storeCpuAdded": 1.18,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-idle/mongo-3-nodes/idle.json"
+    },
+    {
+      "id": "idle.postgres.1.postgres-1-node",
+      "kind": "idle",
+      "session": "postgres-1-node",
+      "store": "postgres",
+      "nodes": 1,
+      "accounts": 100,
+      "logHeadReadsPerSecond": 0.1,
+      "logCounterReadsPerSecond": 2.29,
+      "storeCpuWithNodes": 0.13,
+      "storeCpuWithoutNodes": 0.02,
+      "storeCpuAdded": 0.11,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-idle/postgres-1-node/idle.json"
+    },
+    {
+      "id": "idle.postgres.3.postgres-3-nodes",
+      "kind": "idle",
+      "session": "postgres-3-nodes",
+      "store": "postgres",
+      "nodes": 3,
+      "accounts": 100,
+      "logHeadReadsPerSecond": 0.29,
+      "logCounterReadsPerSecond": 6.88,
+      "storeCpuWithNodes": 0.44,
+      "storeCpuWithoutNodes": 0,
+      "storeCpuAdded": 0.43,
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-idle/postgres-3-nodes/idle.json"
+    }
+  ]
+}

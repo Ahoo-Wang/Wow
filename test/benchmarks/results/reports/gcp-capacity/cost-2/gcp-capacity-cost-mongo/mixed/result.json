@@ -1,0 +1,15 @@
+{
+  "results": {
+    "ok": 90000,
+    "failed": 0
+  },
+  "resources": {
+    "stores": {
+      "mongo": {
+        "delta": {
+          "transactions_committed": 177784
+        }
+      }
+    }
+  }
+}

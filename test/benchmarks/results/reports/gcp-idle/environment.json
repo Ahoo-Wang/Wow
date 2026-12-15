@@ -1,0 +1,11 @@
+{
+  "topology": "multi-vm",
+  "zone": "us-central1-a / us-central1-c (single-zone VPC)",
+  "machines": {
+    "app": "c3-standard-8 (1 or 3 VMs)",
+    "store": "c3-standard-8-lssd",
+    "bus": "c3-standard-8-lssd"
+  },
+  "vpcRttMs": 0.22,
+  "storage": "Local NVMe SSD (RAID-0, 2x375 GiB)"
+}

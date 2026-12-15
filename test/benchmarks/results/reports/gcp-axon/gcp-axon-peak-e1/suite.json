@@ -1,0 +1,475 @@
+{
+  "schema": "wow-e2e-bench/suite/1",
+  "name": "gcp-axon-peak-e1",
+  "kind": "sessions",
+  "measurement": "clean",
+  "scenarios": [
+    "E1"
+  ],
+  "distribution": "uniform",
+  "accounts": 100000,
+  "primed": true,
+  "pool": 10,
+  "heap": "4g",
+  "arms": [
+    {
+      "id": "wow",
+      "backend": "postgres"
+    },
+    {
+      "id": "axon",
+      "backend": "postgres"
+    }
+  ],
+  "refs": {
+    "headSha": "fdbd9dd7095b1ccfa039299a4694c80e8960a296"
+  },
+  "runner": {
+    "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+    "jdk": "OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)"
+  },
+  "sweeps": [
+    {
+      "name": "1-wow-peak-e1",
+      "arm": "wow",
+      "round": 0,
+      "scenario": "E1",
+      "distribution": "uniform",
+      "label": "E1",
+      "status": "ok",
+      "peak": {
+        "throughput": 27510.6,
+        "concurrency": 1024,
+        "top": false,
+        "generatorCores": 2.763922860571317,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 27510.6,
+        "concurrency": 1024,
+        "p99": 68.095,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "1-axon-peak-e1",
+      "arm": "axon",
+      "round": 0,
+      "scenario": "E1",
+      "distribution": "uniform",
+      "label": "E1",
+      "status": "ok",
+      "peak": {
+        "throughput": 13313.8,
+        "concurrency": 32,
+        "top": false,
+        "generatorCores": 1.3839639231052456,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 13313.8,
+        "concurrency": 32,
+        "p99": 7.551,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "2-axon-peak-e1",
+      "arm": "axon",
+      "round": 1,
+      "scenario": "E1",
+      "distribution": "uniform",
+      "label": "E1",
+      "status": "ok",
+      "peak": {
+        "throughput": 13607.4,
+        "concurrency": 2048,
+        "top": false,
+        "generatorCores": 1.5209576262726259,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 13235.7,
+        "concurrency": 32,
+        "p99": 7.903,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "2-wow-peak-e1",
+      "arm": "wow",
+      "round": 1,
+      "scenario": "E1",
+      "distribution": "uniform",
+      "label": "E1",
+      "status": "ok",
+      "peak": {
+        "throughput": 27777.3,
+        "concurrency": 1024,
+        "top": false,
+        "generatorCores": 2.783921860602825,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 27777.3,
+        "concurrency": 1024,
+        "p99": 67.071,
+        "lowerBound": false
+      }
+    }
+  ],
+  "sessions": [
+    {
+      "name": "1-wow",
+      "arm": "wow",
+      "status": "ok",
+      "correctness": {
+        "comparable": true
+      },
+      "startup": [
+        {
+          "node": 1,
+          "server": "wow",
+          "pool": 10,
+          "readyMs": 4873,
+          "rssKb": 568244
+        }
+      ],
+      "store": {
+        "tables": [
+          {
+            "name": "wow_checkpoint",
+            "kind": "other",
+            "rows": 512,
+            "totalBytes": 499712,
+            "indexBytes": 81920
+          },
+          {
+            "name": "wow_failure_ledger",
+            "kind": "other",
+            "rows": 0,
+            "totalBytes": 32768,
+            "indexBytes": 24576
+          },
+          {
+            "name": "wow_format",
+            "kind": "other",
+            "rows": 12,
+            "totalBytes": 32768,
+            "indexBytes": 16384
+          },
+          {
+            "name": "wow_lease",
+            "kind": "other",
+            "rows": 64,
+            "totalBytes": 98304,
+            "indexBytes": 16384
+          },
+          {
+            "name": "wow_lease_member",
+            "kind": "other",
+            "rows": 4,
+            "totalBytes": 32768,
+            "indexBytes": 16384
+          },
+          {
+            "name": "wow_log__transfer__account",
+            "kind": "events",
+            "rows": 913886,
+            "totalBytes": 593944576,
+            "indexBytes": 154124288
+          },
+          {
+            "name": "wow_log_aggregate",
+            "kind": "other",
+            "rows": 1,
+            "totalBytes": 49152,
+            "indexBytes": 32768
+          },
+          {
+            "name": "wow_log_partition__transfer",
+            "kind": "other",
+            "rows": 64,
+            "totalBytes": 335872,
+            "indexBytes": 16384
+          },
+          {
+            "name": "wow_snapshot__transfer__account",
+            "kind": "snapshots",
+            "rows": 100000,
+            "totalBytes": 33390592,
+            "indexBytes": 7036928
+          },
+          {
+            "name": "wow_snapshot__transfer__schedule",
+            "kind": "other",
+            "rows": 0,
+            "totalBytes": 32768,
+            "indexBytes": 24576
+          },
+          {
+            "name": "wow_snapshot_table",
+            "kind": "other",
+            "rows": 2,
+            "totalBytes": 32768,
+            "indexBytes": 16384
+          },
+          {
+            "name": "wow_timer_aggregate",
+            "kind": "other",
+            "rows": 0,
+            "totalBytes": 24576,
+            "indexBytes": 16384
+          },
+          {
+            "name": "wow_topic_incarnation",
+            "kind": "other",
+            "rows": 0,
+            "totalBytes": 16384,
+            "indexBytes": 8192
+          }
+        ],
+        "records": 914001,
+        "snapshots": 100000,
+        "events": {
+          "AccountOpened": 100000,
+          "AmountEntered": 105000,
+          "AmountLocked": 105000,
+          "Confirmed": 105000,
+          "Deposited": 499001,
+          "Prepared": 105000
+        }
+      }
+    },
+    {
+      "name": "1-axon",
+      "arm": "axon",
+      "status": "ok",
+      "correctness": {
+        "comparable": true
+      },
+      "startup": [
+        {
+          "node": 1,
+          "server": "axon",
+          "pool": 10,
+          "readyMs": 2385,
+          "rssKb": 412096
+        }
+      ],
+      "store": {
+        "tables": [
+          {
+            "name": "domainevententry",
+            "kind": "events",
+            "rows": 1019205,
+            "totalBytes": 495108096,
+            "indexBytes": 160063488
+          },
+          {
+            "name": "snapshotevententry",
+            "kind": "snapshots",
+            "rows": 0,
+            "totalBytes": 24576,
+            "indexBytes": 16384
+          },
+          {
+            "name": "tokenentry",
+            "kind": "other",
+            "rows": 16,
+            "totalBytes": 622592,
+            "indexBytes": 16384
+          }
+        ],
+        "records": 1019001,
+        "snapshots": 0,
+        "events": {
+          "AccountOpened": 100000,
+          "AmountEntered": 105000,
+          "AmountLocked": 105000,
+          "Confirmed": 105000,
+          "Deposited": 499001,
+          "Prepared": 105000
+        }
+      }
+    },
+    {
+      "name": "2-axon",
+      "arm": "axon",
+      "status": "ok",
+      "correctness": {
+        "comparable": true
+      },
+      "startup": [
+        {
+          "node": 1,
+          "server": "axon",
+          "pool": 10,
+          "readyMs": 2598,
+          "rssKb": 421500
+        }
+      ],
+      "store": {
+        "tables": [
+          {
+            "name": "domainevententry",
+            "kind": "events",
+            "rows": 1019011,
+            "totalBytes": 494936064,
+            "indexBytes": 159875072
+          },
+          {
+            "name": "snapshotevententry",
+            "kind": "snapshots",
+            "rows": 0,
+            "totalBytes": 24576,
+            "indexBytes": 16384
+          },
+          {
+            "name": "tokenentry",
+            "kind": "other",
+            "rows": 16,
+            "totalBytes": 630784,
+            "indexBytes": 16384
+          }
+        ],
+        "records": 1019001,
+        "snapshots": 0,
+        "events": {
+          "AccountOpened": 100000,
+          "AmountEntered": 105000,
+          "AmountLocked": 105000,
+          "Confirmed": 105000,
+          "Deposited": 499001,
+          "Prepared": 105000
+        }
+      }
+    },
+    {
+      "name": "2-wow",
+      "arm": "wow",
+      "status": "ok",
+      "correctness": {
+        "comparable": true
+      },
+      "startup": [
+        {
+          "node": 1,
+          "server": "wow",
+          "pool": 10,
+          "readyMs": 4869,
+          "rssKb": 540604
+        }
+      ],
+      "store": {
+        "tables": [
+          {
+            "name": "wow_checkpoint",
+            "kind": "other",
+            "rows": 512,
+            "totalBytes": 450560,
+            "indexBytes": 81920
+          },
+          {
+            "name": "wow_failure_ledger",
+            "kind": "other",
+            "rows": 0,
+            "totalBytes": 32768,
+            "indexBytes": 24576
+          },
+          {
+            "name": "wow_format",
+            "kind": "other",
+            "rows": 12,
+            "totalBytes": 32768,
+            "indexBytes": 16384
+          },
+          {
+            "name": "wow_lease",
+            "kind": "other",
+            "rows": 64,
+            "totalBytes": 98304,
+            "indexBytes": 16384
+          },
+          {
+            "name": "wow_lease_member",
+            "kind": "other",
+            "rows": 4,
+            "totalBytes": 32768,
+            "indexBytes": 16384
+          },
+          {
+            "name": "wow_log__transfer__account",
+            "kind": "events",
+            "rows": 914743,
+            "totalBytes": 593764352,
+            "indexBytes": 153944064
+          },
+          {
+            "name": "wow_log_aggregate",
+            "kind": "other",
+            "rows": 1,
+            "totalBytes": 49152,
+            "indexBytes": 32768
+          },
+          {
+            "name": "wow_log_partition__transfer",
+            "kind": "other",
+            "rows": 64,
+            "totalBytes": 327680,
+            "indexBytes": 16384
+          },
+          {
+            "name": "wow_snapshot__transfer__account",
+            "kind": "snapshots",
+            "rows": 100000,
+            "totalBytes": 33644544,
+            "indexBytes": 7233536
+          },
+          {
+            "name": "wow_snapshot__transfer__schedule",
+            "kind": "other",
+            "rows": 0,
+            "totalBytes": 32768,
+            "indexBytes": 24576
+          },
+          {
+            "name": "wow_snapshot_table",
+            "kind": "other",
+            "rows": 2,
+            "totalBytes": 32768,
+            "indexBytes": 16384
+          },
+          {
+            "name": "wow_timer_aggregate",
+            "kind": "other",
+            "rows": 0,
+            "totalBytes": 24576,
+            "indexBytes": 16384
+          },
+          {
+            "name": "wow_topic_incarnation",
+            "kind": "other",
+            "rows": 0,
+            "totalBytes": 16384,
+            "indexBytes": 8192
+          }
+        ],
+        "records": 914001,
+        "snapshots": 100000,
+        "events": {
+          "AccountOpened": 100000,
+          "AmountEntered": 105000,
+          "AmountLocked": 105000,
+          "Confirmed": 105000,
+          "Deposited": 499001,
+          "Prepared": 105000
+        }
+      }
+    }
+  ]
+}

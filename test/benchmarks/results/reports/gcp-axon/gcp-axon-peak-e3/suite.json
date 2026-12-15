@@ -1,0 +1,126 @@
+{
+  "schema": "wow-e2e-bench/suite/1",
+  "name": "gcp-axon-peak-e3",
+  "kind": "sessions",
+  "measurement": "clean",
+  "scenarios": [
+    "E3"
+  ],
+  "distribution": "uniform",
+  "accounts": 100000,
+  "primed": true,
+  "pool": 10,
+  "heap": "4g",
+  "arms": [
+    {
+      "id": "wow",
+      "backend": "postgres"
+    },
+    {
+      "id": "axon",
+      "backend": "postgres"
+    }
+  ],
+  "refs": {
+    "headSha": "fdbd9dd7095b1ccfa039299a4694c80e8960a296"
+  },
+  "runner": {
+    "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+    "jdk": "OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)"
+  },
+  "sweeps": [
+    {
+      "name": "1-wow-peak-e3",
+      "arm": "wow",
+      "round": 0,
+      "scenario": "E3",
+      "distribution": "uniform",
+      "label": "E3",
+      "status": "ok",
+      "peak": {
+        "throughput": 7669.5,
+        "concurrency": 512,
+        "top": false,
+        "generatorCores": 0.8389768860189949,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 7669.5,
+        "concurrency": 512,
+        "p99": 180.223,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "1-axon-peak-e3",
+      "arm": "axon",
+      "round": 0,
+      "scenario": "E3",
+      "distribution": "uniform",
+      "label": "E3",
+      "status": "ok",
+      "peak": {
+        "throughput": 3562.2,
+        "concurrency": 32,
+        "top": false,
+        "generatorCores": 0.4179901164147023,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 3562.2,
+        "concurrency": 32,
+        "p99": 30.591,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "2-axon-peak-e3",
+      "arm": "axon",
+      "round": 1,
+      "scenario": "E3",
+      "distribution": "uniform",
+      "label": "E3",
+      "status": "ok",
+      "peak": {
+        "throughput": 3503.8,
+        "concurrency": 32,
+        "top": false,
+        "generatorCores": 0.408989569988885,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 3503.8,
+        "concurrency": 32,
+        "p99": 32.639,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "2-wow-peak-e3",
+      "arm": "wow",
+      "round": 1,
+      "scenario": "E3",
+      "distribution": "uniform",
+      "label": "E3",
+      "status": "ok",
+      "peak": {
+        "throughput": 7761.4,
+        "concurrency": 512,
+        "top": false,
+        "generatorCores": 0.8329776547913257,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 7761.4,
+        "concurrency": 512,
+        "p99": 146.431,
+        "lowerBound": false
+      }
+    }
+  ],
+  "sessions": []
+}

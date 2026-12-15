@@ -1,0 +1,45 @@
+{
+  "name": "gcp-capacity-sustainable-pg",
+  "kind": "capacity",
+  "measurement": "clean",
+  "arms": [
+    {
+      "id": "head",
+      "backend": "postgres"
+    }
+  ],
+  "capacity": {
+    "E1": {
+      "rate": 9650,
+      "upper": 10000,
+      "run": "e1-p6-9650",
+      "p50": 9.343,
+      "p99": 174.079,
+      "cpuMsPerOp": 0.81366309027293
+    },
+    "E2": {
+      "rate": 8750,
+      "upper": 9150,
+      "run": "e2-p5-8750",
+      "p50": 8.383,
+      "p99": 79.871,
+      "cpuMsPerOp": 1.0163470433636779
+    },
+    "E3": {
+      "rate": 2700,
+      "upper": 2850,
+      "run": "e3-p6-2700",
+      "p50": 7.167,
+      "p99": 76.287,
+      "cpuMsPerOp": 2.1715748544814812
+    },
+    "E4-state": {
+      "rate": 27499.977777777778,
+      "upper": 29500,
+      "run": "e4-state-p4-27500",
+      "p50": 0.699,
+      "p99": 7.967,
+      "cpuMsPerOp": 0.2998369606312533
+    }
+  }
+}

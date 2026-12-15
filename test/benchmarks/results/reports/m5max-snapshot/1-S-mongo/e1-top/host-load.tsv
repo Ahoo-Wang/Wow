@@ -1,8 +1,0 @@
-epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796879655	22.22	13.40	10.30	45	WindowServer 28, WallpaperAerialsExtension 4, Stats 3		55	0	0.0		@1796879655774,wow-e2e-bench-mongo=665705515,wow-e2e-bench-kafka=114644923
-1796879668	21.84	13.70	10.45	26	WindowServer 20, WallpaperAerialsExtension 2, VTDecoderXPCService 1		1438	34	0.0		@1796879665781,wow-e2e-bench-mongo=689568233,wow-e2e-bench-kafka=117173795
-1796879680	20.43	13.67	10.48	38	WindowServer 21, deleted 3, cloudd 3		1316	27	0.0		@1796879675783,wow-e2e-bench-mongo=737870151,wow-e2e-bench-kafka=121775799
-1796879692	18.52	13.59	10.51	35	WindowServer 23, desktop app 4, sysmond 3		936	14	0.0		@1796879685787,wow-e2e-bench-mongo=787057827,wow-e2e-bench-kafka=125352390
-1796879704	17.73	13.58	10.54	36	WindowServer 21, Stats 5, WallpaperAerialsExtension 2		992	15	0.0		@1796879705795,wow-e2e-bench-mongo=882433924,wow-e2e-bench-kafka=133233089
-1796879716	17.73	13.81	10.68	27	WindowServer 18, WallpaperAerialsExtension 3, VTDecoderXPCService 1		1085	16	0.0		@1796879715800,wow-e2e-bench-mongo=926590325,wow-e2e-bench-kafka=136615482
-1796879729	16.52	13.68	10.67	24	WindowServer 18, WallpaperAerialsExtension 3, VTDecoderXPCService 1		1061	17	0.0		@1796879725803,wow-e2e-bench-mongo=972427579,wow-e2e-bench-kafka=141184967

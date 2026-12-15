@@ -190,10 +190,7 @@ test('a table refuses rows that differ in where they ran, and a missing headline
     { ...leases[1], cpu: 'AMD EPYC 7763 64-Core Processor' },
   ]);
   assert.throws(() => leasesBlock('en', moved), /differ in CPU/);
-  assert.throws(
-    () => leasesBlock('en', []),
-    /need the m5max-recovery headline/,
-  );
+  assert.throws(() => leasesBlock('en', []), /need the gcp-recovery headline/);
   assert.throws(
     () => handoverBlock('en', headline(handovers.slice(1))),
     /no figure handover\.mongo\.main/,

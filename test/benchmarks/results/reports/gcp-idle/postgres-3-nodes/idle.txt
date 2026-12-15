@@ -1,0 +1,20 @@
+postgres, 3 node(s), 100 accounts, --heap=4g (commit fdbd9dd7095b1ccfa039299a4694c80e8960a296)
+machine: Intel(R) Xeon(R) Platinum 8481C, 8 cores, 31 GB; Docker 8 CPUs, 31 GB
+log head reads: 0.29/s
+log counter reads (the head reads, the probe and the batched heads): 6.88/s
+store CPU (% of one core): 0.44 with the nodes idle, 0 with no node, 0.43 added by the nodes (20 and 20 samples)
+statements a second: 46.17
+operations a second:
+  17.93  SHOW TRANSACTION ISOLATION LEVEL
+  6.58  SELECT partition, sequence FROM "wow_log_partition__transfer" WHERE partition = ANY($1)
+  3.88  SELECT service, membership, node, address, expires_at, groups, wow_version FROM wow_lease_member WHERE service = $1 AND membership = $2 AND expires_at > $3 ORDE
+  3.83  SELECT count(*) FROM (SELECT 1 FROM "wow_failure_ledger" WHERE service = $1 AND subscription_context = $2 AND subscription = $3 LIMIT $4) AS parked
+  3  SELECT count(*) AS unseen, NULL::integer AS branch, NULL::text AS timer_id FROM wow_timer_aggregate WHERE context = $1 AND NOT (timer_table = ANY($2::text[]))
+  3  SELECT service, lease_group, partition, owner, epoch, expires_at FROM wow_lease WHERE service = $1 AND lease_group = $2 AND expires_at > $3 ORDER BY partition
+  2.95  SELECT due.* FROM unnest($1::integer[]) AS owned(partition) CROSS JOIN LATERAL ( (SELECT * FROM "wow_failure_ledger" WHERE service = $2 AND subscription_context
+  1.88  INSERT INTO wow_lease_member (service, membership, node, address, expires_at, groups, wow_version) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (service, mem
+  1.18  SELECT revision, rebuilding, backfilled, fill, removed, generation FROM wow_snapshot_table WHERE structure = $1
+  1  UPDATE wow_lease SET expires_at = $1 WHERE service = $2 AND lease_group = $3 AND owner = $4 AND partition = ANY($5) AND expires_at > $6 RETURNING service, lease
+  0.56  DELETE FROM wow_lease_member WHERE service = $1 AND membership = $2 AND expires_at < $3
+  0.29  SELECT sequence FROM "wow_log_partition__transfer" WHERE partition = $1
+  0.1  SELECT aggregate FROM wow_log_aggregate WHERE context = $1 ORDER BY aggregate

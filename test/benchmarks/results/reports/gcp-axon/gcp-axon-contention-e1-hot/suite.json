@@ -1,0 +1,126 @@
+{
+  "schema": "wow-e2e-bench/suite/1",
+  "name": "gcp-axon-contention-e1-hot",
+  "kind": "sessions",
+  "measurement": "clean",
+  "scenarios": [
+    "E1"
+  ],
+  "distribution": "hot",
+  "accounts": 100000,
+  "primed": true,
+  "pool": 10,
+  "heap": "4g",
+  "arms": [
+    {
+      "id": "wow",
+      "backend": "postgres"
+    },
+    {
+      "id": "axon",
+      "backend": "postgres"
+    }
+  ],
+  "refs": {
+    "headSha": "fdbd9dd7095b1ccfa039299a4694c80e8960a296"
+  },
+  "runner": {
+    "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+    "jdk": "OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)"
+  },
+  "sweeps": [
+    {
+      "name": "1-wow-hot-e1",
+      "arm": "wow",
+      "round": 0,
+      "scenario": "E1",
+      "distribution": "hot",
+      "label": "E1 hot",
+      "status": "ok",
+      "peak": {
+        "throughput": 22204.8,
+        "concurrency": 2048,
+        "top": true,
+        "generatorCores": 4.57686922603098,
+        "generatorCpus": 22,
+        "lowerBound": true
+      },
+      "sustainable": {
+        "throughput": 13501,
+        "concurrency": 256,
+        "p99": 50.687,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "1-axon-hot-e1",
+      "arm": "axon",
+      "round": 0,
+      "scenario": "E1",
+      "distribution": "hot",
+      "label": "E1 hot",
+      "status": "ok",
+      "peak": {
+        "throughput": 4529.5,
+        "concurrency": 128,
+        "top": false,
+        "generatorCores": 0.47498758016725,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 4529.5,
+        "concurrency": 128,
+        "p99": 58.367,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "2-axon-hot-e1",
+      "arm": "axon",
+      "round": 1,
+      "scenario": "E1",
+      "distribution": "hot",
+      "label": "E1 hot",
+      "status": "ok",
+      "peak": {
+        "throughput": 4490.4,
+        "concurrency": 128,
+        "top": false,
+        "generatorCores": 0.4619879300571403,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 4490.4,
+        "concurrency": 128,
+        "p99": 61.439,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "2-wow-hot-e1",
+      "arm": "wow",
+      "round": 1,
+      "scenario": "E1",
+      "distribution": "hot",
+      "label": "E1 hot",
+      "status": "ok",
+      "peak": {
+        "throughput": 22550.5,
+        "concurrency": 2048,
+        "top": true,
+        "generatorCores": 4.537856237991666,
+        "generatorCpus": 22,
+        "lowerBound": true
+      },
+      "sustainable": {
+        "throughput": 13670.7,
+        "concurrency": 256,
+        "p99": 50.943,
+        "lowerBound": false
+      }
+    }
+  ],
+  "sessions": []
+}

@@ -1,0 +1,126 @@
+{
+  "schema": "wow-e2e-bench/suite/1",
+  "name": "gcp-axon-pool-32-e1",
+  "kind": "sessions",
+  "measurement": "clean",
+  "scenarios": [
+    "E1"
+  ],
+  "distribution": "uniform",
+  "accounts": 100000,
+  "primed": true,
+  "pool": 32,
+  "heap": "4g",
+  "arms": [
+    {
+      "id": "wow",
+      "backend": "postgres"
+    },
+    {
+      "id": "axon",
+      "backend": "postgres"
+    }
+  ],
+  "refs": {
+    "headSha": "fdbd9dd7095b1ccfa039299a4694c80e8960a296"
+  },
+  "runner": {
+    "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+    "jdk": "OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)"
+  },
+  "sweeps": [
+    {
+      "name": "1-wow-pool32-e1",
+      "arm": "wow",
+      "round": 0,
+      "scenario": "E1",
+      "distribution": "uniform",
+      "label": "E1",
+      "status": "ok",
+      "peak": {
+        "throughput": 27245.4,
+        "concurrency": 1024,
+        "top": false,
+        "generatorCores": 2.7219151448397425,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 27245.4,
+        "concurrency": 1024,
+        "p99": 71.167,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "1-axon-pool32-e1",
+      "arm": "axon",
+      "round": 0,
+      "scenario": "E1",
+      "distribution": "uniform",
+      "label": "E1",
+      "status": "ok",
+      "peak": {
+        "throughput": 22718.5,
+        "concurrency": 64,
+        "top": false,
+        "generatorCores": 2.1729452039716124,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 22718.5,
+        "concurrency": 64,
+        "p99": 10.623,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "2-axon-pool32-e1",
+      "arm": "axon",
+      "round": 1,
+      "scenario": "E1",
+      "distribution": "uniform",
+      "label": "E1",
+      "status": "ok",
+      "peak": {
+        "throughput": 22408.1,
+        "concurrency": 512,
+        "top": false,
+        "generatorCores": 2.195937077179801,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 22408.1,
+        "concurrency": 512,
+        "p99": 192.511,
+        "lowerBound": false
+      }
+    },
+    {
+      "name": "2-wow-pool32-e1",
+      "arm": "wow",
+      "round": 1,
+      "scenario": "E1",
+      "distribution": "uniform",
+      "label": "E1",
+      "status": "ok",
+      "peak": {
+        "throughput": 27130.1,
+        "concurrency": 1024,
+        "top": false,
+        "generatorCores": 2.6969124587609707,
+        "generatorCpus": 22,
+        "lowerBound": false
+      },
+      "sustainable": {
+        "throughput": 27130.1,
+        "concurrency": 1024,
+        "p99": 67.583,
+        "lowerBound": false
+      }
+    }
+  ],
+  "sessions": []
+}

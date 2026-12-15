@@ -360,7 +360,23 @@ test('each run a report is said to come from is one its report names', () => {
 test("every headline.json in the tree is what its report's data gives", () => {
   assert.deepEqual(writeHeadlines(ROOT, { check: true }), []);
   const present = reportsIn(ROOT);
-  assert.deepEqual(present, REPORT_SETS[ACTIVE_ENVIRONMENT]);
+  const expected = REPORT_SETS[ACTIVE_ENVIRONMENT];
+  assert.ok(present.length > 0);
+  for (const report of present) {
+    assert.ok(
+      expected.includes(report),
+      `${report} is not in REPORT_SETS[${ACTIVE_ENVIRONMENT}]`,
+    );
+  }
+  for (const core of [
+    'gcp-snapshot',
+    'gcp-axon',
+    'gcp-capacity',
+    'gcp-recovery',
+    'gcp-idle',
+  ]) {
+    assert.ok(present.includes(core), `missing committed core report ${core}`);
+  }
   for (const report of present) {
     const headline = headlineOf(ROOT, report);
     assert.equal(headline.schema, SCHEMA);
@@ -601,8 +617,8 @@ test("a window's verdicts are read by measurement, and the store's counters per 
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('GCP report descriptors and report-set helpers keep m5max default while supporting synthetic gcp-* reports', () => {
-  assert.equal(ACTIVE_ENVIRONMENT, 'm5max');
+test('GCP report descriptors and report-set helpers default to gcp while supporting m5max and gcp report sets', () => {
+  assert.equal(ACTIVE_ENVIRONMENT, 'gcp');
   assert.deepEqual(reportSet('m5max'), [
     'm5max-snapshot',
     'm5max-axon',

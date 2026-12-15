@@ -1,0 +1,98 @@
+{
+  "schema": "wow-headline/1",
+  "report": "gcp-recovery",
+  "environment": "gcp",
+  "metadata": {
+    "topology": "multi-vm",
+    "zone": "us-central1-a",
+    "vpcRttMs": 0.22,
+    "storage": "Local NVMe SSD (RAID-0, 2x375 GiB)",
+    "machines": {
+      "load": "c3-highcpu-22",
+      "app": "3x c3-standard-8",
+      "store": "c3-standard-8-lssd",
+      "bus": "c3-standard-8-lssd"
+    },
+    "replicaTopology": "3 Wow nodes + 1-node store + 1-broker KRaft Kafka"
+  },
+  "mode": "clean",
+  "figures": [
+    {
+      "id": "lost-leases.head",
+      "kind": "lost-leases",
+      "store": "mongo",
+      "nodes": 3,
+      "lost": 64,
+      "firstBackSeconds": [
+        1.2,
+        1.4
+      ],
+      "lastBackSeconds": [
+        1.2,
+        1.4
+      ],
+      "backAtEnd": [
+        64,
+        64,
+        64
+      ],
+      "rounds": 3,
+      "commit": "fdbd9dd709",
+      "changed": false,
+      "environment": "gcp",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-recovery/lost-leases"
+    },
+    {
+      "id": "handover.postgres.head",
+      "kind": "handover",
+      "store": "postgres",
+      "nodes": 3,
+      "failedWaits": [
+        0,
+        0
+      ],
+      "sent": [
+        2250,
+        2250
+      ],
+      "p99Ms": [
+        81,
+        164
+      ],
+      "rounds": 2,
+      "commit": "fdbd9dd709",
+      "changed": false,
+      "environment": "gcp",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-recovery/handover"
+    },
+    {
+      "id": "handover.mongo.head",
+      "kind": "handover",
+      "store": "mongo",
+      "nodes": 3,
+      "failedWaits": [
+        0,
+        0
+      ],
+      "sent": [
+        2250,
+        2250
+      ],
+      "p99Ms": [
+        85,
+        180
+      ],
+      "rounds": 2,
+      "commit": "fdbd9dd709",
+      "changed": false,
+      "environment": "gcp",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-recovery/handover"
+    }
+  ]
+}

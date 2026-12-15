@@ -1,0 +1,10 @@
+commit: fdbd9dd7095b1ccfa039299a4694c80e8960a296
+server build: fdbd9dd7095b1ccfa039299a4694c80e8960a296
+cpu: Intel(R) Xeon(R) Platinum 8481C
+jdk: OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)
+topology: T4
+zone: us-central1-a
+vpcRttMs: 0.22
+storage: Local NVMe SSD (RAID-0, 2x375 GiB)
+pool: 10
+mode: clean

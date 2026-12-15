@@ -1,0 +1,498 @@
+{
+  "schema": "wow-headline/1",
+  "report": "gcp-axon",
+  "environment": "gcp",
+  "metadata": {
+    "topology": "T4",
+    "zone": "us-central1-a",
+    "vpcRttMs": 0.22,
+    "storage": "Local NVMe SSD (RAID-0, 2x375 GiB)",
+    "pool": 10,
+    "machines": {
+      "load": "c3-highcpu-22",
+      "app": "c3-standard-8",
+      "store": "c3-standard-8-lssd"
+    },
+    "durability": {
+      "postgres": "synchronous_commit=on"
+    },
+    "replicaTopology": "1-node PostgreSQL 17, no bus"
+  },
+  "mode": "clean",
+  "figures": [
+    {
+      "id": "axon.gcp-axon-contention-e1-hot.e1-hot.peak",
+      "kind": "ratio",
+      "measure": "peak",
+      "suite": "gcp-axon-contention-e1-hot",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "hot",
+      "lo": 4.9,
+      "hi": 5.02,
+      "bound": "≥",
+      "band": 0.016,
+      "verdict": "wow higher",
+      "comparable": true,
+      "wow": [
+        22204.8,
+        22550.5
+      ],
+      "axon": [
+        4529.5,
+        4490.4
+      ],
+      "pool": 10,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-contention-e1-hot/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-contention-e1-hot.e1-hot.sustainable",
+      "kind": "ratio",
+      "measure": "sustainable",
+      "suite": "gcp-axon-contention-e1-hot",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "hot",
+      "lo": 2.98,
+      "hi": 3.04,
+      "bound": "",
+      "band": 0.013,
+      "verdict": "wow higher",
+      "comparable": true,
+      "wow": [
+        13501,
+        13670.7
+      ],
+      "axon": [
+        4529.5,
+        4490.4
+      ],
+      "pool": 10,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-contention-e1-hot/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-contention-e1-zipf.e1-zipf.peak",
+      "kind": "ratio",
+      "measure": "peak",
+      "suite": "gcp-axon-contention-e1-zipf",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "zipf",
+      "lo": 1.86,
+      "hi": 1.93,
+      "bound": "≥",
+      "band": 0.02,
+      "verdict": "wow higher",
+      "comparable": true,
+      "wow": [
+        20278.6,
+        20679.8
+      ],
+      "axon": [
+        10924.8,
+        10729.5
+      ],
+      "pool": 10,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-contention-e1-zipf/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-contention-e1-zipf.e1-zipf.sustainable",
+      "kind": "ratio",
+      "measure": "sustainable",
+      "suite": "gcp-axon-contention-e1-zipf",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "zipf",
+      "lo": 1.6,
+      "hi": 1.71,
+      "bound": "",
+      "band": 0.052,
+      "verdict": "wow higher",
+      "comparable": true,
+      "wow": [
+        17494.8,
+        18397.3
+      ],
+      "axon": [
+        10924.8,
+        10729.5
+      ],
+      "pool": 10,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-contention-e1-zipf/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-contention-e3-zipf.e3-zipf.peak",
+      "kind": "ratio",
+      "measure": "peak",
+      "suite": "gcp-axon-contention-e3-zipf",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E3",
+      "keys": "zipf",
+      "lo": 0.89,
+      "hi": 1,
+      "bound": "~",
+      "band": 0.061,
+      "verdict": "undetermined (both lower bounds)",
+      "comparable": true,
+      "wow": [
+        2508.7,
+        2662
+      ],
+      "axon": [
+        2657.2,
+        2806.4
+      ],
+      "pool": 10,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-contention-e3-zipf/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-contention-e3-zipf.e3-zipf.sustainable",
+      "kind": "ratio",
+      "measure": "sustainable",
+      "suite": "gcp-axon-contention-e3-zipf",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E3",
+      "keys": "zipf",
+      "lo": 0.82,
+      "hi": 0.83,
+      "bound": "",
+      "band": 0.011,
+      "verdict": "axon higher",
+      "comparable": true,
+      "wow": [
+        2200.8,
+        2216.7
+      ],
+      "axon": [
+        2657.2,
+        2685.6
+      ],
+      "pool": 10,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-contention-e3-zipf/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-peak-e1.e1.peak",
+      "kind": "ratio",
+      "measure": "peak",
+      "suite": "gcp-axon-peak-e1",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "uniform",
+      "lo": 2.02,
+      "hi": 2.09,
+      "bound": "",
+      "band": 0.022,
+      "verdict": "wow higher",
+      "comparable": true,
+      "wow": [
+        27510.6,
+        27777.3
+      ],
+      "axon": [
+        13313.8,
+        13607.4
+      ],
+      "pool": 10,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-peak-e1/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-peak-e1.e1.sustainable",
+      "kind": "ratio",
+      "measure": "sustainable",
+      "suite": "gcp-axon-peak-e1",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "uniform",
+      "lo": 2.07,
+      "hi": 2.1,
+      "bound": "",
+      "band": 0.01,
+      "verdict": "wow higher",
+      "comparable": true,
+      "wow": [
+        27510.6,
+        27777.3
+      ],
+      "axon": [
+        13313.8,
+        13235.7
+      ],
+      "pool": 10,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-peak-e1/suite.json"
+    },
+    {
+      "id": "footprint.gcp-axon-peak-e1.wow",
+      "kind": "footprint",
+      "suite": "gcp-axon-peak-e1",
+      "arm": "wow",
+      "store": "postgres",
+      "bytesPerEvent": [
+        583,
+        583
+      ],
+      "bytesPerSnapshot": [
+        334,
+        336
+      ],
+      "readyMs": [
+        4869,
+        4873
+      ],
+      "rssMbAtReady": [
+        528,
+        555
+      ],
+      "pool": 10,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-peak-e1/suite.json"
+    },
+    {
+      "id": "footprint.gcp-axon-peak-e1.axon",
+      "kind": "footprint",
+      "suite": "gcp-axon-peak-e1",
+      "arm": "axon",
+      "store": "postgres",
+      "bytesPerEvent": [
+        486,
+        486
+      ],
+      "readyMs": [
+        2385,
+        2598
+      ],
+      "rssMbAtReady": [
+        402,
+        412
+      ],
+      "pool": 10,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-peak-e1/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-peak-e3.e3.peak",
+      "kind": "ratio",
+      "measure": "peak",
+      "suite": "gcp-axon-peak-e3",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E3",
+      "keys": "uniform",
+      "lo": 2.15,
+      "hi": 2.22,
+      "bound": "",
+      "band": 0.017,
+      "verdict": "wow higher",
+      "comparable": true,
+      "wow": [
+        7669.5,
+        7761.4
+      ],
+      "axon": [
+        3562.2,
+        3503.8
+      ],
+      "pool": 10,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-peak-e3/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-peak-e3.e3.sustainable",
+      "kind": "ratio",
+      "measure": "sustainable",
+      "suite": "gcp-axon-peak-e3",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E3",
+      "keys": "uniform",
+      "lo": 2.15,
+      "hi": 2.22,
+      "bound": "",
+      "band": 0.017,
+      "verdict": "wow higher",
+      "comparable": true,
+      "wow": [
+        7669.5,
+        7761.4
+      ],
+      "axon": [
+        3562.2,
+        3503.8
+      ],
+      "pool": 10,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-peak-e3/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-pool-32-e1.e1.peak",
+      "kind": "ratio",
+      "measure": "peak",
+      "suite": "gcp-axon-pool-32-e1",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "uniform",
+      "lo": 1.19,
+      "hi": 1.22,
+      "bound": "",
+      "band": 0.014,
+      "verdict": "wow higher",
+      "comparable": true,
+      "wow": [
+        27245.4,
+        27130.1
+      ],
+      "axon": [
+        22718.5,
+        22408.1
+      ],
+      "pool": 32,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-pool-32-e1/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-pool-32-e1.e1.sustainable",
+      "kind": "ratio",
+      "measure": "sustainable",
+      "suite": "gcp-axon-pool-32-e1",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E1",
+      "keys": "uniform",
+      "lo": 1.19,
+      "hi": 1.22,
+      "bound": "",
+      "band": 0.014,
+      "verdict": "wow higher",
+      "comparable": true,
+      "wow": [
+        27245.4,
+        27130.1
+      ],
+      "axon": [
+        22718.5,
+        22408.1
+      ],
+      "pool": 32,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-pool-32-e1/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-pool-32-e3.e3.peak",
+      "kind": "ratio",
+      "measure": "peak",
+      "suite": "gcp-axon-pool-32-e3",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E3",
+      "keys": "uniform",
+      "lo": 1.37,
+      "hi": 1.52,
+      "bound": "",
+      "band": 0.056,
+      "verdict": "wow higher",
+      "comparable": true,
+      "wow": [
+        7909.3,
+        7491.4
+      ],
+      "axon": [
+        5459.4,
+        5203.7
+      ],
+      "pool": 32,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-pool-32-e3/suite.json"
+    },
+    {
+      "id": "axon.gcp-axon-pool-32-e3.e3.sustainable",
+      "kind": "ratio",
+      "measure": "sustainable",
+      "suite": "gcp-axon-pool-32-e3",
+      "store": "postgres",
+      "nodes": 1,
+      "scenario": "E3",
+      "keys": "uniform",
+      "lo": 1.37,
+      "hi": 1.52,
+      "bound": "",
+      "band": 0.06,
+      "verdict": "wow higher",
+      "comparable": true,
+      "wow": [
+        7909.3,
+        7460.2
+      ],
+      "axon": [
+        5459.4,
+        5203.7
+      ],
+      "pool": 32,
+      "heap": "4g",
+      "commit": "fdbd9dd709",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "jdk": "25.0.5.1+2",
+      "source": "gcp-axon/gcp-axon-pool-32-e3/suite.json"
+    }
+  ]
+}

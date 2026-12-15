@@ -32,7 +32,7 @@ export const REPORTS_DIR = 'test/benchmarks/results/reports';
  * Flipping this single constant switches `docs-performance.mjs`, `docs-capacity.mjs` and
  * `docs-recovery.mjs` together once GCP reports are committed.
  */
-export const ACTIVE_ENVIRONMENT = 'm5max';
+export const ACTIVE_ENVIRONMENT = 'gcp';
 
 /** The report names belonging to each benchmark environment, in the documentation's order. */
 export const REPORT_SETS = {
@@ -816,7 +816,7 @@ export function m5maxCapacity(root, report) {
       } else if (suite.kind === 'cluster' && CLUSTER_READINGS.includes(item)) {
         for (const run of ok) {
           const mode = run.handover ? 'handover' : 'steady';
-          const id = `cluster.${store}.${run.scenario.toLowerCase()}.${mode}`;
+          const id = `cluster.${store}.${run.scenario.toLowerCase()}.${run.rate}.${mode}`;
           if (!costs.has(id))
             costs.set(id, {
               id,

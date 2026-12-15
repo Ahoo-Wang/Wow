@@ -1,0 +1,95 @@
+{
+  "mode": "clean",
+  "lostLeases": {
+    "head": {
+      "store": "mongo",
+      "nodes": 3,
+      "commit": "fdbd9dd709",
+      "changed": false,
+      "jdk": "25.0.5.1+2",
+      "environment": "gcp",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "rounds": [
+        {
+          "round": 1,
+          "lost": 64,
+          "back": 64,
+          "firstBackMs": 1196,
+          "lastBackMs": 1196,
+          "commandRecoveryMs": 1805,
+          "pauseDurationSec": 20.115,
+          "ok": 27871,
+          "failed": 4629
+        },
+        {
+          "round": 2,
+          "lost": 64,
+          "back": 64,
+          "firstBackMs": 1437,
+          "lastBackMs": 1437,
+          "commandRecoveryMs": 2042,
+          "pauseDurationSec": 20.118,
+          "ok": 28169,
+          "failed": 4331
+        },
+        {
+          "round": 3,
+          "lost": 64,
+          "back": 64,
+          "firstBackMs": 1444,
+          "lastBackMs": 1444,
+          "commandRecoveryMs": 2072,
+          "pauseDurationSec": 20.118,
+          "ok": 28297,
+          "failed": 4203
+        }
+      ]
+    }
+  },
+  "handover": {
+    "postgres-head": {
+      "nodes": 3,
+      "commit": "fdbd9dd709",
+      "changed": false,
+      "jdk": "25.0.5.1+2",
+      "environment": "gcp",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "rounds": [
+        {
+          "round": 1,
+          "sent": 2250,
+          "failedWaits": 0,
+          "p99Ms": 80.895
+        },
+        {
+          "round": 2,
+          "sent": 2250,
+          "failedWaits": 0,
+          "p99Ms": 163.839
+        }
+      ]
+    },
+    "mongo-head": {
+      "nodes": 3,
+      "commit": "fdbd9dd709",
+      "changed": false,
+      "jdk": "25.0.5.1+2",
+      "environment": "gcp",
+      "cpu": "Intel(R) Xeon(R) Platinum 8481C",
+      "rounds": [
+        {
+          "round": 1,
+          "sent": 2250,
+          "failedWaits": 0,
+          "p99Ms": 180.223
+        },
+        {
+          "round": 2,
+          "sent": 2250,
+          "failedWaits": 0,
+          "p99Ms": 84.991
+        }
+      ]
+    }
+  }
+}

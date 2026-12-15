@@ -1,0 +1,96 @@
+{
+  "schema": "wow-idle/1",
+  "commit": "fdbd9dd7095b1ccfa039299a4694c80e8960a296",
+  "backend": "postgres",
+  "nodes": 3,
+  "accounts": 100,
+  "serverArgs": "--heap=4g",
+  "quietSeconds": 45,
+  "windowSeconds": 60,
+  "meta": "topology=gcp-vpc-multi-vm;zone=us-central1-a;phase=phase2c-3n-pg;server=wow;backend=postgres;nodes=3;storeNodes=1;busNodes=1;aux=none;storeDiskMode=lssd;heap=4g;pool=10;stateCacheCapacity=;gc=G1;serverJvm=openjdk version \"25.0.5.1\" 2026-11-17 LTS OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing) ;loadJvm=openjdk version \"25.0.5.1\" 2026-11-17 LTS OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing) ;stores=kafka postgres;primed=false;primeSeconds=0;settleSeconds=0;accounts=100;mode=clean",
+  "environment": "gcp",
+  "machine": {
+    "chip": "Intel(R) Xeon(R) Platinum 8481C",
+    "cores": 8,
+    "performanceCores": null,
+    "efficiencyCores": null,
+    "memoryBytes": 33645854720,
+    "os": "Linux 7.0.0-1021-gcp",
+    "docker": {
+      "cpus": 8,
+      "memoryBytes": 33645854720
+    }
+  },
+  "storeCpu": {
+    "withNodes": 0.44,
+    "withoutNodes": 0,
+    "added": 0.43,
+    "samples": {
+      "withNodes": 20,
+      "withoutNodes": 20
+    }
+  },
+  "logHeadReadsPerSecond": 0.29,
+  "logCounterReadsPerSecond": 6.88,
+  "reads": {
+    "windowSeconds": 61.08,
+    "statementsPerSecond": 46.17,
+    "logHeadReadsPerSecond": 0.29,
+    "logCounterReadsPerSecond": 6.88,
+    "operations": [
+      {
+        "operation": "SHOW TRANSACTION ISOLATION LEVEL",
+        "perSecond": 17.93
+      },
+      {
+        "operation": "SELECT partition, sequence FROM \"wow_log_partition__transfer\" WHERE partition = ANY($1)",
+        "perSecond": 6.58
+      },
+      {
+        "operation": "SELECT service, membership, node, address, expires_at, groups, wow_version FROM wow_lease_member WHERE service = $1 AND membership = $2 AND expires_at > $3 ORDE",
+        "perSecond": 3.88
+      },
+      {
+        "operation": "SELECT count(*) FROM (SELECT 1 FROM \"wow_failure_ledger\" WHERE service = $1 AND subscription_context = $2 AND subscription = $3 LIMIT $4) AS parked",
+        "perSecond": 3.83
+      },
+      {
+        "operation": "SELECT count(*) AS unseen, NULL::integer AS branch, NULL::text AS timer_id FROM wow_timer_aggregate WHERE context = $1 AND NOT (timer_table = ANY($2::text[]))",
+        "perSecond": 3
+      },
+      {
+        "operation": "SELECT service, lease_group, partition, owner, epoch, expires_at FROM wow_lease WHERE service = $1 AND lease_group = $2 AND expires_at > $3 ORDER BY partition",
+        "perSecond": 3
+      },
+      {
+        "operation": "SELECT due.* FROM unnest($1::integer[]) AS owned(partition) CROSS JOIN LATERAL ( (SELECT * FROM \"wow_failure_ledger\" WHERE service = $2 AND subscription_context",
+        "perSecond": 2.95
+      },
+      {
+        "operation": "INSERT INTO wow_lease_member (service, membership, node, address, expires_at, groups, wow_version) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (service, mem",
+        "perSecond": 1.88
+      },
+      {
+        "operation": "SELECT revision, rebuilding, backfilled, fill, removed, generation FROM wow_snapshot_table WHERE structure = $1",
+        "perSecond": 1.18
+      },
+      {
+        "operation": "UPDATE wow_lease SET expires_at = $1 WHERE service = $2 AND lease_group = $3 AND owner = $4 AND partition = ANY($5) AND expires_at > $6 RETURNING service, lease",
+        "perSecond": 1
+      },
+      {
+        "operation": "DELETE FROM wow_lease_member WHERE service = $1 AND membership = $2 AND expires_at < $3",
+        "perSecond": 0.56
+      },
+      {
+        "operation": "SELECT sequence FROM \"wow_log_partition__transfer\" WHERE partition = $1",
+        "perSecond": 0.29
+      },
+      {
+        "operation": "SELECT aggregate FROM wow_log_aggregate WHERE context = $1 ORDER BY aggregate",
+        "perSecond": 0.1
+      }
+    ]
+  },
+  "mode": "clean"
+}

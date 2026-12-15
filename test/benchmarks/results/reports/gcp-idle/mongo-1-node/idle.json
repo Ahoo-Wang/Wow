@@ -1,0 +1,107 @@
+{
+  "schema": "wow-idle/1",
+  "commit": "fdbd9dd7095b1ccfa039299a4694c80e8960a296",
+  "backend": "mongo",
+  "nodes": 1,
+  "accounts": 100,
+  "serverArgs": "--heap=4g",
+  "quietSeconds": 45,
+  "windowSeconds": 60,
+  "meta": "topology=gcp-vpc-multi-vm;zone=us-central1-c;phase=phase2b-mongo;server=wow;backend=mongo;nodes=1;storeNodes=1;busNodes=1;aux=none;storeDiskMode=lssd;heap=4g;pool=10;stateCacheCapacity=;gc=G1;serverJvm=openjdk version \"25.0.5.1\" 2026-11-17 LTS OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing) ;loadJvm=openjdk version \"25.0.5.1\" 2026-11-17 LTS OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing) ;stores=kafka mongo;primed=false;primeSeconds=0;settleSeconds=0;accounts=100;mode=clean",
+  "environment": "gcp",
+  "machine": {
+    "chip": "Intel(R) Xeon(R) Platinum 8481C",
+    "cores": 8,
+    "performanceCores": null,
+    "efficiencyCores": null,
+    "memoryBytes": 33645854720,
+    "os": "Linux 7.0.0-1021-gcp",
+    "docker": {
+      "cpus": 8,
+      "memoryBytes": 33645854720
+    }
+  },
+  "storeCpu": {
+    "withNodes": 1.42,
+    "withoutNodes": 1.24,
+    "added": 0.18,
+    "samples": {
+      "withNodes": 20,
+      "withoutNodes": 20
+    }
+  },
+  "logHeadReadsPerSecond": 0.3,
+  "logCounterReadsPerSecond": 2.3,
+  "reads": {
+    "opcountersPerSecond": {
+      "insert": 0,
+      "query": 8.66,
+      "update": 1.76,
+      "delete": 0.18,
+      "getmore": 0.2,
+      "command": 1.03
+    },
+    "profiledSeconds": 20.02,
+    "logHeadReadsPerSecond": 0.3,
+    "logCounterReadsPerSecond": 2.3,
+    "operations": [
+      {
+        "operation": "query find transfer.wow_log_partition__transfer",
+        "perSecond": 2
+      },
+      {
+        "operation": "query find transfer.wow_lease",
+        "perSecond": 1.35
+      },
+      {
+        "operation": "query find transfer.wow_lease_member",
+        "perSecond": 1.3
+      },
+      {
+        "operation": "command aggregate transfer.wow_failure_ledger",
+        "perSecond": 1.3
+      },
+      {
+        "operation": "query find transfer.wow_failure_ledger",
+        "perSecond": 1
+      },
+      {
+        "operation": "command aggregate transfer.wow_timer_aggregate",
+        "perSecond": 1
+      },
+      {
+        "operation": "update q transfer.wow_lease_member",
+        "perSecond": 0.6
+      },
+      {
+        "operation": "query find transfer.wow_snapshot_table",
+        "perSecond": 0.4
+      },
+      {
+        "operation": "update q transfer.wow_lease",
+        "perSecond": 0.3
+      },
+      {
+        "operation": "command aggregate transfer.wow_log_partition__transfer",
+        "perSecond": 0.3
+      },
+      {
+        "operation": "command listIndexes transfer.wow_snapshot__transfer__account",
+        "perSecond": 0.2
+      },
+      {
+        "operation": "command listIndexes transfer.wow_snapshot__transfer__schedule",
+        "perSecond": 0.2
+      },
+      {
+        "operation": "getmore getMore transfer.wow_log_partition__transfer",
+        "perSecond": 0.2
+      },
+      {
+        "operation": "remove q transfer.wow_lease_member",
+        "perSecond": 0.05
+      }
+    ]
+  },
+  "mode": "clean"
+}

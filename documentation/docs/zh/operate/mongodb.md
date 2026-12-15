@@ -151,7 +151,7 @@ db.getCollection("wow_log__shop__order").insertOne(
 
 不设该变量时，256 个客户端以上快照订阅的写入也会落后，并从存储重新加载每个条目的快照，使存储的读翻倍（[#8687](https://github.com/Ahoo-Wang/Wow/issues/8687)）。
 
-在 4 vCPU 的 Linux 运行器上未复现（GitHub Actions 运行 [48340244243](https://github.com/Ahoo-Wang/Wow/actions/runs/48340244243)，不绑核的闭环搜索，每组四次）：两种设置都在约 4,000/s 饱和（`rseq=1` 3,596.9 / 4,385.9 / 1,059.1 / 4,010.3/s，`rseq=0` 4,035.9 / 4,183.6 / 4,185.1 / 1,867.5/s；比值 1.081 [0.426–3.951]，在噪声内持平），远低于此处出现差异的负载（约 15,000/s 以上）。未测量：该负载下的原生 Linux。
+该现象已在原生 Linux x86_64 生产级写入负载下复现（GCP `c3-standard-8-lssd`、`Intel(R) Xeon(R) Platinum 8481C`、Linux `7.0.0-1021-gcp`、Wow `fdbd9dd709`、单节点 `mongo:8.0.38`、100,000 预热账户均匀 E1，见 [gcp-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/gcp-snapshot.md)）：`rseq=0` 使单节点突发峰值下降 **45.6%**（128 个客户端 `9,772.0/s`，而 `rseq=1` 均值为 `17,973.2/s`），在 4,096 个客户端时吞吐暴跌 **2.9 倍**（`6,104.8/s` 对比 `18,203.6/s`）。即使在 `2,500/s` 开环负载下，`rseq=1` 也将 p50 延迟降低 **25%**（`2.14 ms` 对比 `2.86 ms`），MongoDB CPU 降低 **13.5%**（`135.9%` 对比 `157.1%`）。此前在 4 vCPU GitHub Actions 运行器（[48340244243](https://github.com/Ahoo-Wang/Wow/actions/runs/48340244243)）上两种设置均在约 4,000/s 饱和，远低于分配器瓶颈显现的负载。
 
 在这台主机上，按 MongoDB 要求设置透明大页不能代替该变量。同样的 A B B A（`d64fb61ad0` 服务端，基准工具 `5617e69f50`，256、1,024 与 4,096 个客户端）在改变虚拟机透明大页后又跑了两次，每轮前后都读取其取值：一次只设 `enabled=always`（`defrag=madvise`、`khugepaged/max_ptes_none=511`），一次设齐启动警告要求的三个值（`enabled=always`、`defrag=defer+madvise`、`khugepaged/max_ptes_none=0`），此后 `mongod` 不再打印透明大页警告。在 1,024 个客户端，原样的 `rseq=0` 分别为 10,823.0 / 11,709.8/s 与 11,256.0 / 12,830.1/s，`rseq=1` 为 29,406.0 / 29,955.4/s 与 29,906.7 / 30,222.9/s：该变量的作用完整保留，透明大页没有让任一设置超出其两轮自身的差距。
 

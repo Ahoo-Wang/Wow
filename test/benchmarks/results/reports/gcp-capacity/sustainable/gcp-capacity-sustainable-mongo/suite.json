@@ -1,0 +1,45 @@
+{
+  "name": "gcp-capacity-sustainable-mongo",
+  "kind": "capacity",
+  "measurement": "clean",
+  "arms": [
+    {
+      "id": "head",
+      "backend": "mongo"
+    }
+  ],
+  "capacity": {
+    "E1": {
+      "rate": 9349.977777777778,
+      "upper": 9650,
+      "run": "e1-r9350",
+      "p50": 4.575,
+      "p99": 72.191,
+      "cpuMsPerOp": 0.6581868200716338
+    },
+    "E2": {
+      "rate": 8000,
+      "upper": 8500,
+      "run": "e2-r8000",
+      "p50": 16.255,
+      "p99": 146.431,
+      "cpuMsPerOp": 1.0810233796160351
+    },
+    "E3": {
+      "rate": 2549.9777777777776,
+      "upper": 2700,
+      "run": "e3-r2550",
+      "p50": 8.895,
+      "p99": 123.391,
+      "cpuMsPerOp": 1.9878258290371638
+    },
+    "E4-state": {
+      "rate": 38000,
+      "upper": 40000,
+      "run": "e4-state-r38000",
+      "p50": 54.783,
+      "p99": 176.127,
+      "cpuMsPerOp": 0.26846926572475305
+    }
+  }
+}
