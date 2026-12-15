@@ -21,8 +21,8 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
 
 /**
  * How query results mask a sensitive value, as the Manifest's `x-wow-mask` states it (`@Sensitive.mask`): the
- * built-in mask that keeps [Keep.prefix] leading and [Keep.suffix] trailing code points, or a custom [Strategy] named
- * by its binary class name.
+ * built-in mask that keeps [Keep.prefix] leading and [Keep.suffix] trailing code points, [Redact] which replaces
+ * the value with `null`, or a custom [Strategy] named by its binary class name.
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
@@ -71,20 +71,35 @@ sealed interface QueryMask {
         }
     }
 
+    /** Redacts the value to JSON `null` in query responses instead of keeping a masked string. */
+    data object Redact : QueryMask
+
     companion object {
         /** The default mask: every code point masked. */
         @JvmField
         val FULL: QueryMask = Keep()
 
+        /** Redacts the value to JSON `null` in query responses. */
+        @JvmField
+        val REDACT: QueryMask = Redact
+
         /**
          * The mask an `x-wow-mask` keyword states, as the Manifest writes it: `{keepPrefix, keepSuffix}` (each 0 when
-         * left out) or `{strategy}`, which keeps no prefix or suffix; [FULL] for none. A snapshot read's schema and a
-         * dataset's source read it so ([me.ahoo.wow.query.dataset.QueryDatasetSource.Masked]).
+         * left out), `{redact: true}`, or `{strategy}`, which keeps no prefix or suffix; [FULL] for none. A snapshot
+         * read's schema and a dataset's source read it so ([me.ahoo.wow.query.dataset.QueryDatasetSource.Masked]).
          */
         @InternalWowApi
         @JvmStatic
         fun ofKeyword(keyword: Map<*, *>?): QueryMask {
             if (keyword == null) return FULL
+            val redact = keyword[REDACT_KEY]
+            if (redact != null) {
+                require(redact == true) { "redact must be true when present" }
+                require(STRATEGY !in keyword && KEEP_PREFIX !in keyword && KEEP_SUFFIX !in keyword) {
+                    "a redacted mask keeps no strategy, prefix or suffix"
+                }
+                return REDACT
+            }
             return when (val strategy = keyword[STRATEGY] as? String) {
                 null -> Keep(keyword.count(KEEP_PREFIX), keyword.count(KEEP_SUFFIX))
                 else -> {
@@ -102,6 +117,7 @@ sealed interface QueryMask {
 private const val STRATEGY = "strategy"
 private const val KEEP_PREFIX = "keepPrefix"
 private const val KEEP_SUFFIX = "keepSuffix"
+private const val REDACT_KEY = "redact"
 
 private fun Map<*, *>.count(key: String): Int = (this[key] as? Number)?.toInt() ?: 0
 
@@ -168,8 +184,11 @@ class MaskRule private constructor(
     override fun toString(): String = "MaskRule(level=$level, mask=$mask)"
 
     private companion object {
+        val REDACT_STRATEGY: MaskStrategy = MaskStrategy { "" }
+
         fun compile(mask: QueryMask, resolver: MaskStrategyResolver): MaskStrategy = when (mask) {
             is QueryMask.Keep -> KeepMaskStrategy(mask.prefix, mask.suffix)
+            QueryMask.Redact -> REDACT_STRATEGY
             is QueryMask.Strategy -> resolver.resolve(mask.name)
                 ?: throw QuerySchemaConflictException("Mask strategy [${mask.name}] is not registered.")
         }
@@ -177,11 +196,16 @@ class MaskRule private constructor(
 }
 
 /**
- * Whether a filter or sort may compare a protected value. [displayComparable] lets queries compare
- * [SensitivityLevel.DISPLAY] values (off by default); [SensitivityLevel.CONFIDENTIAL] values never compare.
+ * Whether a filter or sort may compare a protected value. [displayComparable] lets normal filters and sorts compare
+ * [SensitivityLevel.DISPLAY] values (off by default); [displayAggregationFilterable] additionally lets aggregation
+ * filters (root, element, and metric filters) compare [SensitivityLevel.DISPLAY] values (off by default, and still
+ * requires [displayComparable]). [SensitivityLevel.CONFIDENTIAL] values never compare.
  */
 @WowSpi
-class QuerySensitivityPolicy @InternalWowApi constructor(val displayComparable: Boolean = false) {
+class QuerySensitivityPolicy @InternalWowApi constructor(
+    val displayComparable: Boolean = false,
+    val displayAggregationFilterable: Boolean = false,
+) {
     /** Whether a filter or sort may compare a value protected at [level]; unprotected values always compare. */
     fun comparable(level: SensitivityLevel?): Boolean = when (level) {
         null -> true
@@ -189,19 +213,40 @@ class QuerySensitivityPolicy @InternalWowApi constructor(val displayComparable: 
         SensitivityLevel.CONFIDENTIAL -> false
     }
 
-    override fun equals(other: Any?): Boolean =
-        this === other || other is QuerySensitivityPolicy && displayComparable == other.displayComparable
+    /**
+     * Whether an aggregation's filter (root, element, or metric filter) may compare a value protected at [level];
+     * unprotected values always compare. [SensitivityLevel.DISPLAY] requires both [displayComparable] and
+     * [displayAggregationFilterable]; [SensitivityLevel.CONFIDENTIAL] never compares.
+     */
+    fun aggregationFilterable(level: SensitivityLevel?): Boolean = when (level) {
+        null -> true
+        SensitivityLevel.DISPLAY -> displayComparable && displayAggregationFilterable
+        SensitivityLevel.CONFIDENTIAL -> false
+    }
 
-    override fun hashCode(): Int = displayComparable.hashCode()
+    override fun equals(other: Any?): Boolean = this === other || other is QuerySensitivityPolicy &&
+        displayComparable == other.displayComparable &&
+        displayAggregationFilterable == other.displayAggregationFilterable
 
-    override fun toString(): String = "QuerySensitivityPolicy(displayComparable=$displayComparable)"
+    override fun hashCode(): Int = 31 * displayComparable.hashCode() + displayAggregationFilterable.hashCode()
+
+    override fun toString(): String =
+        "QuerySensitivityPolicy(displayComparable=$displayComparable, " +
+            "displayAggregationFilterable=$displayAggregationFilterable)"
 
     companion object {
         @JvmField
         val DEFAULT = QuerySensitivityPolicy()
 
-        /** The policy that lets queries compare display-level values when [displayComparable]. */
+        /**
+         * The policy that lets queries compare display-level values when [displayComparable], and lets aggregation
+         * filters compare them when [displayAggregationFilterable] is also enabled.
+         */
         @JvmStatic
-        fun of(displayComparable: Boolean): QuerySensitivityPolicy = QuerySensitivityPolicy(displayComparable)
+        @JvmOverloads
+        fun of(
+            displayComparable: Boolean,
+            displayAggregationFilterable: Boolean = false,
+        ): QuerySensitivityPolicy = QuerySensitivityPolicy(displayComparable, displayAggregationFilterable)
     }
 }

@@ -591,7 +591,7 @@ private fun QueryFieldDeclaration.withTemporal(temporal: Temporal, field: String
  * value would otherwise be left unprotected.
  */
 private fun QueryFieldDeclaration.withMaskRule(rule: MaskRule, field: String): QueryFieldDeclaration {
-    if (isMaskStringDomain()) return clearDescendantMaskRules().copy(maskRule = DeclarationValue.Set(rule))
+    if (isMaskDomain(rule)) return clearDescendantMaskRules().copy(maskRule = DeclarationValue.Set(rule))
     mapValues()?.let { values ->
         return copy(additionalProperties = DeclarationValue.Set(values.withMaskRule(rule, "$field.{key}")))
     }

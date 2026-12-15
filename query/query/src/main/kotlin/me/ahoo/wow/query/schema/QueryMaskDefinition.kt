@@ -122,9 +122,9 @@ internal class QueryMaskDefinition private constructor(
             val prefix = profile.payloadField?.path?.split('.').orEmpty()
             paths.forEach { (path, value) ->
                 val names = path.segments.filterIsInstance<QueryPathSegment.Property>().map { it.name }
-                if (names.take(prefix.size) != prefix || !value.masked.maskable() || value.allowed.hasUnknownShape()) {
+                if (names.take(prefix.size) != prefix || !value.isValidMaskDomain()) {
                     throw QuerySchemaConflictException(
-                        "Mask requires a declared string domain under the model payload."
+                        "Mask requires a declared maskable domain under the model payload."
                     )
                 }
             }
@@ -171,13 +171,22 @@ internal class QueryMaskDefinition private constructor(
     }
 }
 
-private fun QueryValueSchema.maskable(): Boolean = when (kind) {
+private fun QueryMaskValue.isValidMaskDomain(): Boolean {
+    val rule = masked.maskRule ?: return false
+    return masked.maskable(rule) && !allowed.hasUnknownShape()
+}
+
+private fun QueryValueSchema.maskable(rule: MaskRule): Boolean = when (kind) {
     QueryValueKind.NULL -> true
-    QueryValueKind.SCALAR -> valueTypes == setOf(QueryValueType.STRING)
-    QueryValueKind.ARRAY -> items!!.maskable()
-    QueryValueKind.UNION -> alternatives.all { it.maskable() }
+    QueryValueKind.SCALAR -> valueTypes == setOf(QueryValueType.STRING) ||
+        rule.level == SensitivityLevel.CONFIDENTIAL && rule.mask == QueryMask.REDACT && isRedactableScalar()
+    QueryValueKind.ARRAY -> items!!.maskable(rule)
+    QueryValueKind.UNION -> alternatives.all { it.maskable(rule) }
     else -> false
 }
+
+private fun QueryValueSchema.isRedactableScalar(): Boolean =
+    valueTypes.isNotEmpty() && valueTypes.all { it in REDACTABLE_SCALAR_TYPES }
 
 private fun QueryValueSchema.isStringShape(): Boolean =
     kind == QueryValueKind.SCALAR && valueTypes.size == 1 && QueryValueType.STRING in valueTypes
@@ -207,7 +216,7 @@ private fun confidentiality(value: QueryValueSchema, group: QueryMaskDefinition.
     when (value.kind) {
         QueryValueKind.NULL -> Confidentiality.EMPTY
         QueryValueKind.UNKNOWN -> Confidentiality.UNPROTECTED
-        QueryValueKind.SCALAR -> if (value.isConfidentialString(group)) {
+        QueryValueKind.SCALAR -> if (value.isConfidentialScalar(group)) {
             Confidentiality.CONFIDENTIAL
         } else {
             Confidentiality.UNPROTECTED
@@ -229,17 +238,16 @@ private fun confidentiality(value: QueryValueSchema, group: QueryMaskDefinition.
         }
     }
 
-private fun QueryValueSchema.isConfidentialString(group: QueryMaskDefinition.MaskGroup?): Boolean {
-    if (valueTypes != setOf(QueryValueType.STRING)) return false
+private fun QueryValueSchema.isConfidentialScalar(group: QueryMaskDefinition.MaskGroup?): Boolean {
     if (maskRule?.level == SensitivityLevel.CONFIDENTIAL) return true
     return group?.values?.any {
-        it.masked.maskRule?.level == SensitivityLevel.CONFIDENTIAL && it.masked.coversString()
+        it.masked.maskRule?.level == SensitivityLevel.CONFIDENTIAL && it.masked.coversScalar(valueTypes)
     } == true
 }
 
-private fun QueryValueSchema.coversString(): Boolean = when (kind) {
-    QueryValueKind.SCALAR -> QueryValueType.STRING in valueTypes
-    QueryValueKind.UNION -> alternatives.any { it.coversString() }
+private fun QueryValueSchema.coversScalar(types: Set<QueryValueType>): Boolean = when (kind) {
+    QueryValueKind.SCALAR -> types.isNotEmpty() && types.all { it in valueTypes }
+    QueryValueKind.UNION -> alternatives.any { it.coversScalar(types) }
     else -> false
 }
 

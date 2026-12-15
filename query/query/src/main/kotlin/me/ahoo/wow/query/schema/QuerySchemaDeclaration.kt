@@ -18,6 +18,7 @@ import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import tools.jackson.databind.JsonNode
@@ -529,7 +530,11 @@ internal fun QueryFieldDeclaration.hasMasks(): Boolean = maskRule is Declaration
     alternatives.valueOr(emptyList()).any(QueryFieldDeclaration::hasMasks)
 
 private fun QueryFieldDeclaration.compatibleMaskShape(other: QueryFieldDeclaration): Boolean {
-    if (inferredKind() != other.inferredKind() || maskRule is DeclarationValue.Set && !other.isMaskStringDomain()) return false
+    if (inferredKind() != other.inferredKind() ||
+        maskRule is DeclarationValue.Set && !other.isMaskDomain(maskRule.value)
+    ) {
+        return false
+    }
     if (properties.valueOr(emptyMap()).any { (name, child) ->
             child.hasMasks() && (other.properties.valueOr(emptyMap())[name]?.let(child::compatibleMaskShape) != true)
         }
@@ -621,6 +626,10 @@ internal fun QueryFieldDeclaration.inferredKind(): QueryValueKind = kind.valueOr
     },
 )
 
+internal fun QueryFieldDeclaration.isMaskDomain(rule: MaskRule): Boolean =
+    isMaskStringDomain() ||
+        rule.level == SensitivityLevel.CONFIDENTIAL && rule.mask == QueryMask.REDACT && isRedactableScalarDomain()
+
 internal fun QueryFieldDeclaration.isMaskStringDomain(): Boolean = when (inferredKind()) {
     QueryValueKind.SCALAR -> valueTypes.valueOr(emptySet()) == setOf(QueryValueType.STRING)
     QueryValueKind.ARRAY -> items.valueOr(null)?.isMaskStringDomain() == true
@@ -629,3 +638,17 @@ internal fun QueryFieldDeclaration.isMaskStringDomain(): Boolean = when (inferre
     ).all { it.inferredKind() == QueryValueKind.NULL || it.isMaskStringDomain() }
     else -> false
 }
+
+private fun QueryFieldDeclaration.isRedactableScalarDomain(): Boolean = when (inferredKind()) {
+    QueryValueKind.SCALAR -> valueTypes.valueOr(emptySet()).let {
+        it.isNotEmpty() && it.all { t -> t in REDACTABLE_SCALAR_TYPES }
+    }
+    QueryValueKind.ARRAY -> items.valueOr(null)?.isRedactableScalarDomain() == true
+    QueryValueKind.UNION -> alternatives.valueOr(
+        emptyList()
+    ).all { it.inferredKind() == QueryValueKind.NULL || it.isRedactableScalarDomain() }
+    else -> false
+}
+
+internal val REDACTABLE_SCALAR_TYPES: Set<QueryValueType> =
+    setOf(QueryValueType.STRING, QueryValueType.INTEGER, QueryValueType.DECIMAL)

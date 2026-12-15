@@ -193,11 +193,15 @@ internal class DatasetLineages(
             declared.level < source.level || keepsMore(declared.mask, source.mask)
 
         /**
-         * Whether [declared] keeps more of a value than [source]: more of either end. A custom strategy keeps what it
-         * keeps, so only the same strategy, or a full mask, is known to keep no more.
+         * Whether [declared] keeps more of a value than [source]: more of either end. A redacted mask reveals nothing
+         * (not even length), so it is never looser than any mask and only another redacted mask is as strict as it. A
+         * custom strategy keeps what it keeps, so only the same strategy, a full mask, or a redacted mask is known to
+         * keep no more.
          */
         private fun keepsMore(declared: QueryMask, source: QueryMask): Boolean = when {
-            declared == source || declared == QueryMask.FULL -> false
+            declared == source || declared == QueryMask.REDACT -> false
+            source == QueryMask.REDACT -> true
+            declared == QueryMask.FULL -> false
             declared is QueryMask.Keep && source is QueryMask.Keep ->
                 declared.prefix > source.prefix || declared.suffix > source.suffix
 
@@ -206,6 +210,7 @@ internal class DatasetLineages(
 
         private fun textOf(rule: MaskRule): String = when (val mask = rule.mask) {
             QueryMask.FULL -> "${rule.level}, masked whole"
+            QueryMask.Redact -> "${rule.level}, redacted"
             is QueryMask.Keep -> "${rule.level}, keeping ${mask.prefix} first and ${mask.suffix} last characters"
             is QueryMask.Strategy -> "${rule.level}, masked by the strategy [${mask.name}]"
         }

@@ -1345,6 +1345,12 @@
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Memory",
     "defaultValue" : true
   }, {
+    "name" : "wow.query.sensitivity.display-aggregation-filterable",
+    "type" : "java.lang.Boolean",
+    "description" : "Whether aggregation filters (root, element, and metric filters) may compare a field whose sensitivity is `DISPLAY` (off by default, and still requires `display-comparable`). Leaving this off prevents callers from using filtered counts or aggregation buckets as a binary-search oracle over masked values even when `display-comparable` is on for normal list, paged, single, and count queries.",
+    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Sensitivity",
+    "defaultValue" : false
+  }, {
     "name" : "wow.query.sensitivity.display-comparable",
     "type" : "java.lang.Boolean",
     "description" : "Whether filters and sorts may compare a field whose sensitivity is `DISPLAY` (off by default).",

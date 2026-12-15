@@ -131,7 +131,11 @@ class StorageVocabularyTest {
         QueryDeprecation().toString().assert().isEqualTo("QueryDeprecation(message=null)")
         QuerySensitivityPolicy.of(true).assert().isEqualTo(QuerySensitivityPolicy(true))
             .isNotEqualTo(QuerySensitivityPolicy.DEFAULT)
-        QuerySensitivityPolicy.of(true).hashCode().assert().isEqualTo(true.hashCode())
-        QuerySensitivityPolicy.DEFAULT.toString().assert().isEqualTo("QuerySensitivityPolicy(displayComparable=false)")
+        QuerySensitivityPolicy.of(true, true).assert()
+            .isEqualTo(QuerySensitivityPolicy(displayComparable = true, displayAggregationFilterable = true))
+            .isNotEqualTo(QuerySensitivityPolicy.of(true))
+        QuerySensitivityPolicy.of(true).hashCode().assert().isEqualTo(QuerySensitivityPolicy(true).hashCode())
+        QuerySensitivityPolicy.DEFAULT.toString().assert()
+            .isEqualTo("QuerySensitivityPolicy(displayComparable=false, displayAggregationFilterable=false)")
     }
 }

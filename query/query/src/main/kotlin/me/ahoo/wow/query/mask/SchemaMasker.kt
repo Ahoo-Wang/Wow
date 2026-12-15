@@ -18,6 +18,7 @@ import me.ahoo.wow.api.query.annotation.SensitiveValue
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.MaskRule
+import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.query.schema.QueryMaskDefinition
 import me.ahoo.wow.query.schema.QueryMaskValue
 import me.ahoo.wow.query.schema.QueryModelSchema
@@ -66,7 +67,7 @@ internal class SchemaMasker private constructor(
         }
         mask.stringMask?.let { rule ->
             if (!node.isString) fail("Masked value must contain strings.")
-            return JsonNodeFactory.instance.stringNode(rule.apply(node.stringValue()))
+            return applyMask(node, rule)
         }
         if (node.isArray || mask.keys.isNotEmpty()) return visitMany(node, mask.group)
         val rule = selectMask(node, mask.shapes, mask.values, true)
@@ -74,8 +75,7 @@ internal class SchemaMasker private constructor(
             if (rule != null) fail("Masked value must contain strings.")
             maskNamedProperties(node as ObjectNode, mask.properties)
         } else if (rule != null) {
-            if (!node.isString) fail("Masked value must contain strings.")
-            return JsonNodeFactory.instance.stringNode(rule.apply(node.stringValue()))
+            return applyMask(node, rule)
         }
         return node
     }
@@ -84,13 +84,7 @@ internal class SchemaMasker private constructor(
         if (node.isNull) return node
         val rule = selectMask(node, group.shapes, group.values, group.nodes.isNotEmpty())
         when {
-            node.isString -> return if (rule == null) {
-                node
-            } else {
-                JsonNodeFactory.instance.stringNode(
-                    rule.apply(node.stringValue())
-                )
-            }
+            node.isString -> return if (rule == null) node else applyMask(node, rule)
             node.isArray -> {
                 val items = group.items
                 node.forEachIndexed { index, child ->
@@ -103,9 +97,17 @@ internal class SchemaMasker private constructor(
                 maskObject(node as ObjectNode, group)
                 if (group.foldsMap && !node.isEmpty) (node as ObjectNode).removeAll()
             }
-            rule != null -> fail("Masked value must contain strings.")
+            rule != null -> return applyMask(node, rule)
         }
         return node
+    }
+
+    private fun applyMask(node: JsonNode, rule: MaskRule): JsonNode = when (rule.mask) {
+        QueryMask.Redact -> JsonNodeFactory.instance.nullNode()
+        else -> {
+            if (!node.isString) fail("Masked value must contain strings.")
+            JsonNodeFactory.instance.stringNode(rule.apply(node.stringValue()))
+        }
     }
 
     private fun selectMask(
