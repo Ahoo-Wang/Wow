@@ -1,17 +1,17 @@
 # 数据集、跨服务统一数据权限与数据洞察（Wow Insights）
 
-日期：2026-12-15。基线：`main` `2a4494195a`（`v10.0.0-rc.16`）。状态：已采纳（待实施，D623）。上位文档：[目标架构](00-architecture.md)、[数据协议](08-data-protocols.md)、[数据权限](2026-11-02-data-permission-design.md)、[决策台账](decisions.md)。
+日期：2026-12-15。基线：`main` `2a4494195a`（`v10.0.0-rc.16`）。状态：已采纳（待实施，D623；D624 修订时间线：Stage 0–3 全部纳入 `10.0.0` 并于 `10.0.0` GA 转正毕业）。上位文档：[目标架构](00-architecture.md)、[数据协议](08-data-protocols.md)、[数据权限](2026-11-02-data-permission-design.md)、[决策台账](decisions.md)。
 
 ## 1. 起因与范围
 
-Wow 10 将数据集查询、聚合表达式、查询 Schema 声明与 `wow-clickhouse` 划为 `@ExperimentalWowApi`（D216、D366 ⑦、D431 ④、D477 ②），以便在 10.0 冻结公开 API（D418：10.0.x 二进制兼容、10.x 源码兼容）后仍保留演化空间。在 `v10.0.0-rc.16` 基线上，团队围绕四个核心场景展开系统设计评审：
+Wow 10 原先将数据集查询、聚合表达式、查询 Schema 声明、`wow-clickhouse` 与视图引擎分析接口划为 `@ExperimentalWowApi`（D216、D366 ⑦、D431 ④、D477 ②、D561 ④），以便在 10.0 冻结公开 API（D418：10.0.x 二进制兼容、10.x 源码兼容）后仍保留演化空间。在 `v10.0.0-rc.16` 基线上，团队围绕四个核心场景展开系统设计评审：
 
 1. 分析目录（`platform/analytics/catalog`）如何定义跨聚合、跨上下文数据宽表，并分发给多个业务应用；
 2. 视图引擎（`typescript/wow-view-engine`）如何发现这些宽表并用于多聚合数据分析与业务回写，打破只能单聚合根分析的限制；
 3. 各聚合根所属的业务服务均定义了各自的数据访问策略（`@Access` / `AccessPolicy` / `ReadAuthorizer`，D390），跨聚合宽表如何实现**单一事实源（SSOT）统一权限治理**；
 4. 视图引擎如何灵活、低成本地集成到各类业务应用，并在视图引擎之上确立面向业务租户的数据消费门户层（**`Wow Insights` / 数据洞察**）。
 
-本文同时收口 10.0 GA 前仍存在的 API 定级止血项、安全/正确性必修缺陷（D431 ④「实验性不放宽正确性」）、D493 ⑤ 遗留的数仓隐私默认行为，以及聚合协议与数据集特性的分轨毕业标准。
+本文同时收口 10.0 GA 前仍存在的 API 定级止血项、安全/正确性必修缺陷（D431 ④「实验性不放宽正确性」）、D493 ⑤ 遗留的数仓隐私默认行为，以及聚合协议、数据集、`wow-clickhouse` 与视图引擎分析接口的毕业硬门槛。按 **D624**，Stage 0 → Stage 1 → Stage 2 → Stage 3 全部纳入 `10.0.0`（GA 之前完成），上述面向使用者的公开表面在通过全部质量门槛后于 `10.0.0` GA 统一摘除 `@ExperimentalWowApi` 转为稳定 Public API（进入 D418 兼容承诺）；`@WowSpi` 表面、不相关的实验性模块及 Stage 4 长期演进项保持原界。
 
 ## 2. 现状与五大核心断层
 
@@ -32,7 +32,7 @@ Wow 10 将数据集查询、聚合表达式、查询 Schema 声明与 `wow-click
 3. **三层产品解耦（内核库 / 治理控制面 / 业务消费门户）**：`wow-view-engine` 专注渲染、分析与交互内核；`platform/analytics/catalog` 专注 `(platform)` 域的数据建模、审批与分发；上层消费门户 **`Wow Insights`（数据洞察）** 专注业务租户域的数据发现、探索、团队看板与 L3 零代码嵌入，且**绝不成为 L0–L2 嵌入式集成的前置依赖**。
 4. **功能特性与集成体验优先于包体积**（用户拍板，D623）：业务应用选择视图引擎的核心价值是完整、一致的分析交互与零胶水集成体验，不为了追逐极致包体积而对嵌入式组件做阉割式功能裁剪；优化手段以按需子入口、合理代码分割与降低接入门槛为主，不牺牲核心分析与交互能力。
 5. **默认拒绝与失败关闭（Fail-Closed）**：遵循 [数据权限](2026-11-02-data-permission-design.md) R2/R4/R7。多聚合宽表中任一受治源策略无法解析即拒（403/503），动态策略仅能收紧不可放宽静态血缘 `CONFIDENTIAL` 下限；授权检查（403）恒先于状态提示（409）。
-6. **兼容承诺与正确性底线（D418、D431 ④）**：实验性不放宽正确性与安全门禁；聚合协议与数据集分轨演进，成熟一组毕业一组，避免提前锁死 10.x 源码兼容面。
+6. **兼容承诺与正确性底线（D418、D431 ④、D624）**：实验性不放宽正确性与安全门禁；聚合协议与数据集、数仓及视图分析接口在 `10.0.0` GA 前按两轨依次通过全部硬门槛后再摘除 `@ExperimentalWowApi`，确保进入 D418 兼容承诺时表面已彻底定型。
 
 ## 4. 支柱一：分析目录宽表定义与多应用分发
 
@@ -171,7 +171,7 @@ Wow 10 将数据集查询、聚合表达式、查询 Schema 声明与 `wow-click
 
 1. **数仓隐私默认对齐（G1，了结 D493 ⑤）**：ClickHouse Sink 默认剥离 `remote_ip` 与 `user_agent`（与 Kafka 状态主题对齐），新增 `wow.clickhouse.sink.include-client-facts: false` 供审计场景显式开启（`ClickHouseRows.kt:137-141` 过滤，不改表格式 1），规避不可单行擦除的个人数据合规风险。
 2. **API 级别定级止血（G2，防 D418 意外转正）**：
-   - `JavaRowQueries.aggregate` / `aggregateAsync`（`edge/client/.../JavaQueryApi.kt:163-169`）补标 `@ExperimentalWowApi` 并更新 ABI 与 `api-levels.md`；
+   - `JavaRowQueries.aggregate` / `aggregateAsync`（`edge/client/.../JavaQueryApi.kt:163-169`）补标 `@ExperimentalWowApi` 并更新 ABI 与 `api-levels.md`（PR #9534：在 GA 前各 rc 构建中与 `RowQueries.aggregate` 保持一致，待 §7.2 轨道一毕业 PR 于 `10.0.0` GA 前一并摘除，见 D624）；
    - `FrameworkCodes` 4 个数据集/聚合错误码（`api/api/.../FrameworkCodes.kt:94-100`）保持 Public，补 KDoc 说明当前由实验性特性抛出；
    - `CaseFolding`（`api/query-api/.../CaseFolding.kt:35-36`）保留在 `:query-api` 但改标 `@WowSpi`（避免迫使 `analytics-catalog-domain` 引入 `:query` 重依赖，效仿 `wow-api` `LedgerRequest` 先例）；
    - `QueryDatasetLineage.DECLARED`（`query/query/.../QueryDatasetLineage.kt:31-52`）收紧为 `@WowSpi` 受控入口（全仓仅 `DatasetPublicationWatcher` 1 处生产调用）；
@@ -187,16 +187,22 @@ Wow 10 将数据集查询、聚合表达式、查询 Schema 声明与 `wow-click
    - `ClickHouseTable.supportsFinal`（`ClickHouseTable.kt:175-201`）同查 `engine_full` 在确定性分片键约束下放行 `Distributed` 表；
    - 消除 `HostDatasets.load()`（`HostDatasets.kt:46-50`）启动期二次文件解析，并补充 Spring Boot 条件化共享 `ClickHouse Client` 自动装配。
 
-### 7.2 分轨毕业标准（决策 G5）
+### 7.2 10.0.0 GA 前分轨毕业标准（决策 G5、D624）
 
-1. **轨道一：通用聚合查询协议（目标 10.1 率先毕业）**：
+按 **D624**，以下两条轨道的全部质量门槛均作为 `10.0.0` GA 前的必过退出条件（不再延后至 10.1/10.2+），成熟一轨摘除一轨的 `@ExperimentalWowApi`，在 `10.0.0` GA 时整体转为稳定 Public API（适用 D418）：
+
+1. **轨道一：通用聚合查询协议（Stage 2，`10.0.0` GA 前率先毕业）**：
    - 完成最后一次实验期 DSL 精修（`FilterDsl.expression` 共享表达式作用域、`AggregationQueryDsl` 全指标补 `QueryField<*>` 重载、`HavingDsl` 在已有 `BigDecimal` `#9130` 基础上补 `Int`/`Long` 或 `Number` 便捷重载、统一 `DerivedExpressionDsl.running` 与顶层 `aggregationQuery {}`、补 Java Builder 并修正 `Terms.of` 参数顺序、复核 `ComparisonOperator`/`AggregationMetric.Edge` 封闭承诺）；
    - 落地 `QueryMask.REDACT` 与 `displayAggregationFilterable = false`；
-   - HTTP 与 TS 侧沿用 `rc.16` 已稳定的 `AggregationResult` 信封 `{"rows": [...]}`，Kotlin `RowQueries.aggregate` 维持解包返回 `Flow<G>`，正式移除 `wow-query-api` 聚合/表达式/DSL/12 个 `QueryErrorCodes`、`RowQueries.aggregate`、`JavaRowQueries.aggregate*` 与 TS `dsl/aggregation` 的实验性标记。
-2. **轨道二：数据集模型与 `wow-clickhouse`（目标 10.2+ 过三项硬门槛后毕业；原 X-124 已随 `#9505` 落地）**：
+   - HTTP 与 TS 侧沿用 `rc.16` 已稳定的 `AggregationResult` 信封 `{"rows": [...]}`，Kotlin `RowQueries.aggregate` 维持解包返回 `Flow<G>`，在轨道一毕业 PR 中一并移除 `wow-query-api` 聚合/表达式/DSL/12 个 `QueryErrorCodes`、`RowQueries.aggregate`、`JavaRowQueries.aggregate*`（含 Stage 0 PR #9534 补标项）与 TS `dsl/aggregation` 的实验性标记。
+2. **轨道二：数据集模型、查询 Schema 声明、`wow-clickhouse` 与视图引擎分析接口（Stage 3，`10.0.0` GA 前过全部硬门槛后毕业；原 X-124 已随 `#9505` 落地）**：
    - **门槛 1（API 与测试闭环）**：`QueryModels.datasets` 升级返回 `DatasetQueries<R> : RowQueries<R>`、内部统一迁移至 `DatasetName`、收窄并对齐数据集扁平 Schema 子集（DSL 补 `decimal`/`money`/`duration`，JSON 补 `title`/`aliases`/`deprecated`/`indexes`）；`:test-query` `MemoryQueries` 暴露 Dataset 测试能力；补齐 `DatasetQueryBackendSpec` TCK（`BOOLEAN`/`FLOAT`、`PERCENTILE`/`STDDEV`/`VARIANCE`/`DatePart`、脱敏/只写/血缘、超时取消、`metadataTtl` 变更）。
    - **门槛 2（第二个真实后端验证中立性）**：落地只读 `PostgresDatasetProvider` 并通过 `DatasetQueryBackendSpec`，证明多后端路由与 TCK 不向 ClickHouse 泄漏。
-   - **门槛 3（逐面稳定审计）**：参照 D492 ④ 完成 `wow-clickhouse` 与数据集公开面的逐面稳定 API 审计。
+   - **门槛 3（权限闭环、消费门户与逐面稳定审计）**：完成方案 D 全部 Layer 1–3 与访问遍历向 `ClickHouseSink` 推送重盖章同步，交付 `Wow Insights` 与全部 6 个零售 Storybook 验收场景，并参照 D492 ④ 完成 `wow-clickhouse`、数据集与视图引擎分析公开面的逐面稳定 API 审计。
+3. **毕业范围之外保持不变的边界（D624）**：
+   - 所有 SPI 表面（`@WowSpi`：`CaseFolding`、`QueryDatasetLineage.DECLARED`、`DatasetPolicyResolver`、`QueryDatasetProvider` 等）保持 `@WowSpi`；
+   - 与数据集/聚合无关的实验性表面（HTTP 运维路由与 webhook、Spring Cloud 节点发现、`wow-cosec`）保持原状；
+   - Stage 4 长期演进项（L3 `@ahoo-wang/wow-view-embed`、极窄 `__access` 表、ClickHouse 集群 DDL M-4、`events` 后端 D242、可选 `wow-view-store-starter`、Trino / OpenLineage / BI SQL）保持在 `10.x`（除非另行提拔）。
 
 ## 8. 考虑过但不采用的方案
 
@@ -213,12 +219,12 @@ Wow 10 将数据集查询、聚合表达式、查询 Schema 声明与 `wow-click
 | **将上层消费门户命名为英文 `Data Mart` / `Data Hub` / `Studio`** | `Data Mart` 在数仓领域强绑定物理主题库（易与 ClickHouse/`catalog` 混淆）；`Data Hub` 撞车 LinkedIn DataHub；`Studio`/`Workbench` 与建模控制面及既有组件重名；定名 `Wow Insights`（内部用「数据广场」承接集市心智）最清晰 |
 | **现在抽象 `DatasetCompiler` 多方言 SQL SPI** | 遵守 D241 ⑤；在尚无第二真实数仓前过早抽象必然固化 ClickHouse 语义，仅收口共享 `ClickHouseDatasetColumns` 即可 |
 
-## 9. 分阶段实施路径
+## 9. 分阶段实施路径（D623、D624）
 
 | 阶段 | 时间点 | 核心交付 |
 | --- | --- | --- |
-| **Stage 0** | 10.0 GA 前 | G2 全部 API 级别修复 + `DatasetName` 复用 `NameRules`；5 项仍存的安全/正确性硬 Bug 修复；G1 ClickHouse Sink 默认剥离 `remote_ip`/`user_agent` |
-| **Stage 1** | 10.0 GA / 10.0.x 加固 | `QueryEngine.requireModels()` 数据集无 I/O 预检 + ClickHouse 已知 Sink 表冷启动 `provisional(true)`；`Distributed` 表确定性分片键 `FINAL` 放行；消除 `HostDatasets.load` 二次解析与补充共享 `ClickHouse Client` 自动装配；补齐数据集安全走查测试矩阵与 2 GiB 限速 Sink 内存实测 |
-| **Stage 2** | 10.1 | **聚合协议率先毕业**（DSL 精修 + Java Builder + `QueryMask.REDACT` + `displayAggregationFilterable=false`）；**宽表分发 MVP**（`DatasetDistribution` + `PublishedDatasetDescriptor` + 增量 HTTP Feed + 宿主拉取器与 LKG 缓存）；**统一权限 MVP**（方案 D Layer 1 `AccessRule` IR + 视图内联 `__access_*` 隐藏列消灭 3.7x 半连接 + `JoinAccessMode`）；**发现与视图引擎 P0**（`DatasetEntry` 增量、`FieldDescriptor.exactNumber`/`group`、顶层 `metrics`、`DatasetClient.fromEntry`/`open`、`wow-react` Hooks、`defineDataset` 补全、`bindEntity`、`datasetReferenceActions`、`localViewStore`/`ephemeralViewStore`、全功能 `<QuickAnalysis>`/`<QuickTable>`，并交付 **Storybook 场景 1/4/5/6** 终端验收基线） |
-| **Stage 3** | 10.2 | **统一权限全覆盖**（Layer 2 `POST /wow/internal/access/resolve` 部分求值透传完整 `CoSec-Identity` + Layer 3 `DatasetPolicyResolver` SPI + 访问遍历向 `ClickHouseSink` 推送重盖章记录补齐 R7 闭环）；**宽表进阶与数据集/`wow-clickhouse` 毕业**（`unnest`/`rollups`/`metrics`/SSE `Pull-on-Notify`、`storage.backend` 多 Provider、通用行动作 `statePreview`、`DatasetQueries<R>`、`DatasetDirectory`、`MemoryQueries` + TCK 补全 + 只读 `PostgresDatasetProvider` + 逐面稳定审计）；**`Wow Insights` 与 L2 普及**（`createWowViewApp`、`rolePreset`、`tokenSource="auto"`、跨实体看板连线与钻取、`GET /view-store/capabilities`、`platform/analytics/insights` 独立消费门户、`examples/eshop/web` 示范接入，并补齐 **Storybook 全部 6 个零售场景** 终端验收基线） |
-| **Stage 4** | 10.x 长期演进 | L3 `@ahoo-wang/wow-view-embed`（Signed Iframe + `postMessage` v1 托管于 `Wow Insights` 嵌入中心）；极窄 `<ctx>__<agg>__access` 表支持物化宽表/历史事件表；ClickHouse 集群 DDL（M-4）与 `events` 后端（D242）；评估发布 `@ExperimentalWowApi` `wow-view-store-starter`（G6）；Trino 联邦引擎、OpenLineage 与 BI 只读 SQL 入口 |
+| **Stage 0** | `10.0.0` GA 前（首轮止血） | G2 全部 API 级别修复 + `DatasetName` 复用 `NameRules`（PR #9534）；5 项仍存的安全/正确性硬 Bug 修复；G1 ClickHouse Sink 默认剥离 `remote_ip`/`user_agent`（PR #9535） |
+| **Stage 1** | `10.0.0` GA 前（加固） | `QueryEngine.requireModels()` 数据集无 I/O 预检 + ClickHouse 已知 Sink 表冷启动 `provisional(true)`；`Distributed` 表确定性分片键 `FINAL` 放行；消除 `HostDatasets.load` 二次解析与补充共享 `ClickHouse Client` 自动装配；补齐数据集安全走查测试矩阵与 2 GiB 限速 Sink 内存实测 |
+| **Stage 2** | `10.0.0` GA 前（轨道一毕业，D624） | **聚合协议率先毕业**（DSL 精修 + Java Builder + `QueryMask.REDACT` + `displayAggregationFilterable=false`，并摘除 `RowQueries.aggregate`/`JavaRowQueries.aggregate*` 等 `@ExperimentalWowApi`）；**宽表分发 MVP**（`DatasetDistribution` + `PublishedDatasetDescriptor` + 增量 HTTP Feed + 宿主拉取器与 LKG 缓存）；**统一权限 MVP**（方案 D Layer 1 `AccessRule` IR + 视图内联 `__access_*` 隐藏列消灭 3.7x 半连接 + `JoinAccessMode`）；**发现与视图引擎 P0**（`DatasetEntry` 增量、`FieldDescriptor.exactNumber`/`group`、顶层 `metrics`、`DatasetClient.fromEntry`/`open`、`wow-react` Hooks、`defineDataset` 补全、`bindEntity`、`datasetReferenceActions`、`localViewStore`/`ephemeralViewStore`、全功能 `<QuickAnalysis>`/`<QuickTable>`，并交付 **Storybook 场景 1/4/5/6** 终端验收基线） |
+| **Stage 3** | `10.0.0` GA 前（轨道二毕业，D624） | **统一权限全覆盖**（Layer 2 `POST /wow/internal/access/resolve` 部分求值透传完整 `CoSec-Identity` + Layer 3 `@WowSpi DatasetPolicyResolver` + 访问遍历向 `ClickHouseSink` 推送重盖章记录补齐 R7 闭环）；**宽表进阶与数据集/`wow-clickhouse`/视图分析毕业**（`unnest`/`rollups`/`metrics`/SSE `Pull-on-Notify`、`storage.backend` 多 Provider、通用行动作 `statePreview`、`DatasetQueries<R>`、`DatasetDirectory`、`MemoryQueries` + 完整 TCK + 只读 `PostgresDatasetProvider` + 逐面稳定审计，于 `10.0.0` GA 摘除 `@ExperimentalWowApi`）；**`Wow Insights` 与 L2 普及**（`createWowViewApp`、`rolePreset`、`tokenSource="auto"`、跨实体看板连线与钻取、`GET /view-store/capabilities`、`platform/analytics/insights` 独立消费门户、`examples/eshop/web` 示范接入，并补齐 **Storybook 全部 6 个零售场景** 终端验收基线） |
+| **Stage 4** | `10.x` 长期演进（除非另行提拔） | L3 `@ahoo-wang/wow-view-embed`（Signed Iframe + `postMessage` v1 托管于 `Wow Insights` 嵌入中心）；极窄 `<ctx>__<agg>__access` 表支持物化宽表/历史事件表；ClickHouse 集群 DDL（M-4）与 `events` 后端（D242）；评估发布 `@ExperimentalWowApi` `wow-view-store-starter`（G6）；Trino 联邦引擎、OpenLineage 与 BI 只读 SQL 入口 |
