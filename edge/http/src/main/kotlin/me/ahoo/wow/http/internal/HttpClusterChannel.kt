@@ -14,12 +14,10 @@
 package me.ahoo.wow.http.internal
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.delay
+import io.netty.handler.timeout.ReadTimeoutException
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.cluster.ClusterChannelException
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -30,78 +28,81 @@ import me.ahoo.wow.runtime.cluster.ParkedNotification
 import me.ahoo.wow.runtime.cluster.UnknownFormatException
 import tools.jackson.core.JacksonException
 import java.io.IOException
-import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.http.HttpClient
-import java.net.http.HttpConnectTimeoutException
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.net.http.HttpTimeoutException
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.toJavaDuration
 
 /**
- * The [ClusterChannel] over HTTP: a forward is a `POST` of its JSON to
- * [InternalHttp.FORWARD_PATH] on the peer's internal port, through the JDK [client] (HTTP/2 over h2c).
+ * The [ClusterChannel] over HTTP: a forward is a `POST` of its JSON to [InternalHttp.FORWARD_PATH] on the peer's
+ * internal port, either through a pooled Reactor Netty HTTP/1.1 keep-alive transport ([pooled], multi-threaded event
+ * loops with up to [DEFAULT_POOLED_STREAMS] concurrent connections per peer and zero HTTP/2 stream ceiling) or an
+ * explicit JDK [HttpClient] (HTTP/2 over h2c).
  *
- * The client's first request to a peer opens the connection and upgrades it to h2c, which on a node that started a
- * moment ago takes longer than a forward's timeout. [connect] opens it with a request of its own, a
- * `HEAD` of [InternalHttp.FORWARD_PATH] that the peer answers without running anything (with any status), bounded by
- * [connectTimeout]: concurrent callers share one, and a peer once connected is not asked again until a forward to it
- * fails for want of a connection. A peer that cannot be reached in time is a [ClusterChannelException].
+ * [connect] opens connectivity to a peer with a `HEAD` of [InternalHttp.FORWARD_PATH] that the peer answers without
+ * running anything, bounded by [connectTimeout]: concurrent callers share one, and a peer once connected takes the
+ * non-suspending [isConnected] fast path until a forward to it fails for want of a connection. A peer that cannot be
+ * reached in time is a [ClusterChannelException].
  *
- * A peer's connection carries at most [InternalHttp.MAX_CONCURRENT_STREAMS] requests at a time, which the JDK client
- * does not queue past. The channel keeps at most [streams] forwards open to a peer, leaving the rest of the peer's
- * streams to the node's [HttpSignalSender]. A forward [reserves][reserve] one of them before it is sent, waiting for
- * one, in order, with no bound of its own: the router bounds the wait by the forward's deadline, and a forward that
- * got none by then was not sent, which the router answers as such (withdrawn or busy), never by running it locally,
- * which near the deadline would put a second writer beside the owner. One the JDK still refuses for the peer's limit,
- * a stream just ended that it has not released yet, is sent again on its stream after a short pause, until the
- * deadline, and is then [unsent][ClusterChannelException.unsent] too.
- *
- * The caller bounds a forward ([me.ahoo.wow.runtime.cluster.PartitionedRouter]), and the channel stops waiting for the
- * reply [answerGrace] after the forward's deadline too, so a forward never outlives that. Its stream stays open,
- * counted among [streams], until the owner's answer ends it, which comes about the deadline (the owner withdraws a
- * command still queued at its wait's deadline), and the router waits for that answer as long. Only an owner that has
- * not answered [answerGrace] after the deadline has the stream reset: resetting each stream at the very deadline it is
- * answered at made the peer's server close the whole connection under load, failing every forward on it
- * ([InternalHttp.ANSWER_GRACE]).
+ * Each peer's in-flight forwards are bounded to [streams] via a lock-free per-peer pool ([tryReserve] when a slot is
+ * free immediately, else [reserve] waiting in order under the caller's deadline). A forward that got no slot by its
+ * deadline was not sent, which the router answers as withdrawn or busy, never by running it locally beside the owner.
  *
  * Whatever keeps a reply from arriving (no connection, no reply by the deadline and its grace, a reset stream or a
  * closed connection, a status other than 200, a body that is not a reply, a reply of a format this node does not read)
- * is a [ClusterChannelException]. Only one raised before the request was sent (no connection to the peer, refused or
- * not opened in time, or refused by the JDK for the peer's limit until the deadline) is
+ * is a [ClusterChannelException]. Only one raised before the request was sent is
  * [unsent][ClusterChannelException.unsent], which the router degrades to running the command locally while the
  * forward's deadline is ahead; nothing after the send is, whose outcome is unknown.
  *
- * Each forward names the node's [service] in `Wow-Service`. A peer that answers 401 or 403 did not
- * take the forward, being a node of another service, and one that answers 404 has no route for it (an older node
- * lacking a route added later, or another server on that port): each is a refusal, [unsent][ClusterChannelException.unsent]
- * too, so the sender runs the command itself, and logged as a warning.
+ * Each forward names the node's [service] in `Wow-Service`. A peer that answers 401 or 403 did not take the forward,
+ * being a node of another service, and one that answers 404 has no route for it: each is a refusal,
+ * [unsent][ClusterChannelException.unsent] too, so the sender runs the command itself, and logged as a warning.
  */
 @InternalWowApi
-class HttpClusterChannel(
-    private val client: HttpClient = InternalHttp.client(),
-    private val clock: () -> Long = System::currentTimeMillis,
-    private val connectTimeout: Duration = DEFAULT_CONNECT_TIMEOUT,
-    private val service: String? = null,
-    /** The forwards open to one peer at a time: its connection's streams, less the signal sender's. */
-    private val streams: Int = DEFAULT_STREAMS,
-    /** How long a forward's stream stays open past its deadline for the owner's answer before it is reset. */
-    override val answerGrace: Duration = InternalHttp.ANSWER_GRACE,
-    /** How long an idle peer's connection and stream pool stay cached before eviction. */
-    private val idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
-    /** How long a best-effort parked notification waits for the peer's 204 answer. */
-    private val notifyTimeout: Duration = DEFAULT_NOTIFY_TIMEOUT,
-) : ClusterChannel {
+class HttpClusterChannel private constructor(
+    private val transport: ClusterTransport,
+    private val clock: () -> Long,
+    private val connectTimeout: Duration,
+    private val service: String?,
+    private val streams: Int,
+    override val answerGrace: Duration,
+    private val idleTimeout: Duration,
+    private val notifyTimeout: Duration,
+) : ClusterChannel, AutoCloseable {
+
+    @InternalWowApi
+    constructor(
+        client: HttpClient = InternalHttp.client(),
+        clock: () -> Long = System::currentTimeMillis,
+        connectTimeout: Duration = DEFAULT_CONNECT_TIMEOUT,
+        service: String? = null,
+        /** The forwards open to one peer at a time: its connection's streams, less the signal sender's. */
+        streams: Int = DEFAULT_STREAMS,
+        /** How long a forward's stream stays open past its deadline for the owner's answer before it is reset. */
+        answerGrace: Duration = InternalHttp.ANSWER_GRACE,
+        /** How long an idle peer's connection and stream pool stay cached before eviction. */
+        idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
+        /** How long a best-effort parked notification waits for the peer's 204 answer. */
+        notifyTimeout: Duration = DEFAULT_NOTIFY_TIMEOUT,
+    ) : this(
+        transport = JdkClusterTransport(client),
+        clock = clock,
+        connectTimeout = connectTimeout,
+        service = service,
+        streams = streams,
+        answerGrace = answerGrace,
+        idleTimeout = idleTimeout,
+        notifyTimeout = notifyTimeout,
+    )
+
+    /** Cached validated endpoints by peer address, evicted once the peer is idle. */
+    private val endpoints = ConcurrentHashMap<String, PeerEndpoints>()
+
     /** The connections opened or opening, by peer address: completed once the peer answered. */
     private val connections = ConcurrentHashMap<String, ConnectionEntry>()
 
@@ -121,10 +122,36 @@ class HttpClusterChannel(
         require(notifyTimeout.isPositive()) { "The notify timeout is positive." }
     }
 
+    override fun close() {
+        transport.close()
+    }
+
+    override fun isConnected(address: String): Boolean {
+        val entry = connections[address] ?: return false
+        if (!entry.connected) {
+            return false
+        }
+        val now = clock()
+        if (now - entry.lastUsed >= TOUCH_INTERVAL_MILLIS) {
+            entry.lastUsed = now
+        }
+        return true
+    }
+
     override suspend fun connect(address: String) {
         val now = clock()
         evictIdle(now)
-        val opening = connections.computeIfAbsent(address) { open(it, now) }
+        val existing = connections[address]
+        if (existing != null && existing.connected) {
+            existing.lastUsed = now
+            return
+        }
+        val peer = peerEndpoints(address)
+        val opening = connections.computeIfAbsent(address) { open(it, peer, now) }
+        if (opening.connected) {
+            opening.lastUsed = now
+            return
+        }
         try {
             // A copy: a caller that gives up does not cancel the connection the others wait for.
             opening.future.copy().await()
@@ -132,6 +159,9 @@ class HttpClusterChannel(
         } catch (failure: IOException) {
             connections.remove(address, opening)
             throw ClusterChannelException("Connecting to $address failed: $failure", failure, unsent = true)
+        } catch (timeout: ReadTimeoutException) {
+            connections.remove(address, opening)
+            throw ClusterChannelException("Connecting to $address failed: $timeout", timeout, unsent = true)
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
             if (opening.future.isCompletedExceptionally) {
                 connections.remove(address, opening)
@@ -140,31 +170,30 @@ class HttpClusterChannel(
         }
     }
 
-    private fun open(address: String, now: Long): ConnectionEntry {
-        val future = try {
-            val request = HttpRequest.newBuilder(InternalHttp.uri(address, InternalHttp.FORWARD_PATH))
-                .timeout(connectTimeout.toJavaDuration())
-                .method("HEAD", HttpRequest.BodyPublishers.noBody())
-                .build()
-            client.sendAsync(request, HttpResponse.BodyHandlers.discarding()).exceptionallyCompose { failure ->
-                // A peer whose streams are all taken is connected: the forward waits for one of them.
-                val cause = (failure as? CompletionException)?.cause ?: failure
-                if (cause.isStreamLimit()) {
-                    CompletableFuture.completedFuture(null)
-                } else {
-                    CompletableFuture.failedFuture(cause)
-                }
-            }
-        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-            CompletableFuture.failedFuture(failure)
-        }
+    private fun open(address: String, peer: PeerEndpoints, now: Long): ConnectionEntry {
+        val future = transport.open(peer, connectTimeout)
         val entry = ConnectionEntry(future, now)
         future.whenComplete { _, failure ->
             if (failure != null) {
                 connections.remove(address, entry)
+            } else {
+                entry.connected = true
             }
         }
         return entry
+    }
+
+    private fun peerEndpoints(address: String): PeerEndpoints =
+        endpoints[address] ?: endpoints.computeIfAbsent(address, ::PeerEndpoints)
+
+    override fun tryReserve(address: String): ClusterStream? {
+        val now = clock()
+        val pool = retainPool(address, now)
+        if (pool.semaphore.tryAcquire()) {
+            return Reserved(address, pool)
+        }
+        pool.releaseActivity(now)
+        return null
     }
 
     /**
@@ -175,13 +204,10 @@ class HttpClusterChannel(
 
     private suspend fun acquirePool(address: String): StreamPool {
         val now = clock()
-        evictIdle(now)
-        val pool = freeStreams.compute(address) { _, existing ->
-            (existing ?: StreamPool(Semaphore(streams), now)).also {
-                it.active.incrementAndGet()
-                it.lastUsed = now
-            }
-        }!!
+        val pool = retainPool(address, now)
+        if (pool.semaphore.tryAcquire()) {
+            return pool
+        }
         try {
             pool.semaphore.acquire()
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
@@ -189,6 +215,24 @@ class HttpClusterChannel(
             throw failure
         }
         return pool
+    }
+
+    private fun retainPool(address: String, now: Long): StreamPool {
+        evictIdle(now)
+        while (true) {
+            val existing = freeStreams[address]
+            if (existing != null && existing.tryRetain(now)) {
+                return existing
+            }
+            val created = StreamPool(Semaphore(streams), now)
+            val raced = freeStreams.putIfAbsent(address, created)
+            if (raced == null) {
+                return created
+            }
+            if (raced.tryRetain(now)) {
+                return raced
+            }
+        }
     }
 
     /** Evicts peer connection and stream pool entries that have been idle for at least [idleTimeout]. */
@@ -202,17 +246,42 @@ class HttpClusterChannel(
                 current.takeUnless { it.future.isDone && now - it.lastUsed >= idleMillis }
             }
         }
-        freeStreams.keys.forEach { address ->
-            freeStreams.computeIfPresent(address) { _, current ->
-                current.takeUnless { it.active.get() == 0 && now - it.lastUsed >= idleMillis }
+        freeStreams.entries.forEach { (address, pool) ->
+            if (pool.tryMarkEvicted(now, idleMillis)) {
+                freeStreams.remove(address, pool)
+            }
+        }
+        endpoints.keys.forEach { address ->
+            if (!connections.containsKey(address) && !freeStreams.containsKey(address)) {
+                endpoints.remove(address)
             }
         }
     }
 
-    private class ConnectionEntry(val future: CompletableFuture<*>, @Volatile var lastUsed: Long)
+    private class ConnectionEntry(val future: CompletableFuture<*>, @Volatile var lastUsed: Long) {
+        @Volatile
+        var connected: Boolean = false
+    }
 
     private class StreamPool(val semaphore: Semaphore, @Volatile var lastUsed: Long) {
-        val active = AtomicInteger()
+        // Starts retained by its creator; -1 marks the pool evicted so concurrent callers create a fresh one.
+        val active = AtomicInteger(1)
+
+        fun tryRetain(now: Long): Boolean {
+            while (true) {
+                val current = active.get()
+                if (current < 0) {
+                    return false
+                }
+                if (active.compareAndSet(current, current + 1)) {
+                    lastUsed = now
+                    return true
+                }
+            }
+        }
+
+        fun tryMarkEvicted(now: Long, idleMillis: Long): Boolean =
+            active.get() == 0 && now - lastUsed >= idleMillis && active.compareAndSet(0, -1)
 
         fun releaseActivity(now: Long) {
             lastUsed = now
@@ -221,7 +290,7 @@ class HttpClusterChannel(
     }
 
     override suspend fun forward(address: String, request: ForwardCommand): ForwardReply {
-        val stream = reserve(address)
+        val stream = tryReserve(address) ?: reserve(address)
         try {
             return stream.forward(request)
         } finally {
@@ -232,16 +301,30 @@ class HttpClusterChannel(
     override suspend fun notifyParked(address: String, notification: ParkedNotification) {
         val body = ClusterCodec.encode(notification)
         val deadline = clock() + notifyTimeout.inWholeMilliseconds
+        val peer = peerEndpoints(address)
         val pool = acquirePool(address)
-        val response = send("Notifying $address", address, pool, deadline, Duration.ZERO) { remaining ->
-            jsonPost(address, InternalHttp.PARKED_PATH, remaining, body)
-        }
-        val status = response.statusCode()
+        val response = transport.post(
+            action = "Notifying $address",
+            address = address,
+            endpoints = peer,
+            path = InternalHttp.PARKED_PATH,
+            body = body,
+            deadline = deadline,
+            grace = Duration.ZERO,
+            service = service,
+            clock = clock,
+            onDisconnect = connections::remove,
+            release = {
+                pool.semaphore.release()
+                pool.releaseActivity(clock())
+            },
+        )
+        val status = response.status
         checkAccepted("parked notification", address, status)
         if (status != HttpURLConnection.HTTP_NO_CONTENT && status != HttpURLConnection.HTTP_OK) {
             throw ClusterChannelException("$address answered the parked notification with HTTP $status.")
         }
-        connections[address]?.lastUsed = clock()
+        touchConnection(address)
     }
 
     /** One of the [streams] to [address], taken from [pool]: freed once, by [release] or by the forward sent on it. */
@@ -266,17 +349,37 @@ class HttpClusterChannel(
     /** Posts the forward [body] due by [deadline] to [address] on the stream taken from [pool]: the peer's reply. */
     @Suppress("ThrowsCount") // Each way a reply fails to arrive, as its own ClusterChannelException.
     private suspend fun post(address: String, pool: StreamPool, deadline: Long, body: ByteArray): ForwardReply {
-        val response = send("Forwarding to $address", address, pool, deadline, answerGrace) { remaining ->
-            jsonPost(address, InternalHttp.FORWARD_PATH, remaining + answerGrace, body)
+        val peer = try {
+            peerEndpoints(address)
+        } catch (@Suppress("TooGenericExceptionCaught") invalid: Throwable) {
+            pool.semaphore.release()
+            pool.releaseActivity(clock())
+            throw invalid
         }
-        val status = response.statusCode()
+        val response = transport.post(
+            action = "Forwarding to $address",
+            address = address,
+            endpoints = peer,
+            path = InternalHttp.FORWARD_PATH,
+            body = body,
+            deadline = deadline,
+            grace = answerGrace,
+            service = service,
+            clock = clock,
+            onDisconnect = connections::remove,
+            release = {
+                pool.semaphore.release()
+                pool.releaseActivity(clock())
+            },
+        )
+        val status = response.status
         checkAccepted("forward", address, status)
         if (status != HttpURLConnection.HTTP_OK) {
             throw ClusterChannelException("$address answered the forward with HTTP $status.")
         }
-        connections[address]?.lastUsed = clock()
+        touchConnection(address)
         return try {
-            ClusterCodec.decodeReply(response.body())
+            ClusterCodec.decodeReply(response.body)
         } catch (malformed: JacksonException) {
             throw ClusterChannelException("$address answered the forward with a malformed reply.", malformed)
         } catch (unknown: UnknownFormatException) {
@@ -288,13 +391,13 @@ class HttpClusterChannel(
         }
     }
 
-    private fun jsonPost(address: String, path: String, timeout: Duration, body: ByteArray): HttpRequest =
-        HttpRequest.newBuilder(InternalHttp.uri(address, path))
-            .timeout(timeout.toJavaDuration())
-            .header("Content-Type", InternalHttp.JSON)
-            .apply { service?.let { header(WowHeaders.SERVICE, it) } }
-            .POST(HttpRequest.BodyPublishers.ofByteArray(body))
-            .build()
+    private fun touchConnection(address: String) {
+        val entry = connections[address] ?: return
+        val now = clock()
+        if (now - entry.lastUsed >= TOUCH_INTERVAL_MILLIS) {
+            entry.lastUsed = now
+        }
+    }
 
     private fun checkAccepted(what: String, address: String, status: Int) {
         if (status in REFUSED) {
@@ -315,114 +418,25 @@ class HttpClusterChannel(
         }
     }
 
-    @Suppress("ThrowsCount") // Each transport failure maps to its own ClusterChannelException with unsent accuracy.
-    private suspend fun send(
-        action: String,
-        address: String,
-        pool: StreamPool,
-        deadline: Long,
-        grace: Duration,
-        build: (remaining: Duration) -> HttpRequest,
-    ): HttpResponse<ByteArray> = try {
-        exchange(address, pool, deadline, grace, build)
-    } catch (unconnected: HttpConnectTimeoutException) {
-        // No connection was opened in time: the request was not sent.
-        connections.remove(address)
-        throw ClusterChannelException("$action failed: $unconnected", unconnected, unsent = true)
-    } catch (timeout: HttpTimeoutException) {
-        throw ClusterChannelException("$action failed: $timeout", timeout)
-    } catch (refused: ConnectException) {
-        // No connection could be opened: the request was not sent.
-        connections.remove(address)
-        throw ClusterChannelException("$action failed: $refused", refused, unsent = true)
-    } catch (failure: IOException) {
-        // The connection may be gone: the next request opens one first. The request may have reached the peer.
-        connections.remove(address)
-        throw ClusterChannelException("$action failed: $failure", failure)
-    }
-
-    /**
-     * [address]'s response to the request [build] makes for the time left until [deadline], on the stream taken from
-     * [pool], waited for until [deadline] and [grace] after it: an [HttpTimeoutException] when none came by
-     * then. The stream stays taken until the response, or the request's own timeout, ends it. A request the JDK refuses
-     * for the peer's limit (a stream that just ended it has not released yet) is sent again on the same stream after a
-     * short pause, until [deadline]: then it is [unsent][ClusterChannelException.unsent], as it never was sent.
-     */
-    private suspend fun exchange(
-        address: String,
-        pool: StreamPool,
-        deadline: Long,
-        grace: Duration,
-        build: (remaining: Duration) -> HttpRequest,
-    ): HttpResponse<ByteArray> {
-        // The last request given to the JDK, which frees the stream once it ends; a refused one has ended.
-        var sending: CompletableFuture<HttpResponse<ByteArray>>? = null
-        try {
-            var pause = MIN_STREAM_PAUSE
-            while (true) {
-                if (deadline <= clock()) {
-                    throw ClusterChannelException(
-                        "The streams to $address stayed taken until the request's deadline; it was not sent.",
-                        unsent = true,
-                    )
-                }
-                val attempt = client.sendAsync(build(remaining(deadline)), HttpResponse.BodyHandlers.ofByteArray())
-                sending = attempt
-                responseTo(attempt, deadline, grace)?.let { return it }
-                // Not sent: the peer's streams were all taken, one of them only just ended. Again after a pause.
-                logger.debug { "The streams to $address are all taken; the request waits for one." }
-                delay(pause)
-                pause = minOf(pause * 2, MAX_STREAM_PAUSE)
-            }
-        } finally {
-            val last = sending
-            if (last == null) {
-                pool.semaphore.release()
-                pool.releaseActivity(clock())
-            } else {
-                last.whenComplete { _, _ ->
-                    pool.semaphore.release()
-                    pool.releaseActivity(clock())
-                }
-            }
-        }
-    }
-
-    /**
-     * The response [attempt] gets, waited for until [deadline] and [grace] after it; null when the JDK refused
-     * it for the peer's limit, unsent.
-     */
-    private suspend fun responseTo(
-        attempt: CompletableFuture<HttpResponse<ByteArray>>,
-        deadline: Long,
-        grace: Duration,
-    ): HttpResponse<ByteArray>? =
-        try {
-            // A copy: cancelling the JDK's own future completes it, which would free a stream still open.
-            withTimeoutOrNull(remaining(deadline) + grace) { attempt.copy().await() }
-                ?: throw HttpTimeoutException("No reply by the request's deadline and its grace.")
-        } catch (failure: IOException) {
-            if (failure.isStreamLimit()) null else throw failure
-        }
-
-    /** The time left until [deadline], at least a millisecond. */
-    private fun remaining(deadline: Long): Duration = (deadline - clock()).coerceAtLeast(1).milliseconds
-
     @InternalWowApi
     companion object {
         /**
-         * The default of the forwards open to one peer at a time: the peer's [InternalHttp.MAX_CONCURRENT_STREAMS] less
-         * the [HttpSignalSenderOptions.DEFAULT_CONCURRENCY] the node's signal sender takes on the same connection.
+         * The default of the forwards open to one peer at a time on a single JDK HTTP/2 connection: the peer's
+         * [InternalHttp.MAX_CONCURRENT_STREAMS] less the [HttpSignalSenderOptions.DEFAULT_CONCURRENCY] the node's
+         * signal sender takes on the same connection.
          */
         const val DEFAULT_STREAMS: Int =
             InternalHttp.MAX_CONCURRENT_STREAMS - HttpSignalSenderOptions.DEFAULT_CONCURRENCY
 
-        private val MIN_STREAM_PAUSE = 1.milliseconds
-        private val MAX_STREAM_PAUSE = 50.milliseconds
+        /**
+         * The default concurrent forwards per peer on the pooled Reactor Netty transport ([pooled]): one keep-alive
+         * HTTP/1.1 connection per concurrent forward, avoiding HTTP/2 head-of-line blocking and the 84-stream ceiling.
+         */
+        const val DEFAULT_POOLED_STREAMS: Int = ReactorNettyClusterTransport.DEFAULT_MAX_CONNECTIONS
 
         /**
          * How long [connect] waits for a peer to answer on a new connection: well over the second a forward waits,
-         * as a node's first connection to a peer that has just started pays for the h2c upgrade and the peer's warm-up.
+         * as a node's first connection to a peer that has just started pays for the connection setup and warm-up.
          */
         val DEFAULT_CONNECT_TIMEOUT: Duration = 5.seconds
 
@@ -432,7 +446,36 @@ class HttpClusterChannel(
         /** How long a best-effort parked notification waits for the peer's answer before degrading to the scan. */
         val DEFAULT_NOTIFY_TIMEOUT: Duration = 2.seconds
 
+        private const val TOUCH_INTERVAL_MILLIS = 1_000L
         private val REFUSED = setOf(HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN)
         private val logger = KotlinLogging.logger {}
+
+        /**
+         * A cluster channel backed by a pooled Reactor Netty HTTP/1.1 keep-alive client: multi-threaded event loops
+         * and up to [maxConnections] persistent connections per peer.
+         */
+        @InternalWowApi
+        fun pooled(
+            connectTimeout: Duration = DEFAULT_CONNECT_TIMEOUT,
+            service: String? = null,
+            maxConnections: Int = DEFAULT_POOLED_STREAMS,
+            streams: Int = maxConnections,
+            answerGrace: Duration = InternalHttp.ANSWER_GRACE,
+            idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
+            notifyTimeout: Duration = DEFAULT_NOTIFY_TIMEOUT,
+            clock: () -> Long = System::currentTimeMillis,
+        ): HttpClusterChannel {
+            require(maxConnections >= 1) { "The connection pool holds at least one connection per peer." }
+            return HttpClusterChannel(
+                transport = ReactorNettyClusterTransport(connectTimeout, idleTimeout, maxConnections),
+                clock = clock,
+                connectTimeout = connectTimeout,
+                service = service,
+                streams = streams,
+                answerGrace = answerGrace,
+                idleTimeout = idleTimeout,
+                notifyTimeout = notifyTimeout,
+            )
+        }
     }
 }

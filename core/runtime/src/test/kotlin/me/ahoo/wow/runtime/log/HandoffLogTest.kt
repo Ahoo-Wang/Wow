@@ -217,7 +217,7 @@ class HandoffLogTest : HandoffLogFixtures() {
         HandoffOptions().assert().isEqualTo(HandoffOptions())
         HandoffOptions().hashCode().assert().isEqualTo(HandoffOptions().hashCode())
         HandoffOptions(capacity = 1).assert().isNotEqualTo(HandoffOptions())
-        HandoffOptions().toString().assert().contains("capacity=1024")
+        HandoffOptions().toString().assert().contains("capacity=4096")
     }
 
     @Test

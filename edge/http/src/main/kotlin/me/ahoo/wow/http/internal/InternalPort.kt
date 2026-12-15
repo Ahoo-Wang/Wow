@@ -57,6 +57,7 @@ class InternalPort private constructor(
     routes: RouterFunction<ServerResponse>,
     private val maxMessageSize: Int,
     private val readTimeout: Duration,
+    private val fastForward: FastForwardHandler? = null,
 ) {
     private val adapter = ReactorHttpHandlerAdapter(
         RouterFunctions.toHttpHandler(
@@ -91,7 +92,14 @@ class InternalPort private constructor(
             .http2Settings { it.maxConcurrentStreams(InternalHttp.MAX_CONCURRENT_STREAMS.toLong()) }
             .httpRequestDecoder { it.h2cMaxContentLength(maxMessageSize) }
             .doOnChannelInit { _, channel, _ -> connections.add(channel) }
-            .handle(adapter)
+            .handle { request, response ->
+                val direct = fastForward
+                if (direct != null && direct.matches(request)) {
+                    direct.handle(request, response, maxMessageSize)
+                } else {
+                    adapter.apply(request, response)
+                }
+            }
         host?.let { configured = configured.host(it) }
         server = configured.bindNow().also { logger.info { "Wow internal port bound at ${it.address()}." } }
     }
@@ -113,11 +121,23 @@ class InternalPort private constructor(
         /** How long [stop] waits for the connections still open to close. */
         private val CLOSE_TIMEOUT: Duration = 1.seconds
 
-        /** The internal port of [settings], serving [routes]. */
+        /** The internal port of [settings], serving [routes] and optional direct [fastForward] handler. */
         @InternalWowApi
         @JvmStatic
-        fun of(settings: InternalPortSettings, routes: RouterFunction<ServerResponse>): InternalPort =
-            InternalPort(settings.port, settings.bindHost, routes, settings.maxMessageSize, settings.readTimeout)
+        @JvmOverloads
+        fun of(
+            settings: InternalPortSettings,
+            routes: RouterFunction<ServerResponse>,
+            fastForward: FastForwardHandler? = null,
+        ): InternalPort =
+            InternalPort(
+                settings.port,
+                settings.bindHost,
+                routes,
+                settings.maxMessageSize,
+                settings.readTimeout,
+                fastForward,
+            )
     }
 }
 

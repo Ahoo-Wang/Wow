@@ -42,6 +42,18 @@ fun interface ClusterChannel {
     suspend fun forward(address: String, request: ForwardCommand): ForwardReply
 
     /**
+     * Whether this channel already has an established connection to [address]: a fast non-suspending check so the
+     * router skips [connect] and its timeout wrapper on warm peers. False by default.
+     */
+    fun isConnected(address: String): Boolean = false
+
+    /**
+     * Takes one of the streams to [address] without suspending when one is free now, else null so the caller waits on
+     * [reserve] under its deadline. Null by default.
+     */
+    fun tryReserve(address: String): ClusterStream? = null
+
+    /**
      * Opens what a forward to [address] needs, and returns once it is open; at once when it already is. It throws a
      * [ClusterChannelException] when the peer cannot be reached, and bounds itself; a cancelled call leaves the
      * connection opening for the next one. The default needs nothing.
