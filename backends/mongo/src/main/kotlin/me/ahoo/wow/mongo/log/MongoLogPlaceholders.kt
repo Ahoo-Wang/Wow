@@ -330,12 +330,20 @@ internal class MongoLogPlaceholders(
      * or not held keeps the block listed, so the tail seals it again (#6745).
      */
     fun seal(partition: Int, block: MongoSequencer.OpenBlock) {
+        if (sealCollections(partition, block)) {
+            sequencer.remove(partition, block)
+        }
+    }
+
+    /**
+     * Writes the seal's placeholders across every sequence of [block] in every collection [block] names; returns true
+     * only once every collection holds every sequence (acknowledged by a majority, or held by one after duplicates).
+     */
+    internal fun sealCollections(partition: Int, block: MongoSequencer.OpenBlock): Boolean {
         val ids = (block.from..block.to).map { positionId(partition, it) }
         val sealed =
             block.collections.map { name -> sealIn(collections.named(name), partition, block.from, block.to, ids) }
-        if (sealed.all { it }) {
-            sequencer.remove(partition, block)
-        }
+        return sealed.all { it }
     }
 
     /** Whether the placeholders of [from]..[to] in [collection], at [ids], are written and held there. */

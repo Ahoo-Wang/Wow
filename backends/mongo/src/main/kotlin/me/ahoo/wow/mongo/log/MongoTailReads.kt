@@ -14,6 +14,7 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.ClientSessionOptions
+import com.mongodb.MongoException
 import com.mongodb.client.ClientSession
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
@@ -60,9 +61,14 @@ internal class MongoTailReads(
     private val doneBlocks: DoneBlocks = DoneBlocks(),
     /** Whether [client] talks to a mongos: a sharded cluster confirms before stepping over a final seal placeholder. */
     private val mongos: Boolean = false,
+    /** Finishes a half-sealed done block that every tail began past (#7650). */
+    private val placeholders: MongoLogPlaceholders = MongoLogPlaceholders(sequencer, collections),
 ) {
     /** When this log last warned of each collection an open block names that the registry does not list. */
     private val unlistedWarned = ConcurrentHashMap<String, TimeMark>()
+
+    /** When this log last warned that a half-sealed done block could not be sealed under `ddl: none` (#7650). */
+    private val doneSealRefusedWarned = ConcurrentHashMap<String, TimeMark>()
 
     /**
      * One read of the tail after [last]: the counter of [partition], then each aggregate collection's entries and
@@ -275,6 +281,12 @@ internal class MongoTailReads(
      * next owner's tail begins inside the block its previous owner closed): one aggregation, at most the block's
      * sequences in each collection it names. Its counter decides as the tail's does: one that still lists the block
      * keeps the seals' placeholders in it from counting, and after one that no longer lists it the pull is a no-op.
+     *
+     * When the run stops at a seal's placeholder that is not final because [block] is still listed (#7650), another
+     * tail already began sealing [block] (fencing its node) and stopped half done. Finishing the seal across every
+     * collection [block] names ensures every sequence is held everywhere before [block] leaves the counter's list,
+     * preserving #7606's finality rule while preventing a half-sealed block every tail started past from being re-read
+     * once every grace forever.
      */
     private fun readThrough(
         partition: Int,
@@ -283,7 +295,47 @@ internal class MongoTailReads(
     ): Boolean {
         val before = block.from - 1
         val found = window(partition, before, block.to, known)
-        return finalRun(found.entries, found.gaps, before, (block.to - before).toInt()).second > block.to
+        val (_, next) = finalRun(found.entries, found.gaps, before, (block.to - before).toInt())
+        if (next > block.to) {
+            return true
+        }
+        val listed = found.blocks.holding(next)
+        if (next !in found.notFinal || listed != block) {
+            return false
+        }
+        return finishSeal(partition, listed)
+    }
+
+    /**
+     * Finishes a half-sealed [block] across all collections it names (#7650), honoring the registry-listed and
+     * `ddl: none` safety checks of [MongoMissingSequences]. Returns true only when every collection holds every
+     * sequence of [block] with majority acknowledgement, so the caller may safely take [block] off the counter's list.
+     */
+    private fun finishSeal(partition: Int, block: MongoSequencer.OpenBlock): Boolean {
+        if (!block.collections.all(collections::lists)) {
+            return false
+        }
+        val refusal = collections.sealRefusal(block.collections)
+        if (refusal != null) {
+            val key = "$partition:${block.node}:${block.from}"
+            if (doneSealRefusedWarned[key]?.let { it.elapsedNow() < UNLISTED_REPEAT } != true) {
+                doneSealRefusedWarned[key] = TimeSource.Monotonic.markNow()
+                logger.warn {
+                    "Cannot finish half-sealed block ${block.from}..${block.to} of node ${block.node} on partition " +
+                        "$partition of $context under ddl none; it stays listed until it can be sealed. $refusal"
+                }
+            }
+            return false
+        }
+        return try {
+            placeholders.sealCollections(partition, block)
+        } catch (failure: MongoException) {
+            logger.warn(failure) {
+                "Finishing half-sealed block ${block.from}..${block.to} of node ${block.node} on partition " +
+                    "$partition of $context failed; it stays listed until the next grace."
+            }
+            false
+        }
     }
 
     /**
