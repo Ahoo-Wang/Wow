@@ -1397,7 +1397,7 @@ interface EmbedBaseProps {
     autoRefresh?: boolean;
     // (undocumented)
     className?: string;
-    colorMode?: ColorMode;
+    colorMode?: HostColorMode;
     density?: ViewDensity;
     engine?: ViewEngine;
     expandable?: boolean;
@@ -4340,6 +4340,9 @@ interface HierarchySpec {
     levels: string[];
     value: string;
 }
+
+// @public
+type HostColorMode = ColorMode | 'host';
 
 // @public
 export function ImagePanel(input: ImagePanelProps): JSX.Element;

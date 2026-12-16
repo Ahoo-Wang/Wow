@@ -1752,7 +1752,7 @@ export interface EmbedBaseProps {
     autoRefresh?: boolean;
     // (undocumented)
     className?: string;
-    colorMode?: ColorMode;
+    colorMode?: HostColorMode;
     density?: ViewDensity;
     engine?: ViewEngine;
     expandable?: boolean;
@@ -5478,16 +5478,19 @@ export interface QuickAnalysisProps extends QuickDatasetProps {
 }
 
 // @public
-export interface QuickDatasetProps extends Omit<EmbeddedViewProps, 'engine' | 'instanceId' | 'withSearch' | 'withExport' | 'rowActions' | 'detail'> {
+export interface QuickDatasetProps extends Omit<EmbeddedViewProps, 'engine' | 'instanceId' | 'scopeFilter' | 'withSearch' | 'withExport' | 'rowActions' | 'detail'> {
     basePath?: string;
     dataset: QuickDatasetTarget;
     fetcher: NonNullable<WowClientOptions['fetcher']>;
-    scopeFilter?: FilterTree | null;
+    scopeFilter?: QuickScopeFilter | null;
     title?: string;
 }
 
 // @public
 export type QuickDatasetTarget = string | Pick<CachedDatasetEntry, 'context' | 'dataset' | 'path' | 'actionsPath' | 'title' | 'version'>;
+
+// @public
+export type QuickScopeFilter = FilterTree | FilterLeaf | Readonly<Record<string, FilterValue | undefined>>;
 
 // @public
 export function QuickTable(input: QuickTableProps): JSX.Element;
@@ -6387,6 +6390,9 @@ interface ScatterSpec {
     y: string;
     yAxis?: AxisSpec;
 }
+
+// @public
+export function scopeEquals(field: string, value: FilterValue): FilterTree;
 
 // @public
 type SearchModeName = SearchMode;

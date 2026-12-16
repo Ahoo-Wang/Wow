@@ -12,12 +12,17 @@
  */
 
 import type { WowClientOptions } from '@ahoo-wang/wow-client';
-import type { AnalysisViewConfig, FilterTree } from '../model/index.js';
+import type { AnalysisViewConfig } from '../model/index.js';
 import { retryableOpen } from '../react/useOpenView.js';
 import { Skeleton } from './components/skeleton.js';
 import { ViewSurface } from './kit/ViewSurface.js';
 import { Unopenable } from './workbench/Unopenable.js';
 import { EmbeddedView, type EmbeddedViewProps } from './EmbeddedView.js';
+import { resolveEmbedColorMode } from './embed/options.js';
+import {
+  normalizeScopeFilter,
+  type QuickScopeFilter,
+} from './embed/scopeFilter.js';
 import {
   useQuickDataset,
   type QuickDatasetTarget,
@@ -31,6 +36,7 @@ export interface QuickDatasetProps extends Omit<
   EmbeddedViewProps,
   | 'engine'
   | 'instanceId'
+  | 'scopeFilter'
   | 'withSearch'
   | 'withExport'
   | 'rowActions'
@@ -44,8 +50,11 @@ export interface QuickDatasetProps extends Omit<
   basePath?: string;
   /** Optional custom heading title overriding the dataset's title. */
   title?: string;
-  /** Locked outer filter ANDed onto every query (`scopeFilter`). */
-  scopeFilter?: FilterTree | null;
+  /**
+   * Locked outer filter ANDed onto every query: accepts a full `FilterTree`, a
+   * single `FilterLeaf`, or a plain `{ field: value }` equality map.
+   */
+  scopeFilter?: QuickScopeFilter | null;
 }
 
 /**
@@ -71,6 +80,7 @@ export function QuickAnalysis({
   basePath,
   title,
   config,
+  scopeFilter,
   interaction = 'interactive',
   openInWorkbench = false,
   ...rest
@@ -83,11 +93,12 @@ export function QuickAnalysis({
     title,
     config,
   });
+  const surfaceMode = resolveEmbedColorMode(rest.colorMode);
 
   if (quick.status === 'loading') {
     return (
       <ViewSurface
-        colorMode={rest.colorMode}
+        colorMode={surfaceMode}
         preset={rest.preset}
         density={rest.density}
         tokens={rest.tokens}
@@ -107,7 +118,7 @@ export function QuickAnalysis({
   if (quick.status === 'error' || !quick.engine || !quick.instanceId) {
     return (
       <ViewSurface
-        colorMode={rest.colorMode}
+        colorMode={surfaceMode}
         preset={rest.preset}
         density={rest.density}
         tokens={rest.tokens}
@@ -130,6 +141,7 @@ export function QuickAnalysis({
   return (
     <EmbeddedView
       {...rest}
+      scopeFilter={normalizeScopeFilter(scopeFilter)}
       engine={quick.engine}
       instanceId={quick.instanceId}
       interaction={interaction}

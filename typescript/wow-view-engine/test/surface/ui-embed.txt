@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-view-engine/ui/embed — 81 names, from src/ui/embed.ts.
+# @ahoo-wang/wow-view-engine/ui/embed — 84 names, from src/ui/embed.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Entries」, docs/design/decisions.md D29).
 type  AlertTone
@@ -31,6 +31,7 @@ value FilterPanel
 type  FilterPanelProps
 type  FveToken
 type  HeaderSorting
+type  HostColorMode
 type  MessageFormatters
 type  MessageKey
 type  MessageOverrides
@@ -42,6 +43,7 @@ value QuickAnalysis
 type  QuickAnalysisProps
 type  QuickDatasetProps
 type  QuickDatasetTarget
+type  QuickScopeFilter
 value QuickTable
 type  QuickTableProps
 value RecordCards
@@ -77,6 +79,7 @@ value en
 value formatIssue
 value formatMessage
 value registerChartMap
+value scopeEquals
 value useSay
 value useSurfaceDisplay
 value useViewExpansion

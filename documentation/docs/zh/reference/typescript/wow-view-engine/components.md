@@ -168,7 +168,7 @@ export declare function DashboardWorkbench(props: DashboardWorkbenchProps): impo
 export interface EmbedBaseProps {
   autoRefresh?: boolean;
   className?: string;
-  colorMode?: ColorMode;
+  colorMode?: HostColorMode;
   density?: ViewDensity;
   engine?: ViewEngine;
   expandable?: boolean;

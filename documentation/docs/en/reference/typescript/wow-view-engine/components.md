@@ -168,7 +168,7 @@ Everything an embed drops is chrome; admission, paging, auto-refresh and the req
 export interface EmbedBaseProps {
   autoRefresh?: boolean;
   className?: string;
-  colorMode?: ColorMode;
+  colorMode?: HostColorMode;
   density?: ViewDensity;
   engine?: ViewEngine;
   expandable?: boolean;

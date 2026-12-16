@@ -25,6 +25,7 @@ export {
   type QuickDatasetProps,
 } from './QuickAnalysis.js';
 export { QuickTable, type QuickTableProps } from './QuickTable.js';
+export { scopeEquals, type QuickScopeFilter } from './embed/scopeFilter.js';
 export type { QuickDatasetTarget } from './embed/useQuickDataset.js';
 export { EmbeddedView, type EmbeddedViewProps } from './EmbeddedView.js';
 export type {
@@ -61,6 +62,7 @@ export { FilterPanel, type FilterPanelProps } from './filter/FilterPanel.js';
 export { AppliedBar, type AppliedBarProps } from './filter/AppliedBar.js';
 export { StatusStrip, type StatusStripProps } from './kit/StatusStrip.js';
 export { type AlertTone } from './kit/alerts.js';
+export type { HostColorMode } from './colorMode.js';
 export {
   ViewSurface,
   type ViewSurfaceProps,

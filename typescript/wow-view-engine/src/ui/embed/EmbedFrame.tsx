@@ -25,7 +25,7 @@ import { RenderBoundary } from '../kit/RenderBoundary.js';
 import { FailureSink } from '../kit/failureSink.js';
 import { ViewSurface } from '../kit/ViewSurface.js';
 import { Unopenable } from '../workbench/Unopenable.js';
-import type { EmbedBaseProps } from './options.js';
+import { resolveEmbedColorMode, type EmbedBaseProps } from './options.js';
 
 /**
  * What both embeds are drawn inside: the surface — its mode, wording,
@@ -83,7 +83,7 @@ export function EmbedFrame({
   return (
     <ViewSurface
       ref={ref}
-      colorMode={colorMode}
+      colorMode={resolveEmbedColorMode(colorMode)}
       preset={preset}
       density={density}
       tokens={tokens}
