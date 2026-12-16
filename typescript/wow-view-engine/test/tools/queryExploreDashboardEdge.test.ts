@@ -1013,7 +1013,7 @@ describe('view_explore and dashboard_control edge cases', () => {
     expect(
       (
         (await control.execute(
-          { action: 'update_panel', panelId, panelSpec: { tabId } },
+          { action: 'update_panel', panelId: mdId, panelSpec: { tabId } },
           callCtx(),
         )) as ToolJsonObject
       ).ok,

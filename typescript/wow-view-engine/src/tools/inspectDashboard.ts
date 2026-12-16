@@ -11,30 +11,52 @@
  * limitations under the License.
  */
 
-import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
+import {
+  AggregationExpressionType,
+  type ToolJsonObject,
+  type ToolJsonValue,
+} from '@ahoo-wang/wow-client/dsl';
 import {
   boardWidth,
   filterTypeOf,
+  type AnalysisDerivedExpression,
+  type AnalysisExpression,
+  type AnalysisMetric,
+  type AnalysisViewConfig,
   type DataViewConfig,
+  type FieldDefinition,
   type TextResolver,
 } from '../model/index.js';
+import { stageValue } from '../analysis/funnel.js';
 import { describeFilter } from '../filter/index.js';
 import type { ViewRuntime } from '../runtime/index.js';
-import type { DashboardSurfaceBinding } from './types.js';
+import { DASHBOARD_EDIT_ACTIONS } from './controlDashboard.js';
 import type {
   DashboardInspectOutput,
   ViewInspectBase,
 } from './inspectTypes.js';
+import {
+  isSensitiveFieldDefinition,
+  REDACTED_VALUE,
+  redactRecordCells,
+} from './redact.js';
 import {
   resolveJsonText,
   toToolJson,
   toToolJsonObject,
   truncateText,
 } from './text.js';
+import type { DashboardSurfaceBinding } from './types.js';
+
+const MAX_PANEL_ANALYSIS_ROWS = 5;
+const MAX_PANEL_RECORD_ROWS = 3;
+const MAX_PANEL_SLICES = 5;
+const MAX_PANEL_LANES = 6;
 
 export interface BuildDashboardInspectOptions {
   readonly base: ViewInspectBase;
   readonly binding: DashboardSurfaceBinding;
+  readonly allowDraftEdit?: boolean;
   readonly include: ReadonlySet<string>;
   readonly panelId?: string;
   readonly rowLimit: number;
@@ -46,10 +68,220 @@ export interface BuildDashboardInspectOptions {
   ) => ToolJsonObject;
 }
 
+function collectMetricFields(
+  expr: AnalysisExpression | AnalysisDerivedExpression | undefined,
+  out: string[],
+): void {
+  if (!expr) return;
+  if (expr.type === AggregationExpressionType.FIELD) {
+    out.push(expr.field);
+  } else if (expr.type === AggregationExpressionType.DATE_DIFF) {
+    out.push(expr.from, expr.to);
+  } else if (expr.type === AggregationExpressionType.BINARY) {
+    collectMetricFields(expr.left, out);
+    collectMetricFields(expr.right, out);
+  }
+}
+
+function metricSourceFields(metric: AnalysisMetric): readonly string[] {
+  if ('field' in metric && typeof metric.field === 'string') {
+    return [metric.field];
+  }
+  if ('expression' in metric) {
+    const out: string[] = [];
+    collectMetricFields(metric.expression, out);
+    return out;
+  }
+  return [];
+}
+
+function buildAnalysisAliasFieldMap(
+  fields: readonly FieldDefinition[],
+  draft: AnalysisViewConfig,
+): ReadonlyMap<string, FieldDefinition> {
+  const byName = new Map<string, FieldDefinition>(
+    fields.map(field => [field.name, field]),
+  );
+  for (const group of draft.groups) {
+    if ('field' in group && typeof group.field === 'string') {
+      const def = byName.get(group.field);
+      if (def) byName.set(group.alias, def);
+    }
+  }
+  for (const metric of draft.metrics) {
+    const sources = metricSourceFields(metric);
+    const sensitiveSource = sources.find(src =>
+      isSensitiveFieldDefinition(byName.get(src), src),
+    );
+    const chosen = sensitiveSource ?? sources[0];
+    if (chosen) {
+      const def = byName.get(chosen);
+      if (def) byName.set(metric.alias, def);
+    }
+  }
+  return byName;
+}
+
+function summarizeLoadedPanel(
+  childRuntime: ViewRuntime<DataViewConfig>,
+): ToolJsonObject | undefined {
+  const childSnap = childRuntime.getSnapshot();
+  if (!childSnap.result) return undefined;
+
+  const fields = childRuntime.definition.fields;
+  if (childSnap.result.data.kind === 'analysis') {
+    const view = childSnap.result.data.view;
+    const draft = childSnap.draft as AnalysisViewConfig;
+    const fieldsByAlias = buildAnalysisAliasFieldMap(fields, draft);
+    const chart = view.chart;
+    const totals = view.totals
+      ? redactRecordCells(view.totals, fieldsByAlias)
+      : undefined;
+    const overall = view.overall
+      ? redactRecordCells(view.overall, fieldsByAlias)
+      : undefined;
+
+    if (chart?.type === 'metric') {
+      const firstMetric = draft.metrics[0];
+      const sensitive =
+        firstMetric !== undefined &&
+        isSensitiveFieldDefinition(
+          fieldsByAlias.get(firstMetric.alias),
+          firstMetric.alias,
+        );
+      return toToolJsonObject({
+        kind: 'analysis',
+        chartType: 'metric',
+        headline: sensitive ? REDACTED_VALUE : toToolJson(chart.value),
+        ...(chart.target !== undefined
+          ? { target: toToolJson(chart.target) }
+          : {}),
+        ...(chart.compare !== undefined
+          ? { compare: toToolJson(chart.compare) }
+          : {}),
+      });
+    }
+
+    if (chart?.type === 'gauge') {
+      return toToolJsonObject({
+        kind: 'analysis',
+        chartType: 'gauge',
+        value: chart.value,
+        target: chart.target ?? null,
+        reached: chart.reached ?? null,
+      });
+    }
+
+    if (chart?.type === 'funnel') {
+      return toToolJsonObject({
+        kind: 'analysis',
+        chartType: 'funnel',
+        stages: chart.stages.slice(0, MAX_PANEL_SLICES).map(stage => ({
+          label: stage.label,
+          value: stageValue(stage),
+          conversion: stage.conversion ?? null,
+        })),
+      });
+    }
+
+    if (chart?.type === 'pie') {
+      const total = chart.slices.reduce((sum, slice) => sum + slice.value, 0);
+      return toToolJsonObject({
+        kind: 'analysis',
+        chartType: 'pie',
+        sliceCount: chart.slices.length,
+        total,
+        topSlices: chart.slices.slice(0, MAX_PANEL_SLICES).map(slice => ({
+          category: toToolJson(slice.category),
+          value: slice.value,
+        })),
+      });
+    }
+
+    return toToolJsonObject({
+      kind: 'analysis',
+      layout: draft.layout,
+      chartType: draft.chart.type,
+      rowCount: view.rows.length,
+      truncated: view.truncated,
+      ...(totals ? { totals } : {}),
+      ...(overall ? { overall } : {}),
+      topRows: view.rows
+        .slice(0, MAX_PANEL_ANALYSIS_ROWS)
+        .map(row => redactRecordCells(row, fieldsByAlias)),
+    });
+  }
+
+  const rec = childSnap.result.data;
+  const view = rec.view;
+  const fieldsByName = new Map(fields.map(field => [field.name, field]));
+  const total =
+    view.paging.mode === 'paged' ? (view.paging.total ?? null) : null;
+
+  let summaries: Record<string, ToolJsonValue> | undefined;
+  if (rec.summaries) {
+    summaries = {};
+    for (const cell of rec.summaries.cells) {
+      const fieldName = cell.field;
+      const sensitive = isSensitiveFieldDefinition(
+        fieldsByName.get(fieldName),
+        fieldName,
+      );
+      summaries[fieldName] = toToolJson({
+        function: cell.function,
+        value: sensitive ? REDACTED_VALUE : cell.value,
+      });
+    }
+  }
+
+  const lanes = view.lanes
+    ? view.lanes.slice(0, MAX_PANEL_LANES).map(lane => ({
+        id: lane.id,
+        label: lane.label || lane.id,
+        count: lane.total,
+      }))
+    : undefined;
+
+  return toToolJsonObject({
+    kind: 'record',
+    total,
+    pageRowCount: view.rows.length,
+    ...(summaries ? { summaries } : {}),
+    ...(lanes ? { lanes } : {}),
+    sampleRows: view.rows
+      .slice(0, MAX_PANEL_RECORD_ROWS)
+      .map(row => redactRecordCells(row.data, fieldsByName)),
+  });
+}
+
+function contentPreviewOf(panel: {
+  readonly kind: string;
+  readonly content?: unknown;
+  readonly alt?: unknown;
+  readonly src?: unknown;
+  readonly items?: unknown;
+}): string {
+  if (panel.kind === 'heading' || panel.kind === 'markdown') {
+    return typeof panel.content === 'string'
+      ? truncateText(panel.content, 120)
+      : '';
+  }
+  if (panel.kind === 'image') {
+    if (typeof panel.alt === 'string') return panel.alt;
+    return typeof panel.src === 'string' ? panel.src : '';
+  }
+  if (panel.kind === 'links') {
+    const count = Array.isArray(panel.items) ? panel.items.length : 0;
+    return `${count} links`;
+  }
+  return '';
+}
+
 /** Builds a polymorphic `DashboardInspectOutput` snapshot for a `DashboardRuntime`. */
 export function buildDashboardInspect({
   base,
   binding,
+  allowDraftEdit = true,
   include,
   panelId,
   rowLimit,
@@ -60,6 +292,8 @@ export function buildDashboardInspect({
   const snap = runtime.getSnapshot();
   const draft = snap.draft;
   const activeTabId = snap.tab;
+  const editable = binding.editable !== false && allowDraftEdit !== false;
+  const allowedDraftActions = editable ? [...DASHBOARD_EDIT_ACTIONS] : [];
 
   const tabs = draft.tabs.map(tab => ({
     id: tab.id,
@@ -72,6 +306,7 @@ export function buildDashboardInspect({
     ? {
         units: [...draft.timeGrouping.units],
         currentUnit: snap.filters.unit ?? draft.timeGrouping.default ?? null,
+        lockedByHost: runtime.holdsTimeGrouping?.() === true,
       }
     : null;
 
@@ -88,7 +323,7 @@ export function buildDashboardInspect({
       value: toToolJson(value),
       required: field.required === true,
       multiple: field.multiple === true,
-      lockedByHost: false,
+      lockedByHost: runtime.holdsFilter?.(field.name) === true,
       crossFilteredFromPanelId: fromPanel,
       options: options?.map(option => ({
         value: option.value,
@@ -104,16 +339,11 @@ export function buildDashboardInspect({
     runtime.kinds,
   ).map(item => item.text);
 
+  const includeData = include.has('data');
   const panels = include.has('panels')
     ? snap.panels.map(panelState => {
         const panel = panelState.panel;
         if (panel.kind !== 'view') {
-          const preview =
-            panel.kind === 'heading' || panel.kind === 'markdown'
-              ? truncateText(panel.content, 120)
-              : panel.kind === 'image'
-                ? (panel.alt ?? panel.src)
-                : `${panel.items.length} links`;
           return toToolJsonObject({
             id: panel.id,
             kind: panel.kind,
@@ -128,7 +358,7 @@ export function buildDashboardInspect({
             status: 'static',
             grouping: null,
             clickKind: 'follow_up',
-            contentPreview: preview,
+            contentPreview: contentPreviewOf(panel),
           });
         }
 
@@ -152,6 +382,13 @@ export function buildDashboardInspect({
           ('owned' in panel && panel.owned
             ? panel.owned.config.kind
             : undefined);
+        const dataSummary =
+          includeData &&
+          status === 'ready' &&
+          panelState.runtime !== null &&
+          panelState.runtime !== undefined
+            ? summarizeLoadedPanel(panelState.runtime)
+            : undefined;
         return toToolJsonObject({
           id: panel.id,
           kind: 'view',
@@ -181,6 +418,7 @@ export function buildDashboardInspect({
             dashboardField: bindingEntry.dashboardField,
             panelField: bindingEntry.panelField,
           })),
+          ...(dataSummary ? { dataSummary } : {}),
         });
       })
     : undefined;
@@ -217,7 +455,8 @@ export function buildDashboardInspect({
   const output: DashboardInspectOutput = {
     ...base,
     kind: 'dashboard',
-    editable: binding.editable !== false,
+    editable,
+    allowedDraftActions,
     building: snap.building,
     width: boardWidth(draft),
     history: {

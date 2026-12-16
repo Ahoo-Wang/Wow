@@ -174,6 +174,11 @@ export class FilterValues {
     return this.held.has(name);
   }
 
+  /** Whether the host holds the time grouping unit (`hold`). */
+  holdsUnit(): boolean {
+    return this.heldUnit;
+  }
+
   /**
    * 「清空」: every filter the reader holds cleared — a required one back to
    * its default — and the time grouping to its default; what the host holds

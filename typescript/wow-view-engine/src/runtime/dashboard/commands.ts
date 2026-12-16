@@ -279,6 +279,12 @@ export abstract class BoardCommands
   holdFilters(held: HeldFilters | null): Issue[] {
     return this.rules.holdFilters(held);
   }
+  holdsFilter(name: string): boolean {
+    return this.values.holds(name);
+  }
+  holdsTimeGrouping(): boolean {
+    return this.values.holdsUnit();
+  }
   opensOn(
     tab: string | null,
     filters?: DashboardFilters | null,

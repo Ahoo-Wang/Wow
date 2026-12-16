@@ -72,6 +72,7 @@ export function createViewEngineTools(
       registry: options.registry,
       textWords: options.textWords,
       maxOutputBytes: options.maxOutputBytes,
+      allowDashboardDraftEdit: allowDraftEdit,
     }),
     createViewQueryTool({
       registry: options.registry,

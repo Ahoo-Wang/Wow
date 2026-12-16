@@ -171,6 +171,7 @@ export interface AnalysisInspectOutput extends ViewInspectBase {
 export interface DashboardInspectOutput extends ViewInspectBase {
   readonly kind: 'dashboard';
   readonly editable: boolean;
+  readonly allowedDraftActions: readonly string[];
   readonly building: boolean;
   readonly width: 'fixed' | 'full';
   readonly history: { readonly canUndo: boolean; readonly canRedo: boolean };
@@ -184,6 +185,7 @@ export interface DashboardInspectOutput extends ViewInspectBase {
   readonly timeGrouping: {
     readonly units: readonly string[];
     readonly currentUnit: string | null;
+    readonly lockedByHost?: boolean;
   } | null;
   readonly filters: readonly ToolJsonObject[];
   readonly fixedScopeSummary: readonly string[];

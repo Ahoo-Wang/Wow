@@ -41,7 +41,8 @@ const READ_ACTIONS = new Set([
   'open_panel',
 ]);
 
-const EDIT_ACTIONS = new Set([
+/** In-memory draft authoring actions accepted by `dashboard_control`. */
+export const DASHBOARD_EDIT_ACTIONS = [
   'enter_edit',
   'exit_edit',
   'add_panel',
@@ -54,7 +55,9 @@ const EDIT_ACTIONS = new Set([
   'undo',
   'redo',
   'revert',
-]);
+] as const;
+
+const EDIT_ACTIONS: ReadonlySet<string> = new Set(DASHBOARD_EDIT_ACTIONS);
 
 function buildSchema(allowEdit: boolean): ToolSchemaObject {
   const actions = allowEdit
@@ -89,7 +92,58 @@ function buildSchema(allowEdit: boolean): ToolSchemaObject {
       throughRow: { type: 'object' },
       ...(allowEdit
         ? {
-            panelSpec: { type: 'object' },
+            panelSpec: {
+              type: 'object',
+              description:
+                'Panel payload. For add_panel, kind is required: "view" (requires instanceId or owned), "heading"/"markdown" (requires content), "image" (requires safe src; optional alt, fit, href), or "links" (requires items: [{ label, href, description? }]). For update_panel, provide one or more updatable fields.',
+              properties: {
+                kind: {
+                  type: 'string',
+                  enum: ['view', 'heading', 'markdown', 'image', 'links'],
+                },
+                title: { type: 'string' },
+                instanceId: { type: 'string' },
+                owned: {
+                  type: 'object',
+                  properties: {
+                    definitionId: { type: 'string' },
+                    config: { type: 'object' },
+                  },
+                },
+                content: { type: 'string' },
+                src: { type: 'string' },
+                alt: { type: ['string', 'null'] },
+                fit: {
+                  type: ['string', 'null'],
+                  enum: ['contain', 'cover', null],
+                },
+                href: { type: ['string', 'null'] },
+                items: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      label: { type: 'string' },
+                      href: { type: 'string' },
+                      description: { type: 'string' },
+                    },
+                  },
+                },
+                tabId: { type: 'string' },
+                layout: {
+                  type: 'object',
+                  properties: {
+                    x: { type: 'integer', minimum: 0 },
+                    y: { type: 'integer', minimum: 0 },
+                    w: { type: 'integer', minimum: 1, maximum: 24 },
+                    h: { type: 'integer', minimum: 1 },
+                    fixedHeight: { type: 'boolean' },
+                  },
+                },
+                presentation: { type: ['object', 'null'] },
+                click: { type: ['object', 'null'] },
+              },
+            },
             tabSpec: {
               type: 'object',
               additionalProperties: false,
@@ -143,6 +197,55 @@ export interface ControlDashboardDeps {
   readonly registry: ViewToolRegistry;
   readonly allowDraftEdit: boolean;
   readonly textWords?: TextWords;
+}
+
+function handleSetTimeGrouping(
+  runtime: DashboardSurfaceBinding['runtime'],
+  args: Readonly<Record<string, unknown>>,
+): ReturnType<typeof toToolJsonObject> {
+  if (
+    args.timeUnit !== null &&
+    (typeof args.timeUnit !== 'string' || args.timeUnit.trim() === '')
+  ) {
+    return toolError(
+      'invalid_arguments',
+      'action="set_time_grouping" requires timeUnit (a valid unit or null to reset to default).',
+    );
+  }
+  const grouping = runtime.getSnapshot().applied.timeGrouping;
+  if (!grouping) {
+    return toolError(
+      'unsupported',
+      'This dashboard does not declare time grouping.',
+    );
+  }
+  if (runtime.holdsTimeGrouping?.() === true) {
+    return toolError(
+      'forbidden',
+      'Dashboard time grouping is locked by the host and cannot be modified.',
+    );
+  }
+  if (args.timeUnit === null) {
+    runtime.setGroupingUnit(grouping.default);
+    return toToolJsonObject({
+      ok: true,
+      action: 'set_time_grouping',
+      currentUnit: runtime.getSnapshot().filters.unit ?? null,
+    });
+  }
+  if (!(grouping.units as readonly string[]).includes(args.timeUnit)) {
+    return toolError(
+      'validation_failed',
+      `Time grouping unit "${args.timeUnit}" is not supported by this dashboard. Allowed units: ${grouping.units.join(', ')}.`,
+      { allowedUnits: [...grouping.units] },
+    );
+  }
+  runtime.setGroupingUnit(args.timeUnit as AggregationDateUnitName);
+  return toToolJsonObject({
+    ok: true,
+    action: 'set_time_grouping',
+    currentUnit: runtime.getSnapshot().filters.unit ?? null,
+  });
 }
 
 /** Creates the `dashboard_control` tool covering reading mode and optional zero-persistence draft authoring. */
@@ -249,18 +352,7 @@ export function createDashboardControlTool(
       }
 
       if (action === 'set_time_grouping') {
-        if (typeof args.timeUnit !== 'string') {
-          return toolError(
-            'invalid_arguments',
-            'action="set_time_grouping" requires timeUnit.',
-          );
-        }
-        runtime.setGroupingUnit(args.timeUnit as AggregationDateUnitName);
-        return toToolJsonObject({
-          ok: true,
-          action,
-          currentUnit: runtime.getSnapshot().filters.unit ?? null,
-        });
+        return handleSetTimeGrouping(runtime, args);
       }
 
       if (action === 'cross_filter') {

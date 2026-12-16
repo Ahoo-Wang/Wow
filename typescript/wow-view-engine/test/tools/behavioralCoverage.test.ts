@@ -298,6 +298,7 @@ describe('tools behavioral coverage for inspect, drill, manage, form_submit, and
     expect(overview.timeGrouping).toEqual({
       units: ['day', 'month'],
       currentUnit: 'day',
+      lockedByHost: false,
     });
     const panels = overview.panels as {
       id: string;

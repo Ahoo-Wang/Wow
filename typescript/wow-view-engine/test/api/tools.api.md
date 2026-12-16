@@ -933,6 +933,8 @@ export interface DashboardInspectOutput extends ViewInspectBase {
     // (undocumented)
     readonly activeTabId: string | null;
     // (undocumented)
+    readonly allowedDraftActions: readonly string[];
+    // (undocumented)
     readonly building: boolean;
     // (undocumented)
     readonly editable: boolean;
@@ -962,6 +964,7 @@ export interface DashboardInspectOutput extends ViewInspectBase {
     readonly timeGrouping: {
         readonly units: readonly string[];
         readonly currentUnit: string | null;
+        readonly lockedByHost?: boolean;
     } | null;
     // (undocumented)
     readonly width: 'fixed' | 'full';
@@ -1026,6 +1029,8 @@ interface DashboardRuntime extends ViewRuntime<DashboardViewConfig>, DashboardEd
     getSnapshot(): DashboardRuntimeState;
     handOver(panelId: string): HandOver | null;
     holdFilters(held: HeldFilters | null): Issue[];
+    holdsFilter?(name: string): boolean;
+    holdsTimeGrouping?(): boolean;
     panelRuntime(panelId: string): ViewRuntime<DataViewConfig> | null;
     preload(instanceId: string): Promise<void>;
     pressed(panelId: string, row: RecordData): boolean;

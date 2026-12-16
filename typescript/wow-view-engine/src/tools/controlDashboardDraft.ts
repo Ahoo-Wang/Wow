@@ -12,109 +12,27 @@
  */
 
 import type { ToolJsonObject } from '@ahoo-wang/wow-client/dsl';
-import type {
-  DashboardFilterType,
-  FilterValue,
-  PanelClick,
-  PanelLayout,
-  PanelPresentation,
+import {
+  DASHBOARD_FILTER_TYPES,
+  type DashboardFilterType,
+  type FilterValue,
+  type PanelClick,
+  type PanelLayout,
+  type PanelPresentation,
 } from '../model/index.js';
-import type { NewPanel } from '../dashboard/index.js';
-import type { DashboardSurfaceBinding } from './types.js';
+import {
+  buildContentPatch,
+  isSafePanelUrl,
+  validateLayout,
+  validateNewPanel,
+  validatePanelSpecUrls,
+} from './controlDashboardPanelValidation.js';
 import { isRecordObject, toolError, toToolJsonObject } from './text.js';
+import type { DashboardSurfaceBinding } from './types.js';
 
-const MARKDOWN_LINK_RE = /\]\(\s*(?:<([^>]+)>|([^)\s]+))/g;
-const MARKDOWN_REF_DEF_RE = /^\s*\[[^\]]+\]:\s*(?:<([^>]+)>|(\S+))/gm;
-const MARKDOWN_AUTOLINK_RE = /<([a-zA-Z][a-zA-Z0-9+.-]*:[^>]+)>/g;
-const HTML_URL_ATTR_RE =
-  /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+export { isSafePanelUrl };
 
-/**
- * Validates that a dashboard content-panel URL uses only `http:`, `https:`,
- * a relative path, or a hash fragment — rejecting `javascript:`, `vbscript:`,
- * `data:text/html`, `data:image/svg+xml`, and all other non-HTTP schemes.
- */
-export function isSafePanelUrl(raw: string): boolean {
-  // Strip ASCII control characters & trim whitespace so obfuscations like
-  // "java\tscript:..." or " javascript:..." cannot bypass scheme checks.
-  // eslint-disable-next-line no-control-regex
-  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim();
-  if (cleaned === '') return false;
-  if (cleaned.startsWith('#')) return true;
-  if (/^[/\\]{2}/.test(cleaned) || cleaned.startsWith('\\')) return false;
-  if (
-    cleaned.startsWith('/') ||
-    cleaned.startsWith('./') ||
-    cleaned.startsWith('../')
-  ) {
-    return true;
-  }
-  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned);
-  if (schemeMatch) {
-    const scheme = schemeMatch[1].toLowerCase();
-    return scheme === 'http' || scheme === 'https';
-  }
-  // Reject colon before first path/query/hash delimiter (malformed scheme).
-  const firstDelimiter = cleaned.search(/[/?#]/);
-  const head =
-    firstDelimiter === -1 ? cleaned : cleaned.slice(0, firstDelimiter);
-  return !head.includes(':');
-}
-
-function findUnsafeMarkdownUrl(content: string): string | null {
-  for (const regex of [
-    MARKDOWN_LINK_RE,
-    MARKDOWN_REF_DEF_RE,
-    MARKDOWN_AUTOLINK_RE,
-    HTML_URL_ATTR_RE,
-  ]) {
-    regex.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(content)) !== null) {
-      const candidate = match[1] ?? match[2] ?? match[3] ?? '';
-      if (!isSafePanelUrl(candidate)) {
-        return candidate;
-      }
-    }
-  }
-  return null;
-}
-
-function validatePanelSpecUrls(
-  spec: Readonly<Record<string, unknown>>,
-): string | null {
-  if (typeof spec.src === 'string' && !isSafePanelUrl(spec.src)) {
-    return `Unsafe panel image src URL rejected: "${spec.src}". Only http:, https:, relative, or hash URLs are allowed.`;
-  }
-  if (typeof spec.href === 'string' && !isSafePanelUrl(spec.href)) {
-    return `Unsafe panel href URL rejected: "${spec.href}". Only http:, https:, relative, or hash URLs are allowed.`;
-  }
-  if (Array.isArray(spec.items)) {
-    for (const item of spec.items) {
-      if (
-        isRecordObject(item) &&
-        typeof item.href === 'string' &&
-        !isSafePanelUrl(item.href)
-      ) {
-        return `Unsafe link panel item href URL rejected: "${item.href}". Only http:, https:, relative, or hash URLs are allowed.`;
-      }
-    }
-  }
-  if (
-    isRecordObject(spec.click) &&
-    typeof spec.click.url === 'string' &&
-    !isSafePanelUrl(spec.click.url)
-  ) {
-    return `Unsafe panel click url rejected: "${spec.click.url}". Only http:, https:, relative, or hash URLs are allowed.`;
-  }
-  if (typeof spec.content === 'string') {
-    const bad = findUnsafeMarkdownUrl(spec.content);
-    if (bad !== null) {
-      return `Unsafe URL in markdown content rejected: "${bad}". Only http:, https:, relative, or hash URLs are allowed.`;
-    }
-  }
-  return null;
-}
+const FILTER_TYPE_SET: ReadonlySet<string> = new Set(DASHBOARD_FILTER_TYPES);
 
 function handlePanelDraftEdit(
   binding: DashboardSurfaceBinding,
@@ -122,6 +40,8 @@ function handlePanelDraftEdit(
   args: ToolJsonObject,
 ): ToolJsonObject | null {
   const runtime = binding.runtime;
+  const draft = runtime.getSnapshot().draft;
+
   if (action === 'add_panel') {
     const spec = isRecordObject(args.panelSpec) ? args.panelSpec : null;
     if (!spec) {
@@ -134,9 +54,23 @@ function handlePanelDraftEdit(
     if (urlError) {
       return toolError('invalid_arguments', urlError);
     }
+    const validated = validateNewPanel(spec);
+    if (!validated.ok) {
+      return toolError('invalid_arguments', validated.message);
+    }
+    if (
+      typeof args.tabId === 'string' &&
+      draft.tabs.length > 0 &&
+      !draft.tabs.some(tab => tab.id === args.tabId)
+    ) {
+      return toolError(
+        'not_found',
+        `Tab "${args.tabId}" was not found on dashboard "${binding.targetId}".`,
+      );
+    }
     const placement =
       typeof args.tabId === 'string' ? { tab: args.tabId } : undefined;
-    const panelId = runtime.addPanel(spec as unknown as NewPanel, placement);
+    const panelId = runtime.addPanel(validated.panel, placement);
     if (!panelId) {
       return toolError(
         'refused',
@@ -155,49 +89,99 @@ function handlePanelDraftEdit(
         'action="update_panel" requires panelId and panelSpec.',
       );
     }
+    const existing = draft.panels.find(entry => entry.id === panelId);
+    if (!existing) {
+      return toolError(
+        'not_found',
+        `Panel "${panelId}" was not found on dashboard "${binding.targetId}".`,
+      );
+    }
     const urlError = validatePanelSpecUrls(spec);
     if (urlError) {
       return toolError('invalid_arguments', urlError);
     }
-    if (typeof spec.title === 'string')
-      runtime.renamePanel(panelId, spec.title);
-    if (typeof spec.tabId === 'string') {
-      runtime.movePanelToTab(panelId, spec.tabId);
+    if (spec.tabId !== undefined) {
+      if (typeof spec.tabId !== 'string' || spec.tabId.trim() === '') {
+        return toolError(
+          'invalid_arguments',
+          'panelSpec.tabId must be a non-empty string.',
+        );
+      }
+      if (!draft.tabs.some(tab => tab.id === spec.tabId)) {
+        return toolError(
+          'not_found',
+          `Tab "${spec.tabId}" was not found on dashboard "${binding.targetId}".`,
+        );
+      }
     }
-    if (isRecordObject(spec.layout)) {
-      runtime.place(panelId, spec.layout as unknown as PanelLayout);
+    let validatedLayout: PanelLayout | undefined;
+    if (spec.layout !== undefined) {
+      const checked = validateLayout(spec.layout);
+      if (!checked.ok) {
+        return toolError('invalid_arguments', checked.message);
+      }
+      validatedLayout = checked.layout;
     }
-    if (spec.presentation !== undefined) {
+    const contentResult = buildContentPatch(existing, spec);
+    if (!contentResult.ok) {
+      return toolError(contentResult.code, contentResult.message);
+    }
+
+    const hasTitle = typeof spec.title === 'string';
+    const hasTabId = typeof spec.tabId === 'string';
+    const hasPresentation = spec.presentation !== undefined;
+    const hasClick = spec.click !== undefined;
+    const hasInstanceId = typeof spec.instanceId === 'string';
+    if (
+      !hasTitle &&
+      !hasTabId &&
+      validatedLayout === undefined &&
+      !hasPresentation &&
+      !hasClick &&
+      !hasInstanceId &&
+      !contentResult.hasContentChange
+    ) {
+      return toolError(
+        'invalid_arguments',
+        'panelSpec must include at least one updatable field (title, tabId, layout, presentation, click, instanceId, content, src, alt, fit, href, or items).',
+      );
+    }
+
+    if (hasTitle) runtime.renamePanel(panelId, spec.title as string);
+    if (hasTabId) runtime.movePanelToTab(panelId, spec.tabId);
+    if (validatedLayout !== undefined) runtime.place(panelId, validatedLayout);
+    if (hasPresentation) {
       runtime.setPresentation(
         panelId,
         spec.presentation as unknown as PanelPresentation | null,
       );
     }
-    if (spec.click !== undefined) {
+    if (hasClick) {
       runtime.setPanelClick(
         panelId,
         spec.click as unknown as PanelClick | null,
       );
     }
-    if (typeof spec.instanceId === 'string') {
-      runtime.replacePanelView(panelId, spec.instanceId);
+    if (hasInstanceId) {
+      runtime.replacePanelView(panelId, spec.instanceId as string);
     }
-    if (
-      typeof spec.content === 'string' ||
-      typeof spec.src === 'string' ||
-      Array.isArray(spec.items)
-    ) {
-      runtime.editPanelContent(panelId, spec);
+    if (contentResult.hasContentChange) {
+      runtime.editPanelContent(panelId, contentResult.patch);
     }
     return toToolJsonObject({ ok: true, action, panelId });
   }
 
   if (action === 'remove_panel') {
     const panelId = typeof args.panelId === 'string' ? args.panelId : '';
-    if (!panelId) {
+    if (!panelId)
       return toolError(
         'invalid_arguments',
         'action="remove_panel" requires panelId.',
+      );
+    if (!draft.panels.some(entry => entry.id === panelId)) {
+      return toolError(
+        'not_found',
+        `Panel "${panelId}" was not found on dashboard "${binding.targetId}".`,
       );
     }
     runtime.removePanel(panelId);
@@ -206,16 +190,14 @@ function handlePanelDraftEdit(
 
   if (action === 'duplicate_panel') {
     const panelId = typeof args.panelId === 'string' ? args.panelId : '';
-    if (!panelId) {
+    if (!panelId)
       return toolError(
         'invalid_arguments',
         'action="duplicate_panel" requires panelId.',
       );
-    }
     const copyId = runtime.duplicatePanel(panelId);
-    if (!copyId) {
+    if (!copyId)
       return toolError('refused', `Could not duplicate panel "${panelId}".`);
-    }
     return toToolJsonObject({
       ok: true,
       action,
@@ -227,120 +209,259 @@ function handlePanelDraftEdit(
   return null;
 }
 
-function handleTabOrFilterDraftEdit(
+function handleTabDraftEdit(
   binding: DashboardSurfaceBinding,
-  action: string,
   args: ToolJsonObject,
 ): ToolJsonObject {
   const runtime = binding.runtime;
-  if (action === 'manage_tab') {
-    const tabSpec = isRecordObject(args.tabSpec) ? args.tabSpec : null;
-    if (!tabSpec || typeof tabSpec.op !== 'string') {
-      return toolError(
-        'invalid_arguments',
-        'action="manage_tab" requires tabSpec { op, ... }.',
-      );
-    }
-    if (tabSpec.op === 'add') {
-      const title = typeof tabSpec.title === 'string' ? tabSpec.title : '';
-      const id = runtime.addTab(title, 'Overview');
-      if (!id) return toolError('refused', 'Could not add dashboard tab.');
-      return toToolJsonObject({ ok: true, action, op: 'add', tabId: id });
-    }
-    const tabId = typeof tabSpec.tabId === 'string' ? tabSpec.tabId : '';
-    if (!tabId) {
-      return toolError(
-        'invalid_arguments',
-        `tabSpec.op="${tabSpec.op}" requires tabId.`,
-      );
-    }
-    if (tabSpec.op === 'rename' && typeof tabSpec.title === 'string') {
-      runtime.renameTab(tabId, tabSpec.title);
-    } else if (tabSpec.op === 'move' && typeof tabSpec.toIndex === 'number') {
-      runtime.moveTab(tabId, Math.floor(tabSpec.toIndex));
-    } else if (tabSpec.op === 'remove') {
-      runtime.removeTab(tabId);
-    }
-    return toToolJsonObject({ ok: true, action, op: tabSpec.op, tabId });
+  const draft = runtime.getSnapshot().draft;
+  const tabSpec = isRecordObject(args.tabSpec) ? args.tabSpec : null;
+  if (!tabSpec || typeof tabSpec.op !== 'string') {
+    return toolError(
+      'invalid_arguments',
+      'action="manage_tab" requires tabSpec { op, ... }.',
+    );
   }
-
-  if (action === 'manage_filter') {
-    const spec = isRecordObject(args.filterSpec) ? args.filterSpec : null;
-    if (!spec || typeof spec.op !== 'string') {
+  if (tabSpec.op === 'add') {
+    const title = typeof tabSpec.title === 'string' ? tabSpec.title : '';
+    const id = runtime.addTab(title, 'Overview');
+    if (!id) return toolError('refused', 'Could not add dashboard tab.');
+    return toToolJsonObject({
+      ok: true,
+      action: 'manage_tab',
+      op: 'add',
+      tabId: id,
+    });
+  }
+  if (
+    tabSpec.op !== 'rename' &&
+    tabSpec.op !== 'move' &&
+    tabSpec.op !== 'remove'
+  ) {
+    return toolError(
+      'invalid_arguments',
+      `Unsupported tabSpec.op "${tabSpec.op}". Expected one of: add, rename, move, remove.`,
+    );
+  }
+  const tabId = typeof tabSpec.tabId === 'string' ? tabSpec.tabId : '';
+  if (!tabId) {
+    return toolError(
+      'invalid_arguments',
+      `tabSpec.op="${tabSpec.op}" requires tabId.`,
+    );
+  }
+  if (!draft.tabs.some(tab => tab.id === tabId)) {
+    return toolError(
+      'not_found',
+      `Tab "${tabId}" was not found on dashboard "${binding.targetId}".`,
+    );
+  }
+  if (tabSpec.op === 'rename') {
+    if (typeof tabSpec.title !== 'string' || tabSpec.title.trim() === '') {
       return toolError(
         'invalid_arguments',
-        'action="manage_filter" requires filterSpec { op, ... }.',
+        'tabSpec.op="rename" requires a non-empty string "title".',
       );
     }
-    if (spec.op === 'add') {
-      const labelText =
-        typeof spec.label === 'string'
-          ? spec.label
-          : typeof spec.name === 'string'
-            ? spec.name
-            : 'Filter';
-      const name = runtime.addFilter({
-        label: labelText,
-        type: (typeof spec.type === 'string'
-          ? spec.type
-          : 'text') as DashboardFilterType,
-      });
-      if (!name) return toolError('refused', 'Could not add dashboard filter.');
-      return toToolJsonObject({
-        ok: true,
-        action,
-        op: 'add',
-        filterName: name,
-      });
-    }
-    const name = typeof spec.name === 'string' ? spec.name : '';
-    if (!name) {
-      return toolError(
-        'invalid_arguments',
-        `filterSpec.op="${spec.op}" requires filterSpec.name.`,
-      );
-    }
-    if (spec.op === 'rename' && typeof spec.label === 'string') {
-      runtime.renameFilter(name, spec.label);
-    } else if (spec.op === 'retype' && typeof spec.type === 'string') {
-      runtime.retypeFilter(name, spec.type as DashboardFilterType);
-    } else if (spec.op === 'update') {
-      if (spec.defaultValue !== undefined) {
-        runtime.setFilterDefault(name, spec.defaultValue as FilterValue | null);
-      }
-      if (typeof spec.required === 'boolean') {
-        runtime.setFilterRequired(name, spec.required);
-      }
-      if (typeof spec.multiple === 'boolean') {
-        runtime.setFilterMultiple(name, spec.multiple);
-      }
-    } else if (
-      spec.op === 'bind' &&
-      typeof spec.panelId === 'string' &&
-      typeof spec.panelField === 'string'
+    runtime.renameTab(tabId, tabSpec.title);
+  } else if (tabSpec.op === 'move') {
+    if (
+      typeof tabSpec.toIndex !== 'number' ||
+      !Number.isFinite(tabSpec.toIndex) ||
+      tabSpec.toIndex < 0
     ) {
-      const connected = runtime.bindPanel(name, spec.panelId, spec.panelField);
-      return toToolJsonObject({
-        ok: true,
-        action,
-        op: 'bind',
-        filterName: name,
-        connectedPanels: connected,
-      });
-    } else if (spec.op === 'unbind' && typeof spec.panelId === 'string') {
-      runtime.unbindPanels(name, [spec.panelId], { byHand: true });
-    } else if (spec.op === 'remove') {
-      runtime.removeFilter(name);
+      return toolError(
+        'invalid_arguments',
+        'tabSpec.op="move" requires a non-negative integer "toIndex".',
+      );
+    }
+    runtime.moveTab(tabId, Math.floor(tabSpec.toIndex));
+  } else {
+    if (draft.tabs.length <= 1) {
+      return toolError(
+        'refused',
+        'Cannot remove the last remaining tab on a dashboard.',
+      );
+    }
+    runtime.removeTab(tabId);
+  }
+  return toToolJsonObject({
+    ok: true,
+    action: 'manage_tab',
+    op: tabSpec.op,
+    tabId,
+  });
+}
+
+function handleFilterDraftEdit(
+  binding: DashboardSurfaceBinding,
+  args: ToolJsonObject,
+): ToolJsonObject {
+  const runtime = binding.runtime;
+  const draft = runtime.getSnapshot().draft;
+  const spec = isRecordObject(args.filterSpec) ? args.filterSpec : null;
+  if (!spec || typeof spec.op !== 'string') {
+    return toolError(
+      'invalid_arguments',
+      'action="manage_filter" requires filterSpec { op, ... }.',
+    );
+  }
+  if (spec.op === 'add') {
+    if (
+      spec.type !== undefined &&
+      (typeof spec.type !== 'string' || !FILTER_TYPE_SET.has(spec.type))
+    ) {
+      return toolError(
+        'invalid_arguments',
+        `Invalid filterSpec.type "${typeof spec.type === 'string' ? spec.type : typeof spec.type}". Expected one of: ${DASHBOARD_FILTER_TYPES.join(', ')}.`,
+      );
+    }
+    const labelText =
+      typeof spec.label === 'string'
+        ? spec.label
+        : typeof spec.name === 'string'
+          ? spec.name
+          : 'Filter';
+    const name = runtime.addFilter({
+      label: labelText,
+      type: (typeof spec.type === 'string'
+        ? spec.type
+        : 'text') as DashboardFilterType,
+    });
+    if (!name) return toolError('refused', 'Could not add dashboard filter.');
+    if (typeof spec.multiple === 'boolean') {
+      runtime.setFilterMultiple(name, spec.multiple);
+    }
+    if (spec.defaultValue !== undefined) {
+      runtime.setFilterDefault(name, spec.defaultValue as FilterValue | null);
+    }
+    if (typeof spec.required === 'boolean') {
+      runtime.setFilterRequired(name, spec.required);
     }
     return toToolJsonObject({
       ok: true,
-      action,
-      op: spec.op,
+      action: 'manage_filter',
+      op: 'add',
       filterName: name,
     });
   }
-
-  return toolError('invalid_arguments', `Unsupported edit action "${action}".`);
+  if (
+    spec.op !== 'rename' &&
+    spec.op !== 'retype' &&
+    spec.op !== 'update' &&
+    spec.op !== 'bind' &&
+    spec.op !== 'unbind' &&
+    spec.op !== 'remove'
+  ) {
+    return toolError(
+      'invalid_arguments',
+      `Unsupported filterSpec.op "${spec.op}". Expected one of: add, rename, retype, update, bind, unbind, remove.`,
+    );
+  }
+  const name = typeof spec.name === 'string' ? spec.name : '';
+  if (!name) {
+    return toolError(
+      'invalid_arguments',
+      `filterSpec.op="${spec.op}" requires filterSpec.name.`,
+    );
+  }
+  if (!draft.fields.some(field => field.name === name)) {
+    return toolError(
+      'not_found',
+      `Dashboard filter "${name}" was not found on dashboard "${binding.targetId}".`,
+    );
+  }
+  if (spec.op === 'rename') {
+    if (typeof spec.label !== 'string' || spec.label.trim() === '') {
+      return toolError(
+        'invalid_arguments',
+        'filterSpec.op="rename" requires a non-empty string "label".',
+      );
+    }
+    runtime.renameFilter(name, spec.label);
+  } else if (spec.op === 'retype') {
+    if (typeof spec.type !== 'string' || !FILTER_TYPE_SET.has(spec.type)) {
+      return toolError(
+        'invalid_arguments',
+        `filterSpec.op="retype" requires a valid type (${DASHBOARD_FILTER_TYPES.join(', ')}).`,
+      );
+    }
+    runtime.retypeFilter(name, spec.type as DashboardFilterType);
+  } else if (spec.op === 'update') {
+    const hasDefault = spec.defaultValue !== undefined;
+    const hasRequired = typeof spec.required === 'boolean';
+    const hasMultiple = typeof spec.multiple === 'boolean';
+    if (!hasDefault && !hasRequired && !hasMultiple) {
+      return toolError(
+        'invalid_arguments',
+        'filterSpec.op="update" requires at least one of defaultValue, required, or multiple.',
+      );
+    }
+    if (hasMultiple) {
+      runtime.setFilterMultiple(name, spec.multiple as boolean);
+    }
+    if (hasDefault) {
+      runtime.setFilterDefault(name, spec.defaultValue as FilterValue | null);
+    }
+    if (hasRequired) {
+      runtime.setFilterRequired(name, spec.required as boolean);
+    }
+  } else if (spec.op === 'bind') {
+    if (
+      typeof spec.panelId !== 'string' ||
+      spec.panelId.trim() === '' ||
+      typeof spec.panelField !== 'string' ||
+      spec.panelField.trim() === ''
+    ) {
+      return toolError(
+        'invalid_arguments',
+        'filterSpec.op="bind" requires non-empty string "panelId" and "panelField".',
+      );
+    }
+    const targetPanel = draft.panels.find(entry => entry.id === spec.panelId);
+    if (!targetPanel) {
+      return toolError(
+        'not_found',
+        `Panel "${spec.panelId}" was not found on dashboard "${binding.targetId}".`,
+      );
+    }
+    if (targetPanel.kind !== 'view') {
+      return toolError(
+        'unsupported',
+        `Panel "${spec.panelId}" is a static content panel and cannot be bound to a filter.`,
+      );
+    }
+    const connected = runtime.bindPanel(name, spec.panelId, spec.panelField);
+    return toToolJsonObject({
+      ok: true,
+      action: 'manage_filter',
+      op: 'bind',
+      filterName: name,
+      connectedPanels: connected,
+    });
+  } else if (spec.op === 'unbind') {
+    if (typeof spec.panelId !== 'string' || spec.panelId.trim() === '') {
+      return toolError(
+        'invalid_arguments',
+        'filterSpec.op="unbind" requires a non-empty string "panelId".',
+      );
+    }
+    if (!draft.panels.some(entry => entry.id === spec.panelId)) {
+      return toolError(
+        'not_found',
+        `Panel "${spec.panelId}" was not found on dashboard "${binding.targetId}".`,
+      );
+    }
+    runtime.unbindPanels(name, [spec.panelId], { byHand: true });
+  } else {
+    runtime.removeFilter(name);
+  }
+  return toToolJsonObject({
+    ok: true,
+    action: 'manage_filter',
+    op: spec.op,
+    filterName: name,
+  });
 }
 
 /** Handles in-memory draft editing commands for `dashboard_control`. */
@@ -350,13 +471,10 @@ export function handleDraftEdit(
   args: ToolJsonObject,
 ): ToolJsonObject {
   const runtime = binding.runtime;
-  if (action === 'enter_edit') {
-    runtime.setBuilding(true);
-    return toToolJsonObject({ ok: true, action, building: true });
-  }
-  if (action === 'exit_edit') {
-    runtime.setBuilding(false);
-    return toToolJsonObject({ ok: true, action, building: false });
+  if (action === 'enter_edit' || action === 'exit_edit') {
+    const building = action === 'enter_edit';
+    runtime.setBuilding(building);
+    return toToolJsonObject({ ok: true, action, building });
   }
   if (action === 'revert') {
     runtime.revert();
@@ -384,11 +502,7 @@ export function handleDraftEdit(
       history: runtime.getSnapshot().history,
     });
   }
-
-  if (!runtime.getSnapshot().building) {
-    runtime.setBuilding(true);
-  }
-
+  if (!runtime.getSnapshot().building) runtime.setBuilding(true);
   if (action === 'set_width') {
     if (args.width !== 'fixed' && args.width !== 'full') {
       return toolError(
@@ -400,8 +514,10 @@ export function handleDraftEdit(
     return toToolJsonObject({ ok: true, action, width: args.width });
   }
 
+  if (action === 'manage_tab') return handleTabDraftEdit(binding, args);
+  if (action === 'manage_filter') return handleFilterDraftEdit(binding, args);
   return (
     handlePanelDraftEdit(binding, action, args) ??
-    handleTabOrFilterDraftEdit(binding, action, args)
+    toolError('invalid_arguments', `Unsupported edit action "${action}".`)
   );
 }

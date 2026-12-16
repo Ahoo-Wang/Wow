@@ -152,11 +152,169 @@ function errorCodeForHttpStatus(
   return 'failed';
 }
 
+class LocalModelNotFoundError extends Error {
+  readonly status = 404;
+  readonly hints?: readonly string[];
+  readonly details?: ToolJsonValue;
+
+  constructor(
+    message: string,
+    options?: {
+      readonly hints?: readonly string[];
+      readonly details?: ToolJsonValue;
+    },
+  ) {
+    super(message);
+    this.name = 'LocalModelNotFoundError';
+    this.hints = options?.hints;
+    this.details = options?.details;
+  }
+}
+
+/**
+ * Strips a redundant `${context}.` prefix from a model or dataset name (for
+ * example `context: 'crm', name: 'crm.sales_pipeline_funnel'` ->
+ * `'sales_pipeline_funnel'`) while keeping unprefixed and cross-context names
+ * unchanged.
+ */
+export function normalizeModelName(context: string, name: string): string {
+  const trimmedContext = context.trim();
+  const trimmedName = name.trim();
+  const prefix = `${trimmedContext}.`;
+  if (
+    trimmedContext !== '' &&
+    trimmedName.startsWith(prefix) &&
+    trimmedName.length > prefix.length
+  ) {
+    return trimmedName.slice(prefix.length);
+  }
+  return trimmedName;
+}
+
+function singularizeToken(value: string): string {
+  if (value.length > 4 && value.endsWith('ies')) {
+    return `${value.slice(0, -3)}y`;
+  }
+  if (value.length > 4 && /(?:ses|xes|zes|ches|shes)$/.test(value)) {
+    return value.slice(0, -2);
+  }
+  if (value.length > 3 && value.endsWith('s') && !value.endsWith('ss')) {
+    return value.slice(0, -1);
+  }
+  return value;
+}
+
+function canonicalToken(value: string): string {
+  return singularizeToken(value.toLowerCase().replace(/[-_\s]+/g, ''));
+}
+
+function editDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i += 1) {
+    const curr = new Array<number>(n + 1);
+    curr[0] = i;
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    prev = curr;
+  }
+  return prev[n];
+}
+
+interface ModelCandidate {
+  readonly context: string;
+  readonly name: string;
+}
+
+function buildMissingModelError(
+  serviceName: string,
+  kind: WowCatalogModelKind,
+  context: string,
+  name: string,
+  candidates: readonly ModelCandidate[],
+): LocalModelNotFoundError {
+  const needle = canonicalToken(name);
+  const scored: {
+    readonly candidate: ModelCandidate;
+    readonly score: number;
+  }[] = [];
+  for (const candidate of candidates) {
+    const token = canonicalToken(candidate.name);
+    const sameContext = candidate.context === context;
+    let score: number | undefined;
+    if (token === needle) {
+      score = sameContext ? 0 : 1;
+    } else if (
+      needle.length >= 2 &&
+      (token.includes(needle) || needle.includes(token))
+    ) {
+      score = sameContext ? 2 : 3;
+    } else {
+      const dist = editDistance(needle, token);
+      if (dist <= 3) {
+        score = (sameContext ? 2 : 4) + dist;
+      }
+    }
+    if (score !== undefined) {
+      scored.push({ candidate, score });
+    }
+  }
+  scored.sort(
+    (left, right) =>
+      left.score - right.score ||
+      left.candidate.context.localeCompare(right.candidate.context) ||
+      left.candidate.name.localeCompare(right.candidate.name),
+  );
+  const top = scored.slice(0, 3).map(entry => entry.candidate);
+  const formatSuggestion = (entry: ModelCandidate): string =>
+    entry.context === context
+      ? `"${entry.name}"`
+      : `"${entry.context}.${entry.name}"`;
+
+  const hints: string[] = [];
+  let message = `Model "${context}.${name}" (${kind}) was not found in service "${serviceName}".`;
+  if (top.length > 0) {
+    const suggestionText = top.map(formatSuggestion).join(', ');
+    message = `${message} Did you mean ${suggestionText}?`;
+    hints.push(`Did you mean ${suggestionText}?`);
+  }
+  const inContext = candidates.filter(entry => entry.context === context);
+  const listed = (inContext.length > 0 ? inContext : candidates).slice(0, 10);
+  if (listed.length > 0) {
+    const label = kind === 'dataset' ? 'datasets' : 'aggregates';
+    const scopeLabel =
+      inContext.length > 0
+        ? `in context "${context}"`
+        : `in service "${serviceName}"`;
+    hints.push(
+      `Available ${label} ${scopeLabel}: ${listed
+        .map(entry =>
+          inContext.length > 0 ? entry.name : `${entry.context}.${entry.name}`,
+        )
+        .join(', ')}.`,
+    );
+  }
+  return new LocalModelNotFoundError(message, {
+    ...(hints.length > 0 ? { hints } : {}),
+    details: toToolJsonValue({
+      availableTargets: listed.map(entry => ({
+        kind,
+        context: entry.context,
+        name: entry.name,
+      })),
+    }),
+  });
+}
+
 /**
  * Whether an error represents a degradable gateway/service access denial or
  * missing endpoint (`HTTP 403`, `HTTP 404`, or a Wow not-found problem).
  */
 export function isDegradableCatalogError(error: unknown): boolean {
+  if (error instanceof LocalModelNotFoundError) return true;
   const status = httpStatusOf(error);
   return status === 403 || status === 404 || isNotFoundProblem(error);
 }
@@ -171,7 +329,10 @@ export function buildDegradedItem(
   error: unknown,
   target?: string,
 ): WowCatalogDegradedItem {
-  const status = httpStatusOf(error);
+  const status =
+    error instanceof LocalModelNotFoundError
+      ? error.status
+      : httpStatusOf(error);
   const formatted = formatClientError(error);
   const reason: WowCatalogDegradedItem['reason'] =
     status === 403
@@ -208,22 +369,23 @@ export function modelAccessSubject(
   service: string,
   target: WowModelTarget,
 ): WowCatalogAccessSubject {
+  const normalizedName = normalizeModelName(target.context, target.name);
   if (target.kind === 'dataset') {
     return {
       kind: 'dataset',
       service,
       context: target.context,
-      name: target.name,
-      id: `${target.context}.${target.name}`,
+      name: normalizedName,
+      id: `${target.context}.${normalizedName}`,
     };
   }
   return {
     kind: 'aggregate',
     service,
     context: target.context,
-    aggregate: target.name,
-    name: target.name,
-    id: `${target.context}.${target.name}`,
+    aggregate: normalizedName,
+    name: normalizedName,
+    id: `${target.context}.${normalizedName}`,
   };
 }
 
@@ -234,6 +396,12 @@ export function formatClientError(
 ): WowToolErrorOutput {
   if (signal?.aborted) {
     return toolError('aborted', 'The operation was cancelled.');
+  }
+  if (error instanceof LocalModelNotFoundError) {
+    return toolError('not_found', error.message, {
+      hints: error.hints,
+      details: error.details,
+    });
   }
   if (isCommandRejectedError(error)) {
     const violationText = violationsMessage(error);
@@ -590,24 +758,29 @@ export class ServiceRegistry {
     context: string,
     name: string,
   ): QueryModelClient<Record<string, unknown>> {
+    const normalizedName = normalizeModelName(context, name);
     const clientOpts = this.clientOptionsOf(this.services[serviceName]);
     if (kind === 'snapshot') {
       return new SnapshotQueryClient(
-        { context, name },
+        { context, name: normalizedName },
         clientOpts,
       ) as unknown as QueryModelClient<Record<string, unknown>>;
     }
     if (kind === 'events') {
       return new EventQueryClient(
-        { context, name },
+        { context, name: normalizedName },
         clientOpts,
       ) as unknown as QueryModelClient<Record<string, unknown>>;
     }
     const datasets = new DatasetClient(clientOpts);
     const entry = this.datasetLists
       .get(serviceName)
-      ?.datasets.find(d => d.context === context && d.dataset === name);
-    return entry ? datasets.fromEntry(entry) : datasets.dataset(context, name);
+      ?.datasets.find(
+        d => d.context === context && d.dataset === normalizedName,
+      );
+    return entry
+      ? datasets.fromEntry(entry)
+      : datasets.dataset(context, normalizedName);
   }
 
   /** Fetches and caches a {@link QueryModelDescriptor} via `ETag` / `If-None-Match`. */
@@ -618,9 +791,56 @@ export class ServiceRegistry {
     name: string,
     signal?: AbortSignal,
   ): Promise<QueryModelDescriptor> {
-    const cacheKey = `${serviceName}:${kind}:${context}:${name}`;
+    const normalizedName = normalizeModelName(context, name);
+    if (kind === 'snapshot' || kind === 'events') {
+      const manifest = this.manifests.get(serviceName);
+      if (manifest !== undefined) {
+        const ctx = manifest.contexts.find(item => item.name === context);
+        const agg = ctx?.aggregates.find(item => item.name === normalizedName);
+        if (!agg) {
+          throw buildMissingModelError(
+            serviceName,
+            kind,
+            context,
+            normalizedName,
+            manifest.contexts.flatMap(item =>
+              item.aggregates.map(entry => ({
+                context: item.name,
+                name: entry.name,
+              })),
+            ),
+          );
+        }
+      }
+    } else {
+      const cachedDatasets = this.datasetLists.get(serviceName);
+      if (cachedDatasets !== undefined) {
+        const found = cachedDatasets.datasets.find(
+          entry =>
+            entry.context === context && entry.dataset === normalizedName,
+        );
+        if (!found) {
+          throw buildMissingModelError(
+            serviceName,
+            'dataset',
+            context,
+            normalizedName,
+            cachedDatasets.datasets.map(entry => ({
+              context: entry.context,
+              name: entry.dataset,
+            })),
+          );
+        }
+      }
+    }
+    const cacheKey = `${serviceName}:${kind}:${context}:${normalizedName}`;
     const cached = this.descriptors.get(cacheKey);
-    const client = this.queryClientOf(serviceName, kind, context, name);
+    const client = this.queryClientOf(
+      serviceName,
+      kind,
+      context,
+      normalizedName,
+    );
     const result = await client.describe(cached?.version, { signal });
     if (result.notModified) {
       if (cached !== undefined) return cached.descriptor;
@@ -642,8 +862,10 @@ export class ServiceRegistry {
     context: string,
     name: string,
   ): QueryModelDescriptor | undefined {
-    return this.descriptors.get(`${serviceName}:${kind}:${context}:${name}`)
-      ?.descriptor;
+    const normalizedName = normalizeModelName(context, name);
+    return this.descriptors.get(
+      `${serviceName}:${kind}:${context}:${normalizedName}`,
+    )?.descriptor;
   }
 
   /**
