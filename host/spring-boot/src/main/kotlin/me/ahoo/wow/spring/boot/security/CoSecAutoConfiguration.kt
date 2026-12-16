@@ -40,6 +40,7 @@ import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
 import me.ahoo.wow.spring.boot.http.AccessResolveCallerResolver
 import me.ahoo.wow.spring.boot.http.ForwardedHeadersFilter
 import org.springframework.beans.factory.ListableBeanFactory
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.autoconfigure.AutoConfiguration
@@ -54,7 +55,10 @@ import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Import
 import org.springframework.core.type.AnnotatedTypeMetadata
 import org.springframework.util.ClassUtils
+import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.server.WebFilter
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Wires CoSec into the host when the application has wow-cosec and CoSec's WebFlux module: the host
@@ -99,13 +103,22 @@ class CoSecAutoConfiguration {
 
     /**
      * Parses forwarded `CoSec-Identity` headers on the internal `POST /wow/internal/access/resolve` route, which runs
-     * outside CoSec's public WebFlux filter chain.
+     * outside CoSec's public WebFlux filter chain, and passes the parsed caller through any host
+     * [DecoratingCallerResolver] chain wrapping [CoSecCallerResolver] so application-derived claims match public
+     * routes.
      */
     @Bean
     @ConditionalOnProperty(COSEC_ENABLED, havingValue = "true", matchIfMissing = true)
     @InternalWowApi
-    fun wowCoSecAccessResolveCallerResolver(properties: WowProperties): AccessResolveCallerResolver =
-        AccessResolveCallerResolver(CoSecIdentityCallerResolver(callerOptions(properties)))
+    fun wowCoSecAccessResolveCallerResolver(
+        properties: WowProperties,
+        callerResolver: ObjectProvider<CallerResolver>,
+    ): AccessResolveCallerResolver = AccessResolveCallerResolver(
+        CoSecAccessResolveCallerResolver(
+            identity = CoSecIdentityCallerResolver(callerOptions(properties)),
+            primary = { callerResolver.ifAvailable },
+        ),
+    )
 
     /**
      * Preserves an incoming `CoSec-Identity` header in [me.ahoo.wow.client.ForwardedHeaders] while CoSec is active so
@@ -298,5 +311,32 @@ internal const val COSEC_MODULE = "me.ahoo.wow.cosec.CoSecCallerResolver"
 
 /** A class of CoSec's WebFlux module, which wow-cosec reads the resolved security context from. */
 internal const val COSEC_WEBFLUX = "me.ahoo.cosec.webflux.ServerWebExchanges"
+
+@OptIn(ExperimentalWowApi::class, InternalWowApi::class)
+private class CoSecAccessResolveCallerResolver(
+    private val identity: CoSecIdentityCallerResolver,
+    private val primary: () -> CallerResolver?,
+) : CallerResolver {
+    override suspend fun resolve(request: ServerRequest): Caller? {
+        val parsed = identity.resolve(request) ?: return null
+        val resolver = primary()
+        if (resolver !is DecoratingCallerResolver || !decoratesCoSec(resolver)) {
+            return parsed
+        }
+        return CoSecCallerResolver.withPreResolvedCaller(request, parsed) {
+            resolver.resolve(request)
+        }
+    }
+
+    private fun decoratesCoSec(resolver: DecoratingCallerResolver): Boolean {
+        val seen = Collections.newSetFromMap(IdentityHashMap<CallerResolver, Boolean>())
+        var current: CallerResolver? = resolver
+        while (current != null && seen.add(current)) {
+            if (current is CoSecCallerResolver) return true
+            current = (current as? DecoratingCallerResolver)?.decorated
+        }
+        return false
+    }
+}
 
 private val logger = KotlinLogging.logger {}

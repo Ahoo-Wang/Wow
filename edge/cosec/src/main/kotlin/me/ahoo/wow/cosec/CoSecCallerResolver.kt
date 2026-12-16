@@ -93,7 +93,8 @@ class CoSecCallerOptions @InternalWowApi constructor(
 @ExperimentalWowApi
 class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerOptions()) : CallerResolver {
     override suspend fun resolve(request: ServerRequest): Caller? =
-        request.exchange().securityContextOrNull()?.let(::callerOf)
+        (request.attributes()[PRE_RESOLVED_CALLER_ATTRIBUTE] as? Caller)
+            ?: request.exchange().securityContextOrNull()?.let(::callerOf)
 
     /**
      * The caller of [context]; null when it is anonymous, its principal's id is blank, or not one CoSec's pipeline
@@ -138,6 +139,34 @@ class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerO
     companion object {
         /** The attributes a caller holds from CoSec itself, which no attribute of the principal takes. */
         private val RESERVED = setOf(Caller.ROLES, Caller.APP)
+
+        private const val PRE_RESOLVED_CALLER_ATTRIBUTE =
+            "me.ahoo.wow.cosec.CoSecCallerResolver.PRE_RESOLVED_CALLER"
+
+        /**
+         * Runs [block] with [caller] bound as the pre-resolved caller for [CoSecCallerResolver] on [request], restoring
+         * any prior attribute value on exit. Used on internal routes (such as `POST /wow/internal/access/resolve`) that
+         * authenticate via `CoSec-Identity` outside CoSec's WebFlux filter chain so registered
+         * `DecoratingCallerResolver` wrappers still run over the parsed identity.
+         */
+        @InternalWowApi
+        suspend fun <T> withPreResolvedCaller(
+            request: ServerRequest,
+            caller: Caller,
+            block: suspend () -> T,
+        ): T {
+            val attributes = request.attributes()
+            val previous = attributes.put(PRE_RESOLVED_CALLER_ATTRIBUTE, caller)
+            return try {
+                block()
+            } finally {
+                if (previous == null) {
+                    attributes.remove(PRE_RESOLVED_CALLER_ATTRIBUTE)
+                } else {
+                    attributes[PRE_RESOLVED_CALLER_ATTRIBUTE] = previous
+                }
+            }
+        }
 
         /** The Wow tenant of [context]: its CoSec tenant, CoSec's default one being [defaultTenant]. */
         internal fun tenantOf(context: SecurityContext, defaultTenant: String): String =
