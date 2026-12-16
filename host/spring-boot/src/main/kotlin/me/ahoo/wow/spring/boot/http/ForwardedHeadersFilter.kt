@@ -31,7 +31,7 @@ import kotlin.coroutines.CoroutineContext
  * whatever an earlier filter put, unconfined when none did, as a coroutine filter would have started it. A request
  * without any of the headers passes untouched: no element, no coroutine, nothing allocated.
  */
-internal class ForwardedHeadersFilter(private val names: List<String>) : WebFilter {
+internal class ForwardedHeadersFilter(internal val names: List<String>) : WebFilter {
     override fun filter(exchange: ServerWebExchange, chain: WebFilterChain): Mono<Void> {
         val requestHeaders = exchange.request.headers
         var headers: MutableMap<String, String>? = null
