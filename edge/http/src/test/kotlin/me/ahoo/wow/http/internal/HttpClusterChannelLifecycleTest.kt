@@ -16,6 +16,7 @@ package me.ahoo.wow.http.internal
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
@@ -151,6 +152,37 @@ class HttpClusterChannelLifecycleTest {
             channel.connect("peer-slow:8080")
             channel.cachedConnections.assert().isEqualTo(1)
         }
+
+    @Test
+    fun `isConnected is true immediately when async connect resumes`(): Unit = runBlocking {
+        val pending = CompletableFuture<Unit>()
+        val transport = mockk<ClusterTransport>(relaxed = true) {
+            every { open(any(), any()) } returns pending
+        }
+        val channel = HttpClusterChannel(
+            transport = transport,
+            clock = System::currentTimeMillis,
+            connectTimeout = HttpClusterChannel.DEFAULT_CONNECT_TIMEOUT,
+            service = null,
+            streams = HttpClusterChannel.DEFAULT_STREAMS,
+            answerGrace = InternalHttp.ANSWER_GRACE,
+            idleTimeout = HttpClusterChannel.DEFAULT_IDLE_TIMEOUT,
+            notifyTimeout = HttpClusterChannel.DEFAULT_NOTIFY_TIMEOUT,
+        )
+
+        // Dispatchers.Unconfined resumes connect() inline on the thread calling pending.complete(...), which
+        // deterministically exposes CompletableFuture's LIFO completion order when connect() awaits the raw
+        // future instead of the stage returned by whenComplete (the ReactorNettyClusterTransport Mono.toFuture path).
+        val connectedAfterResume = async(Dispatchers.Unconfined) {
+            channel.connect("peer-async:8080")
+            channel.isConnected("peer-async:8080")
+        }
+        channel.isConnected("peer-async:8080").assert().isFalse()
+
+        pending.complete(Unit)
+
+        connectedAfterResume.await().assert().isTrue()
+    }
 
     @Test
     fun `idleTimeout must be positive`() {
