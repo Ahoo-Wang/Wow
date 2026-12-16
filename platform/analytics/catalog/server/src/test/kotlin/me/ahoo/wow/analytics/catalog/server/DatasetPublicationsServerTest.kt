@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
@@ -20,9 +23,15 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryDatasetWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.query.backend.QueryBackend
+import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.backend.QueryBindings
+import me.ahoo.wow.query.dataset.QueryDataset
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.springframework.context.annotation.Bean
 import org.springframework.http.HttpHeaders
 
 /**
@@ -36,8 +45,21 @@ class DatasetPublicationsServerTest {
     private val node = startCatalog(
         "wow.analytics.catalog.watch.enabled" to false,
         "wow.analytics.catalog.datasets.refresh-interval" to "100ms",
-        sources = listOf(MemoryWarehouseConfiguration::class.java),
+        sources = listOf(MemoryWarehouseConfiguration::class.java, DatasetBindingsConfiguration::class.java),
     )
+
+    class DatasetBindingsConfiguration {
+        @Bean
+        @OptIn(WowSpi::class)
+        fun datasetBindings(): QueryBindings<QueryDataset> = QueryBindings { dataset ->
+            val backend = mockk<QueryBackend>(relaxed = true) {
+                every { aggregateType } returns dataset.name
+            }
+            mockk<QueryBackendBinding<QueryBackend>>(relaxed = true) {
+                every { this@mockk.backend } returns backend
+            }
+        }
+    }
     private val warehouse = node.context.getBean(MemoryWarehouse::class.java)
     private val views = node.context.getBean(MemoryDatasetWarehouse::class.java)
 
@@ -254,6 +276,59 @@ class DatasetPublicationsServerTest {
         retiredDelta["datasets"][0]["status"].asString().assert().isEqualTo("RETIRED")
         node.get("/analytics-catalog/publications?app=eshop-web", Who.VIEWER).assertOk().json["datasets"].size()
             .assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `hosted dataset endpoint exposes distribution tags and reflects post-publish distribution updates`() {
+        val watcher = node.context.getBean(DatasetPublicationWatcher::class.java)
+        val sourceId = prepareSource("tagged_orders")
+        val datasetId = AnalyticsCatalogContext.datasetIdOf("shop", "tagged_orders")
+        val definition = """{"sources":[{"alias":"o","sourceId":"$sourceId"}],"subject":"o","identity":"order_id",""" +
+            """"columns":[{"name":"order_id","from":"o.order_id"},{"name":"total","from":"o.total"}]}"""
+        node.datasetCommand(
+            datasetId,
+            "draft-dataset",
+            """{"context":"shop","name":"tagged_orders","definition":$definition,"title":"Tagged Orders"}""",
+            Who.EDITOR,
+        ).assertOk()
+        node.datasetCommand(datasetId, "publish-dataset", "{}", Who.EDITOR).assertOk()
+        runBlocking { watcher.sync() }
+        node.get("/wow/dataset?tag=crm", Who.VIEWER).assertOk().json["datasets"].size().assert().isEqualTo(0)
+
+        // Post-publish distribution-only update adds tags -> /wow/dataset?tag=crm immediately returns it.
+        node.datasetCommand(
+            datasetId,
+            "configure-dataset-distribution",
+            """{"distribution":{"targets":{"tags":["crm","insights"],"catalogHosted":true}}}""",
+            Who.EDITOR,
+        ).assertOk()
+        runBlocking { watcher.sync() }
+        val crmDatasets = node.get("/wow/dataset?tag=crm", Who.VIEWER).assertOk().json["datasets"]
+        crmDatasets.size().assert().isEqualTo(1)
+        crmDatasets[0]["tags"].values().map { it.asString() }.assert().containsExactly("crm", "insights")
+
+        // Replacing tags on the same published version updates /wow/dataset immediately.
+        node.datasetCommand(
+            datasetId,
+            "configure-dataset-distribution",
+            """{"distribution":{"targets":{"tags":["finance"],"catalogHosted":true}}}""",
+            Who.EDITOR,
+        ).assertOk()
+        runBlocking { watcher.sync() }
+        node.get("/wow/dataset?tag=crm", Who.VIEWER).assertOk().json["datasets"].size().assert().isEqualTo(0)
+        val financeDatasets = node.get("/wow/dataset?tag=finance", Who.VIEWER).assertOk().json["datasets"]
+        financeDatasets.size().assert().isEqualTo(1)
+        financeDatasets[0]["tags"].values().map { it.asString() }.assert().containsExactly("finance")
+
+        // Toggling catalogHosted to false unhosts the dataset from /wow/dataset.
+        node.datasetCommand(
+            datasetId,
+            "configure-dataset-distribution",
+            """{"distribution":{"targets":{"tags":["finance"],"catalogHosted":false}}}""",
+            Who.EDITOR,
+        ).assertOk()
+        runBlocking { watcher.sync() }
+        node.get("/wow/dataset?tag=finance", Who.VIEWER).assertOk().json["datasets"].size().assert().isEqualTo(0)
     }
 
     private companion object {
