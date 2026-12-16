@@ -13,7 +13,6 @@
 
 import { CommandClient } from '../commands.js';
 import type {
-  ToolConfirmationLine,
   ToolConfirmationPrompt,
   ToolConfirmDecision,
   ToolJsonObject,
@@ -41,6 +40,11 @@ import {
   snapshotKeyOf,
   stableFingerprint,
 } from './snapshots.js';
+import {
+  buildCommandConfirmationPrompt,
+  buildCommandUnavailablePrompt,
+  type ToolLocale,
+} from './titles.js';
 import type { WowCatalogAccessSubject, WowCommandPolicy } from './types.js';
 
 type WaitOptionName = 'default' | 'accepted' | 'committed' | 'snapshot';
@@ -302,9 +306,11 @@ export function createWowCommandTool(
     readonly confirmationTtlMs?: number;
     readonly now?: () => number;
     readonly canAccess?: (subject: WowCatalogAccessSubject) => boolean;
+    readonly locale?: ToolLocale;
   },
 ): WowTool {
   const now = options?.now ?? Date.now;
+  const locale: ToolLocale = options?.locale ?? 'en';
   const snapshots = new ConfirmationSnapshotStore<CommandConfirmationSnapshot>({
     ttlMs: options?.confirmationTtlMs,
     now,
@@ -572,11 +578,7 @@ export function createWowCommandTool(
     async confirmation(args, ctx): Promise<ToolConfirmationPrompt> {
       const checked = await validateAndResolve(args, ctx.signal);
       if (!checked.ok) {
-        return {
-          title: 'Command cannot be executed',
-          lines: [{ label: 'Reason', value: checked.message }],
-          tone: 'danger',
-        };
+        return buildCommandUnavailablePrompt(locale, checked.message);
       }
       const canOpenForm =
         checked.preferForm &&
@@ -617,42 +619,17 @@ export function createWowCommandTool(
         JSON.stringify(redactToolValue(checked.body)),
         512,
       );
-      const lines: ToolConfirmationLine[] = [
-        { label: 'Service', value: checked.service },
-        { label: 'Command', value: checked.resolved.fullName },
-        ...(checked.aggregateId === undefined
-          ? []
-          : [{ label: 'Aggregate ID', value: checked.aggregateId }]),
-        ...(checked.expectedVersion === undefined
-          ? []
-          : [
-              {
-                label: 'Expected Version',
-                value: String(checked.expectedVersion),
-              },
-            ]),
-        ...(summary === undefined
-          ? []
-          : [{ label: 'Summary', value: summary }]),
-        { label: 'Payload', value: redactedPreview },
-      ];
-
-      if (resolvedMode === 'open_form') {
-        return {
-          title: `Open command form: ${checked.resolved.fullName}`,
-          lines,
-          note: 'This only opens and prefills the command form for your review; it will not submit the command directly.',
-          allowLabel: 'Open form',
-          tone: 'default',
-        };
-      }
-
-      return {
-        title: `Execute command: ${checked.resolved.fullName}`,
-        lines: [...lines, { label: 'Wait', value: checked.waitName }],
-        allowLabel: 'Execute',
-        tone: checked.resolved.destructive ? 'danger' : 'default',
-      };
+      return buildCommandConfirmationPrompt(locale, {
+        service: checked.service,
+        command: checked.resolved.fullName,
+        aggregateId: checked.aggregateId,
+        expectedVersion: checked.expectedVersion,
+        summary,
+        payloadPreview: redactedPreview,
+        waitName: checked.waitName,
+        openForm: resolvedMode === 'open_form',
+        destructive: checked.resolved.destructive,
+      });
     },
 
     async execute(args, ctx): Promise<ToolJsonValue> {

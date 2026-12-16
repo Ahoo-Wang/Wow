@@ -24,6 +24,10 @@ import { createFormPrefillTool } from './prefillForm.js';
 import { createViewQueryTool } from './queryView.js';
 import { createViewRunActionTool } from './runAction.js';
 import { createFormSubmitTool } from './submitForm.js';
+import {
+  localizeViewEngineTools,
+  resolveViewEngineToolLocale,
+} from './titles.js';
 
 /**
  * Builds the headless, framework-neutral `wow-view-engine` toolset for the
@@ -44,6 +48,11 @@ export function createViewEngineTools(
   options: CreateViewEngineToolsOptions,
 ): readonly WowTool[] {
   const profile: ToolProfile = options.profile ?? 'operator';
+  const locale = resolveViewEngineToolLocale(
+    options.locale,
+    options.textWords,
+    options.registry.getHostContext().textWords,
+  );
   const allowDraftEdit =
     options.allowDashboardDraftEdit ??
     (profile === 'analyst' || profile === 'full');
@@ -106,6 +115,7 @@ export function createViewEngineTools(
         policy: options.viewManagePolicy,
         textWords: options.textWords,
         now: options.now,
+        locale,
       }),
     );
   }
@@ -119,6 +129,7 @@ export function createViewEngineTools(
         registry: options.registry,
         policy: options.submitPolicy,
         now: options.now,
+        locale,
       }),
     );
   }
@@ -133,11 +144,12 @@ export function createViewEngineTools(
         policy: options.actionPolicy,
         textWords: options.textWords,
         now: options.now,
+        locale,
       }),
     );
   }
 
-  return tools;
+  return localizeViewEngineTools(tools, locale, options.toolTitles);
 }
 
 export { createViewToolRegistry } from './registry.js';

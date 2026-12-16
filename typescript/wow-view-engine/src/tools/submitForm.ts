@@ -31,6 +31,12 @@ import {
   stableFingerprint,
 } from './snapshots.js';
 import { toolError, toToolJsonObject, truncateText } from './text.js';
+import {
+  buildFormSubmitConfirmationPrompt,
+  buildFormUnavailableConfirmationPrompt,
+  formConfirmationLabels,
+  type ToolLocale,
+} from './titles.js';
 
 const MAX_CONFIRM_LINES = 30;
 const MAX_CONFIRM_VALUE_CHARS = 200;
@@ -55,6 +61,7 @@ export interface SubmitFormDeps {
   readonly registry: ViewToolRegistry;
   readonly policy: FormSubmitPolicy;
   readonly now?: () => number;
+  readonly locale?: ToolLocale;
 }
 
 interface PendingSubmitSnapshot {
@@ -228,13 +235,19 @@ function formatFieldLineValue(value: unknown, displayValue?: string): string {
   }
 }
 
-function buildConfirmationLines(snap: FormSnapshot): ToolConfirmationLine[] {
-  const lines: ToolConfirmationLine[] = [{ label: 'Form', value: snap.title }];
+function buildConfirmationLines(
+  snap: FormSnapshot,
+  locale: ToolLocale,
+): ToolConfirmationLine[] {
+  const labels = formConfirmationLabels(locale);
+  const lines: ToolConfirmationLine[] = [
+    { label: labels.form, value: snap.title },
+  ];
   if (snap.commandName) {
-    lines.push({ label: 'Command', value: snap.commandName });
+    lines.push({ label: labels.command, value: snap.commandName });
   }
   if (snap.aggregateId) {
-    lines.push({ label: 'Target ID', value: snap.aggregateId });
+    lines.push({ label: labels.targetId, value: snap.aggregateId });
   }
   const dirtySet = new Set(snap.dirtyFields);
   for (const field of snap.fields) {
@@ -253,6 +266,7 @@ function buildConfirmationLines(snap: FormSnapshot): ToolConfirmationLine[] {
 /** Creates the fail-closed `form_submit` write tool with static confirmation and anti-TOCTOU snapshot validation. */
 export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
   const now = deps.now ?? Date.now;
+  const locale: ToolLocale = deps.locale ?? 'en';
   const snapshots = new ConfirmationSnapshotStore<PendingSubmitSnapshot>({
     now,
   });
@@ -296,17 +310,7 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
       const formId = typeof args.formId === 'string' ? args.formId : undefined;
       const resolved = deps.registry.resolveForm(formId);
       if (resolved.status !== 'ok') {
-        return {
-          title: 'Submit Form',
-          lines: [
-            {
-              value: formId
-                ? `Form "${formId}" is no longer open.`
-                : 'No open form is currently available.',
-            },
-          ],
-          tone: 'danger',
-        };
+        return buildFormUnavailableConfirmationPrompt(locale, formId);
       }
       const snap = resolved.entry.handle.snapshot();
       const fingerprint = computeFormFingerprint(snap);
@@ -325,14 +329,14 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
       const customNote =
         typeof args.summary === 'string' && args.summary.trim() !== ''
           ? truncateText(args.summary.trim(), MAX_CONFIRM_VALUE_CHARS)
-          : `Submit "${snap.title}" (${snap.mode}).`;
-      return {
-        title: `Submit ${snap.title}`,
-        lines: buildConfirmationLines(snap),
-        note: customNote,
-        tone: snap.risk === 'destructive' ? 'danger' : 'default',
-        allowLabel: 'Submit',
-      };
+          : undefined;
+      return buildFormSubmitConfirmationPrompt(locale, {
+        title: snap.title,
+        mode: snap.mode,
+        lines: buildConfirmationLines(snap, locale),
+        customNote,
+        destructive: snap.risk === 'destructive',
+      });
     },
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
