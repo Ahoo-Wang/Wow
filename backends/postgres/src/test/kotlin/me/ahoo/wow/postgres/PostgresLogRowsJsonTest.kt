@@ -81,11 +81,12 @@ class PostgresLogRowsJsonTest {
         PostgresLogRows.decodeEvents("[]").assert().isEmpty()
         PostgresLogRows.decodeEvents(" [ \n\t ] ").assert().isEmpty()
 
-        // PostgreSQL jsonb prints keys sorted by length then lexicographically with spaces after ':' and ','.
+        // PostgreSQL jsonb prints keys sorted by length then lexicographically with spaces after ':' and ',';
+        // decoding compacts insignificant whitespace outside strings while keeping spaces inside string values intact.
         val pgJsonb = """
             [
               {
-                "body": {"text": "a\"b\\c}d]e", "amount": 2.50, "flags": [true, false, null, -3.5E+2]},
+                "body": {"text": "a : \"b\" , \\c}d]e", "amount": 2.50, "flags": [true, false, null, -3.5E+2]},
                 "name": "shop.order.Escaped\"\\\/\b\f\n\r\t\u0041\u00e9\u00E9\uD83D\uDE00",
                 "extra": {"ignored": [1, {"k": "v"}]},
                 "revision": 7
@@ -103,7 +104,7 @@ class PostgresLogRowsJsonTest {
         decoded[0].name.assert().isEqualTo("shop.order.Escaped\"\\/\b\u000C\n\r\tAéé😀")
         decoded[0].revision.assert().isEqualTo(7)
         decoded[0].body.assert()
-            .isEqualTo("""{"text": "a\"b\\c}d]e", "amount": 2.50, "flags": [true, false, null, -3.5E+2]}""")
+            .isEqualTo("""{"text":"a : \"b\" , \\c}d]e","amount":2.50,"flags":[true,false,null,-3.5E+2]}""")
         decoded[1].assert().isEqualTo(EventRecord("shop.order.Second", 1, "null"))
     }
 
@@ -159,7 +160,7 @@ class PostgresLogRowsJsonTest {
                 requestId = "req-2",
                 commandType = "shop.order.Pay",
                 commitTime = 1_700_000_000_000L,
-                events = listOf(EventRecord("shop.order.Paid", 1, """{"amount": 19.50}""")),
+                events = listOf(EventRecord("shop.order.Paid", 1, """{"amount":19.50}""")),
                 scope = Scope("u-1", "sp-1"),
                 causation = Causation("corr-1", "cause-1"),
                 headers = mapOf("app" to "web"),

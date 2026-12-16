@@ -283,9 +283,51 @@ private class LogJsonScanner(private val text: String) {
     }
 
     private fun readRawValue(): String {
+        if (pos >= length) invalid("Unexpected end of JSON")
+        val c = text[pos]
+        if (c == '{' || c == '[') return readCompactContainer()
         val start = pos
         skipValue()
         return text.substring(start, pos)
+    }
+
+    /**
+     * Reads a JSON object or array while stripping insignificant whitespace outside string literals (such as the spaces
+     * PostgreSQL `jsonb::text` inserts after `:` and `,`), so decoded `body` strings match compact JSON produced by
+     * Jackson. Allocates no [StringBuilder] when the container is already compact.
+     */
+    private fun readCompactContainer(): String {
+        val start = pos
+        var depth = 0
+        var compact: StringBuilder? = null
+        var copyFrom = start
+        while (pos < length) {
+            when (text[pos]) {
+                '"' -> skipString()
+                '{', '[' -> {
+                    depth++
+                    pos++
+                }
+                '}', ']' -> {
+                    depth--
+                    pos++
+                    if (depth == 0) {
+                        val out = compact ?: return text.substring(start, pos)
+                        out.append(text, copyFrom, pos)
+                        return out.toString()
+                    }
+                }
+                ' ', '\t', '\n', '\r' -> {
+                    val out = compact ?: StringBuilder(64).also { compact = it }
+                    out.append(text, copyFrom, pos)
+                    pos++
+                    while (pos < length && isWhitespace(text[pos])) pos++
+                    copyFrom = pos
+                }
+                else -> pos++
+            }
+        }
+        invalid("Unterminated JSON container")
     }
 
     private fun skipValue() {
@@ -453,13 +495,10 @@ private class LogJsonScanner(private val text: String) {
     private fun peek(): Char = if (pos < length) text[pos] else '\u0000'
 
     private fun skipWhitespace() {
-        while (pos < length) {
-            when (text[pos]) {
-                ' ', '\t', '\n', '\r' -> pos++
-                else -> break
-            }
-        }
+        while (pos < length && isWhitespace(text[pos])) pos++
     }
+
+    private fun isWhitespace(c: Char): Boolean = c == ' ' || c == '\t' || c == '\n' || c == '\r'
 
     private fun invalid(message: String): Nothing = throw IllegalArgumentException("$message at index $pos.")
 }
