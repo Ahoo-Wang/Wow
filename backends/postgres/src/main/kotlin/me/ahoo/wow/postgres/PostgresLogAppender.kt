@@ -64,11 +64,15 @@ internal class PostgresLogAppender(
                     typeRefusals.refusalOf(connection, type)?.let { return@autoCommitted refused(it, grouped) }
                     sent = true
                     val table = catalog.tableOf(connection, type)
-                    val one = AppendOne(partition, stream, transport, marks, grouped, deadline)
                     try {
                         appendIn(connection, table, partition, stream, transport, marks, deadline)
                     } catch (failure: PSQLException) {
-                        appendAgain(connection, table, one, failure)
+                        appendAgain(
+                            connection,
+                            table,
+                            AppendOne(partition, stream, transport, marks, grouped, deadline),
+                            failure,
+                        )
                     }
                 }
             }

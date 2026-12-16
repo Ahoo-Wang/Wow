@@ -31,7 +31,11 @@ import org.junit.jupiter.api.Test
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
 import javax.sql.DataSource
 
 /**
@@ -306,6 +310,241 @@ class PostgresFormatGuardTest {
             locksMissingTable.any { "pg_try_advisory_lock" in it }.assert().isTrue()
             locksMissingTable.any { "pg_advisory_xact_lock" in it }.assert().isTrue()
         } finally {
+            unmockkObject(PostgresKeys)
+        }
+    }
+
+    @Test
+    fun `PostgresFormat validate checks table existence before wow_format so concurrent cold-start commit never fails`() {
+        val table = "wow_failure_ledger"
+        // Simulate node-1 committing wow_format + (wow_failure_ledger, 1) + wow_failure_ledger right after node-2's
+        // first pg_class lookup: reading table existence first must return false instead of throwing missing-record.
+        val relations = mutableMapOf<String, String>()
+        val formats = mutableMapOf<String, Int>()
+        val queries = mutableListOf<String>()
+        val conn = mockk<Connection>(relaxed = true) {
+            every { prepareStatement(any<String>()) } answers {
+                val sql = firstArg<String>()
+                val strings = HashMap<Int, String>()
+                mockk<PreparedStatement>(relaxed = true) {
+                    every { setString(any(), any()) } answers { strings[firstArg()] = secondArg() }
+                    every { executeQuery() } answers {
+                        when {
+                            "pg_class" in sql -> {
+                                val name = strings.getValue(1)
+                                queries += "pg_class:$name"
+                                val kind = relations[name]
+                                // Node-1 commits right after node-2 checks wow_failure_ledger!
+                                if (name == table && relations.isEmpty()) {
+                                    relations[PostgresFormat.TABLE] = "r"
+                                    relations[table] = "r"
+                                    formats[table] = 1
+                                }
+                                if (kind != null) resultSetOf(listOf(kind)) else resultSetOf()
+                            }
+                            sql.startsWith("SELECT version FROM ${PostgresFormat.TABLE}") -> {
+                                queries += "format:${strings.getValue(1)}"
+                                val version = formats[strings[1]]
+                                if (version != null) resultSetOf(listOf(version)) else resultSetOf()
+                            }
+                            else -> resultSetOf()
+                        }
+                    }
+                }
+            }
+        }
+        PostgresFormat.validate(conn, table, 1).assert().isFalse()
+        queries.first().assert().isEqualTo("pg_class:$table")
+        // Once committed, validate observes both table and format record and returns true.
+        PostgresFormat.validate(conn, table, 1).assert().isTrue()
+
+        // A genuinely unrecorded table (exists without format record) is still refused.
+        val rogue = connectionOf(setOf(table), emptyMap())
+        assertThrownBy<IllegalStateException> {
+            PostgresFormat.validate(rogue, table, 1)
+        }.hasMessageContaining("$table exists without a format record")
+    }
+
+    @Test
+    fun `PostgresFormat validateRegistered rereads wow_format when a table commits between recordedAll and pg_class`() {
+        val table = "wow_log__shop__order"
+        val relations = mutableMapOf<String, String>()
+        val formats = mutableMapOf<String, Int>()
+        val conn = mockk<Connection>(relaxed = true) {
+            every { prepareStatement(any<String>()) } answers {
+                val sql = firstArg<String>()
+                val strings = HashMap<Int, String>()
+                mockk<PreparedStatement>(relaxed = true) {
+                    every { setString(any(), any()) } answers { strings[firstArg()] = secondArg() }
+                    every { executeQuery() } answers {
+                        when {
+                            "pg_class" in sql -> {
+                                val name = strings.getValue(1)
+                                // First check is wow_format (not committed yet); then node-1 commits before checking table.
+                                if (name == PostgresFormat.TABLE && relations.isEmpty()) {
+                                    relations[PostgresFormat.TABLE] = "r"
+                                    relations[table] = "r"
+                                    formats[table] = 1
+                                    resultSetOf()
+                                } else {
+                                    val kind = relations[name]
+                                    if (kind != null) resultSetOf(listOf(kind)) else resultSetOf()
+                                }
+                            }
+                            sql.startsWith("SELECT version FROM ${PostgresFormat.TABLE}") -> {
+                                val version = formats[strings[1]]
+                                if (version != null) resultSetOf(listOf(version)) else resultSetOf()
+                            }
+                            else -> resultSetOf()
+                        }
+                    }
+                }
+            }
+        }
+        PostgresFormat.validateRegistered(conn, Ddl.VALIDATE, listOf(table to 1))
+            .assert().containsExactly(table)
+    }
+
+    private class SimulatedCatalog(private val table: String) {
+        private val stateLock = Any()
+        val committedRelations = mutableMapOf<String, String>()
+        val committedFormats = mutableMapOf<String, Int>()
+        val creations = AtomicInteger()
+        private val tableAdvisoryLock = ReentrantLock()
+        private val creationAdvisoryLock = ReentrantLock()
+
+        fun openConnection(): Connection {
+            val stagedRelations = mutableMapOf<String, String>()
+            val stagedFormats = mutableMapOf<String, Int>()
+            var auto = true
+            return mockk(relaxed = true) {
+                every { autoCommit } answers { auto }
+                every { autoCommit = any() } answers { auto = firstArg() }
+                every { commit() } answers {
+                    synchronized(stateLock) {
+                        committedRelations.putAll(stagedRelations)
+                        committedFormats.putAll(stagedFormats)
+                    }
+                    stagedRelations.clear()
+                    stagedFormats.clear()
+                    if (creationAdvisoryLock.isHeldByCurrentThread) creationAdvisoryLock.unlock()
+                }
+                every { rollback() } answers {
+                    stagedRelations.clear()
+                    stagedFormats.clear()
+                    if (creationAdvisoryLock.isHeldByCurrentThread) creationAdvisoryLock.unlock()
+                }
+                every { createStatement() } answers { ddlStatement(stagedRelations) }
+                every { prepareStatement(any<String>()) } answers {
+                    preparedStatement(firstArg(), stagedRelations, stagedFormats)
+                }
+            }
+        }
+
+        private fun ddlStatement(stagedRelations: MutableMap<String, String>): java.sql.Statement =
+            mockk(relaxed = true) {
+                every { execute(any<String>()) } answers {
+                    val sql = firstArg<String>()
+                    if ("CREATE TABLE IF NOT EXISTS ${PostgresFormat.TABLE}" in sql) {
+                        stagedRelations[PostgresFormat.TABLE] = "r"
+                    } else if ("CREATE TABLE IF NOT EXISTS $table" in sql) {
+                        creations.incrementAndGet()
+                        stagedRelations[table] = "r"
+                    }
+                    false
+                }
+            }
+
+        private fun preparedStatement(
+            sql: String,
+            stagedRelations: MutableMap<String, String>,
+            stagedFormats: MutableMap<String, Int>,
+        ): PreparedStatement {
+            val strings = HashMap<Int, String>()
+            val ints = HashMap<Int, Int>()
+            return mockk(relaxed = true) {
+                every { setString(any(), any()) } answers { strings[firstArg()] = secondArg() }
+                every { setInt(any(), any()) } answers { ints[firstArg()] = secondArg() }
+                every { executeUpdate() } answers {
+                    if (sql.startsWith("INSERT INTO ${PostgresFormat.TABLE}")) {
+                        val name = strings.getValue(1)
+                        val existing = synchronized(stateLock) { committedFormats[name] }
+                        if (existing == null && name !in stagedFormats) stagedFormats[name] = ints.getValue(2)
+                    }
+                    1
+                }
+                every { executeQuery() } answers {
+                    queryResult(sql, strings[1], stagedRelations, stagedFormats)
+                }
+            }
+        }
+
+        private fun queryResult(
+            sql: String,
+            arg: String?,
+            stagedRelations: Map<String, String>,
+            stagedFormats: Map<String, Int>,
+        ): ResultSet = when {
+            "pg_try_advisory_lock" in sql -> boolRow(tableAdvisoryLock.tryLock())
+            "pg_advisory_unlock" in sql -> {
+                if (tableAdvisoryLock.isHeldByCurrentThread) tableAdvisoryLock.unlock()
+                boolRow(true)
+            }
+            "pg_advisory_xact_lock" in sql -> {
+                creationAdvisoryLock.lock()
+                resultSetOf()
+            }
+            "pg_class" in sql -> {
+                val name = arg?.removeSurrounding("\"")
+                val kind = stagedRelations[name] ?: synchronized(stateLock) { committedRelations[name] }
+                if (kind != null) resultSetOf(listOf(kind)) else resultSetOf()
+            }
+            sql.startsWith("SELECT version FROM ${PostgresFormat.TABLE}") -> {
+                val version = stagedFormats[arg] ?: synchronized(stateLock) { committedFormats[arg] }
+                if (version != null) resultSetOf(listOf(version)) else resultSetOf()
+            }
+            else -> resultSetOf()
+        }
+
+        private fun boolRow(value: Boolean): ResultSet = mockk(relaxed = true) {
+            every { next() } returnsMany listOf(true, false)
+            every { getBoolean(1) } returns value
+        }
+
+        private fun resultSetOf(vararg rows: List<Any?>): ResultSet {
+            var index = -1
+            return mockk(relaxed = true) {
+                every { next() } answers { ++index < rows.size }
+                every { getString(any<Int>()) } answers { rows[index][firstArg<Int>() - 1] as String? }
+                every { getInt(any<Int>()) } answers { rows[index][firstArg<Int>() - 1] as Int }
+            }
+        }
+    }
+
+    @Test
+    fun `concurrent nodes booting on empty db serialize schema creation under advisory lock without racing`() {
+        val table = "wow_failure_ledger"
+        val statements = listOf("CREATE TABLE IF NOT EXISTS $table (id text)")
+        val catalog = SimulatedCatalog(table)
+        val nodes = 4
+        val barrier = CyclicBarrier(nodes)
+        val pool = Executors.newFixedThreadPool(nodes)
+        mockkObject(PostgresKeys)
+        try {
+            every { PostgresKeys.check(any(), any()) } just runs
+            val futures = (1..nodes).map {
+                pool.submit {
+                    val conn = catalog.openConnection()
+                    barrier.await(5, TimeUnit.SECONDS)
+                    PostgresFormat.schema(conn, Ddl.AUTO, listOf(table to 1), statements)
+                }
+            }
+            futures.forEach { it.get(15, TimeUnit.SECONDS) }
+            catalog.creations.get().assert().isEqualTo(1)
+            catalog.committedRelations.assert().containsEntry(PostgresFormat.TABLE, "r").containsEntry(table, "r")
+            catalog.committedFormats.assert().containsEntry(table, 1)
+        } finally {
+            pool.shutdownNow()
             unmockkObject(PostgresKeys)
         }
     }

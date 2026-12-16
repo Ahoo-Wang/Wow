@@ -70,29 +70,85 @@ internal class PostgresLogRows(private val context: String) {
      * statement decodes: the driver binds no array of `bytea` given as objects.
      */
     fun bindStreamArrays(statement: PreparedStatement, connection: Connection, first: Int, group: List<Append>) {
-        val streams = group.map { it.stream }
-        fun array(type: String, values: List<Any?>) = connection.createArrayOf(type, values.toTypedArray())
-        var index = first
-        statement.setArray(index++, array("text", streams.map { it.ref.tenantId }))
-        statement.setArray(index++, array("text", streams.map { it.ref.id }))
-        statement.setArray(index++, array("int4", streams.map { it.version }))
-        statement.setArray(index++, array("text", streams.map { it.commandId }))
-        statement.setArray(index++, array("text", streams.map { it.requestId }))
-        statement.setArray(index++, array("text", streams.map { it.commandType }))
-        statement.setArray(index++, array("int8", streams.map { it.commitTime }))
-        statement.setArray(index++, array("text", streams.map { encodeEvents(it.events) }))
-        statement.setArray(index++, array("text", streams.map { it.scope.ownerId }))
-        statement.setArray(index++, array("text", streams.map { it.scope.spaceId }))
-        statement.setArray(index++, array("text", streams.map { it.causation?.correlationId }))
-        statement.setArray(index++, array("text", streams.map { it.causation?.causationId }))
-        statement.setArray(index++, array("text", streams.map { encodeHeaders(it.headers) }))
-        // As hex text, decoded in the statement: a bytea array is not one the driver binds as the statement reads it.
-        statement.setArray(index++, array("text", group.map { append -> append.transport?.let(HEX::formatHex) }))
-        statement.setArray(index++, array("text", streams.map { it.operator?.id }))
-        statement.setArray(index++, array("text", streams.map { it.operator?.tenantId }))
-        statement.setArray(index++, array("bool", streams.map { it.operator?.actedElsewhere }))
-        statement.setArray(index++, array("text", streams.map { it.access?.let(PostgresLogAccessColumn::text) }))
-        statement.setArray(index, array("int4", streams.map { it.accessVersion }))
+        val columns = StreamColumnArrays(group.size)
+        for (i in group.indices) {
+            columns.fill(i, group[i])
+        }
+        columns.bind(statement, connection, first)
+    }
+
+    private class StreamColumnArrays(size: Int) {
+        private val tenantIds = arrayOfNulls<String>(size)
+        private val aggregateIds = arrayOfNulls<String>(size)
+        private val versions = arrayOfNulls<Int>(size)
+        private val commandIds = arrayOfNulls<String>(size)
+        private val requestIds = arrayOfNulls<String>(size)
+        private val commandTypes = arrayOfNulls<String>(size)
+        private val commitTimes = arrayOfNulls<Long>(size)
+        private val events = arrayOfNulls<String>(size)
+        private val ownerIds = arrayOfNulls<String>(size)
+        private val spaceIds = arrayOfNulls<String>(size)
+        private val correlationIds = arrayOfNulls<String>(size)
+        private val causationIds = arrayOfNulls<String>(size)
+        private val headers = arrayOfNulls<String>(size)
+        private val transports = arrayOfNulls<String>(size)
+        private val operatorIds = arrayOfNulls<String>(size)
+        private val operatorTenantIds = arrayOfNulls<String>(size)
+        private val operatorActedElsewhere = arrayOfNulls<Boolean>(size)
+        private val accesses = arrayOfNulls<String>(size)
+        private val accessVersions = arrayOfNulls<Int>(size)
+
+        fun fill(i: Int, append: Append) {
+            val stream = append.stream
+            val ref = stream.ref
+            tenantIds[i] = ref.tenantId
+            aggregateIds[i] = ref.id
+            versions[i] = stream.version
+            commandIds[i] = stream.commandId
+            requestIds[i] = stream.requestId
+            commandTypes[i] = stream.commandType
+            commitTimes[i] = stream.commitTime
+            events[i] = encodeEvents(stream.events)
+            ownerIds[i] = stream.scope.ownerId
+            spaceIds[i] = stream.scope.spaceId
+            stream.causation?.let {
+                correlationIds[i] = it.correlationId
+                causationIds[i] = it.causationId
+            }
+            headers[i] = encodeHeaders(stream.headers)
+            transports[i] = append.transport?.let(HEX::formatHex)
+            stream.operator?.let {
+                operatorIds[i] = it.id
+                operatorTenantIds[i] = it.tenantId
+                operatorActedElsewhere[i] = it.actedElsewhere
+            }
+            accesses[i] = stream.access?.let(PostgresLogAccessColumn::text)
+            accessVersions[i] = stream.accessVersion
+        }
+
+        fun bind(statement: PreparedStatement, connection: Connection, first: Int) {
+            var index = first
+            statement.setArray(index++, connection.createArrayOf("text", tenantIds))
+            statement.setArray(index++, connection.createArrayOf("text", aggregateIds))
+            statement.setArray(index++, connection.createArrayOf("int4", versions))
+            statement.setArray(index++, connection.createArrayOf("text", commandIds))
+            statement.setArray(index++, connection.createArrayOf("text", requestIds))
+            statement.setArray(index++, connection.createArrayOf("text", commandTypes))
+            statement.setArray(index++, connection.createArrayOf("int8", commitTimes))
+            statement.setArray(index++, connection.createArrayOf("text", events))
+            statement.setArray(index++, connection.createArrayOf("text", ownerIds))
+            statement.setArray(index++, connection.createArrayOf("text", spaceIds))
+            statement.setArray(index++, connection.createArrayOf("text", correlationIds))
+            statement.setArray(index++, connection.createArrayOf("text", causationIds))
+            statement.setArray(index++, connection.createArrayOf("text", headers))
+            // As hex text, decoded in the statement: a bytea array is not one the driver binds as the statement reads it.
+            statement.setArray(index++, connection.createArrayOf("text", transports))
+            statement.setArray(index++, connection.createArrayOf("text", operatorIds))
+            statement.setArray(index++, connection.createArrayOf("text", operatorTenantIds))
+            statement.setArray(index++, connection.createArrayOf("bool", operatorActedElsewhere))
+            statement.setArray(index++, connection.createArrayOf("text", accesses))
+            statement.setArray(index, connection.createArrayOf("int4", accessVersions))
+        }
     }
 
     fun entryOf(partition: Int, aggregate: String, row: ResultSet) = LogEntry(

@@ -96,7 +96,7 @@ class PostgresLogAppenderGroupLimitTest {
         val groupAppender = PostgresLogGroupAppender(single, dataSource, tables, logRows, catalog, typeRefusals)
 
         val streams = (1..CHAIN).map { Append.of(stream("agg", it)) }
-        val outcomes = groupAppender.appendAll(List(CHAIN) { 0 }, streams, marks = null, deadline = unreachedDeadline())
+        val outcomes = groupAppender.appendAll(IntArray(CHAIN), streams, marks = null, deadline = unreachedDeadline())
 
         outcomes.assert().hasSize(CHAIN)
         outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
@@ -185,7 +185,7 @@ class PostgresLogAppenderGroupLimitTest {
         val chunk2 = listOf(Append.of(d1), Append.of(d2))
         val all = chunk0 + chunk1 + chunk2
 
-        val outcomes = groupAppender.appendAll(List(all.size) { 0 }, all, marks = null, deadline = unreachedDeadline())
+        val outcomes = groupAppender.appendAll(IntArray(all.size), all, marks = null, deadline = unreachedDeadline())
         outcomes.take(maxGroup).forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
         val c1At = maxGroup + maxGroup - 2
         val c2At = c1At + 1

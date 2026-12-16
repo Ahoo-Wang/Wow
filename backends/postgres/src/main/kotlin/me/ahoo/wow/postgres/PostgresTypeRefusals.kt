@@ -84,8 +84,23 @@ internal class PostgresTypeRefusals(
         grants: Boolean = true,
         unrefusable: Set<AggregateType> = emptySet(),
     ) {
-        group.map { it.stream.ref.type }.distinct().filter { it !in refusals }.forEach { type ->
-            refusalOf(connection, type, grants, refuse = type !in unrefusable)?.let { refusals[type] = it }
+        var firstType: AggregateType? = null
+        var seen: HashSet<AggregateType>? = null
+        for (i in group.indices) {
+            val type = group[i].stream.ref.type
+            if (type == firstType) continue
+            if (firstType == null) {
+                firstType = type
+            } else {
+                val set = seen ?: HashSet<AggregateType>(4).also {
+                    it.add(firstType)
+                    seen = it
+                }
+                if (!set.add(type)) continue
+            }
+            if (type !in refusals) {
+                refusalOf(connection, type, grants, refuse = type !in unrefusable)?.let { refusals[type] = it }
+            }
         }
     }
 

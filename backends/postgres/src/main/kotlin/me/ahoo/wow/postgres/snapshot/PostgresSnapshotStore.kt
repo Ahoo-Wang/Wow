@@ -247,16 +247,7 @@ class PostgresSnapshotStore(
                 marks?.acquired()
                 val tablesOf = HashMap<String, PostgresSnapshotTables>()
                 val refused = HashMap<String, Exception>()
-                snapshots.map { it.ref.type.name }.distinct().forEach { aggregate ->
-                    // A type whose tables this call could not make sure of fails alone, as its save would.
-                    try {
-                        tablesOf[aggregate] = tables(connection, aggregate)
-                    } catch (failure: SQLException) {
-                        refused[aggregate] = typeOwn(PostgresFailures.translate(failure))
-                    } catch (failure: RuntimeException) {
-                        refused[aggregate] = typeOwn(failure)
-                    }
-                }
+                resolveSaveTables(connection, snapshots, tablesOf, refused)
                 if (tablesOf.isEmpty()) {
                     snapshots.map { SnapshotSaveOutcome.Failed(refused.getValue(it.ref.type.name)) }
                 } else {
@@ -277,6 +268,38 @@ class PostgresSnapshotStore(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
+    private fun resolveSaveTables(
+        connection: Connection,
+        snapshots: List<SnapshotRecord>,
+        tablesOf: MutableMap<String, PostgresSnapshotTables>,
+        refused: MutableMap<String, Exception>,
+    ) {
+        var firstAggregate: String? = null
+        var seenAggregates: HashSet<String>? = null
+        for (i in snapshots.indices) {
+            val aggregate = snapshots[i].ref.type.name
+            if (aggregate == firstAggregate) continue
+            if (firstAggregate == null) {
+                firstAggregate = aggregate
+            } else {
+                val seen = seenAggregates ?: HashSet<String>(4).also {
+                    it.add(firstAggregate)
+                    seenAggregates = it
+                }
+                if (!seen.add(aggregate)) continue
+            }
+            // A type whose tables this call could not make sure of fails alone, as its save would.
+            try {
+                tablesOf[aggregate] = tables(connection, aggregate)
+            } catch (failure: SQLException) {
+                refused[aggregate] = typeOwn(PostgresFailures.translate(failure))
+            } catch (failure: RuntimeException) {
+                refused[aggregate] = typeOwn(failure)
+            }
+        }
+    }
+
     /**
      * Saves [snapshots] round by round on [connection]; their outcomes in order. With [alone], a statement refused for
      * a value has its snapshots saved one by one; without, the refusal is thrown (it aborted the transaction).
@@ -290,32 +313,85 @@ class PostgresSnapshotStore(
         marks: StoreCallMarks?,
     ): List<SnapshotSaveOutcome> {
         val outcomes = arrayOfNulls<SnapshotSaveOutcome>(snapshots.size)
+        val singleAggregate = if (tablesOf.size == 1 && refused.isEmpty()) tablesOf.keys.first() else null
         SnapshotSaveOutcome.rounds(snapshots).forEach { round ->
-            round.groupBy { snapshots[it].ref.type.name }.toSortedMap().forEach { (aggregate, indexes) ->
-                refused[aggregate]?.let { failure ->
-                    indexes.forEach { outcomes[it] = SnapshotSaveOutcome.Failed(failure) }
-                    return@forEach
-                }
-                if (aggregate in removed) {
-                    indexes.forEach { outcomes[it] = SnapshotSaveOutcome.of(false) }
-                    return@forEach
-                }
-                // In key order, so concurrent statements lock their common rows in the same order.
-                val ordered = indexes.sortedWith(compareBy(KEY_ORDER) { snapshots[it] })
-                ordered.chunked(PostgresSnapshotTables.MAX_ROWS).forEach { chunk ->
-                    val rows = chunk.map(snapshots::get)
-                    val saved = saveRows(connection, tablesOf.getValue(aggregate), rows, alone, marks)
-                    saved.forEachIndexed { at, outcome -> outcomes[chunk[at]] = outcome }
+            if (singleAggregate != null) {
+                saveRoundGroup(connection, singleAggregate, round, tablesOf, refused, snapshots, alone, marks, outcomes)
+            } else {
+                round.groupBy { snapshots[it].ref.type.name }.toSortedMap().forEach { (aggregate, indexes) ->
+                    saveRoundGroup(connection, aggregate, indexes, tablesOf, refused, snapshots, alone, marks, outcomes)
                 }
             }
         }
-        return outcomes.map { checkNotNull(it) }
+        return List(outcomes.size) { checkNotNull(outcomes[it]) }
+    }
+
+    private fun saveRoundGroup(
+        connection: Connection,
+        aggregate: String,
+        indexes: List<Int>,
+        tablesOf: Map<String, PostgresSnapshotTables>,
+        refused: Map<String, Exception>,
+        snapshots: List<SnapshotRecord>,
+        alone: Boolean,
+        marks: StoreCallMarks?,
+        outcomes: Array<SnapshotSaveOutcome?>,
+    ) {
+        refused[aggregate]?.let { failure ->
+            indexes.forEach { outcomes[it] = SnapshotSaveOutcome.Failed(failure) }
+            return
+        }
+        if (aggregate in removed) {
+            indexes.forEach { outcomes[it] = SnapshotSaveOutcome.of(false) }
+            return
+        }
+        // In key order, so concurrent statements lock their common rows in the same order.
+        val ordered = indexes.sortedWith(compareBy(KEY_ORDER) { snapshots[it] })
+        val table = tablesOf.getValue(aggregate)
+        var start = 0
+        while (start < ordered.size) {
+            val end = minOf(start + PostgresSnapshotTables.MAX_ROWS, ordered.size)
+            val rows = ArrayList<SnapshotRecord>(end - start).apply {
+                for (i in start until end) add(snapshots[ordered[i]])
+            }
+            val saved = saveRows(connection, table, rows, alone, marks)
+            for (at in saved.indices) {
+                outcomes[ordered[start + at]] = saved[at]
+            }
+            start = end
+        }
     }
 
     /**
      * Saves [snapshots], of distinct refs of one aggregate type, in key order; their outcomes in order. Both
      * statements lock their rows in key order, as every concurrent batch does, so batches never deadlock.
      */
+    private class WrittenRows(val matched: Int, val set: Set<Pair<String, String>>?)
+
+    private fun readWritten(rows: ResultSet, snapshots: List<SnapshotRecord>): WrittenRows {
+        var matched = 0
+        var set: HashSet<Pair<String, String>>? = null
+        while (rows.next()) {
+            val tenant = rows.getString(1)
+            val id = rows.getString(2)
+            if (set == null && matched < snapshots.size) {
+                val expected = snapshots[matched].ref
+                if (expected.tenantId == tenant && expected.id == id) {
+                    matched++
+                    continue
+                }
+                set = HashSet<Pair<String, String>>(snapshots.size).apply {
+                    for (i in 0 until matched) {
+                        val ref = snapshots[i].ref
+                        add(ref.tenantId to ref.id)
+                    }
+                }
+            }
+            set!!.add(tenant to id)
+        }
+        return WrittenRows(matched, set)
+    }
+
     private fun saveRows(
         connection: Connection,
         tables: PostgresSnapshotTables,
@@ -331,16 +407,12 @@ class PostgresSnapshotStore(
                     bindArrays(save, connection, snapshots)
                 } else {
                     val width = PostgresSnapshotTables.ROW_PARAMETERS
-                    snapshots.forEachIndexed { row, snapshot -> bind(save, row * width, snapshot) }
+                    for (row in snapshots.indices) {
+                        bind(save, row * width, snapshots[row])
+                    }
                 }
                 marks?.sent()
-                save.executeQuery().use { rows ->
-                    buildSet<Pair<String, String>> {
-                        while (rows.next()) {
-                            add(rows.getString(1) to rows.getString(2))
-                        }
-                    }
-                }.also { marks?.read() }
+                save.executeQuery().use { rows -> readWritten(rows, snapshots) }.also { marks?.read() }
             }
         } catch (failure: SQLException) {
             if (arrays && failure.sqlState == PostgresBatches.INVALID_PARAMETER_VALUE) {
@@ -357,10 +429,27 @@ class PostgresSnapshotStore(
             PostgresFailures.refusedOrThrow(failure)
             return snapshots.map { savedAlone(connection, tables, it) }
         }
-        val refused = snapshots.filter { (it.ref.tenantId to it.ref.id) !in written }
+        return finishSaveRows(connection, tables, snapshots, written)
+    }
+
+    private fun finishSaveRows(
+        connection: Connection,
+        tables: PostgresSnapshotTables,
+        snapshots: List<SnapshotRecord>,
+        written: WrittenRows,
+    ): List<SnapshotSaveOutcome> {
+        if (written.set == null && written.matched == snapshots.size) {
+            return List(snapshots.size) { SnapshotSaveOutcome.of(true) }
+        }
+        val refused = if (written.set == null) {
+            snapshots.subList(written.matched, snapshots.size)
+        } else {
+            snapshots.filter { (it.ref.tenantId to it.ref.id) !in written.set }
+        }
         if (refused.isNotEmpty()) {
             connection.prepareStatement(tables.markRefusedRows(refused.size)).use { mark ->
-                refused.forEachIndexed { row, snapshot ->
+                for (row in refused.indices) {
+                    val snapshot = refused[row]
                     val at = row * MARK_PARAMETERS
                     mark.setString(at + 1, snapshot.ref.tenantId)
                     mark.setString(at + 2, snapshot.ref.id)
@@ -370,7 +459,14 @@ class PostgresSnapshotStore(
                 mark.executeUpdate()
             }
         }
-        return snapshots.map { SnapshotSaveOutcome.of((it.ref.tenantId to it.ref.id) in written) }
+        return if (written.set == null) {
+            List(snapshots.size) { SnapshotSaveOutcome.of(it < written.matched) }
+        } else {
+            List(snapshots.size) {
+                val ref = snapshots[it].ref
+                SnapshotSaveOutcome.of((ref.tenantId to ref.id) in written.set)
+            }
+        }
     }
 
     /** [snapshot] saved alone, after a statement of several was refused for a value: refused alone, it failed. */
@@ -412,25 +508,56 @@ class PostgresSnapshotStore(
 
     /** [snapshots] as one array per column, in their order ([PostgresSnapshotTables.saveRowsArrays]). */
     private fun bindArrays(save: PreparedStatement, connection: Connection, snapshots: List<SnapshotRecord>) {
-        fun array(type: String, values: List<Any?>) = connection.createArrayOf(type, values.toTypedArray())
-        save.setArray(1, array("text", snapshots.map { it.ref.tenantId }))
-        save.setArray(2, array("text", snapshots.map { it.ref.id }))
-        save.setArray(3, array("int4", snapshots.map { it.version }))
-        save.setArray(4, array("text", snapshots.map { it.schemaFingerprint }))
-        save.setArray(5, array("text", snapshots.map { it.state }))
-        save.setArray(6, array("text", snapshots.map { it.scope.ownerId }))
-        save.setArray(7, array("text", snapshots.map { it.scope.spaceId }))
-        save.setArray(8, array("bool", snapshots.map { it.deleted }))
-        save.setArray(9, array("int8", snapshots.map { it.firstEventTime }))
-        save.setArray(10, array("int8", snapshots.map { it.lastEventTime }))
-        save.setArray(11, array("text", snapshots.map { AccessValues.text(it.access) }))
-        save.setArray(12, array("text", snapshots.map { it.operator?.let(PostgresOperators::encode) }))
-        save.setArray(13, array("text", snapshots.map { it.firstOperator?.let(PostgresOperators::encode) }))
-        val schedules = snapshots.map { snapshot ->
-            snapshot.schedules.takeIf { it.isNotEmpty() }?.let(::encodeSchedules)
+        val size = snapshots.size
+        val tenantIds = arrayOfNulls<String>(size)
+        val aggregateIds = arrayOfNulls<String>(size)
+        val versions = arrayOfNulls<Int>(size)
+        val fingerprints = arrayOfNulls<String>(size)
+        val states = arrayOfNulls<String>(size)
+        val ownerIds = arrayOfNulls<String>(size)
+        val spaceIds = arrayOfNulls<String>(size)
+        val deleted = arrayOfNulls<Boolean>(size)
+        val firstEventTimes = arrayOfNulls<Long>(size)
+        val lastEventTimes = arrayOfNulls<Long>(size)
+        val accesses = arrayOfNulls<String>(size)
+        val operators = arrayOfNulls<String>(size)
+        val firstOperators = arrayOfNulls<String>(size)
+        val schedules = arrayOfNulls<String>(size)
+        val stateRevisions = arrayOfNulls<Int>(size)
+        for (i in 0 until size) {
+            val snapshot = snapshots[i]
+            val ref = snapshot.ref
+            tenantIds[i] = ref.tenantId
+            aggregateIds[i] = ref.id
+            versions[i] = snapshot.version
+            fingerprints[i] = snapshot.schemaFingerprint
+            states[i] = snapshot.state
+            ownerIds[i] = snapshot.scope.ownerId
+            spaceIds[i] = snapshot.scope.spaceId
+            deleted[i] = snapshot.deleted
+            firstEventTimes[i] = snapshot.firstEventTime
+            lastEventTimes[i] = snapshot.lastEventTime
+            accesses[i] = AccessValues.text(snapshot.access)
+            operators[i] = snapshot.operator?.let(PostgresOperators::encode)
+            firstOperators[i] = snapshot.firstOperator?.let(PostgresOperators::encode)
+            schedules[i] = snapshot.schedules.takeIf { it.isNotEmpty() }?.let(::encodeSchedules)
+            stateRevisions[i] = snapshot.stateRevision
         }
-        save.setArray(14, array("text", schedules))
-        save.setArray(15, array("int4", snapshots.map { it.stateRevision }))
+        save.setArray(1, connection.createArrayOf("text", tenantIds))
+        save.setArray(2, connection.createArrayOf("text", aggregateIds))
+        save.setArray(3, connection.createArrayOf("int4", versions))
+        save.setArray(4, connection.createArrayOf("text", fingerprints))
+        save.setArray(5, connection.createArrayOf("text", states))
+        save.setArray(6, connection.createArrayOf("text", ownerIds))
+        save.setArray(7, connection.createArrayOf("text", spaceIds))
+        save.setArray(8, connection.createArrayOf("bool", deleted))
+        save.setArray(9, connection.createArrayOf("int8", firstEventTimes))
+        save.setArray(10, connection.createArrayOf("int8", lastEventTimes))
+        save.setArray(11, connection.createArrayOf("text", accesses))
+        save.setArray(12, connection.createArrayOf("text", operators))
+        save.setArray(13, connection.createArrayOf("text", firstOperators))
+        save.setArray(14, connection.createArrayOf("text", schedules))
+        save.setArray(15, connection.createArrayOf("int4", stateRevisions))
     }
 
     override suspend fun markStale(ref: AggregateRef): Boolean = dispatcher.jdbc {

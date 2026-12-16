@@ -18,8 +18,10 @@ import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicReferenceArray
 import java.util.concurrent.atomic.LongAdder
 import java.util.concurrent.locks.LockSupport
@@ -53,10 +55,12 @@ class OpenLoop(
     private val inFlight: InFlightCap = InFlightCap.of(rate, TransferApi.REQUEST_TIMEOUT, targets.size),
     private val edgeLeadSeconds: Int = EDGE_LEAD_SECONDS,
     router: PartitionRouter? = null,
+    private val pacers: Int = pacerCount(rate),
     private val onPhase: (String) -> Unit = {},
 ) {
     init {
         require(rate > 0) { "The rate is positive." }
+        require(pacers >= 1) { "At least one pacer." }
     }
 
     private val nodes = Targets(targets, router = router)
@@ -121,65 +125,237 @@ class OpenLoop(
         val outgoing = AtomicInteger()
         val done = CountDownLatch(1)
         val outstanding = AtomicLong(1)
+        val cancelled = AtomicBoolean(false)
         val start = System.nanoTime() + START_DELAY_NANOS
         onPhase("warm-up")
         val phases = Phases(edgeAt = warmUpEnd - edgeLeadSeconds * NANOS_PER_SECOND, measureAt = warmUpEnd)
-        for (i in 0 until total) {
-            val offset = (i * interval).toLong()
-            val scheduled = start + offset
-            waitUntil(scheduled)
-            val inMeasure = phases.at(offset)
-            if (inMeasure) {
-                measured.scheduled.incrementAndGet()
-                measured.maxSendLagNanos.accumulateAndGet(System.nanoTime() - scheduled, ::maxOf)
-            }
-            val scenario = mix.pick(i)
-            val account = keys.next()
-            val other = if (scenario.transfers) keys.nextOtherThan(account) else account
-            if (outgoing.incrementAndGet() > inFlight.cap) {
-                outgoing.decrementAndGet()
-                if (inMeasure) measured.error(OVERLOAD)
-                continue
-            }
-            outstanding.incrementAndGet()
-            val second = ((offset - warmUpEnd) / NANOS_PER_SECOND).toInt()
-            nodes.run(scenario, client, i, account, other).handle { error, failure ->
-                if (error == null && failure == null) measured.sentOk.increment() else measured.sentFailed.increment()
-                if (inMeasure) measured.complete(second, scheduled, error, failure, scenario.takeIf { mix.mixed })
-                outgoing.decrementAndGet()
-                if (outstanding.decrementAndGet() == 0L) done.countDown()
-            }
+        val activePacers = minOf(pacers, total.coerceAtLeast(1L).toInt())
+        if (activePacers == 1) {
+            paceShard(
+                shard = 0,
+                stride = 1,
+                total = total,
+                interval = interval,
+                start = start,
+                warmUpEnd = warmUpEnd,
+                shardKeys = keys,
+                phases = phases,
+                measured = measured,
+                outgoing = outgoing,
+                outstanding = outstanding,
+                done = done,
+                cancelled = cancelled,
+            )
+        } else {
+            runSharded(activePacers, total, interval, start, warmUpEnd, phases, measured, outgoing, outstanding, done, cancelled)
         }
         onPhase("drain")
         if (outstanding.decrementAndGet() == 0L) done.countDown()
-        done.await(TransferApi.REQUEST_TIMEOUT.toSeconds() + DRAIN_MARGIN_SECONDS, TimeUnit.SECONDS)
+        if (!cancelled.get() && !Thread.currentThread().isInterrupted) {
+            try {
+                done.await(TransferApi.REQUEST_TIMEOUT.toSeconds() + DRAIN_MARGIN_SECONDS, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
         measured.rerouted = nodes.rerouted.get()
         return measured
     }
 
-    /** Says `edge` and then `measure` once each, as the scheduled offsets reach them. */
+    /**
+     * Runs [activePacers] phase-staggered pacer threads sharing [start] and atomic in-flight accounting, stopping all
+     * pacers cleanly on interruption or failure before returning.
+     */
+    @Suppress("LongParameterList")
+    private fun runSharded(
+        activePacers: Int,
+        total: Long,
+        interval: Double,
+        start: Long,
+        warmUpEnd: Long,
+        phases: Phases,
+        measured: Measured,
+        outgoing: AtomicInteger,
+        outstanding: AtomicLong,
+        done: CountDownLatch,
+        cancelled: AtomicBoolean,
+    ) {
+        val shardKeys = Array(activePacers) { shard -> if (shard == 0) keys else keys.split() }
+        val failure = AtomicReference<Throwable?>(null)
+        lateinit var workers: Array<Thread>
+        workers = Array(activePacers) { shard ->
+            Thread({
+                try {
+                    paceShard(
+                        shard = shard,
+                        stride = activePacers,
+                        total = total,
+                        interval = interval,
+                        start = start,
+                        warmUpEnd = warmUpEnd,
+                        shardKeys = shardKeys[shard],
+                        phases = phases,
+                        measured = measured,
+                        outgoing = outgoing,
+                        outstanding = outstanding,
+                        done = done,
+                        cancelled = cancelled,
+                    )
+                } catch (@Suppress("TooGenericExceptionCaught") thrown: Throwable) {
+                    failure.compareAndSet(null, thrown)
+                    cancelled.set(true)
+                    workers.forEach { if (it !== Thread.currentThread()) it.interrupt() }
+                }
+            }, "open-loop-pacer-$shard").apply { isDaemon = true }
+        }
+        workers.forEach(Thread::start)
+        var interrupted = false
+        for (worker in workers) {
+            while (worker.isAlive) {
+                try {
+                    worker.join()
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                    cancelled.set(true)
+                    workers.forEach(Thread::interrupt)
+                }
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
+        failure.get()?.let { throw it }
+    }
+
+    /**
+     * Dispatches operations `shard, shard + stride, ...` under `< total` at exact global timestamps
+     * `start + (op * interval).toLong()`, eliminating cumulative drift across pacers.
+     */
+    @Suppress("LongParameterList")
+    private fun paceShard(
+        shard: Int,
+        stride: Int,
+        total: Long,
+        interval: Double,
+        start: Long,
+        warmUpEnd: Long,
+        shardKeys: KeyChooser,
+        phases: Phases,
+        measured: Measured,
+        outgoing: AtomicInteger,
+        outstanding: AtomicLong,
+        done: CountDownLatch,
+        cancelled: AtomicBoolean,
+    ) {
+        var localScheduled = 0L
+        var localMaxLag = 0L
+        try {
+            var i = shard.toLong()
+            val step = stride.toLong()
+            while (i < total) {
+                val op = i
+                i += step
+                val offset = (op * interval).toLong()
+                val scheduled = start + offset
+                if (!waitUntil(scheduled, cancelled)) break
+                val inMeasure = phases.at(offset)
+                if (inMeasure) {
+                    localScheduled++
+                    val lag = System.nanoTime() - scheduled
+                    if (lag > localMaxLag) localMaxLag = lag
+                }
+                dispatchOp(
+                    op = op,
+                    offset = offset,
+                    scheduled = scheduled,
+                    warmUpEnd = warmUpEnd,
+                    inMeasure = inMeasure,
+                    shardKeys = shardKeys,
+                    measured = measured,
+                    outgoing = outgoing,
+                    outstanding = outstanding,
+                    done = done,
+                )
+            }
+        } finally {
+            if (localScheduled > 0L) measured.scheduled.addAndGet(localScheduled)
+            if (localMaxLag > 0L) measured.maxSendLagNanos.accumulateAndGet(localMaxLag, ::maxOf)
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun dispatchOp(
+        op: Long,
+        offset: Long,
+        scheduled: Long,
+        warmUpEnd: Long,
+        inMeasure: Boolean,
+        shardKeys: KeyChooser,
+        measured: Measured,
+        outgoing: AtomicInteger,
+        outstanding: AtomicLong,
+        done: CountDownLatch,
+    ) {
+        val scenario = mix.pick(op)
+        val account = shardKeys.next()
+        val other = if (scenario.transfers) shardKeys.nextOtherThan(account) else account
+        if (outgoing.incrementAndGet() > inFlight.cap) {
+            outgoing.decrementAndGet()
+            if (inMeasure) measured.error(OVERLOAD)
+            return
+        }
+        outstanding.incrementAndGet()
+        val second = if (inMeasure && measureSeconds > 0) {
+            ((offset - warmUpEnd) / NANOS_PER_SECOND).toInt().coerceIn(0, measureSeconds - 1)
+        } else {
+            0
+        }
+        nodes.run(scenario, client, op, account, other).handle { error, failure ->
+            if (error == null && failure == null) measured.sentOk.increment() else measured.sentFailed.increment()
+            if (inMeasure) measured.complete(second, scheduled, error, failure, scenario.takeIf { mix.mixed })
+            outgoing.decrementAndGet()
+            if (outstanding.decrementAndGet() == 0L) done.countDown()
+        }
+    }
+
+    /** Says `edge` and then `measure` once each, in order, as the scheduled offsets reach them across pacers. */
     private inner class Phases(private val edgeAt: Long, private val measureAt: Long) {
+        @Volatile
         private var edged = false
+
+        @Volatile
         private var measuring = false
 
         /** Whether [offset] lies in the measured phase, after saying any phase it reached. */
         fun at(offset: Long): Boolean {
             if (!edged && offset >= edgeAt) {
-                edged = true
-                onPhase("edge")
+                synchronized(this) {
+                    if (!edged) {
+                        edged = true
+                        onPhase("edge")
+                    }
+                }
             }
             if (!measuring && offset >= measureAt) {
-                measuring = true
-                onPhase("measure")
+                synchronized(this) {
+                    if (!edged) {
+                        edged = true
+                        onPhase("edge")
+                    }
+                    if (!measuring) {
+                        measuring = true
+                        onPhase("measure")
+                    }
+                }
             }
             return offset >= measureAt
         }
     }
 
-    private fun waitUntil(deadline: Long) {
+    /** Waits until [deadline], returning false immediately when cancelled or interrupted. */
+    private fun waitUntil(deadline: Long, cancelled: AtomicBoolean): Boolean {
         while (true) {
+            if (cancelled.get() || Thread.currentThread().isInterrupted) return false
             val remaining = deadline - System.nanoTime()
-            if (remaining <= 0) return
+            if (remaining <= 0) return true
             if (remaining > SPIN_NANOS) LockSupport.parkNanos(remaining - SPIN_NANOS) else Thread.onSpinWait()
         }
     }
@@ -192,8 +368,25 @@ class OpenLoop(
 
         /** How long before the measured phase the `edge` phase comes: time for the clean mode's start-edge reads. */
         const val EDGE_LEAD_SECONDS = 5
+
+        /** Maximum target ops/s driven by a single pacer thread before sharding automatically across threads. */
+        const val MAX_RATE_PER_PACER = 15_000.0
         private const val SPIN_NANOS = 100_000L
         private const val DRAIN_MARGIN_SECONDS = 5L
+
+        /**
+         * Number of pacer threads for [rate] on a host with [availableProcessors] CPUs: 1 at or below
+         * [MAX_RATE_PER_PACER] (preserving deterministic single-threaded execution), scaling by
+         * `ceil(rate / MAX_RATE_PER_PACER)` up to [availableProcessors].
+         */
+        fun pacerCount(
+            rate: Double,
+            availableProcessors: Int = Runtime.getRuntime().availableProcessors(),
+        ): Int {
+            require(rate > 0) { "The rate is positive." }
+            require(availableProcessors >= 1) { "At least one processor." }
+            return minOf(availableProcessors, maxOf(1, ceil(rate / MAX_RATE_PER_PACER).toInt()))
+        }
 
         fun rootCause(failure: Throwable): Throwable {
             var cause = failure
