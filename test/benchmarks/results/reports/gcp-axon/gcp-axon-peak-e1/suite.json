@@ -22,7 +22,7 @@
     }
   ],
   "refs": {
-    "headSha": "fdbd9dd7095b1ccfa039299a4694c80e8960a296"
+    "headSha": "826f205a09f06dff6927940ddc47b9fa4e3f8dd3"
   },
   "runner": {
     "cpu": "Intel(R) Xeon(R) Platinum 8481C",
@@ -38,17 +38,17 @@
       "label": "E1",
       "status": "ok",
       "peak": {
-        "throughput": 27510.6,
+        "throughput": 30113.8,
         "concurrency": 1024,
         "top": false,
-        "generatorCores": 2.763922860571317,
+        "generatorCores": 3.8078385301302697,
         "generatorCpus": 22,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 27510.6,
+        "throughput": 30113.8,
         "concurrency": 1024,
-        "p99": 68.095,
+        "p99": 70.655,
         "lowerBound": false
       }
     },
@@ -61,17 +61,17 @@
       "label": "E1",
       "status": "ok",
       "peak": {
-        "throughput": 13313.8,
-        "concurrency": 32,
+        "throughput": 13598.9,
+        "concurrency": 256,
         "top": false,
-        "generatorCores": 1.3839639231052456,
+        "generatorCores": 1.6319556728200142,
         "generatorCpus": 22,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 13313.8,
-        "concurrency": 32,
-        "p99": 7.551,
+        "throughput": 13598.9,
+        "concurrency": 256,
+        "p99": 105.983,
         "lowerBound": false
       }
     },
@@ -84,17 +84,17 @@
       "label": "E1",
       "status": "ok",
       "peak": {
-        "throughput": 13607.4,
-        "concurrency": 2048,
+        "throughput": 13287.7,
+        "concurrency": 1024,
         "top": false,
-        "generatorCores": 1.5209576262726259,
+        "generatorCores": 1.6189526038673594,
         "generatorCpus": 22,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 13235.7,
-        "concurrency": 32,
-        "p99": 7.903,
+        "throughput": 13236.4,
+        "concurrency": 512,
+        "p99": 185.343,
         "lowerBound": false
       }
     },
@@ -107,17 +107,17 @@
       "label": "E1",
       "status": "ok",
       "peak": {
-        "throughput": 27777.3,
-        "concurrency": 1024,
+        "throughput": 28704.6,
+        "concurrency": 512,
         "top": false,
-        "generatorCores": 2.783921860602825,
+        "generatorCores": 3.6168441841824372,
         "generatorCpus": 22,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 27777.3,
-        "concurrency": 1024,
-        "p99": 67.071,
+        "throughput": 28704.6,
+        "concurrency": 512,
+        "p99": 42.751,
         "lowerBound": false
       }
     }
@@ -135,8 +135,8 @@
           "node": 1,
           "server": "wow",
           "pool": 10,
-          "readyMs": 4873,
-          "rssKb": 568244
+          "readyMs": 4856,
+          "rssKb": 557664
         }
       ],
       "store": {
@@ -145,7 +145,7 @@
             "name": "wow_checkpoint",
             "kind": "other",
             "rows": 512,
-            "totalBytes": 499712,
+            "totalBytes": 557056,
             "indexBytes": 81920
           },
           {
@@ -179,9 +179,9 @@
           {
             "name": "wow_log__transfer__account",
             "kind": "events",
-            "rows": 913886,
-            "totalBytes": 593944576,
-            "indexBytes": 154124288
+            "rows": 925502,
+            "totalBytes": 610664448,
+            "indexBytes": 164470784
           },
           {
             "name": "wow_log_aggregate",
@@ -194,15 +194,15 @@
             "name": "wow_log_partition__transfer",
             "kind": "other",
             "rows": 64,
-            "totalBytes": 335872,
+            "totalBytes": 344064,
             "indexBytes": 16384
           },
           {
             "name": "wow_snapshot__transfer__account",
             "kind": "snapshots",
             "rows": 100000,
-            "totalBytes": 33390592,
-            "indexBytes": 7036928
+            "totalBytes": 38543360,
+            "indexBytes": 9142272
           },
           {
             "name": "wow_snapshot__transfer__schedule",
@@ -233,15 +233,15 @@
             "indexBytes": 8192
           }
         ],
-        "records": 914001,
+        "records": 926001,
         "snapshots": 100000,
         "events": {
           "AccountOpened": 100000,
-          "AmountEntered": 105000,
-          "AmountLocked": 105000,
-          "Confirmed": 105000,
-          "Deposited": 499001,
-          "Prepared": 105000
+          "AmountEntered": 108000,
+          "AmountLocked": 108000,
+          "Confirmed": 108000,
+          "Deposited": 502001,
+          "Prepared": 108000
         }
       }
     },
@@ -257,8 +257,8 @@
           "node": 1,
           "server": "axon",
           "pool": 10,
-          "readyMs": 2385,
-          "rssKb": 412096
+          "readyMs": 2582,
+          "rssKb": 417332
         }
       ],
       "store": {
@@ -266,9 +266,9 @@
           {
             "name": "domainevententry",
             "kind": "events",
-            "rows": 1019205,
-            "totalBytes": 495108096,
-            "indexBytes": 160063488
+            "rows": 1034187,
+            "totalBytes": 495149056,
+            "indexBytes": 154984448
           },
           {
             "name": "snapshotevententry",
@@ -281,19 +281,19 @@
             "name": "tokenentry",
             "kind": "other",
             "rows": 16,
-            "totalBytes": 622592,
+            "totalBytes": 581632,
             "indexBytes": 16384
           }
         ],
-        "records": 1019001,
+        "records": 1034001,
         "snapshots": 0,
         "events": {
           "AccountOpened": 100000,
-          "AmountEntered": 105000,
-          "AmountLocked": 105000,
-          "Confirmed": 105000,
-          "Deposited": 499001,
-          "Prepared": 105000
+          "AmountEntered": 108000,
+          "AmountLocked": 108000,
+          "Confirmed": 108000,
+          "Deposited": 502001,
+          "Prepared": 108000
         }
       }
     },
@@ -309,8 +309,8 @@
           "node": 1,
           "server": "axon",
           "pool": 10,
-          "readyMs": 2598,
-          "rssKb": 421500
+          "readyMs": 3062,
+          "rssKb": 425436
         }
       ],
       "store": {
@@ -318,9 +318,9 @@
           {
             "name": "domainevententry",
             "kind": "events",
-            "rows": 1019011,
-            "totalBytes": 494936064,
-            "indexBytes": 159875072
+            "rows": 1034072,
+            "totalBytes": 495419392,
+            "indexBytes": 155262976
           },
           {
             "name": "snapshotevententry",
@@ -333,19 +333,19 @@
             "name": "tokenentry",
             "kind": "other",
             "rows": 16,
-            "totalBytes": 630784,
+            "totalBytes": 589824,
             "indexBytes": 16384
           }
         ],
-        "records": 1019001,
+        "records": 1034001,
         "snapshots": 0,
         "events": {
           "AccountOpened": 100000,
-          "AmountEntered": 105000,
-          "AmountLocked": 105000,
-          "Confirmed": 105000,
-          "Deposited": 499001,
-          "Prepared": 105000
+          "AmountEntered": 108000,
+          "AmountLocked": 108000,
+          "Confirmed": 108000,
+          "Deposited": 502001,
+          "Prepared": 108000
         }
       }
     },
@@ -361,8 +361,8 @@
           "node": 1,
           "server": "wow",
           "pool": 10,
-          "readyMs": 4869,
-          "rssKb": 540604
+          "readyMs": 4866,
+          "rssKb": 552984
         }
       ],
       "store": {
@@ -371,7 +371,7 @@
             "name": "wow_checkpoint",
             "kind": "other",
             "rows": 512,
-            "totalBytes": 450560,
+            "totalBytes": 475136,
             "indexBytes": 81920
           },
           {
@@ -405,9 +405,9 @@
           {
             "name": "wow_log__transfer__account",
             "kind": "events",
-            "rows": 914743,
-            "totalBytes": 593764352,
-            "indexBytes": 153944064
+            "rows": 926532,
+            "totalBytes": 611598336,
+            "indexBytes": 165363712
           },
           {
             "name": "wow_log_aggregate",
@@ -420,15 +420,15 @@
             "name": "wow_log_partition__transfer",
             "kind": "other",
             "rows": 64,
-            "totalBytes": 327680,
+            "totalBytes": 344064,
             "indexBytes": 16384
           },
           {
             "name": "wow_snapshot__transfer__account",
             "kind": "snapshots",
             "rows": 100000,
-            "totalBytes": 33644544,
-            "indexBytes": 7233536
+            "totalBytes": 38502400,
+            "indexBytes": 9183232
           },
           {
             "name": "wow_snapshot__transfer__schedule",
@@ -459,15 +459,15 @@
             "indexBytes": 8192
           }
         ],
-        "records": 914001,
+        "records": 926001,
         "snapshots": 100000,
         "events": {
           "AccountOpened": 100000,
-          "AmountEntered": 105000,
-          "AmountLocked": 105000,
-          "Confirmed": 105000,
-          "Deposited": 499001,
-          "Prepared": 105000
+          "AmountEntered": 108000,
+          "AmountLocked": 108000,
+          "Confirmed": 108000,
+          "Deposited": 502001,
+          "Prepared": 108000
         }
       }
     }

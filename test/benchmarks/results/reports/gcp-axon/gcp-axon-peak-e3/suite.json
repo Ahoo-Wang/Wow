@@ -22,7 +22,7 @@
     }
   ],
   "refs": {
-    "headSha": "fdbd9dd7095b1ccfa039299a4694c80e8960a296"
+    "headSha": "826f205a09f06dff6927940ddc47b9fa4e3f8dd3"
   },
   "runner": {
     "cpu": "Intel(R) Xeon(R) Platinum 8481C",
@@ -38,17 +38,17 @@
       "label": "E3",
       "status": "ok",
       "peak": {
-        "throughput": 7669.5,
+        "throughput": 8688.7,
         "concurrency": 512,
         "top": false,
-        "generatorCores": 0.8389768860189949,
+        "generatorCores": 1.2239667925569506,
         "generatorCpus": 22,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 7669.5,
+        "throughput": 8688.7,
         "concurrency": 512,
-        "p99": 180.223,
+        "p99": 112.639,
         "lowerBound": false
       }
     },
@@ -61,17 +61,17 @@
       "label": "E3",
       "status": "ok",
       "peak": {
-        "throughput": 3562.2,
-        "concurrency": 32,
+        "throughput": 3618.9,
+        "concurrency": 256,
         "top": false,
-        "generatorCores": 0.4179901164147023,
+        "generatorCores": 0.4419884253839116,
         "generatorCpus": 22,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 3562.2,
+        "throughput": 3567.2,
         "concurrency": 32,
-        "p99": 30.591,
+        "p99": 31.359,
         "lowerBound": false
       }
     },
@@ -84,17 +84,17 @@
       "label": "E3",
       "status": "ok",
       "peak": {
-        "throughput": 3503.8,
-        "concurrency": 32,
+        "throughput": 3638.2,
+        "concurrency": 256,
         "top": false,
-        "generatorCores": 0.408989569988885,
+        "generatorCores": 0.4389874785406559,
         "generatorCpus": 22,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 3503.8,
-        "concurrency": 32,
-        "p99": 32.639,
+        "throughput": 3613.4,
+        "concurrency": 128,
+        "p99": 183.295,
         "lowerBound": false
       }
     },
@@ -107,17 +107,17 @@
       "label": "E3",
       "status": "ok",
       "peak": {
-        "throughput": 7761.4,
+        "throughput": 8652.3,
         "concurrency": 512,
         "top": false,
-        "generatorCores": 0.8329776547913257,
+        "generatorCores": 1.2269613986901315,
         "generatorCpus": 22,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 7761.4,
+        "throughput": 8652.3,
         "concurrency": 512,
-        "p99": 146.431,
+        "p99": 98.303,
         "lowerBound": false
       }
     }

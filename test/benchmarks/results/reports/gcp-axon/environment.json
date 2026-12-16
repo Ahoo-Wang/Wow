@@ -6,7 +6,7 @@
     "app": "c3-standard-8",
     "store": "c3-standard-8-lssd"
   },
-  "vpcRttMs": 0.22,
+  "vpcRttMs": 0.2,
   "storage": "Local NVMe SSD (RAID-0, 2x375 GiB)",
   "durability": {
     "postgres": "synchronous_commit=on, full_page_writes=on, fsync=on"
