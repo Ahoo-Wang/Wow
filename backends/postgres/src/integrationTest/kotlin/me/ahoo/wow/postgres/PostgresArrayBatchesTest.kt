@@ -49,6 +49,74 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
         return group
     }
 
+    private fun singlePartitionGroup(from: Int, count: Int, aggregate: AggregateType = order): List<Append> {
+        val transport = byteArrayOf(1, 0, 92, 34)
+        return generateSequence(from) { it + 1 }
+            .map { "sp$it" }
+            .filter { Partitioner.partitionOf(aggregate.ref("tenant", it), PARTITIONS) == 0 }
+            .take(count)
+            .map { Append.of(stream(it, 1, aggregate = aggregate), transport) }
+            .toList()
+    }
+
+    @Test
+    fun `a single-partition group above the threshold is one array statement and one at it the values form`(): Unit =
+        runBlocking {
+            val counted = CountedDataSource(PostgresFixture.dataSource)
+            val cart = AggregateType(order.context, "cart")
+            val log = PostgresEventLog(counted.dataSource, order.context, PARTITIONS).also {
+                it.createSchema()
+                it.createTable(order.name)
+                it.createTable(cart.name)
+            }
+            val above = singlePartitionGroup(0, PostgresBatches.ARRAYS_ABOVE + 1)
+            val mark1 = counted.begin()
+            val outcomes1 = log.appendAll(above)
+            outcomes1.assert().allMatch { it is AppendOutcome.Committed }
+            outcomes1.map { (it as AppendOutcome.Committed).position.sequence }
+                .assert().containsExactlyElementsOf((1L..above.size.toLong()).toList())
+            counted.since(mark1).assert().hasSize(1)
+            counted.since(mark1).single().assert().contains("unnest(").contains("WHERE partition = ?::integer")
+
+            val atThreshold = singlePartitionGroup(10_000, PostgresBatches.ARRAYS_ABOVE)
+            val mark2 = counted.begin()
+            log.appendAll(atThreshold).assert().allMatch { it is AppendOutcome.Committed }
+            counted.since(mark2).assert().hasSize(1)
+            counted.since(mark2).single().assert().contains("VALUES").doesNotContain("unnest(")
+
+            // Multi-table single-partition array batch with a version conflict and a duplicate.
+            val mixed = singlePartitionGroup(20_000, PostgresBatches.ARRAYS_ABOVE, order) +
+                singlePartitionGroup(30_000, 2, cart) +
+                listOf(
+                    Append.of(above[0].stream), // duplicate request
+                    Append.of(above[1].stream.copyWith(commandId = "c-dup", requestId = "r-conflict")), // conflict
+                )
+            val mark3 = counted.begin()
+            val mixedOutcomes = log.appendAll(mixed)
+            counted.since(mark3).first().assert().contains("unnest(").contains("UNION ALL")
+            mixedOutcomes.take(PostgresBatches.ARRAYS_ABOVE + 2).assert().allMatch { it is AppendOutcome.Committed }
+            mixedOutcomes[PostgresBatches.ARRAYS_ABOVE + 2].assert()
+                .isInstanceOf(AppendOutcome.AlreadyCommitted::class.java)
+            mixedOutcomes[PostgresBatches.ARRAYS_ABOVE + 3].assert().isInstanceOf(AppendOutcome.Conflict::class.java)
+        }
+
+    @Test
+    fun `a single-partition array append that does not bind is failed whole and counted, never appended alone`(): Unit =
+        runBlocking {
+            val unbound = UnboundArrays(PostgresFixture.dataSource)
+            val log = PostgresEventLog(unbound.dataSource, order.context, PARTITIONS).also {
+                it.createSchema()
+                it.createTable(order.name)
+            }
+            val group = singlePartitionGroup(0, PostgresBatches.ARRAYS_ABOVE + 1)
+            val mark = unbound.prepared.size
+            val outcomes = runCatching { log.appendAll(group) }
+            outcomes.getOrNull()?.assert()?.noneMatch { it is AppendOutcome.Committed }
+            log.bindFailures.assert().isEqualTo(1L)
+            unbound.prepared.drop(mark).assert().hasSize(1)
+            PostgresFixture.log(PARTITIONS, order.context).head(0).assert().isNull()
+        }
+
     @Test
     fun `a group above the threshold is one array statement, call after call, and one at it the values form`(): Unit =
         runBlocking {

@@ -96,6 +96,25 @@ class PostgresEventLogTablesCacheTest {
         multiArrays.count { it == '?' }.assert().isEqualTo(PostgresEventLogTables.ACROSS_ARRAYS)
         multiArrays.assert().contains("appended_0").contains("appended_1")
 
+        val singleGroupArrays = tables.appendGroupArrays(listOf(order))
+        tables.appendGroupArrays(listOf(tables.aggregate("order"))).assert().isSameAs(singleGroupArrays)
+        singleGroupArrays.count { it == '?' }.assert().isEqualTo(PostgresEventLogTables.GROUP_ARRAYS)
+        singleGroupArrays.assert()
+            .startsWith("WITH input (ord, branch, ${AggregateLogTable.COLUMNS}) AS (")
+            .contains("decode(t.transport, 'hex')")
+            .contains("WITH ORDINALITY")
+            .contains("WHERE partition = ?::integer AND EXISTS (SELECT 1 FROM fits)")
+            .contains("RETURNING partition, sequence")
+            .contains(
+                "SELECT bump.partition, bump.sequence - fits.total + fits.rank, ${AggregateLogTable.FITS_COLUMNS}",
+            )
+            .endsWith("ORDER BY current.ord")
+
+        val multiGroupArrays = tables.appendGroupArrays(listOf(cart, order))
+        tables.appendGroupArrays(listOf(cart, order)).assert().isSameAs(multiGroupArrays)
+        multiGroupArrays.count { it == '?' }.assert().isEqualTo(PostgresEventLogTables.GROUP_ARRAYS)
+        multiGroupArrays.assert().contains("appended_0").contains("appended_1").contains("UNION ALL")
+
         val p0 = tables.appendGroup(0, listOf(order), listOf(0, 0))
         val p1 = tables.appendGroup(1, listOf(order), listOf(0, 0))
         tables.appendGroup(0, listOf(order), listOf(0, 0)).assert().isSameAs(p0)

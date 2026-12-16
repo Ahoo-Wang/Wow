@@ -13,16 +13,16 @@
 
 package me.ahoo.wow.postgres
 
-/** How PostgreSQL's batch statements (an append across partitions, a batch of snapshot saves) bind their rows. */
+/** How PostgreSQL's batch statements (a group append, a batch of snapshot saves) bind their rows. */
 internal object PostgresBatches {
     /**
      * The rows above which a batch statement binds each column as one array, one text whatever its size, rather than a
-     * list of values, a text a size. Measured (2026-11-13): a statement text a size is planned again on nearly every
-     * call when the sizes vary, as the append queue's merged calls of 150 to 530 rows do (0.9 to 2.5 ms of planning a
-     * call), and the arrays then gain ×1.25 at 1,024 clients and ×1.04 at 4,096. Small batches repeat their sizes,
-     * stay prepared, and run faster as values: with arrays at every size a one-core store lost 2.7 to 6%.
+     * list of values, a text a size. Small batches (`1..8` rows) repeat a handful of sizes, stay in PGJDBC's statement
+     * cache, and run with simple `VALUES` lists. Above 8 rows, every batch size shares one fixed `unnest(...)` plan
+     * prepared once per table shape, avoiding 50+ distinct `VALUES` plans, PGJDBC `Parser.parseJdbcSql` cache churn, and
+     * per-size PostgreSQL planning overhead across both single-partition and cross-partition appends and snapshot saves.
      */
-    const val ARRAYS_ABOVE: Int = 64
+    const val ARRAYS_ABOVE: Int = 8
 
     /** A statement whose parameters do not match what it binds: a defect of the statement, never a refused row. */
     const val INVALID_PARAMETER_VALUE: String = "22023"

@@ -112,6 +112,8 @@ internal class PostgresEventLogTables(val context: String) {
     private val tailCache = ConcurrentHashMap<List<String>, String>()
     private val singleTableGroupCache = ConcurrentHashMap<SingleGroupKey, String>()
     private val groupCache = ConcurrentHashMap<GroupKey, String>()
+    private val singleTableGroupArrays = ConcurrentHashMap<String, String>()
+    private val groupArraysCache = ConcurrentHashMap<List<String>, String>()
     private val singleTableAcross = ConcurrentHashMap<String, AtomicReferenceArray<String>>()
     private val singleTableAcrossLarge = ConcurrentHashMap<SingleAcrossKey, String>()
     private val acrossCache = ConcurrentHashMap<AcrossKey, String>()
@@ -241,6 +243,40 @@ internal class PostgresEventLogTables(val context: String) {
                 append(", appended_").append(branch).append(" AS (INSERT INTO ").append(table.log)
                     .append(" (partition, sequence, ").append(AggregateLogTable.COLUMNS).append(") SELECT ")
                     .append(partition).append(", bump.sequence - fits.total + fits.rank, ")
+                    .append(AggregateLogTable.FITS_COLUMNS)
+                    .append(" FROM fits, bump WHERE fits.branch = ").append(branch)
+                    .append(" ORDER BY fits.tenant_id, fits.request_id RETURNING sequence)")
+            }
+            append(GROUP_SELECT_TAIL)
+        }
+
+    /**
+     * [appendGroup] with one text whatever the group's size or partition, for groups above
+     * [PostgresBatches.ARRAYS_ABOVE] rows: the rows are [GROUP_ARRAYS] parameters — the branches array, one array per
+     * column of [AggregateLogTable.COLUMNS] (the transport as hex text, decoded here), unnested in the order given
+     * (`WITH ORDINALITY`), and the partition as the final scalar integer parameter.
+     */
+    fun appendGroupArrays(tables: List<AggregateLogTable>): String {
+        if (tables.size == 1) {
+            return bounded(singleTableGroupArrays, tables[0].base) { buildAppendGroupArrays(tables) }
+        }
+        return bounded(groupArraysCache, tableBases(tables)) { buildAppendGroupArrays(tables) }
+    }
+
+    private fun buildAppendGroupArrays(tables: List<AggregateLogTable>): String =
+        buildString(GROUP_UNNEST_INPUT.length + 512 + tables.size * 384) {
+            append(GROUP_UNNEST_INPUT)
+            append(",\ncurrent AS (")
+            appendCurrentBranches(this, tables)
+            append(GROUP_MIDDLE_PREFIX)
+            append("    UPDATE ").append(partitions).append(" SET sequence = sequence + (SELECT count(*) FROM fits)\n")
+            append("    WHERE partition = ?::integer AND EXISTS (SELECT 1 FROM fits)\n")
+            append("    RETURNING partition, sequence\n)")
+            for (branch in tables.indices) {
+                val table = tables[branch]
+                append(", appended_").append(branch).append(" AS (INSERT INTO ").append(table.log)
+                    .append(" (partition, sequence, ").append(AggregateLogTable.COLUMNS).append(") SELECT ")
+                    .append("bump.partition, bump.sequence - fits.total + fits.rank, ")
                     .append(AggregateLogTable.FITS_COLUMNS)
                     .append(" FROM fits, bump WHERE fits.branch = ").append(branch)
                     .append(" ORDER BY fits.tenant_id, fits.request_id RETURNING sequence)")
@@ -396,6 +432,9 @@ internal class PostgresEventLogTables(val context: String) {
         /** The array parameters of [appendGroupAcrossArrays]: the branches, the partitions, then one per column. */
         const val ACROSS_ARRAYS = AggregateLogTable.STREAM_PARAMETERS + 2
 
+        /** The parameters of [appendGroupArrays]: the branches array, one array per column, then the partition. */
+        const val GROUP_ARRAYS = AggregateLogTable.STREAM_PARAMETERS + 2
+
         /** The registry of aggregate tables, shared by the logs of every context. */
         const val REGISTRY = "wow_log_aggregate"
 
@@ -417,13 +456,22 @@ internal class PostgresEventLogTables(val context: String) {
                 "?::jsonb, ?::text, ?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, " +
                 "?::jsonb, ?::integer)"
 
+        private const val STREAM_UNNEST_PARAMS =
+            "?::text[], ?::text[], ?::integer[], ?::text[], ?::text[], ?::text[], ?::bigint[], ?::jsonb[], " +
+                "?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], " +
+                "?::boolean[], ?::jsonb[], ?::integer[]"
+
         private val UNNEST_INPUT =
             "WITH input (ord, branch, part, ${AggregateLogTable.COLUMNS}) AS (" +
                 "SELECT (t.ord - 1)::integer, t.branch, t.part, ${AggregateLogTable.UNNEST_COLUMNS} " +
-                "FROM unnest(?::integer[], ?::integer[], ?::text[], ?::text[], ?::integer[], ?::text[], " +
-                "?::text[], ?::text[], ?::bigint[], ?::jsonb[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], " +
-                "?::text[], ?::text[], ?::text[], ?::boolean[], ?::jsonb[], ?::integer[]) " +
+                "FROM unnest(?::integer[], ?::integer[], $STREAM_UNNEST_PARAMS) " +
                 "WITH ORDINALITY AS t (branch, part, ${AggregateLogTable.COLUMNS}, ord))"
+
+        private val GROUP_UNNEST_INPUT =
+            "WITH input (ord, branch, ${AggregateLogTable.COLUMNS}) AS (" +
+                "SELECT (t.ord - 1)::integer, t.branch, ${AggregateLogTable.UNNEST_COLUMNS} " +
+                "FROM unnest(?::integer[], $STREAM_UNNEST_PARAMS) " +
+                "WITH ORDINALITY AS t (branch, ${AggregateLogTable.COLUMNS}, ord))"
 
         private const val GROUP_MIDDLE_PREFIX =
             "),\n" +

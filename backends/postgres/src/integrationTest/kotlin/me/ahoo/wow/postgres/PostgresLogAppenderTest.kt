@@ -203,23 +203,45 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
     fun `a group of more streams than a statement takes is committed a statement at a time, an aggregate's streams in one`(): Unit =
         runBlocking {
             val context = PostgresFixture.newContext()
-            val prepared = ConcurrentLinkedQueue<String>()
-            val log = log(context) { sql ->
-                prepared += sql
-                null
+            PostgresFixture.log(1, context, listOf("order"))
+            val groupSizes = ConcurrentLinkedQueue<Int>()
+            val recording = proxy(DataSource::class.java, PostgresFixture.dataSource) { name, _ ->
+                if (name != "getConnection") return@proxy null
+                val connection = PostgresFixture.dataSource.connection
+                var awaitingArray = false
+                proxy(Connection::class.java, connection) { method, arguments ->
+                    when {
+                        method == "prepareStatement" -> {
+                            val sql = (arguments.firstOrNull() as? String).orEmpty()
+                            if (GROUP_STATEMENT in sql) {
+                                if ("unnest(" in sql) {
+                                    awaitingArray = true
+                                } else {
+                                    groupSizes += sql.split("?::boolean").size - 1
+                                }
+                            }
+                            null
+                        }
+                        method == "createArrayOf" && awaitingArray -> {
+                            awaitingArray = false
+                            groupSizes += (arguments[1] as Array<*>).size
+                            null
+                        }
+                        else -> null
+                    }
+                }
             }
+            val log = PostgresEventLog(recording, context, 1)
             val order = AggregateType(context, "order")
             // The last aggregate of the first statement has its second stream after it: it stays in that statement.
             val firsts = (0 until STATEMENT_STREAMS).map { stream(order.ref("tenant", "a$it"), 1) }
             val second = stream(firsts.last().ref, 2)
             val next = stream(order.ref("tenant", "b"), 1)
-            prepared.clear()
+            groupSizes.clear()
             val outcomes = log.appendAll((firsts + second + next).map { Append.of(it) })
             outcomes.assert().isEqualTo((1L..STATEMENT_STREAMS + 2L).map { committed(it) })
-            // Each stream of a group statement binds one `?::boolean`: the statements hold 1,001 streams, then 1.
-            val groups = prepared.filter { GROUP_STATEMENT in it }
-                .map { sql -> sql.split("?::boolean").size - 1 }
-            groups.assert().isEqualTo(listOf(STATEMENT_STREAMS + 1, 1))
+            // The statements hold 1,001 streams (array-bound), then 1 (values-bound).
+            groupSizes.toList().assert().isEqualTo(listOf(STATEMENT_STREAMS + 1, 1))
             log.read(second.ref).toList().map { it.version }.assert().isEqualTo(listOf(1, 2))
         }
 
