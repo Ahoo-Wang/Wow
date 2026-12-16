@@ -34,6 +34,8 @@ const WORDS = {
     metaPrefix: 'Dedicated GCP VMs',
     metaVpcRtt: ms => `VPC RTT ${ms} ms`,
     metaPool: pool => `pool ${pool}`,
+    metaPoolMixed: pool => `pool ${pool} unless labeled pool 32`,
+    metaLead: ' ',
     metaJoin: ', ',
     metaEnd: '.',
     measure: { peak: 'peak', sustainable: 'sustainable' },
@@ -61,6 +63,8 @@ const WORDS = {
     metaPrefix: 'GCP 独立虚拟机',
     metaVpcRtt: ms => `VPC RTT ${ms} ms`,
     metaPool: pool => `连接池 ${pool}`,
+    metaPoolMixed: pool => `除标明连接池 32 外均为连接池 ${pool}`,
+    metaLead: '',
     metaJoin: '，',
     metaEnd: '。',
     measure: { peak: '峰值', sustainable: '可持续' },
@@ -295,10 +299,10 @@ function sweepFigure(definition, words, headlines, name) {
 }
 
 const caseOf = (figure, words) =>
-  `${figure.scenario}${words.keys[figure.keys] ?? ''}${figure.suite.includes('pool-32') ? words.pools : ''}, ` +
+  `${figure.scenario}${words.keys[figure.keys] ?? ''}${figure.suite.includes('pool-32') ? words.pools : ''}${words.metaJoin}` +
   words.measure[figure.measure];
 const range = figure =>
-  `${figure.bound === '≥' ? '≥ ' : figure.bound === '~' ? '~' : ''}${figure.lo}–${figure.hi}`;
+  `${figure.bound === '≥' ? '≥ ' : figure.bound === '~' ? '~' : ''}${Number(figure.lo).toFixed(2)}–${Number(figure.hi).toFixed(2)}`;
 
 function ratioFigure(definition, words, headlines, name) {
   const figures = figuresOf(headlines, definition.report, definition.rows, name);
@@ -373,11 +377,16 @@ function ratioFigure(definition, words, headlines, name) {
     grouped(median(f.wow)),
     grouped(median(f.axon)),
   ]);
-  return { first: figures[0], chart: charts, data: table(words.columns.ratio, rows) };
+  return {
+    first: figures[0],
+    chart: charts,
+    data: table(words.columns.ratio, rows),
+    mixedPools: figures.some(f => f.suite?.includes('pool-32')),
+  };
 }
 
 /** Concise localized multi-VM metadata suffix for `<figcaption>` when a report carries `metadata`. */
-function captionMeta(metadata, words) {
+function captionMeta(metadata, words, mixedPools = false) {
   if (!metadata || typeof metadata !== 'object') return '';
   const parts = [];
   if (metadata.machines && typeof metadata.machines === 'object') {
@@ -390,8 +399,9 @@ function captionMeta(metadata, words) {
   }
   if (typeof metadata.storage === 'string') parts.push(metadata.storage);
   if (Number.isFinite(metadata.vpcRttMs)) parts.push(words.metaVpcRtt(metadata.vpcRttMs));
-  if (metadata.pool !== undefined && typeof metadata.pool !== 'object') parts.push(words.metaPool(metadata.pool));
-  return parts.length > 0 ? ` ${parts.join(words.metaJoin)}${words.metaEnd}` : '';
+  if (metadata.pool !== undefined && typeof metadata.pool !== 'object')
+    parts.push(mixedPools ? words.metaPoolMixed(metadata.pool) : words.metaPool(metadata.pool));
+  return parts.length > 0 ? `${words.metaLead}${parts.join(words.metaJoin)}${words.metaEnd}` : '';
 }
 
 /** The HTML of figure [name] in [locale] (`en` or `zh`), drawn from [headlines] (each report's headline, by name). */
@@ -401,8 +411,10 @@ export function figureHtml(name, locale, headlines) {
   const words = WORDS[locale];
   if (!words) throw new Error(`figure ${name}: no words for the locale ${locale}`);
   const draw = definition.kind === 'sweep' ? sweepFigure : ratioFigure;
-  const { first, chart, data } = draw(definition, words, headlines, name);
-  const caption = words.build(first.commit, cpuModel(first.cpu), first.jdk) + captionMeta(headlines[definition.report]?.metadata, words);
+  const { first, chart, data, mixedPools } = draw(definition, words, headlines, name);
+  const caption =
+    words.build(first.commit, cpuModel(first.cpu), first.jdk) +
+    captionMeta(headlines[definition.report]?.metadata, words, mixedPools);
   return (
     `<figure class="perf-figure">${chart}` +
     `<figcaption>${escape(caption)}</figcaption>` +

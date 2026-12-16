@@ -95,14 +95,19 @@ const WORDS = {
       'Horizontal scaling across dedicated GCP VMs (1, 2 and 3 Wow nodes against a 22-vCPU PostgreSQL 17 store VM, uniform keys, `pool=32`), comparing blind round-robin forwarding against partition-aware zero-hop routing. The `0-err peak` column reports the highest zero-error closed-loop step (any higher `<=1%` 429 peak is noted in the prose below).',
     scaleOutHead:
       '| Store | Nodes | Scenario | Routing | 0-err peak | Sustainable (p99≤200ms) | Speedup vs 1N (22-vCPU PG) | CPU, JDK, build |',
-    scaleOutNote:
-      'Single-PostgreSQL horizontal scale-out ceiling on dedicated GCP VMs (4, 6 and 8 `c3-standard-8` Wow nodes with partition-aware zero-hop routing against one 44-vCPU PostgreSQL 17 store VM, uniform keys, `pool=32`). Kept strictly separate from the `1N / 2N / 3N` table above because the store VM doubles from 22 to 44 vCPU (`c3-standard-44-lssd`, 8×375 GiB Local NVMe RAID-0); `Speedup` is relative to the same-build 1-node baseline on the 22-vCPU PG store (`50,259.2/s` E1, `17,484.6/s` E3).',
+    scaleOutNote: (baselines = []) => {
+      const detail =
+        baselines.length > 0
+          ? ` (${baselines.map(([scenario, v]) => `\`${rate(v)}\` ${scenario}`).join(', ')})`
+          : '';
+      return `Single-PostgreSQL horizontal scale-out ceiling on dedicated GCP VMs (4, 6 and 8 \`c3-standard-8\` Wow nodes with partition-aware zero-hop routing against one 44-vCPU PostgreSQL 17 store VM, uniform keys, \`pool=32\`). Kept strictly separate from the \`1N / 2N / 3N\` table above because the store VM doubles from 22 to 44 vCPU (\`c3-standard-44-lssd\`, 8×375 GiB Local NVMe RAID-0); \`Speedup\` is relative to the same-build 1-node baseline on the 22-vCPU PG store${detail}.`;
+    },
     scaleOutPeakLe1Pct: (r, clients, pct) =>
       ` (<=1% peak: ${r}, at ${clients.toLocaleString('en-US')} clients, ${pct}% 429)`,
     scaleOutOpenTitle:
       '**8-node sustained open-loop (partition-aware E1, 45 s measured after 15 s warm-up)**',
-    scaleOutOpenNote:
-      'Both open-loop runs had `0` 5xx responses and `0` `stateRebuilt`/`overflow`, with 38–39 of 45 measured seconds holding `p99 ≤ 100 ms`; each recorded 2 brief 1-second `HTTP 429 wow.command.busy` admission bursts triggered by load-generator G1 GC send-lag spikes (`maxSendLagMs`).',
+    scaleOutOpenNote: (secsSpan, totalSecs) =>
+      `Both open-loop runs had \`0\` 5xx responses and \`0\` \`stateRebuilt\`/\`overflow\`${secsSpan && totalSecs ? `, with ${secsSpan} of ${totalSecs} measured seconds holding \`p99 ≤ 100 ms\`` : ''}; each recorded 2 brief 1-second \`HTTP 429 wow.command.busy\` admission bursts triggered by load-generator G1 GC send-lag spikes (\`maxSendLagMs\`).`,
     scaleOutOpenHead:
       '| Nodes | Scenario | Target | Achieved (OK / 429) | Overall p50 / p95 / p99 | Median-sec p50 / p99 (≤100 ms secs) | Loadgen max send lag |',
     scalingMixedBuilds: builds =>
@@ -184,14 +189,19 @@ const WORDS = {
       'GCP 独立虚拟机上的水平扩展（1、2、3 个 Wow 节点对接 22 vCPU PostgreSQL 17 存储 VM，均匀键，`pool=32`），对比盲目轮询转发与分区感知零转发直连路由。“零错误峰值”列记录最高零错误闭环档位（更高的 `<=1%` 429 峰值在下文说明）。',
     scaleOutHead:
       '| 存储 | 节点 | 场景 | 路由 | 零错误峰值 | 可持续（p99≤200ms） | 相对 1N 加速比（22 vCPU PG） | CPU、JDK、构建 |',
-    scaleOutNote:
-      'GCP 独立虚拟机上的单 PostgreSQL 水平扩展上限（4、6、8 个 `c3-standard-8` Wow 节点，分区感知零转发直连对接单台 44 vCPU PostgreSQL 17 存储 VM，均匀键，`pool=32`）。因存储 VM 从 22 vCPU 翻倍至 44 vCPU（`c3-standard-44-lssd`，8×375 GiB 本地 NVMe RAID-0），本表与上方 `1N / 2N / 3N` 表严格分列；“加速比”按同构建 22 vCPU PG 单节点基线（E1 `50,259.2/s`、E3 `17,484.6/s`）计算。',
+    scaleOutNote: (baselines = []) => {
+      const detail =
+        baselines.length > 0
+          ? `（${baselines.map(([scenario, v]) => `${scenario} \`${rate(v)}\``).join('、')}）`
+          : '';
+      return `GCP 独立虚拟机上的单 PostgreSQL 水平扩展上限（4、6、8 个 \`c3-standard-8\` Wow 节点，分区感知零转发直连对接单台 44 vCPU PostgreSQL 17 存储 VM，均匀键，\`pool=32\`）。因存储 VM 从 22 vCPU 翻倍至 44 vCPU（\`c3-standard-44-lssd\`，8×375 GiB 本地 NVMe RAID-0），本表与上方 \`1N / 2N / 3N\` 表严格分列；“加速比”按同构建 22 vCPU PG 单节点基线${detail}计算。`;
+    },
     scaleOutPeakLe1Pct: (r, clients, pct) =>
       `（<=1% 峰值：${r}，${clients.toLocaleString('en-US')} 个客户端，${pct}% 429）`,
     scaleOutOpenTitle:
       '**8 节点持续开环运行（分区感知直连 E1，15 s 预热后测量 45 s）**',
-    scaleOutOpenNote:
-      '两轮开环均录得 `0` 次 5xx、`0` 次 `stateRebuilt`/`overflow`，45 秒中有 38–39 秒保持 `p99 ≤ 100 ms`；各自因压测端 G1 GC 发送抖动（`maxSendLagMs`）触发了 2 次持续 1 秒的 `HTTP 429 wow.command.busy` 准入突发。',
+    scaleOutOpenNote: (secsSpan, totalSecs) =>
+      `两轮开环均录得 \`0\` 次 5xx、\`0\` 次 \`stateRebuilt\`/\`overflow\`${secsSpan && totalSecs ? `，${totalSecs} 秒中有 ${secsSpan} 秒保持 \`p99 ≤ 100 ms\`` : ''}；各自因压测端 G1 GC 发送抖动（\`maxSendLagMs\`）触发了 2 次持续 1 秒的 \`HTTP 429 wow.command.busy\` 准入突发。`,
     scaleOutOpenHead:
       '| 节点 | 场景 | 目标速率 | 实达速率（成功 / 429） | 全局 p50 / p95 / p99 | 中位秒 p50 / p99（≤100 ms 秒数） | 压测端最大发送延迟 |',
     scalingMixedBuilds: builds =>
@@ -684,6 +694,32 @@ export function scaleOutBlock(locale, headlines) {
     ];
     return `| ${cells.map(text => String(text).replaceAll('|', '\\|')).join(' | ')} |`;
   });
+  const scenarios = [...new Set(figures.map(f => f.scenario))];
+  const baselines = scenarios
+    .map(scenario => {
+      const base = headline.figures.find(
+        f =>
+          f.kind === 'scaling' &&
+          f.nodes === 1 &&
+          f.scenario === scenario &&
+          Number.isFinite(f.value),
+      );
+      return base ? [scenario, base.value] : null;
+    })
+    .filter(Boolean);
+  const secsCounts = openFigures
+    .map(f => f.secsLe100Ms)
+    .filter(Number.isFinite);
+  const totalSecsList = [
+    ...new Set(openFigures.map(f => f.totalSecs).filter(Number.isFinite)),
+  ];
+  const secsSpan =
+    secsCounts.length === 0
+      ? null
+      : Math.min(...secsCounts) === Math.max(...secsCounts)
+        ? String(secsCounts[0])
+        : `${Math.min(...secsCounts)}–${Math.max(...secsCounts)}`;
+  const totalSecs = totalSecsList.length === 1 ? totalSecsList[0] : null;
   const meta = metadataLine(
     words,
     effectiveMetadata(headline.metadata, figures),
@@ -698,7 +734,7 @@ export function scaleOutBlock(locale, headlines) {
     ),
     ...(meta ? ['', meta] : []),
     '',
-    words.scaleOutNote,
+    words.scaleOutNote(baselines),
     '',
     words.scaleOutHead,
     '| --- | ---: | --- | --- | --- | --- | ---: | --- |',
@@ -708,7 +744,7 @@ export function scaleOutBlock(locale, headlines) {
           '',
           words.scaleOutOpenTitle,
           '',
-          words.scaleOutOpenNote,
+          words.scaleOutOpenNote(secsSpan, totalSecs),
           '',
           words.scaleOutOpenHead,
           '| ---: | --- | ---: | --- | ---: | ---: | ---: |',

@@ -261,11 +261,11 @@ test('gcp-recovery renders current-HEAD multi-VM lost-leases and handover tables
   );
   assert.match(
     leasesEn,
-    /\| current build `c1d2e3f4a5` \| 2\.1–2\.3 s \| 2\.8–3\.1 s \| 64, 64, 64 of 64 \|/,
+    /\| build `c1d2e3f4a5` \| 2\.1–2\.3 s \| 2\.8–3\.1 s \| 64, 64, 64 of 64 \|/,
   );
   assert.doesNotMatch(leasesEn, /single reconcile tick/);
   assert.match(leasesBlock('zh', gcpRecovery), /GCP 独立虚拟机，MongoDB/);
-  assert.match(leasesBlock('zh', gcpRecovery), /当前构建 `c1d2e3f4a5`/);
+  assert.match(leasesBlock('zh', gcpRecovery), /\| 构建 `c1d2e3f4a5` \|/);
 
   // When all leases return in one reconcile tick (firstBack === lastBack), note it explicitly.
   const singleTick = [
@@ -296,7 +296,7 @@ test('gcp-recovery renders current-HEAD multi-VM lost-leases and handover tables
   );
   assert.match(
     handoverEn,
-    /\| current build `c1d2e3f4a5` \| PostgreSQL \| 0, 0, 0 \| 21–26 ms \|/,
+    /\| build `c1d2e3f4a5` \| PostgreSQL \| 0, 0, 0 \| 21–26 ms \|/,
   );
   assert.doesNotMatch(handoverEn, /\*\*Batch 1:\*\*/);
   assert.match(

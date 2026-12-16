@@ -1,6 +1,6 @@
 # GCP C3 Multi-VM Distributed HA Benchmark Report
 
-Decoupled single-zone distributed high-availability measurements on dedicated GCP C3 VMs (commit `fdbd9dd709`, `clean` mode, JDK `25.0.5.1+2`). Each axis changes **one** replication layer at a time while holding the other layers fixed against the 3-node multi-VM baselines in [`gcp-snapshot.md`](gcp-snapshot.md) and Phase 1C calibration.
+Decoupled single-zone distributed high-availability measurements on dedicated GCP C3 VMs (commit `fdbd9dd709`, `clean` mode, JDK `25.0.5.1+2`). Each axis changes **one** replication layer at a time while holding the other layers fixed against the same-build `fdbd9dd709` 3-node multi-VM baselines (recorded in the baseline rows below; [`gcp-snapshot.md`](gcp-snapshot.md) has since been refreshed to `826f205a09`) and Phase 1C calibration.
 
 ## Setup
 

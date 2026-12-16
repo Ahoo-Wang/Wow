@@ -1002,6 +1002,45 @@ test('GCP multi-VM headlines render GCP environment wording, remove single-host 
   assert.match(scaleOutZh, /<=1% 峰值：225,420\.1\/s/);
   assert.match(scaleOutZh, /8 节点持续开环运行/);
   assert.equal(spanText('targetRate', 150000), '150,000/s');
+
+  // scaleOutNote and scaleOutOpenNote derive 1N baseline rates and <=100 ms second spans from headline.json.
+  const scaleOutWithBaselines = {
+    ...scaleOutHeadline,
+    figures: [
+      {
+        id: 'scaling.postgres.1.1-node-e1',
+        kind: 'scaling',
+        store: 'postgres',
+        nodes: 1,
+        scenario: 'E1',
+        value: 41000.5,
+        ...gcpFrom,
+      },
+      {
+        id: 'scaling.postgres.1.1-node-e3',
+        kind: 'scaling',
+        store: 'postgres',
+        nodes: 1,
+        scenario: 'E3',
+        value: 14200.3,
+        ...gcpFrom,
+      },
+      ...scaleOutHeadline.figures,
+      {
+        ...scaleOutHeadline.figures[2],
+        id: 'scaleout.postgres.8.8-node-e1-open-100k',
+        targetRate: 100000,
+        secsLe100Ms: 41,
+        totalSecs: 45,
+      },
+    ],
+  };
+  const derivedEn = scaleOutBlock('en', [scaleOutWithBaselines]);
+  assert.match(derivedEn, /\(`41,000\.5\/s` E1, `14,200\.3\/s` E3\)/);
+  assert.match(derivedEn, /38–41 of 45 measured seconds/);
+  const derivedZh = scaleOutBlock('zh', [scaleOutWithBaselines]);
+  assert.match(derivedZh, /（E1 `41,000\.5\/s`、E3 `14,200\.3\/s`）/);
+  assert.match(derivedZh, /45 秒中有 38–41 秒/);
 });
 
 test('performancePages switches cleanly to synthetic gcp-* reports when environment is gcp', () => {
