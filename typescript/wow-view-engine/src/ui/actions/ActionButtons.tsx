@@ -315,7 +315,7 @@ export function RowActionButtons({
           >
             <EllipsisVerticalIcon />
           </IconTooltip>
-          <HandOffMenuContent align="end" className="fve:min-w-56">
+          <HandOffMenuContent align="end" className="fve:min-w-56 fve:max-w-80">
             {reasons.length > 0 && (
               <DropdownMenuGroup data-slot="action-reasons">
                 {reasons.map(reason => (
