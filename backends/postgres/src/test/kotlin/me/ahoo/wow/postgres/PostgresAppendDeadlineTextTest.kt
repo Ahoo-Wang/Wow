@@ -15,6 +15,7 @@ package me.ahoo.wow.postgres
 
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import java.util.concurrent.TimeUnit
 
 class PostgresAppendDeadlineTextTest {
     @Test
@@ -39,12 +40,18 @@ class PostgresAppendDeadlineTextTest {
 
     @Test
     fun `an append's text is the kept one for what is left`() {
-        // 10.5 s: what is left stays within one whole second of the server's bound for half a second.
-        val deadline = PostgresAppendDeadline(10_500)
+        var now = 1_000_000_000L
+        val deadline = PostgresAppendDeadline(10_500) { now }
         val sql = "INSERT INTO left_now VALUES (1)"
-        deadline.prefixed(sql).assert().isSameAs(
+        val first = deadline.prefixed(sql)
+        first.assert().isSameAs(
             PostgresAppendDeadline.prefixedText(sql, PostgresAppendDeadline.serverMillis(deadline.left())),
         )
+        // Advancing across a whole-second boundary switches to the kept text for the new remaining bound.
+        now += TimeUnit.MILLISECONDS.toNanos(600)
+        deadline.prefixed(sql).assert()
+            .isNotSameAs(first)
+            .isSameAs(PostgresAppendDeadline.prefixedText(sql, PostgresAppendDeadline.serverMillis(deadline.left())))
     }
 
     @Test

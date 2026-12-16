@@ -41,15 +41,18 @@ import java.util.concurrent.TimeUnit
  * Not covered: a commit's wait for its WAL flush or a synchronous standby, which no `statement_timeout` ends; the
  * client's network timeout ends it, and the append is answered unknown.
  */
-internal class PostgresAppendDeadline(val millis: Long) {
-    /** When the call started, by [System.nanoTime]. */
-    private val started = System.nanoTime()
+internal class PostgresAppendDeadline(
+    val millis: Long,
+    private val nanoTime: () -> Long = System::nanoTime,
+) {
+    /** When the call started, by [nanoTime]. */
+    private val started = nanoTime()
 
     /** How many inserts this append sent with the server's bound. */
     private var inserts = 0
 
     /** What is left of [millis], in milliseconds; zero or less once it passed. */
-    fun left(): Long = millis - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+    fun left(): Long = millis - TimeUnit.NANOSECONDS.toMillis(nanoTime() - started)
 
     /**
      * Runs [block] on [connection], just lent, with its network timeout what is left, at least the server's bound and
