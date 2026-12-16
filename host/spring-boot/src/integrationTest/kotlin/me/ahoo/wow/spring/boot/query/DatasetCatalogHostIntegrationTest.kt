@@ -160,6 +160,8 @@ class DatasetCatalogHostIntegrationTest {
                 "wow.bff.datasets.upstreams.retail" to baseUrl,
                 "wow.bff.datasets.timeout" to "10s",
                 "wow.bff.datasets.connect-timeout" to "3s",
+                "management.endpoints.web.exposure.include" to "health",
+                "management.endpoint.health.show-details" to "always",
                 sources = listOf(HostTestApp::class.java),
             ).use { host ->
                 val t1 = mapOf(DevelopmentHeaders.USER to "reader", DevelopmentHeaders.TENANT to "t1")
@@ -200,7 +202,12 @@ class DatasetCatalogHostIntegrationTest {
                     dir.status == OK && dir.body?.get("datasets")?.firstOrNull()?.get("title")?.asString() == "Orders v2"
                 }
 
-                // 3. Federated Dataset BFF proxies upstream dataset route under configured prefix
+                // 3. Health endpoint reports datasetCatalog UP, and BFF proxies upstream dataset route
+                val healthy = host.get("/actuator/health", t1)
+                healthy.status.assert().isEqualTo(OK)
+                healthy.body!!["components"]["wow"]["components"]["datasetCatalog"]["status"].asString()
+                    .assert().isEqualTo("UP")
+
                 val bffProxy = host.get("/bff/datasets/retail/wow/dataset/shop/orders/query", t1)
                 bffProxy.status.assert().isEqualTo(OK)
                 bffProxy.body!!["proxied"].asBoolean().assert().isTrue()
@@ -213,6 +220,8 @@ class DatasetCatalogHostIntegrationTest {
                 "wow.bff.datasets.upstreams.retail" to baseUrl,
                 "wow.bff.datasets.timeout" to "10s",
                 "wow.bff.datasets.connect-timeout" to "3s",
+                "management.endpoints.web.exposure.include" to "health",
+                "management.endpoint.health.show-details" to "always",
                 sources = listOf(HostTestApp::class.java),
             ).use { bffHost ->
                 val t1 = mapOf(DevelopmentHeaders.USER to "reader", DevelopmentHeaders.TENANT to "t1")
@@ -238,12 +247,19 @@ class DatasetCatalogHostIntegrationTest {
                 "wow.query.dataset.catalog.poll-interval" to "30s",
                 "wow.query.dataset.catalog.request-timeout" to "300ms",
                 "wow.query.dataset.catalog.lkg-path" to lkgPath.toString(),
+                "management.endpoints.web.exposure.include" to "health",
+                "management.endpoint.health.show-details" to "always",
                 sources = listOf(HostTestApp::class.java),
             ).use { coldHost ->
                 val t2 = mapOf(DevelopmentHeaders.USER to "reader", DevelopmentHeaders.TENANT to "t2")
                 val dir = coldHost.get("/wow/dataset", t2)
                 dir.status.assert().isEqualTo(OK)
                 dir.body!!["datasets"].first()["title"].asString().assert().isEqualTo("Orders v2")
+
+                val coldHealth = coldHost.get("/actuator/health", t2)
+                coldHealth.status.assert().isEqualTo(OK)
+                val catalogHealth = coldHealth.body!!["components"]["wow"]["components"]["datasetCatalog"]
+                catalogHealth["details"]["degraded"].asString().assert().isEqualTo("catalog-unreachable")
 
                 val queried = coldHost.post(
                     "/wow/dataset/shop/orders/query",
