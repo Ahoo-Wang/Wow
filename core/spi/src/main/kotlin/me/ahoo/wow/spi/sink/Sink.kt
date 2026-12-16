@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spi.sink
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.state.StateEventRecord
 import kotlin.time.Duration
@@ -64,4 +65,14 @@ fun interface Sink {
      * node refuses to start a sink whose interval is more than half that timeout.
      */
     val minWriteInterval: Duration get() = Duration.ZERO
+}
+
+/**
+ * A [Sink] whose destination tables or catalog metadata should be prepared eagerly on host startup
+ * (for example, migrating `wow_catalog` and recording metadata for idle aggregates that receive no new events).
+ */
+@InternalWowApi
+interface PreparableSink {
+    /** Prepares the sink's destination tables and metadata; idempotent and safe to retry on write. */
+    suspend fun prepare()
 }

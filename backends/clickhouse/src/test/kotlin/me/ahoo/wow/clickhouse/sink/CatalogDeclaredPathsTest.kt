@@ -148,7 +148,7 @@ class CatalogDeclaredPathsTest {
     )
 
     @Test
-    fun `a sink should create wow_catalog whole, declared_paths in its CREATE, and alter none it finds`(): Unit =
+    fun `a sink should create wow_catalog whole with declared_paths and add it to a legacy catalog (#9607)`(): Unit =
         runTest {
             val statements = RecordingStatements()
             val sink = ClickHouseSinks(statements, CatalogFixtures.MANIFEST).sinkOf("crm", "member")
@@ -156,12 +156,15 @@ class CatalogDeclaredPathsTest {
             sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
             statements.executed.assert().contains(ClickHouseCatalog.ddl("default"))
             ClickHouseCatalog.ddl("default").assert().contains("`declared_paths` Array(String)")
-            // A wow_catalog that lacks a column of the format, which only a pre-release made, is left as it is.
+            // A legacy wow_catalog that lacks an additive column of format 1 is migrated additively.
             statements.executed.clear()
             statements.tables["default.${ClickHouseCatalog.TABLE}"] =
                 ClickHouseCatalog.COLUMNS.filter { it.name != ClickHouseCatalog.DECLARED_PATHS }
             ClickHouseSinks(statements, CatalogFixtures.MANIFEST).sinkOf("crm", "member")
                 .write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
-            statements.executed.filter { it.startsWith("ALTER TABLE `default`.`wow_catalog`") }.assert().isEmpty()
+            statements.executed.filter { it.startsWith("ALTER TABLE `default`.`wow_catalog`") }.assert()
+                .containsExactly(
+                    "ALTER TABLE `default`.`wow_catalog` ADD COLUMN IF NOT EXISTS `declared_paths` Array(String)",
+                )
         }
 }

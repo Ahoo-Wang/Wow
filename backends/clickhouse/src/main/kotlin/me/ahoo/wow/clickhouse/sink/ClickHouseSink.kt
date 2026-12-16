@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
+import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import java.io.OutputStream
@@ -97,7 +98,7 @@ class ClickHouseSink internal constructor(
     private val checkServerVersion: suspend () -> Unit = {},
     /** Whether `remote_ip` and `user_agent` headers are written into the history table; false strips them. */
     private val includeClientFacts: Boolean = false,
-) : Sink, AccessStamps {
+) : Sink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
     private val catalog by lazy(catalog)
     private val stampSeq = AtomicLong(0L)
@@ -251,7 +252,7 @@ class ClickHouseSink internal constructor(
      * Creates or validates the tables as [ddl] says, before the first write and again once [recheckEvery] has passed
      * since the last time.
      */
-    suspend fun prepare() {
+    override suspend fun prepare() {
         checkServerVersion()
         if (!ddl.checks && !catalogTried) {
             preparation.withLock {
@@ -356,6 +357,7 @@ class ClickHouseSink internal constructor(
             throw refusal(foreign)
         }
         statements.execute(ClickHouseCatalog.ddl(schema.database))
+        addCatalogColumns()
         schema.ddl.forEach { statements.execute(it) }
         addStored()
         addComputed()
@@ -366,6 +368,34 @@ class ClickHouseSink internal constructor(
             return lineage
         }
         return lineage.then(fingerprint).also { statements.execute(schema.flatView(it)) }
+    }
+
+    /**
+     * Adds additive columns introduced within `wow_catalog` format 1 that an existing catalog table lacks, leaving
+     * existing and operator-defined columns untouched; a failure is logged and never fails the Sink's writes.
+     */
+    private suspend fun addCatalogColumns() {
+        val actual = statements.columns(schema.database, ClickHouseCatalog.TABLE)
+        if (actual.none { it.name == "format" } || actual.none { it.name == "fingerprint" }) {
+            return
+        }
+        val lacking = ClickHouseCatalog.lacking(actual)
+        if (lacking.isEmpty()) {
+            return
+        }
+        val engine = statements.engine(schema.database, ClickHouseCatalog.TABLE)
+        ClickHouseCatalog.addColumns(schema.database, lacking, engine).forEach { sql ->
+            try {
+                statements.execute(sql)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Migrating wow_catalog never fails the Sink's writes.
+                failure: Exception,
+            ) {
+                logger.warn(failure) { "Failed to migrate ${schema.database}.${ClickHouseCatalog.TABLE}: $sql" }
+            }
+        }
     }
 
     /**

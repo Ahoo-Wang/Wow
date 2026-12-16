@@ -148,6 +148,15 @@ object ClickHouseCatalog {
     /** Canonical JSON IR of the declarative read rule, or empty when delegated/ungoverned. */
     const val ACCESS_POLICY_RULE: String = "access_policy_rule"
 
+    /** Additive columns introduced within format 1 that [ddl] creates and upgrades add with `ADD COLUMN IF NOT EXISTS`. */
+    val ADDITIVE_COLUMNS: List<ClickHouseColumn> = listOf(
+        ClickHouseColumn(DECLARED_PATHS, "Array(String)"),
+        ClickHouseColumn(ACCESS_ATTRIBUTES, "Array(Tuple(name String, type String, multiple Bool))"),
+        ClickHouseColumn(ACCESS_POLICY_MODE, "LowCardinality(String)"),
+        ClickHouseColumn(ACCESS_POLICY_DIGEST, "String"),
+        ClickHouseColumn(ACCESS_POLICY_RULE, "String"),
+    )
+
     /** The columns of `wow_catalog`, in order, with their ClickHouse types. */
     val COLUMNS: List<ClickHouseColumn> = listOf(
         ClickHouseColumn("format", "UInt32"),
@@ -171,11 +180,7 @@ object ClickHouseCatalog {
         ClickHouseColumn("fingerprint", "String"),
         ClickHouseColumn("columns_hash", "String"),
         ClickHouseColumn("access", "LowCardinality(String)"),
-        ClickHouseColumn(DECLARED_PATHS, "Array(String)"),
-        ClickHouseColumn(ACCESS_ATTRIBUTES, "Array(Tuple(name String, type String, multiple Bool))"),
-        ClickHouseColumn(ACCESS_POLICY_MODE, "LowCardinality(String)"),
-        ClickHouseColumn(ACCESS_POLICY_DIGEST, "String"),
-        ClickHouseColumn(ACCESS_POLICY_RULE, "String"),
+    ) + ADDITIVE_COLUMNS + listOf(
         ClickHouseColumn("written_at", "DateTime64(3, 'UTC') DEFAULT now64(3)"),
         ClickHouseColumn("writer", "String MATERIALIZED currentUser()"),
     )
@@ -185,6 +190,37 @@ object ClickHouseCatalog {
         "CREATE TABLE IF NOT EXISTS ${identifier(database)}.${identifier(TABLE)}\n(\n" +
             COLUMNS.joinToString(",\n") { "    ${identifier(it.name)} ${it.type}" } +
             "\n)\nENGINE = ReplacingMergeTree(written_at)\nORDER BY (`database`, `table`, fingerprint)"
+
+    /** The additive columns of format 1 that [actual] lacks, in canonical order. */
+    fun lacking(actual: List<ClickHouseColumn>): List<ClickHouseColumn> {
+        val present = actual.mapTo(HashSet(actual.size)) { it.name }
+        return ADDITIVE_COLUMNS.filter { it.name !in present }
+    }
+
+    /**
+     * The `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` statements that add [lacking] to [database]'s `wow_catalog`,
+     * leaving existing and operator-defined columns untouched. When [engine] describes a `Distributed` table over a
+     * local table on a cluster, both the local table and the `Distributed` table are altered `ON CLUSTER`.
+     */
+    fun addColumns(
+        database: String,
+        lacking: List<ClickHouseColumn>,
+        engine: ClickHouseEngine? = null,
+    ): List<String> {
+        if (lacking.isEmpty()) return emptyList()
+        val qualified = "${identifier(database)}.${identifier(TABLE)}"
+        val cluster = engine?.cluster?.let { " ON CLUSTER $it" }.orEmpty()
+        val targets = if (engine?.cluster != null && engine.table != null && engine.table != qualified) {
+            listOf(engine.table, qualified)
+        } else {
+            listOf(qualified)
+        }
+        return targets.flatMap { target ->
+            lacking.map { column ->
+                "ALTER TABLE $target$cluster ADD COLUMN IF NOT EXISTS ${identifier(column.name)} ${column.type}"
+            }
+        }
+    }
 
     /**
      * The digest of [columns] the catalog compares with the table's own: SHA-256, in lower-case

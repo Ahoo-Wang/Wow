@@ -15,9 +15,16 @@ package me.ahoo.wow.clickhouse.sink
 
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkIntegrationTest.Companion.client
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkIntegrationTest.Companion.execute
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
+import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.query.policy.AccessPolicies
+import me.ahoo.wow.query.policy.GovernedAggregates
 import me.ahoo.wow.spi.Ddl
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -82,24 +89,97 @@ class ClickHouseCatalogIntegrationTest {
     }
 
     @Test
-    fun `a fresh wow_catalog should have exactly the declared columns, and a sink should alter none it finds`(): Unit =
+    fun `a fresh wow_catalog should have the declared columns and a legacy table should be migrated additively (#9607)`(): Unit =
         runTest {
             sinks(Ddl.AUTO).sinkOf("crm", "member").write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
             val statements = ClientStatements(client)
             statements.columns(database, ClickHouseCatalog.TABLE).map { it.name }.assert()
                 .isEqualTo(ClickHouseCatalog.COLUMNS.map { it.name })
-            // One that lacks a column of the format, which only a pre-release made, is left as it is.
+
+            // Simulate a pre-rc.18 wow_catalog ending at declared_paths, written_at, writer plus a custom column.
             execute("DROP TABLE $database.wow_catalog")
-            val lacking = ClickHouseCatalog.COLUMNS.filter { it.name != ClickHouseCatalog.DECLARED_PATHS }
+            val legacyColumns = ClickHouseCatalog.COLUMNS.filterNot { it.name in ACCESS_MIGRATION_COLUMNS } +
+                ClickHouseColumn("operator_note", "String")
             execute(
                 "CREATE TABLE $database.wow_catalog (" +
-                    lacking.joinToString(", ") { "`${it.name}` ${it.type}" } +
+                    legacyColumns.joinToString(", ") { "`${it.name}` ${it.type}" } +
                     ") ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
             )
-            sinks(Ddl.AUTO).sinkOf("crm", "member").write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
-            statements.columns(database, ClickHouseCatalog.TABLE).map { it.name }.assert()
-                .isEqualTo(lacking.map { it.name })
+
+            val manifest = governedMemberManifest()
+            val governed = governedMemberPolicy(manifest)
+
+            // Eager prepare() alone (zero events written) migrates wow_catalog and records access metadata.
+            ClickHouseSinks(
+                ClientStatements(client),
+                manifest,
+                ClickHouseSinkOptions(database = database, ddl = Ddl.AUTO),
+                governed,
+            ).sinkOf("crm", "member").prepare()
+
+            statements.columns(database, ClickHouseCatalog.TABLE).map { it.name }.assert().contains(
+                ClickHouseCatalog.ACCESS_ATTRIBUTES,
+                ClickHouseCatalog.ACCESS_POLICY_MODE,
+                ClickHouseCatalog.ACCESS_POLICY_DIGEST,
+                ClickHouseCatalog.ACCESS_POLICY_RULE,
+                "operator_note",
+            )
+
+            val stateRow = client.queryAll(
+                "SELECT `table`, access, access_policy_mode, access_policy_digest, access_policy_rule, " +
+                    "arrayMap(a -> a.name, access_attributes) AS attr_names FROM $database.wow_catalog FINAL " +
+                    "WHERE `table` = 'crm__member__state'",
+            ).single()
+            stateRow.getString("access").assert().isEqualTo(ClickHouseCatalog.ACCESS_POLICY)
+            stateRow.getString("access_policy_mode").assert().isEqualTo("declarative")
+            stateRow.getString("access_policy_digest").assert().hasSize(64)
+            stateRow.getString("access_policy_rule").assert().contains("department")
+            stateRow.getString("attr_names").assert().contains("owner", "space", "department")
+
+            // Re-running prepare() on a fresh sink instance is idempotent and leaves one row per table.
+            ClickHouseSinks(
+                ClientStatements(client),
+                manifest,
+                ClickHouseSinkOptions(database = database, ddl = Ddl.AUTO),
+                governed,
+            ).sinkOf("crm", "member").prepare()
+            client.queryAll("SELECT count() AS n FROM $database.wow_catalog FINAL").single().getLong("n")
+                .assert().isEqualTo(4L)
         }
+
+    private fun governedMemberManifest() = CatalogFixtures.MANIFEST.copyWith(
+        contexts = CatalogFixtures.MANIFEST.contexts.map { context ->
+            context.copyWith(
+                aggregates = context.aggregates.map { aggregate ->
+                    if (aggregate.name == CatalogFixtures.MEMBER.name) {
+                        aggregate.copyWith(
+                            access = listOf(
+                                AccessAttributeManifest("department", AccessAttributeManifest.Type.STRING),
+                            ),
+                        )
+                    } else {
+                        aggregate
+                    }
+                },
+            )
+        },
+    )
+
+    private data class MemberAccessState(val department: String)
+
+    private fun governedMemberPolicy(manifest: Manifest): GovernedAggregates {
+        val department = AccessAttribute.single<MemberAccessState, String>("department", String::class.java)
+        val policy = accessPolicy<MemberAccessState> {
+            read(anyOf(callerHasRole("auditor"), department eq callerClaim("dept")))
+            write(denyAll())
+        }
+        return AccessPolicies.of(
+            manifest = manifest,
+            contexts = setOf(CatalogFixtures.MEMBER.context),
+            policies = listOf(policy),
+            aggregatesOf = { listOf(CatalogFixtures.MEMBER) },
+        ).governedAggregates()
+    }
 
     @Test
     fun `another node writing the same content should leave one row per table`(): Unit = runTest {
@@ -121,5 +201,11 @@ class ClickHouseCatalogIntegrationTest {
 
     private companion object {
         val databases = AtomicInteger()
+        val ACCESS_MIGRATION_COLUMNS = setOf(
+            ClickHouseCatalog.ACCESS_ATTRIBUTES,
+            ClickHouseCatalog.ACCESS_POLICY_MODE,
+            ClickHouseCatalog.ACCESS_POLICY_DIGEST,
+            ClickHouseCatalog.ACCESS_POLICY_RULE,
+        )
     }
 }
