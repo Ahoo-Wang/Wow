@@ -1119,7 +1119,7 @@ interface DatasetDuplicate {
 }
 
 // @public
-type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields'>>;
+type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
 
 // @public
 export function DatasetPlaza(input: DatasetPlazaProps): JSX.Element;
@@ -1136,6 +1136,7 @@ export interface DatasetPlazaProps {
     engine?: ViewEngine;
     favorites?: readonly string[];
     favoritesStorageKey?: string;
+    hiddenTags?: readonly string[];
     // (undocumented)
     locale?: string;
     // (undocumented)
@@ -1146,6 +1147,7 @@ export interface DatasetPlazaProps {
     preset?: ViewPreset;
     renderCardAction?(dataset: DatasetResource): ReactNode;
     subtitle?: string;
+    tagLabels?: Readonly<Record<string, string>>;
     title?: string;
     // (undocumented)
     tokens?: Partial<Record<FveToken, string>>;
@@ -1233,8 +1235,10 @@ export interface DatasetWorkbenchProps extends Omit<DataWorkbenchProps, 'definit
     datasets: DatasetsState;
     defaultView?: DatasetWorkbenchDefaultView;
     favoritesStorageKey?: string;
+    hiddenTags?: readonly string[];
     onBackToPlaza?(): void;
     onDatasetChange?(id: string): void;
+    tagLabels?: Readonly<Record<string, string>>;
 }
 
 // @public
@@ -1342,6 +1346,7 @@ interface DefineDatasetSpec {
     source: string;
     timeField?: string;
     title: string;
+    valueLabels?: Readonly<Record<string, FieldSpec['options']>>;
     views?: SystemView[];
 }
 
@@ -1738,6 +1743,8 @@ const enCatalogue: {
     'label.dataset.plaza.guide': string;
     'label.dataset.plaza.guide-title': string;
     'label.dataset.plaza.guide-fields': string;
+    'label.dataset.plaza.guide-system-show': string;
+    'label.dataset.plaza.guide-system-hide': string;
     'label.dataset.plaza.guide-open': string;
     'label.dataset.plaza.back': string;
     'label.dataset.plaza.count': string;
@@ -8210,6 +8217,7 @@ export interface WowViewAppDatasetsOptions {
     overrides?(entry: DatasetDirectoryEntry): DatasetOverrides | undefined;
     route?(dataset: DatasetResource, instanceId: string | null): string;
     readonly tag?: string;
+    readonly valueLabels?: DefineDatasetSpec['valueLabels'];
     readonly wordings?: DatasetWordingStore;
 }
 

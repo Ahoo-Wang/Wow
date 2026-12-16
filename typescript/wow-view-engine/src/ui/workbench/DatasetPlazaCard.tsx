@@ -52,6 +52,7 @@ export function DatasetPlazaToolbar({
   onToggleFavoritesOnly,
   query,
   onQueryChange,
+  labelForTag,
   messages,
 }: {
   topics: readonly [string, number][];
@@ -61,6 +62,7 @@ export function DatasetPlazaToolbar({
   onToggleFavoritesOnly(): void;
   query: string;
   onQueryChange(value: string): void;
+  labelForTag(tag: string): string;
   messages: MessageFormatters;
 }) {
   return (
@@ -92,7 +94,7 @@ export function DatasetPlazaToolbar({
                   onSelectTopic(selectedTopic === topic ? null : topic)
                 }
               >
-                {topic} ({count})
+                {labelForTag(topic)} ({count})
               </Button>
             ))}
           </>
@@ -173,6 +175,8 @@ export function DatasetPlazaCard({
   dataset,
   definition,
   starred,
+  labelForTag,
+  hiddenTagSet,
   messages,
   onToggleFavorite,
   onOpenGuide,
@@ -182,6 +186,8 @@ export function DatasetPlazaCard({
   dataset: DatasetResource;
   definition: DataViewDefinition | undefined;
   starred: boolean;
+  labelForTag(tag: string): string;
+  hiddenTagSet: ReadonlySet<string>;
   messages: MessageFormatters;
   onToggleFavorite(): void;
   onOpenGuide(): void;
@@ -190,7 +196,7 @@ export function DatasetPlazaCard({
 }) {
   const title = datasetDisplayTitle(dataset, messages.say, definition);
   const description = dataset.entry.description?.trim();
-  const tags = dataset.entry.tags ?? [];
+  const tags = (dataset.entry.tags ?? []).filter(tag => !hiddenTagSet.has(tag));
   const metrics = definition?.metrics ?? [];
   const scoped = definition?.access?.scoped === true;
   const maskedCount = datasetMaskedCount(definition);
@@ -208,7 +214,7 @@ export function DatasetPlazaCard({
             <div className="fve:flex fve:flex-wrap fve:items-center fve:gap-1.5">
               {tags.map(tag => (
                 <Badge key={tag} variant="secondary">
-                  {tag}
+                  {labelForTag(tag)}
                 </Badge>
               ))}
               {scoped && (

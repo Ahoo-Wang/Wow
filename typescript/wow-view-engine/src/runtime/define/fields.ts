@@ -387,6 +387,20 @@ export const BUILTIN_SYSTEM_FIELD_LABEL_KEYS: ReadonlySet<string> = new Set(
 );
 
 /**
+ * Built-in localized text marker for a standard Wow system field path, or
+ * `undefined` for ordinary domain fields.
+ */
+export function systemFieldLabel(path: string): string | undefined {
+  const key = Object.prototype.hasOwnProperty.call(
+    WOW_SYSTEM_FIELD_LABEL_KEYS,
+    path,
+  )
+    ? WOW_SYSTEM_FIELD_LABEL_KEYS[path]
+    : undefined;
+  return key === undefined ? undefined : text(key);
+}
+
+/**
  * The host's word, else the domain's title (the summary the model declares
  * for the field), else its description, else a built-in Wow system field
  * label, else the path — the fallbacks said, since a reader would see a word

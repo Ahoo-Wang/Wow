@@ -11,8 +11,13 @@
  * limitations under the License.
  */
 
-import { ArrowRightIcon } from 'lucide-react';
-import type { DataViewDefinition } from '../../model/index.js';
+import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
+import { useState } from 'react';
+import {
+  textKeyOf,
+  type DataViewDefinition,
+  type FieldDefinition,
+} from '../../model/index.js';
 import type { DatasetResource } from '../../runtime/datasetResources.js';
 import { Badge } from '../components/badge.js';
 import { Button } from '../components/button.js';
@@ -25,9 +30,89 @@ import {
 } from '../components/dialog.js';
 import { Separator } from '../components/separator.js';
 import { DatasetAccessStrip } from '../kit/DatasetAccessStrip.js';
-import { useViewMessages } from '../kit/MessagesProvider.js';
+import {
+  useViewMessages,
+  type MessageFormatters,
+} from '../kit/MessagesProvider.js';
 import { DialogContent } from '../kit/popups.js';
 import { datasetDisplayTitle } from './DatasetSwitcher.js';
+
+const INTERNAL_SYSTEM_FIELD_NAMES: ReadonlySet<string> = new Set([
+  'tenant_id',
+  'tenantId',
+  'space_id',
+  'spaceId',
+  'owner_id',
+  'ownerId',
+  'aggregate_id',
+  'aggregateId',
+  'version',
+  'deleted',
+  'is_deleted',
+  'firstOperator.id',
+  'operator.id',
+]);
+
+/**
+ * Classifies internal/system scoping columns that should stay out of the
+ * default business field guide unless explicitly given a custom business label.
+ */
+function isInternalSystemField(field: FieldDefinition): boolean {
+  if (field.name.startsWith('__')) return true;
+  if (!INTERNAL_SYSTEM_FIELD_NAMES.has(field.name)) return false;
+  if (field.description?.trim()) return false;
+  if (field.label === field.name) return true;
+  const key = textKeyOf(field.label);
+  return key !== null && key.startsWith('label.field.');
+}
+
+function FieldGuideRows({
+  fields,
+  fieldGroupByName,
+  maskedFields,
+  messages,
+}: {
+  fields: readonly FieldDefinition[];
+  fieldGroupByName: ReadonlyMap<string, string>;
+  maskedFields: ReadonlySet<string>;
+  messages: MessageFormatters;
+}) {
+  return (
+    <div className="fve:flex fve:flex-col fve:divide-y fve:rounded-lg fve:border">
+      {fields.map(field => {
+        const groupName = fieldGroupByName.get(field.name);
+        const isMasked = maskedFields.has(field.name);
+        return (
+          <div
+            key={field.name}
+            className="fve:flex fve:items-start fve:justify-between fve:gap-3 fve:px-3 fve:py-2"
+          >
+            <div className="fve:flex fve:min-w-0 fve:flex-1 fve:flex-col fve:gap-0.5">
+              <span className="fve:truncate fve:text-sm fve:font-medium">
+                {messages.say(field.label)}
+              </span>
+              {field.description && (
+                <span className="fve:text-xs fve:text-muted-foreground">
+                  {messages.say(field.description)}
+                </span>
+              )}
+            </div>
+            {(isMasked || groupName) && (
+              <div className="fve:flex fve:shrink-0 fve:items-center fve:gap-1.5">
+                {isMasked && (
+                  <Badge variant="secondary">
+                    {messages.label('label.dataset.plaza.masked')}
+                  </Badge>
+                )}
+                {groupName && <Badge variant="outline">{groupName}</Badge>}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 export interface DatasetFieldGuideProps {
   dataset: DatasetResource | null;
@@ -47,12 +132,27 @@ export function DatasetFieldGuide({
   onExplore,
 }: DatasetFieldGuideProps) {
   const messages = useViewMessages();
+  const [showSystemFields, setShowSystemFields] = useState(false);
+  const [prevDatasetId, setPrevDatasetId] = useState<string | null>(
+    dataset?.id ?? null,
+  );
+  const currentId = dataset?.id ?? null;
+  if (currentId !== prevDatasetId) {
+    setPrevDatasetId(currentId);
+    setShowSystemFields(false);
+  }
   if (!dataset) return null;
 
   const title = datasetDisplayTitle(dataset, messages.say, definition);
   const description = dataset.entry.description?.trim();
   const metrics = definition?.metrics ?? [];
-  const fields = definition?.fields ?? [];
+  const allFields = definition?.fields ?? [];
+  const businessFields: FieldDefinition[] = [];
+  const systemFields: FieldDefinition[] = [];
+  for (const field of allFields) {
+    if (isInternalSystemField(field)) systemFields.push(field);
+    else businessFields.push(field);
+  }
   const fieldGroupByName = new Map<string, string>();
   for (const group of definition?.fieldGroups ?? []) {
     const label = messages.say(group.label);
@@ -105,48 +205,64 @@ export function DatasetFieldGuide({
             </div>
           )}
 
-          {fields.length > 0 && (
+          {allFields.length > 0 && (
             <>
               <Separator />
               <div className="fve:flex fve:flex-col fve:gap-2">
-                <span className="fve:text-xs fve:font-medium fve:text-muted-foreground">
-                  {messages.label('label.dataset.plaza.guide-fields')}
-                </span>
-                <div className="fve:flex fve:flex-col fve:divide-y fve:rounded-lg fve:border">
-                  {fields.map(field => {
-                    const groupName = fieldGroupByName.get(field.name);
-                    const isMasked = maskedFields.has(field.name);
-                    return (
-                      <div
-                        key={field.name}
-                        className="fve:flex fve:items-start fve:justify-between fve:gap-3 fve:px-3 fve:py-2"
+                {businessFields.length > 0 && (
+                  <>
+                    <span className="fve:text-xs fve:font-medium fve:text-muted-foreground">
+                      {messages.label('label.dataset.plaza.guide-fields')}
+                    </span>
+                    <FieldGuideRows
+                      fields={businessFields}
+                      fieldGroupByName={fieldGroupByName}
+                      maskedFields={maskedFields}
+                      messages={messages}
+                    />
+                  </>
+                )}
+                {systemFields.length > 0 && (
+                  <div className="fve:flex fve:flex-col fve:gap-2">
+                    <div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        aria-expanded={showSystemFields}
+                        onClick={() => setShowSystemFields(prev => !prev)}
                       >
-                        <div className="fve:flex fve:min-w-0 fve:flex-1 fve:flex-col fve:gap-0.5">
-                          <span className="fve:truncate fve:text-sm fve:font-medium">
-                            {messages.say(field.label)}
-                          </span>
-                          {field.description && (
-                            <span className="fve:text-xs fve:text-muted-foreground">
-                              {messages.say(field.description)}
-                            </span>
-                          )}
-                        </div>
-                        {(isMasked || groupName) && (
-                          <div className="fve:flex fve:shrink-0 fve:items-center fve:gap-1.5">
-                            {isMasked && (
-                              <Badge variant="secondary">
-                                {messages.label('label.dataset.plaza.masked')}
-                              </Badge>
-                            )}
-                            {groupName && (
-                              <Badge variant="outline">{groupName}</Badge>
-                            )}
-                          </div>
+                        {showSystemFields ? (
+                          <ChevronUpIcon
+                            data-icon="inline-start"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ChevronDownIcon
+                            data-icon="inline-start"
+                            aria-hidden="true"
+                          />
                         )}
-                      </div>
-                    );
-                  })}
-                </div>
+                        {showSystemFields
+                          ? messages.label(
+                              'label.dataset.plaza.guide-system-hide',
+                            )
+                          : messages.label(
+                              'label.dataset.plaza.guide-system-show',
+                              { count: systemFields.length },
+                            )}
+                      </Button>
+                    </div>
+                    {showSystemFields && (
+                      <FieldGuideRows
+                        fields={systemFields}
+                        fieldGroupByName={fieldGroupByName}
+                        maskedFields={maskedFields}
+                        messages={messages}
+                      />
+                    )}
+                  </div>
+                )}
               </div>
             </>
           )}

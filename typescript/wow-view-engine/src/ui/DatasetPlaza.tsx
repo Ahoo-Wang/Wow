@@ -69,6 +69,16 @@ export interface DatasetPlazaProps {
   title?: string;
   /** Optional custom subtitle overriding the localized Data Plaza subtitle. */
   subtitle?: string;
+  /**
+   * Optional human-readable display labels for dataset tags (topic pills and
+   * card badges), keyed by raw tag name (for example `{ crm: '客户关系' }`).
+   */
+  tagLabels?: Readonly<Record<string, string>>;
+  /**
+   * Optional raw tag names hidden from Data Plaza topic pills and card badges
+   * (for example a catch-all routing tag like `'insights'`).
+   */
+  hiddenTags?: readonly string[];
   /** Optional extra footer action rendered beside the primary explore button on each card. */
   renderCardAction?(dataset: DatasetResource): ReactNode;
   colorMode?: ColorMode;
@@ -127,6 +137,8 @@ function DatasetPlazaSurface({
   favoritesStorageKey = DEFAULT_FAVORITES_KEY,
   title,
   subtitle,
+  tagLabels,
+  hiddenTags,
   renderCardAction,
   colorMode,
   preset,
@@ -172,15 +184,22 @@ function DatasetPlazaSurface({
     [favoritesStorageKey, onToggleFavorite],
   );
 
+  const hiddenTagSet = useMemo(() => new Set(hiddenTags ?? []), [hiddenTags]);
+  const labelForTag = useCallback(
+    (tag: string) => tagLabels?.[tag]?.trim() || tag,
+    [tagLabels],
+  );
+
   const topics = useMemo(() => {
     const counts = new Map<string, number>();
     for (const dataset of datasets) {
       for (const tag of dataset.entry.tags ?? []) {
+        if (hiddenTagSet.has(tag)) continue;
         counts.set(tag, (counts.get(tag) ?? 0) + 1);
       }
     }
     return [...counts.entries()];
-  }, [datasets]);
+  }, [datasets, hiddenTagSet]);
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -193,6 +212,8 @@ function DatasetPlazaSurface({
         dataset,
         messages.say,
         datasetDefinitionOf(engine, dataset.id),
+        tagLabels,
+        hiddenTagSet,
       ).includes(normalized);
     });
   }, [
@@ -200,9 +221,11 @@ function DatasetPlazaSurface({
     engine,
     favoriteSet,
     favoritesOnly,
+    hiddenTagSet,
     messages.say,
     query,
     selectedTopic,
+    tagLabels,
   ]);
 
   const guideDataset = guideId
@@ -234,44 +257,14 @@ function DatasetPlazaSurface({
         data-slot="dataset-plaza"
         className="fve:flex fve:min-h-0 fve:flex-1 fve:flex-col fve:gap-5"
       >
-        <div className="fve:flex fve:flex-wrap fve:items-end fve:justify-between fve:gap-3">
-          <div className="fve:flex fve:min-w-0 fve:flex-col fve:gap-1">
-            <div className="fve:flex fve:flex-wrap fve:items-center fve:gap-2">
-              <h2 className="fve:text-lg fve:font-semibold fve:tracking-tight">
-                {title ?? messages.label('label.dataset.plaza.title')}
-              </h2>
-              {datasets.length > 0 && (
-                <Badge variant="secondary">
-                  {messages.label('label.dataset.plaza.total', {
-                    count: datasets.length,
-                  })}
-                </Badge>
-              )}
-            </div>
-            <p className="fve:text-sm fve:text-muted-foreground">
-              {subtitle ?? messages.label('label.dataset.plaza.subtitle')}
-            </p>
-          </div>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={loading}
-            onClick={refresh}
-            aria-label={messages.label('label.dataset.refresh')}
-          >
-            {loading ? (
-              <Spinner
-                data-icon="inline-start"
-                aria-label={messages.label('label.dataset.loading')}
-              />
-            ) : (
-              <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
-            )}
-            {messages.label('label.dataset.refresh')}
-          </Button>
-        </div>
+        <DatasetPlazaHeader
+          title={title}
+          subtitle={subtitle}
+          count={datasets.length}
+          loading={loading}
+          onRefresh={refresh}
+          messages={messages}
+        />
 
         {error && (
           <Alert variant="destructive" data-slot="dataset-failed">
@@ -288,6 +281,7 @@ function DatasetPlazaSurface({
             onToggleFavoritesOnly={() => setFavoritesOnly(prev => !prev)}
             query={query}
             onQueryChange={setQuery}
+            labelForTag={labelForTag}
             messages={messages}
           />
         )}
@@ -299,6 +293,8 @@ function DatasetPlazaSurface({
           filtered={filtered}
           hasFilters={hasFilters}
           favoriteSet={favoriteSet}
+          labelForTag={labelForTag}
+          hiddenTagSet={hiddenTagSet}
           engine={engine}
           messages={messages}
           onResetFilters={resetFilters}
@@ -325,6 +321,61 @@ function DatasetPlazaSurface({
   );
 }
 
+function DatasetPlazaHeader({
+  title,
+  subtitle,
+  count,
+  loading,
+  onRefresh,
+  messages,
+}: {
+  title?: string;
+  subtitle?: string;
+  count: number;
+  loading: boolean;
+  onRefresh(): void;
+  messages: ReturnType<typeof useViewMessages>;
+}) {
+  return (
+    <div className="fve:flex fve:flex-wrap fve:items-end fve:justify-between fve:gap-3">
+      <div className="fve:flex fve:min-w-0 fve:flex-col fve:gap-1">
+        <div className="fve:flex fve:flex-wrap fve:items-center fve:gap-2">
+          <h2 className="fve:text-lg fve:font-semibold fve:tracking-tight">
+            {title ?? messages.label('label.dataset.plaza.title')}
+          </h2>
+          {count > 0 && (
+            <Badge variant="secondary">
+              {messages.label('label.dataset.plaza.total', { count })}
+            </Badge>
+          )}
+        </div>
+        <p className="fve:text-sm fve:text-muted-foreground">
+          {subtitle ?? messages.label('label.dataset.plaza.subtitle')}
+        </p>
+      </div>
+
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={loading}
+        onClick={onRefresh}
+        aria-label={messages.label('label.dataset.refresh')}
+      >
+        {loading ? (
+          <Spinner
+            data-icon="inline-start"
+            aria-label={messages.label('label.dataset.loading')}
+          />
+        ) : (
+          <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
+        )}
+        {messages.label('label.dataset.refresh')}
+      </Button>
+    </div>
+  );
+}
+
 function DatasetPlazaBody({
   loading,
   error,
@@ -332,6 +383,8 @@ function DatasetPlazaBody({
   filtered,
   hasFilters,
   favoriteSet,
+  labelForTag,
+  hiddenTagSet,
   engine,
   messages,
   onResetFilters,
@@ -346,6 +399,8 @@ function DatasetPlazaBody({
   filtered: readonly DatasetResource[];
   hasFilters: boolean;
   favoriteSet: ReadonlySet<string>;
+  labelForTag(tag: string): string;
+  hiddenTagSet: ReadonlySet<string>;
   engine?: ViewEngine;
   messages: ReturnType<typeof useViewMessages>;
   onResetFilters(): void;
@@ -418,6 +473,8 @@ function DatasetPlazaBody({
             dataset={dataset}
             definition={datasetDefinitionOf(engine, dataset.id)}
             starred={favoriteSet.has(dataset.id)}
+            labelForTag={labelForTag}
+            hiddenTagSet={hiddenTagSet}
             messages={messages}
             onToggleFavorite={() => onToggleFavorite(dataset.id)}
             onOpenGuide={() => onOpenGuide(dataset.id)}

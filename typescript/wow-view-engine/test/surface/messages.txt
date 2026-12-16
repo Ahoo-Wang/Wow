@@ -1,4 +1,4 @@
-# Message keys — 2309.
+# Message keys — 2311.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -1272,6 +1272,8 @@ label.dataset.plaza.favorites
 label.dataset.plaza.guide
 label.dataset.plaza.guide-fields
 label.dataset.plaza.guide-open
+label.dataset.plaza.guide-system-hide
+label.dataset.plaza.guide-system-show
 label.dataset.plaza.guide-title
 label.dataset.plaza.masked
 label.dataset.plaza.metric-count

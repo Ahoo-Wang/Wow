@@ -28,6 +28,7 @@ import {
   type DatasetResource,
   type DatasetWordingStore,
 } from '../../runtime/datasetResources.js';
+import type { DefineDatasetSpec } from '../../runtime/define/defineDataset.js';
 import type { ViewResource } from '../../runtime/viewEngineOptions.js';
 import { ViewEngine, type RuntimeEnvironment } from '../../runtime/index.js';
 import {
@@ -91,6 +92,13 @@ export interface WowViewAppDatasetsOptions {
   readonly tag?: string;
   /** Optional wording store (`WowDatasetWordings`). */
   readonly wordings?: DatasetWordingStore;
+  /**
+   * Optional shared enum value labels (and tones) applied across discovered
+   * datasets in place without changing column order (`DefineDatasetSpec.valueLabels`).
+   *
+   * @experimental
+   */
+  readonly valueLabels?: DefineDatasetSpec['valueLabels'];
   /** Optional code overrides per dataset entry. */
   overrides?(entry: DatasetDirectoryEntry): DatasetOverrides | undefined;
   /** Optional additional catalogs beside the primary fetcher's `/wow/dataset`. */
@@ -328,7 +336,24 @@ function primaryDatasetCatalog(
         ? client.fromEntry(full)
         : client.dataset(entry.context, entry.dataset);
     },
-    ...(config.overrides ? { overrides: config.overrides } : {}),
+    ...(config.overrides || config.valueLabels
+      ? {
+          overrides(
+            entry: DatasetDirectoryEntry,
+          ): DatasetOverrides | undefined {
+            const perDataset = config.overrides?.(entry);
+            if (!config.valueLabels) return perDataset;
+            if (!perDataset) return { valueLabels: config.valueLabels };
+            return {
+              ...perDataset,
+              valueLabels: {
+                ...config.valueLabels,
+                ...perDataset.valueLabels,
+              },
+            };
+          },
+        }
+      : {}),
     ...(config.wordings ? { wordings: config.wordings } : {}),
   };
 }

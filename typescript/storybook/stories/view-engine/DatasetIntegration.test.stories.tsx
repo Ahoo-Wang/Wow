@@ -18,6 +18,7 @@ import displayMeta, {
   CrossDatasetDashboard as DisplayCrossDatasetDashboard,
   DatasetDiscovery as DisplayDatasetDiscovery,
   DatasetPlazaWorkbench as DisplayDatasetPlazaWorkbench,
+  AutoHeightDatasetWorkbench as DisplayAutoHeightDatasetWorkbench,
   WordingAndOverrides as DisplayWordingAndOverrides,
 } from './DatasetIntegration.stories.js';
 import { chartsDrawn } from './chartDom.js';
@@ -392,5 +393,37 @@ export const PlazaToExplorerZeroJargonAndNoOverlap: Story = {
     await waitFor(() =>
       expect(canvas.getByRole('heading', { name: '数据广场' })).toBeVisible(),
     );
+  },
+};
+
+/**
+ * Verifies #9628 in real Chromium:
+ * - Under `<ViewHost height="auto" locale="zh-CN">`, the record table scrollport
+ *   keeps a generous readable height (>= 450px) instead of collapsing to 192px (~4 rows).
+ * - Opening Field Guide ("查看口径说明") hides internal `tenant_id` by default.
+ */
+export const AutoHeightTableDoesNotCollapse: Story = {
+  ...DisplayAutoHeightDatasetWorkbench,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const salesTable = await findDataTable(canvasElement);
+    await waitFor(() =>
+      expect(readColumn(salesTable, '订单编号')).toContain('SO-202609-1001'),
+    );
+
+    const scrollPort = canvasElement.querySelector(
+      '[data-slot="record-table"][data-scrolls]',
+    ) as HTMLElement;
+    await expect(scrollPort).not.toBeNull();
+    const rect = scrollPort.getBoundingClientRect();
+    // Previously collapsed to 12rem (192px); now keeps >= 30rem (480px).
+    await expect(rect.height).toBeGreaterThanOrEqual(450);
+
+    // Field Guide hides raw internal system fields like tenant_id by default.
+    await userEvent.click(canvas.getByRole('button', { name: /查看口径说明/ }));
+    const dialog = await screen.findByRole('dialog');
+    await expect(dialog.textContent).toContain('订单编号');
+    await expect(dialog.textContent).not.toContain('tenant_id');
+    await userEvent.keyboard('{Escape}');
   },
 };

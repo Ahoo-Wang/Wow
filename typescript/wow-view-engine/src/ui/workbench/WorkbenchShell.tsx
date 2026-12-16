@@ -492,7 +492,7 @@ export function WorkbenchShell({
         className={cn(
           'fve:gap-0 fve:md:flex-row',
           hostHeight === 'auto'
-            ? 'fve:h-auto'
+            ? 'fve:h-auto fve:flex-1 fve:min-h-[var(--fve-workbench-min-height,36rem)]'
             : 'fve:h-full fve:min-h-[var(--fve-workbench-min-height,36rem)]',
         )}
       >

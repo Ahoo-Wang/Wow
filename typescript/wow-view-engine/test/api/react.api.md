@@ -1385,7 +1385,7 @@ interface DatasetDuplicate {
 }
 
 // @public
-type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields'>>;
+type DatasetOverrides = Partial<Pick<DefineDatasetSpec, 'title' | 'recordNoun' | 'fields' | 'valueLabels'>>;
 
 // @public
 interface DatasetRefresh {
@@ -1520,6 +1520,7 @@ interface DefineDatasetSpec {
     source: string;
     timeField?: string;
     title: string;
+    valueLabels?: Readonly<Record<string, FieldSpec['options']>>;
     views?: SystemView[];
 }
 

@@ -39,6 +39,8 @@ export const datasetMessages = {
   'label.dataset.plaza.guide': 'Field guide',
   'label.dataset.plaza.guide-title': 'Field guide · {title}',
   'label.dataset.plaza.guide-fields': 'Fields & definitions',
+  'label.dataset.plaza.guide-system-show': 'Show system fields ({count})',
+  'label.dataset.plaza.guide-system-hide': 'Hide system fields',
   'label.dataset.plaza.guide-open': 'Start analyzing',
   'label.dataset.plaza.back': 'Data Plaza',
   'label.dataset.plaza.count': 'Showing {shown} of {total} datasets',

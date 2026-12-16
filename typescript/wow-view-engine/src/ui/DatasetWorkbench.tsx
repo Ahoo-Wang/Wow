@@ -79,6 +79,18 @@ export interface DatasetWorkbenchProps extends Omit<
   onBackToPlaza?(): void;
   /** `localStorage` key used for Data Plaza favorites persistence. */
   favoritesStorageKey?: string;
+  /**
+   * Optional human-readable display labels for dataset tags (topic pills, card
+   * badges, and switcher groups), keyed by raw tag name.
+   * @experimental
+   */
+  tagLabels?: Readonly<Record<string, string>>;
+  /**
+   * Optional raw tag names hidden from Data Plaza topic pills, card badges, and
+   * switcher groups (for example a catch-all routing tag like `'insights'`).
+   * @experimental
+   */
+  hiddenTags?: readonly string[];
   /** Classes of the root, for the host's layout. */
   className?: string;
 }
@@ -105,6 +117,8 @@ function DatasetWorkbenchSurface({
   defaultView = 'plaza',
   onBackToPlaza,
   favoritesStorageKey,
+  tagLabels,
+  hiddenTags,
   className,
   ...workbench
 }: DatasetWorkbenchProps) {
@@ -175,6 +189,8 @@ function DatasetWorkbenchSurface({
           engine={workbench.engine}
           onSelect={pick}
           favoritesStorageKey={favoritesStorageKey}
+          tagLabels={tagLabels}
+          hiddenTags={hiddenTags}
           colorMode={workbench.colorMode}
           preset={workbench.preset}
           density={workbench.density}
@@ -199,6 +215,7 @@ function DatasetWorkbenchSurface({
         tokens={workbench.tokens}
         messages={workbench.messages}
         locale={workbench.locale}
+        className="fve:shrink-0"
       >
         <div
           data-slot="dataset-workbench-bar"
@@ -222,6 +239,8 @@ function DatasetWorkbenchSurface({
               value={open}
               engine={workbench.engine}
               loading={loading}
+              tagLabels={tagLabels}
+              hiddenTags={hiddenTags}
               onSelect={pick}
               onRefresh={refresh}
             />
@@ -299,7 +318,9 @@ function DatasetWorkbenchSurface({
         )
       ) : (
         // Another dataset is another workbench: its views, its sidebar.
-        <DataWorkbench key={open} {...workbench} definitionId={open} />
+        <div className="fve:flex fve:min-h-0 fve:flex-1 fve:flex-col">
+          <DataWorkbench key={open} {...workbench} definitionId={open} />
+        </div>
       )}
     </div>
   );

@@ -365,12 +365,32 @@ function PlazaWorkbenchScene() {
   );
 }
 
-type Scene = 'discovery' | 'wording' | 'cross-dataset' | 'plaza';
+/**
+ * Story 5: `<ViewHost height="auto" locale="zh-CN">` wrapping `<DatasetWorkbench />`
+ * inside a flex-column page container (matching admin consoles), verifying the
+ * table keeps a generous readable height instead of collapsing to ~4 rows.
+ */
+function AutoHeightWorkbenchScene() {
+  const [session] = useState(() => createDiscoverySession());
+  useEffect(() => () => session.dispose(), [session]);
+  const served = useDatasets(session.resources);
+  return (
+    <div className="host:flex host:min-h-0 host:flex-1 host:flex-col">
+      <ViewHost engine={session.engine} height="auto" locale="zh-CN">
+        <DatasetWorkbench datasets={served} defaultView="dataset" />
+      </ViewHost>
+    </div>
+  );
+}
+
+type Scene =
+  'discovery' | 'wording' | 'cross-dataset' | 'plaza' | 'auto-height';
 
 function DatasetIntegrationDemo({ scene }: { scene: Scene }) {
   if (scene === 'wording') return <WordingScene />;
   if (scene === 'cross-dataset') return <CrossDatasetScene />;
   if (scene === 'plaza') return <PlazaWorkbenchScene />;
+  if (scene === 'auto-height') return <AutoHeightWorkbenchScene />;
   return <DiscoveryScene />;
 }
 
@@ -447,4 +467,12 @@ export const CrossDatasetDashboard: Story = {
 export const DatasetPlazaWorkbench: Story = {
   name: '数据广场与工作台切换器',
   args: { scene: 'plaza' },
+};
+
+/**
+ * `ViewHost height="auto"` 下的工作台布局：表格保持充足可读高度，不塌陷为 4 行。
+ */
+export const AutoHeightDatasetWorkbench: Story = {
+  name: '自适应高度数据集工作台',
+  args: { scene: 'auto-height' },
 };
