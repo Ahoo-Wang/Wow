@@ -36,7 +36,11 @@ async function executeSaveAndCopyActions(
   signal: AbortSignal,
 ): Promise<ToolJsonObject | null> {
   if (action === 'save') {
-    if (!entry) return toolError('not_found', 'No active view surface.');
+    if (!entry) {
+      return toolError('not_found', 'No active view surface.', {
+        hint: 'Mount/focus a view surface or pass a valid targetId from view_inspect.',
+      });
+    }
     const saved = await engine.save(entry.binding.runtime);
     return toToolJsonObject({
       ok: true,
@@ -49,7 +53,11 @@ async function executeSaveAndCopyActions(
   }
 
   if (action === 'save_as') {
-    if (!entry) return toolError('not_found', 'No active view surface.');
+    if (!entry) {
+      return toolError('not_found', 'No active view surface.', {
+        hint: 'Mount/focus a view surface or pass a valid targetId from view_inspect.',
+      });
+    }
     const title = typeof args.title === 'string' ? args.title : '';
     const scope: ViewScope = args.audience === 'shared' ? 'shared' : 'personal';
     const saved = await engine.saveAs(entry.binding.runtime, {
@@ -75,6 +83,9 @@ async function executeSaveAndCopyActions(
       return toolError(
         'invalid_arguments',
         'rename requires instanceId and title.',
+        {
+          hint: 'Pass both instanceId (from view_inspect(include: ["views"])) and a non-empty title.',
+        },
       );
     }
     const saved = await engine.rename(instanceId, title);
@@ -112,6 +123,9 @@ async function executeSaveAndCopyActions(
       return toolError(
         'invalid_arguments',
         'duplicate requires instanceId (or dashboard panelId).',
+        {
+          hint: 'Pass instanceId of a saved view (from view_inspect(include: ["views"])), or pass panelId when targeting a dashboard.',
+        },
       );
     }
     const opened = await engine.open(sourceId, { signal });
@@ -163,6 +177,9 @@ export async function executeManageAction(
       return toolError(
         'invalid_arguments',
         'change_audience requires instanceId.',
+        {
+          hint: 'Pass instanceId of a saved view (from view_inspect(include: ["views"])) or target an active saved view.',
+        },
       );
     }
     const saved = await engine.changeAudience(instanceId, audience);
@@ -182,6 +199,9 @@ export async function executeManageAction(
       return toolError(
         'invalid_arguments',
         'publish_as_system requires instanceId.',
+        {
+          hint: 'Pass instanceId of a saved view (from view_inspect(include: ["views"])) or target an active saved view.',
+        },
       );
     }
     const saved = await engine.publishAsSystem(instanceId);
@@ -201,6 +221,9 @@ export async function executeManageAction(
       return toolError(
         'invalid_arguments',
         'set_default requires definitionId.',
+        {
+          hint: 'Pass definitionId (discoverable via catalog_discover or view_inspect) or target an active view surface.',
+        },
       );
     }
     const instanceId =
@@ -223,6 +246,9 @@ export async function executeManageAction(
       return toolError(
         'invalid_arguments',
         'add_to_dashboard requires dashboardId and instanceId.',
+        {
+          hint: 'Pass both dashboardId (target dashboard ID) and instanceId (saved view ID from view_inspect).',
+        },
       );
     }
     const updated = await engine.addToDashboard(dashboardId, instanceId);
@@ -239,6 +265,9 @@ export async function executeManageAction(
       return toolError(
         'kind_mismatch',
         'save_owned_view requires an active dashboard surface.',
+        {
+          hint: 'Target an active dashboard surface via targetId (discoverable with view_inspect) to save an owned panel view.',
+        },
       );
     }
     const panelId = typeof args.panelId === 'string' ? args.panelId : '';
@@ -247,6 +276,9 @@ export async function executeManageAction(
       return toolError(
         'invalid_arguments',
         'save_owned_view requires panelId and title.',
+        {
+          hint: 'Inspect dashboard panels via view_inspect(include: ["panels"]) to find the owned panelId, then pass panelId and a non-empty title.',
+        },
       );
     }
     const scope: ViewScope = args.audience === 'shared' ? 'shared' : 'personal';
@@ -268,7 +300,9 @@ export async function executeManageAction(
     const instanceId =
       typeof args.instanceId === 'string' ? args.instanceId : '';
     if (!instanceId) {
-      return toolError('invalid_arguments', 'delete requires instanceId.');
+      return toolError('invalid_arguments', 'delete requires instanceId.', {
+        hint: 'Pass instanceId of a non-system saved view (from view_inspect(include: ["views"])).',
+      });
     }
     await engine.delete(instanceId);
     return toToolJsonObject({ ok: true, action, deletedId: instanceId });
@@ -281,7 +315,9 @@ export async function executeManageAction(
         : '';
     const pendingId = [...engine.pendingWrites().keys()][0];
     if (!pendingId) {
-      return toolError('not_found', 'No pending write conflict exists.');
+      return toolError('not_found', 'No pending write conflict exists.', {
+        hint: 'There is no pending conflict to resolve; use action: "save" to persist normal view changes.',
+      });
     }
     const handle: WriteHandle = { id: pendingId };
     if (resolution === 'retry') {
@@ -294,6 +330,9 @@ export async function executeManageAction(
       return toolError(
         'invalid_arguments',
         'resolve_conflict requires conflictResolution ("reload" | "overwrite" | "retry" | "abandon").',
+        {
+          hint: 'Pass conflictResolution as one of: "reload", "overwrite", "retry", or "abandon".',
+        },
       );
     }
     return toToolJsonObject({ ok: true, action, resolution });
@@ -302,5 +341,8 @@ export async function executeManageAction(
   return toolError(
     'invalid_arguments',
     `Unsupported view_manage action "${action}".`,
+    {
+      hint: 'Use one of: save, save_as, rename, duplicate, change_audience, publish_as_system, set_default, add_to_dashboard, save_owned_view, delete, resolve_conflict.',
+    },
   );
 }

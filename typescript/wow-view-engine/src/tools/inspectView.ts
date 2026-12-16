@@ -247,6 +247,38 @@ const INSPECT_SHRINK_STEPS: readonly BudgetShrinkStep<ToolJsonObject>[] = [
   },
 ];
 
+function finalizeInspectOutput(
+  raw: ToolJsonObject,
+  maxBytes: number,
+): ToolJsonObject {
+  const budgeted = applyOutputBudget(raw, maxBytes, INSPECT_SHRINK_STEPS);
+  const existing = Array.isArray(budgeted.warnings)
+    ? (budgeted.warnings as readonly string[])
+    : [];
+  const nextWarnings = [...existing];
+  if (Array.isArray(budgeted.panels)) {
+    const panels = budgeted.panels as readonly ToolJsonObject[];
+    if (panels.some(p => p.status === 'error')) {
+      nextWarnings.push(
+        'One or more dashboard panels failed to load (status: "error"); inspect failing panels via view_inspect(panelId).',
+      );
+    }
+    if (panels.some(p => p.status === 'loading')) {
+      nextWarnings.push(
+        'One or more dashboard panels are still loading (status: "loading").',
+      );
+    }
+  }
+  if (budgeted.outputTruncated === true) {
+    nextWarnings.push(
+      'View inspection output was truncated to fit the response byte budget. Pass a narrower include list or smaller rowLimit.',
+    );
+  }
+  return nextWarnings.length > existing.length
+    ? { ...budgeted, warnings: nextWarnings }
+    : budgeted;
+}
+
 /** Creates the polymorphic `view_inspect` read-only tool covering record, analysis, and dashboard surfaces. */
 export function createViewInspectTool(deps: InspectViewDeps): WowTool {
   const maxBytes = deps.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
@@ -261,7 +293,9 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
     parameters: VIEW_INSPECT_SCHEMA,
     execute: (args, ctx) => {
       if (ctx.signal.aborted) {
-        return toolError('aborted', 'View inspection was aborted.');
+        return toolError('aborted', 'View inspection was aborted.', {
+          hint: 'The operation was cancelled; only retry if the user asks again.',
+        });
       }
       const targetId =
         typeof args.targetId === 'string' ? args.targetId : undefined;
@@ -313,10 +347,9 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
           actionRowKeys,
           resolver,
         });
-        return applyOutputBudget(
+        return finalizeInspectOutput(
           out as unknown as ToolJsonObject,
           maxBytes,
-          INSPECT_SHRINK_STEPS,
         );
       }
 
@@ -328,10 +361,9 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
           rowLimit,
           resolver,
         });
-        return applyOutputBudget(
+        return finalizeInspectOutput(
           out as unknown as ToolJsonObject,
           maxBytes,
-          INSPECT_SHRINK_STEPS,
         );
       }
 
@@ -387,11 +419,7 @@ export function createViewInspectTool(deps: InspectViewDeps): WowTool {
         resolver,
         inspectPanelRuntime,
       });
-      return applyOutputBudget(
-        out as unknown as ToolJsonObject,
-        maxBytes,
-        INSPECT_SHRINK_STEPS,
-      );
+      return finalizeInspectOutput(out as unknown as ToolJsonObject, maxBytes);
     },
   };
 }

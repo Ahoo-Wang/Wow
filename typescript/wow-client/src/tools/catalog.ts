@@ -35,6 +35,11 @@ import {
 } from './budget.js';
 import { isPlainObject } from './descriptorValidation.js';
 import {
+  enrichClientError,
+  formatBoundedList,
+  suggestClosestNames,
+} from './errorHints.js';
+import {
   buildDegradedItem,
   classifyCommand,
   formatClientError,
@@ -166,12 +171,18 @@ function fitCommandSchemaPayload(
   const baseBytes = jsonByteLength({
     ...base,
     schema: '',
+    warnings: [
+      'Command JSON Schema was truncated to fit the output byte budget.',
+    ],
     outputTruncated: true,
   });
   const schemaBudget = Math.max(128, maxBytes - baseBytes);
   return {
     ...base,
     schema: truncateTextToBudget(JSON.stringify(resolvedSchema), schemaBudget),
+    warnings: [
+      'Command JSON Schema was truncated to fit the output byte budget.',
+    ],
     outputTruncated: true,
   };
 }
@@ -563,14 +574,26 @@ export function buildWowCatalogProvider(
       const buildPayload = (
         trimmed: Record<string, readonly ToolJsonObject[]>,
         outputTruncated: boolean,
-      ): ToolJsonObject => ({
-        ok: true,
-        scope,
-        ...trimmed,
-        ...(degraded.length > 0 ? { degraded: toToolJsonValue(degraded) } : {}),
-        ...(warnings.length > 0 ? { warnings } : {}),
-        outputTruncated,
-      });
+      ): ToolJsonObject => {
+        const effectiveWarnings = outputTruncated
+          ? [
+              ...warnings,
+              'Catalog output was truncated to fit the response byte budget. Narrow the query with scope, context, keyword, tag, or a smaller limit.',
+            ]
+          : warnings;
+        return {
+          ok: true,
+          scope,
+          ...trimmed,
+          ...(degraded.length > 0
+            ? { degraded: toToolJsonValue(degraded) }
+            : {}),
+          ...(effectiveWarnings.length > 0
+            ? { warnings: effectiveWarnings }
+            : {}),
+          outputTruncated,
+        };
+      };
 
       const full = buildPayload(sections, false);
       if (jsonByteLength(full) <= maxBytes) {
@@ -611,6 +634,11 @@ export function buildWowCatalogProvider(
           toolError(
             'forbidden',
             `Access denied to ${input.kind} model "${input.context}.${input.name}" in service "${resolved.name}".`,
+            {
+              hints: [
+                'Caller lacks permission for this model. Do not retry; choose an authorized target from catalog_discover(action: "list").',
+              ],
+            },
           ),
         ) as ToolJsonObject;
       }
@@ -659,6 +687,13 @@ export function buildWowCatalogProvider(
             descriptor: summary,
             totalFieldCount: fields.length,
             fields: sliced,
+            ...(outputTruncated
+              ? {
+                  warnings: [
+                    `Descriptor field list was truncated (${sliced.length} of ${fields.length} fields shown) to fit the output byte budget.`,
+                  ],
+                }
+              : {}),
             outputTruncated,
           }),
           maxBytes,
@@ -670,7 +705,9 @@ export function buildWowCatalogProvider(
             formatClientError(error, input.signal),
           ) as ToolJsonObject;
         }
-        const formatted = formatClientError(error, input.signal);
+        const formatted = enrichClientError(
+          formatClientError(error, input.signal),
+        );
         if (isDegradableCatalogError(error)) {
           const degradedItem = buildDegradedItem(
             resolved.name,
@@ -707,7 +744,11 @@ export function buildWowCatalogProvider(
           message,
         };
         return toToolJsonValue({
-          ...toolError('disabled', message),
+          ...toolError('disabled', message, {
+            hints: [
+              'Runtime manifest fetch is disabled and no static manifest is configured for this service; do not retry command_schema on it.',
+            ],
+          }),
           degraded: [degradedItem],
         }) as ToolJsonObject;
       }
@@ -741,6 +782,11 @@ export function buildWowCatalogProvider(
               toolError(
                 'forbidden',
                 `Access denied to command "${input.command}" in service "${resolved.name}".`,
+                {
+                  hints: [
+                    'Caller lacks permission for this command. Do not retry; pick an authorized command from catalog_discover(action: "list", scope: "commands").',
+                  ],
+                },
               ),
             ) as ToolJsonObject;
           }
@@ -754,6 +800,12 @@ export function buildWowCatalogProvider(
               toolError(
                 'ambiguous',
                 `Command "${input.command}" matches multiple targets (${candidates.join(', ')}). Specify the full command name.`,
+                {
+                  details: { candidates },
+                  hints: [
+                    `Pass one of the exact full command names: ${formatBoundedList(candidates)}.`,
+                  ],
+                },
               ),
             ) as ToolJsonObject;
           }
@@ -762,10 +814,45 @@ export function buildWowCatalogProvider(
           lookup.status === 'not_found' ||
           lookup.match.command.internal === true
         ) {
+          const visibleNames: string[] = [];
+          for (const ctx of manifest.contexts) {
+            for (const agg of ctx.aggregates) {
+              for (const cmd of agg.commands) {
+                if (cmd.internal === true) continue;
+                const fullName = cmd.system
+                  ? cmd.name
+                  : `${ctx.name}.${agg.name}.${cmd.name}`;
+                if (
+                  isAccessAllowed(
+                    options.canAccess,
+                    commandAccessSubject(
+                      resolved.name,
+                      ctx.name,
+                      fullName,
+                      agg.name,
+                    ),
+                  )
+                ) {
+                  visibleNames.push(fullName);
+                }
+              }
+            }
+          }
+          const suggestions = suggestClosestNames(input.command, visibleNames);
           return toToolJsonValue(
             toolError(
               'not_found',
               `Command "${input.command}" was not found in service "${resolved.name}".`,
+              {
+                ...(suggestions.length > 0
+                  ? { details: { availableCommands: [...suggestions] } }
+                  : {}),
+                hints: [
+                  suggestions.length > 0
+                    ? `Call catalog_discover(action: "list", scope: "commands") to get exact command names. Closest/sample commands: ${suggestions.join(', ')}.`
+                    : 'Call catalog_discover(action: "list", scope: "commands") to list available commands.',
+                ],
+              },
             ),
           ) as ToolJsonObject;
         } else {
@@ -785,6 +872,11 @@ export function buildWowCatalogProvider(
               toolError(
                 'forbidden',
                 `Access denied to command "${found.fullName}" in service "${resolved.name}".`,
+                {
+                  hints: [
+                    'Caller lacks permission for this command. Do not retry; choose an authorized command from catalog_discover(action: "list", scope: "commands").',
+                  ],
+                },
               ),
             ) as ToolJsonObject;
           }
@@ -822,7 +914,10 @@ export function buildWowCatalogProvider(
             formatClientError(error, input.signal),
           ) as ToolJsonObject;
         }
-        const formatted = formatClientError(error, input.signal);
+        const formatted = enrichClientError(
+          formatClientError(error, input.signal),
+          { command: input.command },
+        );
         if (isDegradableCatalogError(error)) {
           const degradedItem = buildDegradedItem(
             resolved.name,
@@ -916,15 +1011,25 @@ export function buildWowCatalogProvider(
       }
       const { payload } = truncateListToBudget(
         items,
-        (sliced, outputTruncated) => ({
-          ok: true,
-          routes: sliced,
-          ...(degraded.length > 0
-            ? { degraded: toToolJsonValue(degraded) }
-            : {}),
-          ...(warnings.length > 0 ? { warnings } : {}),
-          outputTruncated,
-        }),
+        (sliced, outputTruncated) => {
+          const effectiveWarnings = outputTruncated
+            ? [
+                ...warnings,
+                `Routes list was truncated (${sliced.length} of ${items.length} routes shown) to fit the output byte budget. Filter by context or service.`,
+              ]
+            : warnings;
+          return {
+            ok: true,
+            routes: sliced,
+            ...(degraded.length > 0
+              ? { degraded: toToolJsonValue(degraded) }
+              : {}),
+            ...(effectiveWarnings.length > 0
+              ? { warnings: effectiveWarnings }
+              : {}),
+            outputTruncated,
+          };
+        },
         maxBytes,
       );
       return payload;
@@ -1062,6 +1167,11 @@ export function createCatalogDiscoverTool(
             toolError(
               'invalid_arguments',
               'action="model_descriptor" requires model: { kind, context, name }.',
+              {
+                hints: [
+                  'Pass model: { kind: "snapshot" | "events" | "dataset", context: "<context>", name: "<name>" } from catalog_discover(action: "list").',
+                ],
+              },
             ),
           );
         }
@@ -1079,6 +1189,11 @@ export function createCatalogDiscoverTool(
             toolError(
               'invalid_arguments',
               'action="command_schema" requires a non-empty command name.',
+              {
+                hints: [
+                  'Call catalog_discover(action: "list", scope: "commands") to list exact full command names, then pass command.',
+                ],
+              },
             ),
           );
         }
@@ -1099,6 +1214,11 @@ export function createCatalogDiscoverTool(
         toolError(
           'invalid_arguments',
           `Unsupported catalog_discover action "${String(action)}".`,
+          {
+            hints: [
+              'Use one of the supported catalog_discover actions: "list", "model_descriptor", "command_schema", "routes", or "list_routes".',
+            ],
+          },
         ),
       );
     },

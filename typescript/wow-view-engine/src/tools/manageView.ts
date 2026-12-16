@@ -38,6 +38,20 @@ import {
   type ToolLocale,
 } from './titles.js';
 
+const VIEW_MANAGE_ACTIONS = [
+  'save',
+  'save_as',
+  'rename',
+  'duplicate',
+  'change_audience',
+  'publish_as_system',
+  'set_default',
+  'add_to_dashboard',
+  'save_owned_view',
+  'delete',
+  'resolve_conflict',
+] as const;
+
 const VIEW_MANAGE_SCHEMA: ToolSchemaObject = {
   type: 'object',
   additionalProperties: false,
@@ -45,19 +59,7 @@ const VIEW_MANAGE_SCHEMA: ToolSchemaObject = {
   properties: {
     action: {
       type: 'string',
-      enum: [
-        'save',
-        'save_as',
-        'rename',
-        'duplicate',
-        'change_audience',
-        'publish_as_system',
-        'set_default',
-        'add_to_dashboard',
-        'save_owned_view',
-        'delete',
-        'resolve_conflict',
-      ],
+      enum: [...VIEW_MANAGE_ACTIONS],
     },
     targetId: { type: 'string' },
     definitionId: { type: 'string' },
@@ -108,6 +110,25 @@ function resolveDashboardId(args: ToolJsonObject): string {
   if (typeof args.boardId === 'string' && args.boardId !== '')
     return args.boardId;
   return '';
+}
+
+function hintForManagePrecheckDenial(action: string, reason: string): string {
+  if (reason.includes('save_as')) {
+    return 'Call view_manage(action: "save_as", title: "<new title>") to save a personal or shared copy instead.';
+  }
+  if (reason.includes('requires instanceId')) {
+    return 'Call view_inspect(include: ["views"]) to list saved view IDs, then pass instanceId.';
+  }
+  if (reason.includes('Unsupported view_manage action')) {
+    return `Use one of the supported actions: ${VIEW_MANAGE_ACTIONS.join(', ')}.`;
+  }
+  if (reason.includes('requires an active view surface')) {
+    return 'Mount/focus a view surface or pass a valid targetId from view_inspect.';
+  }
+  if (reason.includes('No ViewEngine')) {
+    return 'Register a ViewEngine in host context or mount a view surface before calling view_manage.';
+  }
+  return `Action "${action}" is blocked by policy or permissions; do not retry the same call and inform the user.`;
 }
 
 function checkPolicyAndPermissions(
@@ -362,12 +383,17 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
     },
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
-        return toolError('aborted', 'View management operation was aborted.');
+        return toolError('aborted', 'View management operation was aborted.', {
+          hint: 'The operation was cancelled; only retry if the user asks again.',
+        });
       }
       if (ctx.confirmedAt === undefined) {
         return toolError(
           'confirmation_required',
           'view_manage requires explicit user confirmation (confirmedAt).',
+          {
+            hint: 'Present the confirmation prompt to the user first and execute only after confirmation.',
+          },
         );
       }
 
@@ -376,12 +402,14 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
         precheck === false ||
         (typeof precheck === 'object' && !precheck.allowed)
       ) {
-        return toolError(
-          'forbidden',
+        const actionName = typeof args.action === 'string' ? args.action : '';
+        const reason =
           typeof precheck === 'object' && precheck.reason
             ? precheck.reason
-            : 'Operation denied by policy.',
-        );
+            : 'Operation denied by policy.';
+        return toolError('forbidden', reason, {
+          hint: hintForManagePrecheckDenial(actionName, reason),
+        });
       }
 
       const action = typeof args.action === 'string' ? args.action : '';
@@ -404,6 +432,9 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
           !frozen
             ? 'Confirmation snapshot is missing or expired. Please confirm again before persisting view changes.'
             : 'View state changed after the confirmation prompt was shown; please re-inspect and confirm again.',
+          {
+            hint: 'Call view_inspect to inspect the latest view state and request fresh user confirmation before retrying.',
+          },
         );
       }
 
@@ -412,7 +443,9 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
         typeof args.targetId === 'string' ? args.targetId : undefined,
       );
       if (!engine) {
-        return toolError('not_found', 'No ViewEngine is registered.');
+        return toolError('not_found', 'No ViewEngine is registered.', {
+          hint: 'Register a ViewEngine in host context or mount a view surface before calling view_manage.',
+        });
       }
 
       try {
@@ -424,10 +457,12 @@ export function createViewManageTool(deps: ManageViewDeps): WowTool {
           ctx.signal,
         );
       } catch (error) {
-        return toolError(
-          'failed',
-          error instanceof Error ? error.message : String(error),
-        );
+        const message = error instanceof Error ? error.message : String(error);
+        return toolError('failed', message, {
+          hint: /conflict|revision/i.test(message)
+            ? 'A save conflict occurred. Use view_manage(action: "resolve_conflict", conflictResolution: "reload" | "overwrite" | "retry" | "abandon") to resolve it.'
+            : 'Inspect the error message and current view state via view_inspect before retrying.',
+        });
       }
     },
   };

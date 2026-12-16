@@ -1,0 +1,1618 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  FilterOperator,
+  QuerySemanticTypes,
+  SensitivityLevel,
+  type QueryModelDescriptor,
+} from '../../src/dsl.js';
+import { createWowClientTools } from '../../src/tools.js';
+import {
+  buildFieldLookup,
+  buildFilterValidationFeedback,
+  sampleFilterableFields,
+  sampleProjectableFields,
+  sampleSortableFields,
+  validateFilterExpression,
+} from '../../src/tools/descriptorValidation.js';
+import { validateAggregationInputs } from '../../src/tools/aggregateValidation.js';
+import {
+  buildQueryWarnings,
+  containsRedactedMarker,
+  enrichClientError,
+  formatAllowedOperators,
+  formatBoundedList,
+  suggestClosestNames,
+} from '../../src/tools/errorHints.js';
+import { REDACTED_VALUE } from '../../src/tools/redact.js';
+import { toolError } from '../../src/tools/serviceRegistry.js';
+import { jsonResponse, stubFetch, testFetcher } from '../fixtures/fetchStub.js';
+import { TEST_DESCRIPTOR, TEST_MANIFEST } from './fixtures.js';
+
+function problemJson(status: number, code: string, detail: string): Response {
+  return new Response(
+    JSON.stringify({
+      type: `https://wow.ahoo.me/errors/${code}`,
+      title: code,
+      status,
+      code,
+      detail,
+    }),
+    {
+      status,
+      headers: { 'content-type': 'application/problem+json' },
+    },
+  );
+}
+
+describe('wow-client tools LLM error hints & structured warnings', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('suggestClosestNames ranks exact, leaf, substring, edit-distance, and fallback matches', () => {
+    expect(suggestClosestNames('status', [])).toEqual([]);
+    expect(suggestClosestNames('status', ['a'], 0)).toEqual([]);
+    expect(suggestClosestNames('---', ['a', 'b', 'c'], 2)).toEqual(['a', 'b']);
+
+    const ranked = suggestClosestNames(
+      'state.statu',
+      [
+        'aggregateId',
+        'state.createdAt',
+        'state.status',
+        'state.statusCode',
+        'state.name',
+      ],
+      3,
+    );
+    expect(ranked).toContain('state.status');
+    expect(ranked).toContain('state.statusCode');
+    const editMatch = suggestClosestNames(
+      'state.statuz',
+      ['aggregateId', 'state.createdAt', 'state.status', 'state.name'],
+      2,
+    );
+    expect(editMatch[0]).toBe('state.status');
+
+    const exactLeaf = suggestClosestNames(
+      'name',
+      ['state.amount', 'state.name', 'state.fullName'],
+      3,
+    );
+    expect(exactLeaf[0]).toBe('state.name');
+    expect(exactLeaf[1]).toBe('state.fullName');
+
+    expect(formatBoundedList(['a', 'b', 'c'], 2)).toBe('a, b (+1 more)');
+    expect(formatBoundedList(['a', 'b'], 2)).toBe('a, b');
+
+    const manyOps = Array.from({ length: 25 }, (_, i) => `op-${i}`);
+    expect(formatAllowedOperators(manyOps)).toContain('(+5 more)');
+  });
+
+  it('enrichClientError produces 1-step self-correction hints for HTTP 404/400/401/403/409/rejected', () => {
+    // Aborted errors stay untouched
+    const aborted = toolError('aborted', 'The operation was cancelled.');
+    expect(enrichClientError(aborted)).toBe(aborted);
+
+    // 404 / No route
+    const notFound = enrichClientError(
+      toolError('not_found', 'No route for GET /crm/customers', {
+        details: { status: 404 },
+      }),
+    );
+    expect(notFound.hints?.[0]).toContain('catalog_discover(action: "list")');
+
+    // Local target check (availableTargets in details) skips generic 404 hint
+    const localMissing = enrichClientError(
+      toolError('not_found', 'Missing local model', {
+        details: { status: 404, availableTargets: [] },
+      }),
+    );
+    expect(localMissing.hints).toBeUndefined();
+
+    // 400 Unknown logical field with and without descriptor
+    const unknownFieldWithDesc = enrichClientError(
+      toolError('validation_failed', 'Unknown logical field [state.statuz]', {
+        details: { status: 400 },
+      }),
+      { descriptor: TEST_DESCRIPTOR },
+    );
+    expect(unknownFieldWithDesc.hints?.[0]).toContain('model_descriptor');
+    expect(unknownFieldWithDesc.hints?.[0]).toContain('state.status');
+
+    const unknownFieldNoDesc = enrichClientError(
+      toolError('validation_failed', 'Unknown logical field [foo.bar]', {
+        details: { status: 400 },
+      }),
+    );
+    expect(unknownFieldNoDesc.hints?.[0]).toContain('Field "foo.bar"');
+
+    // 400 Unknown property (bracket and quoted) with and without command
+    const unknownPropBracket = enrichClientError(
+      toolError('validation_failed', 'Unknown property [aggregations]', {
+        details: { status: 400 },
+      }),
+    );
+    expect(unknownPropBracket.hints?.[0]).toContain('"aggregations"');
+
+    const unknownPropQuoted = enrichClientError(
+      toolError('validation_failed', 'Unknown property "extraKey"', {
+        details: { status: 400 },
+      }),
+      { command: 'crm.customer.CreateCustomer' },
+    );
+    expect(unknownPropQuoted.hints?.[0]).toContain('command_schema');
+    expect(unknownPropQuoted.hints?.[0]).toContain(
+      'crm.customer.CreateCustomer',
+    );
+
+    // 401 / 403 / forbidden
+    const unauth = enrichClientError(
+      toolError('failed', 'Unauthorized', { details: { status: 401 } }),
+    );
+    expect(unauth.hints?.[0]).toContain('Do not retry');
+
+    const forbidden = enrichClientError(
+      toolError('forbidden', 'Forbidden', { details: { status: 403 } }),
+    );
+    expect(forbidden.hints?.[0]).toContain('lacks permission');
+
+    // 409 / version conflict
+    const conflict = enrichClientError(
+      toolError('conflict', 'Version conflict on aggregate', {
+        details: { status: 409 },
+      }),
+    );
+    expect(conflict.hints?.[0]).toContain('wow_query(mode: "state")');
+
+    // Command rejected
+    const rejected = enrichClientError(
+      toolError('rejected', 'Order already cancelled'),
+    );
+    expect(rejected.hints?.[0]).toContain('domain aggregate rejected');
+
+    // Generic 400 validation_failed
+    const generic400 = enrichClientError(
+      toolError('validation_failed', 'Invalid date format', {
+        details: { status: 400 },
+      }),
+    );
+    expect(generic400.hints?.[0]).toContain('catalog_discover');
+
+    // Deduplicates existing hints and leaves generic 500 without extra hints
+    const dedup = enrichClientError(
+      toolError('conflict', 'Version conflict', {
+        hints: [
+          'Aggregate version or state conflict detected. Re-read the latest aggregate state/version with wow_query(mode: "state") before retrying.',
+        ],
+      }),
+    );
+    expect(dedup.hints).toHaveLength(1);
+
+    const generic500 = enrichClientError(
+      toolError('failed', 'Internal failure', { details: { status: 500 } }),
+    );
+    expect(generic500.hints).toBeUndefined();
+  });
+
+  it('buildQueryWarnings & containsRedactedMarker cover all caveat combinations', () => {
+    expect(buildQueryWarnings({ outputTruncated: false })).toEqual([]);
+    const all = buildQueryWarnings({
+      outputTruncated: true,
+      exact: false,
+      limited: true,
+      limit: 20,
+      traceOmittedState: true,
+      redacted: true,
+    });
+    expect(all).toHaveLength(5);
+    expect(all[0]).toContain('truncated');
+    expect(all[1]).toContain('exact: false');
+    expect(all[2]).toContain('limit (20)');
+    expect(all[3]).toContain('includeState: true');
+    expect(all[4]).toContain('[REDACTED]');
+
+    expect(
+      buildQueryWarnings({ outputTruncated: false, limited: true })[0],
+    ).toContain('default');
+
+    expect(containsRedactedMarker(REDACTED_VALUE, REDACTED_VALUE)).toBe(true);
+    expect(
+      containsRedactedMarker({ a: [{ b: REDACTED_VALUE }] }, REDACTED_VALUE),
+    ).toBe(true);
+    expect(containsRedactedMarker({ a: [1, 'ok', null] }, REDACTED_VALUE)).toBe(
+      false,
+    );
+  });
+
+  it('descriptorValidation feedback reports bounded allowedOperators and sample fields', () => {
+    const customDescriptor: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      elements: [
+        { path: 'state.lockedItems', filter: false, aggregate: false },
+      ],
+      fields: [
+        ...TEST_DESCRIPTOR.fields,
+        {
+          path: 'state.unfilterable',
+          types: ['string'],
+          kind: 'scalar',
+          nullable: false,
+          project: true,
+          filter: { operators: [] },
+          sort: { paged: false, cursor: false },
+          aliases: [],
+        },
+        {
+          path: 'state.confidential',
+          types: ['string'],
+          kind: 'scalar',
+          nullable: false,
+          project: true,
+          sensitivity: {
+            level: SensitivityLevel.CONFIDENTIAL,
+            comparable: false,
+            aggregatable: false,
+          },
+          filter: { operators: [FilterOperator.EQ] },
+          sort: { paged: true, cursor: true },
+          aliases: [],
+        },
+      ],
+    };
+    const lookup = buildFieldLookup(customDescriptor);
+
+    expect(sampleFilterableFields(customDescriptor)).not.toContain(
+      'state.confidential',
+    );
+    expect(sampleSortableFields(customDescriptor, false)).toContain(
+      'state.name',
+    );
+    expect(sampleSortableFields(customDescriptor, true)).toContain(
+      'aggregateId',
+    );
+    expect(sampleProjectableFields(customDescriptor)).not.toContain(
+      'state.confidential',
+    );
+
+    // Operator rejected inside logical AND
+    const opFeedback = buildFilterValidationFeedback(
+      {
+        op: FilterOperator.AND,
+        operands: [{ op: FilterOperator.GT, field: 'state.status', value: 1 }],
+      },
+      customDescriptor,
+      lookup,
+    );
+    expect(opFeedback.allowedOperators?.['state.status']).toEqual([
+      FilterOperator.EQ,
+      FilterOperator.NE,
+      FilterOperator.IN,
+    ]);
+    expect(opFeedback.hints[0]).toContain('eq, ne, in');
+
+    // Unfilterable field
+    const unfilterableFeedback = buildFilterValidationFeedback(
+      { op: FilterOperator.EQ, field: 'state.unfilterable', value: 'x' },
+      customDescriptor,
+      lookup,
+    );
+    expect(unfilterableFeedback.hints[0]).toContain('Sample filterable fields');
+
+    // Element-match disallowed with no allowed elements
+    const elemNone = buildFilterValidationFeedback(
+      {
+        op: FilterOperator.ELEMENT_MATCH,
+        field: 'state.lockedItems',
+        predicate: { op: FilterOperator.GT, field: 'sku', value: '1' },
+      },
+      customDescriptor,
+      lookup,
+    );
+    expect(elemNone.hints[0]).toContain('does not support element-match');
+
+    // Element-match disallowed with another allowed element
+    const withAllowedElem: QueryModelDescriptor = {
+      ...customDescriptor,
+      elements: [
+        { path: 'state.items', filter: true, aggregate: false },
+        { path: 'state.lockedItems', filter: false, aggregate: false },
+      ],
+    };
+    const elemSome = buildFilterValidationFeedback(
+      { op: FilterOperator.ELEMENT_MATCH, field: 'state.lockedItems' },
+      withAllowedElem,
+      buildFieldLookup(withAllowedElem),
+    );
+    expect(elemSome.hints[0]).toContain('state.items');
+
+    // Non-object / empty descriptor fallback
+    const emptyDesc: QueryModelDescriptor = { ...TEST_DESCRIPTOR, fields: [] };
+    const fallback = buildFilterValidationFeedback(
+      'bad',
+      emptyDesc,
+      buildFieldLookup(emptyDesc),
+    );
+    expect(fallback.hints[0]).toContain('model_descriptor');
+    expect(
+      buildFilterValidationFeedback({ op: 123 }, customDescriptor, lookup)
+        .hints[0],
+    ).toContain('Sample filterable fields');
+  });
+
+  it('wow_query returns 1-step hints for backend errors, validation failures, and structured warnings for partial outputs', async () => {
+    let modeBehavior:
+      | 'ok_paged_approx'
+      | 'ok_list_limited'
+      | 'ok_trace'
+      | 'err_unknown_field'
+      | 'err_404'
+      | 'err_403' = 'ok_paged_approx';
+
+    stubFetch(req => {
+      const url = new URL(req.url);
+      if (req.method === 'GET' && url.pathname.endsWith('/query')) {
+        return jsonResponse(TEST_DESCRIPTOR);
+      }
+      if (url.pathname.endsWith('/snapshot/query') && req.method === 'POST') {
+        const body = req.body as Record<string, unknown>;
+        if (body.kind === 'paged') {
+          if (modeBehavior === 'err_unknown_field') {
+            return problemJson(
+              400,
+              'wow.query.unknown-field',
+              'Unknown logical field [state.statuz]',
+            );
+          }
+          if (modeBehavior === 'err_404') {
+            return problemJson(404, 'wow.not-found', 'No route for query');
+          }
+          if (modeBehavior === 'err_403') {
+            return problemJson(403, 'wow.forbidden', 'Access denied');
+          }
+          return jsonResponse({
+            total: 500,
+            exact: false,
+            list: [
+              {
+                aggregateId: 'c1',
+                state: { name: 'Alice', ssn: '123-45-6789' },
+              },
+            ],
+          });
+        }
+        if (body.kind === 'list') {
+          return jsonResponse({
+            limited: true,
+            list: [{ aggregateId: 'c1', state: { name: 'Alice' } }],
+          });
+        }
+      }
+      if (url.pathname.includes('/state/trace')) {
+        return jsonResponse({
+          ref: {
+            type: { context: 'crm', name: 'customer' },
+            tenantId: 't1',
+            id: 'c1',
+          },
+          next: null,
+          commits: [
+            {
+              version: 1,
+              state: { name: 'Alice', ssn: '123' },
+              events: [{ name: 'CustomerCreated', body: { name: 'Alice' } }],
+            },
+          ],
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const query = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    }).find(t => t.name === 'wow_query')!;
+    const signal = new AbortController().signal;
+    const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
+
+    // 1. Paged approximate total + redacted confidential field warnings
+    const approx = (await query.execute(
+      { target, mode: 'paged' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(approx.ok).toBe(true);
+    expect(approx.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('exact: false'),
+        expect.stringContaining('[REDACTED]'),
+      ]),
+    );
+
+    // 2. List limited warning (no redaction)
+    const limited = (await query.execute(
+      { target, mode: 'list', pagination: { size: 1 } },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(limited.ok).toBe(true);
+    expect(limited.warnings).toEqual([
+      expect.stringContaining('query limit (1)'),
+    ]);
+
+    // 3. Trace with default includeState: false warns that state was omitted
+    const trace = (await query.execute(
+      { target, mode: 'trace', aggregateId: 'c1' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(trace.ok).toBe(true);
+    expect(trace.warnings).toEqual([
+      expect.stringContaining('includeState: true'),
+    ]);
+
+    // 4. Filter validation error includes allowedOperators & hints
+    const badOp = (await query.execute(
+      {
+        target,
+        mode: 'list',
+        filter: { op: FilterOperator.GT, field: 'state.status', value: 'A' },
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(badOp).toMatchObject({
+      ok: false,
+      code: 'validation_failed',
+      details: {
+        allowedOperators: { 'state.status': ['eq', 'ne', 'in'] },
+      },
+    });
+    expect((badOp.hints as string[])[0]).toContain('eq, ne, in');
+
+    // 5. Sort & projection validation errors include sample fields & hints
+    const badSort = (await query.execute(
+      {
+        target,
+        mode: 'cursor',
+        sort: [{ field: 'state.name', direction: 'asc' }],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(badSort.ok).toBe(false);
+    expect((badSort.hints as string[])[0]).toContain('aggregateId');
+
+    const badProj = (await query.execute(
+      { target, mode: 'list', projection: { include: ['state.ssn'] } },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(badProj.ok).toBe(false);
+    expect((badProj.hints as string[])[0]).toContain('state.name');
+
+    // 6. Backend 400 Unknown logical field suggests closest declared field from cached descriptor
+    modeBehavior = 'err_unknown_field';
+    const unknownField = (await query.execute(
+      { target, mode: 'paged' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(unknownField.ok).toBe(false);
+    expect((unknownField.hints as string[])[0]).toContain('state.status');
+
+    // 7. Backend 404 & 403 carry actionable hints
+    modeBehavior = 'err_404';
+    const http404 = (await query.execute(
+      { target, mode: 'paged' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect((http404.hints as string[])[0]).toContain('catalog_discover');
+
+    modeBehavior = 'err_403';
+    const http403 = (await query.execute(
+      { target, mode: 'paged' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect((http403.hints as string[])[0]).toContain('Do not retry');
+  });
+
+  it('wow_command_execute & catalog_discover emit 1-step hints, closest command names, and warnings', async () => {
+    let commandStatus: 'duplicate_redacted' | 'conflict' = 'duplicate_redacted';
+    stubFetch(req => {
+      const url = new URL(req.url);
+      if (url.pathname === '/crm/customer' && req.method === 'POST') {
+        if (commandStatus === 'conflict') {
+          return problemJson(409, 'wow.version-conflict', 'Version conflict');
+        }
+        return jsonResponse({
+          format: 1,
+          commandId: 'cmd-1',
+          requestId: req.headers.get('Wow-Request-Id') ?? 'req-1',
+          correlationId: 'corr-1',
+          ref: {
+            type: { context: 'crm', name: 'customer' },
+            tenantId: 't1',
+            id: 'c1',
+          },
+          hop: { stage: 'committed' },
+          function: {
+            kind: 'command',
+            context: 'crm',
+            processor: 'customer',
+            name: 'CreateCustomer',
+          },
+          status: 'succeeded',
+          version: 2,
+          duplicate: true,
+          results: { token: 'secret-tok', ok: true },
+          derived: [],
+          signalTime: 1000,
+        });
+      }
+      if (req.method === 'GET' && url.pathname.endsWith('/query')) {
+        return jsonResponse(TEST_DESCRIPTOR);
+      }
+      if (url.pathname.endsWith('/wow/datasets')) {
+        return jsonResponse({ datasets: [] });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    let clock = 1000;
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+      includeCatalogTool: true,
+      maxOutputBytes: 420,
+      now: () => clock,
+      commandPolicy: {
+        enabled: true,
+        allowedCommands: [
+          'crm.customer.CreateCustomer',
+          'crm.customer.UpdateCustomer',
+        ],
+      },
+    });
+    const cmd = tools.find(t => t.name === 'wow_command_execute')!;
+    const catalog = tools.find(t => t.name === 'catalog_discover')!;
+    const signal = new AbortController().signal;
+
+    // 1. Unknown command suggests closest allowlisted command
+    const missingCmd = (await cmd.execute(
+      { command: 'crm.customer.CreateCustomr' },
+      { signal, confirmedAt: clock },
+    )) as Record<string, unknown>;
+    expect(missingCmd.ok).toBe(false);
+    expect(missingCmd.code).toBe('not_found');
+    expect((missingCmd.hints as string[])[0]).toContain(
+      'crm.customer.CreateCustomer',
+    );
+
+    // 2. Unknown property in command body lists allowed properties & schema hint
+    const badBody = (await cmd.execute(
+      {
+        command: 'crm.customer.CreateCustomer',
+        body: { name: 'Alice', creditLimit: '100', bogusField: 1 },
+      },
+      { signal, confirmedAt: clock },
+    )) as Record<string, unknown>;
+    expect(badBody.ok).toBe(false);
+    expect(badBody.code).toBe('validation_failed');
+    expect(String(badBody.message)).toContain('Allowed properties:');
+    expect((badBody.hints as string[])[0]).toContain('command_schema');
+
+    // 3. Not-allowed command lists allowedCommands in hint
+    const notAllowed = (await cmd.execute(
+      { command: 'crm.customer.PurgeCustomer', aggregateId: 'c1' },
+      { signal, confirmedAt: clock },
+    )) as Record<string, unknown>;
+    expect(notAllowed.ok).toBe(false);
+    expect(notAllowed.code).toBe('not_allowed');
+    expect((notAllowed.hints as string[])[0]).toContain(
+      'crm.customer.CreateCustomer',
+    );
+
+    // 4. Executed command with duplicate: true & redacted result emits both warnings
+    const validArgs = {
+      command: 'crm.customer.CreateCustomer',
+      body: { name: 'Alice', tier: 'pro', creditLimit: '100' },
+      preferForm: false,
+    };
+    await cmd.confirmation!(validArgs, { signal, callId: 'c1' });
+    clock += 10;
+    const execRes = (await cmd.execute(validArgs, {
+      signal,
+      callId: 'c1',
+      confirmedAt: clock,
+    })) as Record<string, unknown>;
+    expect(execRes.ok).toBe(true);
+    expect(execRes.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('duplicate: true'),
+        expect.stringContaining('[REDACTED]'),
+      ]),
+    );
+
+    // 5. Command HTTP 409 version conflict carries state re-read hint
+    commandStatus = 'conflict';
+    await cmd.confirmation!(validArgs, { signal, callId: 'c2' });
+    clock += 10;
+    const conflictRes = (await cmd.execute(validArgs, {
+      signal,
+      callId: 'c2',
+      confirmedAt: clock,
+    })) as Record<string, unknown>;
+    expect(conflictRes.ok).toBe(false);
+    expect(conflictRes.code).toBe('conflict');
+    expect((conflictRes.hints as string[])[0]).toContain(
+      'wow_query(mode: "state")',
+    );
+
+    // 6. catalog_discover unknown command suggests closest visible command
+    const missingCatalogCmd = (await catalog.execute(
+      { action: 'command_schema', command: 'CreateCustomr' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(missingCatalogCmd.ok).toBe(false);
+    expect((missingCatalogCmd.hints as string[])[0]).toContain(
+      'crm.customer.CreateCustomer',
+    );
+
+    // 7. catalog_discover invalid action / model / command carry 1-step hints
+    const badAction = (await catalog.execute(
+      { action: 'bogus' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect((badAction.hints as string[])[0]).toContain('model_descriptor');
+
+    const badModel = (await catalog.execute(
+      { action: 'model_descriptor' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect((badModel.hints as string[])[0]).toContain('snapshot');
+
+    const badCmdArg = (await catalog.execute(
+      { action: 'command_schema', command: '' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect((badCmdArg.hints as string[])[0]).toContain('scope: "commands"');
+
+    // 8. Truncated catalog outputs (list, model_descriptor, command_schema, routes) emit warnings
+    const truncList = (await catalog.execute(
+      { action: 'list' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(truncList.outputTruncated).toBe(true);
+    expect(truncList.warnings).toEqual(
+      expect.arrayContaining([expect.stringContaining('truncated')]),
+    );
+
+    const truncModel = (await catalog.execute(
+      {
+        action: 'model_descriptor',
+        model: { kind: 'snapshot', context: 'crm', name: 'customer' },
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(truncModel.outputTruncated).toBe(true);
+    expect(truncModel.warnings).toEqual(
+      expect.arrayContaining([expect.stringContaining('truncated')]),
+    );
+
+    const truncSchema = (await catalog.execute(
+      { action: 'command_schema', command: 'crm.customer.CreateCustomer' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(truncSchema.outputTruncated).toBe(true);
+    expect(truncSchema.warnings).toEqual(
+      expect.arrayContaining([expect.stringContaining('truncated')]),
+    );
+
+    const truncRoutes = (await catalog.execute(
+      { action: 'routes' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(truncRoutes.outputTruncated).toBe(true);
+    expect(truncRoutes.warnings).toEqual(
+      expect.arrayContaining([expect.stringContaining('truncated')]),
+    );
+  });
+
+  it('validates FilterExpression structural shapes (operands vs children, in/not-in values, between, recent-days, scalar value, field)', () => {
+    const lookup = buildFieldLookup(TEST_DESCRIPTOR);
+
+    // Logical op with view_query's "children" instead of "operands"
+    const childrenIssues = validateFilterExpression(
+      {
+        op: 'and',
+        children: [{ op: 'eq', field: 'state.status', value: 'A' }],
+      },
+      TEST_DESCRIPTOR,
+      lookup,
+    );
+    expect(childrenIssues[0]).toContain('"operands" (not "children")');
+    const childrenFb = buildFilterValidationFeedback(
+      { op: 'and', children: [] },
+      TEST_DESCRIPTOR,
+      lookup,
+    );
+    expect(childrenFb.hints[0]).toContain('"operands"');
+
+    // Logical op with missing operands (no children)
+    const emptyOpsFb = buildFilterValidationFeedback(
+      { op: 'or', operands: [] },
+      TEST_DESCRIPTOR,
+      lookup,
+    );
+    expect(emptyOpsFb.hints[0]).toContain('operands');
+
+    // "in" / "not-in" with "value" instead of "values" or empty values array
+    const inWithValue = validateFilterExpression(
+      { op: 'in', field: 'state.status', value: ['A'] },
+      TEST_DESCRIPTOR,
+      lookup,
+    );
+    expect(inWithValue[0]).toContain('"values": [...]');
+    const inEmpty = validateFilterExpression(
+      { op: 'not-in', field: 'state.status', values: [] },
+      TEST_DESCRIPTOR,
+      lookup,
+    );
+    expect(inEmpty[0]).toContain('non-empty "values" array');
+    const inFb = buildFilterValidationFeedback(
+      { op: 'in', field: 'state.status', value: ['A'] },
+      TEST_DESCRIPTOR,
+      lookup,
+    );
+    expect(inFb.hints[0]).toContain('"values"');
+    const inNoFieldFb = buildFilterValidationFeedback(
+      { op: 'in', values: [] },
+      TEST_DESCRIPTOR,
+      lookup,
+    );
+    expect(inNoFieldFb.hints[0]).toContain('"values"');
+
+    // Missing field on field-requiring operators (list, scalar, field-only)
+    expect(
+      validateFilterExpression(
+        { op: 'in', values: ['A'] },
+        TEST_DESCRIPTOR,
+        lookup,
+      )[0],
+    ).toContain('non-empty string "field"');
+    expect(
+      validateFilterExpression(
+        { op: 'eq', value: 'A' },
+        TEST_DESCRIPTOR,
+        lookup,
+      )[0],
+    ).toContain('"value"');
+    expect(
+      validateFilterExpression({ op: 'is-null' }, TEST_DESCRIPTOR, lookup)[0],
+    ).toContain('non-empty string "field"');
+
+    // Missing scalar value, between bounds, invalid recent-days
+    expect(
+      validateFilterExpression(
+        { op: 'eq', field: 'state.status' },
+        TEST_DESCRIPTOR,
+        lookup,
+      )[0],
+    ).toContain('requires a "value"');
+    expect(
+      validateFilterExpression(
+        { op: 'between', field: 'state.amount', value: [1, 10] },
+        TEST_DESCRIPTOR,
+        lookup,
+      )[0],
+    ).toContain('lowerBound');
+    const betweenFb = buildFilterValidationFeedback(
+      { op: 'between', field: 'state.amount' },
+      TEST_DESCRIPTOR,
+      lookup,
+    );
+    expect(betweenFb.hints[0]).toContain('lowerBound');
+    const betweenNoFieldFb = buildFilterValidationFeedback(
+      { op: 'between' },
+      TEST_DESCRIPTOR,
+      lookup,
+    );
+    expect(betweenNoFieldFb.hints[0]).toContain('lowerBound');
+    // Empty descriptor fallback for "in" and "between" without field + between missing upperBound
+    const emptyDesc: QueryModelDescriptor = { ...TEST_DESCRIPTOR, fields: [] };
+    expect(
+      buildFilterValidationFeedback(
+        { op: 'in', values: [] },
+        emptyDesc,
+        buildFieldLookup(emptyDesc),
+      ).hints[0],
+    ).toContain('state.status');
+    expect(
+      buildFilterValidationFeedback(
+        { op: 'between', lowerBound: 1 },
+        emptyDesc,
+        buildFieldLookup(emptyDesc),
+      ).hints[0],
+    ).toContain('state.amount');
+    expect(
+      validateFilterExpression(
+        { op: 'between', field: 'state.amount', lowerBound: 1 },
+        TEST_DESCRIPTOR,
+        lookup,
+      )[0],
+    ).toContain('upperBound');
+    expect(
+      validateFilterExpression(
+        { op: 'recent-days', field: 'firstEventTime', days: 0 },
+        TEST_DESCRIPTOR,
+        lookup,
+      )[0],
+    ).toContain('positive number "days"');
+    expect(
+      validateFilterExpression(
+        { op: 'recent-days', field: 'firstEventTime', days: 7 },
+        TEST_DESCRIPTOR,
+        lookup,
+      ),
+    ).toEqual([]);
+  });
+
+  it('validates wow_aggregate inputs structurally (metrics, groupBy, expressions, having, sort aliases) with zero TypeErrors', () => {
+    // 1. numeric metric with top-level "field" instead of "expression"
+    const numericFieldErr = validateAggregationInputs(undefined, undefined, [
+      { type: 'numeric', function: 'sum', field: 'state.amount', alias: 'tot' },
+    ]);
+    expect(numericFieldErr.ok).toBe(false);
+    if (!numericFieldErr.ok) {
+      expect(numericFieldErr.hints.join(' ')).toContain('"expression"');
+      expect(numericFieldErr.hints.join(' ')).toContain('state.amount');
+    }
+
+    // 2. numeric metric with bad function, missing alias, malformed expressions (field/constant/date-diff/binary/unknown/deep)
+    const deepBinary = {
+      type: 'binary',
+      operator: 'add',
+      left: {
+        type: 'binary',
+        operator: 'add',
+        left: {
+          type: 'binary',
+          operator: 'add',
+          left: {
+            type: 'binary',
+            operator: 'add',
+            left: {
+              type: 'binary',
+              operator: 'add',
+              left: {
+                type: 'binary',
+                operator: 'add',
+                left: {
+                  type: 'binary',
+                  operator: 'add',
+                  left: {
+                    type: 'binary',
+                    operator: 'add',
+                    left: { type: 'constant', value: 1 },
+                    right: { type: 'constant', value: 1 },
+                  },
+                  right: { type: 'constant', value: 1 },
+                },
+                right: { type: 'constant', value: 1 },
+              },
+              right: { type: 'constant', value: 1 },
+            },
+            right: { type: 'constant', value: 1 },
+          },
+          right: { type: 'constant', value: 1 },
+        },
+        right: { type: 'constant', value: 1 },
+      },
+      right: { type: 'constant', value: 1 },
+    };
+    const badMetrics = validateAggregationInputs(undefined, undefined, [
+      { type: 'numeric', function: 'median', expression: 'bad', alias: '' },
+      {
+        type: 'numeric',
+        function: 'sum',
+        expression: { type: 'field', field: '' },
+        alias: 'm1',
+      },
+      {
+        type: 'numeric',
+        function: 'sum',
+        expression: { type: 'constant', value: Number.NaN },
+        alias: 'm2',
+      },
+      {
+        type: 'numeric',
+        function: 'sum',
+        expression: { type: 'date-diff', from: 'a', to: 'b', unit: 'century' },
+        alias: 'm3',
+      },
+      {
+        type: 'numeric',
+        function: 'sum',
+        expression: {
+          type: 'binary',
+          operator: 'pow',
+          left: { type: 'bogus' },
+          right: deepBinary,
+        },
+        alias: 'm4',
+      },
+      { type: 'distinct-count', field: 'state.id', alias: 'dcField' },
+      {
+        type: 'percentile',
+        field: 'state.amount',
+        expression: { type: 'field', field: 'state.amount' },
+        percentile: 95,
+        alias: 'p95',
+      },
+      { type: 'distinct-count', alias: 'dc' },
+      {
+        type: 'percentile',
+        expression: { type: 'field', field: 'state.amount' },
+        percentile: 100,
+        alias: 'p100',
+      },
+      { type: 'any', alias: 'a1' },
+      { type: 'first', alias: 'f1' },
+      { type: 'last', alias: 'l1' },
+      { type: 'derived', expression: 'bad', alias: 'd0' },
+      {
+        type: 'derived',
+        expression: { type: 'metric-ref', metric: '' },
+        alias: 'd1',
+      },
+      {
+        type: 'derived',
+        expression: { type: 'constant', value: Number.POSITIVE_INFINITY },
+        alias: 'd2',
+      },
+      {
+        type: 'derived',
+        expression: {
+          type: 'binary',
+          operator: 'mod',
+          left: { type: 'unknown-derived' },
+          right: { type: 'total', metric: '' },
+        },
+        alias: 'd3',
+      },
+    ]);
+    expect(badMetrics.ok).toBe(false);
+    if (!badMetrics.ok) {
+      expect(badMetrics.issues.length).toBeGreaterThanOrEqual(12);
+    }
+
+    // 3. groupBy structural validation (terms, histogram, date-histogram, date-part, missing alias)
+    const badGroups = validateAggregationInputs(
+      undefined,
+      [
+        { type: 'terms', field: 'state.status', size: 10, alias: 'gSize' },
+        { type: 'terms', alias: '' },
+        { type: 'terms', field: '', alias: 'g1' },
+        {
+          type: 'terms',
+          expression: { type: 'field', field: '' },
+          alias: 'g2',
+        },
+        { type: 'histogram', alias: 'h0', interval: 0 },
+        {
+          type: 'histogram',
+          field: 'state.amount',
+          expression: { type: 'field', field: 'state.amount' },
+          interval: -5,
+          alias: 'h1',
+        },
+        { type: 'date-histogram', alias: 'dh1' },
+        { type: 'date-part', alias: 'dp1' },
+      ],
+      [{ type: 'count', alias: 'cnt' }],
+    );
+    expect(badGroups.ok).toBe(false);
+
+    // 4. having & sort structural + alias validation
+    const badHavingAndSort = validateAggregationInputs(
+      undefined,
+      [{ type: 'terms', field: 'state.status', alias: 'status' }],
+      [{ type: 'count', alias: 'cnt' }],
+      { type: 'and', operands: [] },
+      'not-an-array',
+    );
+    expect(badHavingAndSort.ok).toBe(false);
+
+    const badSortAlias = validateAggregationInputs(
+      undefined,
+      [{ type: 'terms', field: 'state.status', alias: 'status' }],
+      [{ type: 'count', alias: 'cnt' }],
+      { type: 'and', operands: [{ type: 'unknown' }] },
+      [
+        { field: '', direction: 'sideways' },
+        { field: 'state.status', direction: 'desc' },
+      ],
+    );
+    expect(badSortAlias.ok).toBe(false);
+    if (!badSortAlias.ok) {
+      expect(badSortAlias.issues.join(' ')).toContain(
+        'Available aliases: status, cnt',
+      );
+      expect(badSortAlias.hints.join(' ')).toContain('status, cnt');
+    }
+
+    // 5. elements[] active -> fields prefixed with element path are rejected with relative-path hint
+    const prefixedElem = validateAggregationInputs(
+      [
+        {
+          path: 'state.items',
+          filter: {
+            op: 'and',
+            operands: [
+              { op: 'eq', field: 'state.items.skuId', value: 'A1' },
+              {
+                op: 'element-match',
+                field: 'state.items.tags',
+                predicate: { op: 'eq', field: 'state.items.code', value: 'x' },
+              },
+            ],
+          },
+        },
+      ],
+      [
+        {
+          type: 'terms',
+          field: 'state.items.brandName',
+          alias: 'brand',
+        },
+        {
+          type: 'terms',
+          expression: { type: 'field', field: 'state.items.cat' },
+          alias: 'cat',
+        },
+      ],
+      [
+        {
+          type: 'numeric',
+          function: 'sum',
+          expression: { type: 'field', field: 'state.items.qty' },
+          alias: 'totalQty',
+          filter: { op: 'gt', field: 'state.items.price', value: 0 },
+        },
+        {
+          type: 'first',
+          field: 'state.items.name',
+          orderBy: 'state.items.seq',
+          alias: 'firstName',
+        },
+      ],
+    );
+    expect(prefixedElem.ok).toBe(false);
+    if (!prefixedElem.ok) {
+      expect(prefixedElem.issues.join(' ')).toContain(
+        'must be relative to active elements path "state.items"',
+      );
+      expect(prefixedElem.hints.join(' ')).toContain('scope: "root"');
+    }
+
+    // Backend Unknown logical field with repeated element prefix -> element-relative hint
+    const dupElemErr = enrichClientError(
+      toolError(
+        'validation_failed',
+        'Unknown logical field [state.items.state.items.skuId.brandName]',
+        { details: { status: 400 } },
+      ),
+      { descriptor: TEST_DESCRIPTOR },
+    );
+    expect(dupElemErr.hints?.join(' ')).toContain('elements: [{ path }]');
+    expect(dupElemErr.hints?.join(' ')).toContain('scope: "root"');
+
+    // Deep derived & deep having depth guard + valid derived binary/having
+    const deepDerived = {
+      type: 'binary',
+      operator: 'add',
+      left: {
+        type: 'binary',
+        operator: 'add',
+        left: {
+          type: 'binary',
+          operator: 'add',
+          left: {
+            type: 'binary',
+            operator: 'add',
+            left: {
+              type: 'binary',
+              operator: 'add',
+              left: {
+                type: 'binary',
+                operator: 'add',
+                left: {
+                  type: 'binary',
+                  operator: 'add',
+                  left: {
+                    type: 'binary',
+                    operator: 'add',
+                    left: { type: 'constant', value: 1 },
+                    right: { type: 'constant', value: 1 },
+                  },
+                  right: { type: 'constant', value: 1 },
+                },
+                right: { type: 'constant', value: 1 },
+              },
+              right: { type: 'constant', value: 1 },
+            },
+            right: { type: 'constant', value: 1 },
+          },
+          right: { type: 'constant', value: 1 },
+        },
+        right: { type: 'constant', value: 1 },
+      },
+      right: { type: 'constant', value: 1 },
+    };
+    const deepHaving = {
+      type: 'and',
+      operands: [
+        {
+          type: 'or',
+          operands: [
+            {
+              type: 'and',
+              operands: [
+                {
+                  type: 'or',
+                  operands: [
+                    {
+                      type: 'and',
+                      operands: [
+                        {
+                          type: 'or',
+                          operands: [
+                            {
+                              type: 'and',
+                              operands: [
+                                {
+                                  type: 'or',
+                                  operands: [
+                                    {
+                                      type: 'condition',
+                                      metric: 'cnt',
+                                      operator: 'gt',
+                                      value: 0,
+                                    },
+                                  ],
+                                },
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    expect(
+      validateAggregationInputs(
+        undefined,
+        [{ type: 'terms', field: 'state.status', alias: 'status' }],
+        [
+          { type: 'count', alias: 'cnt' },
+          { type: 'derived', expression: deepDerived, alias: 'dDeep' },
+        ],
+        deepHaving,
+        [{ field: 'cnt', direction: 'desc' }],
+      ).ok,
+    ).toBe(true);
+  });
+
+  it('wow_aggregate enforces filter/numeric/alias hints, enriches backend errors, and emits warnings for limit/budget/redaction', async () => {
+    let aggMode: 'ok_limit' | 'ok_redacted' | 'err_numeric' | 'err_sort' =
+      'ok_limit';
+    const richDescriptor: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      fields: [
+        ...TEST_DESCRIPTOR.fields,
+        {
+          path: 'state.orderDate',
+          types: ['integer'],
+          kind: 'scalar',
+          nullable: false,
+          exactNumber: false,
+          project: true,
+          semantic: {
+            type: QuerySemanticTypes.TEMPORAL_EPOCH,
+            timeUnit: 'milliseconds',
+          },
+          filter: { operators: [FilterOperator.GTE, FilterOperator.LTE] },
+          sort: { paged: true, cursor: false },
+          aggregate: {
+            groups: ['date-histogram'],
+            missingKey: false,
+            functions: [],
+            distinctCount: false,
+            percentile: false,
+            any: false,
+            firstLast: true,
+            expressionInput: false,
+            inMetricFilter: false,
+          },
+          aliases: [],
+        },
+        {
+          path: 'state.tag',
+          types: ['string'],
+          kind: 'scalar',
+          nullable: false,
+          exactNumber: false,
+          project: true,
+          filter: { operators: [FilterOperator.EQ] },
+          sort: { paged: false, cursor: false },
+          aggregate: {
+            groups: ['terms'],
+            missingKey: false,
+            functions: [],
+            distinctCount: false,
+            percentile: false,
+            any: false,
+            firstLast: false,
+            expressionInput: false,
+            inMetricFilter: false,
+          },
+          aliases: [],
+        },
+        {
+          path: 'state.score',
+          types: ['number'],
+          kind: 'scalar',
+          nullable: false,
+          exactNumber: false,
+          project: true,
+          filter: { operators: [FilterOperator.GTE] },
+          sort: { paged: true, cursor: false },
+          aggregate: {
+            groups: ['histogram'],
+            missingKey: false,
+            functions: ['sum', 'avg'],
+            distinctCount: false,
+            percentile: false,
+            any: false,
+            firstLast: false,
+            expressionInput: false,
+            inMetricFilter: false,
+          },
+          aliases: [],
+        },
+      ],
+    };
+
+    stubFetch(req => {
+      const url = new URL(req.url);
+      if (req.method === 'GET' && url.pathname.endsWith('/query')) {
+        return jsonResponse(richDescriptor);
+      }
+      if (url.pathname.endsWith('/query') && req.method === 'POST') {
+        if (aggMode === 'err_numeric') {
+          return problemJson(
+            400,
+            'wow.query.invalid',
+            'AGGREGATE_NUMERIC is not supported on field [state.orderDate]',
+          );
+        }
+        if (aggMode === 'err_sort') {
+          return problemJson(
+            400,
+            'wow.query.invalid',
+            'sort fields must reference aggregation aliases',
+          );
+        }
+        if (aggMode === 'ok_redacted') {
+          return jsonResponse({
+            rows: [{ status: 'PAID', apiKey: 2 }],
+          });
+        }
+        return jsonResponse({
+          rows: [
+            { status: 'PAID', cnt: 5 },
+            { status: 'OPEN', cnt: 3 },
+          ],
+        });
+      }
+      return jsonResponse({});
+    });
+
+    const tools = createWowClientTools({
+      services: {
+        crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST },
+      },
+      canAccess: subject =>
+        !(subject.kind === 'aggregate' && subject.aggregate === 'profile'),
+      maxOutputBytes: 4000,
+    });
+    const queryTool = tools.find(t => t.name === 'wow_query')!;
+    const aggTool = tools.find(t => t.name === 'wow_aggregate')!;
+    const signal = new AbortController().signal;
+    const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
+
+    // Schema descriptions include operands + values concrete examples
+    expect(
+      (
+        queryTool.parameters.properties as Record<
+          string,
+          Record<string, unknown>
+        >
+      ).filter.description as string,
+    ).toContain('operands');
+    expect(
+      (aggTool.parameters.properties as Record<string, Record<string, unknown>>)
+        .filter.description as string,
+    ).toContain('values');
+
+    // Invalid target, empty metrics, forbidden, invalid deletion all have hints
+    const badTarget = (await aggTool.execute(
+      { target: 'bad', metrics: [{ type: 'count', alias: 'cnt' }] },
+      { signal },
+    )) as Record<string, unknown>;
+    expect((badTarget.hints as string[])[0]).toContain('catalog_discover');
+
+    const emptyMetrics = (await aggTool.execute(
+      { target, metrics: [] },
+      { signal },
+    )) as Record<string, unknown>;
+    expect((emptyMetrics.hints as string[])[0]).toContain('state.amount');
+
+    const forbidden = (await aggTool.execute(
+      {
+        target: { kind: 'snapshot', context: 'crm', name: 'profile' },
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect((forbidden.hints as string[])[0]).toContain('do not retry');
+
+    const badDel = (await aggTool.execute(
+      { target, deletion: 'NOPE', metrics: [{ type: 'count', alias: 'cnt' }] },
+      { signal },
+    )) as Record<string, unknown>;
+    expect((badDel.hints as string[])[0]).toContain('active');
+
+    // Top-level filter and metric filter validation return structured hints before HTTP
+    const badFilter = (await aggTool.execute(
+      {
+        target,
+        filter: { op: 'in', field: 'state.status', value: ['PAID'] },
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(badFilter.code).toBe('validation_failed');
+    expect((badFilter.hints as string[])[0]).toContain('"values"');
+
+    const badMetricFilter = (await aggTool.execute(
+      {
+        target,
+        metrics: [
+          {
+            type: 'count',
+            alias: 'cnt',
+            filter: { op: 'gt', field: 'state.status', value: 1 },
+          },
+        ],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(badMetricFilter.code).toBe('validation_failed');
+    expect(
+      (badMetricFilter.details as Record<string, unknown>).allowedOperators,
+    ).toBeDefined();
+
+    // Temporal / non-numeric / unsupported numeric function checked client-side
+    const temporalSum = (await aggTool.execute(
+      {
+        target,
+        metrics: [
+          {
+            type: 'numeric',
+            function: 'sum',
+            expression: { type: 'field', field: 'state.orderDate' },
+            alias: 'badSum',
+          },
+        ],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(temporalSum.code).toBe('validation_failed');
+    expect(temporalSum.message).toContain('first"/"last');
+    expect(temporalSum.message).toContain('date-histogram');
+
+    const nonNumericSum = (await aggTool.execute(
+      {
+        target,
+        metrics: [
+          {
+            type: 'numeric',
+            function: 'sum',
+            expression: { type: 'field', field: 'state.tag' },
+            alias: 'badTag',
+          },
+        ],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(nonNumericSum.code).toBe('validation_failed');
+    expect(nonNumericSum.message).toContain('does not support numeric');
+
+    const unsupportedFn = (await aggTool.execute(
+      {
+        target,
+        metrics: [
+          {
+            type: 'numeric',
+            function: 'stddev',
+            expression: { type: 'field', field: 'state.score' },
+            alias: 'badStd',
+          },
+        ],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(unsupportedFn.code).toBe('validation_failed');
+    expect(unsupportedFn.message).toContain('Allowed functions: sum, avg');
+
+    // Limit-hit warning
+    aggMode = 'ok_limit';
+    const limitRes = (await aggTool.execute(
+      {
+        target,
+        groupBy: [{ type: 'terms', field: 'state.status', alias: 'status' }],
+        metrics: [{ type: 'count', alias: 'cnt' }],
+        limit: 2,
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(limitRes).toMatchObject({ ok: true });
+    expect(limitRes.warnings).toEqual(
+      expect.arrayContaining([expect.stringContaining('reached limit (2)')]),
+    );
+
+    // Redacted warning
+    aggMode = 'ok_redacted';
+    const redactedRes = (await aggTool.execute(
+      {
+        target,
+        groupBy: [{ type: 'terms', field: 'state.status', alias: 'status' }],
+        metrics: [{ type: 'count', alias: 'apiKey' }],
+        limit: 10,
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(redactedRes).toMatchObject({
+      ok: true,
+      warnings: expect.arrayContaining([expect.stringContaining('[REDACTED]')]),
+    });
+
+    // Output budget truncation warning
+    const tightAgg = createWowClientTools({
+      services: {
+        crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST },
+      },
+      maxOutputBytes: 180,
+    }).find(t => t.name === 'wow_aggregate')!;
+    aggMode = 'ok_limit';
+    const truncAgg = (await tightAgg.execute(
+      {
+        target,
+        groupBy: [{ type: 'terms', field: 'state.status', alias: 'status' }],
+        metrics: [{ type: 'count', alias: 'cnt' }],
+        suggestChart: false,
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(truncAgg.outputTruncated).toBe(true);
+    expect(truncAgg.warnings).toEqual(
+      expect.arrayContaining([expect.stringContaining('byte budget')]),
+    );
+
+    // Backend AGGREGATE_NUMERIC and sort alias error enrichment
+    aggMode = 'err_numeric';
+    const numericBackendErr = (await aggTool.execute(
+      {
+        target,
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect((numericBackendErr.hints as string[]).join(' ')).toContain(
+      'date-histogram',
+    );
+
+    aggMode = 'err_sort';
+    const sortBackendErr = (await aggTool.execute(
+      {
+        target,
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect((sortBackendErr.hints as string[]).join(' ')).toContain(
+      'declared groupBy or metric alias',
+    );
+
+    // Top-level filter with allowedOperators populated and metric filter with missing operands
+    const badOpTopFilter = (await aggTool.execute(
+      {
+        target,
+        filter: { op: 'gt', field: 'state.status', value: 1 },
+        metrics: [{ type: 'count', alias: 'cnt' }],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(
+      (badOpTopFilter.details as Record<string, unknown>).allowedOperators,
+    ).toBeDefined();
+
+    const badMetricMissingOps = (await aggTool.execute(
+      {
+        target,
+        metrics: [
+          {
+            type: 'count',
+            alias: 'cnt',
+            filter: { op: 'and', children: [] },
+          },
+        ],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(badMetricMissingOps.code).toBe('validation_failed');
+    expect(
+      (badMetricMissingOps.details as Record<string, unknown>).allowedOperators,
+    ).toBeUndefined();
+
+    // Descriptor with no aggregatable fields -> generic descriptor hint fallback
+    const noAggDesc: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      fields: [],
+      analysis: { ...TEST_DESCRIPTOR.analysis, metrics: ['count'] },
+    };
+    stubFetch(req => {
+      const url = new URL(req.url);
+      if (req.method === 'GET' && url.pathname.endsWith('/query')) {
+        return jsonResponse(noAggDesc);
+      }
+      return jsonResponse({ rows: [] });
+    });
+    const noAggTool = createWowClientTools({
+      services: {
+        crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST },
+      },
+    }).find(t => t.name === 'wow_aggregate')!;
+    const noAggErr = (await noAggTool.execute(
+      {
+        target,
+        metrics: [
+          {
+            type: 'numeric',
+            function: 'sum',
+            expression: { type: 'field', field: 'state.amount' },
+            alias: 'tot',
+          },
+        ],
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect((noAggErr.hints as string[])[0]).toContain(
+      'allowed group types, metric types, and aggregatable fields',
+    );
+  });
+});

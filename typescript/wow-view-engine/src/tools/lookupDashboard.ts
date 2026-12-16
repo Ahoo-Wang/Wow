@@ -24,7 +24,12 @@ import {
   isSensitiveFieldDefinition,
   isSensitiveFormField,
 } from './redact.js';
-import { resolveText, toolError, toToolJsonObject } from './text.js';
+import {
+  formatBoundedList,
+  resolveText,
+  toolError,
+  toToolJsonObject,
+} from './text.js';
 
 const MAX_FORM_RESOLVE_LIMIT = 50;
 
@@ -110,6 +115,83 @@ export async function searchOptionSourcePage(
   return { items: pageItems, nextCursor };
 }
 
+async function resolveDashboardFilterIds(params: {
+  readonly runtime: DashboardRuntime;
+  readonly engine: ViewEngine;
+  readonly filterName: string;
+  readonly remote?: string;
+  readonly staticOpts?: readonly FieldOption[] | null;
+  readonly ids: readonly (string | number)[];
+  readonly signal: AbortSignal;
+  readonly words?: TextWords;
+  readonly hostWords?: TextWords;
+}): Promise<ToolJsonObject> {
+  const {
+    runtime,
+    engine,
+    filterName,
+    remote,
+    staticOpts,
+    ids,
+    signal,
+    words,
+    hostWords,
+  } = params;
+  if (ids.length === 0) {
+    return toolError(
+      'invalid_arguments',
+      'mode="resolve_ids" requires a non-empty ids array.',
+      {
+        hint: 'Pass a non-empty ids array of entity IDs to resolve into display labels.',
+      },
+    );
+  }
+  const staticLabelOf = (id: string | number): string | undefined => {
+    const option = staticOpts?.find(item => Object.is(item.value, id));
+    return option
+      ? resolveText(option.label, words, hostWords, engine)
+      : undefined;
+  };
+  if (!remote) {
+    return toToolJsonObject({
+      ok: true,
+      source: 'dashboard_filter',
+      field: filterName,
+      mode: 'resolve_ids',
+      items: ids.map(id => ({ id, label: staticLabelOf(id) ?? String(id) })),
+    });
+  }
+  const optionSource = safeResolveOptionSource(runtime, engine, remote);
+  let labelMap: Map<string | number, string> | undefined;
+  if (optionSource?.resolve) {
+    const resolvedOptions = await optionSource.resolve([...ids], { signal });
+    labelMap = new Map(
+      resolvedOptions.map(option => [
+        option.value,
+        resolveText(option.label, words, hostWords, engine),
+      ]),
+    );
+  }
+  return toToolJsonObject({
+    ok: true,
+    source: 'dashboard_filter',
+    field: filterName,
+    mode: 'resolve_ids',
+    items: ids.map(id => {
+      const cached = runtime.labels.label(remote, id);
+      const cachedLabel =
+        cached.status === 'resolved'
+          ? resolveText(cached.option.label, words, hostWords, engine)
+          : undefined;
+      return {
+        id,
+        label:
+          labelMap?.get(id) ?? cachedLabel ?? staticLabelOf(id) ?? String(id),
+      };
+    }),
+  });
+}
+
 /** Looks up selectable options or value candidates for a dashboard-level global filter. */
 export async function lookupFromDashboardFilter(
   runtime: DashboardRuntime,
@@ -126,75 +208,42 @@ export async function lookupFromDashboardFilter(
 ): Promise<ToolJsonObject> {
   const fieldDef = runtime.fields.find(entry => entry.name === filterName);
   if (!fieldDef) {
+    const availableFilters = runtime.fields.map(entry => entry.name);
     return toolError(
       'not_found',
       `Dashboard filter "${filterName}" was not found.`,
-      { availableFilters: runtime.fields.map(entry => entry.name) },
+      {
+        availableFilters,
+        hint:
+          availableFilters.length > 0
+            ? `Pick field from dashboard filters (${formatBoundedList(availableFilters)}) or pass panelId to look up a panel field.`
+            : 'This dashboard declares no global filters; pass panelId to look up a panel field.',
+      },
     );
   }
   if (isSensitiveFieldDefinition(fieldDef)) {
     return toolError(
       'forbidden',
       `Dashboard filter "${filterName}" is sensitive and cannot be queried for lookup values.`,
+      {
+        hint: 'Sensitive fields cannot be enumerated; do not retry this lookup.',
+      },
     );
   }
   const wired = runtime.wiredOptions(filterName);
   const staticOpts = fieldDef.options ?? wired;
 
   if (mode === 'resolve_ids') {
-    if (ids.length === 0) {
-      return toolError(
-        'invalid_arguments',
-        'mode="resolve_ids" requires a non-empty ids array.',
-      );
-    }
-    const staticLabelOf = (id: string | number): string | undefined => {
-      const option = staticOpts?.find(item => Object.is(item.value, id));
-      return option
-        ? resolveText(option.label, words, hostWords, engine)
-        : undefined;
-    };
-    const remote = fieldDef.remote;
-    if (!remote) {
-      return toToolJsonObject({
-        ok: true,
-        source: 'dashboard_filter',
-        field: filterName,
-        mode: 'resolve_ids',
-        items: ids.map(id => ({
-          id,
-          label: staticLabelOf(id) ?? String(id),
-        })),
-      });
-    }
-    const optionSource = safeResolveOptionSource(runtime, engine, remote);
-    let labelMap: Map<string | number, string> | undefined;
-    if (optionSource?.resolve) {
-      const resolvedOptions = await optionSource.resolve([...ids], { signal });
-      labelMap = new Map(
-        resolvedOptions.map(option => [
-          option.value,
-          resolveText(option.label, words, hostWords, engine),
-        ]),
-      );
-    }
-    return toToolJsonObject({
-      ok: true,
-      source: 'dashboard_filter',
-      field: filterName,
-      mode: 'resolve_ids',
-      items: ids.map(id => {
-        const cached = runtime.labels.label(remote, id);
-        const cachedLabel =
-          cached.status === 'resolved'
-            ? resolveText(cached.option.label, words, hostWords, engine)
-            : undefined;
-        return {
-          id,
-          label:
-            labelMap?.get(id) ?? cachedLabel ?? staticLabelOf(id) ?? String(id),
-        };
-      }),
+    return resolveDashboardFilterIds({
+      runtime,
+      engine,
+      filterName,
+      remote: fieldDef.remote,
+      staticOpts,
+      ids,
+      signal,
+      words,
+      hostWords,
     });
   }
 
@@ -235,6 +284,13 @@ export async function lookupFromDashboardFilter(
         mode: 'value_candidates',
         complete: found.complete,
         values: found.values.slice(0, limit),
+        ...(!found.complete
+          ? {
+              warnings: [
+                'Value candidates are incomplete (complete: false); pass a narrower query string to search for specific values.',
+              ],
+            }
+          : {}),
       });
     }
     if (staticOpts && staticOpts.length > 0) {
@@ -243,6 +299,9 @@ export async function lookupFromDashboardFilter(
     return toolError(
       'unsupported',
       `Dashboard filter "${filterName}" has no option source or value candidates.`,
+      {
+        hint: 'This dashboard filter accepts free-form values; set it directly via dashboard_control(action: "set_filters").',
+      },
     );
   }
 
@@ -285,6 +344,9 @@ export async function lookupFromDashboardFilter(
     return toolError(
       'unsupported',
       `Dashboard filter "${filterName}" has no option source or value candidates.`,
+      {
+        hint: 'Try mode: "value_candidates" or set the filter value directly via dashboard_control(action: "set_filters").',
+      },
     );
   }
   const candidates = runtime.valueCandidates(filterName);
@@ -297,11 +359,21 @@ export async function lookupFromDashboardFilter(
       mode: 'value_candidates',
       complete: found.complete,
       values: found.values.slice(0, limit),
+      ...(!found.complete
+        ? {
+            warnings: [
+              'Value candidates are incomplete (complete: false); pass a narrower query string to search for specific values.',
+            ],
+          }
+        : {}),
     });
   }
   return toolError(
     'unsupported',
     `Dashboard filter "${filterName}" has no option source or value candidates.`,
+    {
+      hint: 'This dashboard filter accepts direct values via dashboard_control(action: "set_filters").',
+    },
   );
 }
 
@@ -319,10 +391,14 @@ export async function lookupFromForm(
   const snap = entry.handle.snapshot();
   const descriptor = snap.fields.find(item => item.path === field);
   if (!descriptor) {
+    const availableFields = snap.fields.map(item => item.path);
     return toolError(
       'not_found',
       `Field "${field}" was not found on form "${entry.formId}".`,
-      { availableFields: snap.fields.map(item => item.path) },
+      {
+        availableFields,
+        hint: `Pick field from form fields: ${formatBoundedList(availableFields)} (or call form_inspect).`,
+      },
     );
   }
   if (
@@ -332,6 +408,9 @@ export async function lookupFromForm(
     return toolError(
       'forbidden',
       `Form field "${field}" is sensitive and cannot be queried for lookup values.`,
+      {
+        hint: 'Sensitive form fields cannot be enumerated; do not retry this lookup.',
+      },
     );
   }
   if (mode === 'resolve_ids') {
@@ -339,6 +418,9 @@ export async function lookupFromForm(
       return toolError(
         'invalid_arguments',
         'mode="resolve_ids" requires a non-empty ids array.',
+        {
+          hint: 'Pass a non-empty ids array of entity IDs to resolve into display labels.',
+        },
       );
     }
     const items: { id: string | number; label: string }[] = [];
@@ -417,5 +499,8 @@ export async function lookupFromForm(
   return toolError(
     'unsupported',
     `Form field "${field}" does not expose static options or remote search.`,
+    {
+      hint: "Check form_inspect for this field's type/constraints and prefill its value directly via form_prefill.",
+    },
   );
 }

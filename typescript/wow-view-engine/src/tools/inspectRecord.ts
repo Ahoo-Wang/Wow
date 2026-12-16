@@ -33,10 +33,66 @@ import type {
   ViewInspectBase,
 } from './inspectTypes.js';
 import { buildRecordActionsSummary } from './inspectRecordActions.js';
-import { redactObjectFields, redactRecordCells } from './redact.js';
-import { resolveJsonText, toToolJson, toToolJsonObject } from './text.js';
+import {
+  REDACTED_VALUE,
+  redactObjectFields,
+  redactRecordCells,
+} from './redact.js';
+import {
+  containsMarkerValue,
+  resolveJsonText,
+  toToolJson,
+  toToolJsonObject,
+} from './text.js';
 
 const MAX_SELECTION_KEYS = 50;
+
+function collectRecordWarnings(params: {
+  readonly queryStatus: 'idle' | 'loading' | 'success' | 'error';
+  readonly queryErrorCode?: string;
+  readonly paging: RecordInspectPaging | null;
+  readonly rows?: {
+    readonly returnedCount: number;
+    readonly pageRowCount: number;
+    readonly truncated: boolean;
+    readonly items: readonly unknown[];
+  };
+  readonly detailFields?: ToolJsonObject;
+  readonly selectionCount: number;
+}): readonly string[] {
+  const warnings: string[] = [];
+  if (params.queryStatus === 'loading') {
+    warnings.push(
+      'Record query is currently loading; rows and paging may be stale or empty until loading completes.',
+    );
+  } else if (params.queryStatus === 'error') {
+    warnings.push(
+      `Record query failed (${params.queryErrorCode ?? 'error'}). Inspect queryError and adjust filters or sort with view_query.`,
+    );
+  }
+  if (params.paging?.mode === 'paged' && params.paging.exact === false) {
+    warnings.push('Total row count is approximate (exact: false).');
+  }
+  if (params.rows?.truncated) {
+    warnings.push(
+      `Returned rows were capped at rowLimit (${params.rows.returnedCount} of ${params.rows.pageRowCount} on this page). Pass a higher rowLimit (up to 50) or narrow filters via view_query.`,
+    );
+  }
+  if (params.selectionCount > MAX_SELECTION_KEYS) {
+    warnings.push(
+      `Selected row keys were truncated to ${MAX_SELECTION_KEYS} of ${params.selectionCount} selected rows.`,
+    );
+  }
+  if (
+    containsMarkerValue(params.rows?.items, REDACTED_VALUE) ||
+    containsMarkerValue(params.detailFields, REDACTED_VALUE)
+  ) {
+    warnings.push(
+      'One or more sensitive fields were redacted ([REDACTED]) in this inspection output.',
+    );
+  }
+  return warnings;
+}
 
 /** Builds a polymorphic `RecordInspectOutput` snapshot for a `RecordViewRuntime`. */
 export function buildRecordInspect(options: {
@@ -232,8 +288,18 @@ export function buildRecordInspect(options: {
     ...(actionsOut ? { actions: actionsOut } : {}),
   };
 
-  return resolveJsonText(
-    output as unknown as ToolJsonObject,
-    resolver,
-  ) as unknown as RecordInspectOutput;
+  const warnings = collectRecordWarnings({
+    queryStatus: snap.query.status,
+    queryErrorCode: snap.query.error?.code,
+    paging,
+    rows,
+    detailFields: detailOut?.fields,
+    selectionCount: snap.selection.length,
+  });
+
+  const payload: ToolJsonObject = {
+    ...(output as unknown as ToolJsonObject),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+  return resolveJsonText(payload, resolver) as unknown as RecordInspectOutput;
 }

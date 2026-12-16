@@ -33,11 +33,14 @@ import {
 import { isSensitiveFieldDefinition } from './redact.js';
 import {
   buildTextResolver,
+  formatBoundedList,
+  rankClosestNames,
   resolveJsonText,
   resolveText,
   toolError,
   toToolJsonObject,
 } from './text.js';
+import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
@@ -92,6 +95,70 @@ export interface LookupValuesDeps {
   readonly maxOutputBytes?: number;
 }
 
+async function resolveRuntimeFieldIds(
+  runtime: ViewRuntime<DataViewConfig>,
+  engine: ViewEngine,
+  fieldDef: FieldDefinition,
+  fieldName: string,
+  ids: readonly (string | number)[],
+  signal: AbortSignal,
+  words?: TextWords,
+  hostWords?: TextWords,
+): Promise<ToolJsonObject> {
+  if (ids.length === 0) {
+    return toolError(
+      'invalid_arguments',
+      'mode="resolve_ids" requires a non-empty ids array.',
+      {
+        hint: 'Pass a non-empty ids array of entity IDs to resolve to display labels.',
+      },
+    );
+  }
+  const remote = fieldDef.remote;
+  if (!remote) {
+    const resolved = ids.map(id => {
+      const option = fieldDef.options?.find(item => Object.is(item.value, id));
+      return {
+        id,
+        label: option
+          ? resolveText(option.label, words, hostWords, engine)
+          : String(id),
+      };
+    });
+    return toToolJsonObject({
+      ok: true,
+      source: 'surface',
+      field: fieldName,
+      mode: 'resolve_ids',
+      items: resolved,
+    });
+  }
+  const optionSource = safeResolveOptionSource(runtime, engine, remote);
+  const labelMap = optionSource?.resolve
+    ? new Map(
+        (await optionSource.resolve([...ids], { signal })).map(o => [
+          o.value,
+          o.label,
+        ]),
+      )
+    : undefined;
+  return toToolJsonObject({
+    ok: true,
+    source: 'surface',
+    field: fieldName,
+    mode: 'resolve_ids',
+    items: ids.map(id => {
+      const cached = runtime.labels.label(remote, id);
+      const cachedLabel =
+        cached.status === 'resolved' ? cached.option.label : undefined;
+      return {
+        id,
+        label: labelMap?.get(id) ?? cachedLabel ?? String(id),
+      };
+    }),
+  });
+}
+
 async function lookupFromDataRuntime(
   runtime: ViewRuntime<DataViewConfig>,
   engine: ViewEngine,
@@ -109,83 +176,38 @@ async function lookupFromDataRuntime(
     entry => entry.name === fieldName,
   );
   if (!fieldDef) {
+    const availableFields = runtime.definition.fields.map(entry => entry.name);
+    const ranked = rankClosestNames(fieldName, availableFields);
     return toolError(
       'not_found',
       `Field "${fieldName}" was not found in definition "${runtime.definition.id}".`,
-      { availableFields: runtime.definition.fields.map(entry => entry.name) },
+      {
+        availableFields,
+        hint: `Pick field from availableFields (closest: ${formatBoundedList(ranked)}).`,
+      },
     );
   }
   if (isSensitiveFieldDefinition(fieldDef)) {
     return toolError(
       'forbidden',
       `Field "${fieldName}" is sensitive and cannot be queried for lookup values.`,
+      {
+        hint: 'Sensitive fields cannot be enumerated; do not retry this lookup.',
+      },
     );
   }
 
   if (mode === 'resolve_ids') {
-    if (ids.length === 0) {
-      return toolError(
-        'invalid_arguments',
-        'mode="resolve_ids" requires a non-empty ids array.',
-      );
-    }
-    const remote = fieldDef.remote;
-    if (!remote) {
-      const resolved = ids.map(id => {
-        const option = fieldDef.options?.find(item =>
-          Object.is(item.value, id),
-        );
-        return {
-          id,
-          label: option
-            ? resolveText(option.label, words, hostWords, engine)
-            : String(id),
-        };
-      });
-      return toToolJsonObject({
-        ok: true,
-        source: 'surface',
-        field: fieldName,
-        mode: 'resolve_ids',
-        items: resolved,
-      });
-    }
-    const optionSource = safeResolveOptionSource(runtime, engine, remote);
-    if (optionSource?.resolve) {
-      const resolvedOptions = await optionSource.resolve([...ids], { signal });
-      const labelMap = new Map(
-        resolvedOptions.map(option => [option.value, option.label]),
-      );
-      return toToolJsonObject({
-        ok: true,
-        source: 'surface',
-        field: fieldName,
-        mode: 'resolve_ids',
-        items: ids.map(id => {
-          const cached = runtime.labels.label(remote, id);
-          const cachedLabel =
-            cached.status === 'resolved' ? cached.option.label : undefined;
-          return {
-            id,
-            label: labelMap.get(id) ?? cachedLabel ?? String(id),
-          };
-        }),
-      });
-    }
-    return toToolJsonObject({
-      ok: true,
-      source: 'surface',
-      field: fieldName,
-      mode: 'resolve_ids',
-      items: ids.map(id => {
-        const cached = runtime.labels.label(remote, id);
-        return {
-          id,
-          label:
-            cached.status === 'resolved' ? cached.option.label : String(id),
-        };
-      }),
-    });
+    return resolveRuntimeFieldIds(
+      runtime,
+      engine,
+      fieldDef,
+      fieldName,
+      ids,
+      signal,
+      words,
+      hostWords,
+    );
   }
 
   const effectiveMode =
@@ -229,6 +251,9 @@ async function lookupFromDataRuntime(
       return toolError(
         'unsupported',
         `Field "${fieldName}" does not declare a remote optionSource.`,
+        {
+          hint: 'Retry with mode: "value_candidates" or "auto" to discover frequent values, or filter directly with view_query.',
+        },
       );
     }
     const optionSource = safeResolveOptionSource(
@@ -240,6 +265,9 @@ async function lookupFromDataRuntime(
       return toolError(
         'unsupported',
         `No OptionSource is wired for remote key "${fieldDef.remote}".`,
+        {
+          hint: 'Try mode: "value_candidates" to inspect existing values in the dataset, or ask the user for the exact ID.',
+        },
       );
     }
     const page = await searchOptionSourcePage(
@@ -277,6 +305,13 @@ async function lookupFromDataRuntime(
         value: item.value,
         count: item.count,
       })),
+      ...(!found.complete
+        ? {
+            warnings: [
+              'Value candidates are incomplete (complete: false); pass a narrower query string to search for specific values.',
+            ],
+          }
+        : {}),
     });
   }
 
@@ -287,6 +322,9 @@ async function lookupFromDataRuntime(
   return toolError(
     'unsupported',
     `Field "${fieldName}" does not support value candidates or static options.`,
+    {
+      hint: 'This field has no enumerated options; inspect sample values via view_inspect(include: ["data"]) or apply a free-text/range filter via view_query.',
+    },
   );
 }
 
@@ -304,11 +342,15 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
     parameters: LOOKUP_VALUES_SCHEMA,
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
-        return toolError('aborted', 'Field value lookup was aborted.');
+        return toolError('aborted', 'Field value lookup was aborted.', {
+          hint: 'The operation was cancelled; only retry if the user asks again.',
+        });
       }
       const field = typeof args.field === 'string' ? args.field : '';
       if (!field) {
-        return toolError('invalid_arguments', 'field is required.');
+        return toolError('invalid_arguments', 'field is required.', {
+          hint: 'Call view_inspect(include: ["schema"]) or form_inspect to discover field names, then pass field.',
+        });
       }
       const source = typeof args.source === 'string' ? args.source : 'auto';
       const targetId =
@@ -354,11 +396,19 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
       if (source === 'form' || (source === 'auto' && formId !== undefined)) {
         const formRes = deps.registry.resolveForm(formId);
         if (formRes.status !== 'ok') {
+          const openIds = deps.registry.getSnapshot().forms.map(f => f.formId);
           return toolError(
             'not_found',
             formId
               ? `Open form "${formId}" was not found.`
               : 'No open form is currently registered.',
+            {
+              ...(openIds.length > 0 ? { availableFormIds: openIds } : {}),
+              hint:
+                openIds.length > 0
+                  ? `Pass one of the open formId values (${formatBoundedList(openIds)}) or omit formId.`
+                  : 'No form is open; set source: "surface" or open a form first.',
+            },
           );
         }
         return finish(
@@ -404,25 +454,13 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
 
       const expectedKinds =
         source === 'dashboard_filter' ? (['dashboard'] as const) : undefined;
-      const surfaceRes = deps.registry.resolveSurface(targetId, expectedKinds);
-      if (surfaceRes.status !== 'ok') {
-        if (surfaceRes.status === 'kind_mismatch') {
-          return toolError(
-            'kind_mismatch',
-            `Surface "${surfaceRes.entry.targetId}" has kind "${surfaceRes.actualKind}", expected ${surfaceRes.expectedKinds.join(' or ')}.`,
-            {
-              targetId: surfaceRes.entry.targetId,
-              actualKind: surfaceRes.actualKind,
-              expectedKinds: surfaceRes.expectedKinds,
-            },
-          );
-        }
-        return toolError(
-          surfaceRes.status === 'ambiguous' ? 'ambiguous' : 'not_found',
-          surfaceRes.status === 'ambiguous'
-            ? 'Multiple view surfaces are active; specify targetId.'
-            : 'No matching view surface was found.',
-        );
+      const surfaceRes = resolveSurfaceOrError(
+        deps.registry,
+        targetId,
+        expectedKinds,
+      );
+      if (!surfaceRes.ok) {
+        return surfaceRes.error;
       }
       const { entry } = surfaceRes;
       const binding = entry.binding;
@@ -449,9 +487,20 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
         }
         const panelRuntime = binding.runtime.panelRuntime(panelId);
         if (!panelRuntime) {
+          const availablePanels = binding.runtime
+            .getSnapshot()
+            .draft.panels.filter(p => binding.runtime.panelRuntime(p.id))
+            .map(p => p.id);
           return toolError(
             'not_found',
             `Dashboard panel "${panelId}" is not active or has no data runtime.`,
+            {
+              ...(availablePanels.length > 0 ? { availablePanels } : {}),
+              hint:
+                availablePanels.length > 0
+                  ? `Pass an active data panelId (${formatBoundedList(availablePanels)}) or omit panelId to query dashboard-level filters.`
+                  : 'Omit panelId to query dashboard-level filters, or call view_inspect(include: ["panels"]).',
+            },
           );
         }
         dataRuntime = panelRuntime;

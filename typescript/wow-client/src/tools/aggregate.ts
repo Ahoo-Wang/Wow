@@ -52,6 +52,7 @@ import {
 } from './budget.js';
 import {
   buildFieldLookup,
+  buildFilterValidationFeedback,
   checkAggregatableField,
   collectExpressionFields,
   type FieldLookup,
@@ -61,7 +62,16 @@ import {
   parseModelTarget,
   validateFilterExpression,
 } from './descriptorValidation.js';
-import { confidentialPathsOf, redactToolValue } from './redact.js';
+import {
+  containsRedactedMarker,
+  enrichClientError,
+  formatBoundedList,
+} from './errorHints.js';
+import {
+  confidentialPathsOf,
+  REDACTED_VALUE,
+  redactToolValue,
+} from './redact.js';
 import {
   formatClientError,
   isAccessAllowed,
@@ -102,7 +112,7 @@ const WOW_AGGREGATE_PARAMETERS: ToolSchemaObject = {
     filter: {
       type: 'object',
       description:
-        'Optional Wow V10 FilterExpression with lowercase kebab-case "op".',
+        'Optional Wow V10 FilterExpression with lowercase kebab-case "op", e.g. { "op": "and", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }, { "op": "in", "field": "state.region", "values": ["CN", "US"] }] } (uses "operands", not "children"; "in"/"not-in" use "values" array).',
     },
     deletion: {
       type: 'string',
@@ -345,6 +355,30 @@ function validateAggregationAgainstDescriptor(
       for (const f of exprFields) {
         const protectedIssue = checkAggregatableField(f, lookup, innerScope);
         if (protectedIssue) issues.push(protectedIssue);
+      }
+    }
+    if (
+      metric.type === AggregationMetricType.NUMERIC &&
+      metric.expression.type === 'field'
+    ) {
+      const desc = lookup.resolve(metric.expression.field, innerScope);
+      if (desc?.aggregate !== undefined) {
+        const allowedFns = desc.aggregate.functions;
+        if (!allowedFns.includes(metric.function)) {
+          if (temporalInfoOf(desc).temporal) {
+            issues.push(
+              `Numeric function "${metric.function}" is not supported on temporal field "${metric.expression.field}". Use "first"/"last" metrics for earliest/latest timestamps, or "date-histogram" in groupBy.`,
+            );
+          } else if (allowedFns.length === 0) {
+            issues.push(
+              `Field "${metric.expression.field}" does not support numeric aggregation function "${metric.function}".`,
+            );
+          } else {
+            issues.push(
+              `Numeric function "${metric.function}" is not supported on field "${metric.expression.field}". Allowed functions: ${allowedFns.join(', ')}.`,
+            );
+          }
+        }
       }
     }
     if (metric.type === AggregationMetricType.DERIVED) {
@@ -877,7 +911,11 @@ export function createWowAggregateTool(
       const targetParsed = parseModelTarget(args.target);
       if (!targetParsed.ok) {
         return toToolJsonValue(
-          toolError('invalid_arguments', targetParsed.message),
+          toolError('invalid_arguments', targetParsed.message, {
+            hints: [
+              'Call catalog_discover(action: "list") to get canonical { kind, context, name } target coordinates.',
+            ],
+          }),
         );
       }
       const target = targetParsed.target;
@@ -887,6 +925,11 @@ export function createWowAggregateTool(
           toolError(
             'invalid_arguments',
             '"metrics" must be a non-empty array of V10 AggregationMetric definitions.',
+            {
+              hints: [
+                'Provide at least one metric, e.g. [{ "type": "count", "alias": "count" }] or [{ "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }].',
+              ],
+            },
           ),
         );
       }
@@ -908,10 +951,16 @@ export function createWowAggregateTool(
           toolError(
             'forbidden',
             `Access denied to ${target.kind} model "${target.context}.${target.name}" in service "${serviceName}".`,
+            {
+              hints: [
+                'Caller lacks access to this model; do not retry the same call. Check catalog_discover(action: "list") for accessible models.',
+              ],
+            },
           ),
         );
       }
 
+      let activeDescriptor: QueryModelDescriptor | undefined;
       try {
         const descriptor = await registry.getDescriptor(
           serviceName,
@@ -920,13 +969,16 @@ export function createWowAggregateTool(
           target.name,
           ctx.signal,
         );
+        activeDescriptor = descriptor;
         const lookup = buildFieldLookup(descriptor);
         const confidential = confidentialPathsOf(descriptor);
 
         const deletionParsed = parseDeletionState(args.deletion);
         if (!deletionParsed.ok) {
           return toToolJsonValue(
-            toolError('validation_failed', deletionParsed.issue),
+            toolError('validation_failed', deletionParsed.issue, {
+              hints: ['Set "deletion" to "active", "deleted", or "all".'],
+            }),
           );
         }
 
@@ -937,9 +989,25 @@ export function createWowAggregateTool(
             lookup,
           );
           if (filterIssues.length > 0) {
+            const feedback = buildFilterValidationFeedback(
+              args.filter,
+              descriptor,
+              lookup,
+            );
             return toToolJsonValue(
               toolError('validation_failed', filterIssues.join(' '), {
-                details: { issues: filterIssues },
+                details: {
+                  issues: filterIssues,
+                  ...(feedback.allowedOperators
+                    ? { allowedOperators: feedback.allowedOperators }
+                    : {}),
+                  ...(feedback.sampleFilterableFields
+                    ? {
+                        sampleFilterableFields: feedback.sampleFilterableFields,
+                      }
+                    : {}),
+                },
+                hints: feedback.hints,
               }),
             );
           }
@@ -967,6 +1035,8 @@ export function createWowAggregateTool(
           args.elements,
           args.groupBy,
           args.metrics,
+          args.having,
+          args.sort,
         );
         if (!inputValidation.ok) {
           return toToolJsonValue(
@@ -977,6 +1047,44 @@ export function createWowAggregateTool(
           );
         }
         const sanitizedElements = inputValidation.elements;
+
+        const innerScope =
+          sanitizedElements && sanitizedElements.length > 0
+            ? sanitizedElements[sanitizedElements.length - 1].path
+            : undefined;
+        for (let i = 0; i < args.metrics.length; i += 1) {
+          const metricObj = args.metrics[i] as Record<string, unknown>;
+          if (metricObj.filter !== undefined) {
+            const metricFilterIssues = validateFilterExpression(
+              metricObj.filter,
+              descriptor,
+              lookup,
+              innerScope,
+            );
+            if (metricFilterIssues.length > 0) {
+              const feedback = buildFilterValidationFeedback(
+                metricObj.filter,
+                descriptor,
+                lookup,
+              );
+              return toToolJsonValue(
+                toolError(
+                  'validation_failed',
+                  `metrics[${i}].filter: ${metricFilterIssues.join(' ')}`,
+                  {
+                    details: {
+                      issues: metricFilterIssues,
+                      ...(feedback.allowedOperators
+                        ? { allowedOperators: feedback.allowedOperators }
+                        : {}),
+                    },
+                    hints: feedback.hints,
+                  },
+                ),
+              );
+            }
+          }
+        }
 
         const candidate: AggregationQuery = {
           ...(effectiveFilter === undefined ? {} : { filter: effectiveFilter }),
@@ -1007,7 +1115,7 @@ export function createWowAggregateTool(
               error instanceof Error ? error.message : String(error),
               {
                 hints: [
-                  'Ensure metric/group aliases are unique and follow V10 lowercase kebab-case type names.',
+                  'Ensure metric/group aliases are unique and follow V10 lowercase kebab-case type names. Example numeric metric: { "type": "numeric", "function": "sum", "expression": { "type": "field", "field": "state.amount" }, "alias": "total" }.',
                 ],
               },
             ),
@@ -1020,9 +1128,22 @@ export function createWowAggregateTool(
           lookup,
         );
         if (descriptorIssues.length > 0) {
+          const aggregatableFields = descriptor.fields
+            .filter(
+              f =>
+                f.sensitivity?.aggregatable !== false &&
+                ((f.aggregate?.groups.length ?? 0) > 0 ||
+                  (f.aggregate?.functions.length ?? 0) > 0),
+            )
+            .map(f => f.path);
           return toToolJsonValue(
             toolError('validation_failed', descriptorIssues.join(' '), {
               details: { issues: descriptorIssues },
+              hints: [
+                aggregatableFields.length > 0
+                  ? `Call catalog_discover(action: "model_descriptor") to inspect field-level aggregate capabilities. Sample aggregatable fields: ${formatBoundedList(aggregatableFields)}.`
+                  : 'Call catalog_discover(action: "model_descriptor") to inspect allowed group types, metric types, and aggregatable fields.',
+              ],
             }),
           );
         }
@@ -1057,27 +1178,49 @@ export function createWowAggregateTool(
 
         const { payload } = truncateListToBudget(
           rows,
-          (sliced, outputTruncated) => ({
-            ok: true,
-            service: serviceName,
-            target,
-            rowCount: rows.length,
-            truncated: outputTruncated || rows.length >= clampedLimit,
-            rows: sliced,
-            ...(visualSuggestion === undefined
-              ? {}
-              : {
-                  visualSuggestion: toToolJsonValue(
-                    visualSuggestion,
-                  ) as ToolJsonObject,
-                }),
-            outputTruncated,
-          }),
+          (sliced, outputTruncated) => {
+            const warnings: string[] = [];
+            if (outputTruncated) {
+              warnings.push(
+                'Output was truncated to fit the response byte budget. Narrow filter, reduce groupBy cardinality, or lower limit.',
+              );
+            } else if (rows.length >= clampedLimit) {
+              warnings.push(
+                `Result reached limit (${clampedLimit}); additional groups may exist. Add sort or raise limit (up to ${maxAllowedLimit}) to inspect more.`,
+              );
+            }
+            if (containsRedactedMarker(sliced, REDACTED_VALUE)) {
+              warnings.push(
+                'Some field values were redacted as [REDACTED] due to sensitivity or access policy.',
+              );
+            }
+            return {
+              ok: true,
+              service: serviceName,
+              target,
+              rowCount: rows.length,
+              truncated: outputTruncated || rows.length >= clampedLimit,
+              rows: sliced,
+              ...(visualSuggestion === undefined
+                ? {}
+                : {
+                    visualSuggestion: toToolJsonValue(
+                      visualSuggestion,
+                    ) as ToolJsonObject,
+                  }),
+              outputTruncated,
+              ...(warnings.length > 0 ? { warnings } : {}),
+            };
+          },
           maxBytes,
         );
         return payload;
       } catch (error) {
-        return toToolJsonValue(formatClientError(error, ctx.signal));
+        return toToolJsonValue(
+          enrichClientError(formatClientError(error, ctx.signal), {
+            descriptor: activeDescriptor,
+          }),
+        );
       }
     },
   };

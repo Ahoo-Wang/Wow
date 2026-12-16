@@ -12,6 +12,7 @@
  */
 
 import { cursorQuery } from '../dsl/cursorQuery.js';
+import type { QueryModelDescriptor } from '../dsl/descriptor.js';
 import {
   filter as filterBuilders,
   type FilterExpression,
@@ -42,15 +43,27 @@ import {
 } from './budget.js';
 import {
   buildFieldLookup,
+  buildFilterValidationFeedback,
   foldDeletionFilter,
   isPlainObject,
   parseDeletionState,
   parseModelTarget,
+  sampleProjectableFields,
+  sampleSortableFields,
   validateFilterExpression,
   validateProjection,
   validateSortList,
 } from './descriptorValidation.js';
-import { confidentialPathsOf, redactToolValue } from './redact.js';
+import {
+  buildQueryWarnings,
+  containsRedactedMarker,
+  enrichClientError,
+} from './errorHints.js';
+import {
+  confidentialPathsOf,
+  REDACTED_VALUE,
+  redactToolValue,
+} from './redact.js';
 import {
   formatClientError,
   isAccessAllowed,
@@ -154,7 +167,7 @@ const WOW_QUERY_PARAMETERS: ToolSchemaObject = {
     filter: {
       type: 'object',
       description:
-        'Wow V10 FilterExpression using lowercase kebab-case "op" and "field"/"value" or "operands".',
+        'Optional Wow V10 FilterExpression with lowercase kebab-case "op", e.g. { "op": "and", "operands": [{ "op": "eq", "field": "state.status", "value": "PAID" }, { "op": "in", "field": "state.region", "values": ["CN", "US"] }] } (uses "operands", not "children"; "in"/"not-in" use "values" array).',
     },
     sort: {
       type: 'array',
@@ -259,16 +272,26 @@ function fitSinglePayload(
   },
   data: ToolJsonValue,
   maxBytes: number,
+  redacted = false,
 ): ToolJsonObject {
+  const fullWarnings = buildQueryWarnings({
+    outputTruncated: false,
+    redacted,
+  });
   const envelope: ToolJsonObject = {
     ok: true,
     ...base,
     data,
+    ...(fullWarnings.length > 0 ? { warnings: fullWarnings } : {}),
     outputTruncated: false,
   };
   if (jsonByteLength(envelope) <= maxBytes) {
     return envelope;
   }
+  const truncatedWarnings = buildQueryWarnings({
+    outputTruncated: true,
+    redacted,
+  });
   return {
     ok: true,
     ...base,
@@ -276,6 +299,7 @@ function fitSinglePayload(
       JSON.stringify(data),
       Math.max(256, maxBytes - 512),
     ),
+    warnings: truncatedWarnings,
     outputTruncated: true,
   };
 }
@@ -384,7 +408,11 @@ export function createWowQueryTool(
       const targetParsed = parseModelTarget(args.target);
       if (!targetParsed.ok) {
         return toToolJsonValue(
-          toolError('invalid_arguments', targetParsed.message),
+          toolError('invalid_arguments', targetParsed.message, {
+            hints: [
+              'Pass target: { kind: "snapshot" | "events" | "dataset", context, name } using exact canonical names from catalog_discover(action: "list").',
+            ],
+          }),
         );
       }
       const target = targetParsed.target;
@@ -395,6 +423,9 @@ export function createWowQueryTool(
           toolError(
             'invalid_arguments',
             `Invalid mode "${String(mode)}". Expected one of: ${[...VALID_MODES].join(', ')}.`,
+            {
+              hints: [`Set mode to one of: ${[...VALID_MODES].join(', ')}.`],
+            },
           ),
         );
       }
@@ -404,7 +435,7 @@ export function createWowQueryTool(
         typeof args.service === 'string' ? args.service : undefined,
       );
       if (!serviceResolved.ok) {
-        return toToolJsonValue(serviceResolved.error);
+        return toToolJsonValue(enrichClientError(serviceResolved.error));
       }
       const serviceName = serviceResolved.name;
       if (
@@ -417,10 +448,16 @@ export function createWowQueryTool(
           toolError(
             'forbidden',
             `Access denied to ${target.kind} model "${target.context}.${target.name}" in service "${serviceName}".`,
+            {
+              hints: [
+                'Caller lacks permission for this model. Do not retry the same call; choose an authorized target from catalog_discover(action: "list").',
+              ],
+            },
           ),
         );
       }
       const clientOpts = registry.clientOptionsOf(serviceResolved.endpoint);
+      let activeDescriptor: QueryModelDescriptor | undefined;
 
       try {
         // State and trace modes talk directly to StateClient / OwnStateClient.
@@ -434,6 +471,11 @@ export function createWowQueryTool(
               toolError(
                 'validation_failed',
                 `mode="${queryMode}" is only supported on aggregate models, not datasets.`,
+                {
+                  hints: [
+                    'For datasets, use mode: "single", "list", "paged", "count", or "cursor".',
+                  ],
+                },
               ),
             );
           }
@@ -453,7 +495,11 @@ export function createWowQueryTool(
             const readOpts = buildStateReadOptions(stateOptsRaw, ctx.signal);
             if (!readOpts.ok) {
               return toToolJsonValue(
-                toolError('validation_failed', readOpts.message),
+                toolError('validation_failed', readOpts.message, {
+                  hints: [
+                    'Specify at most one selector in stateOptions: version, at, or minVersion.',
+                  ],
+                }),
               );
             }
             const client = new OwnStateClient(
@@ -469,6 +515,7 @@ export function createWowQueryTool(
               { service: serviceName, target, mode: queryMode },
               redacted,
               maxBytes,
+              containsRedactedMarker(redacted, REDACTED_VALUE),
             );
           }
 
@@ -478,6 +525,11 @@ export function createWowQueryTool(
               toolError(
                 'invalid_arguments',
                 `mode="${queryMode}" requires a non-empty "aggregateId".`,
+                {
+                  hints: [
+                    'Provide aggregateId (discover existing IDs first with wow_query(mode: "list" or "paged")).',
+                  ],
+                },
               ),
             );
           }
@@ -490,7 +542,11 @@ export function createWowQueryTool(
             const readOpts = buildStateReadOptions(stateOptsRaw, ctx.signal);
             if (!readOpts.ok) {
               return toToolJsonValue(
-                toolError('validation_failed', readOpts.message),
+                toolError('validation_failed', readOpts.message, {
+                  hints: [
+                    'Specify at most one selector in stateOptions: version, at, or minVersion.',
+                  ],
+                }),
               );
             }
             const snapshot = await client.find(aggregateId, readOpts.options);
@@ -502,6 +558,7 @@ export function createWowQueryTool(
               { service: serviceName, target, mode: queryMode },
               redacted,
               maxBytes,
+              containsRedactedMarker(redacted, REDACTED_VALUE),
             );
           }
 
@@ -546,20 +603,28 @@ export function createWowQueryTool(
           });
           const { payload } = truncateListToBudget(
             commits,
-            (sliced, outputTruncated) => ({
-              ok: true,
-              service: serviceName,
-              target,
-              mode: queryMode,
-              data: {
-                ref: toToolJsonValue(trace.ref),
-                next: trace.next,
-                includeState,
-                commitCount: commits.length,
-                commits: sliced,
-              },
-              outputTruncated,
-            }),
+            (sliced, outputTruncated) => {
+              const warnings = buildQueryWarnings({
+                outputTruncated,
+                traceOmittedState: !includeState && commits.length > 0,
+                redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
+              });
+              return {
+                ok: true,
+                service: serviceName,
+                target,
+                mode: queryMode,
+                data: {
+                  ref: toToolJsonValue(trace.ref),
+                  next: trace.next,
+                  includeState,
+                  commitCount: commits.length,
+                  commits: sliced,
+                },
+                ...(warnings.length > 0 ? { warnings } : {}),
+                outputTruncated,
+              };
+            },
             maxBytes,
           );
           return payload;
@@ -572,6 +637,11 @@ export function createWowQueryTool(
             toolError(
               'validation_failed',
               'mode="events" is only supported for aggregate event streams, not datasets.',
+              {
+                hints: [
+                  'Use target.kind: "events" or "snapshot" for aggregate event streams, or use mode: "list" / "paged" for datasets.',
+                ],
+              },
             ),
           );
         }
@@ -583,13 +653,18 @@ export function createWowQueryTool(
           target.name,
           ctx.signal,
         );
+        activeDescriptor = descriptor;
         const lookup = buildFieldLookup(descriptor);
         const confidential = confidentialPathsOf(descriptor);
 
         const deletionParsed = parseDeletionState(args.deletion);
         if (!deletionParsed.ok) {
           return toToolJsonValue(
-            toolError('validation_failed', deletionParsed.issue),
+            toolError('validation_failed', deletionParsed.issue, {
+              hints: [
+                'Set deletion to one of the lowercase values: "active", "deleted", or "all".',
+              ],
+            }),
           );
         }
 
@@ -600,9 +675,27 @@ export function createWowQueryTool(
             lookup,
           );
           if (filterIssues.length > 0) {
+            const feedback = buildFilterValidationFeedback(
+              args.filter,
+              descriptor,
+              lookup,
+            );
             return toToolJsonValue(
               toolError('validation_failed', filterIssues.join(' '), {
-                details: { issues: filterIssues },
+                details: {
+                  issues: filterIssues,
+                  ...(feedback.allowedOperators
+                    ? { allowedOperators: feedback.allowedOperators }
+                    : {}),
+                  ...(feedback.sampleFilterableFields
+                    ? {
+                        sampleFilterableFields: [
+                          ...feedback.sampleFilterableFields,
+                        ],
+                      }
+                    : {}),
+                },
+                hints: feedback.hints,
               }),
             );
           }
@@ -621,18 +714,40 @@ export function createWowQueryTool(
           isCursor,
         );
         if (!sortParsed.ok) {
+          const sortable = sampleSortableFields(descriptor, isCursor);
           return toToolJsonValue(
             toolError('validation_failed', sortParsed.issues.join(' '), {
-              details: { issues: [...sortParsed.issues] },
+              details: {
+                issues: [...sortParsed.issues],
+                ...(sortable.length > 0
+                  ? { sampleSortableFields: [...sortable] }
+                  : {}),
+              },
+              hints: [
+                sortable.length > 0
+                  ? `Pass sort as [{ field, direction: "asc" | "desc" }] using ${isCursor ? 'cursor' : 'paged'}-sortable fields: ${sortable.join(', ')}.`
+                  : 'Call catalog_discover(action: "model_descriptor") to inspect sortable fields and maxSortFields.',
+              ],
             }),
           );
         }
 
         const projParsed = validateProjection(args.projection, lookup);
         if (!projParsed.ok) {
+          const projectable = sampleProjectableFields(descriptor);
           return toToolJsonValue(
             toolError('validation_failed', projParsed.issues.join(' '), {
-              details: { issues: [...projParsed.issues] },
+              details: {
+                issues: [...projParsed.issues],
+                ...(projectable.length > 0
+                  ? { sampleProjectableFields: [...projectable] }
+                  : {}),
+              },
+              hints: [
+                projectable.length > 0
+                  ? `Pass projection as { include?: string[], exclude?: string[] } with non-confidential projectable fields: ${projectable.join(', ')}.`
+                  : 'Omit projection or inspect projectable fields via catalog_discover(action: "model_descriptor").',
+              ],
             }),
           );
         }
@@ -688,6 +803,7 @@ export function createWowQueryTool(
             { service: serviceName, target, mode: queryMode },
             redacted,
             maxBytes,
+            containsRedactedMarker(redacted, REDACTED_VALUE),
           );
         }
 
@@ -700,6 +816,11 @@ export function createWowQueryTool(
               toolError(
                 'unsupported',
                 `Model "${target.context}.${target.name}" does not support paged queries. Supported paging modes: ${descriptor.record.paging.join(', ')}.`,
+                {
+                  hints: [
+                    `Switch mode to one of: ${descriptor.record.paging.join(', ')} (or use mode: "list" / "single" / "count").`,
+                  ],
+                },
               ),
             );
           }
@@ -734,21 +855,29 @@ export function createWowQueryTool(
           );
           const { payload } = truncateListToBudget(
             rows,
-            (sliced, outputTruncated) => ({
-              ok: true,
-              service: serviceName,
-              target,
-              mode: queryMode,
-              data: {
-                index,
-                size,
-                total: page.total,
+            (sliced, outputTruncated) => {
+              const warnings = buildQueryWarnings({
+                outputTruncated,
                 exact: page.exact,
-                returnedCount: sliced.length,
-                list: sliced,
-              },
-              outputTruncated,
-            }),
+                redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
+              });
+              return {
+                ok: true,
+                service: serviceName,
+                target,
+                mode: queryMode,
+                data: {
+                  index,
+                  size,
+                  total: page.total,
+                  exact: page.exact,
+                  returnedCount: sliced.length,
+                  list: sliced,
+                },
+                ...(warnings.length > 0 ? { warnings } : {}),
+                outputTruncated,
+              };
+            },
             maxBytes,
           );
           return payload;
@@ -763,6 +892,11 @@ export function createWowQueryTool(
               toolError(
                 'unsupported',
                 `Model "${target.context}.${target.name}" does not support cursor queries. Supported paging modes: ${descriptor.record.paging.join(', ')}.`,
+                {
+                  hints: [
+                    `Switch mode to one of: ${descriptor.record.paging.join(', ')} (or use mode: "list" / "single" / "count").`,
+                  ],
+                },
               ),
             );
           }
@@ -791,19 +925,26 @@ export function createWowQueryTool(
           );
           const { payload } = truncateListToBudget(
             rows,
-            (sliced, outputTruncated) => ({
-              ok: true,
-              service: serviceName,
-              target,
-              mode: queryMode,
-              data: {
-                size,
-                nextCursor: page.nextCursor,
-                returnedCount: sliced.length,
-                list: sliced,
-              },
-              outputTruncated,
-            }),
+            (sliced, outputTruncated) => {
+              const warnings = buildQueryWarnings({
+                outputTruncated,
+                redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
+              });
+              return {
+                ok: true,
+                service: serviceName,
+                target,
+                mode: queryMode,
+                data: {
+                  size,
+                  nextCursor: page.nextCursor,
+                  returnedCount: sliced.length,
+                  list: sliced,
+                },
+                ...(warnings.length > 0 ? { warnings } : {}),
+                outputTruncated,
+              };
+            },
             maxBytes,
           );
           return payload;
@@ -830,24 +971,37 @@ export function createWowQueryTool(
         );
         const { payload } = truncateListToBudget(
           rows,
-          (sliced, outputTruncated) => ({
-            ok: true,
-            service: serviceName,
-            target: { ...target, kind: effectiveKind },
-            mode: queryMode,
-            data: {
-              limit,
+          (sliced, outputTruncated) => {
+            const warnings = buildQueryWarnings({
+              outputTruncated,
               limited: listRes.limited,
-              returnedCount: sliced.length,
-              list: sliced,
-            },
-            outputTruncated,
-          }),
+              limit,
+              redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
+            });
+            return {
+              ok: true,
+              service: serviceName,
+              target: { ...target, kind: effectiveKind },
+              mode: queryMode,
+              data: {
+                limit,
+                limited: listRes.limited,
+                returnedCount: sliced.length,
+                list: sliced,
+              },
+              ...(warnings.length > 0 ? { warnings } : {}),
+              outputTruncated,
+            };
+          },
           maxBytes,
         );
         return payload;
       } catch (error) {
-        return toToolJsonValue(formatClientError(error, ctx.signal));
+        return toToolJsonValue(
+          enrichClientError(formatClientError(error, ctx.signal), {
+            descriptor: activeDescriptor,
+          }),
+        );
       }
     },
   };

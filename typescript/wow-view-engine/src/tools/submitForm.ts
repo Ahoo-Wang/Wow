@@ -37,6 +37,7 @@ import {
   stableFingerprint,
 } from './snapshots.js';
 import {
+  formatBoundedList,
   toolError,
   toToolJson,
   toToolJsonObject,
@@ -89,7 +90,25 @@ type GateResult =
       readonly ok: false;
       readonly code: WowToolErrorCode;
       readonly reason: string;
+      readonly hint: string;
+      readonly extra?: Readonly<Record<string, unknown>>;
     };
+
+const SUBMIT_RESULT_HINTS: Readonly<Record<string, string>> = {
+  validation_failed:
+    'Fix invalid/missing fields with form_prefill (inspect schema via form_inspect), then retry form_submit.',
+  conflict:
+    'A version or state conflict occurred; refresh the underlying record/form via form_inspect before retrying.',
+  forbidden:
+    'Submission was forbidden; do not retry the same call and inform the user.',
+  not_found:
+    'Target resource or form no longer exists; re-inspect active surfaces/forms first.',
+  rejected:
+    'Domain command was rejected; review the error message and adjust fields via form_prefill or inform the user.',
+  aborted: 'Submission was cancelled; only retry if the user asks again.',
+  failed:
+    'Submission failed; review the error message and form state via form_inspect before retrying.',
+};
 
 function computeFormFingerprint(snap: FormSnapshot): string {
   if (snap.fingerprint) return snap.fingerprint;
@@ -126,6 +145,7 @@ async function evaluateSubmitGates(
       ok: false,
       code: 'not_found',
       reason: `Form "${handle.formId}" is no longer open.`,
+      hint: 'Open the form again via view_run_action or wow_command_execute before calling form_submit.',
     };
   }
   if (!handle.submit) {
@@ -133,6 +153,7 @@ async function evaluateSubmitGates(
       ok: false,
       code: 'unsupported',
       reason: `Form "${handle.formId}" does not support programmatic submission.`,
+      hint: 'Ask the user to review and submit this form manually in the UI.',
     };
   }
   const snap = handle.snapshot();
@@ -141,6 +162,7 @@ async function evaluateSubmitGates(
       ok: false,
       code: 'forbidden',
       reason: `Form "${snap.formId}" is not whitelisted by submitPolicy.`,
+      hint: 'This form is not whitelisted for tool submission; ask the user to submit it manually in the UI.',
     };
   }
   if (snap.risk === 'destructive' && policy.allowDestructive !== true) {
@@ -148,6 +170,7 @@ async function evaluateSubmitGates(
       ok: false,
       code: 'forbidden',
       reason: `Destructive form "${snap.formId}" is blocked by submitPolicy.`,
+      hint: 'Destructive form submission is disabled by submitPolicy.allowDestructive; ask the user to submit manually.',
     };
   }
   if (snap.fields.some(isSensitiveFormField)) {
@@ -155,6 +178,7 @@ async function evaluateSubmitGates(
       ok: false,
       code: 'forbidden',
       reason: `Form "${snap.formId}" contains sensitive or secret fields and cannot be submitted by tools.`,
+      hint: 'Ask the user to enter secret fields and submit this form manually in the UI.',
     };
   }
   if (snap.readOnly) {
@@ -162,6 +186,7 @@ async function evaluateSubmitGates(
       ok: false,
       code: 'forbidden',
       reason: `Form "${snap.formId}" is read-only.`,
+      hint: 'Read-only forms cannot be submitted; do not retry.',
     };
   }
   if (snap.submitting) {
@@ -169,6 +194,7 @@ async function evaluateSubmitGates(
       ok: false,
       code: 'conflict',
       reason: `Form "${snap.formId}" is already submitting.`,
+      hint: 'Wait for the in-flight submission to finish and call form_inspect before retrying.',
     };
   }
   if (snap.requiresManualHandling) {
@@ -176,6 +202,7 @@ async function evaluateSubmitGates(
       ok: false,
       code: 'forbidden',
       reason: `Form "${snap.formId}" requires manual operator handling.`,
+      hint: 'Ask the user to complete and submit this form manually in the UI.',
     };
   }
   if (snap.submitBlockedReason) {
@@ -183,6 +210,7 @@ async function evaluateSubmitGates(
       ok: false,
       code: 'forbidden',
       reason: snap.submitBlockedReason,
+      hint: 'Resolve the blocking condition reported above (or ask the user to handle it) before calling form_submit.',
     };
   }
 
@@ -203,6 +231,15 @@ async function evaluateSubmitGates(
       ok: false,
       code: 'validation_failed',
       reason: firstIssue,
+      hint: 'Fix the invalid or missing fields with form_prefill (call form_inspect to see required fields and constraints), then retry form_submit.',
+      extra: {
+        ...(Object.keys(afterValidate.fieldErrors).length > 0
+          ? { fieldErrors: afterValidate.fieldErrors }
+          : {}),
+        ...(afterValidate.formErrors.length > 0
+          ? { formErrors: afterValidate.formErrors }
+          : {}),
+      },
     };
   }
 
@@ -213,6 +250,7 @@ async function evaluateSubmitGates(
         ok: false,
         code: 'forbidden',
         reason: `Form "${snap.formId}" submission was denied by policy.`,
+        hint: 'Host policy denied submission; do not retry the same call and inform the user.',
       };
     }
     if (typeof decision === 'object' && !decision.allowed) {
@@ -222,6 +260,7 @@ async function evaluateSubmitGates(
         reason:
           decision.reason ??
           `Form "${snap.formId}" submission was denied by policy.`,
+        hint: 'Host policy denied submission; do not retry the same call and inform the user.',
       };
     }
   }
@@ -372,18 +411,26 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
     },
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
-        return toolError('aborted', 'Form submission was aborted.');
+        return toolError('aborted', 'Form submission was aborted.', {
+          hint: 'The operation was cancelled; only retry if the user asks again.',
+        });
       }
       if (!deps.policy.enabled) {
         return toolError(
           'forbidden',
           'Form submission is disabled by submitPolicy.',
+          {
+            hint: 'Programmatic form submission is disabled by host policy; ask the user to submit manually.',
+          },
         );
       }
       if (ctx.confirmedAt === undefined) {
         return toolError(
           'confirmation_required',
           'form_submit requires explicit user confirmation before executing.',
+          {
+            hint: 'Present the confirmation prompt to the user first and execute only after confirmation.',
+          },
         );
       }
 
@@ -398,18 +445,29 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
       const formId = explicitFormId ?? frozen?.formId;
       const resolved = deps.registry.resolveForm(formId);
       if (resolved.status !== 'ok') {
+        const openIds = deps.registry.getSnapshot().forms.map(f => f.formId);
         return toolError(
           'not_found',
           formId
             ? `Open form "${formId}" was not found.`
             : 'No open form is currently registered.',
+          {
+            ...(openIds.length > 0 ? { availableFormIds: openIds } : {}),
+            hint:
+              openIds.length > 0
+                ? `Pass one of the open formId values (${formatBoundedList(openIds)}) or call form_inspect.`
+                : 'No form is currently open; open a form first via view_run_action or wow_command_execute.',
+          },
         );
       }
 
       const handle = resolved.entry.handle;
       const gate = await evaluateSubmitGates(handle, deps.policy);
       if (!gate.ok) {
-        return toolError(gate.code, gate.reason);
+        return toolError(gate.code, gate.reason, {
+          hint: gate.hint,
+          ...(gate.extra ?? {}),
+        });
       }
 
       const currentSnap = gate.snapshot;
@@ -431,23 +489,18 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
           !frozen
             ? 'Confirmation snapshot is missing or expired. Please confirm again before submitting.'
             : 'Form session or draft values changed after confirmation was displayed. Please re-inspect and confirm again.',
+          {
+            hint: 'Call form_inspect to verify current values and request fresh user confirmation before submitting.',
+          },
         );
       }
 
       const result = await handle.submit!({ signal: ctx.signal });
       if (!result.ok) {
-        const codeMap: Record<typeof result.code, WowToolErrorCode> = {
-          validation_failed: 'validation_failed',
-          conflict: 'conflict',
-          forbidden: 'forbidden',
-          not_found: 'not_found',
-          rejected: 'rejected',
-          aborted: 'aborted',
-          failed: 'failed',
-        };
-        return toolError(codeMap[result.code], result.message, {
+        return toolError(result.code, result.message, {
           ...(result.fieldErrors ? { fieldErrors: result.fieldErrors } : {}),
           ...(result.formErrors ? { formErrors: result.formErrors } : {}),
+          hint: SUBMIT_RESULT_HINTS[result.code] ?? SUBMIT_RESULT_HINTS.failed,
         });
       }
 
@@ -469,7 +522,13 @@ export function createFormSubmitTool(deps: SubmitFormDeps): WowTool {
         current =>
           current.data === undefined
             ? null
-            : { ...current, data: '[truncated]' },
+            : {
+                ...current,
+                data: '[truncated]',
+                warnings: [
+                  'Form submitted successfully, but response data was truncated to fit the output byte budget.',
+                ],
+              },
       ]);
     },
   };

@@ -37,6 +37,7 @@ import type { AnalysisViewRuntime } from '../runtime/index.js';
 import type { SurfaceRegistrationEntry } from './types.js';
 import { applyOutputBudget } from './budget.js';
 import {
+  formatBoundedList,
   isRecordObject,
   resolveJsonText,
   resolveText,
@@ -56,12 +57,22 @@ function handleCrossDatasetDrill(
   resolver: TextResolver,
   maxBytes: number,
 ): ToolJsonObject {
+  const dataDefIds = [...entry.binding.engine.definitions.values()]
+    .filter(def => def.kind === 'data')
+    .map(def => def.id);
   const targetDefId =
     typeof args.targetDefinitionId === 'string' ? args.targetDefinitionId : '';
   if (!targetDefId) {
     return toolError(
       'invalid_arguments',
       'action="cross_dataset_drill" requires targetDefinitionId.',
+      {
+        ...(dataDefIds.length > 0 ? { availableDefinitions: dataDefIds } : {}),
+        hint:
+          dataDefIds.length > 0
+            ? `Pass targetDefinitionId from available dataset definitions: ${formatBoundedList(dataDefIds)}.`
+            : 'Call catalog_discover to inspect available dataset definition IDs, then pass targetDefinitionId.',
+      },
     );
   }
   const targetDef = entry.binding.engine.definitions.get(targetDefId);
@@ -69,6 +80,13 @@ function handleCrossDatasetDrill(
     return toolError(
       'not_found',
       `Target dataset definition "${targetDefId}" was not found.`,
+      {
+        ...(dataDefIds.length > 0 ? { availableDefinitions: dataDefIds } : {}),
+        hint:
+          dataDefIds.length > 0
+            ? `Pick targetDefinitionId from registered datasets: ${formatBoundedList(dataDefIds)}.`
+            : 'Call catalog_discover to list valid dataset definition IDs.',
+      },
     );
   }
   const snap = analysisRuntime.getSnapshot();
@@ -84,12 +102,18 @@ function handleCrossDatasetDrill(
     return toolError(
       'unsupported',
       'No group in the selected row could be mapped onto target dataset fields.',
+      {
+        hint: `Target dataset "${targetDef.id}" shares no mappable group fields with the current analysis; pick another dataset or use action: "drill_records" on the current dataset.`,
+      },
     );
   }
   if (!entry.binding.explore?.navigate) {
     return toolError(
       'unsupported',
       'This surface does not expose a workbench navigate bridge.',
+      {
+        hint: 'Use view_explore(action: "open_ad_hoc", targetDefinitionId, adHoc: { kind: "record", config, showInWorkbench: false }) to query the target dataset headlessly.',
+      },
     );
   }
   const baseRecord = defaultRecordConfig(targetDef);
@@ -104,6 +128,12 @@ function handleCrossDatasetDrill(
     config: drilledConfig,
     scopeFilter: null,
   });
+  const warnings =
+    mapped.unmatched.length > 0
+      ? [
+          `Some analysis groups could not be mapped onto "${targetDef.id}" and were omitted: ${formatBoundedList(mapped.unmatched)}.`,
+        ]
+      : [];
   return applyOutputBudget(
     resolveJsonText(
       toToolJsonObject({
@@ -113,11 +143,101 @@ function handleCrossDatasetDrill(
         matched: mapped.matched,
         unmatched: mapped.unmatched,
         conditionCount: mapped.conditions.length,
+        ...(warnings.length > 0 ? { warnings } : {}),
       }),
       resolver,
     ) as ToolJsonObject,
     maxBytes,
   );
+}
+
+async function handleSplitByAction(params: {
+  readonly entry: SurfaceRegistrationEntry;
+  readonly analysisRuntime: AnalysisViewRuntime;
+  readonly args: ToolJsonObject;
+  readonly drilled: NonNullable<ReturnType<typeof drillGroups>>;
+  readonly resolver: TextResolver;
+}): Promise<ToolJsonObject> {
+  const { entry, analysisRuntime, args, drilled, resolver } = params;
+  const snap = analysisRuntime.getSnapshot();
+  const config = snap.applied;
+  const def = analysisRuntime.definition;
+  const cap = def.analysis;
+  if (!cap) {
+    return toolError(
+      'unsupported',
+      `Definition "${def.id}" has no analysis capability.`,
+      {
+        hint: 'This dataset does not support analysis grouping; use record filtering via view_query instead.',
+      },
+    );
+  }
+  const scope = analysisScope(def, cap, config);
+  const availableSplitFields = [...scope.aggregations.values()]
+    .filter(item => item.groups.length > 0)
+    .map(item => item.field);
+  const splitFieldName =
+    typeof args.splitField === 'string' ? args.splitField : '';
+  if (!splitFieldName) {
+    return toolError(
+      'invalid_arguments',
+      'action="split_by" requires splitField.',
+      {
+        availableSplitFields,
+        hint:
+          availableSplitFields.length > 0
+            ? `Pass splitField from available groupable fields: ${formatBoundedList(availableSplitFields)}.`
+            : 'Call view_inspect(include: ["schema"]) to inspect groupable fields.',
+      },
+    );
+  }
+  const fieldDef = scope.fields.get(splitFieldName);
+  const fieldCap = scope.aggregations.get(splitFieldName);
+  if (!fieldDef || !fieldCap || fieldCap.groups.length === 0) {
+    return toolError(
+      'not_found',
+      `Field "${splitFieldName}" cannot be used as a split dimension.`,
+      {
+        availableSplitFields,
+        hint:
+          availableSplitFields.length > 0
+            ? `Pick splitField from availableSplitFields: ${formatBoundedList(availableSplitFields)}.`
+            : 'No groupable split fields are available for this analysis.',
+      },
+    );
+  }
+  const conditions = drilled.flatMap(item => item.conditions);
+  const nextGroup = groupFor(
+    fieldDef,
+    {
+      groups: fieldCap.groups,
+      dateUnits: fieldCap.dateUnits ?? [],
+      missingKey: fieldCap.missingKey,
+    },
+    analysisRuntime.kinds.get(fieldDef.kind),
+  );
+  const moments = momentMetrics(config.metrics, scope.fields);
+  const patched: AnalysisViewConfig = {
+    ...config,
+    ...splitBy(config, conditions, nextGroup, moments),
+  };
+  if (!entry.binding.explore?.follow) {
+    return toolError(
+      'unsupported',
+      'This surface does not expose a workbench follow bridge.',
+      {
+        hint: 'Update groups directly via view_query(action: "set_groups") or use view_explore(action: "open_ad_hoc", adHoc: { kind: "analysis", config, showInWorkbench: false }).',
+      },
+    );
+  }
+  const title = `${resolveText(snap.title, resolver)} by ${resolveText(fieldDef.label, resolver)}`;
+  await entry.binding.explore.follow(patched, title, conditions);
+  return toToolJsonObject({
+    ok: true,
+    action: 'split_by',
+    splitField: splitFieldName,
+    title,
+  });
 }
 
 /** Handles analysis drill, cross-dataset drill, focus_group, and split_by actions for `view_explore`. */
@@ -130,14 +250,21 @@ export async function handleAnalysisDrillAction(
   maxBytes: number,
 ): Promise<ToolJsonObject> {
   const row = isRecordObject(args.row) ? (args.row as RecordData) : null;
+  const snap = analysisRuntime.getSnapshot();
+  const config = snap.applied;
+  const groupAliases = config.groups.map(g => g.alias);
   if (!row) {
     return toolError(
       'invalid_arguments',
       `action="${action}" requires a bucket row object.`,
+      {
+        hint:
+          groupAliases.length > 0
+            ? `Pass row as a bucket object from view_inspect(include: ["data"]) containing group keys: ${formatBoundedList(groupAliases)}.`
+            : 'Pass row as one of the bucket row objects returned by view_inspect(include: ["data"]).',
+      },
     );
   }
-  const snap = analysisRuntime.getSnapshot();
-  const config = snap.applied;
   const def = analysisRuntime.definition;
   const drillContext = {
     timeZone: analysisRuntime.environment.timeZone,
@@ -177,6 +304,12 @@ export async function handleAnalysisDrillAction(
     return toolError(
       'unsupported',
       'The selected analysis bucket cannot be inverted into filter conditions.',
+      {
+        hint:
+          groupAliases.length > 0
+            ? `Ensure row uses exact group alias keys (${formatBoundedList(groupAliases)}) copied from view_inspect(include: ["data"]).`
+            : 'Ensure the analysis has at least one invertible group and row comes from view_inspect(include: ["data"]).',
+      },
     );
   }
 
@@ -186,7 +319,10 @@ export async function handleAnalysisDrillAction(
       return toolError(
         'unsupported',
         `Cannot drill to records because analysis uses ${gap}.`,
-        { gap },
+        {
+          gap,
+          hint: `Remove ${gap} via view_query if record drill-down is required, or inspect the aggregated rows directly.`,
+        },
       );
     }
     const conditions = drillRecordConditions(
@@ -199,12 +335,18 @@ export async function handleAnalysisDrillAction(
       return toolError(
         'unsupported',
         'Record drill conditions could not be constructed for this analysis.',
+        {
+          hint: 'Filter the underlying record view directly via view_query or view_explore(action: "open_ad_hoc").',
+        },
       );
     }
     if (!entry.binding.explore?.drill) {
       return toolError(
         'unsupported',
         'This surface does not expose a workbench drill bridge.',
+        {
+          hint: 'Use view_explore(action: "open_ad_hoc", adHoc: { kind: "record", config, showInWorkbench: false }) to query matching records headlessly.',
+        },
       );
     }
     const title = `${resolveText(def.title, resolver)} (Drilled)`;
@@ -227,6 +369,9 @@ export async function handleAnalysisDrillAction(
       return toolError(
         'unsupported',
         'This surface does not expose a workbench follow bridge.',
+        {
+          hint: 'Apply the group filter directly via view_query(action: "set_filter") or view_explore(action: "open_ad_hoc", adHoc: { kind: "analysis", config, showInWorkbench: false }).',
+        },
       );
     }
     const title = `${resolveText(snap.title, resolver)} (Focused)`;
@@ -240,68 +385,20 @@ export async function handleAnalysisDrillAction(
   }
 
   if (action === 'split_by') {
-    const splitFieldName =
-      typeof args.splitField === 'string' ? args.splitField : '';
-    if (!splitFieldName) {
-      return toolError(
-        'invalid_arguments',
-        'action="split_by" requires splitField.',
-      );
-    }
-    const cap = def.analysis;
-    if (!cap) {
-      return toolError(
-        'unsupported',
-        `Definition "${def.id}" has no analysis capability.`,
-      );
-    }
-    const scope = analysisScope(def, cap, config);
-    const fieldDef = scope.fields.get(splitFieldName);
-    const fieldCap = scope.aggregations.get(splitFieldName);
-    if (!fieldDef || !fieldCap || fieldCap.groups.length === 0) {
-      return toolError(
-        'not_found',
-        `Field "${splitFieldName}" cannot be used as a split dimension.`,
-        {
-          availableSplitFields: [...scope.aggregations.values()]
-            .filter(item => item.groups.length > 0)
-            .map(item => item.field),
-        },
-      );
-    }
-    const conditions = drilled.flatMap(item => item.conditions);
-    const nextGroup = groupFor(
-      fieldDef,
-      {
-        groups: fieldCap.groups,
-        dateUnits: fieldCap.dateUnits ?? [],
-        missingKey: fieldCap.missingKey,
-      },
-      analysisRuntime.kinds.get(fieldDef.kind),
-    );
-    const moments = momentMetrics(config.metrics, scope.fields);
-    const patched: AnalysisViewConfig = {
-      ...config,
-      ...splitBy(config, conditions, nextGroup, moments),
-    };
-    if (!entry.binding.explore?.follow) {
-      return toolError(
-        'unsupported',
-        'This surface does not expose a workbench follow bridge.',
-      );
-    }
-    const title = `${resolveText(snap.title, resolver)} by ${resolveText(fieldDef.label, resolver)}`;
-    await entry.binding.explore.follow(patched, title, conditions);
-    return toToolJsonObject({
-      ok: true,
-      action: 'split_by',
-      splitField: splitFieldName,
-      title,
+    return handleSplitByAction({
+      entry,
+      analysisRuntime,
+      args,
+      drilled,
+      resolver,
     });
   }
 
   return toolError(
     'invalid_arguments',
     `Unsupported explore action "${action}".`,
+    {
+      hint: 'Use one of: drill_records, drill_to_records, focus_group, split_by, cross_dataset_drill, open_ad_hoc, open_view, navigate, back, to_dashboard, to_board, export_csv.',
+    },
   );
 }

@@ -469,10 +469,11 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
       { action: 'rename', instanceId: 'v-1', title: 'New Name' },
       callCtx({ confirmedAt: now() }),
     )) as ToolJsonObject;
-    expect(errRes).toEqual({
+    expect(errRes).toMatchObject({
       ok: false,
       code: 'failed',
       message: 'rename failed in store',
+      hint: expect.any(String),
     });
 
     // 3. Engine throws non-Error value -> String(error)
@@ -485,10 +486,11 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
       { action: 'rename', instanceId: 'v-2', title: 'New Name 2' },
       callCtx({ callId: 'c-non-err', confirmedAt: now() }),
     )) as ToolJsonObject;
-    expect(nonErrRes).toEqual({
+    expect(nonErrRes).toMatchObject({
       ok: false,
       code: 'failed',
       message: 'raw-failure',
+      hint: expect.any(String),
     });
 
     // 4. Engine disappears between precheck/captureState and execution lookup -> not_found
@@ -509,10 +511,11 @@ describe('view_manage policy, confirmation, and anti-TOCTOU coverage', () => {
       callCtx({ callId: 'c-vanish', confirmedAt: now() }),
     )) as ToolJsonObject;
     hostSpy.mockRestore();
-    expect(vanished).toEqual({
+    expect(vanished).toMatchObject({
       ok: false,
       code: 'not_found',
       message: 'No ViewEngine is registered.',
+      hint: expect.any(String),
     });
   });
 });

@@ -25,7 +25,7 @@ import type { ViewEngine } from '../runtime/index.js';
 import type { ViewToolRegistry } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from './budget.js';
 import {
-  describeDataDefinition,
+  describeViewSchemaPayload,
   summarizeDefinition,
 } from './catalogSchema.js';
 import {
@@ -342,58 +342,16 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
         typeof args.definitionId === 'string' ? args.definitionId : undefined;
 
       if (action === 'view_schema') {
-        if (!definitionId) {
-          return toolError(
-            'invalid_arguments',
-            'action="view_schema" requires definitionId.',
-          );
-        }
-        if (!engine) {
-          return toolError(
-            'not_found',
-            'No ViewEngine is registered in ViewToolRegistry.',
-          );
-        }
-        const def = engine.definitions.get(definitionId);
-        if (!def) {
-          return toolError(
-            'not_found',
-            `View definition "${definitionId}" was not found.`,
-            { availableDefinitions: [...engine.definitions.keys()] },
-          );
-        }
-        const raw =
-          def.kind === 'data'
-            ? describeDataDefinition(
-                def,
-                engine,
-                deps.textWords,
-                hostCtx.textWords,
-              )
-            : toToolJsonObject({
-                ok: true,
-                id: def.id,
-                kind: 'dashboard',
-                title: resolveText(
-                  def.title,
-                  deps.textWords,
-                  hostCtx.textWords,
-                  engine,
-                ),
-                permissions: engine.permissions(def.id),
-                systemViews: (def.views ?? []).map(view => ({
-                  id: `system:${def.id}:${view.id}`,
-                  title: resolveText(
-                    view.title,
-                    deps.textWords,
-                    hostCtx.textWords,
-                    engine,
-                  ),
-                  kind: view.config.kind,
-                })),
-              });
+        const schemaResult = describeViewSchemaPayload(
+          definitionId,
+          engine,
+          deps.registry,
+          deps.textWords,
+          hostCtx.textWords,
+        );
+        if (!schemaResult.ok) return schemaResult.error;
         return applyOutputBudget(
-          resolveJsonText(raw, resolver) as ToolJsonObject,
+          resolveJsonText(schemaResult.payload, resolver) as ToolJsonObject,
           maxBytes,
         );
       }
@@ -403,6 +361,9 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
           return toolError(
             'unsupported',
             'No WowCatalogProvider is configured for model_descriptor queries.',
+            {
+              hint: 'Use action="list" or action="view_schema" for registered ViewEngine definitions.',
+            },
           );
         }
         const model = isRecordObject(args.model) ? args.model : null;
@@ -415,6 +376,9 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
           return toolError(
             'invalid_arguments',
             'action="model_descriptor" requires model { kind, context, name }.',
+            {
+              hint: 'Pass model: { kind: "snapshot"|"events"|"dataset", context, name } from catalog_discover(action: "list").',
+            },
           );
         }
         try {
@@ -439,6 +403,9 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
           return toolError(
             'unsupported',
             'No WowCatalogProvider is configured for command_schema queries.',
+            {
+              hint: 'Use action="list" or action="view_schema" for registered ViewEngine definitions.',
+            },
           );
         }
         const command = typeof args.command === 'string' ? args.command : '';
@@ -446,6 +413,9 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
           return toolError(
             'invalid_arguments',
             'action="command_schema" requires command.',
+            {
+              hint: 'Call catalog_discover(action: "list", scope: "commands") and pass a canonical command name.',
+            },
           );
         }
         try {
@@ -468,6 +438,9 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
           return toolError(
             'unsupported',
             'No WowCatalogProvider is configured for routes queries.',
+            {
+              hint: 'Use action="list" or action="view_schema" for registered ViewEngine definitions.',
+            },
           );
         }
         try {
@@ -489,6 +462,9 @@ export function createCatalogDiscoverTool(deps: CatalogToolDeps): WowTool {
         return toolError(
           'invalid_arguments',
           `Unsupported catalog_discover action "${action}".`,
+          {
+            hint: 'Use action: "list", "view_schema", "model_descriptor", "command_schema", or "routes".',
+          },
         );
       }
 

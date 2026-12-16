@@ -34,7 +34,7 @@ import type {
   WorkbenchActionDescriptor,
   WorkbenchActionPlace,
 } from './types.js';
-import { buildTextResolver, resolveText } from './text.js';
+import { buildTextResolver, formatBoundedList, resolveText } from './text.js';
 import { resolveSurfaceOrError } from './wait.js';
 
 const DEFAULT_MAX_BULK_COUNT = 20;
@@ -68,6 +68,8 @@ export type PlanOutcome =
       readonly ok: false;
       readonly code: WowToolErrorCode;
       readonly message: string;
+      readonly hint?: string;
+      readonly details?: Readonly<Record<string, unknown>>;
       readonly error?: ToolJsonObject;
     };
 
@@ -184,10 +186,23 @@ function evaluateDeclaredActionPlan(params: {
       )
     : undefined;
   if (!declaredAction) {
+    const atPlace = declaredPlace
+      ? offeredAt(binding.declaredActions, declaredPlace).map(item => item.id)
+      : [];
+    const altPlaces = (['row', 'bulk', 'detail'] as const).filter(p =>
+      offeredAt(binding.declaredActions, p).some(item => item.id === actionId),
+    );
     return {
       ok: false,
       code: 'not_found',
       message: `Action "${actionId}" was not found at place "${place}".`,
+      hint:
+        altPlaces.length > 0
+          ? `Action "${actionId}" is offered at place ${altPlaces.map(p => `"${p}"`).join(' / ')}; retry with that place.`
+          : atPlace.length > 0
+            ? `Available actions at place "${place}": ${formatBoundedList(atPlace)}. Call view_inspect(include: ["actions"]) for full details.`
+            : 'Call view_inspect(include: ["actions"]) to list available action IDs and their places.',
+      ...(atPlace.length > 0 ? { details: { availableActions: atPlace } } : {}),
     };
   }
   const tone = declaredAction.tone ?? 'default';
@@ -196,13 +211,22 @@ function evaluateDeclaredActionPlan(params: {
       ok: false,
       code: 'forbidden',
       message: `Danger action "${actionId}" is blocked by actionPolicy.`,
+      hint: 'Destructive actions are disabled by actionPolicy.allowDanger; do not retry and ask the user to perform it manually.',
     };
   }
   if (declaredAction.moves !== undefined && moveToLane === undefined) {
+    const laneField = binding.runtime.definition.fields.find(
+      f => f.name === declaredAction.moves,
+    );
+    const laneOptions = laneField?.options?.map(opt => String(opt.value)) ?? [];
     return {
       ok: false,
       code: 'invalid_arguments',
       message: `Kanban move action "${actionId}" requires moveToLane for field "${declaredAction.moves}".`,
+      hint:
+        laneOptions.length > 0
+          ? `Pass moveToLane as one of: ${formatBoundedList(laneOptions)}.`
+          : `Pass moveToLane with the target lane value for field "${declaredAction.moves}".`,
     };
   }
 
@@ -222,6 +246,7 @@ function evaluateDeclaredActionPlan(params: {
         ok: false,
         code: 'not_found',
         message: `Row "${String(resolvedRowKeys[0])}" is not currently loaded on screen.`,
+        hint: 'Filter or paginate the view via view_query so the target row is loaded on screen, then retry.',
       };
     }
     const state = actionState(declaredAction, row, { now: nowDate, input });
@@ -233,6 +258,7 @@ function evaluateDeclaredActionPlan(params: {
           state.reason === null
             ? `Action "${actionId}" is currently unavailable.`
             : resolveText(state.reason, resolver),
+        hint: 'Check the refusal reason above or inspect row eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]); do not retry unchanged.',
       };
     }
   } else {
@@ -250,6 +276,7 @@ function evaluateDeclaredActionPlan(params: {
         message: firstReason
           ? resolveText(firstReason, resolver)
           : `No selected rows are eligible for action "${actionId}".`,
+        hint: 'Inspect per-row eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]) and pass only eligible rowKeys.',
       };
     }
   }
@@ -285,6 +312,7 @@ export function buildActionPlan(
       ok: false,
       code: 'forbidden',
       message: 'Record action execution is disabled by actionPolicy.',
+      hint: 'Action execution is disabled by host policy; do not retry and inform the user.',
     };
   }
   const actionId =
@@ -294,6 +322,7 @@ export function buildActionPlan(
       ok: false,
       code: 'invalid_arguments',
       message: 'view_run_action requires a non-empty actionId.',
+      hint: 'Call view_inspect(include: ["actions"]) to list available action IDs, then pass actionId.',
     };
   }
   const targetIdArg =
@@ -321,6 +350,10 @@ export function buildActionPlan(
       ok: false,
       code: 'forbidden',
       message: `Action "${actionId}" on "${definitionId}" is not whitelisted by actionPolicy.`,
+      hint:
+        deps.policy.allowedActions.length > 0
+          ? `Do not retry non-whitelisted actions. Allowed actions: ${formatBoundedList(deps.policy.allowedActions)}.`
+          : 'No actions are whitelisted by actionPolicy; do not retry and inform the user.',
     };
   }
 
@@ -359,6 +392,7 @@ export function buildActionPlan(
       ok: false,
       code: 'forbidden',
       message: `Action targets ${resolvedRowKeys.length} rows, exceeding maxBulkCount (${maxBulk}).`,
+      hint: `Split rowKeys into batches of at most ${maxBulk} rows.`,
     };
   }
   if (place !== 'global' && resolvedRowKeys.length === 0) {
@@ -366,6 +400,7 @@ export function buildActionPlan(
       ok: false,
       code: 'invalid_arguments',
       message: `Action "${actionId}" at place "${place}" requires at least one target rowKey.`,
+      hint: 'Pass rowKeys from view_inspect(include: ["data"]) (or select rows first); use place: "global" for toolbar actions without target rows.',
     };
   }
 
@@ -387,6 +422,7 @@ export function buildActionPlan(
         ok: false,
         code: 'forbidden',
         message: `Danger action "${actionId}" is blocked by actionPolicy.`,
+        hint: 'Destructive actions are disabled by actionPolicy.allowDanger; do not retry and ask the user to perform it manually.',
       };
     }
     if (!providerDesc.available) {
@@ -396,6 +432,7 @@ export function buildActionPlan(
         message:
           providerDesc.disabledReason ??
           `Action "${actionId}" is currently unavailable.`,
+        hint: 'Check the disabled reason above or inspect action eligibility via view_inspect(include: ["actions"], actionRowKeys: [...]).',
       };
     }
     return {

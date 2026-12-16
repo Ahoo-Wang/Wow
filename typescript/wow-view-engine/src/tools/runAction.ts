@@ -130,7 +130,19 @@ async function runResolvedActionPlan(
         refused: 'refused',
         failed: 'failed',
       };
-      return toolError(codeMap[result.code], result.message);
+      const hintMap: Record<typeof result.code, string> = {
+        not_found:
+          'Call view_inspect(include: ["actions"]) to verify the actionId and place before retrying.',
+        disabled:
+          'Action is currently disabled for the target row(s); check eligibility via view_inspect(include: ["actions"]).',
+        refused:
+          'Action was refused by business rules; review the message and do not retry unchanged.',
+        failed:
+          'Action execution failed; inspect the error message and refresh view state via view_inspect before retrying.',
+      };
+      return toolError(codeMap[result.code], result.message, {
+        hint: hintMap[result.code],
+      });
     }
     if (result.kind === 'opened_form') {
       return toToolJsonObject({
@@ -142,6 +154,12 @@ async function runResolvedActionPlan(
         ...(result.message !== undefined ? { message: result.message } : {}),
       });
     }
+    const providerWarnings =
+      result.failed && result.failed.length > 0
+        ? [
+            `Action completed partially: ${result.succeededKeys?.length ?? 0} succeeded, ${result.failed.length} failed. Inspect "failed" for per-row reasons.`,
+          ]
+        : [];
     return toToolJsonObject({
       ok: true,
       kind: 'completed',
@@ -151,6 +169,7 @@ async function runResolvedActionPlan(
         ? { succeededKeys: result.succeededKeys }
         : {}),
       ...(result.failed !== undefined ? { failed: result.failed } : {}),
+      ...(providerWarnings.length > 0 ? { warnings: providerWarnings } : {}),
     });
   }
 
@@ -159,12 +178,18 @@ async function runResolvedActionPlan(
     return toolError(
       'unsupported',
       `Action "${plan.actionId}" has no executable runner.`,
+      {
+        hint: 'This action requires a host actionProvider.runAction runner and cannot be executed automatically.',
+      },
     );
   }
   if (plan.hasForm) {
     return toolError(
       'unsupported',
       `Action "${plan.actionId}" requires opening a form; provide an actionProvider to open its dialog.`,
+      {
+        hint: 'Ask the user to invoke this form-backed action in the UI (or wire an actionProvider that opens its dialog).',
+      },
     );
   }
 
@@ -185,6 +210,7 @@ async function runResolvedActionPlan(
       return toolError('aborted', 'Action execution was aborted.', {
         succeededKeys,
         failed,
+        hint: 'Execution was cancelled; check succeededKeys/failed before deciding whether to retry remaining rows.',
       });
     }
     try {
@@ -207,14 +233,25 @@ async function runResolvedActionPlan(
     plan.binding.runtime.refresh();
   }
   if (succeededKeys.length === 0 && failed.length > 0) {
-    return toolError('failed', failed[0].reason, { succeededKeys, failed });
+    return toolError('failed', failed[0].reason, {
+      succeededKeys,
+      failed,
+      hint: 'Inspect the per-row reasons in "failed" and verify row state with view_inspect before retrying.',
+    });
   }
+  const warnings =
+    failed.length > 0
+      ? [
+          `Action completed partially: ${succeededKeys.length} row(s) succeeded, ${failed.length} failed. Inspect "failed" for per-row reasons.`,
+        ]
+      : [];
   return toToolJsonObject({
     ok: true,
     kind: 'completed',
     actionId: plan.actionId,
     succeededKeys,
     ...(failed.length > 0 ? { failed } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
   });
 }
 
@@ -280,25 +317,39 @@ export function createViewRunActionTool(
     },
     execute: async (args, ctx) => {
       if (ctx.signal.aborted) {
-        return toolError('aborted', 'Action execution was aborted.');
+        return toolError('aborted', 'Action execution was aborted.', {
+          hint: 'The operation was cancelled; only retry if the user asks again.',
+        });
       }
       if (!deps.policy.enabled) {
         return toolError(
           'forbidden',
           'Record action execution is disabled by actionPolicy.',
+          {
+            hint: 'Action execution is disabled by host policy; do not retry and inform the user.',
+          },
         );
       }
       if (ctx.confirmedAt === undefined) {
         return toolError(
           'confirmation_required',
           'view_run_action requires explicit user confirmation before executing.',
+          {
+            hint: 'Present the confirmation prompt to the user first and execute only after confirmation.',
+          },
         );
       }
 
       const nowDate = new Date(now());
       const outcome = buildActionPlan(deps, args, nowDate);
       if (!outcome.ok) {
-        return outcome.error ?? toolError(outcome.code, outcome.message);
+        return (
+          outcome.error ??
+          toolError(outcome.code, outcome.message, {
+            ...(outcome.hint ? { hint: outcome.hint } : {}),
+            ...(outcome.details ?? {}),
+          })
+        );
       }
       const { plan } = outcome;
 
@@ -328,6 +379,9 @@ export function createViewRunActionTool(
           !frozen
             ? 'Confirmation snapshot is missing or expired. Please confirm again before running the action.'
             : 'Target view or row selection changed after confirmation was displayed. Please re-inspect and confirm again.',
+          {
+            hint: 'Call view_inspect to verify the active view and row selection, then request fresh user confirmation.',
+          },
         );
       }
 
