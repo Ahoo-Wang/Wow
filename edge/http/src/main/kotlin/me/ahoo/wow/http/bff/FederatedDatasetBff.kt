@@ -31,6 +31,7 @@ import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.reactor.asFlux
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
@@ -78,6 +79,7 @@ import kotlin.time.toJavaDuration
  * (first upstream listed wins when two upstreams expose the same dataset name), the transparent proxy [prefix]
  * (`"/api/datasets"` by default), and upstream HTTP timeouts.
  */
+@ExperimentalWowApi
 class FederatedDatasetBffOptions @JvmOverloads constructor(
     upstreams: Map<String, URI>,
     prefix: String = DEFAULT_PREFIX,
@@ -175,6 +177,7 @@ fun interface DatasetDirectoryFetcher {
  *   `{field}/state` live-preview requests to the named upstream with zero response-body rewriting, returning `404` for
  *   unknown upstreams.
  */
+@ExperimentalWowApi
 fun federatedDatasetBffRoutes(
     options: FederatedDatasetBffOptions,
     webClient: WebClient = defaultBffWebClient(options),
@@ -188,6 +191,7 @@ fun federatedDatasetBffRoutes(
 
 /** Internal overload allowing the Spring Boot host to supply a `WowClient`-backed [DatasetDirectoryFetcher]. */
 @InternalWowApi
+@OptIn(ExperimentalWowApi::class)
 fun federatedDatasetBffRoutes(
     options: FederatedDatasetBffOptions,
     fetcher: DatasetDirectoryFetcher,
@@ -202,6 +206,7 @@ fun federatedDatasetBffRoutes(
     }
 }
 
+@OptIn(ExperimentalWowApi::class)
 internal fun defaultBffWebClient(options: FederatedDatasetBffOptions): WebClient {
     val httpClient = HttpClient.create()
         .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, options.connectTimeout.inWholeMilliseconds.toInt())
@@ -211,7 +216,7 @@ internal fun defaultBffWebClient(options: FederatedDatasetBffOptions): WebClient
         .build()
 }
 
-@OptIn(InternalWowApi::class)
+@OptIn(ExperimentalWowApi::class, InternalWowApi::class)
 private class FederatedDatasetBffHandler(
     private val options: FederatedDatasetBffOptions,
     private val fetcher: DatasetDirectoryFetcher,

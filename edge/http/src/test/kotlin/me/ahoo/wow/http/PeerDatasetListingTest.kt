@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
@@ -57,6 +58,7 @@ import java.net.URI
  * `ReadAuthorizer(QueryType.DESCRIBE)`, `?tag=` filtering, fail-closed unknown query params, `ETag`/`If-None-Match`
  * 304, `Cache-Control: private, no-cache`, and end-to-end [WowClient.datasetsOf] consumption.
  */
+@OptIn(ExperimentalWowApi::class)
 class PeerDatasetListingTest {
     private val services = DeclaredServices.resolver(TENANT)
 

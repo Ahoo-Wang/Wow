@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.http
 
 import kotlinx.coroutines.withContext
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.client.EndpointResolver
@@ -50,6 +51,7 @@ import org.springframework.web.reactive.function.server.ServerResponse
  * (`UserCredential.FORWARDED`) with `DatasetDirectory` to aggregate `GET /wow/dataset` across upstreams and mounts the
  * transparent proxy routes under `{prefix}/{upstream}/wow/dataset/...`.
  */
+@ExperimentalWowApi
 @AutoConfiguration(after = [WowAutoConfiguration::class])
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
 @Conditional(OnDatasetBffUpstreamsCondition::class)

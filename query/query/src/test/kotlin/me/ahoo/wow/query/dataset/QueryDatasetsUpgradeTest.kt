@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-@file:OptIn(InternalWowApi::class, WowSpi::class)
+@file:OptIn(ExperimentalWowApi::class, InternalWowApi::class, WowSpi::class)
 
 package me.ahoo.wow.query.dataset
 
@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.dsl.listQuery

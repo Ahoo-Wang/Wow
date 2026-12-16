@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.read.DatasetName
@@ -71,6 +72,7 @@ private class TenantQueries(private val api: NodeQueryApi, override val tenantId
 
     override fun events(type: AggregateType): EventQueries = queries.events(type)
 
+    @ExperimentalWowApi
     override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> =
         queries.datasets(name, rowType)
 

@@ -29,6 +29,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Snapshot
@@ -59,6 +60,7 @@ import java.time.Duration
  *
  * A node-local subscription of the datasets' state stream would do this without reading the snapshots: 10.x.
  */
+@OptIn(ExperimentalWowApi::class)
 class DatasetPublicationWatcher(
     private val queries: () -> NodeQueryApi,
     private val datasets: QueryDatasets,

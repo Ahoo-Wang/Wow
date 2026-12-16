@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot.http
 
 import com.sun.net.httpserver.HttpServer
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.http.bff.FederatedDatasetBffOptions
@@ -39,6 +40,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * `wow.bff.datasets.upstreams.*` is configured, user-mode `WowClient` directory aggregation forwarding caller
  * credentials, transparent proxy routing, and startup validation of invalid timeouts.
  */
+@OptIn(ExperimentalWowApi::class)
 class DatasetBffAutoConfigurationTest {
     private val runner = ReactiveWebApplicationContextRunner()
         .withConfiguration(AutoConfigurations.of(DatasetBffAutoConfiguration::class.java))

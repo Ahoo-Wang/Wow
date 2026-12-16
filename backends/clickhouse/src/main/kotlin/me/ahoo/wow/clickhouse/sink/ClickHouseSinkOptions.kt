@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Ddl
 import kotlin.time.Duration
@@ -26,8 +27,11 @@ import kotlin.time.Duration.Companion.seconds
  *   when false only the current state is kept, written to `<ctx>__<agg>__state` directly.
  * - [historyTtl]: how long the history is kept, by commit time; forever when null. Only with [history].
  *
- * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
+ * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
+ * to Wow. Incubating, as all of wow-clickhouse: it may change without a deprecation cycle until the dataset and
+ * analytics modules are released stable.
  */
+@ExperimentalWowApi
 class AggregateSinkOptions @InternalWowApi constructor(
     val history: Boolean = true,
     val historyTtl: Duration? = null,
@@ -64,8 +68,11 @@ class AggregateSinkOptions @InternalWowApi constructor(
  * - [includeClientFacts]: whether the client's address and `User-Agent` (`remote_ip`, `user_agent`) are written into
  *   the history table's `headers`; false by default so personal data stays in the service's own event log.
  *
- * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
+ * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
+ * to Wow. Incubating, as all of wow-clickhouse: it may change without a deprecation cycle until the dataset and
+ * analytics modules are released stable.
  */
+@ExperimentalWowApi
 class ClickHouseSinkOptions @InternalWowApi constructor(
     val database: String = DEFAULT_DATABASE,
     val ddl: Ddl = Ddl.AUTO,

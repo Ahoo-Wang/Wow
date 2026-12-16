@@ -16,6 +16,7 @@ package me.ahoo.wow.client.java
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.AggregationQuery
@@ -90,10 +91,12 @@ open class JavaQueryModels internal constructor(private val delegate: QueryModel
     fun events(type: AggregateType): JavaModelQueries<EventStream> = JavaModelQueries(delegate.events(type))
 
     /** The rows of the dataset [name] as [rowType] ([QueryModels.datasets]). */
+    @ExperimentalWowApi
     fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): JavaDatasetQueries<R> =
         JavaDatasetQueries(delegate.datasets(name, rowType))
 
     /** The rows of the dataset [name] as [ObjectNode]s ([QueryModels.datasets]). */
+    @ExperimentalWowApi
     fun datasets(name: DatasetName): JavaDatasetQueries<ObjectNode> =
         JavaDatasetQueries(delegate.datasets(name, ObjectNode::class.java))
 }
@@ -173,6 +176,7 @@ open class JavaRowQueries<R : Any> internal constructor(private val delegate: Ro
 }
 
 /** [DatasetQueries] for Java callers. */
+@ExperimentalWowApi
 @JvmSuppressWildcards
 class JavaDatasetQueries<R : Any> internal constructor(private val delegate: DatasetQueries<R>) :
     JavaRowQueries<R>(delegate) {

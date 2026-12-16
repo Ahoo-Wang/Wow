@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.problem.WowProblemException
@@ -50,6 +51,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * replacement, unavailability, removal, or visibility change reads as the dataset is when each query starts, while a
  * single query reads one version throughout.
  */
+@OptIn(ExperimentalWowApi::class)
 class InProcessDatasetChangesTest {
     private val datasetType = AggregateType("shop", "sales")
     private val datasetName = DatasetName.of("shop", "sales")

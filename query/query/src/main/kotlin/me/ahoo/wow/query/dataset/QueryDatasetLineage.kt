@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -27,6 +28,7 @@ import me.ahoo.wow.query.schema.QueryMask
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  * Wow's own serves a lineage it does not know as [SOURCE], never as one that masks less.
  */
+@ExperimentalWowApi
 enum class QueryDatasetLineage {
     /**
      * From its source. Its backend says what its table holds ([QueryDatasetSources]), and the dataset masks each
@@ -77,6 +79,7 @@ fun interface QueryDatasetSources {
  * declares access attributes, [declaresAccess]) and where each row's tenant is ([tenant]), which the engine holds the
  * dataset's scope to.
  */
+@ExperimentalWowApi
 class QueryDatasetSource @InternalWowApi constructor(
     /** What the table holds, such as `the state of shop.order, in shop__order__state_flat`. */
     val description: String,

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.schema
 
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.wire.WireNames
@@ -89,6 +90,7 @@ enum class QueryCapability {
     AGGREGATE_TEMPORAL,
 }
 
+@ExperimentalWowApi
 class QueryValueType @InternalWowApi constructor(
     val value: String,
 ) {

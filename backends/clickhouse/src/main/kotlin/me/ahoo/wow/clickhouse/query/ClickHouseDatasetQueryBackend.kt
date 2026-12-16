@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.FilterExpression
@@ -52,6 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * or view its storage binding names ([ClickHouseDatasetStorage]), with the facts [ClickHouseQuerySchemaAdapter] reads
  * from `system.columns`. A host builds one over the client-v2 [client] the Sink writes with.
  */
+@ExperimentalWowApi
 class ClickHouseDatasetBindings @JvmOverloads constructor(
     private val client: Client,
     private val options: ClickHouseDatasetOptions = ClickHouseDatasetOptions(),
@@ -101,6 +103,7 @@ class ClickHouseDatasetBindings @JvmOverloads constructor(
  * granted cursor sort), and reads each row's position from extra columns: a date as epoch milliseconds, a decimal as
  * its exact text, anything else as its JSON value.
  */
+@ExperimentalWowApi
 internal class ClickHouseDatasetQueryBackend internal constructor(
     val dataset: QueryDataset,
     private val storage: ClickHouseDatasetStorage,

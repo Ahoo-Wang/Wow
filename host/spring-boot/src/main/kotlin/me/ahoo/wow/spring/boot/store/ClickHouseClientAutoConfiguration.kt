@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot.store
 
 import com.clickhouse.client.api.Client
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
@@ -39,7 +40,10 @@ import org.springframework.core.type.AnnotatedTypeMetadata
  * host creates one [Client] via [ClickHouseClients.of] (with `operation-timeout` applied) and closes it with the
  * context. Both the ClickHouse Sink and the ClickHouse dataset backend reuse this bean instead of opening separate
  * clients; a [Client] bean alone never starts the Sink (`wow.clickhouse.sink.enabled` still decides).
+ *
+ * Incubating with `wow-clickhouse`: marked `@ExperimentalWowApi` until the dataset and analytics modules graduate.
  */
+@ExperimentalWowApi
 @AutoConfiguration(before = [WowAutoConfiguration::class, QueryAutoConfiguration::class, SinkAutoConfiguration::class])
 @ConditionalOnClass(name = [CLICKHOUSE_CLIENTS, CLICKHOUSE_CLIENT])
 @Conditional(ClickHouseEndpointCondition::class)
@@ -73,6 +77,7 @@ class ClickHouseClientAutoConfiguration {
 
 /** Matches when `wow.clickhouse.endpoint` (or its relaxed environment variable form) is set to a non-blank value. */
 internal class ClickHouseEndpointCondition : SpringBootCondition() {
+    @OptIn(ExperimentalWowApi::class)
     override fun getMatchOutcome(context: ConditionContext, metadata: AnnotatedTypeMetadata): ConditionOutcome {
         val endpoint = PortProviders.bound(
             context.environment,

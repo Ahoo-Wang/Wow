@@ -16,6 +16,7 @@ package me.ahoo.wow.openapi
 import me.ahoo.wow.openapi.Json.array
 import me.ahoo.wow.openapi.Json.constString
 import me.ahoo.wow.openapi.Json.enumString
+import me.ahoo.wow.openapi.Json.experimental
 import me.ahoo.wow.openapi.Json.obj
 import me.ahoo.wow.openapi.Json.objectSchema
 import me.ahoo.wow.openapi.Json.open
@@ -461,36 +462,38 @@ internal object QueryDescriptorSchemas {
         "A combination rule that per-field listings cannot express.",
     )
 
-    private fun querySemanticType(): Map<String, Any?> = obj(
-        "description" to "What a field's value means beyond its type, discriminated by `type`. A later minor may " +
-            "add a `type`, which clients treat as having no semantic type.",
-        "oneOf" to listOf(
-            objectSchema(linkedMapOf("type" to constString("temporal-date")), listOf("type")),
-            objectSchema(
-                linkedMapOf("type" to constString("temporal-epoch"), "timeUnit" to enumString(TIME_UNITS)),
-                listOf("type"),
-            ),
-            objectSchema(
-                linkedMapOf("type" to constString("temporal-formatted"), "pattern" to STRING),
-                listOf("type", "pattern"),
-            ),
-            objectSchema(
-                linkedMapOf(
-                    "type" to constString("decimal"),
-                    "scale" to obj("type" to "integer", "minimum" to 0, "maximum" to MAX_NUMERIC_SCALE),
+    private fun querySemanticType(): Map<String, Any?> = experimental(
+        obj(
+            "description" to "What a field's value means beyond its type, discriminated by `type`. A later minor may " +
+                "add a `type`, which clients treat as having no semantic type.",
+            "oneOf" to listOf(
+                objectSchema(linkedMapOf("type" to constString("temporal-date")), listOf("type")),
+                objectSchema(
+                    linkedMapOf("type" to constString("temporal-epoch"), "timeUnit" to enumString(TIME_UNITS)),
+                    listOf("type"),
                 ),
-                listOf("type", "scale"),
-            ),
-            moneySemantic(),
-            objectSchema(
-                linkedMapOf("type" to constString("duration"), "timeUnit" to enumString(TIME_UNITS)),
-                listOf("type", "timeUnit"),
-            ),
-            referenceSemantic(),
-            objectSchema(
-                linkedMapOf("type" to obj("type" to "string", "not" to obj("enum" to SEMANTIC_TYPES))),
-                listOf("type"),
-                "A semantic type added by a later minor release.",
+                objectSchema(
+                    linkedMapOf("type" to constString("temporal-formatted"), "pattern" to STRING),
+                    listOf("type", "pattern"),
+                ),
+                objectSchema(
+                    linkedMapOf(
+                        "type" to constString("decimal"),
+                        "scale" to obj("type" to "integer", "minimum" to 0, "maximum" to MAX_NUMERIC_SCALE),
+                    ),
+                    listOf("type", "scale"),
+                ),
+                moneySemantic(),
+                objectSchema(
+                    linkedMapOf("type" to constString("duration"), "timeUnit" to enumString(TIME_UNITS)),
+                    listOf("type", "timeUnit"),
+                ),
+                referenceSemantic(),
+                objectSchema(
+                    linkedMapOf("type" to obj("type" to "string", "not" to obj("enum" to SEMANTIC_TYPES))),
+                    listOf("type"),
+                    "A semantic type added by a later minor release.",
+                ),
             ),
         ),
     )
@@ -548,36 +551,42 @@ internal object QueryDescriptorSchemas {
         description = "Marks a deprecated field; `message` says why or what to use instead when declared.",
     )
 
-    private fun semanticMetricDescriptor(): Map<String, Any?> = objectSchema(
-        linkedMapOf(
-            "name" to STRING,
-            "title" to STRING,
-            "description" to STRING,
-            "metric" to type("object"),
-            "semantic" to schemaRef(QUERY_SEMANTIC_TYPE),
-            "group" to STRING,
+    private fun semanticMetricDescriptor(): Map<String, Any?> = experimental(
+        objectSchema(
+            linkedMapOf(
+                "name" to STRING,
+                "title" to STRING,
+                "description" to STRING,
+                "metric" to type("object"),
+                "semantic" to schemaRef(QUERY_SEMANTIC_TYPE),
+                "group" to STRING,
+            ),
+            listOf("name", "metric"),
+            "A predefined business metric (KPI) declared on a dataset.",
         ),
-        listOf("name", "metric"),
-        "A predefined business metric (KPI) declared on a dataset.",
     )
 
-    private fun datasetJoinMaskDescriptor(): Map<String, Any?> = objectSchema(
-        linkedMapOf(
-            "source" to STRING,
-            "columns" to array(STRING),
-            "mode" to STRING,
+    private fun datasetJoinMaskDescriptor(): Map<String, Any?> = experimental(
+        objectSchema(
+            linkedMapOf(
+                "source" to STRING,
+                "columns" to array(STRING),
+                "mode" to STRING,
+            ),
+            listOf("source", "columns"),
+            "Per-join conditional column masking summary.",
         ),
-        listOf("source", "columns"),
-        "Per-join conditional column masking summary.",
     )
 
-    private fun datasetAccessDescriptor(): Map<String, Any?> = objectSchema(
-        linkedMapOf(
-            "scoped" to BOOLEAN,
-            "maskedColumns" to array(STRING),
-            "joinMasks" to array(schemaRef(DATASET_JOIN_MASK_DESCRIPTOR)),
+    private fun datasetAccessDescriptor(): Map<String, Any?> = experimental(
+        objectSchema(
+            linkedMapOf(
+                "scoped" to BOOLEAN,
+                "maskedColumns" to array(STRING),
+                "joinMasks" to array(schemaRef(DATASET_JOIN_MASK_DESCRIPTOR)),
+            ),
+            listOf("scoped"),
+            "Caller-scoped row and column access summary for a dataset.",
         ),
-        listOf("scoped"),
-        "Caller-scoped row and column access summary for a dataset.",
     )
 }

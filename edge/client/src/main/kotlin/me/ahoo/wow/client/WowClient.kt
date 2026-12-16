@@ -14,6 +14,7 @@
 package me.ahoo.wow.client
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -79,6 +80,7 @@ class WowClient private constructor(
      * A [DatasetDirectory] targeting the datasets served by [peer] (a peer context or a federated Dataset BFF key in
      * [EndpointResolver]) as [caller], optionally scoped to [target].
      */
+    @ExperimentalWowApi
     @JvmOverloads
     fun datasetsOf(peer: String, caller: Caller, target: TargetScope? = null): DatasetDirectory =
         HttpDatasetDirectory(peer, caller, target, transport, httpQueries, ids)
