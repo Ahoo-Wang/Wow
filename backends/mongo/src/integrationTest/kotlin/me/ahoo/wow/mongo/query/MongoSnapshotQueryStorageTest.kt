@@ -19,6 +19,7 @@ import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Indexes
 import com.mongodb.client.model.Sorts
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -180,9 +181,16 @@ class MongoSnapshotQueryStorageTest {
                 readPreference = ReadPreference.secondaryPreferred(),
             ).binding(type)
         ).backend
-        // The test replica set has one member: the read falls back to the primary.
-        secondary.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema(type))).toList()
-            .assert().hasSize(1)
+        // On a single-node replica set the read falls back to primary; on a multi-node replica set
+        // a secondary may briefly lag behind the primary write before applying the oplog entry.
+        val query = QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema(type))
+        var rows = secondary.list(query).toList()
+        val deadline = System.nanoTime() + SECONDARY_REPLICATION_WAIT_NANOS
+        while (rows.isEmpty() && System.nanoTime() < deadline) {
+            delay(SECONDARY_REPLICATION_POLL_MS)
+            rows = secondary.list(query).toList()
+        }
+        rows.assert().hasSize(1)
     }
 
     @Test
@@ -512,5 +520,8 @@ class MongoSnapshotQueryStorageTest {
                 )
             type
         }
+
+        private const val SECONDARY_REPLICATION_WAIT_NANOS = 5_000_000_000L
+        private const val SECONDARY_REPLICATION_POLL_MS = 50L
     }
 }

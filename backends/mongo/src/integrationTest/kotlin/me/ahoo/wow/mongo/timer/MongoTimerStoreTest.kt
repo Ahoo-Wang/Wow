@@ -345,13 +345,31 @@ class MongoTimerStoreTest : TimerStoreSpec() {
     private fun timers(store: MongoTimerStore, aggregate: String) =
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(store.collectionName(aggregate))
 
-    /** Asserts that [explained] scans `timer_due` with no `COLLSCAN` and no blocking `SORT` (`scanAndOrder`). */
+    /** Asserts that every shard's winning plan scans `timer_due` with no `COLLSCAN` and no blocking `SORT`. */
     private fun assertIndexedWithoutSort(explained: Document) {
-        val winningPlan = explained.get("queryPlanner", Document::class.java).get("winningPlan")
-        val stages = documentsWith(winningPlan, "stage").map { it.getString("stage") }
-        val indexes = documentsWith(winningPlan, "indexName").map { it.getString("indexName") }
-        indexes.assert().contains(MongoTimerStore.DUE_INDEX)
-        stages.assert().contains("IXSCAN").doesNotContain("COLLSCAN").doesNotContain("SORT")
+        val plans = winningPlansOf(explained)
+        plans.isNotEmpty().assert().isTrue()
+        plans.forEach { plan ->
+            val stages = documentsWith(plan, "stage").map { it.getString("stage") }
+            val indexes = documentsWith(plan, "indexName").map { it.getString("indexName") }
+            indexes.assert().containsOnly(MongoTimerStore.DUE_INDEX)
+            stages.assert().contains("IXSCAN").doesNotContain("COLLSCAN").doesNotContain("SORT")
+        }
+    }
+
+    /**
+     * The winning plan(s) of [explained]: on a sharded cluster, `queryPlanner.winningPlan.shards[*]` carries each
+     * shard's own `winningPlan` beside its `rejectedPlans`, so walking `queryPlanner.winningPlan` blindly would pick
+     * up rejected `SORT` plans.
+     */
+    private fun winningPlansOf(explained: Document): List<Document> {
+        val plan = explained.get("queryPlanner", Document::class.java).get("winningPlan", Document::class.java)
+        val shards = plan.getList("shards", Document::class.java)
+        return if (shards.isNullOrEmpty()) {
+            listOf(plan)
+        } else {
+            shards.map { it.get("winningPlan", Document::class.java) }
+        }
     }
 
     /** [count] distinct aggregates of [type] in [partition] of [CHUNKED_PARTITIONS]. */

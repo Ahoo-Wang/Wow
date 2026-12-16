@@ -229,7 +229,14 @@ class MongoPrimaryReadPreferenceTest {
             val type = AggregateType(context, "order")
             val ref = type.ref("t1", "o-1")
 
-            val hasSecondary = client.clusterDescription.serverDescriptions.any { it.isSecondary }
+            // Force SDAM topology discovery on the primary before checking whether the replica set has secondaries:
+            // reading clusterDescription immediately after MongoClients.create() races ahead of discovery on a
+            // multi-node replica set and falsely reports no secondaries.
+            val hello = client.getDatabase("admin")
+                .withReadPreference(ReadPreference.primary())
+                .runCommand(Document("hello", 1))
+            val hasSecondary = hello.getList("hosts", String::class.java).orEmpty().size > 1 ||
+                client.clusterDescription.serverDescriptions.any { it.isSecondary }
             if (!hasSecondary) {
                 assertThrows<MongoTimeoutException> {
                     client.getDatabase(database).getCollection("raw_secondary_probe_$context").find().first()
