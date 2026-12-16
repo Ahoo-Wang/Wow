@@ -589,18 +589,15 @@ object ClusterCodec {
         .build()
 
     private val forwardCodec = ForwardCodec(mapper)
-    private val replyWriter = mapper.writerFor(ForwardReply::class.java)
-    private val replyReader = mapper.readerFor(ForwardReply::class.java)
+    private val replySignalCodec = ReplySignalCodec(mapper)
     private val membersWriter = mapper.writerFor(ClusterMembers::class.java)
     private val membersReader = mapper.readerFor(ClusterMembers::class.java)
     private val parkedWriter = mapper.writerFor(ParkedNotification::class.java)
     private val parkedReader = mapper.readerFor(ParkedNotification::class.java)
-    private val signalWriter = mapper.writerFor(WaitSignal::class.java)
-    private val signalReader = mapper.readerFor(WaitSignal::class.java)
 
     fun encode(message: ForwardCommand): ByteArray = forwardCodec.encode(message)
 
-    fun encode(message: ForwardReply): ByteArray = replyWriter.writeValueAsBytes(message)
+    fun encode(message: ForwardReply): ByteArray = replySignalCodec.encodeReply(message)
 
     /** The forward [bytes] hold; an [UnknownFormatException] when it is of another format. */
     fun decodeCommand(bytes: ByteArray): ForwardCommand = forwardCodec.decode(bytes).also {
@@ -608,7 +605,7 @@ object ClusterCodec {
     }
 
     /** The reply [bytes] hold; an [UnknownFormatException] when it, or one of its results, is of another format. */
-    fun decodeReply(bytes: ByteArray): ForwardReply = replyReader.readValue<ForwardReply>(bytes).also { reply ->
+    fun decodeReply(bytes: ByteArray): ForwardReply = replySignalCodec.decodeReply(bytes).also { reply ->
         readable("A forward's reply", reply.format, ForwardReply.FORMAT)
         reply.result?.let { readable(it) }
         reply.reached.forEach { readable(it) }
@@ -630,30 +627,24 @@ object ClusterCodec {
             readable("A parked notification", it.format, ParkedNotification.FORMAT)
         }
 
-    fun encode(signal: WaitSignal): ByteArray = signalWriter.writeValueAsBytes(signal)
+    fun encode(signal: WaitSignal): ByteArray = replySignalCodec.encodeSignal(signal)
 
     /** The signal [bytes] hold; an [UnknownFormatException] when it, or its result, is of another format. */
-    fun decodeSignal(bytes: ByteArray): WaitSignal = readable(signalReader.readValue<WaitSignal>(bytes))
+    fun decodeSignal(bytes: ByteArray): WaitSignal = readable(replySignalCodec.decodeSignal(bytes))
 
     /**
      * A batch of signals to one node, a JSON array of what [encode] writes for each, which every node of this version
      * reads. A batch a node refuses as malformed is sent again one signal a request, once, so that a signal it cannot
      * read costs only itself (`HttpSignalSender`).
      */
-    fun encodeSignals(signals: List<WaitSignal>): ByteArray = mapper.writeValueAsBytes(signals)
+    fun encodeSignals(signals: List<WaitSignal>): ByteArray = replySignalCodec.encodeSignals(signals)
 
     /**
      * The signals of a request body: one signal ([encode]) or a batch ([encodeSignals]); an [UnknownFormatException]
      * when one of them, or its result, is of another format.
      */
-    fun decodeSignals(bytes: ByteArray): List<WaitSignal> {
-        val tree = mapper.readTree(bytes)
-        return if (tree.isArray) {
-            tree.asSequence().map { readable(mapper.treeToValue(it, WaitSignal::class.java)) }.toList()
-        } else {
-            listOf(readable(mapper.treeToValue(tree, WaitSignal::class.java)))
-        }
-    }
+    fun decodeSignals(bytes: ByteArray): List<WaitSignal> =
+        replySignalCodec.decodeSignals(bytes).onEach { readable(it) }
 
     private fun readable(signal: WaitSignal): WaitSignal = signal.also {
         readable("A wait signal", it.format, WaitSignal.FORMAT)

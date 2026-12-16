@@ -127,11 +127,24 @@ class HeaderGrammarTest {
         WaitHeader.parseTimeout("1ms").assert().isEqualTo(1.milliseconds)
         // One form for each unit, with no space before it; nothing below a millisecond or non-finite.
         listOf(
-            "0s", "PT0S", "-PT1S", "10", "ten seconds", "10h", "10 s", "500 ms", "PT0.0001S",
-            "1000000001ms", "1000000000s", "PT9223372036854775807S",
+            "0s", "0ms", "0m", "PT0S", "-PT1S", "10", "ten seconds", "10h", "10 s", "500 ms", "PT0.0001S",
+            "1000000001ms", "1000000000s", "1000000000m", "10000000000", "0000000001s", "PT9223372036854775807S",
+            "", "   ", "1", "ms", "s", "m", "10msx", "10mx", "10xs", "10MS", "10S", "10M", "-5s", "+5s",
         ).forEach { value ->
             assertThrownBy<IllegalArgumentException> { WaitHeader.parseTimeout(value) }
         }
+        // Whitespace around short and ISO-8601 forms, leading zeros, and 9-digit boundaries.
+        WaitHeader.parseTimeout("  500ms  ").assert().isEqualTo(500.milliseconds)
+        WaitHeader.parseTimeout("\t10s\n").assert().isEqualTo(10.seconds)
+        WaitHeader.parseTimeout(" 2m ").assert().isEqualTo(2.minutes)
+        WaitHeader.parseTimeout("  PT1.5S  ").assert().isEqualTo(1500.milliseconds)
+        WaitHeader.parseTimeout("0010s").assert().isEqualTo(10.seconds)
+        WaitHeader.parseTimeout("000000001s").assert().isEqualTo(1.seconds)
+        WaitHeader.parseTimeout("999999999m").assert().isEqualTo(999_999_999.minutes)
+        assertThrownBy<IllegalArgumentException> { WaitHeader.parseTimeout("10h") }
+            .hasMessage("Not a timeout: '10h'; write 500ms, 10s or an ISO-8601 duration.")
+        assertThrownBy<IllegalArgumentException> { WaitHeader.parseTimeout("0ms") }
+            .hasMessage("A wait timeout is finite and one millisecond or more: '0ms'.")
     }
 
     @Test

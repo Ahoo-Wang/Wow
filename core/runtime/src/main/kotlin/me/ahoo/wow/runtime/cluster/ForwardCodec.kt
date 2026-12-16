@@ -20,15 +20,19 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.spi.log.Transport
+import me.ahoo.wow.spi.log.TransportCodec
+import tools.jackson.core.JsonEncoding
 import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonParser
 import tools.jackson.core.JsonToken
+import tools.jackson.core.ObjectWriteContext
+import tools.jackson.core.util.ByteArrayBuilder
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.json.JsonMapper
-import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 
 /**
  * Zero-tree streaming JSON codec for [ForwardCommand]: avoids building intermediate Jackson `JsonNode` DOM trees
@@ -37,8 +41,8 @@ import java.io.ByteArrayOutputStream
  * exact JSON wire format (#8637).
  */
 internal class ForwardCodec(private val mapper: JsonMapper) {
+    private val factory = mapper.tokenStreamFactory()
     private val subReader: ObjectReader = mapper.reader().without(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-    private val transportReader: ObjectReader = subReader.forType(Transport::class.java)
     private val causationReader: ObjectReader = subReader.forType(Causation::class.java)
     private val operatorReader: ObjectReader = subReader.forType(Operator::class.java)
     private val replyToReader: ObjectReader = subReader.forType(ReplyTo::class.java)
@@ -46,23 +50,29 @@ internal class ForwardCodec(private val mapper: JsonMapper) {
     private val targetReader: ObjectReader = subReader.forType(TargetScope::class.java)
 
     fun encode(message: ForwardCommand): ByteArray {
-        val out = ByteArrayOutputStream(INITIAL_BUFFER_SIZE)
-        mapper.createGenerator(out).use { gen ->
-            gen.writeStartObject()
-            gen.writeNumberProperty("format", message.format)
-            gen.writeName("command")
-            writeCommandWire(gen, message.command)
-            gen.writeName("transport")
-            val transport = message.transport
-            if (transport == null) {
-                gen.writeNull()
-            } else {
-                mapper.writeValue(gen, transport)
+        val recycler = factory._getBufferRecycler()
+        val buffer = ByteArrayBuilder(recycler)
+        try {
+            factory.createGenerator(ObjectWriteContext.empty(), buffer as OutputStream, JsonEncoding.UTF8).use { gen ->
+                gen.writeStartObject()
+                gen.writeNumberProperty("format", message.format)
+                gen.writeName("command")
+                writeCommandWire(gen, message.command)
+                gen.writeName("transport")
+                val transport = message.transport
+                if (transport == null) {
+                    gen.writeNull()
+                } else {
+                    TransportCodec.write(gen, transport)
+                }
+                gen.writeNumberProperty("deadline", message.deadline)
+                gen.writeEndObject()
             }
-            gen.writeNumberProperty("deadline", message.deadline)
-            gen.writeEndObject()
+            return buffer.toByteArray()
+        } finally {
+            buffer.release()
+            recycler.releaseToPool()
         }
-        return out.toByteArray()
     }
 
     private fun writeCommandWire(gen: JsonGenerator, cmd: CommandWire) {
@@ -187,7 +197,8 @@ internal class ForwardCodec(private val mapper: JsonMapper) {
             when (field) {
                 "format" -> format = readStrictInt(parser, ForwardCommand::class.java, "format")
                 "command" -> command = readCommandWire(parser, bytes)
-                "transport" -> transport = readNullable(parser, transportReader)
+                "transport" ->
+                    transport = if (parser.currentToken() == JsonToken.VALUE_NULL) null else TransportCodec.read(parser)
                 "deadline" -> {
                     deadline = readStrictLong(parser, ForwardCommand::class.java, "deadline")
                     hasDeadline = true
@@ -521,7 +532,6 @@ internal class ForwardCodec(private val mapper: JsonMapper) {
     }
 
     private companion object {
-        const val INITIAL_BUFFER_SIZE = 512
         const val OPEN_BRACE = '{'.code.toByte()
         const val CLOSE_BRACE = '}'.code.toByte()
         const val OPEN_BRACKET = '['.code.toByte()
