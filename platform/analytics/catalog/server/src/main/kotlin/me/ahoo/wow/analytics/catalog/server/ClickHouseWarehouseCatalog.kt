@@ -43,7 +43,8 @@ import kotlin.coroutines.resumeWithException
  * The [WarehouseCatalog] of a ClickHouse server, over the host's client-v2 [client]:
  *
  * - the sources are the tables and views of [databases] that `system.tables` lists, but for the materialized views
- *   (their data is in the tables they write `TO`), their inner tables and `wow_catalog` itself;
+ *   (their data is in the tables they write `TO`), ClickHouse's dot-prefixed internal or temporary tables (such as
+ *   `.inner.*`, `.inner_id.*`, `.tmp.inner_id.*`), and `wow_catalog` itself;
  * - a table's columns are `system.columns`', in order;
  * - the `wow_catalog` rows of a table are those of format 1 in its database's `wow_catalog`, read
  *   with `FINAL`: a row of the same content written again is one row. A database without `wow_catalog` has none.
@@ -385,7 +386,7 @@ class ClickHouseWarehouseCatalog(
         private const val WRITER_EXPRESSION = "currentUser()"
         private const val REPLACING_ENGINE = "ReplacingMergeTree"
         private const val SOURCE_TABLES =
-            "engine != 'MaterializedView' AND name != '$CATALOG' AND NOT startsWith(name, '.inner')"
+            "engine != 'MaterializedView' AND name != '$CATALOG' AND NOT startsWith(name, '.')"
         private val json: JsonMapper = JsonMapper.builder().build()
         private val logger = KotlinLogging.logger {}
 
