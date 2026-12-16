@@ -507,8 +507,6 @@ export type EventStreamField =
  * `path` and `actionsPath` are authoritative routes (supporting federated BFF
  * rewritten prefixes); clients must not probe actions when `actionsPath` is
  * absent.
- *
- * @experimental
  */
 export interface DatasetEntry {
   /** `{context}.{dataset}`. */
@@ -533,8 +531,6 @@ export interface DatasetEntry {
 
 /**
  * What `GET /wow/dataset` answers: the datasets the caller sees.
- *
- * @experimental
  */
 export interface DatasetList {
   readonly datasets: readonly DatasetEntry[];

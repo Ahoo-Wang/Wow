@@ -282,8 +282,6 @@ export function isDateCell(cell: string | undefined): boolean {
 /**
  * Row-level aggregations a record view may show under a column: four of
  * Wow's `AggregationFunction`s and its `COUNT` metric.
- *
- * @experimental
  */
 export type SummaryFunction = `${
   | typeof AggregationFunction.SUM
@@ -400,8 +398,6 @@ export interface FieldReference {
 
 /**
  * Duration metadata carried from a descriptor's `DurationSemantic`.
- *
- * @experimental
  */
 export interface FieldDuration {
   readonly timeUnit: EpochTimeUnit;
@@ -467,8 +463,6 @@ export interface FieldDefinition {
   /**
    * Duration semantic carried from a descriptor's `DurationSemantic`, when
    * the field measures a length of time in a declared unit.
-   *
-   * @experimental
    */
   duration?: FieldDuration;
   /**

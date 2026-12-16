@@ -17,8 +17,6 @@ import type { TimeUnit } from './filter/index.js';
  * The semantics Wow names in a field's `semantic.type`, one per member of
  * {@link QuerySemanticType}: read a descriptor's semantic by these rather
  * than by its spelling.
- *
- * @experimental
  */
 export const QuerySemanticTypes = Object.freeze({
   /** A calendar date: {@link TemporalDate}. */
@@ -39,8 +37,6 @@ export const QuerySemanticTypes = Object.freeze({
 
 /**
  * A field that holds a calendar date.
- *
- * @experimental
  */
 export interface TemporalDate {
   /** The discriminator. */
@@ -49,8 +45,6 @@ export interface TemporalDate {
 
 /**
  * A field that holds a number of time units since the epoch.
- *
- * @experimental
  */
 export interface TemporalEpoch {
   /** The discriminator. */
@@ -61,8 +55,6 @@ export interface TemporalEpoch {
 
 /**
  * A field that holds a time written as text in a `java.time` pattern.
- *
- * @experimental
  */
 export interface TemporalFormatted {
   /** The discriminator. */
@@ -75,8 +67,6 @@ export interface TemporalFormatted {
  * A number field meant as a fixed-point decimal with `scale` fraction
  * digits: format and total it at that precision. Declared on the model
  * (`@QueryDecimal`), never inferred. Wow 9.2 and later.
- *
- * @experimental
  */
 export interface NumericDecimal {
   /** The discriminator. */
@@ -93,8 +83,6 @@ export interface NumericDecimal {
  * that currency's standard fraction digits (2 for CNY, 0 for JPY).
  * Amounts in different currencies must not be totalled together. Declared
  * on the model (`@QueryMoney`), never inferred. Wow 9.2 and later.
- *
- * @experimental
  */
 export type NumericMoney = {
   /** The discriminator. */
@@ -118,8 +106,6 @@ export type NumericMoney = {
  * A number field that is a length of time counted in `timeUnit`, such as a
  * timeout in seconds: format it as a duration. Declared on the model
  * (`@QueryDuration`), never inferred. Wow 9.2 and later.
- *
- * @experimental
  */
 export interface DurationSemantic {
   /** The discriminator. */
@@ -136,8 +122,6 @@ export interface DurationSemantic {
  * `aggregateNameField` name, is a 9.x server's: a Wow 10 server never
  * writes it, and infers no reference. The id is always the aggregate's
  * own. Wow 9.2 and later.
- *
- * @experimental
  */
 export type ReferenceSemantic = {
   /** The discriminator. */
@@ -180,8 +164,6 @@ export type ReferenceSemantic = {
  * `default` branch in a `switch` over `type`, and treat a `type` you do not
  * know as no semantic at all. The union stays closed so that narrowing on
  * `type` still works.
- *
- * @experimental
  */
 export type QuerySemanticType =
   | TemporalDate

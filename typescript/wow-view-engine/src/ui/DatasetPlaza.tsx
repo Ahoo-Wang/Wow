@@ -50,7 +50,6 @@ const DEFAULT_FAVORITES_KEY = 'fve.dataset.favorites';
 
 /**
  * Props of {@link DatasetPlaza}: a business-friendly catalog of datasets ready to explore.
- * @experimental
  */
 export interface DatasetPlazaProps {
   /** Datasets served, as `useDatasets` reads them. */
@@ -117,7 +116,6 @@ function writeStoredFavorites(key: string, values: readonly string[]): void {
  * First-class Data Plaza component: business-friendly dataset discovery grid
  * with topic filtering, keyword search, favorite starring, semantic metric
  * chips, access-scope notices, and a plain-language field guide drawer.
- * @experimental
  */
 export function DatasetPlaza(input: DatasetPlazaProps) {
   const hostedEngine = useEngine(input.engine);

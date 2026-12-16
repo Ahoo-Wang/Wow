@@ -36,8 +36,6 @@ import { ephemeralViewStore } from '../../store/ephemeralViewStore.js';
 
 /**
  * Dataset target accepted by `<QuickAnalysis />` and `<QuickTable />`.
- *
- * @experimental
  */
 export type QuickDatasetTarget =
   | string

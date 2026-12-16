@@ -43,7 +43,6 @@ import {
 
 /**
  * Initial surface shown by {@link DatasetWorkbench} when multiple datasets exist and none is explicitly selected.
- * @experimental
  */
 export type DatasetWorkbenchDefaultView = 'plaza' | 'dataset';
 
@@ -82,13 +81,11 @@ export interface DatasetWorkbenchProps extends Omit<
   /**
    * Optional human-readable display labels for dataset tags (topic pills, card
    * badges, and switcher groups), keyed by raw tag name.
-   * @experimental
    */
   tagLabels?: Readonly<Record<string, string>>;
   /**
    * Optional raw tag names hidden from Data Plaza topic pills, card badges, and
    * switcher groups (for example a catch-all routing tag like `'insights'`).
-   * @experimental
    */
   hiddenTags?: readonly string[];
   /** Classes of the root, for the host's layout. */

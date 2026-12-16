@@ -26,8 +26,6 @@ import {
  * - a single {@link FilterLeaf} (`{ field, operator, value }`), or
  * - a plain field-to-value equality map (`{ customer_id: 'C-1' }`, skipping
  *   entries whose value is `undefined`).
- *
- * @experimental
  */
 export type QuickScopeFilter =
   FilterTree | FilterLeaf | Readonly<Record<string, FilterValue | undefined>>;
@@ -35,8 +33,6 @@ export type QuickScopeFilter =
 /**
  * Builds a single-leaf equality {@link FilterTree} for `scopeFilter`,
  * equivalent to `{ op: 'and', children: [{ field, operator: 'eq', value }] }`.
- *
- * @experimental
  */
 export function scopeEquals(field: string, value: FilterValue): FilterTree {
   return {

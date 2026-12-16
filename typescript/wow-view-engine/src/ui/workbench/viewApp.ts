@@ -95,8 +95,6 @@ export interface WowViewAppDatasetsOptions {
   /**
    * Optional shared enum value labels (and tones) applied across discovered
    * datasets in place without changing column order (`DefineDatasetSpec.valueLabels`).
-   *
-   * @experimental
    */
   readonly valueLabels?: DefineDatasetSpec['valueLabels'];
   /** Optional code overrides per dataset entry. */
@@ -111,8 +109,6 @@ export interface WowViewAppDatasetsOptions {
  * Options for {@link createWowViewApp}: one-stop L2 factory wiring a
  * `ViewEngine`, dataset directory discovery, tiered `ViewStore` with automatic
  * `GET /view-store/capabilities` probe/fallback, and entity-level bindings.
- *
- * @experimental
  */
 export interface WowViewAppOptions {
   /** Shared HTTP fetcher for datasets, actions, and optional view-store probing. */
@@ -148,14 +144,10 @@ export interface WowViewAppReady {
 /**
  * Assembled L2 view application returned by {@link createWowViewApp}, ready to
  * hand directly to `<ViewHost app={app} />`.
- *
- * @experimental
  */
 export interface WowViewApp {
   readonly engine: ViewEngine;
-  /** @experimental */
   readonly datasetClient: DatasetClient;
-  /** @experimental */
   readonly actionsClient: DatasetActionsClient;
   readonly datasets: DatasetResources | null;
   readonly entities: readonly EntityBinding[];
@@ -173,8 +165,6 @@ export interface WowViewApp {
  * One-stop L2 application factory: replaces manual
  * `ViewEngine` + `DatasetClient` + `DatasetResources` + `ViewStore` +
  * `DatasetActionsClient` glue with a single declarative call.
- *
- * @experimental
  */
 export function createWowViewApp(options: WowViewAppOptions): WowViewApp {
   const clientOptions: WowClientOptions = {

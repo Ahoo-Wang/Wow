@@ -345,8 +345,6 @@ export interface ConstraintDescriptor {
  * A predefined semantic business metric (KPI) declared on a dataset, carried
  * at the top level of {@link QueryModelDescriptor.metrics} so it never
  * collides with `analysis.metrics` (`AggregationMetricType[]`).
- *
- * @experimental
  */
 export interface SemanticMetricDescriptor {
   /** Stable identifier / alias of the metric (e.g. `gmv`, `aov`). */
@@ -366,8 +364,6 @@ export interface SemanticMetricDescriptor {
 /**
  * Per-join conditional column masking summary reported inside
  * {@link DatasetAccessDescriptor.joinMasks}.
- *
- * @experimental
  */
 export interface DatasetJoinMaskDescriptor {
   /** Join alias or source identifier whose columns are conditionally masked. */
@@ -382,8 +378,6 @@ export interface DatasetJoinMaskDescriptor {
  * Caller-scoped row and column access summary attached to a dataset's
  * {@link QueryModelDescriptor.access} so clients can gently communicate
  * active data scoping and column masking.
- *
- * @experimental
  */
 export interface DatasetAccessDescriptor {
   /** Whether row-level access scoping is active for the current caller. */
@@ -432,14 +426,10 @@ export interface QueryModelDescriptor {
   /**
    * Predefined business metrics (KPIs) declared on the dataset; distinct from
    * `analysis.metrics` (`AggregationMetricType[]`).
-   *
-   * @experimental
    */
   metrics?: readonly SemanticMetricDescriptor[];
   /**
    * Caller-scoped row/column access summary for the dataset, when active.
-   *
-   * @experimental
    */
   access?: DatasetAccessDescriptor;
 }

@@ -65,8 +65,6 @@ export interface DefineDatasetSpec {
    * and when a descriptor field declares `enum`, only declared enum values are
    * applied so shared cross-dataset dictionaries never emit undescribed option
    * findings.
-   *
-   * @experimental
    */
   valueLabels?: Readonly<Record<string, FieldSpec['options']>>;
 }
