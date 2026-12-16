@@ -70,9 +70,21 @@ class ClickHouseWarehouseCatalog(
         val state: CatalogState,
         val checkedAtNanos: Long,
         val columns: Set<String> = emptySet(),
+        val policyChecked: Boolean = false,
+    ) {
+        val hasAllOptionalColumns: Boolean
+            get() = state == CatalogState.TRUSTWORTHY && OPTIONAL_ACCESS_COLUMNS.all { it in columns }
+    }
+
+    private data class TrustworthyCatalog(
+        val columns: Set<String>,
+        val fromCache: Boolean,
+        val policyChecked: Boolean,
     )
 
     private val catalogStates = ConcurrentHashMap<String, CachedCatalogState>()
+    private val observedChanges = ConcurrentHashMap<String, Map<String, String>>()
+    private val observedMaxWrittenAt = ConcurrentHashMap<String, String>()
 
     init {
         require(!metadataTtl.isNegative) { "The catalog metadata TTL is never negative." }
@@ -108,13 +120,57 @@ class ClickHouseWarehouseCatalog(
     }
 
     override suspend fun catalogRows(database: String, table: String): List<CatalogRow> {
-        val columns = ensureTrustworthyCatalog(database) ?: return emptyList()
-        val accessSelect = listOf(
-            ACCESS_ATTRIBUTES,
-            ACCESS_POLICY_MODE,
-            ACCESS_POLICY_DIGEST,
-            ACCESS_POLICY_RULE,
-        ).filter { it in columns }.joinToString(separator = ", ", prefix = ", ").takeIf { it != ", " }.orEmpty()
+        val check = ensureTrustworthyCatalog(database) ?: return emptyList()
+        val initial = queryCatalogRows(database, table, check.columns)
+        if (OPTIONAL_ACCESS_COLUMNS.all { it in check.columns }) {
+            observedMaxWrittenAt.remove(database)
+            return initial
+        }
+        val maxWrittenAt = initial.asSequence().map(CatalogRow::writtenAt).filter(String::isNotBlank).maxOrNull()
+        val sawNewerWrite = recordNewerWrittenAt(database, maxWrittenAt)
+        val hasPolicyRow = initial.any { it.access == POLICY_ACCESS }
+        if (!check.fromCache) {
+            if (hasPolicyRow) {
+                markPolicyChecked(database)
+            }
+            return initial
+        }
+        if (!sawNewerWrite && !(hasPolicyRow && !check.policyChecked)) {
+            return initial
+        }
+        return refreshCatalogRows(database, table, check.columns, initial, hasPolicyRow)
+    }
+
+    private suspend fun refreshCatalogRows(
+        database: String,
+        table: String,
+        previousColumns: Set<String>,
+        initial: List<CatalogRow>,
+        hasPolicyRow: Boolean,
+    ): List<CatalogRow> {
+        catalogStates.remove(database)
+        val refreshed = ensureTrustworthyCatalog(database) ?: return emptyList()
+        if (OPTIONAL_ACCESS_COLUMNS.all { it in refreshed.columns }) {
+            observedMaxWrittenAt.remove(database)
+        } else if (hasPolicyRow) {
+            markPolicyChecked(database)
+        }
+        return if (optionalColumnsOf(refreshed.columns) != optionalColumnsOf(previousColumns)) {
+            queryCatalogRows(database, table, refreshed.columns)
+        } else {
+            initial
+        }
+    }
+
+    private suspend fun queryCatalogRows(
+        database: String,
+        table: String,
+        columns: Set<String>,
+    ): List<CatalogRow> {
+        val accessSelect = optionalColumnsOf(columns)
+            .joinToString(separator = ", ", prefix = ", ")
+            .takeIf { it != ", " }
+            .orEmpty()
         return try {
             rows(
                 "SELECT `database`, `table`, toString(table_uuid) AS table_uuid, role, service, context, aggregate, " +
@@ -141,11 +197,19 @@ class ClickHouseWarehouseCatalog(
             return emptyMap()
         }
         return try {
-            rows(
+            val changes = rows(
                 "SELECT `table`, toString(max(written_at)) AS written_at FROM ${identifier(database)}.$CATALOG " +
                     "WHERE `database` = {database:String} GROUP BY `table`",
                 mapOf("database" to database),
             ).associate { it.text("table") to it.text("written_at") }
+            val previous = observedChanges.put(database, changes)
+            val seenMax = observedMaxWrittenAt[database]
+            val advanced = (previous != null && changes != previous) ||
+                (previous == null && seenMax != null && changes.values.any { it > seenMax })
+            if (advanced) {
+                invalidateIfMissingOptionalColumns(database)
+            }
+            changes
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
@@ -162,11 +226,15 @@ class ClickHouseWarehouseCatalog(
      * [metadataTtl]: refuses one whose `writer` is not `MATERIALIZED currentUser()` on a `ReplacingMergeTree` (a
      * replicated or shared one included), as the ClickHouse sink creates it, and never caches an untrustworthy one.
      */
-    private suspend fun ensureTrustworthyCatalog(database: String): Set<String>? {
+    private suspend fun ensureTrustworthyCatalog(database: String): TrustworthyCatalog? {
         val cached = freshEntry(database)
         when (cached?.state) {
             CatalogState.ABSENT -> return null
-            CatalogState.TRUSTWORTHY -> return cached.columns
+            CatalogState.TRUSTWORTHY -> return TrustworthyCatalog(
+                columns = cached.columns,
+                fromCache = true,
+                policyChecked = cached.policyChecked,
+            )
             CatalogState.PRESENT, null -> Unit
         }
         return try {
@@ -200,7 +268,7 @@ class ClickHouseWarehouseCatalog(
             }
             val columns = columnRows.mapTo(linkedSetOf()) { it.text("name") }
             cacheState(database, CatalogState.TRUSTWORTHY, columns)
-            columns
+            TrustworthyCatalog(columns = columns, fromCache = false, policyChecked = false)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
@@ -246,6 +314,43 @@ class ClickHouseWarehouseCatalog(
         }
     }
 
+    private fun optionalColumnsOf(columns: Set<String>): List<String> =
+        OPTIONAL_ACCESS_COLUMNS.filter { it in columns }
+
+    private fun recordNewerWrittenAt(database: String, writtenAt: String?): Boolean {
+        if (writtenAt == null) {
+            return false
+        }
+        var newer = false
+        observedMaxWrittenAt.compute(database) { _, current ->
+            when {
+                current == null -> writtenAt
+                writtenAt > current -> {
+                    newer = true
+                    writtenAt
+                }
+                else -> current
+            }
+        }
+        return newer
+    }
+
+    private fun markPolicyChecked(database: String) {
+        catalogStates.computeIfPresent(database) { _, cached ->
+            if (cached.state == CatalogState.TRUSTWORTHY && !cached.policyChecked) {
+                cached.copy(policyChecked = true)
+            } else {
+                cached
+            }
+        }
+    }
+
+    private fun invalidateIfMissingOptionalColumns(database: String) {
+        catalogStates.computeIfPresent(database) { _, cached ->
+            if (cached.state == CatalogState.TRUSTWORTHY && !cached.hasAllOptionalColumns) null else cached
+        }
+    }
+
     private suspend fun rows(sql: String, parameters: Map<String, Any>): List<JsonNode> = withContext(Dispatchers.IO) {
         val settings = QuerySettings().setFormat(ClickHouseFormat.JSONEachRow)
         client.query(sql, parameters, settings).awaitResponse().use { response ->
@@ -269,6 +374,13 @@ class ClickHouseWarehouseCatalog(
         private const val ACCESS_POLICY_MODE = "access_policy_mode"
         private const val ACCESS_POLICY_DIGEST = "access_policy_digest"
         private const val ACCESS_POLICY_RULE = "access_policy_rule"
+        private const val POLICY_ACCESS = "policy"
+        private val OPTIONAL_ACCESS_COLUMNS: List<String> = listOf(
+            ACCESS_ATTRIBUTES,
+            ACCESS_POLICY_MODE,
+            ACCESS_POLICY_DIGEST,
+            ACCESS_POLICY_RULE,
+        )
         private const val MATERIALIZED = "MATERIALIZED"
         private const val WRITER_EXPRESSION = "currentUser()"
         private const val REPLACING_ENGINE = "ReplacingMergeTree"
